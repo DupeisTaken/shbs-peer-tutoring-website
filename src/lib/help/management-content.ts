@@ -1064,8 +1064,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "A shared slot is timetable configuration, not a dated attendance record. Review dependent schedules when changing it; historical actual lesson evidence retains its own recorded values.",
-        "共享时间段属于课表配置，并非特定日期出勤记录。变更时须审阅依赖排课；历史实际课程证据保留自身记录值。",
+        "Edit defaults to Preserve past attendance and completed periods. Linked current assignments follow the new timetable without rewriting recorded attendance or hours. Separately agreed sessions and pending offers still keep their conflict protection. Uncheck this option only when deliberately correcting linked historical attendance.",
+        "编辑时默认勾选保留历史出勤和已结束周期。当前周期中关联的配对按新课表调整，已记录的出勤和时数保持不变。另行协商的课程及待回复提议仍受冲突检查保护。仅在确需修正关联历史出勤时取消勾选。",
       ),
     ],
     troubleshooting: [

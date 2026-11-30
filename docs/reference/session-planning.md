@@ -118,6 +118,20 @@ appointment reader performs no generic event write.
 
 ## Automatic room review
 
+Operational time-slot edits may opt into `preserveHistory`. The allocator then
+updates only confirmed active-period units and never propagates catalog clocks to
+recorded attendance. It moves staff-replaced continuation schedules before
+reconciling shortcut ownership, preserving current roster membership and immutable
+enrollment snapshots. The existing publication reconciliation updates future
+ordinary lessons; explicit agreements and pending offers remain protected.
+
+The room-blackout guard applies the same ordinary-source authority evaluation as
+dated allocation readers. Only an unstarted ordinary, non-overridden projection
+whose authoritative source no longer reserves its room/time can be disregarded.
+Started lessons, extras, moved/rescheduled cohorts and participant overrides remain
+physical reservations, including on closure dates. Request-source and scheduled
+refresh checks still apply independently.
+
 The dated-session editor uses one **Include all tutees in this session** checkbox;
 unchecked selects exactly one current cohort participant. A one-person source shows
 the participant directly. This introduces no arbitrary-subset agreement model.

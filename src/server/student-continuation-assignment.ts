@@ -623,7 +623,10 @@ export async function reconcileTutorContinuations(
   tx: TransactionDb,
   tutorId: string,
   now = new Date(),
+  scope?: { targetPairingIds: readonly string[] },
 ) {
+  const targets = scope ? new Set(scope.targetPairingIds) : null;
+  if (targets?.size === 0) return { released: 0 };
   const active = await tx.term.findFirst({
     where: { active: true },
     select: { id: true },
@@ -635,8 +638,14 @@ export async function reconcileTutorContinuations(
   });
   let released = 0;
   for (const original of rows) {
+    const targetPairingId = original.targetPairingId
+      ? await executionPairingId(tx, original.targetPairingId)
+      : null;
+    // Timetable edits retire ownership only for the effective units they moved;
+    // unrelated signed commitments retain their roster and original evidence.
+    if (targets && (!targetPairingId || !targets.has(targetPairingId))) continue;
     // Reconcile execution while retaining original intake/assignment provenance.
-    const row = { ...original, tuteeId: await executionParticipantId(tx, "TUTEE", original.tuteeId), tutorId: original.tutorId ? await executionParticipantId(tx, "TUTOR", original.tutorId) : null, targetPairingId: original.targetPairingId ? await executionPairingId(tx, original.targetPairingId) : null };
+    const row = { ...original, tuteeId: await executionParticipantId(tx, "TUTEE", original.tuteeId), tutorId: original.tutorId ? await executionParticipantId(tx, "TUTOR", original.tutorId) : null, targetPairingId };
     let survey = await tx.studentSurvey.findUnique({
       where: { id: row.surveyId },
     });

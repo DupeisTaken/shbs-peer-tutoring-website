@@ -201,9 +201,20 @@ Notifications**:
   preference shows an advisory Continue/Cancel confirmation. Tutors edit this in
   **Preferences → My Time Availability → Edit availability** ([tutor guide](user-guide.md#tutors)).
 - **Time slots:** Clearing a pairing's catalog slot link keeps its agreed copied
-  day/time. Editing a catalog slot's clock times also updates linked recorded
-  sessions (recalculating combined-block hours once, re-evaluating attendance
-  flags, notifying Head; Admin/Head direct, Coordinator proposes).
+  day/time. The editor defaults to **Preserve past attendance and completed periods**:
+  linked confirmed assignments in the active period follow the new timetable;
+  recorded attendance, hours, flags and completed-period assignments stay unchanged.
+  Continued learners remain assigned when staff replace their weekly timetable;
+  their original continuation snapshot remains historical evidence. Automatically
+  published upcoming lessons reconcile with the new authoritative pairing schedule.
+  Separately agreed extras, reschedules and pending offers keep their own conflict
+  protection; this option does not override them. Uncheck the option only for a
+  historical correction: linked native attendance is then updated, hours and flags
+  recalculate, and Head is notified (Admin/Head direct, Coordinator proposes).
+- **Room-block conflicts:** An obsolete, unstarted ordinary publication no longer
+  reserves its previous room/time after its authoritative pairing changes. Started
+  lessons, explicit participant agreements, reschedules, extras and pending offers
+  still prevent conflicting room blocks.
 
 ### Subjects, qualifications and interviews
 

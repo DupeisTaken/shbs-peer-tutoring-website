@@ -454,7 +454,7 @@ The reviewed slot and active state are visible with any required approval receip
 
 ### How it works
 
-A shared slot is timetable configuration, not a dated attendance record. Review dependent schedules when changing it; historical actual lesson evidence retains its own recorded values.
+Edit defaults to Preserve past attendance and completed periods. Linked current assignments follow the new timetable without rewriting recorded attendance or hours. Separately agreed sessions and pending offers still keep their conflict protection. Uncheck this option only when deliberately correcting linked historical attendance.
 
 ### Troubleshooting
 

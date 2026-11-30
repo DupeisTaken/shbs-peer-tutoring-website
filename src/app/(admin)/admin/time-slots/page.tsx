@@ -43,7 +43,11 @@ function validSlotDraft(draft: typeof EMPTY) {
   );
 }
 
-type SlotDraft = typeof EMPTY & { id: string; active: boolean };
+type SlotDraft = typeof EMPTY & {
+  id: string;
+  active: boolean;
+  preserveHistory: boolean;
+};
 
 export default function TimeSlotsPage() {
   const t = useTranslations();
@@ -398,6 +402,7 @@ export default function TimeSlotsPage() {
                               startTime: minToHm(s.startMin),
                               endTime: minToHm(s.endMin),
                               active: s.active,
+                              preserveHistory: true,
                             });
                           }}
                         >
@@ -521,6 +526,7 @@ export default function TimeSlotsPage() {
                     startMin: hmToMin(editing.startTime),
                     endMin: hmToMin(editing.endTime),
                     active: editing.active,
+                    preserveHistory: editing.preserveHistory,
                   });
                 }}
               >
@@ -606,6 +612,29 @@ export default function TimeSlotsPage() {
               />
               {t("admin.timeslots.colActive")}
             </label>
+            <div className="space-y-1 sm:col-span-2">
+              <label className="flex min-h-11 items-center gap-2">
+                <input
+                  type="checkbox"
+                  aria-describedby="slot-edit-scope-help"
+                  checked={editing.preserveHistory}
+                  onChange={(event) =>
+                    setEditing({
+                      ...editing,
+                      preserveHistory: event.target.checked,
+                    })
+                  }
+                />
+                {t("admin.timeslots.preserveHistory")}
+              </label>
+              <p id="slot-edit-scope-help" className="muted text-sm">
+                {t(
+                  editing.preserveHistory
+                    ? "admin.timeslots.preserveHistoryHelp"
+                    : "admin.timeslots.correctHistoryHelp",
+                )}
+              </p>
+            </div>
           </fieldset>
           <p id="slot-edit-time-help" className="muted mt-2 text-sm">
             {t("admin.rooms.timeHelp")}

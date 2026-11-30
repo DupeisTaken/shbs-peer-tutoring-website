@@ -508,6 +508,212 @@ describe("dated recurring room availability", () => {
 });
 
 describe("dated physical blackout guard", () => {
+  const afternoonBlackout = {
+    roomId: "room",
+    dayOfWeek: 1,
+    startMin: 785,
+    endMin: 985,
+  };
+
+  function ordinaryBlackoutFixture() {
+    const cohort = {
+      ...booking(),
+      planId: "ordinary-plan",
+      startMin: 975,
+      endMin: 1020,
+      startsAt: new Date("2026-11-02T08:15:00Z"),
+      endsAt: new Date("2026-11-02T09:00:00Z"),
+      rescheduled: false,
+      participants: [{ id: "participant", scheduleOverride: false }],
+      plan: {
+        kind: "REGULAR",
+        termId: "term",
+        tutorId: "synthetic-tutor",
+        originalDate: "2026-11-02",
+        assignments: [{ pairingId: "ordinary-pairing" }],
+        _count: { requests: 0 },
+      },
+    };
+    const pairing = {
+      id: "ordinary-pairing",
+      tutorId: "synthetic-tutor",
+      termId: "term",
+      groupId: null,
+      scheduleConfirmed: true,
+      dayOfWeek: 1,
+      startMin: 990,
+      roomId: "room",
+      term: { active: true },
+      tutor: { status: "ACTIVE" },
+      tutees: [{ tuteeId: "synthetic-learner" }],
+    };
+    const { raw, db } = fixture({ cohorts: [cohort] });
+    const extended = Object.assign(raw, {
+      sessionPlanExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      pairing: { findMany: vi.fn().mockResolvedValue([pairing]) },
+    });
+    return { db, raw: extended, cohort, pairing };
+  }
+
+  it("releases an obsolete ordinary time after the source moved but keeps a live ordinary booking", async () => {
+    const { db, raw, pairing } = ordinaryBlackoutFixture();
+    await expect(
+      assertDatedRoomBlackoutAvailable(db, afternoonBlackout, now),
+    ).resolves.toBeUndefined();
+
+    pairing.startMin = 975;
+    await expect(
+      assertDatedRoomBlackoutAvailable(db, afternoonBlackout, now),
+    ).rejects.toThrow("agreed dated session");
+    expect(raw.sessionPlanCohort.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: {
+          plan: {
+            include: {
+              assignments: true,
+              _count: {
+                select: {
+                  requests: {
+                    where: { status: { in: ["PENDING", "SPLIT_REQUESTED"] } },
+                  },
+                },
+              },
+            },
+          },
+          participants: {
+            where: { status: "SCHEDULED" },
+            select: { id: true, scheduleOverride: true },
+          },
+        },
+      }),
+    );
+  });
+
+  it("releases an ordinary projection of a room the live source no longer occupies", async () => {
+    const { db, pairing } = ordinaryBlackoutFixture();
+    pairing.startMin = 975;
+    pairing.roomId = "new-room";
+    await expect(
+      assertDatedRoomBlackoutAvailable(db, afternoonBlackout, now),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(["extra", "rescheduled", "moved", "override", "started"] as const)(
+    "preserves a %s dated commitment even when its ordinary source changed",
+    async (kind) => {
+      const { db, cohort } = ordinaryBlackoutFixture();
+      if (kind === "extra") cohort.plan.kind = "EXTRA";
+      if (kind === "rescheduled") cohort.rescheduled = true;
+      if (kind === "moved") {
+        cohort.date = "2026-11-09";
+        cohort.startsAt = new Date("2026-11-09T08:15:00Z");
+        cohort.endsAt = new Date("2026-11-09T09:00:00Z");
+      }
+      if (kind === "override") {
+        cohort.participants.push({ id: "agreed-participant", scheduleOverride: true });
+      }
+      await expect(
+        assertDatedRoomBlackoutAvailable(
+          db,
+          afternoonBlackout,
+          kind === "started" ? cohort.startsAt : now,
+        ),
+      ).rejects.toThrow("agreed dated session");
+    },
+  );
+
+  it("preserves a pending offer after its ordinary publication's source time changes", async () => {
+    const { db, raw } = ordinaryBlackoutFixture();
+    raw.sessionPlanningRequest.findMany.mockResolvedValue([
+      {
+        cohortId: "source-cohort",
+        plan: { termId: "term" },
+        currentOfferId: "current",
+        offers: [offer("current", 975)],
+      },
+    ]);
+    await expect(
+      assertDatedRoomBlackoutAvailable(db, afternoonBlackout, now),
+    ).rejects.toThrow("agreed dated session");
+  });
+
+  it.each(["PENDING", "SPLIT_REQUESTED"])(
+    "preserves the original lesson deferred by a %s negotiation outside the blackout or room",
+    async () => {
+      const { db, raw, cohort } = ordinaryBlackoutFixture();
+      // The independent source-plan count sees an open negotiation even when
+      // its offer uses another room and the room-filtered read returns no hold.
+      cohort.plan._count.requests = 1;
+      raw.sessionPlanningRequest.findMany.mockResolvedValue([]);
+      await expect(
+        assertDatedRoomBlackoutAvailable(db, afternoonBlackout, now),
+      ).rejects.toThrow("agreed dated session");
+
+      // Even an offer in this room outside school hours leaves the original
+      // lesson scheduled until the negotiation settles and reconciliation runs.
+      raw.sessionPlanningRequest.findMany.mockResolvedValue([
+        {
+          cohortId: "source-cohort",
+          plan: { termId: "term" },
+          currentOfferId: "evening-offer",
+          offers: [offer("evening-offer", 1090)],
+        },
+      ]);
+      await expect(
+        assertDatedRoomBlackoutAvailable(db, afternoonBlackout, now),
+      ).rejects.toThrow("agreed dated session");
+      expect(raw.pairing.findMany).not.toHaveBeenCalled();
+      expect(raw.sessionPlanCohort.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          include: {
+            plan: {
+              include: {
+                assignments: true,
+                _count: {
+                  select: {
+                    requests: {
+                      where: { status: { in: ["PENDING", "SPLIT_REQUESTED"] } },
+                    },
+                  },
+                },
+              },
+            },
+            participants: {
+              where: { status: "SCHEDULED" },
+              select: { id: true, scheduleOverride: true },
+            },
+          },
+        }),
+      );
+    },
+  );
+
+  it.each(["cohorts", "requests"] as const)(
+    "retains the bounded %s read before ordinary source filtering",
+    async (collection) => {
+      const { db, raw } = ordinaryBlackoutFixture();
+      if (collection === "cohorts") {
+        raw.sessionPlanCohort.findMany.mockResolvedValue(
+          Array.from({ length: 5001 }, () => booking()),
+        );
+      } else {
+        raw.sessionPlanningRequest.findMany.mockResolvedValue(
+          Array.from({ length: 5001 }, () => ({ currentOfferId: null, offers: [] })),
+        );
+      }
+      await expect(
+        assertDatedRoomBlackoutAvailable(db, afternoonBlackout, now),
+      ).rejects.toThrow("Too many dated reservations");
+      expect(raw.sessionPlanCohort.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 5001 }),
+      );
+      expect(raw.sessionPlanningRequest.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 5001 }),
+      );
+      expect(raw.pairing.findMany).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps civil weekdays and holiday extras independent of school calendar mappings", async () => {
     const { db, raw } = fixture({
       calendar: [{ date: "2026-11-07", isSchoolDay: false }],
