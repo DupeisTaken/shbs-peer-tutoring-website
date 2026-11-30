@@ -285,6 +285,7 @@ export async function proposalAuthority(
   if (slot?.active === false && input.active === true)
     restoresArchivedRecord = true;
   const changesRecordedSlotAttendance =
+    input.preserveHistory !== true &&
     !!slot &&
     (slot.startMin !== input.startMin || slot.endMin !== input.endMin) &&
     (await slotAttendance(client, String(input.id))).some(
@@ -889,7 +890,11 @@ export async function proposalTargets(
     }
   }
   if (automaticRoomIntent) ids.delete("Room");
-  if (operation === "admin.updateTimeSlot" && includeAuthorityContext) {
+  if (
+    operation === "admin.updateTimeSlot" &&
+    includeAuthorityContext &&
+    fields.preserveHistory !== true
+  ) {
     const sessions = await slotAttendance(client, z.string().parse(fields.id));
     if (sessions.length) {
       ids.set("Session", new Set(sessions.map((session) => session.id)));

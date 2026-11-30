@@ -3522,6 +3522,7 @@ export const adminRouter = createTRPCRouter({
         startMin: z.number().int().min(0).max(1439),
         endMin: z.number().int().min(1).max(1440),
         active: z.boolean(),
+        preserveHistory: z.boolean().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -3531,7 +3532,7 @@ export const adminRouter = createTRPCRouter({
           message: "End must be after start.",
         });
       }
-      const { id, ...data } = input;
+      const { id, preserveHistory = false, ...data } = input;
 
       // One transaction keeps the catalog, copied pairing schedule, attendance history, and
       // derived service-hour totals from ever exposing a partially updated timetable.
@@ -3559,6 +3560,38 @@ export const adminRouter = createTRPCRouter({
           where: { slotId: id },
           select: { tutorId: true },
         });
+        if (preserveHistory) {
+          if (!scheduleChanged)
+            return { ...slot, updatedPairings: 0, updatedSessions: 0 };
+          // An operational timetable change owns active copied schedules, not
+          // recorded attendance or completed periods. Move current assignments
+          // before ending old continuation ownership: reconciling their signed
+          // old interval first would remove learners from the live roster.
+          const pairingCount = await allocateSlotCohort(
+            tx,
+            { id, ...data },
+            { activeOnly: true },
+          );
+          // Persisted units include every group sibling. Scope old shortcut
+          // ownership to these actual moves: a tutor's unrelated explicit
+          // commitments do not depend on this catalog edit's availability.
+          const moved = await tx.pairing.findMany({
+            where: {
+              AND: [{ id: { notIn: await supersededPairingIds(tx) } }],
+              timeSlotId: id,
+              scheduleConfirmed: true,
+              term: { active: true },
+            },
+            select: { id: true, tutorId: true },
+          });
+          for (const tutorId of new Set(moved.map((pairing) => pairing.tutorId)))
+            await reconcileTutorContinuations(tx, tutorId, new Date(), {
+              targetPairingIds: moved
+                .filter((pairing) => pairing.tutorId === tutorId)
+                .map((pairing) => pairing.id),
+            });
+          return { ...slot, updatedPairings: pairingCount, updatedSessions: 0 };
+        }
         for (const tutor of tutors)
           await reconcileTutorContinuations(tx, tutor.tutorId);
         if (!scheduleChanged) {

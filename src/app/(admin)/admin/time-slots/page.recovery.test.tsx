@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   onCreateSettled: null as null | (() => void),
   onSuccess: null as null | (() => Promise<void>),
   onSettled: null as null | (() => void),
+  updateError: null as { message: string } | null,
 }));
 vi.mock("~/app/_components/read-only", () => ({ useReadOnly: () => false }));
 vi.mock("~/app/_components/ui/action-review", () => ({
@@ -83,7 +84,12 @@ vi.mock("~/trpc/react", () => {
           }) => {
             state.onSuccess = options.onSuccess;
             state.onSettled = options.onSettled;
-            return { mutate: state.mutate, isPending: false, reset: vi.fn() };
+            return {
+              mutate: state.mutate,
+              isPending: false,
+              reset: vi.fn(),
+              error: state.updateError,
+            };
           },
         },
         deleteTimeSlot: { useMutation: () => ({ mutateAsync: vi.fn() }) },
@@ -93,6 +99,7 @@ vi.mock("~/trpc/react", () => {
 });
 beforeEach(() => {
   state.mutate.mockReset();
+  state.updateError = null;
   state.reviewOpen.mockReset();
   state.create.mockReset().mockImplementation(() => {
     void state.onCreateSuccess?.().finally(() => state.onCreateSettled?.());
@@ -232,4 +239,60 @@ it("admits only one same-tick catalog save", () => {
     }),
   );
   expect(state.reviewOpen).not.toHaveBeenCalled();
+});
+
+it("retains the edited clocks and history scope after a rejected timetable save", () => {
+  state.mutate.mockImplementation(() => {
+    state.updateError = {
+      message: "A future tutor conflict still needs review.",
+    };
+    state.onSettled?.();
+  });
+  const view = render(<TimeSlotsPage />, { wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Edit: Monday" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText(messages.admin.timeslots.start), {
+    target: { value: "15:10" },
+  });
+  fireEvent.change(dialog.getByLabelText(messages.admin.timeslots.end), {
+    target: { value: "16:10" },
+  });
+  fireEvent.click(
+    dialog.getByRole("checkbox", {
+      name: messages.admin.timeslots.preserveHistory,
+    }),
+  );
+  fireEvent.click(
+    dialog.getByRole("button", { name: messages.admin.timeslots.save }),
+  );
+  view.rerender(<TimeSlotsPage />);
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "A future tutor conflict still needs review.",
+  );
+  expect(
+    dialog.getByLabelText<HTMLInputElement>(messages.admin.timeslots.start)
+      .value,
+  ).toBe("15:10");
+  expect(
+    dialog.getByLabelText<HTMLInputElement>(messages.admin.timeslots.end).value,
+  ).toBe("16:10");
+  expect(
+    dialog.getByRole<HTMLInputElement>("checkbox", {
+      name: messages.admin.timeslots.preserveHistory,
+    }).checked,
+  ).toBe(false);
+  // A retry remains an explicit save of the retained scope and clock draft.
+  fireEvent.click(
+    dialog.getByRole("button", { name: messages.admin.timeslots.save }),
+  );
+  expect(state.mutate).toHaveBeenCalledTimes(2);
+  expect(state.mutate).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      id: "slot-1",
+      startMin: 910,
+      endMin: 970,
+      preserveHistory: false,
+    }),
+  );
+  expect(state.invalidate).not.toHaveBeenCalled();
 });

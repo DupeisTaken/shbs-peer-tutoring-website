@@ -487,13 +487,18 @@ export async function notifyRoomShortage(
 export async function allocateSlotCohort(
   db: TransactionDb,
   slot: { id: string; dayOfWeek: number; startMin: number; endMin: number },
+  options: { activeOnly?: boolean } = {},
 ) {
   await lockPlannedRoomSchedule(db);
   const linked = await db.pairing.findMany({
     // A catalog correction never promotes a legacy awaiting placeholder into a
     // confirmed lesson. Only existing confirmed reservations follow its clocks.
     where: {
-        AND: [{ id: { notIn: await supersededPairingIds(db) } }], timeSlotId: slot.id, scheduleConfirmed: true },
+        AND: [{ id: { notIn: await supersededPairingIds(db) } }],
+        timeSlotId: slot.id,
+        scheduleConfirmed: true,
+        ...(options.activeOnly ? { term: { active: true } } : {}),
+    },
     include: roomUnitInclude,
     orderBy: { id: "asc" },
   });
