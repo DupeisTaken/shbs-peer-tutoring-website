@@ -82,10 +82,10 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
           },
         ]}
       />
-      <div className="grid gap-4 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+      <div className="grid gap-6 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
         <PageContentsNav
-          label={zh ? "本页目录示例" : "Page contents example"}
-          variant="card"
+          label={zh ? "目录示例" : "Contents Example"}
+          variant="plain"
           headingAs="p"
           sticky={false}
           items={[
@@ -95,7 +95,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
             },
             {
               id: "ui-gallery-contents-steps",
-              title: zh ? "步骤说明" : "Walkthrough",
+              title: zh ? "操作步骤" : "Walkthrough",
             },
           ]}
         />
@@ -118,7 +118,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
             className="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500"
           >
             <p className="font-semibold text-slate-900">
-              {zh ? "步骤说明" : "Walkthrough"}
+              {zh ? "操作步骤" : "Walkthrough"}
             </p>
             <p className="mt-1 text-slate-600">
               {zh

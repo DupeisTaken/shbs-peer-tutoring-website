@@ -208,16 +208,13 @@ export function PageContentsNav({
     : "";
   const surfaceClass =
     variant === "card"
-      ? "rounded-lg border border-slate-200 bg-white p-4"
+      ? "rounded-xl border border-slate-200 bg-white p-4"
       : "";
   const navClass = [stickyClass, surfaceClass, className]
     .filter(Boolean)
     .join(" ");
 
-  const headingClass =
-    variant === "card"
-      ? "text-sm font-semibold text-slate-900"
-      : "mb-2 text-sm font-semibold text-slate-900";
+  const headingClass = "eyebrow mb-2.5 lg:mb-3";
 
   const listItems = items.map((item) => {
     const active = resolvedActiveId === item.id;
@@ -229,10 +226,10 @@ export function PageContentsNav({
           aria-controls={item.id}
           aria-current={active ? "location" : undefined}
           onClick={() => handleSelect(item.id)}
-          className={`focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center border-l-2 py-2 pr-2 pl-3 text-left text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:py-1.5 ${
+          className={`focus-visible:ring-accent-500 inline-flex min-h-11 cursor-pointer items-center rounded-full border px-3.5 py-2 text-left text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ml-px lg:flex lg:min-h-8 lg:w-full lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l-2 lg:bg-transparent lg:py-1.5 lg:pr-2 lg:pl-3.5 lg:text-[13.5px] lg:leading-5 ${
             active
-              ? "border-accent-600 bg-accent-50/70 text-accent-800 rounded-r-md font-semibold"
-              : "border-slate-200 font-medium text-slate-600 hover:border-slate-400 hover:text-slate-900"
+              ? "border-accent-500 bg-accent-50 text-accent-800 font-semibold lg:border-accent-600 lg:bg-transparent lg:text-accent-800"
+              : "border-slate-200 bg-white font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 lg:border-transparent lg:bg-transparent lg:font-normal lg:text-slate-600 lg:hover:border-slate-400 lg:hover:bg-transparent lg:hover:text-slate-900"
           }`}
         >
           {item.title}
@@ -241,7 +238,8 @@ export function PageContentsNav({
     );
   });
 
-  const listClass = variant === "card" ? "mt-2 space-y-0.5" : "space-y-0.5";
+  const listClass =
+    "flex flex-wrap gap-2 lg:block lg:space-y-0 lg:border-l lg:border-slate-200";
 
   return (
     <nav aria-label={label} className={navClass}>

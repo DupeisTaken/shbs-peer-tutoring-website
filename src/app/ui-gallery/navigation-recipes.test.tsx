@@ -58,11 +58,11 @@ it.each(["en", "zh"] as const)(
     expect(currentLink.getAttribute("aria-current")).toBe("page");
 
     const contentsNav = screen.getByRole("navigation", {
-      name: locale === "zh" ? "本页目录示例" : "Page contents example",
+      name: locale === "zh" ? "目录示例" : "Contents Example",
     });
     expect(within(contentsNav).queryAllByRole("link")).toHaveLength(0);
     const walkthroughButton = within(contentsNav).getByRole("button", {
-      name: locale === "zh" ? "步骤说明" : "Walkthrough",
+      name: locale === "zh" ? "操作步骤" : "Walkthrough",
     });
     fireEvent.click(walkthroughButton);
     expect(walkthroughButton.getAttribute("aria-current")).toBe("location");

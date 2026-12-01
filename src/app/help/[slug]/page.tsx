@@ -59,7 +59,7 @@ export default async function HelpArticlePage({
           <PageContentsNav
             label={copy.contents}
             items={contents}
-            variant="card"
+            variant="plain"
             headingAs="p"
             ordered
             sticky={false}

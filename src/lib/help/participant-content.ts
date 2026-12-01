@@ -29,8 +29,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Follow the task guide", "按任务指南操作"),
         body: t(
-          "Choose Read guide, check Before you start, then follow numbered steps and Look for directions beside the screens. Use On this page to jump to What happens next, How it works or If something goes wrong. Open this page opens the actual feature; reading instructions grants no access.",
-          "选择阅读指南，先检查开始之前，再按编号步骤及截图旁的请找到提示操作。可用本页目录跳转至接下来会发生什么、运作原理或遇到问题时。打开相关页面会进入实际功能；阅读说明不会授予权限。",
+          "Choose Read guide, check Prerequisites, then follow numbered steps and Look for directions beside the screens. Use Contents to jump to Expected Result, How It Works, or Troubleshooting. Open this page opens the actual feature; reading instructions grants no access.",
+          "选择阅读指南，先检查准备工作，再按编号步骤及截图旁的请找到提示操作。可用目录跳转至预期结果、运作原理或问题排查。打开相关页面会进入实际功能；阅读说明不会授予权限。",
         ),
         screenshot: "help-article",
       },
