@@ -15,7 +15,7 @@ import {
   settleContinuationOpening,
   updateContinuationOpening,
 } from "./continuation-opening";
-import { applyPendingFeatures } from "./features";
+import { applyPendingFeatures, invalidateFeaturesCache } from "./features";
 import {
   assertNextRecruitmentActor,
   validateNextRecruitmentRefresh,
@@ -39,7 +39,7 @@ export async function applyProgramRefresh(
   input: RefreshProgramInput,
   actor: { id: string; name?: string | null },
 ) {
-  return inTransaction(db, async (tx) => {
+  const refreshed = await inTransaction(db, async (tx) => {
     const { withAutomaticRecoveryCheckpoint } =
       await import("~/server/recovery/checkpoint");
     return withAutomaticRecoveryCheckpoint(
@@ -267,4 +267,6 @@ export async function applyProgramRefresh(
       },
     );
   });
+  invalidateFeaturesCache();
+  return refreshed;
 }

@@ -37,7 +37,14 @@ export async function signInAction(
   prevState: SignInState,
   formData: FormData,
 ): Promise<SignInState> {
-  const t = await getTranslations("auth");
+  // Load auth translations lazily so successful logins skip i18n message resolution on POST.
+  let cachedT: Awaited<ReturnType<typeof getTranslations<"auth">>> | undefined;
+  const authError = async (
+    key: Parameters<Awaited<ReturnType<typeof getTranslations<"auth">>>>[0],
+  ) => {
+    cachedT ??= await getTranslations("auth");
+    return cachedT(key);
+  };
   const step = formData.get("step");
   // Hidden fields are untrusted: validate again at the server-action boundary.
   const redirectTo = returnDestination(formData.get("callbackUrl"));
@@ -66,7 +73,12 @@ export async function signInAction(
       });
     } catch (error) {
       if (error instanceof AuthError) {
-        return { step: "code", userId, email, error: t("twoFactor.invalid") };
+        return {
+          step: "code",
+          userId,
+          email,
+          error: await authError("twoFactor.invalid"),
+        };
       }
       throw error; // re-throw the success redirect (NEXT_REDIRECT)
     }
@@ -89,14 +101,18 @@ export async function signInAction(
       if (!verified.ok) {
         return {
           step: "password",
-          error:
+          error: await authError(
             verified.reason === "rate_limited"
-              ? t("tooManyAttempts")
-              : t("invalidCredentials"),
+              ? "tooManyAttempts"
+              : "invalidCredentials",
+          ),
         };
       }
       if (!isEmailDeliveryAvailable("SECURITY")) {
-        return { step: "password", error: t("twoFactor.unavailable") };
+        return {
+          step: "password",
+          error: await authError("twoFactor.unavailable"),
+        };
       }
       try {
         const { email } = await issueLoginCode(
@@ -109,7 +125,10 @@ export async function signInAction(
           email: maskEmail(email),
         };
       } catch {
-        return { step: "password", error: t("twoFactor.unavailable") };
+        return {
+          step: "password",
+          error: await authError("twoFactor.unavailable"),
+        };
       }
     }
   }
@@ -122,10 +141,13 @@ export async function signInAction(
     });
   } catch (error) {
     if (error instanceof CredentialsSignin && error.code === "rate_limited") {
-      return { step: "password", error: t("tooManyAttempts") };
+      return { step: "password", error: await authError("tooManyAttempts") };
     }
     if (error instanceof AuthError) {
-      return { step: "password", error: t("invalidCredentials") };
+      return {
+        step: "password",
+        error: await authError("invalidCredentials"),
+      };
     }
     throw error; // re-throw the success redirect (NEXT_REDIRECT)
   }

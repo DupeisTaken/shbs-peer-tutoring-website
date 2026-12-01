@@ -301,10 +301,12 @@ function IdentityQueryProvider(props: {
               </SessionViewProvider>
             </IdentityFocusContext.Provider>
           </IdentityCurtainContext.Provider>
-          <NotificationViewport>
-            <ApprovalNotice />
-            <SaveNotifications />
-          </NotificationViewport>
+          {props.identity !== "anonymous" && (
+            <NotificationViewport>
+              <ApprovalNotice />
+              <SaveNotifications />
+            </NotificationViewport>
+          )}
         </div>
       </api.Provider>
     </QueryClientProvider>

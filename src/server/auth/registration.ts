@@ -55,7 +55,7 @@ import { invitationPurpose } from "~/server/email/required-notice-details";
 import { emailOrigin } from "~/server/email/urls";
 import { verifiedRecipientEmailLocale } from "~/server/email/recipient-locale";
 import { getProgramTimeZone } from "~/server/program/time-zone";
-import { hashPassword } from "./password";
+import { hashPasswordAsync } from "./password";
 import {
   generateRegistrationCode,
   generateEmailVerificationCode,
@@ -815,7 +815,8 @@ async function completeRegistrationLocked(
       code: "BAD_REQUEST",
       message: "Choose a password to finish account setup.",
     });
-  const passwordHash = owner?.passwordHash ?? hashPassword(input.password!);
+  const passwordHash =
+    owner?.passwordHash ?? (await hashPasswordAsync(input.password!));
 
   // A Head-issued management invitation also upgrades its verified existing recipient.
   // Rank only increases; credentials and independent participation remain intact.

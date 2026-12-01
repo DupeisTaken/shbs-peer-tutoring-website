@@ -10,7 +10,7 @@ import {
   freshEmailCode,
   registrationCompletionProof,
 } from "./auth/registration";
-import { hashPassword } from "./auth/password";
+import { hashPasswordAsync } from "./auth/password";
 import { lockUsernameNamespace } from "./auth/username";
 import { emailSender, isEmailDeliveryAvailable } from "./email/sender";
 import { codeEmailCopy } from "./email/direct-email-copy";
@@ -282,7 +282,7 @@ export async function completeHistoryAccount(
         emailLocale: normalizeEmailLocale(invite.emailLocale),
         name: record.englishName,
         legacyName: record.englishName,
-        passwordHash: hashPassword(input.password),
+        passwordHash: await hashPasswordAsync(input.password),
         emailVerifiedAt: new Date(),
         role: "STUDENT",
         tuteeMember: false,

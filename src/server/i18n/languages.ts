@@ -1,4 +1,5 @@
 import { db } from "~/server/db";
+import { databaseScope } from "~/server/db-scope";
 import {
   DEFAULT_LOCALE,
   LOCALES,
@@ -6,6 +7,22 @@ import {
   isDefaultEnabledLocale,
   isLocale,
 } from "~/i18n/config";
+
+const LANGUAGES_CACHE_TTL_MS = 30_000;
+let languagesCacheEnabled =
+  !process.env.VITEST && process.env.NODE_ENV !== "test";
+let cachedLanguages: { value: LanguageInfo[]; expiresAt: number } | null = null;
+
+/** Clear cached public languages after any language addition, toggle, reorder, or deletion. */
+export function invalidateLanguagesCache(): void {
+  cachedLanguages = null;
+}
+
+/** Test-only toggle so dedicated cache tests can exercise TTL and invalidation explicitly. */
+export function setLanguagesCacheEnabledForTest(enabled: boolean): void {
+  languagesCacheEnabled = enabled;
+  cachedLanguages = null;
+}
 
 export type LanguageInfo = {
   code: string;
@@ -67,11 +84,23 @@ export async function listManagedLanguages(): Promise<LanguageInfo[]> {
 
 /** Public rendering deliberately retains bundled enabled languages during outages. */
 export async function listLanguages(): Promise<LanguageInfo[]> {
+  const cacheable = languagesCacheEnabled && !databaseScope.getStore();
+  if (cacheable && cachedLanguages && cachedLanguages.expiresAt > Date.now()) {
+    return cachedLanguages.value.map((language) => ({ ...language }));
+  }
   try {
     const rows = await db.language.findMany({
       orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
     });
-    return mergeLanguages(rows);
+    const merged = mergeLanguages(rows);
+    if (cacheable) {
+      cachedLanguages = {
+        value: merged,
+        expiresAt: Date.now() + LANGUAGES_CACHE_TTL_MS,
+      };
+      return merged.map((language) => ({ ...language }));
+    }
+    return merged;
   } catch {
     return mergeLanguages([]);
   }

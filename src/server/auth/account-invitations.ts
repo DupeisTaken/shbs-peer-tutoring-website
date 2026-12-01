@@ -36,7 +36,7 @@ import { emailOrigin } from "~/server/email/urls";
 import { getFeatures } from "~/server/program/features";
 import { lockAccountProfile } from "~/server/account-profile";
 import { lockUsernameNamespace } from "./username";
-import { hashPassword } from "./password";
+import { hashPasswordAsync } from "./password";
 import { normalizeRegCode, REG_CODE_ALPHABET, REG_CODE_LENGTH } from "./code";
 import {
   hashCode,
@@ -1212,7 +1212,7 @@ export async function redeemAccountInvitation(
       await tx.user.update({
         where: { id: owner.id },
         data: {
-          passwordHash: hashPassword(input.password!),
+          passwordHash: await hashPasswordAsync(input.password!),
           mustChangePassword: false,
           ...(row.email === owner.email ? { emailVerifiedAt: new Date() } : {}),
         },
@@ -1299,7 +1299,7 @@ export async function redeemAccountInvitation(
         await tx.user.update({
           where: { id: owner.id },
           data: {
-            passwordHash: hashPassword(input.password!),
+            passwordHash: await hashPasswordAsync(input.password!),
             mustChangePassword: false,
             ...(row.email === owner.email
               ? { emailVerifiedAt: new Date() }

@@ -21,6 +21,7 @@
 
 {$DOMAIN} {
 	import browser_security_headers
+	encode zstd gzip
 	reverse_proxy app:3000 {
 		# Single public proxy: overwrite, never append a client-supplied identity.
 		header_up X-Signup-Client-IP {remote_host}
