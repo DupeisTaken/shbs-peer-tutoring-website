@@ -5,7 +5,7 @@ import {
 /** Viewer mailbox staging; universal invitation redemption owns credential creation.
  * Existing recipients follow exactly the same public response and retain their role. */
 import { db } from "~/server/db";
-import { hashPassword } from "./password";
+import { hashPasswordAsync } from "./password";
 import {
   hashCode,
   freshEmailCode,
@@ -203,7 +203,7 @@ export async function completeViewerSignup(
   });
   if (existing) return { ok: false, error: "email-taken" };
 
-  const passwordHash = hashPassword(password);
+  const passwordHash = await hashPasswordAsync(password);
   return inTransaction(client, async (tx) => {
     await lockUsernameNamespace(tx);
     // Reserve the exact verified challenge before creating credentials. A resend, expiry,

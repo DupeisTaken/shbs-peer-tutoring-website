@@ -1,6 +1,6 @@
 import type { DomainDb } from "~/server/transactions";
 import { TRPCError } from "@trpc/server";
-import { hashPassword } from "./password";
+import { hashPasswordAsync } from "./password";
 import { newPasswordLengthError } from "../../lib/password-contract";
 
 /** Both Auth.js and the HTTP cookie-cleanup boundary use the same fail-closed comparison.
@@ -26,9 +26,10 @@ export async function changeVerifiedPassword(
   const passwordError = newPasswordLengthError(newPassword);
   if (passwordError)
     throw new TRPCError({ code: "BAD_REQUEST", message: passwordError });
+  const passwordHash = await hashPasswordAsync(newPassword);
   const changed = await db.user.updateMany({
     where: { id: userId, passwordHash: verifiedHash, recoveryVoidedAt: null },
-    data: { passwordHash: hashPassword(newPassword), mustChangePassword: false },
+    data: { passwordHash, mustChangePassword: false },
   });
   if (changed.count !== 1)
     throw new TRPCError({ code: "CONFLICT", message: "Your credentials changed. Sign in again before changing your password." });
