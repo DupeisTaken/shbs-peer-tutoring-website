@@ -366,3 +366,24 @@ it("preserves the moved tutor's unrelated detached agreement covered by the form
   expect(await db.pairing.findUniqueOrThrow({ where: { id: PAIRING } })).toMatchObject({ startMin: 1040 });
   expect(await db.notification.count({ where: { event: "student_continuation_released" } })).toBe(0);
 });
+
+it("still reconciles active tutor continuations when deactivating a slot with preserveHistory enabled", async () => {
+  const snapshot = await detachedContinuation("future-disable-tutor", 1030);
+
+  await actor().admin.updateTimeSlot({
+    id: SLOT,
+    label: "Thursday Block B",
+    dayOfWeek: 4,
+    startMin: 1030,
+    endMin: 1075,
+    active: false,
+    preserveHistory: true,
+  });
+
+  const after = await snapshot();
+  expect(after.continuation).toMatchObject({
+    status: "RELEASED",
+    reason: "SLOT_UNAVAILABLE",
+  });
+  expect(after.roster).toHaveLength(0);
+});

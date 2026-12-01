@@ -1476,7 +1476,7 @@
       "hidePeriods": "收起禁用时段",
       "blockCount": "{count} 个禁用时段",
       "noBlocks": "没有禁用时段",
-      "recurringHelp": "这些时段按项目时区每周重复。",
+      "recurringHelp": "可选的每周固定配对禁用时段（按项目时区重复）。单次课程及已录入的出勤不受此限制。",
       "noBlocksHelp": "尚未设置每周禁用时段。已有预约仍然有效。",
       "noReason": "未填写原因",
       "addPeriod": "添加禁用时段",
@@ -1508,11 +1508,11 @@
       "confirmDeleteRoom": "删除教室“{name}”？",
       "viewerHelp": "可查看每周禁用时段。你的账号不能更改教室可用时间。",
       "coordinatorHelp": "可申请新增、编辑或移除时段。管理员或负责人批准后，教室可用时间才会更改。",
-      "adminHelp": "可新增、编辑或移除每周禁用时段。禁用时段不能重叠，也不能与当前预约冲突。",
+      "adminHelp": "可为每周固定配对选择可用目录时间段，或添加可选的每周禁用时段。不能与当前固定配对预约冲突。",
       "loading": "正在加载教室…",
       "retry": "重试",
       "title": "教室",
-      "description": "添加教室并标记其无法使用的周期性时段。被屏蔽的时段会显示在配对教室网格中。",
+      "description": "添加教室，选择每周固定配对可使用的目录时间段，并可按需添加每周禁用时段。限制会显示在配对教室网格中。",
       "deleteRoom": "删除教室",
       "colName": "名称",
       "colBlackouts": "不可用时段",
@@ -1529,7 +1529,18 @@
       "empty": "暂无教室。",
       "deleteConsequence": "此操作将删除教室及其不可用时段。正在被配对使用的教室不能删除。",
       "deleteRequestConsequence": "此操作将提交删除申请，交由管理人员审核。在批准前，教室及其分配保持不变。",
-      "editDetails": "编辑详情"
+      "editDetails": "编辑详情",
+      "availableSlotsTitle": "可用时间段",
+      "availableSlotsHelp": "选择每周固定配对是否可使用全部目录时间段，或仅限所选时间段。单次调课、加课及已录入的出勤不受此限制。",
+      "allSlotsOption": "全部目录时间段",
+      "selectedSlotsOption": "仅所选时间段",
+      "allSlotsAllowed": "全部时间段",
+      "allowedSlotCount": "{count} 个可用时间段",
+      "selectedSlotsSummary": "已选择 {selected} / {total} 个时间段",
+      "selectAllSlots": "全选",
+      "clearAllSlots": "清空",
+      "noCatalogSlots": "目录中暂无启用的时间段。",
+      "saveAvailability": "保存可用时间段"
     },
     "courses": {
       "title": "科目与级别",
@@ -3855,7 +3866,9 @@
         "from": "开始日期",
         "to": "结束日期",
         "originalFrom": "原开始日期",
-        "originalTo": "原结束日期"
+        "originalTo": "原结束日期",
+        "restrictToAllowedSlots": "仅限所选时间段",
+        "allowedSlotIds": "可用时间段"
       },
       "values": {
         "ACTIVE": "参与中",
@@ -4098,7 +4111,8 @@
         "student_setCalendarHoliday": "添加学校假期日期范围",
         "student_updateCalendarHoliday": "编辑学校假期日期范围",
         "student_resetCalendarHoliday": "恢复学校假期日期范围的常规安排",
-        "home_setAboutMode": "切换关于页面版本"
+        "home_setAboutMode": "切换关于页面版本",
+        "admin_updateRoomAvailability": "更新教室可用时间段"
       },
       "decisionRequestHelp": "“批准并执行”会按上方提案生效；“驳回”则不作任何更改。请填写简短说明。",
       "confirmPassword": "确认你的账号密码",
@@ -4373,7 +4387,8 @@
         "MonthlyHoursReport": "月度服务时数报告",
         "SchoolHoursSchedule": "学校报告计划",
         "SchoolHoursReport": "个人学校服务时数报告",
-        "ProgramCalendarPolicyRevision": "辅导日期规则修订记录"
+        "ProgramCalendarPolicyRevision": "辅导日期规则修订记录",
+        "RoomAllowedSlot": "教室可用时间段"
       },
       "fields": {
         "importedAt": "导入时间",
@@ -4770,7 +4785,9 @@
         "schoolHoursReport": "学校报告",
         "schedulingEffect": "排期影响",
         "tutoringPauseSuppressed": "常规辅导已暂停",
-        "recipientLabels": "收件人标签"
+        "recipientLabels": "收件人标签",
+        "restrictToAllowedSlots": "仅限所选时间段",
+        "allowedSlotIds": "可用时间段"
       },
       "enums": {
         "Role": {

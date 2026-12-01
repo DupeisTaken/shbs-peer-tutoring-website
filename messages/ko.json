@@ -1538,10 +1538,10 @@
       "end": "종료",
       "addSlot": "슬롯 추가",
       "propagationTitle": "일정 변경 사항이 자동으로 동기화됩니다",
-      "propagationNote": "Choose whether a time change updates only current and future schedules or also corrects past attendance. Tutor and room conflicts still prevent saving. Changing only the weekday leaves past attendance unchanged.",
-      "preserveHistory": "Preserve past attendance and completed periods",
-      "preserveHistoryHelp": "Update current and future linked schedules. Past attendance, service hours, attendance flags and completed periods stay unchanged.",
-      "correctHistoryHelp": "Correct linked schedules in all periods and past attendance. Service hours and attendance flags recalculate; overlapping changes are blocked.",
+      "propagationNote": "시간 변경을 현재 및 향후 일정에만 적용할지, 과거 출석 기록도 함께 수정할지 선택하세요. 튜터 또는 강의실 충돌이 있으면 저장할 수 없습니다. 요일만 변경하면 과거 출석 기록은 그대로 유지됩니다.",
+      "preserveHistory": "과거 출석 기록 및 종료된 기간 보존",
+      "preserveHistoryHelp": "현재 및 향후 연결된 일정을 업데이트합니다. 과거 출석, 봉사 시간, 출석 플래그 및 종료된 기간 기록은 변경되지 않습니다.",
+      "correctHistoryHelp": "모든 기간의 연결된 일정과 과거 출석 기록을 수정합니다. 봉사 시간과 출석 플래그가 다시 계산되며 겹치는 변경은 차단됩니다.",
       "colLabel": "레이블",
       "colDay": "요일",
       "colTime": "시간",
@@ -1568,7 +1568,7 @@
       "hidePeriods": "사용 제한 시간 접기",
       "blockCount": "사용 제한 시간 {count}개",
       "noBlocks": "사용 제한 시간 없음",
-      "recurringHelp": "프로그램 시간대를 기준으로 매주 반복됩니다.",
+      "recurringHelp": "매주 반복 매칭을 위한 선택적 차단 시간대(프로그램 시간대 기준)입니다. 일회성 수업과 입력된 출석에는 적용되지 않습니다.",
       "noBlocksHelp": "매주 반복되는 제한이 없습니다. 기존 예약은 계속 적용됩니다.",
       "noReason": "사유 없음",
       "addPeriod": "사용 제한 시간 추가",
@@ -1600,11 +1600,11 @@
       "confirmDeleteRoom": "교실 “{name}”을 삭제할까요?",
       "viewerHelp": "주간 사용 제한 시간을 볼 수 있습니다. 이 계정은 사용 가능 시간을 변경할 수 없습니다.",
       "coordinatorHelp": "추가, 편집, 해제를 요청하세요. Admin 또는 Head가 승인한 후에 적용됩니다.",
-      "adminHelp": "주간 사용 제한 시간을 추가, 편집, 해제하세요. 시간 중복 및 현재 예약과의 충돌은 허용되지 않습니다.",
+      "adminHelp": "매주 반복 매칭에 사용할 카탈로그 시간대를 선택하거나 선택적 반복 차단 시간대를 추가하세요. 현재 반복 예약과 충돌하는 설정은 허용되지 않습니다.",
       "loading": "교실 불러오는 중…",
       "retry": "다시 시도",
       "title": "강의실",
-      "description": "강의실을 추가하고 사용 불가 기간을 설정하세요. 차단된 기간은 매칭 강의실 그리드에 표시됩니다.",
+      "description": "강의실을 추가하고 반복 매칭에 허용할 카탈로그 시간대를 선택하며, 필요 시 반복 차단 시간대를 추가합니다.",
       "deleteRoom": "강의실 삭제",
       "colName": "이름",
       "colBlackouts": "사용 불가 기간",
@@ -1621,7 +1621,18 @@
       "empty": "아직 강의실이 없습니다.",
       "deleteConsequence": "This removes the room and its blocked periods. Rooms currently used by pairings cannot be deleted.",
       "deleteRequestConsequence": "This submits a deletion request for management review. The room and its assignments remain unchanged until approval.",
-      "editDetails": "세부 정보 편집"
+      "editDetails": "세부 정보 편집",
+      "availableSlotsTitle": "사용 가능한 시간대",
+      "availableSlotsHelp": "매주 반복 매칭이 카탈로그의 모든 시간대를 사용할지, 선택한 시간대만 허용할지 설정합니다. 일회성 수업과 입력된 출석에는 제한이 적용되지 않습니다.",
+      "allSlotsOption": "모든 카탈로그 시간대",
+      "selectedSlotsOption": "선택한 시간대만 허용",
+      "allSlotsAllowed": "모든 시간대",
+      "allowedSlotCount": "사용 가능한 시간대 {count}개",
+      "selectedSlotsSummary": "전체 {total}개 중 {selected}개 시간대 선택됨",
+      "selectAllSlots": "모두 선택",
+      "clearAllSlots": "모두 해제",
+      "noCatalogSlots": "카탈로그에 활성화된 시간대가 아직 없습니다.",
+      "saveAvailability": "사용 가능한 시간대 저장"
     },
     "courses": {
       "title": "과목 및 수준",
@@ -3726,7 +3737,7 @@
         "active": "활성",
         "dayOfWeek": "요일",
         "startMin": "시작 시간",
-        "preserveHistory": "Preserve past attendance and completed periods",
+        "preserveHistory": "과거 출석 기록 및 종료된 기간 보존",
         "endMin": "종료 시간",
         "date": "날짜",
         "endDate": "종료일 (당일 포함)",
@@ -3855,7 +3866,9 @@
         "from": "시작 날짜",
         "to": "종료 날짜",
         "originalFrom": "기존 시작 날짜",
-        "originalTo": "기존 종료 날짜"
+        "originalTo": "기존 종료 날짜",
+        "restrictToAllowedSlots": "선택한 시간대로만 제한",
+        "allowedSlotIds": "사용 가능한 시간대"
       },
       "values": {
         "ACTIVE": "활성",
@@ -4098,7 +4111,8 @@
         "student_setCalendarHoliday": "학교 휴일 날짜 범위 추가",
         "student_updateCalendarHoliday": "학교 휴일 날짜 범위 수정",
         "student_resetCalendarHoliday": "학교 휴일 날짜 범위 초기화",
-        "home_setAboutMode": "소개 페이지 모드 전환"
+        "home_setAboutMode": "소개 페이지 모드 전환",
+        "admin_updateRoomAvailability": "강의실 사용 가능 시간대 업데이트"
       },
       "decisionRequestHelp": "'승인 및 적용'은 원래 신청을 거부하는 작업을 포함하여 제안된 작업을 실행합니다. '피드백과 함께 거부'는 이 제안을 거부하고 변경하지 않습니다. 어느 쪽이든 결정 사유를 메모에 작성하세요.",
       "confirmPassword": "계정 비밀번호 확인",
@@ -4373,7 +4387,8 @@
         "MonthlyHoursReport": "월간 서비스 시간 보고서",
         "SchoolHoursSchedule": "학교 보고 일정",
         "SchoolHoursReport": "학교 제출용 개인 봉사시간 보고서",
-        "ProgramCalendarPolicyRevision": "튜터링 날짜 정책 변경 기록"
+        "ProgramCalendarPolicyRevision": "튜터링 날짜 정책 변경 기록",
+        "RoomAllowedSlot": "강의실 사용 가능 시간대"
       },
       "fields": {
         "importedAt": "가져온 시각",
@@ -4641,7 +4656,7 @@
         "sourceQuarter": "원래 프로그램 분기",
         "startDate": "시작일",
         "startMin": "시작 시간",
-        "preserveHistory": "Preserve past attendance and completed periods",
+        "preserveHistory": "과거 출석 기록 및 종료된 기간 보존",
         "state": "기록 상태",
         "status": "상태",
         "subject": "과목",
@@ -4770,7 +4785,9 @@
         "schoolHoursReport": "학교 보고서",
         "schedulingEffect": "일정에 미치는 영향",
         "tutoringPauseSuppressed": "정규 튜터링 일시 중단",
-        "recipientLabels": "수신자 라벨"
+        "recipientLabels": "수신자 라벨",
+        "restrictToAllowedSlots": "선택한 시간대로만 제한",
+        "allowedSlotIds": "사용 가능한 시간대"
       },
       "enums": {
         "Role": {

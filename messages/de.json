@@ -1538,10 +1538,10 @@
       "end": "Ende",
       "addSlot": "Zeitfenster hinzufügen",
       "propagationTitle": "Terminänderungen bleiben synchron",
-      "propagationNote": "Choose whether a time change updates only current and future schedules or also corrects past attendance. Tutor and room conflicts still prevent saving. Changing only the weekday leaves past attendance unchanged.",
-      "preserveHistory": "Preserve past attendance and completed periods",
-      "preserveHistoryHelp": "Update current and future linked schedules. Past attendance, service hours, attendance flags and completed periods stay unchanged.",
-      "correctHistoryHelp": "Correct linked schedules in all periods and past attendance. Service hours and attendance flags recalculate; overlapping changes are blocked.",
+      "propagationNote": "Wählen Sie, ob eine Zeitänderung nur aktuelle und zukünftige Pläne aktualisiert oder auch frühere Anwesenheiten korrigiert. Konflikte bei Lehrpersonen oder Räumen verhindern weiterhin das Speichern. Eine reine Wochentagsänderung lässt frühere Anwesenheiten unverändert.",
+      "preserveHistory": "Frühere Anwesenheiten und abgeschlossene Zeiträume bewahren",
+      "preserveHistoryHelp": "Aktualisiert aktuelle und zukünftige verknüpfte Pläne. Frühere Anwesenheiten, Stunden, Hinweise und abgeschlossene Zeiträume bleiben unverändert.",
+      "correctHistoryHelp": "Korrigiert verknüpfte Pläne aller Zeiträume und frühere Anwesenheiten. Stunden und Hinweise werden neu berechnet; Überschneidungen werden blockiert.",
       "colLabel": "Bezeichnung",
       "colDay": "Tag",
       "colTime": "Uhrzeit",
@@ -1568,7 +1568,7 @@
       "hidePeriods": "Sperrzeiten ausblenden",
       "blockCount": "{count} Sperrzeiten",
       "noBlocks": "Keine Sperrzeiten",
-      "recurringHelp": "Diese Zeiten wiederholen sich wöchentlich in der Zeitzone des Programms.",
+      "recurringHelp": "Optionale wiederkehrende Sperrzeiten für wöchentliche Zuordnungen (Programmzeitzone). Einzeltermine und erfasste Anwesenheiten sind nicht eingeschränkt.",
       "noBlocksHelp": "Keine wöchentlichen Sperrzeiten. Bestehende Buchungen gelten weiterhin.",
       "noReason": "Kein Grund angegeben",
       "addPeriod": "Sperrzeit hinzufügen",
@@ -1600,11 +1600,11 @@
       "confirmDeleteRoom": "Raum „{name}“ löschen?",
       "viewerHelp": "Wöchentliche Sperrzeiten ansehen. Ihr Konto darf die Verfügbarkeit nicht ändern.",
       "coordinatorHelp": "Ergänzungen, Änderungen oder Aufhebungen beantragen. Admin oder Head muss jeden Antrag freigeben.",
-      "adminHelp": "Wöchentliche Sperrzeiten hinzufügen, bearbeiten oder aufheben. Überschneidungen und Konflikte mit aktuellen Buchungen sind nicht erlaubt.",
+      "adminHelp": "Verfügbare Katalogzeitfenster auswählen oder optionale wiederkehrende Sperrzeiten für wöchentliche Zuordnungen hinzufügen. Konflikte mit laufenden Buchungen sind nicht zulässig.",
       "loading": "Räume werden geladen…",
       "retry": "Erneut versuchen",
       "title": "Räume",
-      "description": "Räume hinzufügen und wiederkehrende Zeiträume markieren, in denen sie nicht genutzt werden können. Gesperrte Zeiträume werden im Raumplan der Zuordnungen angezeigt.",
+      "description": "Räume hinzufügen, verfügbare Katalogzeitfenster für wiederkehrende Zuordnungen festlegen und optional wiederkehrende Sperrzeiten ergänzen. Einschränkungen erscheinen im Raumraster.",
       "deleteRoom": "Raum löschen",
       "colName": "Name",
       "colBlackouts": "Sperrzeiten",
@@ -1621,7 +1621,18 @@
       "empty": "Noch keine Räume.",
       "deleteConsequence": "This removes the room and its blocked periods. Rooms currently used by pairings cannot be deleted.",
       "deleteRequestConsequence": "This submits a deletion request for management review. The room and its assignments remain unchanged until approval.",
-      "editDetails": "Details bearbeiten"
+      "editDetails": "Details bearbeiten",
+      "availableSlotsTitle": "Verfügbare Zeitfenster",
+      "availableSlotsHelp": "Wählen Sie, ob wiederkehrende wöchentliche Zuordnungen alle Katalogzeitfenster oder nur ausgewählte nutzen dürfen. Einzeltermine und erfasste Anwesenheiten sind nicht eingeschränkt.",
+      "allSlotsOption": "Alle Katalogzeitfenster",
+      "selectedSlotsOption": "Nur ausgewählte Zeitfenster",
+      "allSlotsAllowed": "Alle Zeitfenster",
+      "allowedSlotCount": "{count, plural, one {# verfügbares Zeitfenster} other {# verfügbare Zeitfenster}}",
+      "selectedSlotsSummary": "{selected} von {total} Zeitfenstern ausgewählt",
+      "selectAllSlots": "Alle auswählen",
+      "clearAllSlots": "Auswahl aufheben",
+      "noCatalogSlots": "Noch keine aktiven Zeitfenster im Katalog.",
+      "saveAvailability": "Verfügbare Zeitfenster speichern"
     },
     "courses": {
       "title": "Fächer & Niveaus",
@@ -3726,7 +3737,7 @@
         "active": "Aktiv",
         "dayOfWeek": "Wochentag",
         "startMin": "Startzeit",
-        "preserveHistory": "Preserve past attendance and completed periods",
+        "preserveHistory": "Frühere Anwesenheiten und abgeschlossene Zeiträume bewahren",
         "endMin": "Endzeit",
         "date": "Datum",
         "endDate": "Enddatum einschließlich",
@@ -3855,7 +3866,9 @@
         "from": "Startdatum",
         "to": "Enddatum",
         "originalFrom": "Bisheriges Startdatum",
-        "originalTo": "Bisheriges Enddatum"
+        "originalTo": "Bisheriges Enddatum",
+        "restrictToAllowedSlots": "Auf ausgewählte Zeitfenster beschränken",
+        "allowedSlotIds": "Verfügbare Zeitfenster"
       },
       "values": {
         "ACTIVE": "Aktiv",
@@ -4098,7 +4111,8 @@
         "student_setCalendarHoliday": "Einen Schulferienzeitraum hinzufügen",
         "student_updateCalendarHoliday": "Einen Schulferienzeitraum bearbeiten",
         "student_resetCalendarHoliday": "Einen Schulferienzeitraum zurücksetzen",
-        "home_setAboutMode": "Modus der Über-uns-Seite umschalten"
+        "home_setAboutMode": "Modus der Über-uns-Seite umschalten",
+        "admin_updateRoomAvailability": "Verfügbare Raum-Zeitfenster aktualisieren"
       },
       "decisionRequestHelp": "„Genehmigen und anwenden“ führt die beantragte Aktion aus, auch eine beantragte Ablehnung. „Mit Rückmeldung ablehnen“ lehnt diesen Antrag ohne Änderungen ab. Begründen Sie beide Entscheidungen mit einer Notiz.",
       "confirmPassword": "Passwort Ihres Kontos bestätigen",
@@ -4373,7 +4387,8 @@
         "MonthlyHoursReport": "Monatlicher Dienststundenbericht",
         "SchoolHoursSchedule": "Zeitplan für Schulberichte",
         "SchoolHoursReport": "Individueller Schulstundenbericht",
-        "ProgramCalendarPolicyRevision": "Revision der Nachhilfedatumsregel"
+        "ProgramCalendarPolicyRevision": "Revision der Nachhilfedatumsregel",
+        "RoomAllowedSlot": "Verfügbares Raum-Zeitfenster"
       },
       "fields": {
         "importedAt": "Importzeitpunkt",
@@ -4641,7 +4656,7 @@
         "sourceQuarter": "Ursprünglicher Programmzeitraum",
         "startDate": "Startdatum",
         "startMin": "Startzeit",
-        "preserveHistory": "Preserve past attendance and completed periods",
+        "preserveHistory": "Frühere Anwesenheiten und abgeschlossene Zeiträume bewahren",
         "state": "Datensatzzustand",
         "status": "Zustand",
         "subject": "Fach",
@@ -4770,7 +4785,9 @@
         "schoolHoursReport": "Schulbericht",
         "schedulingEffect": "Auswirkung auf die Planung",
         "tutoringPauseSuppressed": "Reguläre Nachhilfe pausiert",
-        "recipientLabels": "Empfängerbezeichnungen"
+        "recipientLabels": "Empfängerbezeichnungen",
+        "restrictToAllowedSlots": "Auf ausgewählte Zeitfenster beschränken",
+        "allowedSlotIds": "Verfügbare Zeitfenster"
       },
       "enums": {
         "Role": {

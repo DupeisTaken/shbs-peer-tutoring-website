@@ -198,6 +198,7 @@ const relations: Record<string, Record<string, string>> = {
     crewApplicationId: "CrewApplication",
   },
   DirectMessage: { senderId: "User", recipientId: "User" },
+  RoomAllowedSlot: { roomId: "Room", slotId: "TimeSlot" },
   RoomUnavailability: { roomId: "Room" },
   TutorAvailability: { tutorId: "Tutor", slotId: "TimeSlot" },
   TuteeAvailability: { tuteeId: "Tutee", slotId: "TimeSlot" },

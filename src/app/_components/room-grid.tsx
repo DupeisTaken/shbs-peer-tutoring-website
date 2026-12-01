@@ -17,7 +17,12 @@ import { SectionTabs } from "./ui/section-tabs";
 import { ProfileDialog } from "./profile-dialog";
 import { ParticipantName } from "./participant-name";
 
-type GridRoom = { id: string; name: string };
+type GridRoom = {
+  id: string;
+  name: string;
+  restrictToAllowedSlots?: boolean;
+  allowedSlots?: readonly { slotId: string }[];
+};
 type GridSlot = {
   id: string;
   label: string;
@@ -144,11 +149,19 @@ export function RoomGrid(data: ScheduleData) {
   const index = useMemo(() => {
     const result = new Map<
       string,
-      { occupants: GridPairing[]; blocked: GridBlock[] }
+      { occupants: GridPairing[]; blocked: GridBlock[]; disallowed: boolean }
     >();
-    for (const room of rooms)
+    for (const room of rooms) {
+      const allowed = room.restrictToAllowedSlots
+        ? new Set((room.allowedSlots ?? []).map((entry) => entry.slotId))
+        : null;
       for (const slot of slots)
-        result.set(`${room.id}:${slot.id}`, { occupants: [], blocked: [] });
+        result.set(`${room.id}:${slot.id}`, {
+          occupants: [],
+          blocked: [],
+          disallowed: allowed !== null && !allowed.has(slot.id),
+        });
+    }
     for (const pairing of pairings) {
       if (pairing.scheduleConfirmed === false || !pairing.roomId) continue;
       for (const slot of slots) {
@@ -181,7 +194,7 @@ export function RoomGrid(data: ScheduleData) {
   ) => {
     const entries = matches.map((slot) => index.get(`${room.id}:${slot.id}`)!);
     const blocked =
-      entries.some((entry) => entry.blocked.length) ||
+      entries.some((entry) => entry.blocked.length || entry.disallowed) ||
       (!!interval &&
         blocks.some(
           (block) => block.roomId === room.id && overlaps(block, interval),

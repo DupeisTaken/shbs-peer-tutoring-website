@@ -211,10 +211,15 @@ Notifications**:
   protection; this option does not override them. Uncheck the option only for a
   historical correction: linked native attendance is then updated, hours and flags
   recalculate, and Head is notified (Admin/Head direct, Coordinator proposes).
-- **Room-block conflicts:** An obsolete, unstarted ordinary publication no longer
-  reserves its previous room/time after its authoritative pairing changes. Started
-  lessons, explicit participant agreements, reschedules, extras and pending offers
-  still prevent conflicting room blocks.
+- **Room availability & blocked periods:** Each room can either allow all
+  catalog time slots or restrict recurring weekly pairings to selected catalog
+  time slots (`RoomAllowedSlot`), and may also declare optional recurring weekly
+  blocked periods (`RoomUnavailability`). Both rules govern recurring weekly
+  pairing scheduling and automatic allocation only — they do not restrict
+  one-off dated reschedules, extra sessions or entered attendance (and entering
+  attendance in a blocked room does not emit a blocked-room alert). Changes
+  reject conflicts with active confirmed recurring pairings (Admin/Head direct,
+  Coordinator proposes).
 
 ### Subjects, qualifications and interviews
 

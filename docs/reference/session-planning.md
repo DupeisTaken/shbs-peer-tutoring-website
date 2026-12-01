@@ -125,12 +125,13 @@ reconciling shortcut ownership, preserving current roster membership and immutab
 enrollment snapshots. The existing publication reconciliation updates future
 ordinary lessons; explicit agreements and pending offers remain protected.
 
-The room-blackout guard applies the same ordinary-source authority evaluation as
-dated allocation readers. Only an unstarted ordinary, non-overridden projection
-whose authoritative source no longer reserves its room/time can be disregarded.
-Started lessons, extras, moved/rescheduled cohorts and participant overrides remain
-physical reservations, including on closure dates. Request-source and scheduled
-refresh checks still apply independently.
+Per-room catalog time-slot allowlists (`Room.restrictToAllowedSlots` +
+`RoomAllowedSlot`) and recurring blocked periods (`RoomUnavailability`) govern
+recurring weekly pairing scheduling and automatic room allocation only. They do
+not restrict one-off dated sessions, reschedules, extra-session proposals or
+entered attendance. Physical room double-bookings across published cohorts,
+pending offers, calendar-mapped recurrence and shared participant conflicts
+remain authoritative.
 
 The dated-session editor uses one **Include all tutees in this session** checkbox;
 unchecked selects exactly one current cohort participant. A one-person source shows
@@ -140,7 +141,7 @@ In-person proposals, suggestions and counteroffers call `previewLocation` when
 Review is selected. This authorized read takes the normal period/planning fences,
 checks current cohort/request versions and applicable participant ownership, then
 uses the existing dated conflict validator. It prefers a usable existing room,
-then program order, name and ID. Blackouts, published cohorts, pending offers,
+then program order, name and ID. Published cohorts, pending offers,
 calendar-mapped recurrence and shared participant conflicts remain authoritative.
 Online is an explicit alternative; unavailable rooms never silently become Online.
 

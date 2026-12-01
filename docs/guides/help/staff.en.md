@@ -478,7 +478,7 @@ Open: `/admin/rooms`
 
 2. **Edit catalogue details** Use Add Room for a new name or the existing room's edit action to rename it. Review deletion separately and inspect affected-booking consequences. Use the room-order editor when changing allocation priority/order.
 
-3. **Mark unavailability** Choose Edit details, then Add blocked period. Enter Day, Start time, End time and optional Reason, check the named room and range, then choose Save blocked period or the Coordinator's Submit request. Use Edit period for an existing block and review removal separately.
+3. **Configure availability and blocked periods** Choose Edit details. Under Available Time Slots, choose either All catalog time slots or Only selected time slots and save your selection. Under Unavailable Periods, optionally add, edit or remove recurring weekly blocked periods with Day, Start time, End time and Reason. Coordinators submit changes for Admin/Head approval.
 
 4. **Recheck pairings** Inspect affected Pairings and any remaining Needs room records. A room catalogue edit is not an instruction to silently move a staff-fixed booking.
 
@@ -488,7 +488,7 @@ The catalogue and blocked periods match the reviewed room availability.
 
 ### How it works
 
-Planned allocation uses room capacity and booking constraints. Actual lesson location is recorded separately in attendance. Inspect the full room reader when a compact grid cell cannot show every detail.
+Available time slots and recurring blocked periods apply to recurring weekly pairing scheduling and automatic allocation only; one-off reschedules, extra sessions and entered attendance are not restricted. Actual lesson location is recorded separately in attendance. Inspect the full room reader when a compact grid cell cannot show every detail.
 
 ### Troubleshooting
 

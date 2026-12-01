@@ -19,3 +19,8 @@ export const updateRoomBlockSchema = z
   .object({ id: z.string().min(1), ...period })
   .refine(ordered, rangeError);
 export const removeRoomBlockSchema = z.object({ id: z.string().min(1) });
+export const updateRoomAvailabilitySchema = z.object({
+  roomId: z.string().min(1),
+  restrictToAllowedSlots: z.boolean(),
+  allowedSlotIds: z.array(z.string().min(1)).max(500),
+});

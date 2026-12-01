@@ -62,6 +62,7 @@ const REFERENCE_CONFIGURATION_TABLES = new Set<string>([
   "Term",
   "Room",
   "TimeSlot",
+  "RoomAllowedSlot",
   "RoomUnavailability",
   "SchoolCalendarDay",
 ]);
@@ -150,7 +151,8 @@ const SAFE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   Subject: ["id", "name", "levelId", "groupId", "active"],
   CourseGroup: ["id", "name", "rank"],
   SubjectLevel: ["id", "name", "rank"],
-  Room: ["id", "name"],
+  Room: ["id", "name", "restrictToAllowedSlots"],
+  RoomAllowedSlot: ["roomId", "slotId"],
   RoomUnavailability: ["id", "roomId", "date", "startMin", "endMin"],
   SchoolCalendarDay: ["date", "schoolYear", "quarter", "isSchoolDay"],
   TutorQualification: ["tutorId", "subjectId", "status"],

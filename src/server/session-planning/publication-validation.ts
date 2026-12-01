@@ -198,10 +198,7 @@ export async function readPublicationValidationSnapshot(
       WHERE plan.kind='REGULAR' AND plan."originalDate"=a.date
     UNION ALL SELECT 'room', jsonb_build_object(
       'exists', a."roomId" IS NULL OR EXISTS(SELECT 1 FROM "Room" r WHERE r.id=a."roomId"),
-      'blocked', a."roomId" IS NOT NULL AND EXISTS(
-        SELECT 1 FROM "RoomUnavailability" r WHERE r."roomId"=a."roomId"
-          AND r."dayOfWeek"=a.weekday AND r."startMin"<a."endMin" AND r."endMin">a."startMin"
-      )
+      'blocked', false
     ), NULL::timestamp, NULL::timestamp FROM parameters a
   `;
 

@@ -162,6 +162,7 @@ import {
   createRoomBlockSchema,
   updateRoomBlockSchema,
   removeRoomBlockSchema,
+  updateRoomAvailabilitySchema,
 } from "~/lib/room-blocks";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -257,6 +258,7 @@ import {
 import { assertPairingGroupsRemainEligible } from "~/server/tutor-scheduling";
 import { pairingCreationReceipt } from "~/server/pairing-creation";
 import {
+  assertRoomAvailabilityChangeAllowed,
   assertRoomBlackoutAvailable,
   lockPlannedRoomSchedule,
   roomBlockForWrite,
@@ -932,6 +934,10 @@ export const adminRouter = createTRPCRouter({
     ctx.db.room.findMany({
       orderBy: [...programRoomOrder],
       include: {
+        allowedSlots: {
+          select: { slotId: true },
+          orderBy: { slotId: "asc" },
+        },
         unavailabilities: {
           orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
         },
@@ -1138,6 +1144,7 @@ export const adminRouter = createTRPCRouter({
             termId: period.termId,
             tutorId,
             tuteeIds,
+            timeSlotId: input.timeSlotId,
             scheduleConfirmed: true,
             dayOfWeek: slot.dayOfWeek,
             startMin: slot.startMin,
@@ -1255,6 +1262,7 @@ export const adminRouter = createTRPCRouter({
                 id,
                 tutorId,
                 tuteeIds,
+                timeSlotId,
                 scheduleConfirmed: true,
                 termId: current.termId,
                 dayOfWeek: slot.dayOfWeek,
@@ -3544,7 +3552,7 @@ export const adminRouter = createTRPCRouter({
         await lockSessionPlanning(tx);
         const current = await tx.timeSlot.findUniqueOrThrow({
           where: { id },
-          select: { dayOfWeek: true, startMin: true, endMin: true },
+          select: { dayOfWeek: true, startMin: true, endMin: true, active: true },
         });
         const scheduleChanged =
           current.dayOfWeek !== data.dayOfWeek ||
@@ -3561,8 +3569,15 @@ export const adminRouter = createTRPCRouter({
           select: { tutorId: true },
         });
         if (preserveHistory) {
-          if (!scheduleChanged)
+          if (!scheduleChanged) {
+            // Deactivating a slot still withdraws tutor availability for active
+            // continuations even when past attendance is preserved.
+            if (current.active && !data.active) {
+              for (const tutor of tutors)
+                await reconcileTutorContinuations(tx, tutor.tutorId);
+            }
             return { ...slot, updatedPairings: 0, updatedSessions: 0 };
+          }
           // An operational timetable change owns active copied schedules, not
           // recorded attendance or completed periods. Move current assignments
           // before ending old continuation ownership: reconciling their signed
@@ -3753,8 +3768,60 @@ export const adminRouter = createTRPCRouter({
     ),
 
   // --------------------------------------------------------------------------
-  // Room unavailability (recurring weekly blackout periods, shown on the grid)
+  // Room availability (catalog time-slot allowlist + recurring weekly blackouts)
   // --------------------------------------------------------------------------
+  updateRoomAvailability: adminProcedure
+    .input(updateRoomAvailabilitySchema)
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        const { allowedSlotIds } = await assertRoomAvailabilityChangeAllowed(
+          tx,
+          input,
+        );
+        const existing = await tx.roomAllowedSlot.findMany({
+          where: { roomId: input.roomId },
+          select: { slotId: true },
+        });
+        const existingSet = new Set(existing.map((row) => row.slotId));
+        const desiredSet = new Set(allowedSlotIds);
+        const toAdd = allowedSlotIds.filter(
+          (slotId) => !existingSet.has(slotId),
+        );
+        const toRemove = existing
+          .map((row) => row.slotId)
+          .filter((slotId) => !desiredSet.has(slotId));
+        // Insert new allowed slots before enabling restriction or deleting old slots
+        // so DB triggers never observe an intermediate disallowed state.
+        if (toAdd.length) {
+          await tx.roomAllowedSlot.createMany({
+            data: toAdd.map((slotId) => ({ roomId: input.roomId, slotId })),
+            skipDuplicates: true,
+          });
+        }
+        await tx.room.update({
+          where: { id: input.roomId },
+          data: { restrictToAllowedSlots: input.restrictToAllowedSlots },
+        });
+        if (toRemove.length) {
+          await tx.roomAllowedSlot.deleteMany({
+            where: { roomId: input.roomId, slotId: { in: toRemove } },
+          });
+        }
+        return tx.room.findUniqueOrThrow({
+          where: { id: input.roomId },
+          include: {
+            allowedSlots: {
+              select: { slotId: true },
+              orderBy: { slotId: "asc" },
+            },
+            unavailabilities: {
+              orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
+            },
+          },
+        });
+      }),
+    ),
+
   createRoomUnavailability: adminProcedure
     .input(createRoomBlockSchema)
     .mutation(({ ctx, input }) => {

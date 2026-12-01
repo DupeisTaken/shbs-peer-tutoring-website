@@ -40,6 +40,7 @@ export const RECORD_TABLES = [
   "HistoricalAcademicRecord",
   "Room",
   "TimeSlot",
+  "RoomAllowedSlot",
   "RoomUnavailability",
   "TutorAvailability",
   "TuteeAvailability",

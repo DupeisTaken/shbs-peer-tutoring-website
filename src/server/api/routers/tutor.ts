@@ -1086,6 +1086,7 @@ export const tutorRouter = createTRPCRouter({
           }
 
           // Historical reports remain truthful even when the actual room was allocated elsewhere.
+          // Recurring room bans apply only to recurring pairing scheduling, never to entered attendance.
           if (actualRoomId && input.tutorStatus !== "TUTOR_ABSENT") {
             const dayOfWeek = input.date.getUTCDay() || 7;
             const conflict = await tx.pairing.findFirst({
@@ -1099,15 +1100,7 @@ export const tutorRouter = createTRPCRouter({
                 endMin: { gt: startMin },
               },
             });
-            const blocked = await tx.roomUnavailability.findFirst({
-              where: {
-                roomId: actualRoomId,
-                dayOfWeek,
-                startMin: { lt: endMin },
-                endMin: { gt: startMin },
-              },
-            });
-            if (conflict || blocked) {
+            if (conflict) {
               const reportedRoom = await tx.room.findUnique({
                 where: { id: actualRoomId },
                 select: { name: true },
@@ -1120,8 +1113,7 @@ export const tutorRouter = createTRPCRouter({
                   action: "Reported actual attendance in an allocated room",
                   details: {
                     roomId: actualRoomId,
-                    conflictPairingId: conflict?.id ?? null,
-                    blockId: blocked?.id ?? null,
+                    conflictPairingId: conflict.id,
                   },
                 },
               });
@@ -1131,8 +1123,8 @@ export const tutorRouter = createTRPCRouter({
                     "attendance_room_reported",
                     undefined,
                     {
-                      en: `${ctx.session.user.name ?? "A tutor"} logged ${primary.subject} attendance on ${input.date.toISOString().slice(0, 10)} in ${reportedRoom?.name ?? "an unavailable room"}, which is already booked or blocked.`,
-                      zh: `${ctx.session.user.name ?? "一位辅导伙伴"}记录了 ${input.date.toISOString().slice(0, 10)} 在 ${reportedRoom?.name ?? "不可用教室"} 的 ${primary.subject} 出勤，但该教室已被占用或禁用。`,
+                      en: `${ctx.session.user.name ?? "A tutor"} logged ${primary.subject} attendance on ${input.date.toISOString().slice(0, 10)} in ${reportedRoom?.name ?? "an allocated room"}, which is already booked.`,
+                      zh: `${ctx.session.user.name ?? "一位辅导伙伴"}记录了 ${input.date.toISOString().slice(0, 10)} 在 ${reportedRoom?.name ?? "已分配教室"} 的 ${primary.subject} 出勤，但该教室已被占用。`,
                     },
                   ),
                   title: "Attendance reported in an allocated room",
@@ -1633,7 +1625,15 @@ export const tutorRouter = createTRPCRouter({
     const [rooms, slots, pairings, blocks] = await Promise.all([
       ctx.db.room.findMany({
         orderBy: [...programRoomOrder],
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          restrictToAllowedSlots: true,
+          allowedSlots: {
+            select: { slotId: true },
+            orderBy: { slotId: "asc" },
+          },
+        },
       }),
       ctx.db.timeSlot.findMany({
         where: { active: true },

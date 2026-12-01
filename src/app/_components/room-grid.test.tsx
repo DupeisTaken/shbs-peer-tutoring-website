@@ -484,3 +484,32 @@ it.each([true, false])(
     expect(dialog.textContent).toContain("Physics");
   },
 );
+
+it("marks catalog slots outside a room's selected available slots as unavailable", () => {
+  const secondSlot = {
+    id: "slot-2",
+    label: "Tuesday afternoon",
+    dayOfWeek: 2,
+    startMin: 900,
+    endMin: 960,
+  };
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <RoomGrid
+        rooms={[
+          {
+            id: "lab",
+            name: "Chemistry Lab",
+            restrictToAllowedSlots: true,
+            allowedSlots: [{ slotId: secondSlot.id }],
+          },
+        ]}
+        slots={[slots[0]!, secondSlot]}
+        pairings={[]}
+        blocks={[]}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByLabelText(en.tablePatterns.unavailable)).toBeTruthy();
+  expect(screen.getByText(en.tablePatterns.available)).toBeTruthy();
+});

@@ -74,6 +74,8 @@ vi.mock("~/trpc/react", () => {
                     {
                       id: "room",
                       name: "Science room",
+                      restrictToAllowedSlots: false,
+                      allowedSlots: [],
                       unavailabilities: [
                         {
                           id: "block",
@@ -89,6 +91,8 @@ vi.mock("~/trpc/react", () => {
                           {
                             id: "room-beta",
                             name: "Library",
+                            restrictToAllowedSlots: false,
+                            allowedSlots: [],
                             unavailabilities: [],
                           },
                         ]
@@ -99,8 +103,34 @@ vi.mock("~/trpc/react", () => {
             refetch: mocks.refetch,
           }),
         },
+        timeSlots: {
+          useQuery: () => ({
+            data: [
+              {
+                id: "slot-mon",
+                label: "Monday Block A",
+                dayOfWeek: 1,
+                startMin: 990,
+                endMin: 1035,
+                active: true,
+              },
+              {
+                id: "slot-thu",
+                label: "Thursday Block T",
+                dayOfWeek: 4,
+                startMin: 970,
+                endMin: 1015,
+                active: true,
+              },
+            ],
+            isLoading: false,
+            error: null,
+            refetch: mocks.refetch,
+          }),
+        },
         createRoom: mutation("createRoom"),
         updateRoom: mutation("updateRoom"),
+        updateRoomAvailability: mutation("updateRoomAvailability"),
         deleteRoom: mutation("deleteRoom"),
         reorderRooms: mutation("reorderRooms"),
         createRoomUnavailability: mutation("createBlock"),
@@ -473,4 +503,58 @@ it("retains the applied receipt when refresh removes the room card", async () =>
   );
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("selects allowed catalog time slots and saves room availability", async () => {
+  show();
+  expand();
+  fireEvent.click(
+    screen.getByRole("radio", { name: en.admin.rooms.selectedSlotsOption }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /Thursday Block T/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.saveAvailability }),
+  );
+  expect(mocks.calls).toEqual([
+    {
+      operation: "updateRoomAvailability",
+      input: {
+        roomId: "room",
+        restrictToAllowedSlots: true,
+        allowedSlotIds: ["slot-thu"],
+      },
+    },
+  ]);
+  await waitFor(() => expect(mocks.invalidate).toHaveBeenCalled());
+});
+
+it("retains the available-slots draft after a rejected write and resets on Cancel without writing", () => {
+  mocks.writeError = {
+    message:
+      "That room already has a planned booking outside the selected available time slots.",
+  };
+  show();
+  expand();
+  fireEvent.click(
+    screen.getByRole("radio", { name: en.admin.rooms.selectedSlotsOption }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /Monday Block A/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.saveAvailability }),
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    "outside the selected available time slots",
+  );
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /Monday Block A/,
+    }).checked,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: en.admin.rooms.cancel }));
+  expect(
+    screen.getByRole<HTMLInputElement>("radio", {
+      name: en.admin.rooms.allSlotsOption,
+    }).checked,
+  ).toBe(true);
+  expect(mocks.calls).toHaveLength(1);
 });

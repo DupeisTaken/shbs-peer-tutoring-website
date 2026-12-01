@@ -59,6 +59,19 @@ function fixture(
     blocks?: string[];
     users?: { id: string; tutorId: string | null; studentId: string | null }[];
     ownership?: { tuteeId: string; userId: string }[];
+    rooms?: {
+      id: string;
+      restrictToAllowedSlots: boolean;
+      allowedSlots: {
+        slotId: string;
+        slot: {
+          active: boolean;
+          dayOfWeek: number;
+          startMin: number;
+          endMin: number;
+        };
+      }[];
+    }[];
   } = {},
 ) {
   // Supply the new raw read with the same canonical evidence as the legacy
@@ -127,7 +140,20 @@ function fixture(
         ]),
     },
     room: {
-      findMany: vi.fn().mockResolvedValue([{ id: "a" }, { id: "b" }]),
+      findMany: vi.fn().mockResolvedValue(
+        options.rooms ?? [
+          { id: "a", restrictToAllowedSlots: false, allowedSlots: [] },
+          { id: "b", restrictToAllowedSlots: false, allowedSlots: [] },
+        ],
+      ),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        (
+          options.rooms ?? [
+            { id: "a", restrictToAllowedSlots: false, allowedSlots: [] },
+            { id: "b", restrictToAllowedSlots: false, allowedSlots: [] },
+          ]
+        ).find((room) => room.id === where.id) ?? null,
+      ),
       count: vi.fn().mockResolvedValue(1),
     },
     pairing: {
@@ -481,5 +507,52 @@ describe("automatic room ranking", () => {
       expect.objectContaining({ userId: "admin" }) as unknown,
       expect.objectContaining({ userId: "head" }) as unknown,
     ] });
+  });
+  it("skips rooms restricted to other catalog time slots during automatic and fixed allocation", async () => {
+    const { db } = fixture([], {
+      rooms: [
+        {
+          id: "a",
+          restrictToAllowedSlots: true,
+          allowedSlots: [
+            {
+              slotId: "other-slot",
+              slot: { active: true, dayOfWeek: 4, startMin: 970, endMin: 1015 },
+            },
+          ],
+        },
+        {
+          id: "b",
+          restrictToAllowedSlots: true,
+          allowedSlots: [
+            {
+              slotId: "mon-slot",
+              slot: { active: true, dayOfWeek: 1, startMin: 600, endMin: 660 },
+            },
+          ],
+        },
+      ],
+    });
+    expect(
+      (
+        await allocateRoom(
+          db,
+          { ...schedule, timeSlotId: "mon-slot" },
+          {},
+          current,
+        )
+      ).roomId,
+    ).toBe("b");
+    await expect(
+      allocateRoom(
+        db,
+        { ...schedule, timeSlotId: "mon-slot" },
+        { roomMode: "FIXED", roomId: "a" },
+        current,
+      ),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "That room is unavailable during the selected time.",
+    });
   });
 });

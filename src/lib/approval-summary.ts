@@ -126,6 +126,7 @@ export const approvalSummaryContexts: Record<string, readonly string[]> = {
   "admin.deleteTimeSlot": ["id"],
   "admin.createRoom": [],
   "admin.updateRoom": ["id"],
+  "admin.updateRoomAvailability": ["roomId"],
   "admin.deleteRoom": ["id"],
   "admin.createRoomUnavailability": ["roomId"],
   "admin.updateRoomUnavailability": ["id"],

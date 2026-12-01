@@ -397,23 +397,17 @@ export function AttendanceForm({
                     // rendered conditions above subscribe independently.
                     const values = getValues();
                     const day = new Date(values.date).getUTCDay() || 7;
-                    const occupied =
-                      !!schedule.data?.pairings.some(
-                        (p) =>
-                          p.id !== selectedPairing.id &&
-                          !mergeIds.includes(p.id) &&
-                          p.roomId === roomId &&
-                          p.dayOfWeek === day &&
-                          p.startMin < hmToMin(values.endTime || "00:00") &&
-                          p.endMin > hmToMin(values.startTime || "24:00"),
-                      ) ||
-                      schedule.data?.blocks.some(
-                        (b) =>
-                          b.roomId === roomId &&
-                          b.dayOfWeek === day &&
-                          b.startMin < hmToMin(values.endTime || "00:00") &&
-                          b.endMin > hmToMin(values.startTime || "24:00"),
-                      );
+                    // Recurring room bans apply to weekly pairing scheduling only;
+                    // attendance warns only when another pairing occupies the room.
+                    const occupied = !!schedule.data?.pairings.some(
+                      (p) =>
+                        p.id !== selectedPairing.id &&
+                        !mergeIds.includes(p.id) &&
+                        p.roomId === roomId &&
+                        p.dayOfWeek === day &&
+                        p.startMin < hmToMin(values.endTime || "00:00") &&
+                        p.endMin > hmToMin(values.startTime || "24:00"),
+                    );
                     if (
                       occupied &&
                       !(await confirm({

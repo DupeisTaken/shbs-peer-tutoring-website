@@ -1052,20 +1052,8 @@ async function validateTarget(
         "CONFLICT",
       );
   }
-  if (
-    window.roomId &&
-    (publication
-      ? publication.roomBlocked
-      : await tx.roomUnavailability.findFirst({
-          where: {
-            roomId: window.roomId,
-            dayOfWeek: weekday,
-            startMin: { lt: window.endMin },
-            endMin: { gt: window.startMin },
-          },
-        }))
-  )
-    fail("That room is blocked during this time.", "CONFLICT");
+  // Recurring room bans and allowed-slot restrictions govern weekly pairing
+  // scheduling only; one-off dated sessions and reschedules check physical occupancy.
   const recurringCandidates = recurring.filter((pairing) => {
     if (pairing.startMin + 45 <= window.startMin) return false;
     const own =

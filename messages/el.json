@@ -1538,10 +1538,10 @@
       "end": "Λήξη",
       "addSlot": "Προσθήκη θυρίδας",
       "propagationTitle": "Οι αλλαγές προγράμματος συγχρονίζονται αυτόματα",
-      "propagationNote": "Choose whether a time change updates only current and future schedules or also corrects past attendance. Tutor and room conflicts still prevent saving. Changing only the weekday leaves past attendance unchanged.",
-      "preserveHistory": "Preserve past attendance and completed periods",
-      "preserveHistoryHelp": "Update current and future linked schedules. Past attendance, service hours, attendance flags and completed periods stay unchanged.",
-      "correctHistoryHelp": "Correct linked schedules in all periods and past attendance. Service hours and attendance flags recalculate; overlapping changes are blocked.",
+      "propagationNote": "Επιλέξτε αν η αλλαγή ώρας ενημερώνει μόνο το τρέχον και μελλοντικό πρόγραμμα ή αν διορθώνει και προηγούμενες παρουσίες. Οι συγκρούσεις εκπαιδευτών ή αιθουσών εξακολουθούν να εμποδίζουν την αποθήκευση. Η αλλαγή μόνο της ημέρας δεν μεταβάλλει τις προηγούμενες παρουσίες.",
+      "preserveHistory": "Διατήρηση παλαιών παρουσιών και ολοκληρωμένων περιόδων",
+      "preserveHistoryHelp": "Ενημερώνει τα τρέχοντα και μελλοντικά συνδεδεμένα προγράμματα. Οι παλαιές παρουσίες, οι ώρες, οι επισημάνσεις και οι ολοκληρωμένες περίοδοι παραμένουν αμετάβλητες.",
+      "correctHistoryHelp": "Διορθώνει τα συνδεδεμένα προγράμματα όλων των περιόδων και τις παλαιές παρουσίες. Οι ώρες και οι επισημάνσεις επανυπολογίζονται· οι επικαλύψεις απορρίπτονται.",
       "colLabel": "Ετικέτα",
       "colDay": "Ημέρα",
       "colTime": "Ώρα",
@@ -1568,7 +1568,7 @@
       "hidePeriods": "Απόκρυψη αποκλεισμών",
       "blockCount": "{count} αποκλεισμένες περίοδοι",
       "noBlocks": "Χωρίς αποκλεισμούς",
-      "recurringHelp": "Οι περίοδοι επαναλαμβάνονται εβδομαδιαία, στη ζώνη ώρας του προγράμματος.",
+      "recurringHelp": "Προαιρετικές επαναλαμβανόμενες εβδομαδιαίες φραγές για προγραμματισμό αντιστοιχίσεων (ζώνη ώρας προγράμματος). Μεμονωμένες συνεδρίες και καταγεγραμμένες παρουσίες δεν περιορίζονται.",
       "noBlocksHelp": "Δεν υπάρχουν εβδομαδιαίοι αποκλεισμοί. Οι υπάρχουσες κρατήσεις ισχύουν.",
       "noReason": "Δεν δόθηκε αιτία",
       "addPeriod": "Προσθήκη αποκλεισμού",
@@ -1600,11 +1600,11 @@
       "confirmDeleteRoom": "Διαγραφή της αίθουσας «{name}»;",
       "viewerHelp": "Προβολή εβδομαδιαίων αποκλεισμών. Ο λογαριασμός σας δεν μπορεί να αλλάξει τη διαθεσιμότητα.",
       "coordinatorHelp": "Ζητήστε προσθήκη, επεξεργασία ή αφαίρεση. Κάθε αίτημα πρέπει να εγκριθεί από Admin ή Head.",
-      "adminHelp": "Προσθέστε, επεξεργαστείτε ή αφαιρέστε αποκλεισμούς. Δεν επιτρέπονται επικαλύψεις ή συγκρούσεις με τρέχουσες κρατήσεις.",
+      "adminHelp": "Επιλέξτε διαθέσιμες θυρίδες καταλόγου ή προσθέστε προαιρετικές επαναλαμβανόμενες περιόδους φραγής για εβδομαδιαίες αντιστοιχίσεις. Δεν επιτρέπονται συγκρούσεις με τρέχουσες κρατήσεις.",
       "loading": "Φόρτωση αιθουσών…",
       "retry": "Δοκιμή ξανά",
       "title": "Αίθουσες",
-      "description": "Προσθέστε αίθουσες και σημειώστε επαναλαμβανόμενες περιόδους όταν δεν είναι διαθέσιμες. Οι αποκλεισμένες περίοδοι εμφανίζονται στο πλέγμα αιθουσών αντιστοιχίσεων.",
+      "description": "Προσθέστε αίθουσες, επιλέξτε ποιες θυρίδες καταλόγου επιτρέπονται για επαναλαμβανόμενες αντιστοιχίσεις και προαιρετικά προσθέστε επαναλαμβανόμενες περιόδους φραγής.",
       "deleteRoom": "Διαγραφή αίθουσας",
       "colName": "Όνομα",
       "colBlackouts": "Περίοδοι αποκλεισμού",
@@ -1621,7 +1621,18 @@
       "empty": "Δεν υπάρχουν ακόμη αίθουσες.",
       "deleteConsequence": "This removes the room and its blocked periods. Rooms currently used by pairings cannot be deleted.",
       "deleteRequestConsequence": "This submits a deletion request for management review. The room and its assignments remain unchanged until approval.",
-      "editDetails": "Επεξεργασία στοιχείων"
+      "editDetails": "Επεξεργασία στοιχείων",
+      "availableSlotsTitle": "Διαθέσιμες χρονικές θυρίδες",
+      "availableSlotsHelp": "Επιλέξτε αν οι επαναλαμβανόμενες εβδομαδιαίες αντιστοιχίσεις μπορούν να χρησιμοποιούν όλες τις θυρίδες καταλόγου ή μόνο επιλεγμένες. Μεμονωμένες συνεδρίες και καταγεγραμμένες παρουσίες δεν περιορίζονται.",
+      "allSlotsOption": "Όλες οι θυρίδες καταλόγου",
+      "selectedSlotsOption": "Μόνο επιλεγμένες θυρίδες",
+      "allSlotsAllowed": "Όλες οι θυρίδες",
+      "allowedSlotCount": "{count, plural, one {# διαθέσιμη θυρίδα} other {# διαθέσιμες θυρίδες}}",
+      "selectedSlotsSummary": "Επιλέχθηκαν {selected} από {total} θυρίδες",
+      "selectAllSlots": "Επιλογή όλων",
+      "clearAllSlots": "Καθαρισμός",
+      "noCatalogSlots": "Δεν υπάρχουν ακόμη ενεργές θυρίδες στον κατάλογο.",
+      "saveAvailability": "Αποθήκευση διαθέσιμων θυρίδων"
     },
     "courses": {
       "title": "Μαθήματα & Επίπεδα",
@@ -3726,7 +3737,7 @@
         "active": "Ενεργός",
         "dayOfWeek": "Ημέρα εβδομάδας",
         "startMin": "Ώρα έναρξης",
-        "preserveHistory": "Preserve past attendance and completed periods",
+        "preserveHistory": "Διατήρηση παλαιών παρουσιών και ολοκληρωμένων περιόδων",
         "endMin": "Ώρα λήξης",
         "date": "Ημερομηνία",
         "endDate": "Ημερομηνία λήξης συμπεριλαμβανομένη",
@@ -3855,7 +3866,9 @@
         "from": "Ημερομηνία έναρξης",
         "to": "Ημερομηνία λήξης",
         "originalFrom": "Προηγούμενη ημερομηνία έναρξης",
-        "originalTo": "Προηγούμενη ημερομηνία λήξης"
+        "originalTo": "Προηγούμενη ημερομηνία λήξης",
+        "restrictToAllowedSlots": "Περιορισμός σε επιλεγμένες θυρίδες",
+        "allowedSlotIds": "Διαθέσιμες χρονικές θυρίδες"
       },
       "values": {
         "ACTIVE": "Ενεργός",
@@ -4098,7 +4111,8 @@
         "student_setCalendarHoliday": "Προσθήκη διαστήματος σχολικής αργίας",
         "student_updateCalendarHoliday": "Επεξεργασία διαστήματος σχολικής αργίας",
         "student_resetCalendarHoliday": "Επαναφορά διαστήματος σχολικής αργίας",
-        "home_setAboutMode": "Εναλλαγή λειτουργίας σελίδας Σχετικά"
+        "home_setAboutMode": "Εναλλαγή λειτουργίας σελίδας Σχετικά",
+        "admin_updateRoomAvailability": "Ενημέρωση διαθέσιμων θυρίδων αίθουσας"
       },
       "decisionRequestHelp": "Η «Έγκριση και εφαρμογή» εκτελεί την αιτούμενη ενέργεια, ακόμη και αν αυτή είναι απόρριψη. Η «Απόρριψη με σχόλια» απορρίπτει την πρόταση χωρίς αλλαγές. Προσθέστε σημείωση που εξηγεί την απόφασή σας.",
       "confirmPassword": "Επιβεβαιώστε τον κωδικό πρόσβασης του λογαριασμού σας",
@@ -4373,7 +4387,8 @@
         "MonthlyHoursReport": "Μηνιαία αναφορά ωρών υπηρεσίας",
         "SchoolHoursSchedule": "Πρόγραμμα αναφορών σχολείου",
         "SchoolHoursReport": "Ατομική αναφορά ωρών προς το σχολείο",
-        "ProgramCalendarPolicyRevision": "Αναθεώρηση πολιτικής ημερομηνιών διδασκαλίας"
+        "ProgramCalendarPolicyRevision": "Αναθεώρηση πολιτικής ημερομηνιών διδασκαλίας",
+        "RoomAllowedSlot": "Διαθέσιμη θυρίδα αίθουσας"
       },
       "fields": {
         "importedAt": "Χρόνος εισαγωγής",
@@ -4641,7 +4656,7 @@
         "sourceQuarter": "Αρχική περίοδος προγράμματος",
         "startDate": "Ημερομηνία έναρξης",
         "startMin": "Ώρα έναρξης",
-        "preserveHistory": "Preserve past attendance and completed periods",
+        "preserveHistory": "Διατήρηση παλαιών παρουσιών και ολοκληρωμένων περιόδων",
         "state": "Κατάσταση εγγραφής",
         "status": "Κατάσταση",
         "subject": "Μάθημα",
@@ -4770,7 +4785,9 @@
         "schoolHoursReport": "Αναφορά σχολείου",
         "schedulingEffect": "Επίδραση στον προγραμματισμό",
         "tutoringPauseSuppressed": "Παύση τακτικής διδασκαλίας",
-        "recipientLabels": "Ετικέτες παραληπτών"
+        "recipientLabels": "Ετικέτες παραληπτών",
+        "restrictToAllowedSlots": "Περιορισμός σε επιλεγμένες θυρίδες",
+        "allowedSlotIds": "Διαθέσιμες χρονικές θυρίδες"
       },
       "enums": {
         "Role": {

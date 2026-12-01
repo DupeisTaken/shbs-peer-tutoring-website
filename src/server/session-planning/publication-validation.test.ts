@@ -416,7 +416,9 @@ describe("fresh initial-publication validation snapshot", () => {
           endMin: 451,
         },
       });
-      expect((await read()).roomBlocked).toBe(true);
+      // Recurring room bans apply to recurring weekly pairing scheduling only,
+      // not dated session publication.
+      expect((await read()).roomBlocked).toBe(false);
       await tx.schoolCalendarDay.update({
         where: { date: f.input.date },
         data: { isSchoolDay: false, timetableWeekday: null },

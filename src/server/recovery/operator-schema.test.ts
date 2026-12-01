@@ -560,4 +560,38 @@ describe("static operator recovery schema review", () => {
       metadata.enums,
     )).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
   });
+  it("accepts the complete per-room allowed-slots bundle while rejecting partial or mistyped additions", () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    const bundle = [
+      { table_name: "Room", column_name: "restrictToAllowedSlots", udt_name: "bool" },
+      { table_name: "RoomAllowedSlot", column_name: "createdAt", udt_name: "timestamp" },
+      { table_name: "RoomAllowedSlot", column_name: "roomId", udt_name: "text" },
+      { table_name: "RoomAllowedSlot", column_name: "slotId", udt_name: "text" },
+    ];
+    for (const base of [
+      metadata.columns,
+      metadata.identityColumns,
+      metadata.legacyDeclineColumns,
+      metadata.identityLegacyDeclineColumns,
+    ]) {
+      expect(assertReviewedRecoverySchema([...base, ...bundle], metadata.enums))
+        .toEqual(assertReviewedRecoverySchema(base, metadata.enums));
+      expect(() =>
+        assertReviewedRecoverySchema([...base, ...bundle.slice(1)], metadata.enums),
+      ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      expect(() =>
+        assertReviewedRecoverySchema(
+          [
+            ...base,
+            ...bundle.map((col) =>
+              col.column_name === "restrictToAllowedSlots"
+                ? { ...col, udt_name: "text" }
+                : col,
+            ),
+          ],
+          metadata.enums,
+        ),
+      ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+    }
+  });
 });

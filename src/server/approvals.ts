@@ -1299,6 +1299,7 @@ export async function proposalTargets(
     ["Tutee", "TuteeRemovalRequest", "tuteeId"],
     ["Tutee", "DisciplinaryCard", "tuteeId"],
     ["TimeSlot", "Pairing", "timeSlotId"],
+    ["Room", "RoomAllowedSlot", "roomId"],
     ["Room", "RoomUnavailability", "roomId"],
     ["TutorMeeting", "MeetingAttendance", "meetingId"],
     ["NewsPost", "NewsTranslation", "postId"],
@@ -1325,7 +1326,14 @@ export async function proposalTargets(
       const rows = await client.$queryRaw<unknown[]>(
         Prisma.sql`SELECT ${Prisma.raw(childFields)} AS record FROM ${Prisma.raw('"' + child + '"')} t WHERE ${Prisma.raw('"' + field + '"')} IN (${Prisma.join([...values])}) ORDER BY to_jsonb(t)::text`,
       );
-      if (!["TuteeRequestInvalidity", "LegacySignupDecline"].includes(child) || rows.length)
+      if (
+        ![
+          "TuteeRequestInvalidity",
+          "LegacySignupDecline",
+          "RoomAllowedSlot",
+        ].includes(child) ||
+        rows.length
+      )
         targets[`${parent}.${child}`] = rows;
     }
   }
