@@ -26,7 +26,14 @@ import {
   ProfilePolicyHint,
   OfferedGradeSelect,
 } from "~/app/_components/profile-policy";
-import { InvitationReceipt } from "../register/invitation-receipt";
+import {
+  InvitationReceipt,
+  type InvitationReceiptData,
+} from "../register/invitation-receipt";
+import {
+  OnboardingRequiredNotice,
+  SignedInSignupNotice,
+} from "~/app/_components/signed-in-signup-notice";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
 import { normalizeEmailCode, isEmailCodeFormat } from "~/lib/registration-code";
 import { api, type RouterOutputs } from "~/trpc/react";
@@ -39,9 +46,323 @@ type FormError = {
   data?: { retryAfterSeconds?: number | null } | null;
 };
 
+/** Signed-in verified accounts apply and check status directly without email challenges. */
+function SignedInCrewSignup() {
+  const t = useTranslations("public.crewSignup");
+  const signedInCopy = useTranslations("public.signedInSignup");
+  const shared = useTranslations();
+  const policy = useProfilePolicy();
+  const statusQuery = api.crew.myApplication.useQuery();
+  const submitSignedIn = api.crew.submitSignedInApplication.useMutation({
+    onSuccess: () => {
+      void statusQuery.refetch();
+    },
+  });
+  const claimInvitation = api.crew.claimMyInvitation.useMutation();
+  const [grade, setGrade] = useState("");
+  const [gradeTouched, setGradeTouched] = useState(false);
+  const [contact, setContact] = useState("");
+  const [message, setMessage] = useState("");
+  const [claimedReceipt, setClaimedReceipt] =
+    useState<InvitationReceiptData | null>(null);
+  const admitted = useRef(false);
+
+  const account = statusQuery.data;
+  if (
+    account?.ready &&
+    account.gradeLevel &&
+    !gradeTouched &&
+    !grade
+  ) {
+    setGrade(account.gradeLevel);
+    setGradeTouched(true);
+  }
+
+  if (statusQuery.isLoading && !account) {
+    return (
+      <p role="status" className="card p-6">
+        {shared("workflows.loading")}
+      </p>
+    );
+  }
+
+  if (statusQuery.isError && !account) {
+    return (
+      <section className="card space-y-4 p-6">
+        <p role="alert">{shared("public.signupFormLoadFailed")}</p>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={() => void statusQuery.refetch()}
+        >
+          {shared("survey.retry")}
+        </Button>
+      </section>
+    );
+  }
+
+  if (!account) {
+    return <PublicCrewSignupForm signedIn />;
+  }
+
+  if (account.needsOnboarding) {
+    return <OnboardingRequiredNotice />;
+  }
+
+  if (account.crewStatus === "ACTIVE") {
+    return (
+      <InlineNotice
+        tone="success"
+        announcement="status"
+        action={
+          <Link href="/patrol" className="btn-primary">
+            {signedInCopy("openPatrol")}
+          </Link>
+        }
+      >
+        <p>{signedInCopy("crewAlreadyActive")}</p>
+      </InlineNotice>
+    );
+  }
+
+  if (account.crewStatus === "OPTED_OUT") {
+    return (
+      <InlineNotice
+        announcement="status"
+        action={
+          <Link href="/student?view=account" className="btn-primary">
+            {signedInCopy("openAccountSettings")}
+          </Link>
+        }
+      >
+        <p>{signedInCopy("crewOptedOut")}</p>
+      </InlineNotice>
+    );
+  }
+
+  if (account.crewStatus === "INACTIVE") {
+    return (
+      <InlineNotice tone="warning" announcement="status">
+        <p>{signedInCopy("crewSuspended")}</p>
+      </InlineNotice>
+    );
+  }
+
+  if (claimedReceipt) {
+    return (
+      <div className="card space-y-4 p-6">
+        <InvitationReceipt
+          key={claimedReceipt.invitationId}
+          invitation={claimedReceipt}
+        />
+      </div>
+    );
+  }
+
+  if (
+    account.application?.status === "PENDING" ||
+    submitSignedIn.isSuccess
+  ) {
+    return (
+      <div className="card space-y-4 p-6">
+        <SignedInSignupNotice
+          name={account.name}
+          email={account.email}
+          returnTo="/crew-signup"
+        />
+        <InlineNotice tone="info" announcement="status">
+          <p className="font-semibold">{t("statuses.PENDING.title")}</p>
+          <p className="mt-1">{t("statuses.PENDING.body")}</p>
+        </InlineNotice>
+        <FormActions>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={statusQuery.isFetching}
+            onClick={() => void statusQuery.refetch()}
+          >
+            {t("refreshStatus")}
+          </Button>
+        </FormActions>
+      </div>
+    );
+  }
+
+  if (account.application?.status === "ACCEPTED") {
+    const stateKey = account.application.invitationState ?? "UNAVAILABLE";
+    return (
+      <div className="card space-y-4 p-6">
+        <SignedInSignupNotice
+          name={account.name}
+          email={account.email}
+          returnTo="/crew-signup"
+        />
+        <InlineNotice
+          tone={stateKey === "AVAILABLE" ? "success" : "warning"}
+          announcement="status"
+        >
+          <p className="font-semibold">{t(`statuses.${stateKey}.title`)}</p>
+          <p className="mt-1">{t(`statuses.${stateKey}.body`)}</p>
+        </InlineNotice>
+        {claimInvitation.error && (
+          <p role="alert" className="text-sm text-red-700">
+            <CaptchaError error={claimInvitation.error} />
+          </p>
+        )}
+        <FormActions>
+          {stateKey === "AVAILABLE" && (
+            <Button
+              type="button"
+              variant="primary"
+              disabled={claimInvitation.isPending}
+              onClick={async () => {
+                if (admitted.current || claimInvitation.isPending) return;
+                admitted.current = true;
+                try {
+                  const receipt = await claimInvitation.mutateAsync();
+                  setClaimedReceipt(receipt);
+                } catch {
+                  // Mutation error renders inline above.
+                } finally {
+                  admitted.current = false;
+                }
+              }}
+            >
+              {signedInCopy("activateCrewAccess")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={statusQuery.isFetching || claimInvitation.isPending}
+            onClick={() => void statusQuery.refetch()}
+          >
+            {t("refreshStatus")}
+          </Button>
+        </FormActions>
+      </div>
+    );
+  }
+
+  const busy = submitSignedIn.isPending;
+  const gradeValid = !grade || policy.offeredGrades.includes(Number(grade));
+
+  return (
+    <div className="card space-y-5 p-6">
+      {account.application?.status === "REJECTED" && (
+        <InlineNotice tone="warning" announcement="status">
+          <p className="font-semibold">{t("statuses.REJECTED.title")}</p>
+          <p className="mt-1">{t("statuses.REJECTED.body")}</p>
+        </InlineNotice>
+      )}
+      <fieldset disabled={busy} aria-busy={busy} className="min-w-0">
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!gradeValid || busy || admitted.current) return;
+            admitted.current = true;
+            void submitSignedIn
+              .mutateAsync({
+                gradeLevel: grade.trim() ? Number(grade) : null,
+                preferredContact: contact.trim() || undefined,
+                message: message.trim() || undefined,
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                admitted.current = false;
+              });
+          }}
+        >
+          <FormSection title={shared("signupSections.identityTitle")} busy={busy}>
+            <SignedInSignupNotice
+              name={account.name}
+              email={account.email}
+              returnTo="/crew-signup"
+              disabled={busy}
+            />
+            {account.role === "VIEWER" && (
+              <InlineNotice tone="info" announcement="status">
+                {signedInCopy("viewerToCrewNote")}
+              </InlineNotice>
+            )}
+            <div>
+              <label className="label" htmlFor="crew-grade">
+                {t("fields.grade")}
+                <FieldRequirement state="optional" />
+              </label>
+              <OfferedGradeSelect
+                id="crew-grade"
+                value={grade}
+                onChange={(next) => {
+                  setGradeTouched(true);
+                  setGrade(next);
+                }}
+                offeredGrades={policy.offeredGrades}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="crew-contact">
+                {t("fields.contact")}
+                <FieldRequirement state="optional" />
+              </label>
+              <input
+                id="crew-contact"
+                value={contact}
+                maxLength={200}
+                onChange={(event) => setContact(event.target.value)}
+                className="input w-full"
+              />
+            </div>
+          </FormSection>
+          <FormSection
+            title={shared("signupSections.applicationTitle")}
+            busy={busy}
+          >
+            <div>
+              <label className="label" htmlFor="crew-message">
+                {t("fields.message")}
+                <FieldRequirement state="optional" />
+              </label>
+              <textarea
+                id="crew-message"
+                rows={3}
+                value={message}
+                maxLength={1000}
+                onChange={(event) => setMessage(event.target.value)}
+                className="textarea w-full"
+              />
+            </div>
+          </FormSection>
+          {submitSignedIn.error && (
+            <p role="alert" className="text-sm text-red-700">
+              <CaptchaError error={submitSignedIn.error} />
+            </p>
+          )}
+          <FormActions>
+            <Button
+              type="submit"
+              variant="primary"
+              className="w-full"
+              disabled={!gradeValid || busy}
+            >
+              {busy ? t("submitting") : signedInCopy("crewSubmit")}
+            </Button>
+          </FormActions>
+        </form>
+      </fieldset>
+    </div>
+  );
+}
+
 /** Verification submits a staged application for review; only an approved grant
  * yields a receipt. Checking existing applications also proves mailbox ownership. */
 export function CrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
+  if (signedIn) return <SignedInCrewSignup />;
+  return <PublicCrewSignupForm signedIn={false} />;
+}
+
+function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
   const t = useTranslations("public.crewSignup");
   const shared = useTranslations();
   const policy = useProfilePolicy();

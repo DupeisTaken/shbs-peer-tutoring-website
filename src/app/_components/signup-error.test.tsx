@@ -53,3 +53,20 @@ it.each([
     expect(screen.queryByText("SIGNUP_CREW_INVALID")).toBeNull();
   },
 );
+it.each([
+  ["en", en],
+  ["zh", zh],
+] as const)(
+  "translates EMAIL_VERIFICATION_REQUIRED in %s",
+  (locale, messages) => {
+    render(
+      <NextIntlClientProvider locale={locale} messages={messages}>
+        <SignupError error={{ message: "EMAIL_VERIFICATION_REQUIRED" }} />
+      </NextIntlClientProvider>,
+    );
+    expect(
+      screen.getByText(messages.public.signedInSignup.finishOnboarding),
+    ).toBeTruthy();
+    expect(screen.queryByText("EMAIL_VERIFICATION_REQUIRED")).toBeNull();
+  },
+);

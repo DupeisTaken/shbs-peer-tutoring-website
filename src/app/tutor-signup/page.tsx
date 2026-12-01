@@ -35,19 +35,27 @@ export default async function TutorSignupPage() {
         aria-label={t("public.tutorSignup.journey.title")}
         className="mb-6 grid gap-3 sm:grid-cols-3"
       >
-        {(["apply", "interview", "register"] as const).map((step, index) => (
-          <li
-            key={step}
-            className="rounded-lg border border-slate-200 bg-slate-50 p-4"
-          >
-            <p className="text-sm font-semibold text-slate-900">
-              {index + 1}. {t(`public.tutorSignup.journey.${step}`)}
-            </p>
-            <p className="muted mt-1">
-              {t(`public.tutorSignup.journey.${step}Help`)}
-            </p>
-          </li>
-        ))}
+        {(["apply", "interview", "register"] as const).map((step, index) => {
+          const title =
+            step === "register" && signedIn
+              ? t("public.signedInSignup.tutorJourneyActivate")
+              : t(`public.tutorSignup.journey.${step}`);
+          const help =
+            step === "register" && signedIn
+              ? t("public.signedInSignup.tutorJourneyActivateHelp")
+              : t(`public.tutorSignup.journey.${step}Help`);
+          return (
+            <li
+              key={step}
+              className="rounded-lg border border-slate-200 bg-slate-50 p-4"
+            >
+              <p className="text-sm font-semibold text-slate-900">
+                {index + 1}. {title}
+              </p>
+              <p className="muted mt-1">{help}</p>
+            </li>
+          );
+        })}
       </ol>
       <TutorSignupForm />
 

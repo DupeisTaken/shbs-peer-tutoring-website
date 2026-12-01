@@ -35,6 +35,7 @@ import { sendEmailWithReceipt, type DirectEmailReceipt } from "~/server/email/di
 import { emailOrigin } from "~/server/email/urls";
 import { getFeatures } from "~/server/program/features";
 import { lockAccountProfile } from "~/server/account-profile";
+import { resolveSignedInSignupAccount } from "./signed-in-signup";
 import { lockUsernameNamespace } from "./username";
 import { hashPasswordAsync } from "./password";
 import { normalizeRegCode, REG_CODE_ALPHABET, REG_CODE_LENGTH } from "./code";
@@ -701,6 +702,55 @@ export async function enterDisplayedInvitation(
       )
         throw invalid();
       await assertTutorRegistrationSource(tx, staff);
+      await assertCrewRegistrationSource(tx, staff);
+      if (input.userId) {
+        const resolved = await resolveSignedInSignupAccount(tx, input.userId);
+        const boundEmail = staff.email?.trim().toLowerCase() ?? null;
+        if (
+          resolved?.ready &&
+          (!boundEmail || resolved.verifiedEmails.includes(boundEmail))
+        ) {
+          await lockAccountProfile(tx, resolved.user.id);
+          const invitationEmail =
+            boundEmail ?? resolved.user.email.trim().toLowerCase();
+          const challengeHash = hashCode(
+            freshEmailCode([
+              staff.emailCodeHash,
+              staff.code ? hashCode(staff.code) : null,
+            ]),
+          );
+          const verifiedAt = new Date();
+          await tx.registrationCode.update({
+            where: { id: staff.id },
+            data: {
+              pendingEmail: invitationEmail,
+              emailCodeHash: challengeHash,
+              emailCodeExpiresAt: new Date(
+                Math.min(+staff.expiresAt, +verifiedAt + TTL),
+              ),
+              emailVerifiedAt: verifiedAt,
+              emailCodeAttempts: 0,
+            },
+          });
+          const delivered = await deliverAccountInvitation(tx, {
+            display: true,
+            kind: staff.kind,
+            email: invitationEmail,
+            sourceKey: `staff-signed-in:${staff.id}:${resolved.user.id}:${challengeHash}`,
+            source: {
+              type: "staff",
+              id: staff.id,
+              challenge: challengeHash,
+            },
+          });
+          return {
+            kind: "display" as const,
+            invitationId: delivered.invitationId,
+            proof: delivered.proof,
+            email: invitationEmail,
+          };
+        }
+      }
       return {
         kind: "staff" as const,
         invitationId: "",

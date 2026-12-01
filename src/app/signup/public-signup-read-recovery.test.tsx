@@ -35,12 +35,19 @@ vi.mock("~/trpc/react", async () => ({
       signupOptions: { useQuery: mocks.options },
       surveyPolicy: { useQuery: mocks.policy },
       submitSurvey: { useMutation: () => ({ mutateAsync: mocks.submit }) },
+      submitSignedInSurvey: {
+        useMutation: () => ({ mutateAsync: mocks.submit }),
+      },
       signupReceipt: { useMutation: () => ({ mutateAsync: mocks.receipt }) },
+      signedInSignupReceipt: {
+        useMutation: () => ({ mutateAsync: mocks.receipt }),
+      },
     },
     application: {
       options: { useQuery: mocks.options },
       policy: { useQuery: mocks.policy },
       submit: { useMutation: () => ({ mutate: mocks.submit }) },
+      submitSignedIn: { useMutation: () => ({ mutate: mocks.submit }) },
     },
   },
 }));

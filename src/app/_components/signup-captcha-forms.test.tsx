@@ -155,6 +155,12 @@ vi.mock("~/trpc/react", async () => ({
         }),
       },
       submitSurvey: { useMutation: () => useFeatureMutation(mocks.survey) },
+      submitSignedInSurvey: {
+        useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+      },
+      signedInSignupReceipt: {
+        useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+      },
     },
     viewer: {
       start: {

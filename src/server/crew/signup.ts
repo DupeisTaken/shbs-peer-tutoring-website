@@ -9,6 +9,12 @@ import {
   configuredLegacyIntakeName,
 } from "~/server/program/name-fields";
 import { recordAudit } from "~/server/audit/log";
+import { lockAccountProfile } from "~/server/account-profile";
+import {
+  canonicalAccountDisplayName,
+  resolveSignedInSignupAccount,
+} from "~/server/auth/signed-in-signup";
+import { requireSchoolParticipation } from "~/server/school-departure";
 import {
   deliverAccountInvitation,
   invitationEmailOwner,
@@ -49,6 +55,12 @@ export const CREW_CODE_TTL_MINUTES = 15;
 const MAX_ATTEMPTS = 6;
 const invalid = () =>
   new TRPCError({ code: "BAD_REQUEST", message: "SIGNUP_CREW_INVALID" });
+
+export const signedInCrewApplicationInput = z.object({
+  gradeLevel: z.number().int().min(1).max(12).nullable().optional(),
+  preferredContact: z.string().trim().max(200).optional(),
+  message: z.string().trim().max(1000).optional(),
+});
 
 export const crewApplicationInput = z.object({
   ...optionalPersonNameFields,
@@ -524,4 +536,309 @@ export async function decideCrewApplication(
     );
   }
   return { ok: outcome.ok, code: outcome.code };
+}
+
+/**
+ * Signed-in verified accounts submit Crew applications directly under their canonical
+ * identity without entering an email address, solving CAPTCHA, or verifying a mailbox code.
+ */
+export async function submitSignedInCrewApplication(
+  client: DomainDb,
+  userId: string,
+  rawInput: z.infer<typeof signedInCrewApplicationInput>,
+) {
+  const input = signedInCrewApplicationInput.parse(rawInput);
+  return inTransaction(client, async (tx) => {
+    await lockUsernameNamespace(tx);
+    await assertEnabled(tx);
+    await lockAccountProfile(tx, userId);
+
+    const resolved = await resolveSignedInSignupAccount(tx, userId);
+    if (!resolved) throw new TRPCError({ code: "FORBIDDEN" });
+    if (!resolved.ready) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "EMAIL_VERIFICATION_REQUIRED",
+      });
+    }
+    const { user, verifiedEmails } = resolved;
+    await requireSchoolParticipation(tx, user.id);
+
+    if (user.crewStatus === "ACTIVE") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "You are already an active Crew member.",
+      });
+    }
+    if (user.crewStatus === "OPTED_OUT") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Request Crew reentry from your account.",
+      });
+    }
+    if (user.crewStatus === "INACTIVE") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Ask Head to review suspended participation.",
+      });
+    }
+
+    await assertOfferedGrade(tx, input.gradeLevel);
+
+    const existing = await tx.crewApplication.findFirst({
+      where: {
+        OR: verifiedEmails.map((address) => ({
+          email: { equals: address, mode: "insensitive" as const },
+        })),
+        status: "PENDING",
+      },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+    if (existing) {
+      return {
+        ok: true as const,
+        status: "PENDING" as const,
+        applicationId: existing.id,
+        alreadyPending: true,
+      };
+    }
+
+    const displayName = canonicalAccountDisplayName(user);
+    const canonicalEmail = user.email.trim().toLowerCase();
+    const application = await tx.crewApplication.create({
+      data: {
+        firstName: user.firstName,
+        lastName: user.lastName,
+        preferredName: user.preferredName,
+        alternativeNames: user.alternativeNames,
+        name: displayName,
+        email: canonicalEmail,
+        emailLocale: normalizeEmailLocale(user.emailLocale),
+        gradeLevel: input.gradeLevel ?? null,
+        preferredContact: optionalText(input.preferredContact),
+        message: optionalText(input.message),
+      },
+    });
+    await recordAudit(
+      {
+        userId: user.id,
+        userName: displayName,
+        role: user.role,
+        action: "Submitted signed-in crew application",
+        entity: "CrewApplication",
+        entityId: application.id,
+        operation: "crew.submitSignedInApplication",
+        before: {},
+        after: application,
+      },
+      tx,
+    );
+    await notifyAdmins(
+      {
+        ...notificationInAppEvent("crew_application_pending", undefined, {
+          en: `${displayName} applied to join the crew.`,
+          zh: `${displayName} 申请加入巡查队。`,
+        }),
+        title: "New crew application awaiting management review",
+        body: `${displayName} applied to join the crew.`,
+        link: managementReviewSourceLink("CrewApplication", application.id),
+      },
+      undefined,
+      tx,
+    );
+    return {
+      ok: true as const,
+      status: "PENDING" as const,
+      applicationId: application.id,
+      alreadyPending: false,
+    };
+  });
+}
+
+/** Live Crew application status for an authenticated user without mailbox verification. */
+export async function getSignedInCrewStatus(client: DomainDb, userId: string) {
+  return inTransaction(client, async (tx) => {
+    await assertEnabled(tx);
+    const resolved = await resolveSignedInSignupAccount(tx, userId);
+    if (!resolved) return null;
+    if (!resolved.ready) {
+      return {
+        ready: false as const,
+        needsOnboarding: true as const,
+      };
+    }
+    const { user, verifiedEmails } = resolved;
+    const application = await tx.crewApplication.findFirst({
+      where: {
+        OR: verifiedEmails.map((address) => ({
+          email: { equals: address, mode: "insensitive" as const },
+        })),
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        status: true,
+        createdAt: true,
+        decidedAt: true,
+      },
+    });
+    let invitationState:
+      | "AVAILABLE"
+      | "USED"
+      | "EXPIRED"
+      | "UNAVAILABLE"
+      | null = null;
+    if (application?.status === "ACCEPTED") {
+      const now = new Date();
+      const active = await tx.registrationCode.findFirst({
+        where: {
+          crewApplicationId: application.id,
+          kind: "CREW",
+          usedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: MAX_CODE_ATTEMPTS },
+        },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, usedAt: true, expiresAt: true, attempts: true },
+      });
+      const candidate =
+        active ??
+        (await tx.registrationCode.findFirst({
+          where: { crewApplicationId: application.id, kind: "CREW" },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, usedAt: true, expiresAt: true, attempts: true },
+        }));
+      if (!candidate) invitationState = "UNAVAILABLE";
+      else if (candidate.usedAt) invitationState = "USED";
+      else if (candidate.expiresAt <= now) invitationState = "EXPIRED";
+      else if (candidate.attempts >= MAX_CODE_ATTEMPTS)
+        invitationState = "UNAVAILABLE";
+      else invitationState = "AVAILABLE";
+    }
+    return {
+      ready: true as const,
+      needsOnboarding: false as const,
+      name: canonicalAccountDisplayName(user),
+      email: user.email,
+      role: user.role,
+      crewStatus: user.crewStatus,
+      gradeLevel:
+        user.academicProfile?.status === "REPORTED" &&
+        user.academicProfile.gradeLevel != null
+          ? String(user.academicProfile.gradeLevel)
+          : null,
+      application: application
+        ? {
+            id: application.id,
+            status: application.status,
+            createdAt: application.createdAt,
+            decidedAt: application.decidedAt,
+            invitationState,
+          }
+        : null,
+    };
+  });
+}
+
+/**
+ * Issue a pre-verified Crew invitation receipt for an accepted application belonging to
+ * the signed-in verified account, bypassing email entry and 4-digit mailbox challenges.
+ */
+export async function claimSignedInCrewInvitation(
+  client: DomainDb,
+  userId: string,
+) {
+  return inTransaction(client, async (tx) => {
+    await lockUsernameNamespace(tx);
+    await assertEnabled(tx);
+    await lockAccountProfile(tx, userId);
+
+    const resolved = await resolveSignedInSignupAccount(tx, userId);
+    if (!resolved) throw new TRPCError({ code: "FORBIDDEN" });
+    if (!resolved.ready) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "EMAIL_VERIFICATION_REQUIRED",
+      });
+    }
+    const { user, verifiedEmails } = resolved;
+    await requireSchoolParticipation(tx, user.id);
+    if (user.crewStatus === "INACTIVE") {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Ask Head to review suspended participation.",
+      });
+    }
+
+    const application = await tx.crewApplication.findFirst({
+      where: {
+        OR: verifiedEmails.map((address) => ({
+          email: { equals: address, mode: "insensitive" as const },
+        })),
+        status: "ACCEPTED",
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!application) throw invalid();
+
+    const now = new Date();
+    const candidate = await tx.registrationCode.findFirst({
+      where: {
+        crewApplicationId: application.id,
+        kind: "CREW",
+        usedAt: null,
+        expiresAt: { gt: now },
+        attempts: { lt: MAX_CODE_ATTEMPTS },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!candidate) throw invalid();
+
+    await tx.$queryRaw`SELECT id FROM "RegistrationCode" WHERE id = ${candidate.id} FOR UPDATE`;
+    const grant = await tx.registrationCode.findUnique({
+      where: { id: candidate.id },
+    });
+    if (
+      !grant ||
+      grant.usedAt ||
+      grant.expiresAt <= now ||
+      grant.attempts >= MAX_CODE_ATTEMPTS ||
+      grant.crewApplicationId !== application.id ||
+      grant.kind !== "CREW" ||
+      (grant.email && !verifiedEmails.includes(normalizedEmail(grant.email)))
+    ) {
+      throw invalid();
+    }
+
+    const invitationEmail = grant.email
+      ? normalizedEmail(grant.email)
+      : user.email.trim().toLowerCase();
+    const challengeHash = hashCode(
+      freshEmailCode([
+        grant.emailCodeHash,
+        grant.code ? hashCode(grant.code) : null,
+      ]),
+    );
+    const verifiedAt = new Date();
+    await tx.registrationCode.update({
+      where: { id: grant.id },
+      data: {
+        pendingEmail: invitationEmail,
+        emailCodeHash: challengeHash,
+        emailCodeExpiresAt: new Date(
+          Math.min(+grant.expiresAt, +verifiedAt + CREW_CODE_TTL_MINUTES * 60_000),
+        ),
+        emailVerifiedAt: verifiedAt,
+        emailCodeAttempts: 0,
+      },
+    });
+    return deliverAccountInvitation(tx, {
+      display: true,
+      kind: "CREW",
+      email: invitationEmail,
+      sourceKey: `crew-signed-in:${application.id}:${grant.id}:${challengeHash}`,
+      source: { type: "staff", id: grant.id, challenge: challengeHash },
+    });
+  });
 }

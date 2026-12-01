@@ -23,6 +23,11 @@ vi.mock("~/server/program/features", () => ({
 vi.mock("~/server/auth", () => ({
   auth: async () => (state.signedIn ? { user: { id: "test" } } : null),
 }));
+vi.mock("~/server/auth/signed-in-signup", () => ({
+  resolveSignedInSignupAccount: async () => null,
+  canonicalAccountDisplayName: () => "Signed-in User",
+  signedInWorkspaceHref: () => "/",
+}));
 vi.mock("next/headers", () => ({
   cookies: async () => ({
     has: () => state.expiredCookie,
