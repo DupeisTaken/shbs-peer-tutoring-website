@@ -196,7 +196,9 @@ it("renders authorized steps, named recovery directions and only accessible rela
     name: helpCopy.en.contents,
   });
   expect(within(contentsNav).queryAllByRole("link")).toHaveLength(0);
-  const contentsButtons = within(contentsNav).getAllByRole("button");
+  const contentsButtons = within(
+    within(contentsNav).getByRole("list"),
+  ).getAllByRole("button");
   expect(contentsButtons).toHaveLength(5);
   for (const button of contentsButtons) {
     const id = button.getAttribute("data-section-target")!;

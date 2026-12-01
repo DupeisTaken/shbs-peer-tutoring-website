@@ -272,3 +272,48 @@ it("SectionJumpLink intercepts plain clicks without altering the URL while prese
   }
   expect(preventedByLink).toBe(false);
 });
+
+it("toggles the mobile disclosure, closes on Escape, and collapses before measuring on selection", () => {
+  render(
+    <div>
+      <header data-sticky-header>Header</header>
+      <PageContentsNav label="Contents" items={sampleItems} />
+      <section id="story">Story</section>
+      <section id="how-it-works">How It Works</section>
+      <section id="get-involved">Get Involved</section>
+    </div>,
+  );
+
+  const nav = screen.getByRole("navigation", { name: "Contents" });
+  const toggle = within(nav).getByRole("button", { expanded: false });
+  expect(toggle.textContent).toContain("Story & Philosophy");
+
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+  // Escape closes the mobile disclosure and returns focus to the trigger.
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(toggle);
+
+  // Reopen and pick a section: disclosure collapses before scrollTo runs.
+  fireEvent.click(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  let expandedDuringScroll: string | null = null;
+  vi.mocked(window.scrollTo).mockImplementationOnce(
+    (optionsOrX?: ScrollToOptions | number) => {
+      expandedDuringScroll = toggle.getAttribute("aria-expanded");
+      const targetY =
+        typeof optionsOrX === "number" ? 0 : (optionsOrX?.top ?? 0);
+      scrollYValue = Math.max(0, targetY);
+    },
+  );
+
+  const howBtn = within(within(nav).getByRole("list")).getByRole("button", {
+    name: "How It Works",
+  });
+  fireEvent.click(howBtn);
+  expect(expandedDuringScroll).toBe("false");
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(toggle.textContent).toContain("How It Works");
+});

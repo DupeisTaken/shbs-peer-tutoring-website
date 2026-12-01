@@ -3,11 +3,14 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type MouseEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
+import { ChevronDownIcon } from "./icons";
 
 export type PageContentsItem = {
   id: string;
@@ -123,15 +126,42 @@ export function PageContentsNav({
   hasStickyHeader?: boolean;
   className?: string;
 }) {
+  const listId = useId();
   const [activeId, setActiveId] = useState<string | null>(
     () => items[0]?.id ?? null,
   );
+  const [mobileOpen, setMobileOpen] = useState(false);
   const resolvedActiveId =
     activeId && items.some((item) => item.id === activeId)
       ? activeId
       : (items[0]?.id ?? null);
+  const activeItem =
+    items.find((item) => item.id === resolvedActiveId) ?? items[0] ?? null;
+  const navRef = useRef<HTMLElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const manualLock = useRef(false);
   const lockedScrollY = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (navRef.current && !navRef.current.contains(event.target as Node)) {
+        setMobileOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+        toggleRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [mobileOpen]);
 
   useEffect(() => {
     if (!items.length) return;
@@ -198,7 +228,12 @@ export function PageContentsNav({
 
   const handleSelect = useCallback((id: string) => {
     manualLock.current = true;
-    setActiveId(id);
+    // Collapse the mobile drawer before measuring the target section so the
+    // collapsing bar never shifts the final scroll offset upward.
+    flushSync(() => {
+      setMobileOpen(false);
+      setActiveId(id);
+    });
     scrollToPageSection(id);
     lockedScrollY.current = typeof window === "undefined" ? 0 : window.scrollY;
   }, []);
@@ -208,13 +243,13 @@ export function PageContentsNav({
     : "";
   const surfaceClass =
     variant === "card"
-      ? "rounded-xl border border-slate-200 bg-white p-4"
-      : "";
+      ? "rounded-xl border border-slate-200 bg-white shadow-xs lg:p-4 lg:shadow-none"
+      : "rounded-xl border border-slate-200/90 bg-white shadow-xs lg:rounded-none lg:border-0 lg:bg-transparent lg:shadow-none";
   const navClass = [stickyClass, surfaceClass, className]
     .filter(Boolean)
     .join(" ");
 
-  const headingClass = "eyebrow mb-2.5 lg:mb-3";
+  const headingClass = "eyebrow hidden lg:mb-3 lg:block";
 
   const listItems = items.map((item) => {
     const active = resolvedActiveId === item.id;
@@ -226,10 +261,10 @@ export function PageContentsNav({
           aria-controls={item.id}
           aria-current={active ? "location" : undefined}
           onClick={() => handleSelect(item.id)}
-          className={`focus-visible:ring-accent-500 inline-flex min-h-11 cursor-pointer items-center rounded-full border px-3.5 py-2 text-left text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ml-px lg:flex lg:min-h-8 lg:w-full lg:rounded-none lg:border-y-0 lg:border-r-0 lg:border-l-2 lg:bg-transparent lg:py-1.5 lg:pr-2 lg:pl-3.5 lg:text-[13.5px] lg:leading-5 ${
+          className={`focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center rounded-lg px-3 py-2 text-left text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ml-px lg:min-h-8 lg:rounded-none lg:border-l-2 lg:bg-transparent lg:py-1.5 lg:pr-2 lg:pl-3.5 lg:text-[13.5px] lg:leading-5 ${
             active
-              ? "border-accent-500 bg-accent-50 text-accent-800 font-semibold lg:border-accent-600 lg:bg-transparent lg:text-accent-800"
-              : "border-slate-200 bg-white font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 lg:border-transparent lg:bg-transparent lg:font-normal lg:text-slate-600 lg:hover:border-slate-400 lg:hover:bg-transparent lg:hover:text-slate-900"
+              ? "bg-accent-50/80 text-accent-800 font-semibold lg:border-accent-600 lg:bg-transparent lg:text-accent-800"
+              : "font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 lg:border-transparent lg:font-normal lg:hover:border-slate-400 lg:hover:bg-transparent lg:hover:text-slate-900"
           }`}
         >
           {item.title}
@@ -238,20 +273,65 @@ export function PageContentsNav({
     );
   });
 
-  const listClass =
-    "flex flex-wrap gap-2 lg:block lg:space-y-0 lg:border-l lg:border-slate-200";
+  const listClass = `${
+    mobileOpen ? "block" : "hidden"
+  } space-y-0.5 border-t border-slate-100 p-1.5 lg:block lg:space-y-0 lg:border-t-0 lg:border-l lg:border-slate-200 lg:p-0`;
 
   return (
-    <nav aria-label={label} className={navClass}>
+    <nav ref={navRef} aria-label={label} className={navClass}>
+      <button
+        ref={toggleRef}
+        type="button"
+        aria-expanded={mobileOpen}
+        aria-controls={listId}
+        onClick={() => setMobileOpen((open) => !open)}
+        className="focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left transition-colors hover:bg-slate-50/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden lg:hidden"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            className="h-4 w-4 shrink-0 text-slate-400"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          >
+            <path d="M2.5 4h11M2.5 8h8M2.5 12h9.5" />
+          </svg>
+          <span className="shrink-0 text-xs font-semibold tracking-wider text-slate-600 uppercase">
+            {label}
+          </span>
+          {activeItem ? (
+            <>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span className="min-w-0 truncate text-sm font-medium text-slate-900">
+                {activeItem.title}
+              </span>
+            </>
+          ) : null}
+        </span>
+        <ChevronDownIcon
+          className={`h-4 w-4 shrink-0 text-slate-500 transition-transform duration-150 ${
+            mobileOpen ? "rotate-180" : ""
+          }`}
+        />
+      </button>
       {headingAs === "h2" ? (
         <h2 className={headingClass}>{label}</h2>
       ) : (
         <p className={headingClass}>{label}</p>
       )}
       {ordered ? (
-        <ol className={listClass}>{listItems}</ol>
+        <ol id={listId} className={listClass}>
+          {listItems}
+        </ol>
       ) : (
-        <ul className={listClass}>{listItems}</ul>
+        <ul id={listId} className={listClass}>
+          {listItems}
+        </ul>
       )}
     </nav>
   );

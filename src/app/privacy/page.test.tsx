@@ -41,7 +41,9 @@ it.each(["en", "zh", "fr", "custom"])(
     );
     const tocNav = screen.getByRole("navigation", { name: policy.contentsLabel });
     expect(within(tocNav).queryAllByRole("link")).toHaveLength(0);
-    const tocButtons = within(tocNav).getAllByRole("button");
+    const tocButtons = within(within(tocNav).getByRole("list")).getAllByRole(
+      "button",
+    );
     expect(tocButtons).toHaveLength(policy.sections.length + 1);
     for (const button of tocButtons) {
       const id = button.getAttribute("data-section-target")!;

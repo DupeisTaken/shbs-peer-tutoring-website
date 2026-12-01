@@ -99,7 +99,9 @@ it.each(["en", "zh", "fr", "custom"])(
     // Every in-page TOC control resolves to a section containing the heading without hash links.
     const tocNav = screen.getByRole("navigation", { name: content.contentsLabel });
     expect(within(tocNav).queryAllByRole("link")).toHaveLength(0);
-    const tocButtons = within(tocNav).getAllByRole("button");
+    const tocButtons = within(within(tocNav).getByRole("list")).getAllByRole(
+      "button",
+    );
     expect(tocButtons).toHaveLength(5);
     for (const button of tocButtons) {
       const id = button.getAttribute("data-section-target")!;
