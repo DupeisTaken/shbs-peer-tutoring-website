@@ -679,7 +679,7 @@ Without a recorded count: An attendance survey submitted discipline card request
 ### attendance_room_reported
 
 - Recipient: Active Admin/Head.
-- Trigger: Attendance submission reports use of a room reserved by another pairing in that term or blocked by recurring room unavailability. [Emitter](../../src/server/api/routers/tutor.ts).
+- Trigger: Retained historical event for past room-conflict attendance notices. Current attendance surveys permit multiple sessions in the same room at the same time and do not restrict against recurring room blocks or slot allowlists, so no new alerts are emitted.
 - Authorized destination: /admin/attendance.
 
 | Language | Title | Description | Action |

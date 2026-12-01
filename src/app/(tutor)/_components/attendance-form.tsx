@@ -9,7 +9,6 @@ import { z } from "zod";
 import { api } from "~/trpc/react";
 import { hmToMin, minToHm } from "~/lib/time";
 import { programDateTimeInput } from "~/lib/program-time";
-import { useDialog } from "~/app/_components/confirm-dialog";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { FieldRequirement } from "~/app/_components/field-requirement";
@@ -83,8 +82,6 @@ export function AttendanceForm({
   const [snapshot] = useState(occurrence);
   const disciplineQuery = api.tutor.myTuteeDiscipline.useQuery();
   const roomsQuery = api.tutor.rooms.useQuery();
-  const schedule = api.tutor.schedule.useQuery();
-  const { confirm, dialog } = useDialog();
   const [refreshFailed, setRefreshFailed] = useState(false);
   const submissionState = useRef<"idle" | "pending" | "saved">("idle");
   const features = api.program.features.useQuery().data;
@@ -138,7 +135,6 @@ export function AttendanceForm({
     register,
     handleSubmit,
     control,
-    getValues,
     setValue,
     formState: { errors },
   } = useForm<FormInputs, unknown, FormValues>({
@@ -158,9 +154,6 @@ export function AttendanceForm({
   });
   const incomplete = !comments?.trim() || !startTime || !endTime;
   const held = tutorStatus !== "TUTOR_ABSENT";
-  const mergeIds = snapshot.pairingIds.filter(
-    (id) => id !== snapshot.primaryPairingId,
-  );
   const selectedPairing = { id: snapshot.primaryPairingId };
   const unionTutees = snapshot.tutees.map((learner) => ({
     tuteeId: learner.id,
@@ -305,15 +298,14 @@ export function AttendanceForm({
       <form onSubmit={(event) => void handleSubmit(onSubmit)(event)}>
         <input type="hidden" {...register("pairingId")} />
         <input type="hidden" {...register("date")} />
-        {[roomsQuery, schedule].some((query) => query.error) && (
+        {roomsQuery.error && (
           <div role="alert" className="mb-3 text-sm text-red-700">
             <p>{t("tutor.tasks.loadError")}</p>
             <button
               type="button"
               className="btn-secondary btn-sm"
               onClick={() => {
-                for (const query of [roomsQuery, schedule])
-                  if (query.error) void query.refetch();
+                if (roomsQuery.error) void roomsQuery.refetch();
               }}
             >
               {t("tutor.tasks.retry")}
@@ -380,8 +372,8 @@ export function AttendanceForm({
               </div>
             </label>
           </div>
-          {dialog}
-          {/* Where the session ran — the room used (or online). Lets the crew validate attendance. */}
+          {/* Where the session ran — the room used (or online). Lets the crew validate attendance.
+              Multiple sessions may share a room at the same time in attendance surveys. */}
           {selectedPairing && held && (
             <div className="space-y-1">
               <label className="label" htmlFor="attendance-room-used">
@@ -391,36 +383,8 @@ export function AttendanceForm({
                 <select
                   id="attendance-room-used"
                   value={actualRoomId}
-                  onChange={async (e) => {
-                    const roomId = e.target.value;
-                    // Read the current form snapshot for this interaction; the
-                    // rendered conditions above subscribe independently.
-                    const values = getValues();
-                    const day = new Date(values.date).getUTCDay() || 7;
-                    // Recurring room bans apply to weekly pairing scheduling only;
-                    // attendance warns only when another pairing occupies the room.
-                    const occupied = !!schedule.data?.pairings.some(
-                      (p) =>
-                        p.id !== selectedPairing.id &&
-                        !mergeIds.includes(p.id) &&
-                        p.roomId === roomId &&
-                        p.dayOfWeek === day &&
-                        p.startMin < hmToMin(values.endTime || "00:00") &&
-                        p.endMin > hmToMin(values.startTime || "24:00"),
-                    );
-                    if (
-                      occupied &&
-                      !(await confirm({
-                        title: t("workflows.roomWarning"),
-                        message: t("workflows.roomWarningBody"),
-                        confirmLabel: t("workflows.reportActual"),
-                        cancelLabel: t("workflows.cancel"),
-                      }))
-                    )
-                      return;
-                    setActualRoomId(roomId);
-                  }}
-                  disabled={online || !schedule.data}
+                  onChange={(e) => setActualRoomId(e.target.value)}
+                  disabled={online}
                   className="select field-auto min-w-44"
                 >
                   <option value="">{t("tutor.attendance.roomUnset")}</option>

@@ -313,6 +313,89 @@ it("allows restricting room availability despite completed-period bookings and n
   expect(
     await db.session.findUniqueOrThrow({ where: { id: submitted.id } }),
   ).toMatchObject({ actualRoomId: ROOM_LAB });
+
+  // A second tutor can also log attendance in the same room at the same time
+  // (even when another pairing is booked in ROOM_CLASS) with zero room-conflict alerts.
+  const otherTutorId = "avail-tutor-2";
+  const otherTutorUser = "avail-tutor-user-2";
+  await db.tutor.create({
+    data: { id: otherTutorId, englishName: "Second Tutor", status: "ACTIVE" },
+  });
+  await db.user.create({
+    data: {
+      id: otherTutorUser,
+      email: "tutor2@example.test",
+      role: "TUTOR",
+      tutorId: otherTutorId,
+    },
+  });
+  const policy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: otherTutorUser,
+      slug: "tutor-policy",
+      revision: policy.revision,
+      snapshot: policy.documents,
+      signature: "Second Tutor",
+    },
+  });
+  const chemSubject = await db.subject.findFirstOrThrow({
+    where: { name: "Chemistry" },
+  });
+  await db.tutorQualification.create({
+    data: {
+      tutorId: otherTutorId,
+      subjectId: chemSubject.id,
+      approvedById: HEAD_USER,
+      grants: { create: { subjectId: chemSubject.id } },
+    },
+  });
+  const otherTutee = await db.tutee.create({
+    data: {
+      id: "avail-tutee-2",
+      englishName: "Second Learner",
+      intakeTermId: ACTIVE_TERM,
+      status: "ACTIVE",
+    },
+  });
+  const otherPairing = await head().admin.createPairing({
+    tutorId: otherTutorId,
+    tuteeIds: [otherTutee.id],
+    subject: "Chemistry",
+    timeSlotId: SLOT_MON,
+    roomMode: "NONE",
+  });
+  const otherCaller = createCaller({
+    db,
+    headers: new Headers(),
+    session: {
+      user: { id: otherTutorUser, name: "Second Tutor" },
+      role: "TUTOR",
+      tutorId: otherTutorId,
+      expires: "2099-01-01",
+    },
+  });
+  // Reports ROOM_CLASS (booked by activePairing at the same Mon 16:30-17:15 window).
+  const secondSubmitted = await otherCaller.tutor.submitAttendance({
+    pairingId: otherPairing.id,
+    date: new Date("2026-11-02T00:00:00Z"),
+    startMin: 990,
+    endMin: 1035,
+    tutorStatus: "PRESENT",
+    actualRoomId: ROOM_CLASS,
+    online: false,
+    tutees: [{ tuteeId: otherTutee.id, status: "PRESENT" }],
+    ratingPreparedness: 5,
+    ratingParticipation: 5,
+    ratingUnderstanding: 5,
+    ratingProgress: 5,
+    ratingBehavior: 5,
+    comments: "Shared room session.",
+  });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: secondSubmitted.id } }),
+  ).toMatchObject({ actualRoomId: ROOM_CLASS });
+
   expect(
     await db.notification.count({
       where: { event: "attendance_room_reported" },
