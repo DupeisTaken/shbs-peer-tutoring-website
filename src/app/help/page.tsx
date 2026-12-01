@@ -7,6 +7,7 @@ import {
   type HelpLocale,
 } from "~/lib/help/types";
 import { getHelpAccess } from "~/server/help/access";
+import { SectionJumpLink } from "~/app/_components/page-contents-nav";
 import { HelpCatalogue, type HelpCatalogueEntry } from "./catalogue";
 import { helpCategory, helpCopy } from "./copy";
 import { HelpHandbookDownloads } from "./handbook-downloads";
@@ -92,9 +93,12 @@ export default async function HelpPage() {
             </Link>
           )}
           {downloadableAudiences.length > 0 && (
-            <a href="#handbooks" className="btn-secondary min-h-11">
+            <SectionJumpLink
+              targetId="handbooks"
+              className="btn-secondary min-h-11"
+            >
               {copy.downloads}
-            </a>
+            </SectionJumpLink>
           )}
           <a
             href="https://github.com/DupeisTaken/shbs-peer-tutoring-website/tree/main/docs/guides/help"
@@ -121,7 +125,7 @@ export default async function HelpPage() {
         <section
           id="handbooks"
           aria-labelledby="help-handbooks-title"
-          className="scroll-mt-28 space-y-4 border-t border-slate-200 pt-6"
+          className="scroll-mt-28 space-y-4 border-t border-slate-200 pt-6 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 lg:scroll-mt-20"
         >
           <header className="space-y-1.5">
             <h2 id="help-handbooks-title" className="section-title">

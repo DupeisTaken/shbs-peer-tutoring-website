@@ -9,6 +9,7 @@ import {
 import { getStepFocus } from "~/lib/help/screenshot-copy";
 import { helpLocale } from "~/lib/help/types";
 import { getHelpAccess } from "~/server/help/access";
+import { PageContentsNav } from "~/app/_components/page-contents-nav";
 import { captureDate, helpCopy } from "../copy";
 import { StepScreenshotGallery } from "../step-screenshot-gallery";
 
@@ -54,27 +55,15 @@ export default async function HelpArticlePage({
         ← {copy.catalogue}
       </Link>
       <div className="mt-4 grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-10">
-        <aside className="self-start lg:sticky lg:top-28">
-          <nav
-            aria-label={copy.contents}
-            className="rounded-lg border border-slate-200 bg-white p-4"
-          >
-            <p className="text-sm font-semibold text-slate-900">
-              {copy.contents}
-            </p>
-            <ol className="mt-2 space-y-1">
-              {contents.map((item) => (
-                <li key={item.id}>
-                  <a
-                    href={`#${item.id}`}
-                    className="link inline-flex min-h-11 items-center text-sm lg:min-h-8"
-                  >
-                    {item.title}
-                  </a>
-                </li>
-              ))}
-            </ol>
-          </nav>
+        <aside className="self-start lg:sticky lg:top-20">
+          <PageContentsNav
+            label={copy.contents}
+            items={contents}
+            variant="card"
+            headingAs="p"
+            ordered
+            sticky={false}
+          />
         </aside>
         <article
           aria-labelledby="guide-title"
@@ -126,7 +115,7 @@ export default async function HelpArticlePage({
 
           <section
             id="before"
-            className="card scroll-mt-40 p-4 sm:p-5"
+            className="card scroll-mt-28 p-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 sm:p-5 lg:scroll-mt-20"
             aria-labelledby="before-title"
           >
             <h2 id="before-title" className="section-title">
@@ -141,7 +130,7 @@ export default async function HelpArticlePage({
 
           <section
             id="walkthrough"
-            className="scroll-mt-40"
+            className="scroll-mt-28 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 lg:scroll-mt-20"
             aria-labelledby="walkthrough-title"
           >
             <h2 id="walkthrough-title" className="section-title">
@@ -154,7 +143,7 @@ export default async function HelpArticlePage({
                   <li
                     key={index}
                     id={`step-${index + 1}`}
-                    className="card scroll-mt-40 overflow-hidden"
+                    className="card scroll-mt-28 overflow-hidden lg:scroll-mt-20"
                   >
                     <div className="p-4 sm:p-5">
                       <div className="flex items-start gap-3">
@@ -195,7 +184,7 @@ export default async function HelpArticlePage({
 
           <section
             id="expected"
-            className="scroll-mt-40 rounded-lg border border-emerald-200 bg-emerald-50 p-4 sm:p-5"
+            className="scroll-mt-28 rounded-lg border border-emerald-200 bg-emerald-50 p-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 sm:p-5 lg:scroll-mt-20"
             aria-labelledby="expected-title"
           >
             <h2 id="expected-title" className="section-title text-emerald-950">
@@ -207,7 +196,7 @@ export default async function HelpArticlePage({
           </section>
           <section
             id="explanation"
-            className="scroll-mt-40"
+            className="scroll-mt-28 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 lg:scroll-mt-20"
             aria-labelledby="explanation-title"
           >
             <h2 id="explanation-title" className="section-title">
@@ -221,7 +210,7 @@ export default async function HelpArticlePage({
           </section>
           <section
             id="troubleshooting"
-            className="card scroll-mt-40 p-4 sm:p-5"
+            className="card scroll-mt-28 p-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 sm:p-5 lg:scroll-mt-20"
             aria-labelledby="troubleshooting-title"
           >
             <h2 id="troubleshooting-title" className="section-title">

@@ -1,5 +1,6 @@
 import { getLocale, getTranslations } from "next-intl/server";
 
+import { PageContentsNav } from "~/app/_components/page-contents-nav";
 import { PublicHeader } from "~/app/_components/public-header";
 import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
 import { APP_TITLE, ORG_NAME, SUPPORT_EMAIL } from "~/lib/branding";
@@ -58,41 +59,23 @@ export default async function PrivacyPage() {
             </p>
           </div>
           <div className="grid gap-10 pt-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-12">
-            <nav
-              aria-label={policy.contentsLabel}
-              className="self-start lg:sticky lg:top-8"
-            >
-              <h2 className="mb-2 text-sm font-semibold text-slate-900">
-                {policy.contentsLabel}
-              </h2>
-              <ul>
-                {policy.sections.map((section) => (
-                  <li key={section.id}>
-                    <a
-                      href={`#${section.id}`}
-                      className="link inline-flex min-h-11 items-center py-2 text-sm"
-                    >
-                      {section.title}
-                    </a>
-                  </li>
-                ))}
-                <li>
-                  <a
-                    href="#contact"
-                    className="link inline-flex min-h-11 items-center py-2 text-sm"
-                  >
-                    {policy.contactTitle}
-                  </a>
-                </li>
-              </ul>
-            </nav>
+            <PageContentsNav
+              label={policy.contentsLabel}
+              items={[
+                ...policy.sections.map(({ id, title }) => ({ id, title })),
+                { id: "contact", title: policy.contactTitle },
+              ]}
+              variant="plain"
+              headingAs="h2"
+              hasStickyHeader={Boolean(signedInHeader)}
+            />
             <div className="min-w-0 space-y-9">
               {policy.sections.map((section) => (
                 <section
                   key={section.id}
                   id={section.id}
                   aria-labelledby={`${section.id}-title`}
-                  className="scroll-mt-8"
+                  className="scroll-mt-8 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
                 >
                   <h2
                     id={`${section.id}-title`}
@@ -113,7 +96,7 @@ export default async function PrivacyPage() {
               <section
                 id="contact"
                 aria-labelledby="contact-title"
-                className="bg-accent-50 border-accent-200 scroll-mt-8 rounded-xl border p-6"
+                className="bg-accent-50 border-accent-200 scroll-mt-8 rounded-xl border p-6 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
               >
                 <h2
                   id="contact-title"

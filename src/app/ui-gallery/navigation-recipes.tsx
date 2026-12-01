@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { PublicHeaderFrame } from "~/app/_components/public-header";
 import { useBranding } from "~/app/_components/branding-provider";
+import { PageContentsNav } from "~/app/_components/page-contents-nav";
 import { SectionLinks } from "~/app/_components/section-links";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import { Button } from "~/app/_components/ui/button";
@@ -34,7 +35,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
       </p>
       <code className="block text-xs break-words text-slate-500">
         PublicHeaderFrame · BrandMark · .skip-link · SectionLinks ·
-        RegistrationProgress
+        PageContentsNav · RegistrationProgress
       </code>
       <PublicHeaderFrame
         title={APP_TITLE}
@@ -81,6 +82,52 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
           },
         ]}
       />
+      <div className="grid gap-4 rounded-lg border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+        <PageContentsNav
+          label={zh ? "本页目录示例" : "Page contents example"}
+          variant="card"
+          headingAs="p"
+          sticky={false}
+          items={[
+            {
+              id: "ui-gallery-contents-overview",
+              title: zh ? "概览" : "Overview",
+            },
+            {
+              id: "ui-gallery-contents-steps",
+              title: zh ? "步骤说明" : "Walkthrough",
+            },
+          ]}
+        />
+        <div className="space-y-3">
+          <section
+            id="ui-gallery-contents-overview"
+            className="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500"
+          >
+            <p className="font-semibold text-slate-900">
+              {zh ? "概览" : "Overview"}
+            </p>
+            <p className="mt-1 text-slate-600">
+              {zh
+                ? "点击左侧目录直接跳转并移动焦点，不会修改网址或增加浏览器返回记录。"
+                : "Selecting an item jumps below any sticky header and moves focus without changing the URL or browser Back history."}
+            </p>
+          </section>
+          <section
+            id="ui-gallery-contents-steps"
+            className="rounded-lg border border-slate-200 bg-white p-3 text-sm text-slate-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500"
+          >
+            <p className="font-semibold text-slate-900">
+              {zh ? "步骤说明" : "Walkthrough"}
+            </p>
+            <p className="mt-1 text-slate-600">
+              {zh
+                ? "各章节仍保留 id，外部直达链接可正常定位。"
+                : "Sections keep their ids so external deep links continue working."}
+            </p>
+          </section>
+        </div>
+      </div>
       <RegistrationProgress
         steps={steps}
         current={current}

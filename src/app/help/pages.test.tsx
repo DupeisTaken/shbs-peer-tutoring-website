@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import type * as ScreenshotsModule from "~/lib/help/screenshots";
 import type { HelpArticle, HelpAudience } from "~/lib/help/types";
 import HelpPage from "./page";
@@ -189,6 +189,21 @@ it("renders authorized steps, named recovery directions and only accessible rela
     screen.queryByRole("link", { name: "Head authority training" }),
   ).toBeNull();
   expect(mock.screenshot).toHaveBeenCalledWith("capture-tutor-only", "en");
+
+  // Guide Contents sidebar uses in-page jump buttons instead of hash links so
+  // clicking sections never mutates the URL or browser Back history.
+  const contentsNav = screen.getByRole("navigation", {
+    name: helpCopy.en.contents,
+  });
+  expect(within(contentsNav).queryAllByRole("link")).toHaveLength(0);
+  const contentsButtons = within(contentsNav).getAllByRole("button");
+  expect(contentsButtons).toHaveLength(5);
+  for (const button of contentsButtons) {
+    const id = button.getAttribute("data-section-target")!;
+    expect(document.getElementById(id)?.textContent).toContain(
+      button.textContent,
+    );
+  }
 });
 
 it("uses an explicit English reading language for other interface locales", async () => {

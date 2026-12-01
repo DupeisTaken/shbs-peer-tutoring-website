@@ -476,3 +476,14 @@ it("does not overwrite a root inset deliberately replaced by another owner", () 
     document.documentElement.style.getPropertyPriority("scroll-padding-top"),
   ).toBe("important");
 });
+
+it("cancels a queued focus reveal when a hashchange jumps the viewport away", () => {
+  const { target } = fixture();
+  boxes.set(target, new DOMRect(16, -900, 300, 44));
+  target.focus({ preventScroll: true });
+  expect(frames.size).toBe(1);
+  window.dispatchEvent(new Event("hashchange"));
+  expect(frames.size).toBe(0);
+  flushFocus();
+  expect(window.scrollBy).not.toHaveBeenCalled();
+});

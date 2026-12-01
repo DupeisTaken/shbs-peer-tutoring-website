@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
@@ -10,6 +10,7 @@ import { NavigationRecipes } from "./navigation-recipes";
 
 beforeEach(() => {
   vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+  vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
 });
 afterEach(() => {
   cleanup();
@@ -55,6 +56,20 @@ it.each(["en", "zh"] as const)(
       name: locale === "zh" ? "组件展示" : "UI gallery",
     });
     expect(currentLink.getAttribute("aria-current")).toBe("page");
+
+    const contentsNav = screen.getByRole("navigation", {
+      name: locale === "zh" ? "本页目录示例" : "Page contents example",
+    });
+    expect(within(contentsNav).queryAllByRole("link")).toHaveLength(0);
+    const walkthroughButton = within(contentsNav).getByRole("button", {
+      name: locale === "zh" ? "步骤说明" : "Walkthrough",
+    });
+    fireEvent.click(walkthroughButton);
+    expect(walkthroughButton.getAttribute("aria-current")).toBe("location");
+    expect(document.activeElement).toBe(
+      document.getElementById("ui-gallery-contents-steps"),
+    );
+    expect(window.location.hash).toBe("");
 
     fireEvent.click(
       screen.getByRole("button", {

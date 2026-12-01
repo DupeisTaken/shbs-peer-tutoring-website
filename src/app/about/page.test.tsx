@@ -96,13 +96,15 @@ it.each(["en", "zh", "fr", "custom"])(
       content.title,
     );
 
-    // Every in-page TOC link resolves to a section containing the heading.
-    for (const link of within(
-      screen.getByRole("navigation", { name: content.contentsLabel }),
-    ).getAllByRole("link")) {
-      const id = link.getAttribute("href")!.slice(1);
+    // Every in-page TOC control resolves to a section containing the heading without hash links.
+    const tocNav = screen.getByRole("navigation", { name: content.contentsLabel });
+    expect(within(tocNav).queryAllByRole("link")).toHaveLength(0);
+    const tocButtons = within(tocNav).getAllByRole("button");
+    expect(tocButtons).toHaveLength(5);
+    for (const button of tocButtons) {
+      const id = button.getAttribute("data-section-target")!;
       expect(document.getElementById(id)?.textContent).toContain(
-        link.textContent,
+        button.textContent,
       );
     }
 
