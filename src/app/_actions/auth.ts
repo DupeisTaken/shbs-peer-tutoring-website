@@ -11,3 +11,17 @@ export async function signOutAction(): Promise<void> {
 export async function switchToStudentSignin(): Promise<void> {
   await signOut({ redirectTo: "/signin" });
 }
+
+const SIGNUP_SIGN_OUT_DESTINATIONS = new Set([
+  "/tutee-signup",
+  "/tutor-signup",
+  "/crew-signup",
+  "/viewer-signup",
+  "/register-account",
+]);
+
+/** Sign out and return to an allowlisted public signup route so another person can register. */
+export async function signOutToSignupPath(path: string): Promise<void> {
+  const redirectTo = SIGNUP_SIGN_OUT_DESTINATIONS.has(path) ? path : "/";
+  await signOut({ redirectTo });
+}

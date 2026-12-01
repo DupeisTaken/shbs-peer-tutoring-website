@@ -36,6 +36,10 @@ import { api, type RouterInputs } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
+import {
+  OnboardingRequiredNotice,
+  SignedInSignupNotice,
+} from "~/app/_components/signed-in-signup-notice";
 import { SignupProgress } from "./signup-progress";
 import { SurveyVerification } from "./survey-verification";
 import { SignupEmailField } from "./signup-email-field";
@@ -85,14 +89,27 @@ export function SignupForm({
   }, [refetchRecruitment]);
   const policy = api.tutee.surveyPolicy.useQuery({ locale });
   const submit = api.tutee.submitSurvey.useMutation();
+  const submitSignedIn = api.tutee.submitSignedInSurvey.useMutation();
   const recoverReceipt = api.tutee.signupReceipt.useMutation();
-  type CapturedSubmission = {
-    clientKey: string;
-    answers: Omit<
-      RouterInputs["tutee"]["submitSurvey"],
-      "captchaGrant" | "clientKey"
-    >;
-  };
+  const recoverSignedInReceipt = api.tutee.signedInSignupReceipt.useMutation();
+  type CapturedSubmission =
+    | {
+        mode: "public";
+        clientKey: string;
+        answers: Omit<
+          RouterInputs["tutee"]["submitSurvey"],
+          "captchaGrant" | "clientKey"
+        >;
+      }
+    | {
+        mode: "signedIn";
+        email: string;
+        clientKey: string;
+        answers: Omit<
+          RouterInputs["tutee"]["submitSignedInSurvey"],
+          "clientKey"
+        >;
+      };
   const attempt = useRef<CapturedSubmission | null>(null);
   const admitted = useRef(false);
   const [working, setWorking] = useState(false);
@@ -101,6 +118,7 @@ export function SignupForm({
   const [acknowledgement, setAcknowledgement] = useState<{
     email: string;
     emailSent: boolean;
+    confirmed?: boolean;
     intentId?: string;
     recoveryDraftState?: "CONSUMED" | "PENDING_REVIEW" | "UNAVAILABLE";
   } | null>(null);
@@ -120,8 +138,41 @@ export function SignupForm({
     setWorking(true);
     setHeld(true);
     try {
+      if (submission.mode === "signedIn") {
+        if (retry) {
+          const saved = await recoverSignedInReceipt.mutateAsync({
+            clientKey: submission.clientKey,
+            answers: submission.answers,
+          });
+          if (saved) {
+            setAcknowledgement({
+              ...saved,
+              email: submission.email,
+              emailSent: false,
+              confirmed: true,
+            });
+            return;
+          }
+        }
+        if (!submissionAllowed.current) return;
+        setDispatched(true);
+        const saved = await submitSignedIn.mutateAsync({
+          ...submission.answers,
+          clientKey: submission.clientKey,
+        });
+        setAcknowledgement({
+          ...saved,
+          email: submission.email,
+          emailSent: false,
+          confirmed: true,
+        });
+        return;
+      }
       if (retry) {
-        const saved = await recoverReceipt.mutateAsync(submission);
+        const saved = await recoverReceipt.mutateAsync({
+          clientKey: submission.clientKey,
+          answers: submission.answers,
+        });
         if (saved) {
           setAcknowledgement({ ...saved, email: submission.answers.email });
           return;
@@ -159,6 +210,7 @@ export function SignupForm({
       working ||
       captcha.pending ||
       submit.isPending ||
+      submitSignedIn.isPending ||
       !attempt.current
     )
       return;
@@ -166,7 +218,29 @@ export function SignupForm({
     setWorking(true);
     const captured = attempt.current;
     try {
-      const saved = await recoverReceipt.mutateAsync(captured);
+      if (captured.mode === "signedIn") {
+        const saved = await recoverSignedInReceipt.mutateAsync({
+          clientKey: captured.clientKey,
+          answers: captured.answers,
+        });
+        if (saved) {
+          setAcknowledgement({
+            ...saved,
+            email: captured.email,
+            emailSent: false,
+            confirmed: true,
+          });
+        } else {
+          attempt.current = null;
+          setHeld(false);
+          setDispatched(false);
+        }
+        return;
+      }
+      const saved = await recoverReceipt.mutateAsync({
+        clientKey: captured.clientKey,
+        answers: captured.answers,
+      });
       if (saved)
         setAcknowledgement({ ...saved, email: captured.answers.email });
       else {
@@ -188,6 +262,25 @@ export function SignupForm({
   const [gradeLevel, setGradeLevel] = useState(
     recoveryDraft?.answers.gradeLevel ?? "",
   );
+  const [gradeTouched, setGradeTouched] = useState(
+    Boolean(recoveryDraft?.answers.gradeLevel),
+  );
+  const signedInAccount = options.data?.signedInAccount ?? null;
+  const isSignedInReady = signedInAccount?.ready === true;
+  const needsOnboarding = signedInAccount?.needsOnboarding === true;
+  const hasOpenConfirmedRequest =
+    isSignedInReady &&
+    signedInAccount.hasOpenConfirmedRequest &&
+    !recoveryDraft;
+  if (
+    isSignedInReady &&
+    signedInAccount.gradeLevel &&
+    !gradeTouched &&
+    !gradeLevel
+  ) {
+    setGradeLevel(signedInAccount.gradeLevel);
+    setGradeTouched(true);
+  }
   const [email, setEmail] = useState("");
   const captcha = useSignupCaptcha("tutee.submit", email);
   // A cancelled/rejected initial challenge never dispatched a feature write, so
@@ -268,21 +361,24 @@ export function SignupForm({
     policy.isError,
     readOnly,
   ]);
+  const submitError = submitSignedIn.error ?? submit.error;
+  const receiptError = recoverSignedInReceipt.error ?? recoverReceipt.error;
+  const submitting = submit.isPending || submitSignedIn.isPending;
   const canSubmit =
-    namePolicyReady &&
+    (isSignedInReady || namePolicyReady) &&
     options.isFetchedAfterMount &&
     !options.isFetching &&
     !readOnly &&
     !options.isError &&
     !policy.isError &&
     (!gradeLevel || profilePolicy.offeredGrades.includes(Number(gradeLevel))) &&
-    email.trim() &&
+    (isSignedInReady || email.trim()) &&
     policy.data?.revision &&
     missingTuteeFields(normalizeTuteeFields(optionalValues, fields), fields)
       .length === 0 &&
     firstChoiceId &&
     agreed &&
-    !submit.isPending &&
+    !submitting &&
     !working &&
     !holdDraft &&
     !captcha.pending;
@@ -296,12 +392,30 @@ export function SignupForm({
               {t("recoveryWorkflow.adoptionPending")}
             </InlineNotice>
           )}
-        <SurveyVerification
-          email={acknowledgement.email}
-          intentId={acknowledgement.intentId}
-          emailSent={acknowledgement.emailSent}
-          focusOnMount
-        />
+        {acknowledgement.confirmed ? (
+          <div className="mx-auto max-w-md space-y-4 text-left">
+            <h2 className="text-xl font-semibold text-slate-900">
+              {t("public.signedInSignup.tuteeConfirmedTitle")}
+            </h2>
+            <p className="text-sm text-slate-700 [overflow-wrap:anywhere]">
+              {t("public.signedInSignup.tuteeConfirmedBody", {
+                email: acknowledgement.email,
+              })}
+            </p>
+            <div className="pt-2">
+              <Link href="/student?view=requests" className="btn-primary">
+                {t("tuteePortal.viewMyRequests")}
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <SurveyVerification
+            email={acknowledgement.email}
+            intentId={acknowledgement.intentId}
+            emailSent={acknowledgement.emailSent}
+            focusOnMount
+          />
+        )}
       </div>
     );
   }
@@ -354,6 +468,23 @@ export function SignupForm({
         </p>
       </>
     );
+  if (needsOnboarding) {
+    return <OnboardingRequiredNotice />;
+  }
+  if (hasOpenConfirmedRequest) {
+    return (
+      <InlineNotice
+        announcement="status"
+        action={
+          <Link href="/student?view=requests" className="btn-primary">
+            {t("tuteePortal.viewMyRequests")}
+          </Link>
+        }
+      >
+        <p>{t("public.signedInSignup.tuteeAlreadyOpen")}</p>
+      </InlineNotice>
+    );
+  }
   return (
     <>
       {recoveryDraft && (
@@ -478,7 +609,43 @@ export function SignupForm({
           e.preventDefault();
           if (!canSubmit || !policy.data) return;
           const policyRevision = policy.data.revision;
+          const recoveryReference = recoveryDraft
+            ? {
+                recoveryDraft: {
+                  draftId: recoveryDraft.draftId,
+                  expectedVersion: recoveryDraft.version,
+                },
+              }
+            : {};
+          if (isSignedInReady) {
+            const normalized = normalizeTuteeFields(
+              {
+                expectedTermId: draftTerm.termId,
+                policyRevision,
+                phone: phone.trim() || undefined,
+                preferredContact: preferredContact.trim(),
+                gradeLevel: gradeLevel.trim() || undefined,
+                firstChoiceId,
+                secondChoiceId: secondChoiceId || undefined,
+                slotIds,
+                signatureName: signatureName.trim(),
+                agreed: true as const,
+              },
+              fields,
+            );
+            void sendSubmission({
+              mode: "signedIn",
+              email: signedInAccount.email,
+              clientKey: crypto.randomUUID(),
+              answers: {
+                ...normalized,
+                ...recoveryReference,
+              },
+            });
+            return;
+          }
           void sendSubmission({
+            mode: "public",
             clientKey: crypto.randomUUID(),
             answers: {
               ...normalizeTuteeFields(
@@ -499,19 +666,14 @@ export function SignupForm({
                 },
                 fields,
               ),
-              ...(recoveryDraft
-                ? {
-                    recoveryDraft: {
-                      draftId: recoveryDraft.draftId,
-                      expectedVersion: recoveryDraft.version,
-                    },
-                  }
-                : {}),
+              ...recoveryReference,
             },
           });
         }}
       >
-        <SignupProgress current={0} title={t("survey.stepSubmit")} />
+        {!isSignedInReady && (
+          <SignupProgress current={0} title={t("survey.stepSubmit")} />
+        )}
         {/* Native fieldset prevents mouse, keyboard and assistive-input edits in preview mode. */}
         <fieldset
           disabled={
@@ -519,26 +681,43 @@ export function SignupForm({
             options.isError ||
             policy.isError ||
             readOnly ||
-            submit.isPending ||
+            submitting ||
             working ||
             holdDraft ||
             captcha.pending
           }
-          aria-busy={submit.isPending || working}
+          aria-busy={submitting || working}
           className="min-w-0 space-y-6"
           aria-label={t("recruitment.responses")}
         >
           <FormSection title={t("signupSections.identityTitle")}>
+            {isSignedInReady && (
+              <>
+                <SignedInSignupNotice
+                  name={signedInAccount.name}
+                  email={signedInAccount.email}
+                  returnTo="/tutee-signup"
+                  disabled={submitting || working}
+                />
+                {signedInAccount.role === "VIEWER" && (
+                  <InlineNotice tone="info" announcement="status">
+                    {t("public.signedInSignup.viewerToTuteeNote")}
+                  </InlineNotice>
+                )}
+              </>
+            )}
             {/* Align identity labels with the email help trigger's mobile touch target. */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 [&_.label]:min-h-11 [&_.label]:content-center lg:[&_.label]:min-h-0">
-              <div className="sm:col-span-2">
-                <PersonNameFields
-                  onPolicyAvailabilityChange={setNamePolicyReady}
-                  accountType="STUDENT"
-                  value={names}
-                  onChange={setNames}
-                />
-              </div>
+              {!isSignedInReady && (
+                <div className="sm:col-span-2">
+                  <PersonNameFields
+                    onPolicyAvailabilityChange={setNamePolicyReady}
+                    accountType="STUDENT"
+                    value={names}
+                    onChange={setNames}
+                  />
+                </div>
+              )}
               {fields.gradeLevel !== "hidden" && (
                 <label className="space-y-1">
                   <span className="label">
@@ -548,16 +727,21 @@ export function SignupForm({
                   <OfferedGradeSelect
                     required={fields.gradeLevel === "required"}
                     value={gradeLevel}
-                    onChange={setGradeLevel}
+                    onChange={(next) => {
+                      setGradeTouched(true);
+                      setGradeLevel(next);
+                    }}
                     offeredGrades={profilePolicy.offeredGrades}
                   />
                 </label>
               )}
-              <SignupEmailField
-                value={email}
-                onChange={setEmail}
-                disabled={readOnly}
-              />
+              {!isSignedInReady && (
+                <SignupEmailField
+                  value={email}
+                  onChange={setEmail}
+                  disabled={readOnly}
+                />
+              )}
               {fields.phone !== "hidden" && (
                 <label className="space-y-1">
                   <span className="label">
@@ -731,9 +915,9 @@ export function SignupForm({
             )}
           </FormSection>
 
-          {submit.error && (
+          {submitError && (
             <p role="alert" className="text-sm text-red-600">
-              <CaptchaError error={submit.error} />
+              <CaptchaError error={submitError} />
             </p>
           )}
 
@@ -744,9 +928,11 @@ export function SignupForm({
               className="w-full"
               disabled={!canSubmit}
             >
-              {submit.isPending
+              {submitting
                 ? t("public.signup.submitting")
-                : t("public.signup.submit")}
+                : isSignedInReady
+                  ? t("public.signedInSignup.tuteeSubmit")
+                  : t("public.signup.submit")}
             </Button>
           </FormActions>
         </fieldset>
@@ -767,7 +953,7 @@ export function SignupForm({
                 </Button>
                 <Button
                   variant="secondary"
-                  disabled={working || captcha.pending || submit.isPending}
+                  disabled={working || captcha.pending || submitting}
                   onClick={() => void returnToEditing()}
                 >
                   {editing("returnToEditing")}
@@ -778,9 +964,9 @@ export function SignupForm({
             {editing("submissionHeld")}
           </InlineNotice>
         )}
-        {recoverReceipt.error && (
+        {receiptError && (
           <p role="alert" className="text-sm text-red-700">
-            <CaptchaError error={recoverReceipt.error} />
+            <CaptchaError error={receiptError} />
           </p>
         )}
       </form>

@@ -27,10 +27,21 @@ import {
 import {
   createTRPCRouter,
   publicProcedure,
+  protectedProcedure,
   adminProcedure,
 } from "~/server/api/trpc";
 import { localizedPolicy } from "~/server/policy";
 import { publicSignupPolicy } from "~/server/policy-acceptance";
+import { signedInSurveyAnswersInput } from "~/lib/student-signup";
+import {
+  canonicalAccountDisplayName,
+  resolveSignedInSignupAccount,
+} from "~/server/auth/signed-in-signup";
+import { ownedStudentIds } from "~/server/student-ownership";
+import {
+  recoverSignedInStudentSignup,
+  submitSignedInStudentSignup,
+} from "~/server/student-signup-signed-in";
 import {
   surveyInput,
   surveyToken,
@@ -192,6 +203,55 @@ export const tuteeRouter = createTRPCRouter({
         ctx.session?.user.id,
       );
     }),
+  submitSignedInSurvey: protectedProcedure
+    .input(
+      signedInSurveyAnswersInput.extend({
+        clientKey: z.string().uuid(),
+        recoveryDraft: recoveryDraftReference.optional(),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const saved = await submitSignedInStudentSignup(
+        ctx.db,
+        ctx.session.user.id,
+        signedInSurveyAnswersInput.parse(input),
+        input.clientKey,
+        input.recoveryDraft,
+      );
+      return recoveryDraftAcknowledgement(
+        ctx.db,
+        saved,
+        input.recoveryDraft,
+        ctx.session.user.id,
+      );
+    }),
+  signedInSignupReceipt: protectedProcedure
+    .input(
+      z
+        .object({
+          clientKey: z.string().uuid(),
+          answers: signedInSurveyAnswersInput.extend({
+            recoveryDraft: recoveryDraftReference.optional(),
+          }),
+        })
+        .strict(),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const receipt = await recoverSignedInStudentSignup(
+        ctx.db,
+        ctx.session.user.id,
+        signedInSurveyAnswersInput.parse(input.answers),
+        input.clientKey,
+      );
+      return receipt
+        ? recoveryDraftAcknowledgement(
+            ctx.db,
+            receipt,
+            input.answers.recoveryDraft,
+            ctx.session.user.id,
+          )
+        : null;
+    }),
   signupReceipt: publicProcedure
     .input(
       z
@@ -306,10 +366,65 @@ export const tuteeRouter = createTRPCRouter({
                 ctx.session.user.id,
               )
             : null;
-          return { transition, signupRestriction };
+          const resolvedAccount = ctx.session?.user
+            ? await resolveSignedInSignupAccount(tx, ctx.session.user.id)
+            : null;
+          let signedInAccount:
+            | {
+                ready: false;
+                needsOnboarding: true;
+              }
+            | {
+                ready: true;
+                needsOnboarding: false;
+                name: string;
+                email: string;
+                role: string;
+                gradeLevel: string | null;
+                hasOpenConfirmedRequest: boolean;
+              }
+            | null = null;
+          if (resolvedAccount) {
+            if (!resolvedAccount.ready) {
+              signedInAccount = { ready: false, needsOnboarding: true };
+            } else {
+              const { user, verifiedEmails } = resolvedAccount;
+              const termId = transition.current?.termId ?? null;
+              let hasOpenConfirmedRequest = false;
+              if (termId) {
+                const owned = await ownedStudentIds(tx, user.id);
+                hasOpenConfirmedRequest =
+                  (await tx.studentSurvey.count({
+                    where: {
+                      intakeTermId: termId,
+                      state: "OPEN",
+                      confirmedAt: { not: null },
+                      OR: [
+                        { email: { in: verifiedEmails } },
+                        ...(owned.length ? [{ tuteeId: { in: owned } }] : []),
+                      ],
+                    },
+                  })) > 0;
+              }
+              signedInAccount = {
+                ready: true,
+                needsOnboarding: false,
+                name: canonicalAccountDisplayName(user),
+                email: user.email,
+                role: user.role,
+                gradeLevel:
+                  user.academicProfile?.status === "REPORTED" &&
+                  user.academicProfile.gradeLevel != null
+                    ? String(user.academicProfile.gradeLevel)
+                    : null,
+                hasOpenConfirmedRequest,
+              };
+            }
+          }
+          return { transition, signupRestriction, signedInAccount };
         }),
       ]);
-      const { transition, signupRestriction } = intake;
+      const { transition, signupRestriction, signedInAccount } = intake;
       return {
         subjects: subjects.map(({ id, name }) => ({ id, name })),
         slots,
@@ -323,6 +438,7 @@ export const tuteeRouter = createTRPCRouter({
         },
         transition,
         signupRestriction,
+        signedInAccount,
       };
     }),
   ),

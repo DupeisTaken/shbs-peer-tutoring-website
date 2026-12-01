@@ -10,7 +10,10 @@ export function SignupIntro() {
   const options = api.tutee.signupOptions.useQuery(undefined, {
     enabled: false,
   });
-  return options.data?.signupRestriction?.blocked ? null : (
-    <p>{t("survey.intro")}</p>
-  );
+  if (options.data?.signupRestriction?.blocked) return null;
+  const signedIn = options.data?.signedInAccount;
+  if (signedIn?.needsOnboarding) return null;
+  if (signedIn?.ready && signedIn.hasOpenConfirmedRequest) return null;
+  if (signedIn?.ready) return <p>{t("public.signedInSignup.tuteeIntro")}</p>;
+  return <p>{t("survey.intro")}</p>;
 }

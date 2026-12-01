@@ -12,7 +12,9 @@ const mocks = vi.hoisted(() => ({
   options: vi.fn(),
   policy: vi.fn(),
   submit: vi.fn(),
+  submitSignedIn: vi.fn(),
   mutate: vi.fn(),
+  mutateSignedIn: vi.fn(),
   retryOptions: vi.fn(),
   retryPolicy: vi.fn(),
 }));
@@ -49,6 +51,7 @@ vi.mock("~/trpc/react", async () => ({
       options: { useQuery: mocks.options },
       policy: { useQuery: mocks.policy },
       submit: { useMutation: mocks.submit },
+      submitSignedIn: { useMutation: mocks.submitSignedIn },
     },
   },
 }));
@@ -86,6 +89,11 @@ beforeEach(() => {
     isPending: false,
     isSuccess: false,
     mutate: mocks.mutate,
+  });
+  mocks.submitSignedIn.mockReturnValue({
+    isPending: false,
+    isSuccess: false,
+    mutate: mocks.mutateSignedIn,
   });
 });
 afterEach(cleanup);
