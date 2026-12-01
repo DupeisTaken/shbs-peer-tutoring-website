@@ -29,9 +29,13 @@ import { withProtectedSignup } from "~/server/captcha";
 import { withSignupAdmission, signupMetric } from "~/server/signup-admission";
 import {
   crewApplicationInput,
+  signedInCrewApplicationInput,
   stageCrewVerification,
   verifyCrewApplication,
   crewApplicationStatus,
+  submitSignedInCrewApplication,
+  getSignedInCrewStatus,
+  claimSignedInCrewInvitation,
 } from "~/server/crew/signup";
 
 /** Service hours credited per completed patrol (policy). */
@@ -229,6 +233,23 @@ export const crewRouter = createTRPCRouter({
         return { ok: true, id: patrol.id, hours };
       }),
     ),
+
+  /** Signed-in verified account Crew application status (no mailbox code needed). */
+  myApplication: protectedProcedure.query(({ ctx }) =>
+    getSignedInCrewStatus(ctx.db, ctx.session.user.id),
+  ),
+
+  /** Signed-in verified account direct Crew application (no email entry or verification). */
+  submitSignedInApplication: protectedProcedure
+    .input(signedInCrewApplicationInput)
+    .mutation(({ ctx, input }) =>
+      submitSignedInCrewApplication(ctx.db, ctx.session.user.id, input),
+    ),
+
+  /** Signed-in verified account direct Crew invitation claim once accepted. */
+  claimMyInvitation: protectedProcedure.mutation(({ ctx }) =>
+    claimSignedInCrewInvitation(ctx.db, ctx.session.user.id),
+  ),
 
   /** Stage a draft and mailbox challenge; unverified drafts never enter the review queue. */
   submitApplication: publicProcedure

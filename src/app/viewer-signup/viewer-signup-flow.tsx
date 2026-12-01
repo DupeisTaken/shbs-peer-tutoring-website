@@ -15,26 +15,87 @@ import {
 
 import { FieldRequirement } from "~/app/_components/field-requirement";
 
-import { useRef, useState } from "react";
+import Link from "next/link";
+import { useRef, useState, useTransition } from "react";
 import { Button } from "~/app/_components/ui/button";
-import { FormActions } from "~/app/_components/ui/patterns";
+import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import {
   InvitationReceipt,
   type InvitationReceiptData,
 } from "../register/invitation-receipt";
 import { useTranslations } from "next-intl";
+import { signOutToSignupPath } from "~/app/_actions/auth";
 
 import { ProfilePolicyHint } from "~/app/_components/profile-policy";
 import { api } from "~/trpc/react";
 
 type Step = "details" | "code";
 
+type SignedInViewerSummary = {
+  name: string;
+  email: string;
+  workspaceHref: string;
+};
+
+function SignedInViewerNotice({
+  account,
+}: {
+  account?: SignedInViewerSummary | null;
+}) {
+  const t = useTranslations("public.signedInSignup");
+  const [signingOut, startSignOut] = useTransition();
+  return (
+    <div className="space-y-4">
+      <InlineNotice tone="info" announcement="status">
+        <p className="min-w-0 [overflow-wrap:anywhere]">
+          {account
+            ? t("viewerAlreadySignedIn", {
+                name: account.name,
+                email: account.email,
+              })
+            : t("viewerAlreadySignedInGeneric")}
+        </p>
+      </InlineNotice>
+      <FormActions>
+        <Link href={account?.workspaceHref ?? "/"} className="btn-primary">
+          {t("openWorkspace")}
+        </Link>
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={signingOut}
+          onClick={() => {
+            startSignOut(() => {
+              void signOutToSignupPath("/viewer-signup");
+            });
+          }}
+        >
+          {signingOut ? t("signingOut") : t("switchAccountViewer")}
+        </Button>
+      </FormActions>
+    </div>
+  );
+}
+
 /**
  * Public identity request and mailbox verification. A separate recipient invitation then
  * enters the shared account flow; an established account receives sign-in only.
  */
-export function ViewerSignupFlow(_props: { signedIn?: boolean }) {
+export function ViewerSignupFlow({
+  signedIn = false,
+  signedInAccount = null,
+}: {
+  signedIn?: boolean;
+  signedInAccount?: SignedInViewerSummary | null;
+}) {
+  if (signedIn || signedInAccount) {
+    return <SignedInViewerNotice account={signedInAccount} />;
+  }
+  return <PublicViewerSignupFlow />;
+}
+
+function PublicViewerSignupFlow() {
   const t = useTranslations();
   const flow = useTranslations("registrationFlow");
   const [step, setStep] = useState<Step>("details");

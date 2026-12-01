@@ -14,6 +14,7 @@ export function SignupError({
   const t = useTranslations("signupProtection");
   const invitation = useTranslations("accountInvitation");
   const crew = useTranslations("public.crewSignup");
+  const signedIn = useTranslations("public.signedInSignup");
   const invitationErrors: Record<string, string> = {
     INVITATION_INVALID: "invalid",
     INVITATION_ACCOUNT_CHANGED: "accountChanged",
@@ -37,5 +38,7 @@ export function SignupError({
   if (error.message === "CREW_DISABLED") return <>{crew("disabled")}</>;
   if (error.message === "SIGNUP_CREW_INVALID")
     return <>{crew("invalidCode")}</>;
+  if (error.message === "EMAIL_VERIFICATION_REQUIRED")
+    return <>{signedIn("finishOnboarding")}</>;
   return <ProfilePolicyError message={error.message} />;
 }

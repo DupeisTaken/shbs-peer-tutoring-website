@@ -1,0 +1,585 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { NextIntlClientProvider } from "next-intl";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import en from "../../../messages/en.json";
+import zh from "../../../messages/zh.json";
+import { BrandingProvider } from "~/app/_components/branding-provider";
+import { resolveBranding } from "~/lib/branding-config";
+import { signupSettings } from "~/lib/signup-fields";
+import type { PublicSignupTransition } from "~/lib/public-signup-transition";
+import { SignupForm } from "./signup-form";
+import { SignupIntro } from "./signup-intro";
+import { CrewSignupForm } from "../crew-signup/crew-signup-form";
+import { TutorSignupForm } from "../tutor-signup/tutor-signup-form";
+import { ViewerSignupFlow } from "../viewer-signup/viewer-signup-flow";
+
+function transitionFixture(): PublicSignupTransition {
+  return {
+    serverNow: new Date().toISOString(),
+    timeZone: "Asia/Shanghai",
+    current: {
+      termId: "q1",
+      label: "2026–27 Q1",
+      kind: "quarter",
+      window: {
+        enabled: true,
+        opensAt: null,
+        closesAt: null,
+        previewUrl: null,
+      },
+    },
+    next: null,
+  };
+}
+
+const mocks = vi.hoisted(() => ({
+  signOutToSignupPath: vi.fn(),
+  captchaRun: vi.fn(),
+  tuteeOptions: vi.fn(),
+  tuteePolicy: vi.fn(),
+  tuteeSubmit: vi.fn(),
+  tuteeSubmitSignedIn: vi.fn(),
+  tuteeReceipt: vi.fn(),
+  tuteeSignedInReceipt: vi.fn(),
+  crewMyApplication: vi.fn(),
+  crewSubmitSignedIn: vi.fn(),
+  crewClaimInvitation: vi.fn(),
+  tutorOptions: vi.fn(),
+  tutorPolicy: vi.fn(),
+  tutorSubmit: vi.fn(),
+  tutorSubmitSignedIn: vi.fn(),
+  tutorSubmitSignedInState: { isPending: false, isSuccess: false, error: null as Error | null },
+}));
+
+vi.mock("~/app/_actions/auth", () => ({
+  signOutToSignupPath: mocks.signOutToSignupPath,
+}));
+
+vi.mock("~/app/_components/signup-captcha", () => ({
+  useSignupCaptcha: () => ({
+    run: mocks.captchaRun,
+    pending: false,
+    panel: null,
+  }),
+  CaptchaError: ({ error }: { error: { message: string } }) => (
+    <span>{error.message}</span>
+  ),
+}));
+
+vi.mock("~/app/_components/policy-agreement", () => ({
+  PolicyAgreement: ({
+    checked,
+    onChange,
+  }: {
+    checked: boolean;
+    onChange: (value: boolean) => void;
+  }) => (
+    <input
+      type="checkbox"
+      aria-label="Accept policy"
+      checked={checked}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  ),
+}));
+
+vi.mock("./signup-transition-notice", () => ({
+  SignupTransitionNotice: () => null,
+  useSignupClock: () => Date.now(),
+}));
+
+vi.mock("../register/invitation-receipt", () => ({
+  InvitationReceipt: ({
+    invitation,
+  }: {
+    invitation: { invitationId: string; code?: string };
+  }) => (
+    <div data-testid="invitation-receipt">
+      {invitation.invitationId}:{invitation.code ?? ""}
+    </div>
+  ),
+}));
+
+vi.mock("~/trpc/react", async () => ({
+  api: {
+    program: {
+      ...(
+        await import("~/test/name-field-policy-fixtures")
+      ).nameFieldPolicyQueries(),
+      profilePolicy: {
+        useQuery: () => ({
+          data: {
+            requireLatinNames: false,
+            offeredGrades: [9, 10, 11, 12],
+            currentSchoolYear: "26-27",
+          },
+          refetch: async () => ({ data: {} }),
+        }),
+      },
+    },
+    tutee: {
+      signupOptions: { useQuery: mocks.tuteeOptions },
+      surveyPolicy: { useQuery: mocks.tuteePolicy },
+      submitSurvey: {
+        useMutation: () => ({
+          mutateAsync: mocks.tuteeSubmit,
+          isPending: false,
+          error: null,
+        }),
+      },
+      submitSignedInSurvey: {
+        useMutation: () => ({
+          mutateAsync: mocks.tuteeSubmitSignedIn,
+          isPending: false,
+          error: null,
+        }),
+      },
+      signupReceipt: {
+        useMutation: () => ({
+          mutateAsync: mocks.tuteeReceipt,
+          isPending: false,
+          error: null,
+        }),
+      },
+      signedInSignupReceipt: {
+        useMutation: () => ({
+          mutateAsync: mocks.tuteeSignedInReceipt,
+          isPending: false,
+          error: null,
+        }),
+      },
+    },
+    crew: {
+      myApplication: { useQuery: mocks.crewMyApplication },
+      submitSignedInApplication: {
+        useMutation: (opts?: { onSuccess?: () => void }) => ({
+          mutateAsync: async (input: unknown) => {
+            const res: unknown = await mocks.crewSubmitSignedIn(input);
+            opts?.onSuccess?.();
+            return res;
+          },
+          isPending: false,
+          isSuccess: false,
+          error: null,
+        }),
+      },
+      claimMyInvitation: {
+        useMutation: () => ({
+          mutateAsync: mocks.crewClaimInvitation,
+          isPending: false,
+          error: null,
+        }),
+      },
+      submitApplication: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+      requestStatus: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+      verifyApplication: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+      applicationStatus: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+    },
+    application: {
+      options: { useQuery: mocks.tutorOptions },
+      policy: { useQuery: mocks.tutorPolicy },
+      submit: {
+        useMutation: () => ({
+          mutate: mocks.tutorSubmit,
+          isPending: false,
+          isSuccess: false,
+          error: null,
+        }),
+      },
+      submitSignedIn: {
+        useMutation: () => ({
+          mutate: mocks.tutorSubmitSignedIn,
+          isPending: mocks.tutorSubmitSignedInState.isPending,
+          isSuccess: mocks.tutorSubmitSignedInState.isSuccess,
+          error: mocks.tutorSubmitSignedInState.error,
+        }),
+      },
+    },
+    viewer: {
+      start: { useMutation: () => ({ mutate: vi.fn(), reset: vi.fn() }) },
+      verify: { useMutation: () => ({ mutate: vi.fn(), reset: vi.fn() }) },
+    },
+  },
+}));
+
+function wrap(ui: React.ReactNode, locale: "en" | "zh" = "en") {
+  return (
+    <NextIntlClientProvider
+      locale={locale}
+      messages={locale === "en" ? en : zh}
+      timeZone="Asia/Shanghai"
+    >
+      <BrandingProvider branding={resolveBranding({})}>{ui}</BrandingProvider>
+    </NextIntlClientProvider>
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.tutorSubmitSignedInState.isPending = false;
+  mocks.tutorSubmitSignedInState.isSuccess = false;
+  mocks.tutorSubmitSignedInState.error = null;
+  mocks.tuteePolicy.mockReturnValue({
+    data: { revision: "r1", title: "Tutee Policy", body: "Rules" },
+    refetch: vi.fn(),
+  });
+  mocks.tutorPolicy.mockReturnValue({
+    data: { revision: "r1", title: "Tutor Policy", body: "Rules" },
+    refetch: vi.fn(),
+  });
+  mocks.tuteeSubmitSignedIn.mockResolvedValue({
+    ok: true,
+    confirmed: true,
+    intentId: "signed-in-intent",
+    surveyId: "survey-1",
+  });
+  mocks.crewSubmitSignedIn.mockResolvedValue({
+    ok: true,
+    status: "PENDING",
+    applicationId: "crew-app-1",
+    alreadyPending: false,
+  });
+  mocks.crewClaimInvitation.mockResolvedValue({
+    invitationId: "crew-inv-1",
+    code: "AB12C",
+    proof: "a".repeat(64),
+    email: "member@example.test",
+  });
+});
+
+afterEach(cleanup);
+
+describe("Signed-in tutee signup", () => {
+  it("hides email/name fields and submits directly without CAPTCHA or email verification", async () => {
+    mocks.tuteeOptions.mockReturnValue({
+      isFetchedAfterMount: true,
+      data: {
+        subjects: [{ id: "math", name: "Math" }],
+        slots: [],
+        fields: signupSettings({
+          tutee: {
+            preferredContact: "hidden",
+            availability: "hidden",
+            signatureName: "hidden",
+            phone: "hidden",
+            secondSubject: "hidden",
+            gradeLevel: "optional",
+          },
+        }).tutee,
+        transition: transitionFixture(),
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Alex Student",
+          email: "alex@example.test",
+          role: "STUDENT",
+          gradeLevel: "10",
+          hasOpenConfirmedRequest: false,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    const view = render(
+      wrap(
+        <>
+          <SignupIntro />
+          <SignupForm />
+        </>,
+      ),
+    );
+
+    expect(view.container.querySelector('input[type="email"]')).toBeNull();
+    expect(view.container.querySelector('input[name="firstName"]')).toBeNull();
+    expect(screen.getByText(/Alex Student/)).toBeTruthy();
+    expect(screen.getByText(/alex@example.test/)).toBeTruthy();
+    expect(screen.queryByText(en.survey.stepVerify)).toBeNull();
+    expect(
+      screen.getByText(en.public.signedInSignup.tuteeIntro),
+    ).toBeTruthy();
+
+    fireEvent.change(
+      screen.getByRole("combobox", { name: /First Choice/i }),
+      { target: { value: "math" } },
+    );
+    fireEvent.click(screen.getByLabelText("Accept policy"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.public.signedInSignup.tuteeSubmit,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.tuteeSubmitSignedIn).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.tuteeSubmit).not.toHaveBeenCalled();
+    expect(mocks.captchaRun).not.toHaveBeenCalled();
+    expect(mocks.tuteeSubmitSignedIn.mock.calls[0]?.[0]).toMatchObject({
+      expectedTermId: "q1",
+      firstChoiceId: "math",
+      gradeLevel: "10",
+      agreed: true,
+      policyRevision: "r1",
+    });
+    expect(
+      screen.getByText(en.public.signedInSignup.tuteeConfirmedTitle),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("link", { name: en.tuteePortal.viewMyRequests }),
+    ).toBeTruthy();
+  });
+
+  it("directs signed-in accounts with an open confirmed request to the student workspace", () => {
+    mocks.tuteeOptions.mockReturnValue({
+      isFetchedAfterMount: true,
+      data: {
+        subjects: [{ id: "math", name: "Math" }],
+        slots: [],
+        fields: signupSettings(null).tutee,
+        transition: transitionFixture(),
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Alex Student",
+          email: "alex@example.test",
+          role: "STUDENT",
+          gradeLevel: "10",
+          hasOpenConfirmedRequest: true,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    render(wrap(<SignupForm />));
+    expect(
+      screen.getByText(en.public.signedInSignup.tuteeAlreadyOpen),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: en.public.signup.submit })).toBeNull();
+  });
+
+  it("blocks unverified onboarding accounts from bypassing email verification", () => {
+    mocks.tuteeOptions.mockReturnValue({
+      isFetchedAfterMount: true,
+      data: {
+        subjects: [{ id: "math", name: "Math" }],
+        slots: [],
+        fields: signupSettings(null).tutee,
+        transition: transitionFixture(),
+        signedInAccount: {
+          ready: false,
+          needsOnboarding: true,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    render(wrap(<SignupForm />));
+    expect(
+      screen.getByText(en.public.signedInSignup.finishOnboarding),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", {
+          name: en.public.signedInSignup.finishOnboardingAction,
+        })
+        .getAttribute("href"),
+    ).toBe("/onboarding/email");
+  });
+});
+
+describe("Signed-in crew signup", () => {
+  it("submits directly without email input, tabs, CAPTCHA, or mailbox verification", async () => {
+    mocks.crewMyApplication.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+      data: {
+        ready: true,
+        needsOnboarding: false,
+        name: "Casey Member",
+        email: "casey@example.test",
+        role: "STUDENT",
+        crewStatus: null,
+        gradeLevel: "11",
+        application: null,
+      },
+    });
+
+    const view = render(wrap(<CrewSignupForm signedIn />));
+    expect(view.container.querySelector("#crew-email")).toBeNull();
+    expect(view.container.querySelector('input[name="firstName"]')).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.getByText(/Casey Member/)).toBeTruthy();
+
+    fireEvent.change(view.container.querySelector("#crew-message")!, {
+      target: { value: "Happy to patrol" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.public.signedInSignup.crewSubmit }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.crewSubmitSignedIn).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.captchaRun).not.toHaveBeenCalled();
+    expect(mocks.crewSubmitSignedIn).toHaveBeenCalledWith({
+      gradeLevel: 11,
+      preferredContact: undefined,
+      message: "Happy to patrol",
+    });
+  });
+
+  it("claims an accepted crew invitation directly without a mailbox code", async () => {
+    mocks.crewMyApplication.mockReturnValue({
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+      data: {
+        ready: true,
+        needsOnboarding: false,
+        name: "Casey Member",
+        email: "casey@example.test",
+        role: "STUDENT",
+        crewStatus: null,
+        gradeLevel: "11",
+        application: {
+          id: "crew-app-1",
+          status: "ACCEPTED",
+          createdAt: new Date(),
+          decidedAt: new Date(),
+          invitationState: "AVAILABLE",
+        },
+      },
+    });
+
+    render(wrap(<CrewSignupForm signedIn />));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.public.signedInSignup.activateCrewAccess,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("invitation-receipt")).toBeTruthy(),
+    );
+    expect(mocks.crewClaimInvitation).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Signed-in tutor signup", () => {
+  it("hides email/name fields and calls submitSignedIn with canonical identity on server", () => {
+    mocks.tutorOptions.mockReturnValue({
+      data: {
+        subjects: [{ id: "math", name: "Math", level: null }],
+        fields: signupSettings({
+          tutor: {
+            preferredContact: "hidden",
+            secondSubject: "hidden",
+            thirdSubject: "hidden",
+            takenClass: "hidden",
+            classGrade: "hidden",
+            hasApScore: "hidden",
+            apScore: "hidden",
+            selfStudied: "hidden",
+            selfStudyNote: "hidden",
+          },
+        }).tutor,
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Taylor Peer",
+          email: "taylor@example.test",
+          role: "STUDENT",
+          tutorId: null,
+          tutorStatus: null,
+          tutorAccessRevoked: false,
+          hasPendingApplication: false,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    const view = render(wrap(<TutorSignupForm />));
+    expect(view.container.querySelector('input[type="email"]')).toBeNull();
+    expect(view.container.querySelector('input[name="firstName"]')).toBeNull();
+    expect(screen.getByText(/Taylor Peer/)).toBeTruthy();
+
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "math" },
+    });
+    fireEvent.click(screen.getByLabelText("Accept policy"));
+    fireEvent.click(
+      screen.getByRole("button", { name: en.public.tutorSignup.submit }),
+    );
+
+    expect(mocks.tutorSubmitSignedIn).toHaveBeenCalledTimes(1);
+    expect(mocks.tutorSubmit).not.toHaveBeenCalled();
+  });
+
+  it("directs already-active tutors to the tutor dashboard instead of initial signup", () => {
+    mocks.tutorOptions.mockReturnValue({
+      data: {
+        subjects: [{ id: "math", name: "Math", level: null }],
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Taylor Peer",
+          email: "taylor@example.test",
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tutorStatus: "ACTIVE",
+          tutorAccessRevoked: false,
+          hasPendingApplication: false,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    render(wrap(<TutorSignupForm />));
+    expect(
+      screen.getByText(en.public.signedInSignup.tutorAlreadyActive),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", {
+          name: en.public.signedInSignup.openTutorDashboard,
+        })
+        .getAttribute("href"),
+    ).toBe("/dashboard");
+  });
+});
+
+describe("Signed-in viewer signup", () => {
+  it("replaces the email-verification form with a signed-in notice and workspace link", () => {
+    const view = render(
+      wrap(
+        <ViewerSignupFlow
+          signedIn
+          signedInAccount={{
+            name: "Jordan Viewer",
+            email: "jordan@example.test",
+            workspaceHref: "/admin",
+          }}
+        />,
+        "zh",
+      ),
+    );
+    expect(view.container.querySelector("#obs-email")).toBeNull();
+    expect(view.container.querySelector("#obs-aff")).toBeNull();
+    expect(screen.getByText(/Jordan Viewer/)).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: zh.public.signedInSignup.openWorkspace })
+        .getAttribute("href"),
+    ).toBe("/admin");
+  });
+});
