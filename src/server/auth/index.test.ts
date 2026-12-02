@@ -12,28 +12,57 @@ const mocks = vi.hoisted(() => ({
   verifyCode: vi.fn(),
   credentialState: vi.fn(),
   updateUser: vi.fn(),
+  countUsers: vi.fn(),
+  txQueryRaw: vi.fn(),
   resolveTutorLink: vi.fn(),
+  lockEntity: vi.fn(),
+  lockAccountProfile: vi.fn(),
+  updateAccountProfile: vi.fn(),
+  ensureUserUsername: vi.fn(),
+  lockUsernameNamespace: vi.fn(),
+  getFeatures: vi.fn(),
 }));
-vi.mock("~/server/transactions", () => ({ lockEntity: vi.fn() }));
-vi.mock("~/server/account-profile", () => ({ lockAccountProfile: vi.fn(), updateAccountProfile: vi.fn() }));
+vi.mock("~/server/transactions", () => ({ lockEntity: mocks.lockEntity }));
+vi.mock("~/server/account-profile", () => ({
+  lockAccountProfile: mocks.lockAccountProfile,
+  updateAccountProfile: mocks.updateAccountProfile,
+}));
 vi.mock("./tutor-link", () => ({ resolveTutorLink: mocks.resolveTutorLink }));
-vi.mock("./username", () => ({ ensureUserUsername: vi.fn(), lockUsernameNamespace: vi.fn() }));
-vi.mock("./credentials", () => ({ clientIpFromRequest: () => "test-ip", verifySigninPassword: mocks.verifyPassword }));
+vi.mock("./username", () => ({
+  ensureUserUsername: mocks.ensureUserUsername,
+  lockUsernameNamespace: mocks.lockUsernameNamespace,
+}));
+vi.mock("./credentials", () => ({
+  clientIpFromRequest: () => "test-ip",
+  verifySigninPassword: mocks.verifyPassword,
+}));
 vi.mock("./two-factor", () => ({ verifyLoginCode: mocks.verifyCode }));
-vi.mock("~/server/program/features", () => ({ getFeatures: async () => ({ EMAIL_2FA: true }) }));
-vi.mock("next-auth/providers/credentials", () => ({ default: (config: object) => config }));
+vi.mock("~/server/program/features", () => ({
+  getFeatures: mocks.getFeatures,
+}));
+vi.mock("next-auth/providers/credentials", () => ({
+  default: (config: object) => config,
+}));
 vi.mock("~/server/db", () => ({
   db: {
     user: { findUnique: mocks.findUser },
-    $transaction: async (work: (tx: object) => Promise<unknown>) => work({
-      $queryRaw: vi.fn(),
-      user: { findUnique: mocks.credentialState, update: mocks.updateUser },
-    }),
+    $transaction: async (work: (tx: object) => Promise<unknown>) =>
+      work({
+        $queryRaw: mocks.txQueryRaw,
+        user: {
+          findUnique: mocks.credentialState,
+          update: mocks.updateUser,
+          count: mocks.countUsers,
+        },
+      }),
   },
 }));
 vi.mock("next-auth", () => ({
   CredentialsSignin: class extends Error {},
-  default: (config: { callbacks: { jwt: JwtCallback }; providers: { authorize: Authorize }[] }) => {
+  default: (config: {
+    callbacks: { jwt: JwtCallback };
+    providers: { authorize: Authorize }[];
+  }) => {
     mocks.jwt = config.callbacks.jwt;
     mocks.authorize = config.providers[0]!.authorize;
     return { auth: vi.fn(), handlers: {}, signIn: vi.fn(), signOut: vi.fn() };
@@ -41,7 +70,22 @@ vi.mock("next-auth", () => ({
 }));
 import "./index";
 
-beforeEach(() => { mocks.findUser.mockReset(); mocks.verifyPassword.mockReset(); mocks.verifyCode.mockReset(); mocks.credentialState.mockReset(); mocks.updateUser.mockReset(); mocks.resolveTutorLink.mockReset().mockResolvedValue(null); });
+beforeEach(() => {
+  mocks.findUser.mockReset();
+  mocks.verifyPassword.mockReset();
+  mocks.verifyCode.mockReset();
+  mocks.credentialState.mockReset();
+  mocks.updateUser.mockReset();
+  mocks.countUsers.mockReset().mockResolvedValue(1);
+  mocks.txQueryRaw.mockReset().mockResolvedValue([]);
+  mocks.resolveTutorLink.mockReset().mockResolvedValue(null);
+  mocks.lockEntity.mockReset();
+  mocks.lockAccountProfile.mockReset();
+  mocks.updateAccountProfile.mockReset();
+  mocks.ensureUserUsername.mockReset();
+  mocks.lockUsernameNamespace.mockReset();
+  mocks.getFeatures.mockReset().mockResolvedValue({ EMAIL_2FA: true });
+});
 
 it("invalidates a deleted student session instead of leaving a sign-in redirect loop", async () => {
   mocks.findUser.mockResolvedValue(null);
@@ -55,93 +99,308 @@ it("revokes tutor participation on the next request when management removes the 
   mocks.findUser.mockResolvedValue({ tutorId: null, sessionVersion: 0 });
   expect(
     await mocks.jwt!({
-      token: { sub: "student", role: "STUDENT", tutorId: "old-tutor-link", sessionVersion: 0 },
+      token: {
+        sub: "student",
+        role: "STUDENT",
+        tutorId: "old-tutor-link",
+        sessionVersion: 0,
+      },
     }),
   ).toMatchObject({ sub: "student", tutorId: null });
 });
 
 it("revokes tutor session access while retaining historical identity links", async () => {
-  mocks.findUser.mockResolvedValue({ tutorId: "historical-tutor", tutorAccessRevoked: true, role: "VIEWER", sessionVersion: 0 });
-  expect(await mocks.jwt!({ token: { sub: "historic", role: "TUTOR", tutorId: "historical-tutor", sessionVersion: 0 } })).toMatchObject({ role: "VIEWER", tutorId: null });
+  mocks.findUser.mockResolvedValue({
+    tutorId: "historical-tutor",
+    tutorAccessRevoked: true,
+    role: "VIEWER",
+    sessionVersion: 0,
+  });
+  expect(
+    await mocks.jwt!({
+      token: {
+        sub: "historic",
+        role: "TUTOR",
+        tutorId: "historical-tutor",
+        sessionVersion: 0,
+      },
+    }),
+  ).toMatchObject({ role: "VIEWER", tutorId: null });
 });
 
 it("allows suspended 2FA users to authenticate for appeal only after a valid emailed code", async () => {
-  mocks.findUser.mockResolvedValue({ id: "suspended", email: "suspended@example.test", twoFactorEnabled: true, suspendedAt: new Date() });
+  mocks.findUser.mockResolvedValue({
+    id: "suspended",
+    email: "suspended@example.test",
+    twoFactorEnabled: true,
+    suspendedAt: new Date(),
+  });
   mocks.verifyCode.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   const input = { intent: "login_2fa", userId: "suspended", code: "ABCDE" };
   const request = new Request("http://localhost/api/auth/callback/credentials");
   expect(await mocks.authorize!(input, request)).toBeNull();
-  expect(await mocks.authorize!(input, request)).toMatchObject({ id: "suspended" });
+  expect(await mocks.authorize!(input, request)).toMatchObject({
+    id: "suspended",
+  });
   expect(mocks.verifyCode).toHaveBeenCalledTimes(2);
 });
 
 it("does not let a suspended 2FA user bypass the emailed code with a password-only POST", async () => {
-  mocks.verifyPassword.mockResolvedValue({ ok: true, user: { id: "suspended", email: "suspended@example.test", twoFactorEnabled: true } });
-  await expect(mocks.authorize!({ identifier: "suspended@example.test", password: "Password123!" }, new Request("http://localhost")))
-    .rejects.toMatchObject({ code: "two_factor_required" });
+  mocks.verifyPassword.mockResolvedValue({
+    ok: true,
+    user: {
+      id: "suspended",
+      email: "suspended@example.test",
+      twoFactorEnabled: true,
+    },
+  });
+  await expect(
+    mocks.authorize!(
+      { identifier: "suspended@example.test", password: "Password123!" },
+      new Request("http://localhost"),
+    ),
+  ).rejects.toMatchObject({ code: "two_factor_required" });
+  expect(mocks.getFeatures).toHaveBeenCalledTimes(1);
 });
 
 // Credential evidence keeps the generation captured before a reset, even when issuance resumes later.
-it.each([undefined, 0, -1, 0.5, NaN])("rejects a legacy or stale reused session (%s)", async (sessionVersion) => {
-  mocks.findUser.mockResolvedValue({ role: "VIEWER", tutorId: null, sessionVersion: 1 });
-  expect(await mocks.jwt!({ token: { sub: "user", role: "VIEWER", tutorId: null, sessionVersion } })).toBeNull();
-});
+it.each([undefined, 0, -1, 0.5, NaN])(
+  "rejects a legacy or stale reused session (%s)",
+  async (sessionVersion) => {
+    mocks.findUser.mockResolvedValue({
+      role: "VIEWER",
+      tutorId: null,
+      sessionVersion: 1,
+    });
+    expect(
+      await mocks.jwt!({
+        token: { sub: "user", role: "VIEWER", tutorId: null, sessionVersion },
+      }),
+    ).toBeNull();
+  },
+);
 it("does not turn a password verified before rotation into a fresh session", async () => {
-  mocks.findUser.mockResolvedValue({ emailVerifiedAt: new Date(), tutorId: null, sessionVersion: 1 });
-  expect(await mocks.jwt!({
-    token: { role: "VIEWER", tutorId: null },
-    user: { id: "user", email: "user@example.test", sessionVersion: 0 },
-  })).toBeNull();
+  mocks.credentialState.mockResolvedValue({
+    id: "user",
+    emailVerifiedAt: new Date(),
+    tutorId: null,
+    role: "VIEWER",
+    sessionVersion: 1,
+  });
+  expect(
+    await mocks.jwt!({
+      token: { role: "VIEWER", tutorId: null },
+      user: { id: "user", email: "user@example.test", sessionVersion: 0 },
+    }),
+  ).toBeNull();
+  expect(mocks.updateUser).not.toHaveBeenCalled();
+  expect(mocks.lockUsernameNamespace).not.toHaveBeenCalled();
 });
-it("carries the password generation from verified credentials without returning the hash", async () => {
-  mocks.verifyPassword.mockResolvedValue({ ok: true, user: { id: "user", email: "user@example.test", twoFactorEnabled: false, sessionVersion: 4 } });
-  expect(await mocks.authorize!({ identifier: "user@example.test", password: "Password123!" }, new Request("http://localhost")))
-    .toEqual({ id: "user", email: "user@example.test", name: undefined, sessionVersion: 4 });
+it("carries the password generation from verified credentials without returning the hash or querying features for non-2FA", async () => {
+  mocks.verifyPassword.mockResolvedValue({
+    ok: true,
+    user: {
+      id: "user",
+      email: "user@example.test",
+      twoFactorEnabled: false,
+      sessionVersion: 4,
+    },
+  });
+  expect(
+    await mocks.authorize!(
+      { identifier: "user@example.test", password: "Password123!" },
+      new Request("http://localhost"),
+    ),
+  ).toEqual({
+    id: "user",
+    email: "user@example.test",
+    name: undefined,
+    sessionVersion: 4,
+  });
+  expect(mocks.getFeatures).not.toHaveBeenCalled();
 });
 
-it("rechecks credential evidence under the user lock when rotation wins after the initial read", async () => {
-  mocks.findUser.mockResolvedValue({ emailVerifiedAt: new Date(), tutorId: null, sessionVersion: 0 });
-  mocks.credentialState.mockResolvedValue({ sessionVersion: 1 });
-  expect(await mocks.jwt!({ token: { role: "VIEWER", tutorId: null }, user: { id: "user", sessionVersion: 0 } })).toBeNull();
+it("fast-paths repeat sign-ins without global locks, user writes, or username reconciliation", async () => {
+  mocks.credentialState.mockResolvedValue({
+    id: "tutor-1",
+    name: "Alice Tutor",
+    email: "alice@example.test",
+    username: "atutor",
+    role: "TUTOR",
+    emailVerifiedAt: new Date(),
+    tutorId: "t-1",
+    tutorAccessRevoked: false,
+    sessionVersion: 2,
+    historyAccessRevision: 1,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: { id: "t-1", username: "atutor" },
+  });
+
+  const token = await mocks.jwt!({
+    token: { role: "TUTOR", tutorId: null },
+    user: { id: "tutor-1", email: "alice@example.test", sessionVersion: 2 },
+  });
+
+  expect(token).toMatchObject({
+    sub: "tutor-1",
+    role: "TUTOR",
+    tutorId: "t-1",
+    sessionVersion: 2,
+    historyAccessRevision: 1,
+  });
+  expect(mocks.txQueryRaw).toHaveBeenCalledTimes(1);
+  expect(mocks.lockUsernameNamespace).not.toHaveBeenCalled();
+  expect(mocks.lockEntity).not.toHaveBeenCalled();
+  expect(mocks.lockAccountProfile).not.toHaveBeenCalled();
+  expect(mocks.resolveTutorLink).not.toHaveBeenCalled();
+  expect(mocks.updateUser).not.toHaveBeenCalled();
+  expect(mocks.ensureUserUsername).not.toHaveBeenCalled();
+});
+
+it("rechecks credential evidence under the user lock when rotation wins before legacy tutor linking", async () => {
+  mocks.credentialState
+    .mockResolvedValueOnce({
+      id: "user",
+      role: "TUTOR",
+      username: "ututor",
+      emailVerifiedAt: new Date(),
+      tutorId: null,
+      tutorAccessRevoked: false,
+      sessionVersion: 0,
+      tutor: null,
+    })
+    .mockResolvedValueOnce({ sessionVersion: 1 });
+  expect(
+    await mocks.jwt!({
+      token: { role: "TUTOR", tutorId: null },
+      user: { id: "user", email: "user@example.test", sessionVersion: 0 },
+    }),
+  ).toBeNull();
   expect(mocks.updateUser).not.toHaveBeenCalled();
   expect(mocks.resolveTutorLink).not.toHaveBeenCalled();
 });
 
-it("completes fresh former-tutor sign-in when the locked resolver declines its old email claim", async () => {
-  mocks.findUser.mockResolvedValue({ emailVerifiedAt: new Date(), tutorId: null, sessionVersion: 2 });
-  mocks.credentialState.mockResolvedValue({ sessionVersion: 2 });
-  mocks.updateUser.mockResolvedValue({ id: "former", role: "TUTOR", tutorId: null, sessionVersion: 2, historyAccessRevision: 2 });
-  expect(await mocks.jwt!({ token: { role: "TUTOR", tutorId: null }, user: { id: "former", email: "former@example.test", sessionVersion: 2 } }))
-    .toMatchObject({ sub: "former", role: "TUTOR", tutorId: null, sessionVersion: 2, historyAccessRevision: 2 });
-  expect(mocks.resolveTutorLink).toHaveBeenCalledWith(expect.objectContaining({ user: { findUnique: mocks.credentialState, update: mocks.updateUser } }), "former", "former@example.test");
-  expect(mocks.updateUser).toHaveBeenCalledWith(expect.objectContaining({ data: {} }));
+it("completes fresh former-tutor sign-in when the locked resolver declines its old email claim without an empty write", async () => {
+  const former = {
+    id: "former",
+    name: "Former Tutor",
+    email: "former@example.test",
+    username: "ftutor",
+    role: "TUTOR",
+    emailVerifiedAt: new Date(),
+    tutorId: null,
+    tutorAccessRevoked: false,
+    sessionVersion: 2,
+    historyAccessRevision: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: null,
+  };
+  mocks.credentialState.mockResolvedValue(former);
+  expect(
+    await mocks.jwt!({
+      token: { role: "TUTOR", tutorId: null },
+      user: { id: "former", email: "former@example.test", sessionVersion: 2 },
+    }),
+  ).toMatchObject({
+    sub: "former",
+    role: "TUTOR",
+    tutorId: null,
+    sessionVersion: 2,
+    historyAccessRevision: 2,
+  });
+  expect(mocks.resolveTutorLink).toHaveBeenCalledWith(
+    expect.objectContaining({
+      user: {
+        findUnique: mocks.credentialState,
+        update: mocks.updateUser,
+        count: mocks.countUsers,
+      },
+    }),
+    "former",
+    "former@example.test",
+  );
+  expect(mocks.lockEntity).not.toHaveBeenCalled();
+  expect(mocks.updateUser).not.toHaveBeenCalled();
+  expect(mocks.ensureUserUsername).not.toHaveBeenCalled();
+});
+
+it("reconciles username without locking leadership when a linked tutor handle diverges", async () => {
+  mocks.credentialState.mockResolvedValue({
+    id: "diverged",
+    name: "Diverged Tutor",
+    email: "diverged@example.test",
+    username: "account_handle",
+    role: "TUTOR",
+    emailVerifiedAt: new Date(),
+    tutorId: "t-2",
+    tutorAccessRevoked: false,
+    sessionVersion: 1,
+    historyAccessRevision: 0,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: { id: "t-2", username: "stale_tutor_handle" },
+  });
+
+  const token = await mocks.jwt!({
+    token: { role: "TUTOR", tutorId: null },
+    user: {
+      id: "diverged",
+      email: "diverged@example.test",
+      sessionVersion: 1,
+    },
+  });
+
+  expect(token).toMatchObject({ sub: "diverged", tutorId: "t-2" });
+  expect(mocks.ensureUserUsername).toHaveBeenCalledWith("diverged");
+  expect(mocks.lockEntity).not.toHaveBeenCalled();
+  expect(mocks.updateUser).not.toHaveBeenCalled();
 });
 
 it("issues a new login at the proved generation after rotation, then rejects it on the next rotation", async () => {
-  mocks.findUser.mockResolvedValue({ emailVerifiedAt: new Date(), tutorId: null, sessionVersion: 1 });
-  mocks.credentialState.mockResolvedValue({ sessionVersion: 1 });
-  mocks.updateUser.mockResolvedValue({ id: "user", role: "VIEWER", tutorId: null, sessionVersion: 1 });
-  const token = await mocks.jwt!({ token: { role: "VIEWER", tutorId: null }, user: { id: "user", sessionVersion: 1 } });
+  mocks.credentialState.mockResolvedValue({
+    id: "user",
+    role: "VIEWER",
+    email: "user@example.test",
+    username: null,
+    emailVerifiedAt: new Date(),
+    tutorId: null,
+    tutorAccessRevoked: false,
+    sessionVersion: 1,
+    historyAccessRevision: 0,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: null,
+  });
+  const token = await mocks.jwt!({
+    token: { role: "VIEWER", tutorId: null },
+    user: { id: "user", sessionVersion: 1 },
+  });
   expect(token).toMatchObject({ sub: "user", sessionVersion: 1 });
-  mocks.findUser.mockResolvedValue({ role: "VIEWER", tutorId: null, sessionVersion: 2 });
+  mocks.findUser.mockResolvedValue({
+    role: "VIEWER",
+    tutorId: null,
+    sessionVersion: 2,
+  });
   expect(await mocks.jwt!({ token: token! })).toBeNull();
 });
 
 it("refreshes token.email on token reuse and sign-in after a verified primary email change", async () => {
-  mocks.findUser.mockResolvedValue({
-    emailVerifiedAt: new Date(),
-    tutorId: null,
-    sessionVersion: 3,
-  });
-  mocks.credentialState.mockResolvedValue({ sessionVersion: 3 });
-  mocks.updateUser.mockResolvedValue({
+  mocks.credentialState.mockResolvedValue({
     id: "admin-1",
     name: "Admin User",
     email: "old@example.test",
+    username: "admin1",
     role: "ADMIN",
+    emailVerifiedAt: new Date(),
     tutorId: null,
+    tutorAccessRevoked: false,
     sessionVersion: 3,
     historyAccessRevision: 1,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: null,
   });
   const signedIn = await mocks.jwt!({
     token: { role: "ADMIN", tutorId: null },

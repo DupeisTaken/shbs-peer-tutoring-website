@@ -1,7 +1,8 @@
+import { cache } from "react";
 import { signinIdentifiers } from "./signin-identifiers";
 import { db } from "~/server/db";
 import { rateLimit } from "~/server/rate-limit";
-import { verifyPassword } from "./password";
+import { verifyPasswordAsync } from "./password";
 
 export const SIGNIN_WINDOW_MS = 15 * 60_000;
 // A school shares one public IP; keep the tight per-account guard without locking out the class.
@@ -29,6 +30,30 @@ export function clientIpFromRequest(request: Request | undefined): string {
 }
 
 /**
+ * Request-scoped lookup so the sign-in Server Action's 2FA routing check and Auth.js
+ * `authorize` share one 4-way OR user query per POST without caching across requests.
+ */
+const loadSigninUser = cache(async (identifier: string) => {
+  return db.user.findFirst({
+    where: {
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      OR: signinIdentifiers(identifier),
+    },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      passwordHash: true,
+      recoveryVoidedAt: true,
+      suspendedAt: true,
+      twoFactorEnabled: true,
+      sessionVersion: true,
+    },
+  });
+});
+
+/**
  * Look up only the sign-in routing state. This intentionally does not verify a password or consume
  * a rate-limit attempt; Auth.js remains the sole verifier for ordinary, non-2FA sign-ins.
  */
@@ -38,14 +63,8 @@ export async function findSigninTwoFactorUser(
   const identifier = identifierInput.trim().toLowerCase();
   if (!identifier) return null;
 
-  return db.user.findFirst({
-    where: {
-      mergedIntoId: null,
-      recoveryVoidedAt: null,
-      OR: signinIdentifiers(identifier),
-    },
-    select: { id: true, twoFactorEnabled: true },
-  });
+  const user = await loadSigninUser(identifier);
+  return user ? { id: user.id, twoFactorEnabled: user.twoFactorEnabled } : null;
 }
 
 /**
@@ -71,28 +90,12 @@ export async function verifySigninPassword(
     }).ok;
   if (!withinLimit) return { ok: false, reason: "rate_limited" };
 
-  const user = await db.user.findFirst({
-    where: {
-      mergedIntoId: null,
-      recoveryVoidedAt: null,
-      OR: signinIdentifiers(identifier),
-    },
-    select: {
-      id: true,
-      name: true,
-      email: true,
-      passwordHash: true,
-      recoveryVoidedAt: true,
-      suspendedAt: true,
-      twoFactorEnabled: true,
-      sessionVersion: true,
-    },
-  });
+  const user = await loadSigninUser(identifier);
   // Suspension removes participation permissions, not proof of identity. A verified login
   // is necessary to reach the restricted suspension/appeal page; API middleware gates access.
   if (!user?.passwordHash || user.recoveryVoidedAt)
     return { ok: false, reason: "invalid" };
-  if (!verifyPassword(password, user.passwordHash))
+  if (!(await verifyPasswordAsync(password, user.passwordHash)))
     return { ok: false, reason: "invalid" };
 
   return {

@@ -11,6 +11,7 @@ import { z } from "zod";
 import { createTRPCRouter, translatorProcedure } from "~/server/api/trpc";
 import { LOCALES } from "~/i18n/config";
 import { listManagedLanguages } from "~/server/i18n/languages";
+import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
 
 const isBuiltin = (code: string) =>
   (LOCALES as readonly string[]).includes(code);
@@ -106,9 +107,9 @@ export const localizationRouter = createTRPCRouter({
   /** Set (or, when blank / equal to the bundled value, clear) the override for one key. */
   setString: translatorProcedure
     .input(translationSetterInputs["localization.setString"])
-    .mutation(({ ctx, input: parsed }) => {
+    .mutation(async ({ ctx, input: parsed }) => {
       const { intent, ...input } = parsed;
-      return dispatchTranslationWrite({
+      const result = await dispatchTranslationWrite({
         db: ctx.db,
         session: ctx.session,
         operation: "localization.setString",
@@ -146,5 +147,7 @@ export const localizationRouter = createTRPCRouter({
           return { result: { ok: true, cleared: false } };
         },
       });
+      invalidateMessageOverridesCache(input.locale);
+      return result;
     }),
 });

@@ -12,6 +12,11 @@ import { ViewerSignupFlow } from "./viewer-signup-flow";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { auth } from "~/server/auth";
+import {
+  canonicalAccountDisplayName,
+  resolveSignedInSignupAccount,
+  signedInWorkspaceHref,
+} from "~/server/auth/signed-in-signup";
 
 export async function generateMetadata() {
   return pageMetadata("accountInvitation.requestTitle");
@@ -24,6 +29,16 @@ export default async function ViewerSignupPage() {
 
   const [t, session] = await Promise.all([getTranslations(), auth()]);
   const signedIn = Boolean(session?.user);
+  const resolvedAccount = session?.user.id
+    ? await resolveSignedInSignupAccount(db, session.user.id)
+    : null;
+  const signedInAccount = resolvedAccount?.ready
+    ? {
+        name: canonicalAccountDisplayName(resolvedAccount.user),
+        email: resolvedAccount.user.email,
+        workspaceHref: signedInWorkspaceHref(resolvedAccount.user),
+      }
+    : null;
   const headerTitle = t("components.workspaceTitles.signupForms");
   const signedInHeader = signedIn
     ? await getSignedInWorkspaceHeader({
@@ -37,7 +52,11 @@ export default async function ViewerSignupPage() {
       headerTitle={headerTitle}
       header={signedInHeader ?? undefined}
       title={t("accountInvitation.requestTitle")}
-      description={t("accountInvitation.requestHelp")}
+      description={
+        signedIn
+          ? t("public.signedInSignup.viewerIntro")
+          : t("accountInvitation.requestHelp")
+      }
       backLabel={t("common.backToMain")}
       footer={
         <div className="space-y-4">
@@ -65,7 +84,10 @@ export default async function ViewerSignupPage() {
       }
     >
       <PublicFormCard>
-        <ViewerSignupFlow signedIn={signedIn} />
+        <ViewerSignupFlow
+          signedIn={signedIn}
+          signedInAccount={signedInAccount}
+        />
       </PublicFormCard>
     </PublicFormPage>
   );

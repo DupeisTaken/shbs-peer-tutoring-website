@@ -15,7 +15,17 @@ import { courseChoices } from "~/server/course-choices";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
-import { createTRPCRouter, publicProcedure } from "~/server/api/trpc";
+import {
+  createTRPCRouter,
+  protectedProcedure,
+  publicProcedure,
+} from "~/server/api/trpc";
+import { lockAccountProfile } from "~/server/account-profile";
+import {
+  canonicalAccountDisplayName,
+  resolveSignedInSignupAccount,
+} from "~/server/auth/signed-in-signup";
+import { requireSchoolParticipation } from "~/server/school-departure";
 import { currentPolicy, publicSignupPolicy } from "~/server/policy-acceptance";
 import { getSignupSettings } from "~/server/program/signup-fields";
 import {
@@ -24,9 +34,127 @@ import {
   normalizeTutorSubject,
   missingTutorSubject,
 } from "~/lib/signup-fields";
-import { inTransaction, lockEntity } from "~/server/transactions";
+import {
+  inTransaction,
+  lockEntity,
+  type TransactionDb,
+} from "~/server/transactions";
 import { notifyAdmins } from "~/server/notifications/create";
 import { acceptPublicApplication } from "~/server/public-application-intake";
+import { normalizeEmailLocale } from "~/lib/email-locale";
+
+const tutorSubjectsInput = z
+  .array(
+    z.object({
+      subjectId: z.string(),
+      // Took the class — class grade, only meaningful when taken.
+      taken: z.boolean().optional(),
+      grade: z.string().trim().max(20).optional(),
+      // Has an AP score — the score, only meaningful when hasApScore.
+      hasApScore: z.boolean().optional(),
+      apScore: z.string().trim().max(20).optional(),
+      // Self-studied — how they qualify, only meaningful when selfStudied.
+      selfStudied: z.boolean().optional(),
+      selfStudyNote: z.string().trim().max(500).optional(),
+    }),
+  )
+  .min(1, "Pick at least one subject")
+  .max(3, "At most three subjects");
+
+async function validateTutorApplicationAnswers(
+  tx: TransactionDb,
+  input: {
+    policyRevision: string;
+    preferredContact: string;
+    subjects: z.infer<typeof tutorSubjectsInput>;
+  },
+) {
+  if (recruitmentStatus(await getRecruitment(tx, "tutor")) !== "open")
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Tutor recruitment is currently closed. You can still preview the form.",
+    });
+  await lockEntity(tx, "signup-fields");
+  await lockEntity(tx, "policy:tutor-policy");
+  const fields = (await getSignupSettings(tx)).tutor;
+  const policy = await currentPolicy(tx, "tutor-policy");
+  if (
+    !policy.documents
+      .find((document) => document.locale === "en")
+      ?.body.trim()
+  )
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "The team must publish the tutor policy before signup opens.",
+    });
+  if (policy.revision !== input.policyRevision)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "The policy changed. Reload and accept the current policy.",
+    });
+  if (fieldMissing(fields, "preferredContact", input.preferredContact))
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Tell us how to reach you. Reload the form if settings changed.",
+    });
+  // Preserve selection positions until required/hidden additional choices have been checked.
+  for (let i = 0; i < 3; i++)
+    if (
+      fieldMissing(
+        fields,
+        subjectFieldKey(i),
+        input.subjects[i]?.subjectId,
+      )
+    )
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "Complete required subject selections. Reload the form if settings changed.",
+      });
+  const subjects = input.subjects.filter(
+    (row, i) => fields[subjectFieldKey(i)] !== "hidden" && row.subjectId,
+  );
+  const subjectIds = subjects.map((c) => c.subjectId);
+  if (new Set(subjectIds).size !== subjectIds.length) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Duplicate subject selected.",
+    });
+  }
+
+  // Serialize catalogue edits with validating and storing stable subject IDs.
+  await lockCatalogue(tx);
+  const valid = await tx.subject.findMany({
+    where: { id: { in: subjectIds }, active: true },
+    select: { id: true, level: { select: { apScored: true } } },
+  });
+  if (valid.length !== subjectIds.length) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Invalid subject selection.",
+    });
+  }
+  // A subject can carry an AP score only if its level is flagged apScored.
+  const apEligibleById = new Map(
+    valid.map((c) => [c.id, c.level?.apScored ?? false]),
+  );
+
+  const normalized = subjects.map((row) => {
+    const isAp = apEligibleById.get(row.subjectId) === true;
+    const value = normalizeTutorSubject(row, fields, isAp);
+    if (missingTutorSubject(value, fields, isAp).length)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "Complete required qualification answers. Reload the form if settings changed.",
+      });
+    return value;
+  });
+
+  return { fields, policy, apEligibleById, normalized };
+}
 
 /**
  * Public tutor-application intake. Submitting does NOT create a login — it records an
@@ -36,11 +164,58 @@ import { acceptPublicApplication } from "~/server/public-application-intake";
 export const applicationRouter = createTRPCRouter({
   /** Active subjects for the application's subject pickers (with their level). */
   options: publicProcedure.query(async ({ ctx }) => {
-    const [settings, subjects, transition] = await Promise.all([
-      getSignupSettings(ctx.db),
-      courseChoices(ctx.db, { active: true }),
-      readPublicSignupTransition(ctx.db, "tutor"),
-    ]);
+    const [settings, subjects, transition, resolvedAccount] = await Promise.all(
+      [
+        getSignupSettings(ctx.db),
+        courseChoices(ctx.db, { active: true }),
+        readPublicSignupTransition(ctx.db, "tutor"),
+        ctx.session?.user.id
+          ? resolveSignedInSignupAccount(ctx.db, ctx.session.user.id)
+          : Promise.resolve(null),
+      ],
+    );
+    let signedInAccount:
+      | { ready: false; needsOnboarding: true }
+      | {
+          ready: true;
+          needsOnboarding: false;
+          name: string;
+          email: string;
+          role: string;
+          tutorId: string | null;
+          tutorStatus: string | null;
+          tutorAccessRevoked: boolean;
+          hasPendingApplication: boolean;
+        }
+      | null = null;
+    if (resolvedAccount) {
+      if (!resolvedAccount.ready) {
+        signedInAccount = { ready: false, needsOnboarding: true };
+      } else {
+        const { user, verifiedEmails } = resolvedAccount;
+        const pending = await ctx.db.tutorApplication.findFirst({
+          where: {
+            OR: verifiedEmails.map((address) => ({
+              email: { equals: address, mode: "insensitive" as const },
+            })),
+            type: "INITIAL",
+            status: { in: ["PENDING", "INTERVIEW"] },
+          },
+          select: { id: true },
+        });
+        signedInAccount = {
+          ready: true,
+          needsOnboarding: false,
+          name: canonicalAccountDisplayName(user),
+          email: user.email,
+          role: user.role,
+          tutorId: user.tutorId,
+          tutorStatus: user.tutor?.status ?? null,
+          tutorAccessRevoked: user.tutorAccessRevoked,
+          hasPendingApplication: Boolean(pending),
+        };
+      }
+    }
     return {
       fields: settings.tutor,
       subjects: subjects.map(({ id, name, level }) => ({
@@ -56,6 +231,7 @@ export const applicationRouter = createTRPCRouter({
         serverNow: transition.serverNow,
       },
       transition,
+      signedInAccount,
     };
   }),
 
@@ -78,23 +254,7 @@ export const applicationRouter = createTRPCRouter({
         agreed: z.literal(true),
         policyRevision: z.string().min(1),
         preferredContact: z.string().trim().max(200).default(""),
-        subjects: z
-          .array(
-            z.object({
-              subjectId: z.string(),
-              // Took the class — class grade, only meaningful when taken.
-              taken: z.boolean().optional(),
-              grade: z.string().trim().max(20).optional(),
-              // Has an AP score — the score, only meaningful when hasApScore.
-              hasApScore: z.boolean().optional(),
-              apScore: z.string().trim().max(20).optional(),
-              // Self-studied — how they qualify, only meaningful when selfStudied.
-              selfStudied: z.boolean().optional(),
-              selfStudyNote: z.string().trim().max(500).optional(),
-            }),
-          )
-          .min(1, "Pick at least one subject")
-          .max(3, "At most three subjects"),
+        subjects: tutorSubjectsInput,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -103,91 +263,8 @@ export const applicationRouter = createTRPCRouter({
         // Refresh can graduate tutors, so it and signup take period before identity locks.
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
-        if (recruitmentStatus(await getRecruitment(tx, "tutor")) !== "open")
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message:
-              "Tutor recruitment is currently closed. You can still preview the form.",
-          });
-        await lockEntity(tx, "signup-fields");
-        await lockEntity(tx, "policy:tutor-policy");
-        const fields = (await getSignupSettings(tx)).tutor;
-        const policy = await currentPolicy(tx, "tutor-policy");
-        if (
-          !policy.documents
-            .find((document) => document.locale === "en")
-            ?.body.trim()
-        )
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message:
-              "The team must publish the tutor policy before signup opens.",
-          });
-        if (policy.revision !== input.policyRevision)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message:
-              "The policy changed. Reload and accept the current policy.",
-          });
-        if (fieldMissing(fields, "preferredContact", input.preferredContact))
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "Tell us how to reach you. Reload the form if settings changed.",
-          });
-        // Preserve selection positions until required/hidden additional choices have been checked.
-        for (let i = 0; i < 3; i++)
-          if (
-            fieldMissing(
-              fields,
-              subjectFieldKey(i),
-              input.subjects[i]?.subjectId,
-            )
-          )
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message:
-                "Complete required subject selections. Reload the form if settings changed.",
-            });
-        const subjects = input.subjects.filter(
-          (row, i) => fields[subjectFieldKey(i)] !== "hidden" && row.subjectId,
-        );
-        const subjectIds = subjects.map((c) => c.subjectId);
-        if (new Set(subjectIds).size !== subjectIds.length) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Duplicate subject selected.",
-          });
-        }
-
-        // Serialize catalogue edits with validating and storing stable subject IDs.
-        await lockCatalogue(tx);
-        const valid = await tx.subject.findMany({
-          where: { id: { in: subjectIds }, active: true },
-          select: { id: true, level: { select: { apScored: true } } },
-        });
-        if (valid.length !== subjectIds.length) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Invalid subject selection.",
-          });
-        }
-        // A subject can carry an AP score only if its level is flagged apScored.
-        const apEligibleById = new Map(
-          valid.map((c) => [c.id, c.level?.apScored ?? false]),
-        );
-
-        const normalized = subjects.map((row) => {
-          const isAp = apEligibleById.get(row.subjectId) === true;
-          const value = normalizeTutorSubject(row, fields, isAp);
-          if (missingTutorSubject(value, fields, isAp).length)
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message:
-                "Complete required qualification answers. Reload the form if settings changed.",
-            });
-          return value;
-        });
+        const { fields, policy, apEligibleById, normalized } =
+          await validateTutorApplicationAnswers(tx, input);
         await acceptPublicApplication(
           tx,
           { kind: "tutor", email: input.email, headers: ctx.headers },
@@ -268,6 +345,133 @@ export const applicationRouter = createTRPCRouter({
                 ),
                 title: "New tutor application",
                 body: `${input.name} applied to tutor.`,
+                link: `/admin/applications#application-${created.id}`,
+              },
+              undefined,
+              tx,
+            );
+          },
+        );
+      });
+
+      return { ok: true };
+    }),
+
+  /** Signed-in verified accounts apply using their canonical account email and name. */
+  submitSignedIn: protectedProcedure
+    .input(
+      z.object({
+        agreed: z.literal(true),
+        policyRevision: z.string().min(1),
+        preferredContact: z.string().trim().max(200).default(""),
+        subjects: tutorSubjectsInput,
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      await inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await lockAccountProfile(tx, ctx.session.user.id);
+
+        const resolved = await resolveSignedInSignupAccount(
+          tx,
+          ctx.session.user.id,
+        );
+        if (!resolved) throw new TRPCError({ code: "FORBIDDEN" });
+        if (!resolved.ready) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "EMAIL_VERIFICATION_REQUIRED",
+          });
+        }
+        const { user } = resolved;
+        await requireSchoolParticipation(tx, user.id);
+
+        if (user.tutorAccessRevoked) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message:
+              "Tutoring access is currently restricted. Ask Head to review your account.",
+          });
+        }
+        if (user.tutorId && user.tutor?.status === "ACTIVE") {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "You are already an active tutor. Request additional subjects from your dashboard.",
+          });
+        }
+
+        const { fields, policy, apEligibleById, normalized } =
+          await validateTutorApplicationAnswers(tx, input);
+
+        const displayName = canonicalAccountDisplayName(user);
+        const canonicalEmail = user.email.trim().toLowerCase();
+        await acceptPublicApplication(
+          tx,
+          { kind: "tutor", email: canonicalEmail, headers: ctx.headers },
+          async (email) => {
+            await lockUsernameNamespace(tx);
+            // Existing verified accounts keep their canonical name (grandfathered).
+            await assertPrimaryName(
+              tx,
+              user.name ?? displayName,
+              user.name ?? displayName,
+            );
+            const created = await tx.tutorApplication.create({
+              data: {
+                firstName: user.firstName,
+                lastName: user.lastName,
+                preferredName: user.preferredName,
+                alternativeNames: user.alternativeNames,
+                name: displayName,
+                email,
+                emailLocale: normalizeEmailLocale(user.emailLocale),
+                preferredContact:
+                  fields.preferredContact === "hidden"
+                    ? null
+                    : input.preferredContact || null,
+                policyRevision: policy.revision,
+                policySnapshot: policy.documents,
+                policyAcceptedAt: new Date(),
+                status: "PENDING",
+                subjectIntents: {
+                  create: normalized.map((c) => {
+                    const apEligible = apEligibleById.get(c.subjectId) === true;
+                    const hasApScore = apEligible && (c.hasApScore ?? false);
+                    const selfStudyNote =
+                      c.selfStudied && c.selfStudyNote?.trim()
+                        ? c.selfStudyNote.trim()
+                        : null;
+                    return {
+                      subjectId: c.subjectId,
+                      taken: c.taken ?? false,
+                      grade:
+                        c.taken && c.grade?.trim() ? c.grade.trim() : null,
+                      hasApScore,
+                      apScore:
+                        hasApScore && c.apScore?.trim()
+                          ? c.apScore.trim()
+                          : null,
+                      selfStudied: c.selfStudied ?? false,
+                      selfStudyNote,
+                    };
+                  }),
+                },
+              },
+            });
+            await notifyAdmins(
+              {
+                ...notificationInAppEvent(
+                  "tutor_application_pending",
+                  undefined,
+                  {
+                    en: `${displayName} applied to tutor.`,
+                    zh: `${displayName} 申请成为辅导伙伴。`,
+                  },
+                ),
+                title: "New tutor application",
+                body: `${displayName} applied to tutor.`,
                 link: `/admin/applications#application-${created.id}`,
               },
               undefined,

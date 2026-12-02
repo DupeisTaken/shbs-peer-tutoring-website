@@ -4,12 +4,13 @@ const mocks = vi.hoisted(() => ({
   candidate: vi.fn(),
   verify: vi.fn(),
   issue: vi.fn(),
+  getTranslations: vi.fn(async () => (key: string) => key),
 }));
 vi.mock("~/server/auth", () => ({ signIn: mocks.signIn }));
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("next-intl/server", () => ({
-  getTranslations: async () => (key: string) => key,
+  getTranslations: mocks.getTranslations,
 }));
 vi.mock("~/server/program/features", () => ({
   getFeatures: async () => ({ EMAIL_2FA: true }),
@@ -85,4 +86,18 @@ it("issues a code before redirecting and preserves the destination on completion
       redirectTo: "/messages",
     }),
   );
+  expect(mocks.getTranslations).not.toHaveBeenCalled();
+});
+
+it("loads auth translations lazily only when returning an error state", async () => {
+  mocks.candidate.mockResolvedValue({ twoFactorEnabled: true });
+  mocks.verify.mockResolvedValue({ ok: false, reason: "rate_limited" });
+  const form = new FormData();
+  form.set("step", "password");
+  form.set("identifier", "student@example.test");
+  form.set("password", "wrong");
+
+  const state = await signInAction({ step: "password" }, form);
+  expect(state).toEqual({ step: "password", error: "tooManyAttempts" });
+  expect(mocks.getTranslations).toHaveBeenCalledTimes(1);
 });

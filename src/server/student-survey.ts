@@ -55,7 +55,7 @@ import { retainStudentOwnership, ownedStudentIds } from "./student-ownership";
 import { recruitmentStatus, recruitmentWindow } from "~/lib/recruitment";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { normalizeEmailCode } from "~/lib/registration-code";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordAsync } from "~/server/auth/password";
 import { registrationCompletionProof } from "~/server/auth/registration";
 import { expireStudentRequests } from "./student-request-state";
 import { rateLimit } from "~/server/rate-limit";
@@ -794,7 +794,7 @@ export async function confirmSurvey(
           preferredName: input.preferredName,
           alternativeNames: input.alternativeNames,
           name: input.englishName,
-          passwordHash: hashPassword(password),
+          passwordHash: await hashPasswordAsync(password),
           ...(proofEmail === row.email ? { emailVerifiedAt: new Date() } : {}),
           role: "STUDENT",
         },
@@ -809,7 +809,7 @@ export async function confirmSurvey(
       user = await tx.user.update({
         where: { id: user.id },
         data: {
-          passwordHash: hashPassword(password),
+          passwordHash: await hashPasswordAsync(password),
           ...(proofEmail === user.email ? { emailVerifiedAt: new Date() } : {}),
           mustChangePassword: false,
         },

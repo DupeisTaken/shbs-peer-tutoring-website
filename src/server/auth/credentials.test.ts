@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/server/db", () => ({
   db: { user: { findFirst: mocks.findFirst } },
 }));
-vi.mock("./password", () => ({ verifyPassword: mocks.verifyPassword }));
+vi.mock("./password", () => ({ verifyPasswordAsync: mocks.verifyPassword }));
 import { verifySigninPassword } from "./credentials";
 
 beforeEach(() => {

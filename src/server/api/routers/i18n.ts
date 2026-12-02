@@ -15,7 +15,12 @@ import {
   isLocale,
   LOCALE_LABELS,
 } from "~/i18n/config";
-import { listLanguages, listManagedLanguages } from "~/server/i18n/languages";
+import {
+  invalidateLanguagesCache,
+  listLanguages,
+  listManagedLanguages,
+} from "~/server/i18n/languages";
+import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
 import { translationAccess } from "~/lib/translation-access";
 
 /** Catalog reads serve both translators and administrators; text editing stays separately gated. */
@@ -96,6 +101,7 @@ export const i18nRouter = createTRPCRouter({
           enabled: false,
         },
       });
+      invalidateLanguagesCache();
       return { ok: true };
     }),
 
@@ -132,6 +138,7 @@ export const i18nRouter = createTRPCRouter({
           enabled: input.enabled,
         },
       });
+      invalidateLanguagesCache();
       return { ok: true };
     }),
 
@@ -154,13 +161,14 @@ export const i18nRouter = createTRPCRouter({
           }),
         ),
       );
+      invalidateLanguagesCache();
       return { ok: true };
     }),
 
   deleteLanguage: adminProcedure
     .input(z.object({ code: z.string() }))
-    .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
+    .mutation(async ({ ctx, input }) => {
+      const result = await withTranslationWrite(ctx.db, async (tx) => {
         if (isLocale(input.code)) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -174,6 +182,9 @@ export const i18nRouter = createTRPCRouter({
           where: { code: input.code, builtIn: false },
         });
         return { ok: true };
-      }),
-    ),
+      });
+      invalidateLanguagesCache();
+      invalidateMessageOverridesCache(input.code);
+      return result;
+    }),
 });

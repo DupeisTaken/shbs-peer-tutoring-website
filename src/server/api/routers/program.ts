@@ -29,7 +29,10 @@ import { resendStuckEmails } from "~/server/email/resend-stuck";
 import { notificationLockCategories } from "~/lib/notification-categories";
 import { notificationLocksInput, saveNotificationLocks } from "~/server/program/notification-locks";
 
-import { getProgramTimeZone } from "~/server/program/time-zone";
+import {
+  getProgramTimeZone,
+  invalidateProgramTimeZoneCache,
+} from "~/server/program/time-zone";
 import { isProgramTimeZone } from "~/lib/program-time";
 import { programTimeZoneOptions } from "~/lib/program-time-zone-options";
 import { inTransaction, lockEntity } from "~/server/transactions";
@@ -538,8 +541,8 @@ export const programRouter = createTRPCRouter({
         expectedTimeZone: z.string(),
       }),
     )
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
+    .mutation(async ({ ctx, input }) => {
+      const result = await inTransaction(ctx.db, async (tx) => {
         // Period first matches preparation/refresh; changing the display zone never
         // rewrites saved instants, but an older entered-time review must be reloaded.
         await lockNextRecruitment(tx);
@@ -578,8 +581,10 @@ export const programRouter = createTRPCRouter({
           },
         });
         return { timeZone: input.timeZone };
-      }),
-    ),
+      });
+      invalidateProgramTimeZoneCache();
+      return result;
+    }),
   /** Effective on/off for every optional module (missing row = on). Public so the landing page and
    *  public signup forms can hide a disabled module. */
   features: publicProcedure.query(async ({ ctx }) => ({
