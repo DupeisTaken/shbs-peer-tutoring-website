@@ -265,7 +265,7 @@ it("bounds the populated mobile hero grid without changing desktop columns or qu
   expect(within(hero).getByText("30", { selector: "p" })).toBeTruthy();
   expect(
     within(hero)
-      .getByText("workflow.unverified")
+      .getByText("admin.activity.counters.unverifiedSignups")
       .closest("a")
       ?.getAttribute("href"),
   ).toBe("/admin/requests");

@@ -71,21 +71,21 @@ export default function ActivityPage() {
       ? [
           {
             key: "unverified",
-            label: t("workflow.unverified"),
+            label: t("admin.activity.counters.unverifiedSignups"),
             value: activitySummary.data.unverified,
             tone: "amber" as const,
             href: "/admin/requests",
           },
           {
             key: "matching",
-            label: t("workflow.matching"),
+            label: t("admin.activity.counters.unmatchedSignups"),
             value: activitySummary.data.matching,
             tone: "teal" as const,
             href: "/admin/requests",
           },
           {
             key: "studentReviews",
-            label: t("workflow.reviews"),
+            label: t("admin.activity.counters.signupReviews"),
             value: activitySummary.data.studentReviews,
             tone: "amber" as const,
             href: "/admin/requests",
@@ -94,7 +94,7 @@ export default function ActivityPage() {
             ? [
                 {
                   key: "studentAppeals",
-                  label: t("workflows.staffAppeals"),
+                  label: t("admin.activity.counters.studentAppeals"),
                   value: activitySummary.data.studentAppeals,
                   tone: "red" as const,
                   href: "/admin/student-support",
@@ -103,14 +103,14 @@ export default function ActivityPage() {
             : []),
           {
             key: "accountAppeals",
-            label: t("admin.users.appeals.heading"),
+            label: t("admin.activity.counters.accountAppeals"),
             value: activitySummary.data.accountAppeals,
             tone: "red" as const,
             href: "/admin/users",
           },
           {
             key: "translationDrafts",
-            label: t("workflows.reviewDrafts"),
+            label: t("admin.activity.counters.translationDrafts"),
             value: activitySummary.data.translationDrafts,
             tone: "amber" as const,
             href: "/localization?view=review",
@@ -119,7 +119,7 @@ export default function ActivityPage() {
             ? [
                 {
                   key: "approvals",
-                  label: t("approvals.title"),
+                  label: t("admin.activity.counters.approvals"),
                   value: activitySummary.data.approvalRequests,
                   tone: "amber" as const,
                   href: "/admin/approvals",

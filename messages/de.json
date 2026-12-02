@@ -827,7 +827,7 @@
       "removeSelected": "{name} entfernen"
     },
     "tutors": {
-      "title": "Tutoren",
+      "title": "Tutor-Liste",
       "help": "Die E-Mail eines Tutors verknüpft ihn beim ersten Anmelden mit seinem Login-Konto. Der Benutzername (Standard: Anfangsbuchstabe + Nachname) ist eine alternative Anmeldekennung.",
       "accountMovedNote": "Kontoeinrichtung (Einladungslinks und Anmeldestatus) befindet sich jetzt auf der Seite \"Benutzer & Rollen\".",
       "phFirstName": "Bevorzugter Vorname",
@@ -912,7 +912,7 @@
       }
     },
     "requests": {
-      "title": "Anmeldeanträge (Lernende)",
+      "title": "Anmeldeanträge",
       "help": "Prüfen Sie neue Anfragen, ordnen Sie Fächer zu und verfolgen Sie zugewiesene Schüler.",
       "noTerm": "Zuerst ein Semester anlegen, bevor Anträge zugewiesen werden können.",
       "decline": "Ablehnen",
@@ -953,22 +953,21 @@
     "nav": {
       "sections": {
         "home": "Start",
-        "toDo": "Aufgaben",
+        "toDo": "Prüfliste",
         "toDoReadOnly": "Anfragen",
-        "people": "Personen",
+        "people": "Mitglieder",
         "sessions": "Sitzungen",
-        "setup": "Programmeinrichtung",
+        "setup": "Konfiguration",
         "reportsData": "Berichte & Daten"
       },
       "links": {
         "dashboard": "Dashboard",
-        "activity": "Aktivität & Anfragen",
-        "history": "Programmgeschichte",
+        "activity": "Aktivität",
         "announcements": "Ankündigungen",
         "program": "Programmeinstellungen",
         "tutorRoster": "Tutor-Liste",
         "tutorApplications": "Tutor-Bewerbungen",
-        "tutorRequests": "Tutor-Statusanträge",
+        "tutorRequests": "Tutor-Status",
         "tutorMeetings": "Tutor-Treffen",
         "serviceHours": "Servicestunden",
         "hourAdjustments": "Stundenanpassungen",
@@ -984,7 +983,7 @@
         "auditLog": "Aktivitätsprotokoll",
         "usersRoles": "Benutzer & Rollen",
         "registrationCodes": "Registrierungscodes",
-        "tuteeRequests": "Tutee-Entfernungen",
+        "tuteeRequests": "Tutee-Abmeldungen",
         "reports": "Berichte",
         "sessionFlags": "Anwesenheitsmarkierungen",
         "crew": "Rundgang",
@@ -1070,14 +1069,21 @@
       "manage": "Verwalten →",
       "counters": {
         "pendingSignups": "Ausstehende Anmeldungen",
-        "openApplications": "Offene Bewerbungen",
-        "cardsToReview": "Zu prüfende Karten",
-        "tutorRequests": "Statusanträge",
-        "recentSurveys": "Aktuelle Umfragen",
-        "tuteeRequests": "Ausstehende Abmeldungen",
-        "sessionFlags": "Anwesenheitsmarkierungen",
-        "crewApplications": "Rundgang-Bewerbungen",
-        "crewRequests": "Rundgang-Anträge"
+        "openApplications": "Tutor-Bewerbungen",
+        "cardsToReview": "Disziplinarkarten",
+        "tutorRequests": "Tutor-Status",
+        "recentSurveys": "Aktuelle Einträge",
+        "tuteeRequests": "Tutee-Abmeldungen",
+        "sessionFlags": "Anwesenheitsmeldungen",
+        "crewApplications": "Crew-Bewerbungen",
+        "crewRequests": "Crew-Status",
+        "unverifiedSignups": "Unbestätigte Anmeldungen",
+        "unmatchedSignups": "Offene Zuordnungen",
+        "signupReviews": "Anmeldeprüfungen",
+        "studentAppeals": "Lernenden-Einsprüche",
+        "accountAppeals": "Konto-Einsprüche",
+        "translationDrafts": "Übersetzungsentwürfe",
+        "approvals": "Verwaltungsaktionen"
       },
       "panels": {
         "tuteeSignups": {
@@ -1101,8 +1107,8 @@
           "tutor": "Tutor"
         },
         "surveys": {
-          "title": "Aktuelle Anwesenheitsumfragen",
-          "empty": "Noch keine Umfragen.",
+          "title": "Aktuelle Anwesenheitseinträge",
+          "empty": "Noch keine Einträge.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1160,7 +1166,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "Servicestunden der Tutoren",
+      "title": "Servicestunden",
       "subtitleMonthly": "Servicestunden pro Tutor.",
       "scope": "Aktuelles Semester · {label}",
       "viewHistory": "Verlauf anzeigen →",
@@ -1452,7 +1458,7 @@
       "kindCrew": "Rundgang"
     },
     "tutorRequests": {
-      "title": "Tutor-Statusanträge",
+      "title": "Tutor-Status",
       "help": "Von Tutoren initiierte Mitgliedschaftsänderungen. Austrittsanträge können erst nach einer einwöchigen Wartezeit genehmigt werden; Wiedereintrittsanträge können sofort geprüft werden und werden nach Genehmigung wirksam.",
       "kind": {
         "OPT_OUT": "Austritt",
@@ -1785,7 +1791,7 @@
       "tutorTitle": "Richtlinie für Tutoren"
     },
     "adjustments": {
-      "title": "Stundenanpassungen für Tutoren",
+      "title": "Stundenanpassungen",
       "subtitle": "Zusätzliche Stunden vergeben oder eine Kürzung (Abzug) für einen Tutor in einem bestimmten Monat vornehmen. (Gelbe/rote Karten für Lernende finden sich unter Disziplin der Lernenden.)",
       "form": {
         "tutorPlaceholder": "Tutor…",
@@ -1970,7 +1976,7 @@
       "tableEmpty": "Noch keine Karten."
     },
     "tuteeRequests": {
-      "title": "Abmeldungen & Entfernungen",
+      "title": "Tutee-Abmeldungen",
       "help": "Tutee-Abmeldungen (von einem Tutor übermittelt, mit 7-tägiger Widerrufsfrist) und derzeit entfernte Tutees (freiwillig oder disziplinarisch).",
       "kind": {
         "VOLUNTARY": "Abmeldung",
@@ -5499,7 +5505,7 @@
     "requirementsHelp": "Feldanforderungen und E-Mail-Einstellungen"
   },
   "courseGroups": {
-    "title": "Subjects & Levels",
+    "title": "Fächer & Niveaus",
     "intro": "Configure a subject group once, then choose the levels it offers.",
     "levels": "Level scale",
     "direction": "Beginner → Advanced",
@@ -7720,7 +7726,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "Datenbankeinträge",
-    "title": "Datenbankinspektor",
+    "title": "Datenbankeinträge",
     "intro": "Gespeicherte Datensätze zur Wiederherstellung identifizieren. Dieser Bereich ist schreibgeschützt; sensible Felder und nicht unterstützte Tabellen bleiben gesperrt.",
     "rawHelp": "Dies sind zulässige gespeicherte Werte. Ausgelassene Felder werden nicht rekonstruiert.",
     "reference": "CLI-Datensatzreferenz",

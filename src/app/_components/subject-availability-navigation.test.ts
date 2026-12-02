@@ -115,7 +115,7 @@ it("groups management navigation by task while keeping subject availability with
   expect(allHrefs).not.toContain("/localization");
 });
 
-it("titles the To Do group 'To Do' for staff and 'Requests' for read-only observers with the same collapse key", () => {
+it("titles the queue group 'Action Queue' for staff and 'Requests' for read-only observers with the same collapse key", () => {
   const adminSections = buildNavSections({
     role: "ADMIN",
     readOnly: false,
@@ -146,16 +146,16 @@ it("titles the To Do group 'To Do' for staff and 'Requests' for read-only observ
     (section) => section.key === "admin.nav.sections.toDo",
   );
 
-  expect(adminToDo?.title).toBe("To Do");
+  expect(adminToDo?.title).toBe("Action Queue");
   expect(viewerToDo?.title).toBe("Requests");
   expect(departureToDo?.title).toBe("Requests");
   expect(viewerToDo?.key).toBe("admin.nav.sections.toDo");
   expect(departureToDo?.key).toBe("admin.nav.sections.toDo");
 
-  // Program Setup keeps its label for both staff and read-only observers.
+  // Configuration keeps its label for both staff and read-only observers.
   expect(
     viewerSections.find((s) => s.key === "admin.nav.sections.setup")?.title,
-  ).toBe("Program Setup");
+  ).toBe("Configuration");
 
   // Read-only observers see only the non-elevated, non-admin links and no badge countKeys.
   expect(viewerSections.flatMap((s) => s.items)).toHaveLength(20);

@@ -827,7 +827,7 @@
       "removeSelected": "Quitar a {name}"
     },
     "tutors": {
-      "title": "Tutores",
+      "title": "Lista de tutores",
       "help": "El correo de un tutor lo vincula a su cuenta de inicio de sesión en el primer acceso. El usuario (por defecto: inicial del nombre + apellido) es un identificador alternativo de inicio de sesión.",
       "accountMovedNote": "La configuración de cuenta (enlaces de invitación y estado de inicio de sesión) ahora está en la página Usuarios y roles.",
       "phFirstName": "Nombre de pila preferido",
@@ -904,7 +904,7 @@
       }
     },
     "requests": {
-      "title": "Solicitudes de registro (estudiantes)",
+      "title": "Solicitudes de registro",
       "help": "Revisa las nuevas solicitudes, asigna las materias y da seguimiento a los estudiantes asignados.",
       "noTerm": "Crea primero un período para poder asignar solicitudes.",
       "decline": "Rechazar",
@@ -945,17 +945,16 @@
     "nav": {
       "sections": {
         "home": "Inicio",
-        "toDo": "Pendientes",
+        "toDo": "Cola de revisión",
         "toDoReadOnly": "Solicitudes",
-        "people": "Personas",
+        "people": "Miembros",
         "sessions": "Sesiones",
-        "setup": "Configuración del programa",
+        "setup": "Configuración",
         "reportsData": "Informes y datos"
       },
       "links": {
         "dashboard": "Panel",
-        "activity": "Actividad y solicitudes",
-        "history": "Historial del programa",
+        "activity": "Actividad",
         "announcements": "Anuncios",
         "program": "Configuración del programa",
         "tutorRoster": "Lista de tutores",
@@ -974,9 +973,9 @@
         "policyDocuments": "Documentos de políticas",
         "auditLog": "Registro de auditoría",
         "usersRoles": "Usuarios y roles",
-        "tutorRequests": "Solicitudes de estado de tutor",
+        "tutorRequests": "Estado de tutores",
         "registrationCodes": "Códigos de registro",
-        "tuteeRequests": "Bajas de alumnos",
+        "tuteeRequests": "Bajas de estudiantes",
         "reports": "Informes",
         "sessionFlags": "Avisos de asistencia",
         "crew": "Ronda",
@@ -1062,14 +1061,21 @@
       "manage": "Gestionar →",
       "counters": {
         "pendingSignups": "Registros pendientes",
-        "openApplications": "Solicitudes abiertas",
-        "cardsToReview": "Tarjetas por revisar",
-        "recentSurveys": "Encuestas recientes",
-        "tutorRequests": "Solicitudes de estado",
-        "tuteeRequests": "Bajas pendientes",
-        "sessionFlags": "Avisos de asistencia",
-        "crewApplications": "Solicitudes de Ronda",
-        "crewRequests": "Solicitudes de Ronda"
+        "openApplications": "Solicitudes de tutores",
+        "cardsToReview": "Tarjetas de disciplina",
+        "recentSurveys": "Envíos recientes",
+        "tutorRequests": "Estado de tutores",
+        "tuteeRequests": "Bajas de estudiantes",
+        "sessionFlags": "Alertas de asistencia",
+        "crewApplications": "Solicitudes de Crew",
+        "crewRequests": "Estado de Crew",
+        "unverifiedSignups": "Registros sin verificar",
+        "unmatchedSignups": "Registros sin asignar",
+        "signupReviews": "Revisiones de registro",
+        "studentAppeals": "Apelaciones de estudiantes",
+        "accountAppeals": "Apelaciones de cuenta",
+        "translationDrafts": "Borradores de traducción",
+        "approvals": "Acciones de gestión"
       },
       "panels": {
         "tuteeSignups": {
@@ -1089,8 +1095,8 @@
           "tutor": "tutor"
         },
         "surveys": {
-          "title": "Encuestas de asistencia recientes",
-          "empty": "Aún no hay encuestas.",
+          "title": "Envíos recientes de asistencia",
+          "empty": "Aún no hay envíos.",
           "hours": "{hours} h"
         },
         "tutorRequests": {
@@ -1152,7 +1158,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "Horas de servicio de tutores",
+      "title": "Horas de servicio",
       "subtitleMonthly": "Horas de servicio por tutor.",
       "scope": "Semestre actual · {label}",
       "viewHistory": "Ver historial →",
@@ -1693,7 +1699,7 @@
       "tutorTitle": "Política para tutores"
     },
     "adjustments": {
-      "title": "Ajustes de horas de tutores",
+      "title": "Ajustes de horas",
       "subtitle": "Agrega horas extra o aplica una penalización (deducción) a un tutor en un mes determinado. (Las tarjetas amarillas/rojas de estudiantes están en Disciplina de estudiantes.)",
       "form": {
         "tutorPlaceholder": "Tutor…",
@@ -1952,7 +1958,7 @@
       "kindCrew": "Ronda"
     },
     "tutorRequests": {
-      "title": "Solicitudes de estado de tutor",
+      "title": "Estado de tutores",
       "help": "Cambios de membresía iniciados por el tutor. Las solicitudes de baja solo pueden aprobarse tras un período de espera de una semana; el personal puede revisar las solicitudes de reincorporación de inmediato y surten efecto tras su aprobación.",
       "kind": {
         "OPT_OUT": "Darse de baja",
@@ -1970,7 +1976,7 @@
       "requeueDismiss": "Ahora no"
     },
     "tuteeRequests": {
-      "title": "Bajas y retiros",
+      "title": "Bajas de estudiantes",
       "help": "Bajas de alumnos (transmitidas por un tutor, con 7 días para retractarse) y alumnos retirados actualmente (baja voluntaria o por disciplina).",
       "kind": {
         "VOLUNTARY": "Baja",
@@ -5499,7 +5505,7 @@
     "requirementsHelp": "Requisitos de los campos y ajustes de correo"
   },
   "courseGroups": {
-    "title": "Asignaturas y niveles",
+    "title": "Materias y niveles",
     "intro": "Configura cada grupo y selecciona los niveles que ofrece.",
     "levels": "Escala de niveles",
     "direction": "Principiante → Avanzado",
@@ -7720,7 +7726,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "Registros de base de datos",
-    "title": "Inspector de registros",
+    "title": "Registros de base de datos",
     "intro": "Consulta valores guardados para identificar un objetivo de recuperación. Este espacio es de solo lectura; los campos sensibles y tablas no admitidas siguen restringidos.",
     "rawHelp": "Son valores guardados permitidos. Los campos omitidos no se reconstruyen.",
     "reference": "Referencia CLI del registro",

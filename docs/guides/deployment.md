@@ -448,7 +448,7 @@ gunzip -c backups/<file>.sql.gz | docker compose exec -T db sh -c 'psql -v ON_ER
 
 ## Public QR domain and regeneration
 
-**Program Setup → Program Settings → Recruitment and Refresh → Share Signup Links**
+**Configuration → Program Settings → Recruitment and Refresh → Share Signup Links**
 encodes `AUTH_URL` (`https://${DOMAIN}` in Compose; strict public HTTPS origin
 required in production — never derived from request `Host`). Regenerate and
 replace all four transparent PNGs (`/tutor`, `/tutee`, `/crew`, `/`) after any

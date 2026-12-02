@@ -132,7 +132,7 @@ describe("AdminHome triage ordering and shared Pending Signups rule", () => {
       items: [
         {
           key: "matching",
-          labelKey: "workflow.matching",
+          labelKey: "admin.activity.counters.unmatchedSignups",
           count: 7,
           href: "/admin/requests",
           tone: "teal",
@@ -165,7 +165,9 @@ describe("AdminHome triage ordering and shared Pending Signups rule", () => {
 
     // Queue links and Activity link are present.
     expect(
-      screen.getByRole("link", { name: /workflow\.matching/ }).getAttribute("href"),
+      screen
+        .getByRole("link", { name: /admin\.activity\.counters\.unmatchedSignups/ })
+        .getAttribute("href"),
     ).toBe("/admin/requests");
     expect(
       screen
