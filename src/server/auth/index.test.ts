@@ -21,11 +21,28 @@ const mocks = vi.hoisted(() => ({
   ensureUserUsername: vi.fn(),
   lockUsernameNamespace: vi.fn(),
   getFeatures: vi.fn(),
+  ensureNameFallbackForRole: vi.fn(),
+  reconcileManagementReviewNotifications: vi.fn(),
+  bootstrapEmails: "",
+}));
+vi.mock("~/env", () => ({
+  env: {
+    get AUTH_BOOTSTRAP_ADMIN_EMAILS() {
+      return mocks.bootstrapEmails;
+    },
+  },
 }));
 vi.mock("~/server/transactions", () => ({ lockEntity: mocks.lockEntity }));
 vi.mock("~/server/account-profile", () => ({
   lockAccountProfile: mocks.lockAccountProfile,
   updateAccountProfile: mocks.updateAccountProfile,
+}));
+vi.mock("~/server/program/name-fields", () => ({
+  ensureNameFallbackForRole: mocks.ensureNameFallbackForRole,
+}));
+vi.mock("~/server/notifications/create", () => ({
+  reconcileManagementReviewNotifications:
+    mocks.reconcileManagementReviewNotifications,
 }));
 vi.mock("./tutor-link", () => ({ resolveTutorLink: mocks.resolveTutorLink }));
 vi.mock("./username", () => ({
@@ -83,6 +100,9 @@ beforeEach(() => {
   mocks.lockAccountProfile.mockReset();
   mocks.updateAccountProfile.mockReset();
   mocks.ensureUserUsername.mockReset();
+  mocks.ensureNameFallbackForRole.mockReset();
+  mocks.reconcileManagementReviewNotifications.mockReset();
+  mocks.bootstrapEmails = "";
   mocks.lockUsernameNamespace.mockReset();
   mocks.getFeatures.mockReset().mockResolvedValue({ EMAIL_2FA: true });
 });
@@ -430,5 +450,92 @@ it("refreshes token.email on token reuse and sign-in after a verified primary em
     email: "new@example.test",
     role: "ADMIN",
     sessionVersion: 3,
+  });
+});
+
+it("skips bootstrap elevation, legacy tutor linking, and writes when a suspended account signs in", async () => {
+  mocks.bootstrapEmails = "suspended-head@example.test";
+  mocks.credentialState.mockResolvedValue({
+    id: "suspended-1",
+    name: "Suspended User",
+    email: "suspended-head@example.test",
+    username: null,
+    role: "TUTOR",
+    emailVerifiedAt: new Date(),
+    suspendedAt: new Date("2026-11-01T00:00:00Z"),
+    tutorId: null,
+    tutorAccessRevoked: false,
+    sessionVersion: 2,
+    historyAccessRevision: 0,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: null,
+  });
+  const token = await mocks.jwt!({
+    token: { role: "TUTOR", tutorId: null },
+    user: {
+      id: "suspended-1",
+      email: "suspended-head@example.test",
+      sessionVersion: 2,
+    },
+  });
+  expect(token).toMatchObject({
+    sub: "suspended-1",
+    role: "TUTOR",
+    tutorId: null,
+    sessionVersion: 2,
+  });
+  expect(mocks.resolveTutorLink).not.toHaveBeenCalled();
+  expect(mocks.updateUser).not.toHaveBeenCalled();
+  expect(mocks.updateAccountProfile).not.toHaveBeenCalled();
+  expect(mocks.reconcileManagementReviewNotifications).not.toHaveBeenCalled();
+  expect(mocks.ensureUserUsername).not.toHaveBeenCalled();
+});
+
+it("increments profileVersion on bootstrap roleBump and excludes retired/voided HEADs from headCount", async () => {
+  mocks.bootstrapEmails = "head@example.test";
+  mocks.credentialState.mockResolvedValue({
+    id: "head-1",
+    name: "Designated Head",
+    email: "head@example.test",
+    username: "head1",
+    role: "VIEWER",
+    emailVerifiedAt: new Date(),
+    suspendedAt: null,
+    tutorId: null,
+    tutorAccessRevoked: false,
+    sessionVersion: 4,
+    historyAccessRevision: 0,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: null,
+  });
+  mocks.countUsers.mockResolvedValue(0);
+  mocks.updateUser.mockResolvedValue({
+    id: "head-1",
+    name: "Designated Head",
+    email: "head@example.test",
+    role: "HEAD",
+    tutorId: null,
+    tutorAccessRevoked: false,
+    sessionVersion: 4,
+    historyAccessRevision: 0,
+    mergedIntoId: null,
+  });
+  const token = await mocks.jwt!({
+    token: { role: "VIEWER", tutorId: null },
+    user: { id: "head-1", email: "head@example.test", sessionVersion: 4 },
+  });
+  expect(token).toMatchObject({ sub: "head-1", role: "HEAD" });
+  expect(mocks.countUsers).toHaveBeenCalledWith({
+    where: { role: "HEAD", mergedIntoId: null, recoveryVoidedAt: null },
+  });
+  const updateCall = mocks.updateUser.mock.calls[0]?.[0] as
+    | { where?: { id?: string }; data?: Record<string, unknown> }
+    | undefined;
+  expect(updateCall?.where).toEqual({ id: "head-1" });
+  expect(updateCall?.data).toMatchObject({
+    role: "HEAD",
+    profileVersion: { increment: 1 },
   });
 });

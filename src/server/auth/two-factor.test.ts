@@ -182,4 +182,32 @@ describe("login 2FA codes", () => {
 
     expect(results.filter(Boolean)).toHaveLength(1);
   });
+
+  it("fails closed when a stored codeHash is empty or non-hex mismatched length", async () => {
+    await db.emailVerificationCode.create({
+      data: {
+        userId: USER_ID,
+        purpose: "LOGIN_2FA",
+        codeHash: "non-hex-corrupted",
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    await expect(verifyLoginCode(USER_ID, "1234")).resolves.toBe(false);
+  });
+
+  it("returns false for empty or >30-char codes without touching the database", async () => {
+    const txSpy = vi.spyOn(db, "$transaction");
+    try {
+      await expect(verifyLoginCode(USER_ID, "")).resolves.toBe(false);
+      await expect(verifyLoginCode(USER_ID, "0".repeat(31))).resolves.toBe(
+        false,
+      );
+      await expect(
+        verifyLoginCode(USER_ID, `${" ".repeat(28)}1234`),
+      ).resolves.toBe(false);
+      expect(txSpy).not.toHaveBeenCalled();
+    } finally {
+      txSpy.mockRestore();
+    }
+  });
 });

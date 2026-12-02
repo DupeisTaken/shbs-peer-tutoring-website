@@ -10,6 +10,7 @@ import { authConfig } from "~/server/auth/config";
 import { db } from "~/server/db";
 import { isSessionCurrent } from "~/server/auth/session-version";
 import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
+import { PENDING_2FA_COOKIE } from "~/server/auth/pending-two-factor";
 import {
   recoverInvalidSession,
   withoutSessionRefreshCookies,
@@ -73,6 +74,21 @@ export default async function proxy(
       response.headers.append(
         "set-cookie",
         `${SESSION_RECOVERY_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
+      );
+    }
+    if (
+      response &&
+      request.method === "GET" &&
+      request.nextUrl.pathname === "/signin" &&
+      request.cookies.has(PENDING_2FA_COOKIE)
+    ) {
+      // A fresh GET /signin always renders the password step (including account switching);
+      // clear any lingering pending 2FA cookie so it cannot be replayed later.
+      const secureFlag =
+        request.nextUrl.protocol === "https:" ? "; Secure" : "";
+      response.headers.append(
+        "set-cookie",
+        `${PENDING_2FA_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
       );
     }
     return response ? withoutSessionRefreshCookies(response, request) : response;

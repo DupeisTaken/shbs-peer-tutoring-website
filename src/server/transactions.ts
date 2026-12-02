@@ -37,7 +37,11 @@ export function safeErrorMeta(
 export async function inTransaction<T>(
   client: DomainDb,
   work: (tx: TransactionDb) => Promise<T>,
-  options?: { isolationLevel?: Prisma.TransactionIsolationLevel },
+  options?: {
+    isolationLevel?: Prisma.TransactionIsolationLevel;
+    timeout?: number;
+    maxWait?: number;
+  },
 ): Promise<T> {
   const scoped = databaseScope.getStore();
   if (scoped) return work(scopedDatabase(scoped as PrismaClient));

@@ -1,10 +1,33 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { decode, encode } from "next-auth/jwt";
 import { Auth } from "@auth/core";
 import { NextRequest, type NextFetchEvent } from "next/server";
+import type * as ShutdownModule from "~/server/shutdown";
+import {
+  getInFlightRequestCount,
+  resetShutdownStateForTest,
+} from "~/server/shutdown";
 const account = vi.hoisted(() => ({ findUnique: vi.fn() }));
+const shutdownSpy = vi.hoisted(() => ({ withInFlightRequest: vi.fn() }));
 vi.mock("~/server/db", () => ({ db: { user: { findUnique: account.findUnique } } }));
-beforeEach(() => { account.findUnique.mockReset().mockResolvedValue({ sessionVersion: 0 }); });
+vi.mock("~/server/shutdown", async (importOriginal) => {
+  const actual = await importOriginal<typeof ShutdownModule>();
+  shutdownSpy.withInFlightRequest.mockImplementation((fn: () => unknown) =>
+    actual.withInFlightRequest(fn),
+  );
+  return {
+    ...actual,
+    withInFlightRequest: shutdownSpy.withInFlightRequest,
+  };
+});
+beforeEach(() => {
+  resetShutdownStateForTest();
+  account.findUnique.mockReset().mockResolvedValue({ sessionVersion: 0 });
+  shutdownSpy.withInFlightRequest.mockClear();
+});
+afterEach(() => {
+  resetShutdownStateForTest();
+});
 import proxy from "./proxy";
 import { authConfig } from "./server/auth/config";
 import { withoutSessionRefreshCookies } from "./server/auth/session-recovery";
@@ -86,6 +109,34 @@ it("consumes the API-first recovery notice on the next sign-in response", async 
       expect.stringMatching(/shbs-session-recovery=;.*Max-Age=0/),
     ]),
   );
+});
+
+it("clears lingering shbs-pending-2fa on GET /signin without stripping it on POST /signin", async () => {
+  const getResponse = await proxy(
+    pageRequest("http://localhost:3109/signin", {
+      method: "GET",
+      headers: { cookie: "shbs-pending-2fa=stale-token" },
+    }),
+    event,
+  );
+  expect(getResponse?.headers.getSetCookie()).toEqual(
+    expect.arrayContaining([
+      expect.stringMatching(/shbs-pending-2fa=;.*Max-Age=0/),
+    ]),
+  );
+
+  const postResponse = await proxy(
+    pageRequest("http://localhost:3109/signin", {
+      method: "POST",
+      headers: { cookie: "shbs-pending-2fa=active-token" },
+    }),
+    event,
+  );
+  expect(
+    postResponse?.headers
+      .getSetCookie()
+      .some((c) => c.startsWith("shbs-pending-2fa=")),
+  ).toBe(false);
 });
 it("keeps the unauthenticated redirect and public/API authorization boundaries", async () => {
   const privateResponse = await proxy(
@@ -249,13 +300,207 @@ it.each([null, { sessionVersion: 1 }])("clears revoked or deleted-account cookie
   for (const path of ["/", "/admin/approvals", "/admin/approvals?request=synthetic", "/api/trpc/account.me"]) {
     const response = await proxy(pageRequest(`http://localhost:3109${path}`, { headers: { cookie: `${name}=${token}; theme=dark` } }), event);
     expect(response?.headers.getSetCookie()).toEqual(expect.arrayContaining([expect.stringMatching(/authjs\.session-token=;.*Max-Age=0/i)]));
-    if (path.startsWith("/api/")) expect(response?.headers.get("x-middleware-request-cookie")).toBe("theme=dark");
-    else {
+    if (path.startsWith("/api/") || path === "/") {
+      expect(response?.headers.get("x-middleware-request-cookie")).toBe("theme=dark");
+      expect(response?.headers.get("location")).toBeNull();
+    } else {
       // Recovery must revoke the cookie without losing the requested workflow.
       const location = new URL(response!.headers.get("location")!);
       expect(location.origin + location.pathname).toBe("http://localhost:3109/signin");
       expect(location.searchParams.get("reason")).toBe("session-expired");
-      expect(location.searchParams.get("callbackUrl")).toBe(path === "/" ? null : path);
+      expect(location.searchParams.get("callbackUrl")).toBe(path);
     }
   }
+});
+
+it("tracks DB-backed session validation in the shutdown in-flight request barrier across resolve and throw", async () => {
+  expect(getInFlightRequestCount()).toBe(0);
+  const name = "authjs.session-token";
+  const token = await encode({
+    secret: process.env.AUTH_SECRET!,
+    salt: name,
+    token: { sub: "head", role: "HEAD", tutorId: null, sessionVersion: 0 },
+  });
+
+  let resolveDb:
+    | ((value: { sessionVersion: number } | null) => void)
+    | undefined;
+  let notifyOkStarted!: () => void;
+  const okStarted = new Promise<void>((resolve) => {
+    notifyOkStarted = resolve;
+  });
+  account.findUnique.mockImplementationOnce(() => {
+    notifyOkStarted();
+    return new Promise<{ sessionVersion: number } | null>((resolve) => {
+      resolveDb = resolve;
+    });
+  });
+
+  const pendingOk = proxy(
+    pageRequest("http://localhost:3109/admin/approvals", {
+      headers: { cookie: `${name}=${token}` },
+    }),
+    event,
+  );
+  try {
+    await okStarted;
+    expect(getInFlightRequestCount()).toBe(1);
+    resolveDb?.({ sessionVersion: 0 });
+    resolveDb = undefined;
+    const okResponse = await pendingOk;
+    expect(okResponse?.headers.get("location")).toBeNull();
+    expect(getInFlightRequestCount()).toBe(0);
+  } finally {
+    resolveDb?.({ sessionVersion: 0 });
+    await Promise.allSettled([pendingOk]);
+  }
+
+  let rejectDb: ((reason?: unknown) => void) | undefined;
+  let notifyErrStarted!: () => void;
+  const errStarted = new Promise<void>((resolve) => {
+    notifyErrStarted = resolve;
+  });
+  account.findUnique.mockImplementationOnce(() => {
+    notifyErrStarted();
+    return new Promise((_resolve, reject) => {
+      rejectDb = reject;
+    });
+  });
+
+  const pendingErr = proxy(
+    pageRequest("http://localhost:3109/admin/approvals", {
+      headers: { cookie: `${name}=${token}` },
+    }),
+    event,
+  );
+  try {
+    await errStarted;
+    expect(getInFlightRequestCount()).toBe(1);
+    rejectDb?.(new Error("db connection lost"));
+    rejectDb = undefined;
+    await expect(pendingErr).rejects.toThrow("db connection lost");
+    expect(getInFlightRequestCount()).toBe(0);
+  } finally {
+    rejectDb?.(new Error("db connection lost"));
+    await Promise.allSettled([pendingErr]);
+  }
+});
+
+it("bypasses in-flight tracking and DB session checks for bodyless GET /api/trpc/health (with or without session cookies)", async () => {
+  const secret = process.env.AUTH_SECRET!;
+  const plainName = "authjs.session-token";
+  const secureName = "__Secure-authjs.session-token";
+  const [plainToken, secureToken] = await Promise.all([
+    encode({
+      secret,
+      salt: plainName,
+      token: { sub: "head", role: "HEAD", tutorId: null, sessionVersion: 0 },
+    }),
+    encode({
+      secret,
+      salt: secureName,
+      token: { sub: "head", role: "HEAD", tutorId: null, sessionVersion: 0 },
+    }),
+  ]);
+
+  const probeCases = [
+    pageRequest("http://localhost:3109/api/trpc/health"),
+    pageRequest("http://localhost:3109/api/trpc/health?batch=1"),
+    pageRequest("http://localhost:3109/api/trpc/%68ealth"),
+    pageRequest("http://localhost:3109/api/trpc/health", {
+      headers: { "content-length": "0" },
+    }),
+    pageRequest("http://localhost:3109/api/trpc/health", {
+      headers: { cookie: `${plainName}=${plainToken}` },
+    }),
+    pageRequest("https://school.example/api/trpc/health", {
+      headers: { cookie: `${secureName}=${secureToken}` },
+    }),
+    pageRequest("http://localhost:3109/api/trpc/health", {
+      headers: { cookie: `${plainName}=invalid-stale-session` },
+    }),
+  ];
+
+  for (const request of probeCases) {
+    expect(getInFlightRequestCount()).toBe(0);
+    const response = await proxy(request, event);
+    expect(getInFlightRequestCount()).toBe(0);
+    expect(response?.headers.get("location")).toBeNull();
+    expect(response?.headers.getSetCookie()).toEqual([]);
+  }
+  expect(shutdownSpy.withInFlightRequest).not.toHaveBeenCalled();
+  expect(account.findUnique).not.toHaveBeenCalled();
+});
+
+it("does not bypass in-flight tracking or session checks for POST /api/trpc/health, batched health, body-bearing headers, or nested paths", async () => {
+  const name = "authjs.session-token";
+  const token = await encode({
+    secret: process.env.AUTH_SECRET!,
+    salt: name,
+    token: { sub: "head", role: "HEAD", tutorId: null, sessionVersion: 0 },
+  });
+
+  const nonBypassCases = [
+    pageRequest("http://localhost:3109/api/trpc/health", {
+      method: "POST",
+      headers: { cookie: `${name}=${token}`, "content-type": "application/json" },
+      body: "{}",
+    }),
+    pageRequest("http://localhost:3109/api/trpc/health,account.me", {
+      headers: { cookie: `${name}=${token}` },
+    }),
+    pageRequest("http://localhost:3109/api/trpc/health%2Caccount.me", {
+      headers: { cookie: `${name}=${token}` },
+    }),
+    pageRequest("http://localhost:3109/api/trpc/health", {
+      headers: { cookie: `${name}=${token}`, "content-length": "12" },
+    }),
+    pageRequest("http://localhost:3109/api/trpc/health", {
+      headers: { cookie: `${name}=${token}`, "transfer-encoding": "chunked" },
+    }),
+  ];
+
+  for (const request of nonBypassCases) {
+    shutdownSpy.withInFlightRequest.mockClear();
+    account.findUnique.mockClear();
+
+    let resolveDb:
+      | ((value: { sessionVersion: number } | null) => void)
+      | undefined;
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    account.findUnique.mockImplementationOnce(() => {
+      notifyStarted();
+      return new Promise<{ sessionVersion: number } | null>((resolve) => {
+        resolveDb = resolve;
+      });
+    });
+
+    const pending = proxy(request, event);
+    try {
+      await started;
+      expect(getInFlightRequestCount()).toBe(1);
+      expect(shutdownSpy.withInFlightRequest).toHaveBeenCalledTimes(1);
+      resolveDb?.({ sessionVersion: 0 });
+      resolveDb = undefined;
+      const response = await pending;
+      expect(response?.headers.get("location")).toBeNull();
+      expect(account.findUnique).toHaveBeenCalledTimes(1);
+      expect(getInFlightRequestCount()).toBe(0);
+    } finally {
+      resolveDb?.({ sessionVersion: 0 });
+      await Promise.allSettled([pending]);
+    }
+  }
+
+  shutdownSpy.withInFlightRequest.mockClear();
+  const nested = await proxy(
+    pageRequest("http://localhost:3109/admin/api/trpc/health"),
+    event,
+  );
+  expect(shutdownSpy.withInFlightRequest).toHaveBeenCalledTimes(1);
+  expect(nested?.status).toBe(307);
+  expect(new URL(nested!.headers.get("location")!).pathname).toBe("/signin");
 });
