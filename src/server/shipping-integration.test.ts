@@ -104,16 +104,23 @@ beforeEach(async () => {
   send.mockReset().mockResolvedValue(undefined);
   await db.user.createMany({
     data: [
-      { id: "shipping-head", email: "shipping-head@example.test", role: "HEAD" },
+      {
+        id: "shipping-head",
+        email: "shipping-head@example.test",
+        role: "HEAD",
+        emailVerifiedAt: new Date(),
+      },
       {
         id: "shipping-admin",
         email: "shipping-admin@example.test",
         role: "ADMIN",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "shipping-coordinator",
         email: "shipping-coordinator@example.test",
         role: "COORDINATOR",
+        emailVerifiedAt: new Date(),
       },
     ],
   });
@@ -366,12 +373,19 @@ it("keeps history, feedback and appeals after a new intake profile and verified 
   await student.studentWorkflow.editAvailability({
     id: mine[0]!.id,
     slotIds: ["shipping-slot"],
+    expectedVersion: 0,
   });
   await expect(
     submitSurvey(db, signup("changed-shipping@example.test")),
   ).rejects.toMatchObject({ code: "CONFLICT" });
   await db.user.create({
-    data: { id: "outsider", email: "outsider@example.test", role: "STUDENT", tuteeMember: true },
+    data: {
+      id: "outsider",
+      email: "outsider@example.test",
+      role: "STUDENT",
+      tuteeMember: true,
+      emailVerifiedAt: new Date(),
+    },
   });
   expect(
     (await actor("outsider").student.me({ page: 0 })).sessions,

@@ -229,6 +229,7 @@ beforeAll(async () => {
         role: "COORDINATOR",
         name: "Synthetic proposer",
         email: `${coordinatorId}@example.test`,
+        emailVerifiedAt: new Date("1987-01-01T00:00:00Z"),
       },
     ],
   });
@@ -381,7 +382,8 @@ it("a concurrent preference opt-out completes before the waiting report is admit
   const admissionDatabase = observedDatabase((query) => {
     if (
       query.phase === "before" &&
-      advisory(query, "email-notifications-setting")
+      (advisory(query, "email-notifications-setting") ||
+        advisory(query, "identity:username-namespace"))
     )
       admissionRequestsGlobal.resolve();
   });

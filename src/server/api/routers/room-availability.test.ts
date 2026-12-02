@@ -93,12 +93,13 @@ beforeEach(async () => {
   });
   await db.user.createMany({
     data: [
-      { id: HEAD_USER, email: "head@example.test", role: "HEAD" },
+      { id: HEAD_USER, email: "head@example.test", role: "HEAD", emailVerifiedAt: new Date() },
       {
         id: TUTOR_USER,
         email: "tutor@example.test",
         role: "TUTOR",
         tutorId: TUTOR_ID,
+        emailVerifiedAt: new Date(),
       },
     ],
   });
@@ -325,6 +326,7 @@ it("allows restricting room availability despite completed-period bookings and n
     data: {
       id: otherTutorUser,
       email: "tutor2@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: otherTutorId,
     },

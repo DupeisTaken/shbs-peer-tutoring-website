@@ -1,13 +1,17 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import {
   inTransaction,
   lockEntity,
   type DomainDb,
 } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { lockSessionPlanning } from "~/server/session-planning";
 import { assertFeatureEnabled } from "~/server/program/features";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
 import { recordAudit } from "~/server/audit/record";
+import { auditActorScope } from "~/server/db-scope";
 
 export const cardReviewInput = z.object({
   id: z.string().min(1),
@@ -45,6 +49,33 @@ export async function correctCardReview(
       { adapter: "CARD", sourceId: input.id },
       actor,
       async () => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+        const liveActor = await tx.user.findUnique({
+          where: { id: actor.id },
+          select: {
+            id: true,
+            name: true,
+            username: true,
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (
+          !liveActor ||
+          !["ADMIN", "HEAD"].includes(liveActor.role) ||
+          liveActor.suspendedAt ||
+          liveActor.mergedIntoId ||
+          liveActor.recoveryVoidedAt
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Administrator access required.",
+          });
+        }
         await assertFeatureEnabled(tx, "DISCIPLINE");
         const prev = await tx.disciplinaryCard.findUniqueOrThrow({
           where: { id: input.id },
@@ -58,14 +89,20 @@ export async function correctCardReview(
           },
         });
         // Standing and card review share the same participant fence as recovery.
+        // Acquire planned-room-schedule -> session-planning (via lockSessionPlanning)
+        // before tutee:* so syncPunishmentRemoval -> restorationPairings never inverts tutee -> planning.
+        await lockSessionPlanning(tx);
         await lockEntity(tx, `tutee:${prev.tuteeId}`);
         const res = await tx.disciplinaryCard.updateMany({
           where: { id: input.id, updatedAt: input.expectedUpdatedAt },
           data: {
             reviewStatus: input.reviewStatus,
-            reviewNote: input.reviewNote?.trim()
-              ? input.reviewNote.trim()
-              : null,
+            reviewNote:
+              input.reviewNote === undefined
+                ? prev.reviewNote
+                : input.reviewNote.trim()
+                  ? input.reviewNote.trim()
+                  : null,
             reviewedById: actor.id,
             reviewedAt: new Date(),
           },
@@ -73,15 +110,24 @@ export async function correctCardReview(
         if (res.count === 0) staleConflict();
         // Validating a card can push the tutee over the removal threshold — auto-remove if so
         // (the helper sets them INACTIVE, detaches pairings, and notifies the tutor + admins).
-        await syncPunishmentRemoval(tx, prev.tuteeId);
+        await syncPunishmentRemoval(tx, prev.tuteeId, {
+          prelockedProfiles: true,
+        });
         const after = await tx.disciplinaryCard.findUniqueOrThrow({
           where: { id: input.id },
           select: { updatedAt: true },
         });
+        const scopedActor = auditActorScope.getStore();
+        const actorName =
+          liveActor.name !== undefined || liveActor.username !== undefined
+            ? (liveActor.name ?? liveActor.username ?? null)
+            : scopedActor?.id === actor.id
+              ? (scopedActor.name ?? null)
+              : (actor.name ?? null);
         await recordAudit(
           {
             userId: actor.id,
-            userName: actor.name,
+            userName: actorName,
             action: `Flagged ${prev.tutee.englishName}'s card ${input.reviewStatus.toLowerCase()}`,
             entity: "DisciplinaryCard",
             entityId: input.id,
@@ -101,6 +147,7 @@ export async function correctCardReview(
         );
         return { ok: true };
       },
+      { allowedRoles: ["ADMIN", "HEAD"] },
     );
   });
 }

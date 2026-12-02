@@ -43,14 +43,14 @@ beforeEach(async () => {
   });
   await db.user.createMany({
     data: [
-      { id: "owner", email: "owner@example.test", role: "TUTOR", tutorId },
-      {
+      { emailVerifiedAt: new Date(), id: "owner", email: "owner@example.test", role: "TUTOR", tutorId },
+      { emailVerifiedAt: new Date(),
         id: "other",
         email: "other@example.test",
         role: "TUTOR",
         tutorId: other.id,
       },
-      { id: "unlinked", email: "unlinked@example.test", role: "VIEWER" },
+      { emailVerifiedAt: new Date(), id: "unlinked", email: "unlinked@example.test", role: "VIEWER" },
     ],
   });
   const current = await db.term.create({

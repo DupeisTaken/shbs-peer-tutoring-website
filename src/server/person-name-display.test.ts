@@ -41,7 +41,7 @@ beforeEach(async () => {
       " CASCADE",
   );
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "name-head",
       email: "head@example.test",
       name: "Head",
@@ -59,7 +59,7 @@ beforeEach(async () => {
     },
   });
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "name-user",
       email: "person@example.test",
       name: "Original",
@@ -98,7 +98,7 @@ it("uses preferred names before settings exist and refreshes linked labels on th
 it.each([undefined, null, "", "   "])(
   "falls back to legal name for preferred name %s under the new default",
   async (preferredName) => {
-    const user = await db.user.create({ data: {
+    const user = await db.user.create({ data: { emailVerifiedAt: new Date(),
       email: "fallback@example.test",
       name: "Original label", firstName: "Alexander", lastName: "Chen", preferredName,
     } });
@@ -300,7 +300,7 @@ it.each([false, true])(
     });
     if (linked)
       await db.user.create({
-        data: {
+        data: { emailVerifiedAt: new Date(),
           name: "张小明",
           email: "legacy@example.test",
           studentId: row.id,
@@ -339,7 +339,7 @@ it.each([false, true])(
     });
     if (linked)
       await db.user.create({
-        data: {
+        data: { emailVerifiedAt: new Date(),
           name: "王小明",
           email: "legacy@example.test",
           tutorId: row.id,
@@ -387,7 +387,7 @@ it.each([false, true])("retains unsplit legacy tutor identity when unchanged bla
     // Model the unconfirmed legacy provenance explicitly; new Tutor rows default true.
     data: { englishName: "王小明", status: "ARCHIVED", nameFieldsConfirmed: false },
   });
-  if (linked) await db.user.create({ data: { name: "王小明", email: "legacy@example.test", tutorId: row.id } });
+  if (linked) await db.user.create({ data: { emailVerifiedAt: new Date(), name: "王小明", email: "legacy@example.test", tutorId: row.id } });
   await caller().admin.updateTutor({
     id: row.id,
     status: "ARCHIVED",
@@ -426,7 +426,7 @@ it("converts a legacy tutor only when a valid explicit first name is supplied", 
 });
 it("allows an account alias correction without inventing structured legacy names", async () => {
   const account = await db.user.create({
-    data: { name: "张小明", email: "legacy@example.test" },
+    data: { emailVerifiedAt: new Date(), name: "张小明", email: "legacy@example.test" },
   });
   await caller().admin.updateAccountProfile({
     userId: account.id,
@@ -461,7 +461,7 @@ it.each([false, true])(
     });
     const user = linked
       ? await db.user.create({
-          data: {
+          data: { emailVerifiedAt: new Date(),
             name: "张小明",
             email: "legacy@example.test",
             studentId: row.id,

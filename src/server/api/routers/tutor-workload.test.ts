@@ -49,15 +49,15 @@ beforeEach(async () => {
   otherTutorId = other.id;
   await db.user.createMany({
     data: [
-      { id: "staff", email: "staff@example.test", role: "ADMIN" },
-      {
+      { emailVerifiedAt: new Date(), id: "staff", email: "staff@example.test", role: "ADMIN" },
+      { emailVerifiedAt: new Date(),
         id: "coordinator",
         email: "coordinator@example.test",
         role: "COORDINATOR",
       },
-      { id: "viewer", email: "viewer@example.test", role: "VIEWER" },
-      { id: "owner", email: "owner@example.test", role: "TUTOR", tutorId },
-      {
+      { emailVerifiedAt: new Date(), id: "viewer", email: "viewer@example.test", role: "VIEWER" },
+      { emailVerifiedAt: new Date(), id: "owner", email: "owner@example.test", role: "TUTOR", tutorId },
+      { emailVerifiedAt: new Date(),
         id: "other",
         email: "other@example.test",
         role: "TUTOR",

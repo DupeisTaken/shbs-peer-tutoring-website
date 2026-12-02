@@ -215,7 +215,7 @@ async function resetFixture(statementTimeoutMs = 6_000) {
         await tx.user.createMany({
           data: (
             ["HEAD", "ADMIN", "COORDINATOR", "TUTOR", "VIEWER"] as const
-          ).map((role) => ({
+          ).map((role) => ({ emailVerifiedAt: new Date(),
             id: `allocation-${role}`,
             name: `Allocation ${role}`,
             email: `allocation-${role}@example.test`,
@@ -919,7 +919,7 @@ it("rejects unauthorized allocation recovery and leaves every booking unchanged"
 
 it("deduplicates verified historical learner aliases and recognizes retained tutor identity", async () => {
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "allocation-learner",
       email: "allocation-learner@example.test",
       role: "TUTOR",

@@ -49,6 +49,7 @@ import {
 } from ".";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
+const admin = { id: "planning-admin-user" };
 const tutor = { id: "planning-tutor-user", tutorId: "planning-tutor" };
 const one = { id: "planning-one-user" },
   two = { id: "planning-two-user" };
@@ -275,6 +276,7 @@ describe("scheduled program refresh boundary", () => {
     await db.sessionPlanParticipant.updateMany({ where: { cohortId: original.id }, data: { scheduleOverride: true } });
     const roster = await db.sessionPlanParticipant.findMany({ where: { cohortId: original.id }, orderBy: { id: "asc" } });
     await cutoff(new Date("2026-11-02T07:44:59.999Z"));
+    await ensureSessionPlanningWindow(db, now);
     const hidden = await readSessionAgenda(db, tutor, "tutor", now);
     expect(hidden.cohorts.some((row) => row.id === original.id)).toBe(false);
     expect(hidden.weeklyPublication.unavailable).toBe(0);
@@ -282,6 +284,7 @@ describe("scheduled program refresh boundary", () => {
     expect((await db.sessionPlanParticipant.findMany({ where: { cohortId: original.id }, orderBy: { id: "asc" } })).map((row) => [row.id, row.status, row.scheduleOverride])).toEqual(roster.map((row) => [row.id, row.status, row.scheduleOverride]));
     await expect(propose()).rejects.toMatchObject({ code: "CONFLICT" });
     await cutoff(new Date("2026-11-10T00:00:00Z"), "CANCELLED");
+    await ensureSessionPlanningWindow(db, now);
     const restored = await readSessionAgenda(db, tutor, "tutor", now);
     expect(restored.cohorts.find((row) => row.id === original.id)).toMatchObject({ status: "SCHEDULED" });
     expect(await stored(original.id)).toMatchObject({ refreshSuppressed: false, status: "SCHEDULED", version: original.version + 2 });
@@ -340,6 +343,7 @@ describe("scheduled program refresh boundary", () => {
     const extra = await db.sessionPlanCohort.findFirstOrThrow({ where: { plan: { kind: "EXTRA" }, status: "SCHEDULED" } });
     const accepted = await read(request.id);
     await cutoff(new Date("2026-11-03T00:00:00Z"));
+    await ensureSessionPlanningWindow(db, now);
     const agenda = await readSessionAgenda(db, tutor, "tutor", now);
     expect(agenda.cohorts.some((row) => row.id === extra.id)).toBe(false);
     expect(await stored(extra.id)).toMatchObject({ refreshSuppressed: true, status: "SCHEDULED" });
@@ -400,6 +404,7 @@ describe("scheduled program refresh boundary", () => {
     const late = new Date(original.startsAt.getTime() + delay);
     vi.setSystemTime(late);
     await expect(db.$transaction((tx) => sessionAttendanceContext(tx, tutor, original.id, undefined, new Date(original.endsAt.getTime() + 1)))).rejects.toMatchObject({ code: "CONFLICT" });
+    await ensureSessionPlanningWindow(db, late);
     const agenda = await readSessionAgenda(db, tutor, "tutor", late);
     expect(agenda.cohorts.some((row) => row.id === original.id)).toBe(false);
     expect(await stored(original.id)).toMatchObject({ refreshSuppressed: true, status: "SCHEDULED" });
@@ -1912,6 +1917,14 @@ describe("automatic dated-room review", () => {
 
 describe("durable individual agreement", () => {
   it("serializes a committed departure before concurrent consent and refuses the stale actor", async () => {
+    await db.user.create({
+      data: {
+        id: admin.id,
+        email: "planning-admin@example.test",
+        role: "ADMIN",
+        emailVerifiedAt: now,
+      },
+    });
     const { id } = await propose();
     const ready = signal(),
       release = signal(),
@@ -1937,7 +1950,7 @@ describe("durable individual agreement", () => {
             expectedRevision: 0,
             explanation: "Synthetic race fixture",
           },
-          tutor.id,
+          admin.id,
         );
         ready.resolve();
         await release.promise;
@@ -4440,6 +4453,8 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
       groups: [{ pairingIds: ["planning-pairing", extra.id], slotId: slot.id }],
     });
 
+    await ensureSessionPlanningWindow(db, now);
+    await sweepSessionPlanning(db, now);
     const agenda = await readSessionAgenda(db, tutor, "tutor", now);
     expect(
       (await db.sessionPlanCohort.findUniqueOrThrow({ where: { id: individual.id } }))
@@ -4600,6 +4615,7 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
         },
       ],
     });
+    await ensureSessionPlanningWindow(db, now);
     const expandedAgenda = await readSessionAgenda(db, tutor, "tutor", now);
     const threeSubjects = expandedAgenda.cohorts.filter(
       (cohort) =>
@@ -4619,6 +4635,7 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
       where: { id: "planning-pairing" },
       data: { scheduleConfirmed: true, timeSlotId: slot.id, dayOfWeek: 1, startMin: 900, endMin: 945 },
     });
+    await ensureSessionPlanningWindow(db, now);
     const splitAgenda = await readSessionAgenda(db, tutor, "tutor", now);
     const solo = splitAgenda.cohorts.filter(
       (cohort) =>

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EmailMessage } from "~/server/email/sender";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 const mail = vi.hoisted(() => ({ send: vi.fn<(message: EmailMessage) => Promise<void>>().mockResolvedValue(undefined) }));
@@ -15,6 +15,7 @@ import {
   completeViewerSignup,
 } from "./viewer-signup";
 import { verifyPassword } from "./password";
+import { resetSignupBurstsForTest } from "~/server/signup-admission";
 
 const email = "viewer-proof@example.test";
 const password = "ViewerPassword123!";
@@ -26,6 +27,7 @@ const publicCaller = () =>
     headers: new Headers({ "x-real-ip": `viewer-proof-${++serial}` }),
   });
 beforeEach(async () => {
+  resetSignupBurstsForTest();
   const url = new URL(process.env.DATABASE_URL!);
   if (
     !["localhost", "127.0.0.1"].includes(url.hostname) ||
@@ -42,6 +44,9 @@ beforeEach(async () => {
         .join(",") +
       " CASCADE",
   );
+});
+afterEach(() => {
+  resetSignupBurstsForTest();
 });
 afterAll(() => db.$disconnect());
 

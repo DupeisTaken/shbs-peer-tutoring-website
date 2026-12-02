@@ -56,6 +56,7 @@ import { emailOrigin } from "~/server/email/urls";
 import { verifiedRecipientEmailLocale } from "~/server/email/recipient-locale";
 import { getProgramTimeZone } from "~/server/program/time-zone";
 import { hashPasswordAsync } from "./password";
+import { hashesEqual } from "./timing-safe";
 import {
   generateRegistrationCode,
   generateEmailVerificationCode,
@@ -158,6 +159,8 @@ export interface IssueCodeOptions {
   issuedByName?: string | null;
   /** Participation codes create Tutor/Crew access; management kinds create only their rank. */
   kind?: RegistrationKind;
+  /** Caller already holds username-namespace and (for tutor grants) application/interview locks. */
+  skipLock?: boolean;
 }
 
 /**
@@ -175,7 +178,7 @@ export async function issueRegistrationCode(
     // Management invitations are durable Admin/Head authorization. Check the issuer even
     // when called outside the admin router, and never attach participation records.
     if (isManagementCode(opts.kind ?? "TUTOR")) {
-      if (opts.issuedById)
+      if (opts.issuedById && !opts.skipLock)
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${opts.issuedById} FOR SHARE`;
       const issuer = opts.issuedById
         ? await tx.user.findUnique({ where: { id: opts.issuedById } })
@@ -184,7 +187,8 @@ export async function issueRegistrationCode(
         !issuer ||
         !["ADMIN", "HEAD"].includes(issuer.role) ||
         issuer.suspendedAt ||
-        issuer.mergedIntoId
+        issuer.mergedIntoId ||
+        issuer.recoveryVoidedAt
       )
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -247,13 +251,13 @@ async function createRegistrationCode(
     const issuer = opts.issuedById
       ? await client.user.findUnique({
           where: { id: opts.issuedById },
-          select: { id: true, role: true, name: true },
+          select: { id: true, role: true, name: true, username: true },
         })
       : null;
     await client.auditLog.create({
       data: {
         userId: issuer?.id ?? null,
-        userName: issuer?.name ?? "System",
+        userName: issuer?.name ?? issuer?.username ?? "System",
         entity: "RegistrationCode",
         entityId: row.id,
         operation: "registration.issue",
@@ -386,7 +390,7 @@ async function recordRedemption(
 ) {
   const recipient = await tx.user.findUniqueOrThrow({
     where: { id: userId },
-    select: { name: true, role: true },
+    select: { name: true, username: true, role: true },
   });
   const issuance = await tx.auditLog.findFirst({
     where: {
@@ -400,7 +404,7 @@ async function recordRedemption(
   await tx.auditLog.create({
     data: {
       userId,
-      userName: recipient.name,
+      userName: recipient.name ?? recipient.username ?? null,
       entity: "RegistrationCode",
       entityId: row.id,
       operation: "registration.complete",
@@ -428,8 +432,8 @@ async function recordRedemption(
 }
 
 /** Load a code row by its plaintext value (no validity checks). */
-async function loadCode(code: string) {
-  return db.registrationCode.findUnique({ where: { code } });
+async function loadCode(code: string, client: DomainDb = db) {
+  return client.registrationCode.findUnique({ where: { code } });
 }
 
 export type CodeError = "not-found" | "expired" | "used" | "too-many-attempts";
@@ -437,8 +441,9 @@ export type CodeError = "not-found" | "expired" | "used" | "too-many-attempts";
 /** Resolve a usable (unused, unexpired, under attempt cap) code, or an error reason. */
 export async function resolveUsableCode(
   code: string,
+  client: DomainDb = db,
 ): Promise<{ ok: true; row: CodeRow } | { ok: false; error: CodeError }> {
-  const row = await loadCode(code);
+  const row = await loadCode(code, client);
   if (!row) return { ok: false, error: "not-found" };
   if (row.usedAt) return { ok: false, error: "used" };
   if (row.expiresAt < new Date()) return { ok: false, error: "expired" };
@@ -447,7 +452,7 @@ export async function resolveUsableCode(
   // This read only drives prefill. Every subsequent write rechecks under the
   // interview lock so a flag applied after this response cannot grant access.
   if (row.applicationId) {
-    const application = await db.tutorApplication.findUnique({
+    const application = await client.tutorApplication.findUnique({
       where: { id: row.applicationId },
       select: { invalidatedAt: true, status: true },
     });
@@ -459,7 +464,9 @@ export async function resolveUsableCode(
       return { ok: false, error: "not-found" };
   }
   if (row.kind === "CREW" && row.crewApplicationId) {
-    const crewApplication = await db.crewApplication.findUnique({
+    if (!(await getFeatures(client)).CREW)
+      throw new TRPCError({ code: "FORBIDDEN", message: "CREW_DISABLED" });
+    const crewApplication = await client.crewApplication.findUnique({
       where: { id: row.crewApplicationId },
       select: { status: true },
     });
@@ -470,8 +477,11 @@ export async function resolveUsableCode(
 }
 
 /** Count a failed guess against a code. */
-export async function bumpCodeAttempt(id: string): Promise<void> {
-  await db.registrationCode.update({
+export async function bumpCodeAttempt(
+  id: string,
+  database: DomainDb = db,
+): Promise<void> {
+  await database.registrationCode.update({
     where: { id },
     data: { attempts: { increment: 1 } },
   });
@@ -522,9 +532,18 @@ export async function codePrefill(row: CodeRow, client: DomainDb = db) {
   };
 }
 
+export interface EmailVerificationSnapshot {
+  pendingEmail: string | null;
+  emailCodeHash: string | null;
+  emailCodeExpiresAt: Date | null;
+  emailCodeAttempts: number;
+  emailVerifiedAt: Date | null;
+}
+
 /**
  * Stage the email-verification step: store the email + a hashed four-digit code (and its
- * expiry) on the code row. Returns the plaintext email code so the caller can send it. Enforces
+ * expiry) on the code row. Returns the plaintext email code, staged hash, and prior
+ * verification snapshot so post-commit delivery failures can compensate safely. Enforces
  * any email binding on the code.
  */
 export async function setEmailVerification(
@@ -532,13 +551,20 @@ export async function setEmailVerification(
   email: string,
   client: DomainDb = db,
 ): Promise<
-  { ok: true; emailCode: string } | { ok: false; error: "email-mismatch" }
+  | {
+      ok: true;
+      emailCode: string;
+      stagedHash: string;
+      prior: EmailVerificationSnapshot;
+    }
+  | { ok: false; error: "email-mismatch" | "conflict" }
 > {
   return inTransaction(
     client,
     async (tx): ReturnType<typeof setEmailVerification> => {
       await lockUsernameNamespace(tx);
       await assertTutorRegistrationSource(tx, row);
+      await assertCrewRegistrationSource(tx, row);
       const normalized = email.trim().toLowerCase();
       if (row.email && row.email.toLowerCase() !== normalized) {
         return { ok: false, error: "email-mismatch" };
@@ -548,6 +574,14 @@ export async function setEmailVerification(
         row.code ? hashCode(row.code) : null,
         row.emailCodeHash,
       ]);
+      const stagedHash = hashCode(emailCode);
+      const prior: EmailVerificationSnapshot = {
+        pendingEmail: row.pendingEmail,
+        emailCodeHash: row.emailCodeHash,
+        emailCodeExpiresAt: row.emailCodeExpiresAt,
+        emailCodeAttempts: row.emailCodeAttempts,
+        emailVerifiedAt: row.emailVerifiedAt,
+      };
       const changed = await tx.registrationCode.updateMany({
         where: {
           id: row.id,
@@ -555,10 +589,11 @@ export async function setEmailVerification(
           expiresAt: { gt: new Date() },
           pendingEmail: row.pendingEmail,
           emailCodeHash: row.emailCodeHash,
+          emailVerifiedAt: row.emailVerifiedAt,
         },
         data: {
           pendingEmail: normalized,
-          emailCodeHash: hashCode(emailCode),
+          emailCodeHash: stagedHash,
           emailCodeExpiresAt: new Date(
             Date.now() + EMAIL_CODE_TTL_MINUTES * 60 * 1000,
           ),
@@ -566,8 +601,8 @@ export async function setEmailVerification(
           emailVerifiedAt: null,
         },
       });
-      if (changed.count !== 1) return { ok: false, error: "email-mismatch" };
-      return { ok: true, emailCode };
+      if (changed.count !== 1) return { ok: false, error: "conflict" };
+      return { ok: true, emailCode, stagedHash, prior };
     },
   );
 }
@@ -576,6 +611,7 @@ export async function setEmailVerification(
 export async function confirmEmailCode(
   row: CodeRow,
   emailCode: string,
+  client: DomainDb = db,
 ): Promise<
   | { ok: true; completionProof: string }
   | {
@@ -583,9 +619,10 @@ export async function confirmEmailCode(
       error: "no-pending" | "expired" | "too-many-attempts" | "mismatch";
     }
 > {
-  return inTransaction(db, async (tx): ReturnType<typeof confirmEmailCode> => {
+  return inTransaction(client, async (tx): ReturnType<typeof confirmEmailCode> => {
     await lockUsernameNamespace(tx);
     await assertTutorRegistrationSource(tx, row);
+    await assertCrewRegistrationSource(tx, row);
     if (!row.emailCodeHash || !row.pendingEmail || !row.emailCodeExpiresAt) {
       return { ok: false, error: "no-pending" };
     }
@@ -594,7 +631,7 @@ export async function confirmEmailCode(
     if (row.emailCodeAttempts >= MAX_EMAIL_CODE_ATTEMPTS) {
       return { ok: false, error: "too-many-attempts" };
     }
-    if (hashCode(emailCode) !== row.emailCodeHash) {
+    if (!hashesEqual(hashCode(emailCode), row.emailCodeHash)) {
       await tx.registrationCode.updateMany({
         where: {
           id: row.id,
@@ -657,16 +694,19 @@ export async function completeRegistration(
   row: CodeRow,
   input: CompleteRegistrationInput,
   client: DomainDb = db,
+  options?: { skipLock?: boolean },
 ): ReturnType<typeof completeRegistrationLocked> {
   return inTransaction(client, async (tx) => {
+    await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
-    return completeRegistrationLocked(row, input, tx);
+    return completeRegistrationLocked(row, input, tx, options);
   });
 }
 async function completeRegistrationLocked(
   row: CodeRow,
   input: CompleteRegistrationInput,
   client: DomainDb = db,
+  options?: { skipLock?: boolean },
 ): Promise<
   | { ok: true; username: string; academicConfirmationRequired?: boolean }
   | { ok: false; error: "email-unverified" | "email-taken" }
@@ -677,13 +717,15 @@ async function completeRegistrationLocked(
     !row.emailCodeHash ||
     !row.emailCodeExpiresAt ||
     row.emailCodeExpiresAt <= new Date() ||
-    input.completionProof !==
+    !hashesEqual(
+      input.completionProof,
       registrationCompletionProof(
         "invitation",
         row.id,
         row.emailCodeHash,
         row.emailVerifiedAt,
-      )
+      ),
+    )
   ) {
     return { ok: false, error: "email-unverified" };
   }
@@ -704,6 +746,8 @@ async function completeRegistrationLocked(
     owner &&
     (owner.mergedIntoId ||
       owner.suspendedAt ||
+      (owner.recoveryVoidedAt &&
+        !(row.kind === "TUTOR" && row.applicationId)) ||
       input.authenticatedUserId !== owner.id)
   )
     return { ok: false, error: "email-taken" };
@@ -866,10 +910,11 @@ async function completeRegistrationLocked(
         if (
           recipient.id !== input.authenticatedUserId ||
           recipient.mergedIntoId ||
-          recipient.suspendedAt
+          recipient.suspendedAt ||
+          recipient.recoveryVoidedAt
         )
           return { ok: false as const, error: "email-taken" as const };
-        await lockAccountProfile(tx, recipient.id);
+        if (!options?.skipLock) await lockAccountProfile(tx, recipient.id);
         await claimRegistration(tx, row);
         const rank = { HEAD: 3, ADMIN: 2, COORDINATOR: 1 };
         const currentRank =
@@ -877,10 +922,12 @@ async function completeRegistrationLocked(
             ? rank[recipient.role as keyof typeof rank]
             : 0;
         const nextRole = currentRank >= rank[role] ? recipient.role : role;
-        await ensureNameFallbackForRole(tx, recipient.id, nextRole);
+        await ensureNameFallbackForRole(tx, recipient.id, nextRole, {
+          skipLock: true,
+        });
         await tx.user.update({
           where: { id: recipient.id },
-          data: { role: nextRole },
+          data: { role: nextRole, profileVersion: { increment: 1 } },
         });
         await tx.registrationCode.update({
           where: { id: row.id },
@@ -897,7 +944,9 @@ async function completeRegistrationLocked(
         }
         return {
           ok: true as const,
-          username: await ensureUserUsername(recipient.id, tx),
+          username: await ensureUserUsername(recipient.id, tx, {
+            skipLock: true,
+          }),
         };
       }
       await claimRegistration(tx, row);
@@ -983,7 +1032,7 @@ async function completeRegistrationLocked(
       }
       // Namespace locking serializes this check with account combination. Retired identities
       // reserve their email; an invitation must never attach fresh membership to their history.
-      if (existingUser?.mergedIntoId)
+      if (existingUser?.mergedIntoId || existingUser?.recoveryVoidedAt)
         throw new TRPCError({
           code: "CONFLICT",
           message:
@@ -991,23 +1040,35 @@ async function completeRegistrationLocked(
         });
       await claimRegistration(tx, row);
       if (existingUser) {
-        await lockAccountProfile(tx, existingUser.id);
+        if (!options?.skipLock) await lockAccountProfile(tx, existingUser.id);
         await requireSchoolParticipation(tx, existingUser.id);
-        if (existingUser.suspendedAt || existingUser.crewStatus === "INACTIVE")
+        const lockedUser = await tx.user.findUniqueOrThrow({
+          where: { id: existingUser.id },
+          select: {
+            crewStatus: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (lockedUser.mergedIntoId || lockedUser.recoveryVoidedAt)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Account membership changed. Ask Head to review this invitation.",
+          });
+        if (lockedUser.suspendedAt || lockedUser.crewStatus === "INACTIVE")
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Ask Head to review suspended participation.",
           });
-        const priorCrewStatus = (
-          await tx.user.findUniqueOrThrow({
-            where: { id: existingUser.id },
-            select: { crewStatus: true },
-          })
-        ).crewStatus;
+        const priorCrewStatus = lockedUser.crewStatus;
         // A login already exists for this verified email — grant crew access after academic review.
         // Existing credentials/role are left untouched (we don't overwrite a tutor/admin's account).
         if (existingUser.role === "VIEWER")
-          await ensureNameFallbackForRole(tx, existingUser.id, "CREW");
+          await ensureNameFallbackForRole(tx, existingUser.id, "CREW", {
+            skipLock: true,
+          });
         await tx.user.update({
           where: { id: existingUser.id },
           data: {
@@ -1024,13 +1085,16 @@ async function completeRegistrationLocked(
                   emailVerifiedAt: new Date(),
                 }
               : {}),
+            profileVersion: { increment: 1 },
           },
         });
         await tx.registrationCode.update({
           where: { id: row.id },
           data: { usedAt: new Date(), usedByUserId: existingUser.id },
         });
-        await synchronizeAcademicMirrors(tx, existingUser.id);
+        await synchronizeAcademicMirrors(tx, existingUser.id, {
+          skipLock: true,
+        });
         const academicConfirmationRequired =
           needsAcademicConfirmationForParticipation(
             (await accountAcademics(tx, existingUser.id)).academic,
@@ -1040,14 +1104,15 @@ async function completeRegistrationLocked(
           await tx.user.update({
             where: { id: existingUser.id },
             data: {
-              crewStatus:
-                priorCrewStatus === "INACTIVE" ? "INACTIVE" : "OPTED_OUT",
+              crewStatus: "OPTED_OUT",
+              profileVersion: { increment: 1 },
             },
           });
         await recordRedemption(tx, row, existingUser.id);
         return {
           username: await ensureUserUsername(existingUser.id, tx, {
             preferredLatinName: input.preferredLatinName,
+            skipLock: true,
           }),
           ...(academicConfirmationRequired
             ? { academicConfirmationRequired: true }
@@ -1125,6 +1190,10 @@ async function completeRegistrationLocked(
   const result = await inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
+    let existingUser = await tx.user.findUnique({ where: { email } });
+    if (existingUser) {
+      if (!options?.skipLock) await lockAccountProfile(tx, existingUser.id);
+    }
     await assertTutorRegistrationSource(tx, row);
     const recoveryActionId = await registrationRecoveryAction(
       tx,
@@ -1139,9 +1208,7 @@ async function completeRegistrationLocked(
       gradeLevel != null && term
         ? graduationYear(gradeLevel, term.schoolYear)
         : null;
-    let existingUser = await tx.user.findUnique({ where: { email } });
     if (existingUser) {
-      await lockAccountProfile(tx, existingUser.id);
       await requireSchoolParticipation(tx, existingUser.id);
       // The unchanged-name exemption must use the current locked identity. A profile
       // edit may have committed while registration was waiting for the account lock.
@@ -1169,6 +1236,7 @@ async function completeRegistrationLocked(
     }
     if (
       existingUser?.mergedIntoId ||
+      (existingUser?.recoveryVoidedAt && !recoveryActionId) ||
       (row.tutorId &&
         existingUser?.tutorId &&
         existingUser.tutorId !== row.tutorId)
@@ -1200,7 +1268,11 @@ async function completeRegistrationLocked(
         data: { usedByUserId: existingUser.id },
       });
       await recordRedemption(tx, row, existingUser.id);
-      return { username: await ensureUserUsername(existingUser.id, tx) };
+      return {
+        username: await ensureUserUsername(existingUser.id, tx, {
+          skipLock: true,
+        }),
+      };
     }
     const retainedAcademic = existingUser
       ? (await accountAcademics(tx, existingUser.id)).academic
@@ -1368,7 +1440,7 @@ async function completeRegistrationLocked(
     // Creation already adopted the validated new intake or accepted source.
     // Mirror that canonical identity without treating redemption as a later
     // profile edit under requirements that may have tightened after intake.
-    await updateAccountProfile(tx, userId);
+    await updateAccountProfile(tx, userId, {}, { skipLock: true });
 
     // Repair legacy divergence without treating the roster alias as a second account identity.
     if (
@@ -1399,9 +1471,11 @@ async function completeRegistrationLocked(
         term?.schoolYear ?? null,
         new Date(),
         "REGISTRATION",
+        undefined,
+        { skipLock: true },
       );
 
-    await synchronizeAcademicMirrors(tx, userId);
+    await synchronizeAcademicMirrors(tx, userId, { skipLock: true });
     // Completing credentials is safe even when an invitation contradicts retained academics.
     // The normal activation gate remains available after the participant reviews the report.
     const academicConfirmationRequired =

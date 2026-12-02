@@ -2,11 +2,15 @@ import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { isHistoricalTutor } from "~/lib/historical-academics";
-import { lockAccountProfile } from "./account-profile";
 import { lockUsernameNamespace } from "./auth/username";
 import { authenticateEmailAction } from "./auth/account-emails";
 import { requireHistoryManager } from "./tutee-history";
-import { inTransaction, type DomainDb } from "./transactions";
+import {
+  inTransaction,
+  lockEntity,
+  type DomainDb,
+  type TransactionDb,
+} from "./transactions";
 import {
   historyIdentitySnapshot,
   syncParticipantPerson,
@@ -23,17 +27,29 @@ export const tutorHistoryLink = tutorHistoryPair.extend({
 
 /** Ownership is a separate read grant: never replace User.tutorId or mutate
  * roster names, status, academics, departure decisions or recorded service credit. */
-export async function previewTutorHistory(
-  db: DomainDb,
+export async function previewTutorHistoryInTransaction(
+  tx: TransactionDb,
   input: z.infer<typeof tutorHistoryPair>,
 ) {
   const [record, user] = await Promise.all([
-    db.tutor.findUnique({
+    tx.tutor.findUnique({
       where: { id: input.tutorId },
       include: {
-        user: { select: { id: true } },
+        user: {
+          select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+        },
         retainedOwner: {
-          include: { user: { select: { id: true, name: true, email: true } } },
+          include: {
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+              },
+            },
+          },
         },
         _count: {
           select: {
@@ -44,7 +60,7 @@ export async function previewTutorHistory(
         },
       },
     }),
-    db.user.findUnique({ where: { id: input.userId } }),
+    tx.user.findUnique({ where: { id: input.userId } }),
   ]);
   if (!record || !user)
     throw new TRPCError({ code: "NOT_FOUND", message: "HISTORY_NOT_FOUND" });
@@ -55,6 +71,7 @@ export async function previewTutorHistory(
     });
   if (
     user.mergedIntoId ||
+    user.recoveryVoidedAt ||
     user.suspendedAt ||
     !user.passwordHash ||
     !user.emailVerifiedAt ||
@@ -64,19 +81,31 @@ export async function previewTutorHistory(
       code: "PRECONDITION_FAILED",
       message: "HISTORY_ACCOUNT_NOT_READY",
     });
-  const previousOwner = record.retainedOwner?.user ?? null;
+  const liveDirectUser =
+    record.user && !record.user.mergedIntoId && !record.user.recoveryVoidedAt
+      ? record.user
+      : null;
+  const retainedUser = record.retainedOwner?.user ?? null;
+  const previousOwner =
+    retainedUser && !retainedUser.mergedIntoId && !retainedUser.recoveryVoidedAt
+      ? {
+          id: retainedUser.id,
+          name: retainedUser.name,
+          email: retainedUser.email,
+        }
+      : null;
   const identity = await historyIdentitySnapshot(
-    db,
+    tx,
     { kind: "TUTOR", id: record.id },
     user.id,
   );
-  const currentConflict = !!record.user && record.user.id !== user.id;
+  const currentConflict = !!liveDirectUser && liveDirectUser.id !== user.id;
   const conflict =
     (!!previousOwner && previousOwner.id !== user.id) || identity.conflict;
   const alreadyLinked =
     !currentConflict &&
     !conflict &&
-    (record.user?.id === user.id || previousOwner?.id === user.id);
+    (liveDirectUser?.id === user.id || previousOwner?.id === user.id);
   // The revision prevents an A→B→A ownership change from reviving an old preview.
   const fingerprint = createHash("sha256")
     .update(
@@ -85,6 +114,7 @@ export async function previewTutorHistory(
         record.updatedAt,
         record.status,
         record.user?.id,
+        liveDirectUser?.id,
         record.retainedOwner?.userId,
         record.retainedOwner?.revision,
         record._count,
@@ -113,20 +143,39 @@ export async function previewTutorHistory(
   };
 }
 
+/** Locked writers reuse their enclosing transaction; standalone reads take a
+ * RepeatableRead snapshot so ownership, sessions and identity cannot skew. */
+export async function previewTutorHistory(
+  db: DomainDb,
+  input: z.infer<typeof tutorHistoryPair>,
+) {
+  return inTransaction(
+    db,
+    (tx) => previewTutorHistoryInTransaction(tx, input),
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
 /** Namespace → sorted account locks → Tutor matches signup and combine ordering.
  * Locking the original row also fences status edits and current-login assignment. */
 export async function linkTutorHistory(
   db: DomainDb,
   actorId: string,
   input: z.infer<typeof tutorHistoryLink>,
+  options?: { skipLock?: boolean },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockUsernameNamespace(tx);
-    for (const accountId of [...new Set([actorId, input.userId])].sort())
-      await lockAccountProfile(tx, accountId);
-    await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${input.tutorId} FOR UPDATE`;
+    if (!options?.skipLock) {
+      await lockUsernameNamespace(tx);
+      const accountIds = [...new Set([actorId, input.userId])].sort();
+      for (const accountId of accountIds)
+        await lockEntity(tx, `account-profile:${accountId}`);
+      for (const accountId of accountIds)
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${accountId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${input.tutorId} FOR UPDATE`;
+    }
     const actor = await requireHistoryManager(tx, actorId);
-    const preview = await previewTutorHistory(tx, input);
+    const preview = await previewTutorHistoryInTransaction(tx, input);
     if (preview.fingerprint !== input.fingerprint)
       throw new TRPCError({ code: "CONFLICT", message: "HISTORY_STALE" });
     if (preview.currentConflict)
@@ -138,7 +187,9 @@ export async function linkTutorHistory(
           code: "FORBIDDEN",
           message: "HISTORY_HEAD_REQUIRED",
         });
-      await authenticateEmailAction(tx, actorId, input.confirmPassword ?? "");
+      await authenticateEmailAction(tx, actorId, input.confirmPassword ?? "", {
+        skipLock: true,
+      });
     }
     await tx.tutorProfileOwnership.upsert({
       where: { tutorId: input.tutorId },
@@ -155,6 +206,7 @@ export async function linkTutorHistory(
     await tx.auditLog.create({
       data: {
         userId: actorId,
+        userName: actor.name ?? actor.username ?? null,
         entity: "Tutor",
         entityId: input.tutorId,
         operation: "tutorHistory.link",

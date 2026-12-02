@@ -35,9 +35,9 @@ beforeEach(async () => {
   (globalThis as { rateLimitStore?: Map<string, unknown> }).rateLimitStore?.clear();
   await db.term.create({ data: { id: "term", name: "Synthetic current term", schoolYear: "26-27", quarter: "Q1", active: true } });
   for (const id of ["head", "D", "C", "unrelated"])
-    await db.user.create({ data: { id, email: `${id}@example.test`, username: `synthetic-${id.toLowerCase()}`, name: `Synthetic ${id}`, role: id === "head" ? "HEAD" : "ADMIN" } });
-  await db.user.create({ data: { id: "A", email: "a@example.test", name: "Original A", username: "original-a", role: "STUDENT" } });
-  await db.user.create({ data: { id: "B", email: "b@example.test", name: "Original B", username: "original-b", role: "STUDENT", mergedIntoId: "A" } });
+    await db.user.create({ data: { id, email: `${id}@example.test`, username: `synthetic-${id.toLowerCase()}`, name: `Synthetic ${id}`, role: id === "head" ? "HEAD" : "ADMIN", emailVerifiedAt: new Date() } });
+  await db.user.create({ data: { id: "A", email: "a@example.test", name: "Original A", username: "original-a", role: "STUDENT", emailVerifiedAt: new Date() } });
+  await db.user.create({ data: { id: "B", email: "b@example.test", name: "Original B", username: "original-b", role: "STUDENT", mergedIntoId: "A", emailVerifiedAt: new Date() } });
   await db.user.update({ where: { id: "A" }, data: { mergedIntoId: "D" } });
   await assign("A", "D");
   await assign("B", "D");

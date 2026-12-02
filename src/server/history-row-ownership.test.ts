@@ -15,7 +15,7 @@ async function clearFixture() {
 }
 beforeEach(async () => {
   await clearFixture();
-  await db.user.createMany({ data: ["B", "D", "C", "other"].map((id) => ({ id, email: `${id.toLowerCase()}@example.test`, role: "VIEWER" as const })) });
+  await db.user.createMany({ data: ["B", "D", "C", "other"].map((id) => ({ id, email: `${id.toLowerCase()}@example.test`, role: "VIEWER" as const, emailVerifiedAt: new Date("2026-01-01T00:00:00Z") })) });
   await db.user.update({ where: { id: "B" }, data: { mergedIntoId: "D" } });
   await db.notification.createMany({ data: [
     { id: "original-b", userId: "B", title: "Original B notice", body: "Synthetic immutable original recipient" },

@@ -38,7 +38,7 @@ export async function confirmCurrentAccountAcademics(
   db: DomainDb,
   userId: string,
   input: z.infer<typeof currentAcademicInput>,
-  options: { actorId: string; source: string },
+  options: { actorId: string; source: string; skipLock?: boolean },
 ) {
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
@@ -78,12 +78,18 @@ export async function confirmAccountAcademics(
   db: DomainDb,
   userId: string,
   input: z.infer<typeof academicInput>,
-  options: { actorId: string; source: string },
+  options: { actorId: string; source: string; skipLock?: boolean },
 ) {
   const parsed = academicInput.parse(input);
   return inTransaction(db, async (tx) => {
-    await lockAccountProfile(tx, userId);
+    if (!options.skipLock) await lockAccountProfile(tx, userId);
     const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    if (user.mergedIntoId || user.recoveryVoidedAt)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Cannot update academics for a retired or recovery-voided account.",
+      });
     if (user.profileVersion !== parsed.expectedProfileVersion) staleConflict();
     const data = {
       status: parsed.status,
@@ -148,14 +154,21 @@ export async function applyAcademicIntake(
   submittedAt: Date,
   source: string,
   expectedProfileVersion?: number,
+  options?: { skipLock?: boolean },
 ) {
   if (raw == null || String(raw).trim() === "") return;
   return inTransaction(db, async (tx) => {
-    await lockAccountProfile(tx, userId);
+    if (!options?.skipLock) await lockAccountProfile(tx, userId);
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
       include: { academicProfile: true },
     });
+    if (user.mergedIntoId || user.recoveryVoidedAt)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Cannot update academics for a retired or recovery-voided account.",
+      });
     const existing = user.academicProfile;
     if (
       expectedProfileVersion !== undefined &&
@@ -200,7 +213,7 @@ export async function applyAcademicIntake(
         schoolYear,
         expectedProfileVersion: user.profileVersion,
       },
-      { actorId: userId, source },
+      { actorId: userId, source, skipLock: true },
     );
   });
 }
@@ -234,13 +247,23 @@ export async function requireAcademicConfirmation(
 
 /** Registration may update legacy roster fields before deciding whether intake evidence is
  * current. Restore mirrors even when the canonical report wins a conflict or input is omitted. */
-export async function synchronizeAcademicMirrors(db: DomainDb, userId: string) {
+export async function synchronizeAcademicMirrors(
+  db: DomainDb,
+  userId: string,
+  options?: { skipLock?: boolean },
+) {
   return inTransaction(db, async (tx) => {
-    await lockAccountProfile(tx, userId);
+    if (!options?.skipLock) await lockAccountProfile(tx, userId);
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
       include: { academicProfile: true },
     });
+    if (user.mergedIntoId || user.recoveryVoidedAt)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Cannot update academics for a retired or recovery-voided account.",
+      });
     const profile = user.academicProfile;
     if (!profile) return;
     await tx.user.update({
@@ -271,9 +294,13 @@ export async function synchronizeAcademicMirrors(db: DomainDb, userId: string) {
 
 /** Linking imports evidence only from explicit account/roster links. It never uses name/email
  * similarity and never overrides an already established canonical report. */
-export async function initializeAccountAcademics(db: DomainDb, userId: string) {
+export async function initializeAccountAcademics(
+  db: DomainDb,
+  userId: string,
+  options?: { skipLock?: boolean },
+) {
   return inTransaction(db, async (tx) => {
-    await lockAccountProfile(tx, userId);
+    if (!options?.skipLock) await lockAccountProfile(tx, userId);
     const user = await tx.user.findUniqueOrThrow({
       where: { id: userId },
       include: {
@@ -371,6 +398,6 @@ export async function initializeAccountAcademics(db: DomainDb, userId: string) {
         data: { profileVersion: { increment: 1 } },
       });
     }
-    await synchronizeAcademicMirrors(tx, userId);
+    await synchronizeAcademicMirrors(tx, userId, { skipLock: true });
   });
 }

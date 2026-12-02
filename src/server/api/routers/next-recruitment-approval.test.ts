@@ -30,7 +30,7 @@ beforeEach(async () => {
     SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
     '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
-  await db.user.createMany({ data: (["HEAD", "ADMIN", "COORDINATOR"] as const).map((role) => ({
+  await db.user.createMany({ data: (["HEAD", "ADMIN", "COORDINATOR"] as const).map((role) => ({ emailVerifiedAt: new Date(),
     id: `next-approval-${role}`, role, name: role, email: `${role}@example.test`,
   })) });
   await db.term.create({ data: { id: sourceId, schoolYear: "26-27", quarter: "Q1",

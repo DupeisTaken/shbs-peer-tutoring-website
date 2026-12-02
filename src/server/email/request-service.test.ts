@@ -78,6 +78,7 @@ beforeEach(async () => {
         id: `service-${role.toLowerCase()}`,
         name: `Stored ${role}`,
         email: `${role.toLowerCase()}@example.test`,
+        emailVerifiedAt: role === "STUDENT" ? null : new Date(),
         role,
         emailInfo: false,
         emailMessages: false,

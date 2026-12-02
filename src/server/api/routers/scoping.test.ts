@@ -123,7 +123,7 @@ beforeAll(async () => {
     ],
   });
   await db.user.createMany({
-    data: [TUTOR_A, TUTOR_B, null].map((id) => ({
+    data: [TUTOR_A, TUTOR_B, null].map((id) => ({ emailVerifiedAt: new Date(),
       id: `user-${id ?? "none"}`,
       email: `${id ?? "none"}@scoping.example.test`,
       role: "TUTOR" as const,

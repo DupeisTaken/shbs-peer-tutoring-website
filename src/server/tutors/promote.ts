@@ -12,10 +12,8 @@ import { initializeAccountAcademics } from "~/server/academics";
 import { preserveHistoricalAcademics } from "~/server/historical-academics";
 import { initializePersonSource } from "~/server/person-source-initialization";
 import { assertMutableProgramRecords } from "~/server/imported-records";
-import {
-  lockAccountProfile,
-  updateAccountProfile,
-} from "~/server/account-profile";
+import { lockAccountProfiles } from "~/server/account-profile-lock";
+import { updateAccountProfile } from "~/server/account-profile";
 /**
  * Promote an accepted tutor applicant into a roster Tutor + a registration invite.
  *
@@ -73,100 +71,229 @@ export type PromotionIssuer = {
   name?: string | null;
 };
 
+/** Discover candidate applicant profile lock IDs before taking lockApplicationReview so
+ * callers can lock username-namespace -> account-profile:* -> User FOR UPDATE -> application-review
+ * in canonical order without ever inverting application-review -> account-profile. */
+export async function resolvePromotionProfileLockIds(
+  client: TransactionDb,
+  applicationId: string,
+): Promise<string[]> {
+  if (typeof client.tutorApplication?.findUnique !== "function") return [];
+  const app = await client.tutorApplication.findUnique({
+    where: { id: applicationId },
+    select: { email: true, type: true },
+  });
+  if (app?.type !== "INITIAL") return [];
+  const email = app.email?.trim() ? app.email.trim().toLowerCase() : null;
+  if (!email) return [];
+  const emailAccount =
+    typeof client.user?.findUnique === "function"
+      ? await client.user.findUnique({ where: { email }, select: { id: true } })
+      : null;
+  const candidateTutor =
+    typeof client.tutor?.findUnique === "function"
+      ? await client.tutor.findUnique({ where: { email }, select: { id: true } })
+      : null;
+  const candidateOwner =
+    candidateTutor && typeof client.user?.findUnique === "function"
+      ? await client.user.findUnique({
+          where: { tutorId: candidateTutor.id },
+          select: { id: true },
+        })
+      : null;
+  const candidateRestrictionOwners =
+    typeof client.user?.findMany === "function"
+      ? await client.user.findMany({
+          where: {
+            OR: [
+              { email: { equals: email, mode: "insensitive" } },
+              {
+                emails: {
+                  some: {
+                    email: { equals: email, mode: "insensitive" },
+                    verifiedAt: { not: null },
+                  },
+                },
+              },
+              ...(candidateTutor?.id
+                ? [
+                    { tutorId: candidateTutor.id },
+                    {
+                      retainedTutorProfiles: {
+                        some: { tutorId: candidateTutor.id },
+                      },
+                    },
+                  ]
+                : []),
+            ],
+          },
+          select: { id: true },
+          orderBy: { id: "asc" },
+        })
+      : [];
+  return [
+    ...new Set(
+      [
+        emailAccount?.id,
+        candidateOwner?.id,
+        ...candidateRestrictionOwners.map((account) => account.id),
+      ].filter((id): id is string => !!id),
+    ),
+  ].sort();
+}
+
 export async function promoteApplicantToTutor(
   applicationId: string,
   client: TransactionDb = db,
   issuer?: PromotionIssuer,
 ): Promise<void> {
-  const issuedInvite = await inTransaction(client, async (db) => {
-    await lockUsernameNamespace(db);
-    await lockApplicationReview(db, applicationId);
-    // Keep the grant writer fenced even when a caller bypasses reconciliation.
-    await assertMutableProgramRecords(db, [
-      { entity: "TutorApplication", recordId: applicationId },
-    ]);
-    const app = await db.tutorApplication.findUnique({
-      where: { id: applicationId },
-      select: {
-        id: true,
-        name: true,
-        firstName: true,
-        lastName: true,
-        preferredName: true,
-        alternativeNames: true,
-        email: true,
-        emailLocale: true,
-        type: true,
-        invalidatedAt: true,
-      },
-    });
-    if (app?.type !== "INITIAL") return;
-    assertRequestProcessable(app);
+  let issuedInvite:
+    | { email: string; code: string; expiresAt: Date; locale: ReturnType<typeof normalizeEmailLocale> }
+    | undefined;
+  await inTransaction(client, async (tx) => {
+    await lockUsernameNamespace(tx);
+    const prelockedProfileIds = await resolvePromotionProfileLockIds(
+      tx,
+      applicationId,
+    );
+    await lockAccountProfiles(tx, prelockedProfileIds);
+    issuedInvite = await promoteApplicantToTutorInLockedTx(
+      applicationId,
+      tx,
+      prelockedProfileIds,
+      issuer,
+    );
+  });
+  if (issuedInvite) {
+    await deliverRegistrationCodeEmail(
+      { ...issuedInvite, kind: "TUTOR" },
+      client,
+    );
+  }
+}
 
-    const email = app.email?.trim() ? app.email.trim().toLowerCase() : null;
-    if (!email) return; // applications always capture an email; nothing to bind a code to otherwise
+/** Promote an accepted applicant when the caller ALREADY holds username-namespace and
+ * sorted account-profile:* + User FOR UPDATE locks for `prelockedProfileIds` in canonical
+ * order before `lockApplicationReview`. Rejects with CONFLICT if linkage changed. */
+export async function promoteApplicantToTutorPrelocked(
+  applicationId: string,
+  client: TransactionDb,
+  prelockedProfileIds: readonly string[],
+  issuer?: PromotionIssuer,
+): Promise<void> {
+  const issuedInvite = await inTransaction(client, (tx) =>
+    promoteApplicantToTutorInLockedTx(
+      applicationId,
+      tx,
+      prelockedProfileIds,
+      issuer,
+    ),
+  );
+  if (issuedInvite) {
+    await deliverRegistrationCodeEmail(
+      { ...issuedInvite, kind: "TUTOR" },
+      client,
+    );
+  }
+}
 
-    // The primary email is the existing matching rule; a linked roster owner is
-    // also authoritative even when legacy contact mirrors disagree. Discover only
-    // lock targets here, then reread their identity and restrictions under locks.
-    const emailAccount = await db.user.findUnique({
-      where: { email },
-      select: { id: true },
-    });
-    const candidateTutor = await db.tutor.findUnique({
-      where: { email },
-      select: { id: true },
-    });
-    const candidateOwner = candidateTutor
-      ? await db.user.findUnique({
-          where: { tutorId: candidateTutor.id },
-          select: { id: true },
-        })
-      : null;
-    // Preserve negative evidence from verified aliases, legacy email case, and
-    // retained roster ownership. These matches can refuse admission; they never
-    // authorize a new identity link or replace the primary-email matching rule.
-    const findRestrictionOwners = (tutorId: string | undefined) =>
-      db.user.findMany({
-        where: {
-          OR: [
-            { email: { equals: email, mode: "insensitive" } },
-            {
-              emails: {
-                some: {
-                  email: { equals: email, mode: "insensitive" },
-                  verifiedAt: { not: null },
-                },
+async function promoteApplicantToTutorInLockedTx(
+  applicationId: string,
+  db: TransactionDb,
+  prelockedProfileIds: readonly string[],
+  issuer?: PromotionIssuer,
+) {
+  await lockUsernameNamespace(db);
+  await lockApplicationReview(db, applicationId);
+  // Keep the grant writer fenced even when a caller bypasses reconciliation.
+  await assertMutableProgramRecords(db, [
+    { entity: "TutorApplication", recordId: applicationId },
+  ]);
+  const app = await db.tutorApplication.findUnique({
+    where: { id: applicationId },
+    select: {
+      id: true,
+      name: true,
+      firstName: true,
+      lastName: true,
+      preferredName: true,
+      alternativeNames: true,
+      email: true,
+      emailLocale: true,
+      type: true,
+      invalidatedAt: true,
+    },
+  });
+  if (app?.type !== "INITIAL") return;
+  assertRequestProcessable(app);
+
+  const email = app.email?.trim() ? app.email.trim().toLowerCase() : null;
+  if (!email) return; // applications always capture an email; nothing to bind a code to otherwise
+
+  const emailAccount = await db.user.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  const candidateTutor = await db.tutor.findUnique({
+    where: { email },
+    select: { id: true },
+  });
+  const candidateOwner = candidateTutor
+    ? await db.user.findUnique({
+        where: { tutorId: candidateTutor.id },
+        select: { id: true },
+      })
+    : null;
+  // Preserve negative evidence from verified aliases, legacy email case, and
+  // retained roster ownership. These matches can refuse admission; they never
+  // authorize a new identity link or replace the primary-email matching rule.
+  const findRestrictionOwners = (tutorId: string | undefined) =>
+    db.user.findMany({
+      where: {
+        OR: [
+          { email: { equals: email, mode: "insensitive" } },
+          {
+            emails: {
+              some: {
+                email: { equals: email, mode: "insensitive" },
+                verifiedAt: { not: null },
               },
             },
-            ...(tutorId
-              ? [{ tutorId }, { retainedTutorProfiles: { some: { tutorId } } }]
-              : []),
-          ],
-        },
-        select: promotionAccountSelect,
-        orderBy: { id: "asc" },
-      });
-    const candidateRestrictionOwners = await findRestrictionOwners(
-      candidateTutor?.id,
-    );
-    const accountIds = [
-      ...new Set(
-        [
-          emailAccount?.id,
-          candidateOwner?.id,
-          ...candidateRestrictionOwners.map((account) => account.id),
-        ].filter((id): id is string => !!id),
-      ),
-    ].sort();
-    for (const id of accountIds) await lockAccountProfile(db, id);
-    if (candidateTutor) {
-      // Match historical-academic writers: account/User locks precede the roster
-      // advisory and row locks. The namespace's persistent tuple fence above also
-      // rejects a stale Serializable snapshot before it can authorize a grant.
-      await lockEntity(db, `tutor:${candidateTutor.id}`);
-      await db.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${candidateTutor.id} FOR NO KEY UPDATE`;
-    }
+          },
+          ...(tutorId
+            ? [{ tutorId }, { retainedTutorProfiles: { some: { tutorId } } }]
+            : []),
+        ],
+      },
+      select: promotionAccountSelect,
+      orderBy: { id: "asc" },
+    });
+  const candidateRestrictionOwners = await findRestrictionOwners(
+    candidateTutor?.id,
+  );
+  const accountIds = [
+    ...new Set(
+      [
+        emailAccount?.id,
+        candidateOwner?.id,
+        ...candidateRestrictionOwners.map((account) => account.id),
+      ].filter((id): id is string => !!id),
+    ),
+  ].sort();
+  const prelockedSet = new Set(prelockedProfileIds);
+  if (accountIds.some((id) => !prelockedSet.has(id))) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "Applicant account linkage changed. Reload before approving.",
+    });
+  }
+  if (candidateTutor) {
+    // Match historical-academic writers: account/User locks precede the roster
+    // advisory and row locks. The namespace's persistent tuple fence above also
+    // rejects a stale Serializable snapshot before it can authorize a grant.
+    await lockEntity(db, `tutor:${candidateTutor.id}`);
+    await db.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${candidateTutor.id} FOR NO KEY UPDATE`;
+  }
     const hasLogin = await db.user.findUnique({
       where: { email },
       select: promotionAccountSelect,
@@ -307,7 +434,9 @@ export async function promoteApplicantToTutor(
     if (hasLogin?.emailVerifiedAt && !hasLogin.recoveryVoidedAt) {
       // A verified existing account acquires the capability without receiving new credentials.
       if (["STUDENT", "VIEWER", "CREW"].includes(hasLogin.role))
-        await ensureNameFallbackForRole(db, hasLogin.id, "TUTOR");
+        await ensureNameFallbackForRole(db, hasLogin.id, "TUTOR", {
+          skipLock: true,
+        });
       await db.user.update({
         where: { id: hasLogin.id },
         data: {
@@ -322,9 +451,9 @@ export async function promoteApplicantToTutor(
             : {}),
         },
       });
-      await initializeAccountAcademics(db, hasLogin.id);
-      await ensureUserUsername(hasLogin.id, db);
-      await updateAccountProfile(db, hasLogin.id);
+      await initializeAccountAcademics(db, hasLogin.id, { skipLock: true });
+      await ensureUserUsername(hasLogin.id, db, { skipLock: true });
+      await updateAccountProfile(db, hasLogin.id, {}, { skipLock: true });
       return;
     }
 
@@ -365,6 +494,7 @@ export async function promoteApplicantToTutor(
         label: englishName || app.name.trim(),
         issuedById,
         issuedByName,
+        skipLock: true,
       },
       db,
     );
@@ -374,11 +504,4 @@ export async function promoteApplicantToTutor(
       expiresAt: issued.expiresAt,
       locale: normalizeEmailLocale(app.emailLocale),
     };
-  });
-  if (issuedInvite) {
-    await deliverRegistrationCodeEmail(
-      { ...issuedInvite, kind: "TUTOR" },
-      client,
-    );
-  }
 }

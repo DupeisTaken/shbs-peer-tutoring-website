@@ -38,12 +38,12 @@ beforeEach(async () => {
   );
   headId = (
     await db.user.create({
-      data: { email: "head@example.test", name: "Head User", role: "HEAD" },
+      data: { emailVerifiedAt: new Date(), email: "head@example.test", name: "Head User", role: "HEAD" },
     })
   ).id;
   coordinatorId = (
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         email: "coord@example.test",
         name: "Coordinator User",
         role: "COORDINATOR",

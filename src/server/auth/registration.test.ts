@@ -78,6 +78,7 @@ beforeEach(async () => {
       role: role as Session["role"],
       email: `${role.toLowerCase()}@example.test`,
       name: role,
+      emailVerifiedAt: new Date(),
     })),
   });
   mail.send.mockReset();
@@ -178,9 +179,17 @@ it("never reuses the staff-visible key or previous OTP as a mailbox challenge", 
       .mockReturnValueOnce(issued.code)
       .mockReturnValueOnce(previous!)
       .mockReturnValueOnce(fresh!);
-    expect(await setEmailVerification(row, "new@example.test")).toEqual({
+    expect(await setEmailVerification(row, "new@example.test")).toMatchObject({
       ok: true,
       emailCode: fresh,
+      stagedHash: hashCode(fresh!),
+      prior: {
+        pendingEmail: "new@example.test",
+        emailCodeHash: hashCode(previous!),
+        emailCodeExpiresAt: row.emailCodeExpiresAt,
+        emailCodeAttempts: 0,
+        emailVerifiedAt: null,
+      },
     });
     expect(generator).toHaveBeenCalledTimes(4);
     row = await db.registrationCode.findUniqueOrThrow({

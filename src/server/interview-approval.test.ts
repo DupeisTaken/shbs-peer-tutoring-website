@@ -923,7 +923,7 @@ it("rechecks a revocation committed while approval waits for the account lock", 
 
 it.each(["review-admin", "head"])("%s can review an old pending decision-only acceptance without inventing service evidence", async (reviewerId) => {
   const { app, input } = await fixture();
-  await db.user.create({ data: { id: "review-admin", role: "ADMIN", email: "review-admin@example.test" } });
+  await db.user.create({ data: { id: "review-admin", role: "ADMIN", email: "review-admin@example.test", emailVerifiedAt: new Date() } });
   // Internal proposal construction stands in for a durable request from the old UI;
   // new direct RPC submissions without completion are rejected above.
   const legacy = {
@@ -1327,11 +1327,12 @@ it.each([true, false])(
         emailVerifiedAt: new Date(),
       },
     });
-    if (revoked)
+    if (revoked) {
       await caller("head").admin.setUserCanTutor({
         userId: account.id,
         canTutor: false,
       });
+    }
     const before = await promotionState(app.id);
 
     await expect(caller().tutor.decideInterview(input)).rejects.toHaveProperty(

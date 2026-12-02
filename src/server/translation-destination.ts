@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
+import type { Role } from "../../generated/prisma";
 import { fingerprint } from "./approvals";
 import {
   inTransaction,
@@ -7,6 +8,7 @@ import {
   type DomainDb,
   type TransactionDb,
 } from "./transactions";
+import { lockUsernameNamespace } from "./auth/username-namespace";
 import { isHomeFieldKey, storageLocale } from "./home/content";
 import { isLocale } from "~/i18n/config";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
@@ -35,15 +37,76 @@ export async function requireTranslationLocale(
   return locale;
 }
 
+export type TranslationWriteActor = {
+  id: string;
+  name: string | null;
+  username: string | null;
+  role: Role;
+  canTranslate: boolean;
+  suspendedAt: Date | null;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+};
+
 /** Translation writes are infrequent. One lock covers absent rows, parent deletion and
  * locale deletion as well as all five text targets, including approval replay. */
 export function withTranslationWrite<T>(
   db: DomainDb,
-  work: (tx: TransactionDb) => Promise<T>,
+  work: (
+    tx: TransactionDb,
+    liveActor?: TranslationWriteActor,
+  ) => Promise<T>,
+  actor?: {
+    id: string;
+    allowedRoles?: readonly string[];
+    allowTranslator?: boolean;
+  },
+  beforeDestinations?: (tx: TransactionDb) => Promise<unknown>,
 ) {
   return inTransaction(db, async (tx) => {
+    await lockUsernameNamespace(tx);
+    if (beforeDestinations) {
+      await beforeDestinations(tx);
+    }
     await lockEntity(tx, "translation:destinations");
-    return work(tx);
+    let verifiedActor: TranslationWriteActor | undefined;
+    if (actor) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+      const liveActor = await tx.user.findUnique({
+        where: { id: actor.id },
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          role: true,
+          canTranslate: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      const allowedRoles = actor.allowedRoles ?? ["HEAD", "ADMIN"];
+      const authorized =
+        !!liveActor &&
+        !liveActor.suspendedAt &&
+        !liveActor.mergedIntoId &&
+        !liveActor.recoveryVoidedAt &&
+        (allowedRoles.includes(liveActor.role) ||
+          (Boolean(actor.allowTranslator) &&
+            liveActor.canTranslate &&
+            liveActor.role !== "VIEWER"));
+      if (!authorized) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            allowedRoles.length === 0 && actor.allowTranslator
+              ? "Translation access required."
+              : "Administrator access required.",
+        });
+      }
+      verifiedActor = liveActor;
+    }
+    return work(tx, verifiedActor);
   });
 }
 

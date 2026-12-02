@@ -13,7 +13,6 @@ import { programDateKey } from "~/lib/program-time";
 import { notifyUsers } from "~/server/notifications/create";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import type { Prisma } from "../../../../generated/prisma";
 import {
   adminProcedure,
   createTRPCRouter,
@@ -22,33 +21,40 @@ import {
 import { inTransaction, lockEntity } from "~/server/transactions";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { accountRetirementChain } from "~/server/account-history";
 import { assertObservedTimes } from "~/server/crew/observation-time";
 import {
   lockPatrolCreditOwner,
   reservePatrolEvidence,
 } from "~/server/crew/patrol-credit";
+import { safeAuditSnapshot } from "~/server/audit/evidence";
 
 const reason = z.string().trim().min(1, "Explain the correction.").max(1000);
-const json = (value: unknown) =>
-  JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 
 export const correctionsRouter = createTRPCRouter({
   attendance: viewerProcedure
     .input(z.object({ id: z.string() }))
-    .query(async ({ ctx, input }) => {
-      const row = await ctx.db.session.findUniqueOrThrow({
-        where: { id: input.id },
-      });
-      const primaryId = row.mergeGroupId ?? row.id;
-      return ctx.db.session.findMany({
-        where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
-        include: {
-          tutees: { include: { tutee: { select: { englishName: true } } } },
-          pairing: { select: { subject: true } },
+    .query(({ ctx, input }) =>
+      inTransaction(
+        ctx.db,
+        async (tx) => {
+          const row = await tx.session.findUniqueOrThrow({
+            where: { id: input.id },
+          });
+          const primaryId = row.mergeGroupId ?? row.id;
+          return tx.session.findMany({
+            where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
+            include: {
+              tutees: { include: { tutee: { select: { englishName: true } } } },
+              pairing: { select: { subject: true } },
+            },
+            orderBy: { id: "asc" },
+          });
         },
-        orderBy: { id: "asc" },
-      });
-    }),
+        { isolationLevel: "RepeatableRead" },
+      ),
+    ),
 
   correctAttendance: adminProcedure
     .input(attendanceCorrectionInput)
@@ -126,12 +132,70 @@ export const correctionsRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        const readAuthor = () =>
+          typeof tx.patrol.findUnique === "function"
+            ? tx.patrol.findUnique({
+                where: { id: input.id },
+                select: { crewUserId: true },
+              })
+            : tx.patrol.findUniqueOrThrow({
+                where: { id: input.id },
+                select: { crewUserId: true },
+              });
+        const initialAuthor = await readAuthor();
+        const initialChain =
+          initialAuthor && typeof tx.user?.findUnique === "function"
+            ? await accountRetirementChain(tx, initialAuthor.crewUserId)
+            : null;
         await lockAttendanceSchedule(tx);
-        const author = await tx.patrol.findUniqueOrThrow({
-          where: { id: input.id },
-          select: { crewUserId: true },
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        const author = await readAuthor();
+        if (author) {
+          await lockPatrolCreditOwner(tx, author.crewUserId, true);
+          if (initialChain && typeof tx.user?.findUnique === "function") {
+            const currentChain = await accountRetirementChain(
+              tx,
+              author.crewUserId,
+            );
+            if (JSON.stringify(currentChain) !== JSON.stringify(initialChain)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "Account changed. Reload before submitting.",
+              });
+            }
+          }
+        }
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const liveActor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            name: true,
+            username: true,
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
         });
-        await lockPatrolCreditOwner(tx, author.crewUserId, true);
+        if (
+          !liveActor ||
+          !["ADMIN", "HEAD"].includes(liveActor.role) ||
+          liveActor.suspendedAt ||
+          liveActor.mergedIntoId ||
+          liveActor.recoveryVoidedAt
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Administrator access required.",
+          });
+        }
+        if (!author) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Patrol not found.",
+          });
+        }
         await lockEntity(tx, `patrol:${input.id}`);
         assertObservedTimes(input.observations);
         const before = await tx.patrol.findUniqueOrThrow({
@@ -178,6 +242,7 @@ export const correctionsRouter = createTRPCRouter({
             })),
           },
           include: { flags: true },
+          orderBy: { id: "asc" },
         });
         const changedEvidence = input.observations.some((o) => {
           const old = before.observations.find((b) => b.id === o.id)!;
@@ -187,20 +252,40 @@ export const correctionsRouter = createTRPCRouter({
             old.observedAt.getTime() !== o.observedAt.getTime()
           );
         });
-        if (changedEvidence)
-          for (const s of sessions) await reconsiderSessionFlag(tx, s.id);
+        if (changedEvidence) {
+          const orderedSessions = [...sessions].sort((a, b) =>
+            a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+          );
+          for (const s of orderedSessions) await reconsiderSessionFlag(tx, s.id);
+        }
+        const actorName =
+          liveActor.name !== undefined || liveActor.username !== undefined
+            ? (liveActor.name ?? liveActor.username ?? null)
+            : (ctx.session.user.name ?? null);
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
+            userName: actorName,
+            operation: "corrections.correctPatrol",
             entity: "Patrol",
             entityId: input.id,
             action: `Corrected patrol: ${input.reason}`,
-            details: json({
-              before,
-              flags: sessions.flatMap((s) => s.flags),
-              after: input,
-            }),
+            details: {
+              before: {
+                ...safeAuditSnapshot(before, "Patrol"),
+                observations: before.observations.map((o) =>
+                  safeAuditSnapshot(o, "PatrolObservation"),
+                ),
+              },
+              flagIds: sessions.flatMap((s) => s.flags.map((f) => f.id)),
+              after: {
+                ...safeAuditSnapshot(input, "Patrol"),
+                observations: input.observations.map((o) =>
+                  safeAuditSnapshot(o, "PatrolObservation"),
+                ),
+              },
+              reason: input.reason,
+            },
           },
         });
         const heads = await managementNotificationRecipients(
@@ -252,7 +337,7 @@ export const correctionsRouter = createTRPCRouter({
               zh: `管理人员已更正 ${programDateKey(before.createdAt, timeZone)}（${timeZone}）的巡查记录。教室／人数／观察时间变更：${observationChanges("zh") || "观察记录未变更，巡查备注已更正"}。`,
             }),
             title: "Management corrected a record",
-            body: `${ctx.session.user.name ?? "Management"}: ${input.reason}`,
+            body: `${actorName ?? "Management"}: ${input.reason}`,
             link: "/admin/audit",
           },
           tx,

@@ -113,7 +113,7 @@ beforeEach(async () => {
     data: { id: tutorId, englishName: "Synthetic tutor", status: "ACTIVE" },
   });
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: userId,
       email: "room-reference@example.test",
       role: "TUTOR",

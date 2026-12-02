@@ -67,8 +67,8 @@ async function plan(db: DomainDb, raw: Selection) {
   });
   const overrideIds = (kind: Entity) => priorOverrides.filter((row) => row.entity === kind).map((row) => row.recordId);
   const [tutors, tutees, ownerships, notifications, blocks, destinationPerson, initialDeliveries] = await Promise.all([
-    db.tutor.findMany({ where: { OR: [{ personId: person.id }, { retainedOwner: { userId: { in: candidateUserIds } } }, { id: { in: overrideIds("Tutor") } }] }, include: { user: { select: { id: true } }, retainedOwner: true }, orderBy: { id: "asc" } }),
-    db.tutee.findMany({ where: { OR: [{ personId: person.id }, { id: { in: overrideIds("Tutee") } }, { id: { in: (await db.studentProfileOwnership.findMany({ where: { userId: { in: candidateUserIds } }, select: { tuteeId: true } })).map((row) => row.tuteeId) } }] }, include: { user: { select: { id: true } } }, orderBy: { id: "asc" } }),
+    db.tutor.findMany({ where: { OR: [{ personId: person.id }, { retainedOwner: { userId: { in: candidateUserIds } } }, { id: { in: overrideIds("Tutor") } }] }, include: { user: { select: { id: true, mergedIntoId: true, recoveryVoidedAt: true } }, retainedOwner: true }, orderBy: { id: "asc" } }),
+    db.tutee.findMany({ where: { OR: [{ personId: person.id }, { id: { in: overrideIds("Tutee") } }, { id: { in: (await db.studentProfileOwnership.findMany({ where: { userId: { in: candidateUserIds } }, select: { tuteeId: true } })).map((row) => row.tuteeId) } }] }, include: { user: { select: { id: true, mergedIntoId: true, recoveryVoidedAt: true } } }, orderBy: { id: "asc" } }),
     db.studentProfileOwnership.findMany({ orderBy: { tuteeId: "asc" } }),
     db.notification.findMany({ where: { OR: [{ userId: { in: candidateUserIds } }, { id: { in: overrideIds("Notification") } }] }, orderBy: { id: "asc" } }),
     db.studentQuarterBlock.findMany({ where: { OR: [{ userId: { in: candidateUserIds } }, { id: { in: overrideIds("StudentQuarterBlock") } }] }, orderBy: { id: "asc" } }),
@@ -81,8 +81,11 @@ async function plan(db: DomainDb, raw: Selection) {
   const term = await db.term.findFirst({ where: { active: true }, select: { id: true } });
   const assignments = term ? await db.pairing.findMany({ where: { termId: term.id, id: { notIn: await supersededPairingIds(db) }, OR: [{ tutorId: { in: tutors.map((row) => row.id) } }, { tutees: { some: { tuteeId: { in: tutees.map((row) => row.id) } } } }] }, select: { id: true, tutorId: true, tutees: { select: { tuteeId: true } } }, orderBy: { id: "asc" } }) : [];
   const override = new Map(priorOverrides.map((row) => [rowKey(row), row]));
+  const liveDirect = <T extends { id: string; mergedIntoId: string | null; recoveryVoidedAt: Date | null }>(user: T | null | undefined) =>
+    user && !user.mergedIntoId && !user.recoveryVoidedAt ? user : null;
   const rawOwnerIds = [...new Set([
-    ...tutors.flatMap((row) => [row.user?.id, row.retainedOwner?.userId]),
+    ...tutors.flatMap((row) => [liveDirect(row.user)?.id, row.retainedOwner?.userId]),
+    ...tutees.map((row) => liveDirect(row.user)?.id),
     ...ownerships.map((row) => row.userId), ...notifications.map((row) => row.userId), ...blocks.map((row) => row.userId),
   ].filter((value): value is string => !!value))];
   const readerByOwner = new Map(await Promise.all(rawOwnerIds.map(async (ownerId) => [ownerId, await accountHistoryReaderId(db, ownerId)] as const)));
@@ -91,10 +94,14 @@ async function plan(db: DomainDb, raw: Selection) {
     db.user.findMany({ where: { id: { in: [...new Set([...rawOwnerIds, ...readerByOwner.values()].filter((value): value is string => !!value))] } }, select: { id: true, historyAccessRevision: true, mergedIntoId: true, recoveryVoidedAt: true }, orderBy: { id: "asc" } }),
   ]);
   const rows: Row[] = [
-    ...tutors.map((row): Row => ({ entity: "Tutor", recordId: row.id, label: row.englishName, readerUserId: readerByOwner.get(row.user?.id ?? row.retainedOwner?.userId ?? "") ?? null, provenance: "REVIEW_REQUIRED", assignable: !row.user && isHistoricalTutor(row) && !assignments.some((assignment) => assignment.tutorId === row.id) })),
+    ...tutors.map((row): Row => {
+      const liveDirectUser = liveDirect(row.user);
+      return { entity: "Tutor", recordId: row.id, label: row.englishName, readerUserId: readerByOwner.get(liveDirectUser?.id ?? row.retainedOwner?.userId ?? "") ?? null, provenance: "REVIEW_REQUIRED", assignable: !liveDirectUser && isHistoricalTutor(row) && !assignments.some((assignment) => assignment.tutorId === row.id) };
+    }),
     ...tutees.map((row): Row => {
-      const ownerId = row.user?.id ?? ownerships.find((owner) => owner.tuteeId === row.id)?.userId ?? null;
-      return { entity: "Tutee", recordId: row.id, label: row.englishName, readerUserId: ownerId && readerByOwner.get(ownerId) === ownerId ? ownerId : null, provenance: "REVIEW_REQUIRED", assignable: !row.user && isHistoricalTutee(row, term?.id ?? null) && !assignments.some((assignment) => assignment.tutees.some((link) => link.tuteeId === row.id)) };
+      const liveDirectUser = liveDirect(row.user);
+      const ownerId = liveDirectUser?.id ?? ownerships.find((owner) => owner.tuteeId === row.id)?.userId ?? null;
+      return { entity: "Tutee", recordId: row.id, label: row.englishName, readerUserId: ownerId && readerByOwner.get(ownerId) === ownerId ? ownerId : null, provenance: "REVIEW_REQUIRED", assignable: !liveDirectUser && isHistoricalTutee(row, term?.id ?? null) && !assignments.some((assignment) => assignment.tutees.some((link) => link.tuteeId === row.id)) };
     }),
     // Reviewer-only inventory needs the original title to distinguish exact rows;
     // bodies and private event payloads stay out of this projection.
@@ -111,7 +118,14 @@ async function plan(db: DomainDb, raw: Selection) {
   } };
 }
 
-export async function historyCorrectionInventory(db: DomainDb, input: Selection) { return (await plan(db, input)).preview; }
+export async function historyCorrectionInventory(
+  db: DomainDb,
+  input: Selection,
+) {
+  return inTransaction(db, async (tx) => (await plan(tx, input)).preview, {
+    isolationLevel: "RepeatableRead",
+  });
+}
 function result(receipt: { id: string; personId: string; destinationPersonId: string; sourceUserIds: string[] }) {
   return { ok: true as const, receiptId: receipt.id, personId: receipt.personId, destinationPersonId: receipt.destinationPersonId, sourceUserIds: receipt.sourceUserIds };
 }

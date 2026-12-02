@@ -5,6 +5,7 @@ import { lockAccountProfile } from "~/server/account-profile-lock";
 import { databaseScope } from "~/server/db-scope";
 import {
   inTransaction,
+  lockEntity,
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
@@ -107,6 +108,8 @@ export async function ensureUserUsername(
     graduationYear?: number | null;
     /** Explicit identity writes may need a neutral handle when every display field is absent. */
     namelessIdentity?: boolean;
+    /** Caller already holds username-namespace + account-profile:${userId} + User FOR UPDATE (or EXCLUSIVE table lock). */
+    skipLock?: boolean;
   } = {},
 ): Promise<string> {
   // Fast path for root-client reads (e.g. account.me, sign-in): avoid acquiring the global
@@ -140,7 +143,7 @@ export async function ensureUserUsername(
 
   return inTransaction(client, async (tx) => {
     await lockUsernameNamespace(tx);
-    await lockAccountProfile(tx, userId);
+    if (!options.skipLock) await lockAccountProfile(tx, userId);
     const user = await tx.user.findUnique({
       where: { id: userId },
       select: {
@@ -238,14 +241,35 @@ export async function backfillStudentUsernames(
       code: "BAD_REQUEST",
       message: "Select between 1 and 100 distinct student accounts.",
     });
+  const sortedUserIds = [...new Set(userIds)].sort();
   return inTransaction(client, async (tx) => {
+    // Canonical lock order: username-namespace -> sorted account-profile:* ->
+    // sorted User row locks (FOR UPDATE for targets, FOR SHARE for distinct actor)
+    // so User(actorId) FOR SHARE never precedes account-profile:* or upgrades FOR SHARE -> FOR UPDATE.
     await lockUsernameNamespace(tx);
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actorId} FOR SHARE`;
+    for (const id of sortedUserIds) {
+      await lockEntity(tx, `account-profile:${id}`);
+    }
+    const targetSet = new Set(sortedUserIds);
+    const rowLockIds = [...new Set([actorId, ...sortedUserIds])].sort();
+    for (const id of rowLockIds) {
+      if (targetSet.has(id)) {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+      }
+    }
     const actor = await tx.user.findUniqueOrThrow({ where: { id: actorId } });
-    if (!["ADMIN", "HEAD"].includes(actor.role) || actor.suspendedAt || actor.mergedIntoId)
+    if (
+      !["ADMIN", "HEAD"].includes(actor.role) ||
+      actor.suspendedAt ||
+      actor.mergedIntoId ||
+      actor.recoveryVoidedAt
+    )
       throw new TRPCError({ code: "FORBIDDEN" });
-    const results = [];
-    for (const id of userIds) {
+    const actorName = actor.name ?? actor.username ?? null;
+    const assigned = new Map<string, string>();
+    for (const id of sortedUserIds) {
       const user = await tx.user.findUnique({ where: { id } });
       if (user?.role !== "STUDENT" || !user.emailVerifiedAt)
         throw new TRPCError({
@@ -254,12 +278,14 @@ export async function backfillStudentUsernames(
         });
       const username = await ensureUserUsername(id, tx, {
         verifiedStudent: true,
+        skipLock: true,
       });
-      results.push({ id, username });
+      assigned.set(id, username);
       if (!user.username)
         await tx.auditLog.create({
           data: {
             userId: actorId,
+            userName: actorName,
             entity: "User",
             entityId: id,
             operation: "admin.backfillStudentUsernames",
@@ -269,6 +295,6 @@ export async function backfillStudentUsernames(
           },
         });
     }
-    return results;
+    return userIds.map((id) => ({ id, username: assigned.get(id)! }));
   });
 }

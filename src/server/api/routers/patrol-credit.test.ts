@@ -42,8 +42,8 @@ beforeEach(async () => {
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
   const crew = await db.user.create({ data: { email: "crew@example.test", role: "CREW", crewStatus: "ACTIVE", passwordHash: hashPassword(password), emailVerifiedAt: new Date() } });
   crewId = crew.id;
-  otherId = (await db.user.create({ data: { email: "other@example.test", role: "CREW", crewStatus: "ACTIVE" } })).id;
-  headId = (await db.user.create({ data: { email: "head@example.test", role: "HEAD", passwordHash: hashPassword(password) } })).id;
+  otherId = (await db.user.create({ data: { email: "other@example.test", role: "CREW", crewStatus: "ACTIVE", emailVerifiedAt: new Date() } })).id;
+  headId = (await db.user.create({ data: { email: "head@example.test", role: "HEAD", passwordHash: hashPassword(password), emailVerifiedAt: new Date() } })).id;
   roomId = (await db.room.create({ data: { name: "First" } })).id;
   otherRoomId = (await db.room.create({ data: { name: "Second" } })).id;
   activeTermId = (await db.term.create({ data: { schoolYear: "26-27", quarter: "Q1", name: "26-27 Q1", active: true } })).id;
@@ -311,7 +311,13 @@ it("fences a correction waiting behind account combination, then permits retry w
   const spy = vi.spyOn(transactions, "lockEntity").mockImplementation(async (tx, key) => {
     const pause = key === `account-profile:${otherId}` && firstLock;
     if (pause) firstLock = false;
-    else if (key === `account-profile:${otherId}`) correcting.resolve();
+    else if (
+      !firstLock &&
+      (key === "program:period" ||
+        key === "identity:username-namespace" ||
+        key === `account-profile:${otherId}`)
+    )
+      correcting.resolve();
     await lockEntity(tx, key);
     if (pause) { held.resolve(); await release.promise; }
   });

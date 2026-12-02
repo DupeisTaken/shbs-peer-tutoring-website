@@ -240,92 +240,57 @@ afterAll(async () => { await db.$disconnect(); });
 
 describe("agenda metadata contention", () => {
   it.each(["program:period", "planned-room-schedule", "session-planning"])(
-    "returns an empty-request agenda behind %s and releases its acquired lock prefix",
+    "returns a strictly read-only agenda without blocking on %s or mutating maintenance state",
     async (blockedKey) => {
       const holder = maintenanceClient();
       await holder.connect();
-      const published = deferred<void>(), resume = deferred<void>();
-      const reader = readSessionAgenda(agendaAfterPublication(async () => {
-        published.resolve(); await resume.promise;
-      }), { id: tutorUserId, tutorId }, "tutor", now);
-      const drained = Promise.allSettled([reader]);
       try {
-        await publicationReady(published.promise, reader);
         await holder.query("BEGIN");
         await holder.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [blockedKey]);
         // A supported direct write can commit while a different publisher owns
-        // its advisory fence. Its exact invalidation must survive deferral.
+        // its advisory fence. Its exact invalidation must survive read-only agenda reads.
         await db.room.create({ data: { id: "maintenance-deferred-room", name: "Synthetic deferred room" } });
         const before = await db.schedulingMaintenanceState.findUniqueOrThrow({ where: { id: "program" } });
         const dirty = await db.schedulingDirtyEvent.findMany({ where: { sourceTable: "Room", publicationPending: true }, select: { id: true } });
         expect(dirty.length).toBeGreaterThan(0);
-        resume.resolve();
-        expect((await bounded(reader, "unblocked agenda projection")).cohorts.length).toBeGreaterThan(0);
+        const agenda = await bounded(
+          readSessionAgenda(db, { id: tutorUserId, tutorId }, "tutor", now),
+          "unblocked read-only agenda projection",
+        );
+        expect(agenda.cohorts.length).toBeGreaterThan(0);
         expect(await db.schedulingMaintenanceState.findUniqueOrThrow({ where: { id: "program" } })).toEqual(before);
         expect(await db.schedulingDirtyEvent.count({ where: { id: { in: dirty.map((row) => row.id) }, publicationPending: true, settlementPending: true } })).toBe(dirty.length);
-        const keys = ["program:period", "planned-room-schedule", "session-planning"];
-        await db.$transaction(async (tx) => {
-          for (const key of keys.slice(0, keys.indexOf(blockedKey))) {
-            const [lock] = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtextextended(${key},0)) AS locked`;
-            expect(lock?.locked).toBe(true);
-          }
-        });
       } finally {
-        resume.resolve();
         await holder.query("ROLLBACK");
         await holder.end();
-        await drained;
       }
       await cleanPublication();
       await drainSweep();
     }, 15_000,
   );
 
-  it("runs a fresh due-first scan and retains a failed request retry when bookkeeping defers", async () => {
+  it("runs a fresh due-first scan and retains a failed request retry during sweep settlement", async () => {
     const future = await request(0);
     const due = await request(1, now);
     await planningTransaction((tx) => prepareSchedulingInvalidationBatch(tx));
     await planningTransaction((tx) => retrySchedulingInvalidation(tx, future.id));
-    const holder = maintenanceClient();
-    await holder.connect();
-    const holderPid = (await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
-    const published = deferred<void>(), resume = deferred<void>(), selected = deferred<string[]>();
+    const selected = deferred<string[]>();
     await db.$executeRawUnsafe('CREATE FUNCTION scheduling_test_deferred_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION \'Synthetic deferred notice failure\'; END; $$');
     await db.$executeRawUnsafe('CREATE TRIGGER scheduling_test_deferred_failure BEFORE INSERT ON "SessionNotice" FOR EACH ROW WHEN (NEW."requestId"=\'maintenance-request-0001\') EXECUTE FUNCTION scheduling_test_deferred_failure()');
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const reader = readSessionAgenda(agendaAfterPublication(async () => {
-      published.resolve(); await resume.promise;
-    }, (ids) => selected.resolve(ids)), { id: tutorUserId, tutorId }, "tutor", now);
-    const drained = Promise.allSettled([reader]);
     try {
-      await publicationReady(published.promise, reader);
-      await holder.query("BEGIN");
-      await holder.query("SELECT pg_advisory_xact_lock(hashtextextended('program:period',0))");
-      const before = await db.schedulingMaintenanceState.findUniqueOrThrow({ where: { id: "program" } });
-      expect(before.settlementBatchActive).toBe(true);
-      resume.resolve();
-      expect(await bounded(selected.promise, "fresh candidates despite metadata contention")).toEqual([due.id, future.id]);
-      // A selected decision still waits on the authoritative blocking fence.
-      await vi.waitFor(async () => {
-        const [row] = await db.$queryRaw<{ blocked: boolean }[]>`SELECT EXISTS (
-          SELECT 1 FROM pg_stat_activity a WHERE ${holderPid}=ANY(pg_blocking_pids(a.pid))) AS blocked`;
-        expect(row?.blocked).toBe(true);
-      }, { timeout: 3000, interval: 25 });
-      await holder.query("COMMIT");
-      await bounded(reader, "independent failed and subsequent request decisions");
+      await bounded(
+        sweepSessionPlanning(
+          agendaAfterPublication(async () => undefined, (ids) => selected.resolve(ids)),
+          now,
+        ),
+        "independent failed and subsequent request decisions",
+      );
+      expect(await bounded(selected.promise, "fresh due-first candidates")).toEqual([due.id, future.id]);
       expect((await db.sessionPlanningRequest.findUniqueOrThrow({ where: { id: due.id } })).status).toBe("PENDING");
       expect((await db.sessionPlanningRequest.findUniqueOrThrow({ where: { id: future.id } })).updatedAt).toEqual(now);
       expect(await db.schedulingDirtyEvent.count({ where: { requestId: due.id, settlementPending: true } })).toBe(1);
-      expect(await db.schedulingDirtyEvent.count({ where: { requestId: future.id, settlementPending: true } })).toBe(1);
-      const after = await db.schedulingMaintenanceState.findUniqueOrThrow({ where: { id: "program" } });
-      expect(after.settlementBatchActive).toBe(true);
-      expect(after.settlementEventIds).toEqual(before.settlementEventIds);
-      expect(await db.schedulingDirtyEvent.count({ where: { id: { in: before.settlementEventIds }, settlementPending: true } })).toBe(before.settlementEventIds.length);
     } finally {
-      resume.resolve();
-      await holder.query("ROLLBACK");
-      await holder.end();
-      await drained;
       await db.$executeRawUnsafe('DROP TRIGGER scheduling_test_deferred_failure ON "SessionNotice"');
       await db.$executeRawUnsafe('DROP FUNCTION scheduling_test_deferred_failure()');
       errors.mockRestore();
@@ -336,18 +301,18 @@ describe("agenda metadata contention", () => {
     await drainSweep();
   }, 20_000);
 
-  it("rereads recipient authority after a deferred scan waits on its request fence", async () => {
+  it("rereads recipient authority after a sweep scan waits on its request fence", async () => {
     const pending = await request();
     await drainSweep();
     const holder = maintenanceClient();
     await holder.connect();
     const published = deferred<void>(), resume = deferred<void>(), selected = deferred<string[]>();
-    const reader = readSessionAgenda(agendaAfterPublication(async () => {
+    const runner = sweepSessionPlanning(agendaAfterPublication(async () => {
       published.resolve(); await resume.promise;
-    }, (ids) => selected.resolve(ids)), { id: tutorUserId, tutorId }, "tutor", now);
-    const drained = Promise.allSettled([reader]);
+    }, (ids) => selected.resolve(ids)), now);
+    const drained = Promise.allSettled([runner]);
     try {
-      await publicationReady(published.promise, reader);
+      await publicationReady(published.promise, runner);
       await holder.query("BEGIN");
       await holder.query("SELECT pg_advisory_xact_lock(hashtextextended('program:period',0))");
       resume.resolve();
@@ -356,7 +321,7 @@ describe("agenda metadata contention", () => {
       // be answered by the earlier clean metadata or publication snapshot.
       await db.user.update({ where: { id: tuteeUserId }, data: { tuteeMember: false } });
       await holder.query("COMMIT");
-      await bounded(reader, "fresh source settlement");
+      await bounded(runner, "fresh source settlement");
       expect((await db.sessionPlanningRequest.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe("STALE");
       expect(await db.sessionNotice.count({ where: { requestId: pending.id, event: "stale" } })).toBe(2);
     } finally {
@@ -381,7 +346,7 @@ describe("agenda metadata contention", () => {
     await holder.query("BEGIN");
     await holder.query("SELECT pg_advisory_xact_lock(hashtextextended('program:period',0))");
     // The real delivery worker calls this exported blocking entry point. Queue
-    // it before sustaining agenda traffic; try-lock readers cannot jump it.
+    // it before sustaining agenda traffic; read-only readers never contend with it.
     const worker = sweepSessionPlanning(db, now);
     const drainedWorker = Promise.allSettled([worker]);
     let traffic: Promise<void> | undefined;
@@ -424,14 +389,13 @@ describe("agenda metadata contention", () => {
     let committedPlans: string[] | undefined;
     let committedJournal: Awaited<ReturnType<typeof journal>> | undefined;
     let committedFence: number | undefined;
-    const database = agendaAfterPublication(async () => {
+    try {
+      await ensureSessionPlanningWindow(db, later);
       committedPlans = (await db.sessionPlan.findMany({ select: { id: true }, orderBy: { id: "asc" } })).map((plan) => plan.id);
       committedJournal = await journal();
       committedFence = (await db.recoveryFence.findUniqueOrThrow({ where: { actionId } })).revision;
       await db.$executeRawUnsafe('ALTER TABLE "Pairing" DISABLE TRIGGER scheduling_source_dirty');
-    });
-    try {
-      await expect(readSessionAgenda(database, { id: tutorUserId, tutorId }, "tutor", later)).rejects.toThrow("source triggers");
+      await expect(sweepSessionPlanning(db, later)).rejects.toThrow("source triggers");
       expect(committedPlans).toBeDefined();
       expect(await db.sessionPlan.count({ where: { originalDate: "2026-11-09" } })).toBe(1);
       expect((await db.sessionPlan.findMany({ select: { id: true }, orderBy: { id: "asc" } })).map((plan) => plan.id)).toEqual(committedPlans);
