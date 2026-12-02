@@ -5,6 +5,11 @@ import test from "node:test";
 import vm from "node:vm";
 import yaml from "js-yaml";
 import { publishImage } from "./ci-publish.mjs";
+import {
+  evaluateRehearsalScope,
+  matchedRecoveryRehearsalFiles,
+  needsRecoveryRehearsal,
+} from "./ci-rehearsal-scope.mjs";
 import { profileMatrix } from "./scheduling-profile/aggregate-partitions.mjs";
 import { groupSlots, profileGroups } from "./scheduling-profile/group-plan.mjs";
 import { renderWorker } from "./scheduling-profile/generate-workflow.mjs";
@@ -49,7 +54,7 @@ test("typed lint has a bounded step-only heap without weakening the full check",
   assert.equal(workflow.env?.NODE_OPTIONS, undefined);
   for (const [name, job] of Object.entries(workflow.jobs)) {
     assert.equal(job.env?.NODE_OPTIONS, undefined, `${name} job heap scope`);
-    for (const step of job.steps) {
+    for (const step of job.steps ?? []) {
       if (step === staticStep) continue;
       assert.equal(
         step.env?.NODE_OPTIONS,
@@ -60,28 +65,47 @@ test("typed lint has a bounded step-only heap without weakening the full check",
   }
 });
 
-test("the stable verify gate rejects failure, cancellation, skips and missing jobs", () => {
-  assert.deepEqual(verify.needs, ["checks", "tests", "image", "image-storage"]);
+test("the stable verify gate rejects failure, cancellation, skips and missing jobs including recovery rehearsal", () => {
+  assert.deepEqual(verify.needs, [
+    "checks",
+    "tests",
+    "image",
+    "image-storage",
+    "recovery-rehearsal",
+  ]);
   assert.equal(verify.if, "${{ always() }}");
   const gate = verify.steps[0];
   assert.equal(gate.env.NEEDS_JSON, "${{ toJSON(needs) }}");
-  // Execute the actual gate for every combination, including a missing dependency.
+  assert.equal(gate.env.EVENT_NAME, "${{ github.event_name }}");
+  assert.equal(gate.env.REHEARSE_REQUIRED, "${{ needs.checks.outputs.rehearse }}");
+  const runGate = (results, eventName = "pull_request", rehearseRequired = "false") => {
+    const failures = [];
+    vm.runInNewContext(gate.with.script, {
+      process: {
+        env: {
+          NEEDS_JSON: JSON.stringify(results),
+          EVENT_NAME: eventName,
+          REHEARSE_REQUIRED: rehearseRequired,
+        },
+      },
+      core: { setFailed: (message) => failures.push(message) },
+    });
+    return failures;
+  };
+  // Execute the actual gate for every core combination when rehearsal is not required.
   const states = ["success", "failure", "cancelled", "skipped", undefined];
+  const coreJobs = ["checks", "tests", "image", "image-storage"];
   for (const checkResult of states)
     for (const testResult of states)
-      for (const imageResult of states) {
+      for (const imageResult of states)
         for (const storageResult of states) {
-          const results = Object.fromEntries(
-            [checkResult, testResult, imageResult, storageResult].flatMap(
-              (result, index) =>
-                result ? [[verify.needs[index], { result }]] : [],
+          const results = Object.fromEntries([
+            ...[checkResult, testResult, imageResult, storageResult].flatMap(
+              (result, index) => (result ? [[coreJobs[index], { result }]] : []),
             ),
-          );
-          const failures = [];
-          vm.runInNewContext(gate.with.script, {
-            process: { env: { NEEDS_JSON: JSON.stringify(results) } },
-            core: { setFailed: (message) => failures.push(message) },
-          });
+            ["recovery-rehearsal", { result: "skipped" }],
+          ]);
+          const failures = runGate(results, "pull_request", "false");
           assert.equal(
             failures.length,
             [checkResult, testResult, imageResult, storageResult].filter(
@@ -89,7 +113,115 @@ test("the stable verify gate rejects failure, cancellation, skips and missing jo
             ).length,
           );
         }
-      }
+  // Verify fail-closed recovery-rehearsal gating across events and scope outputs.
+  const allCoreGreen = Object.fromEntries(
+    coreJobs.map((job) => [job, { result: "success" }]),
+  );
+  for (const [eventName, rehearseRequired, rehearseResult, shouldPass] of [
+    ["pull_request", "true", "success", true],
+    ["pull_request", "true", "failure", false],
+    ["pull_request", "true", "cancelled", false],
+    ["pull_request", "true", "skipped", false],
+    ["pull_request", "true", undefined, false],
+    ["pull_request", "false", "skipped", true],
+    ["pull_request", "false", "success", true],
+    ["pull_request", "false", "failure", false],
+    ["pull_request", "false", "cancelled", false],
+    ["pull_request", "", "skipped", false],
+    ["pull_request", "unexpected", "skipped", false],
+    ["push", "false", "skipped", true],
+    ["push", "false", "failure", false],
+    ["push", "", "skipped", false],
+    ["workflow_dispatch", "false", "skipped", true],
+  ]) {
+    const results = {
+      ...allCoreGreen,
+      ...(rehearseResult ? { "recovery-rehearsal": { result: rehearseResult } } : {}),
+    };
+    const failures = runGate(results, eventName, rehearseRequired);
+    assert.equal(
+      failures.length === 0,
+      shouldPass,
+      JSON.stringify({ eventName, rehearseRequired, rehearseResult, failures }),
+    );
+  }
+});
+
+test("recovery rehearsal runs under verify for schema/recovery PRs and stays callable on demand", () => {
+  const rehearsalCall = workflow.jobs["recovery-rehearsal"];
+  assert.deepEqual(rehearsalCall.needs, ["checks", "image-storage"]);
+  assert.equal(
+    rehearsalCall.if,
+    "github.event_name == 'pull_request' && needs.checks.outputs.rehearse == 'true'",
+  );
+  assert.equal(rehearsalCall.uses, "./.github/workflows/recovery-rehearsal.yml");
+  assert.equal(
+    checks.outputs?.rehearse,
+    "${{ steps.rehearsal-scope.outputs.rehearse }}",
+  );
+  const scopeStep = checks.steps.find((step) => step.id === "rehearsal-scope");
+  assert.equal(scopeStep?.run, "node scripts/ci-rehearsal-scope.mjs");
+  assert.equal(
+    scopeStep?.env?.REHEARSAL_BASE_REF,
+    "${{ github.event.pull_request.base.sha }}",
+  );
+  assert.equal(checks.steps[0]?.with?.["fetch-depth"], 0);
+
+  const rehearsalWorkflow = yaml.load(
+    readFileSync(
+      path.join(root, ".github/workflows/recovery-rehearsal.yml"),
+      "utf8",
+    ),
+  );
+  assert.deepEqual(Object.keys(rehearsalWorkflow.on).sort(), [
+    "workflow_call",
+    "workflow_dispatch",
+  ]);
+  assert.deepEqual(Object.keys(rehearsalWorkflow.jobs), ["rehearse"]);
+  assert.equal(rehearsalWorkflow.jobs.rehearse["timeout-minutes"], 25);
+
+  assert.equal(needsRecoveryRehearsal(["src/app/page.tsx", "messages/en.json"]), false);
+  assert.equal(needsRecoveryRehearsal(["prisma/schema.prisma"]), true);
+  assert.equal(
+    needsRecoveryRehearsal(["prisma/migrations/20261201150000_room_allowed_slots/migration.sql"]),
+    true,
+  );
+  assert.equal(needsRecoveryRehearsal(["src/server/recovery/operator-cli.ts"]), true);
+  assert.equal(needsRecoveryRehearsal(["src/server/recovery/adapters/card.ts"]), true);
+  assert.equal(needsRecoveryRehearsal(["src/server/recovery/receipt.ts"]), true);
+  assert.equal(needsRecoveryRehearsal(["scripts/ci-rehearsal-scope.mjs"]), true);
+  assert.deepEqual(
+    matchedRecoveryRehearsalFiles(["README.md", "scripts/recovery.ts", "prisma/schema.prisma"]),
+    ["prisma/schema.prisma", "scripts/recovery.ts"],
+  );
+
+  assert.deepEqual(
+    evaluateRehearsalScope({ eventName: "push", baseRef: "" }),
+    { rehearse: false, baseRef: null, matchedFiles: [], reason: "non-pull-request" },
+  );
+  assert.throws(() =>
+    evaluateRehearsalScope({ eventName: "pull_request", baseRef: "" }),
+  );
+  assert.throws(() =>
+    evaluateRehearsalScope({ eventName: "pull_request", baseRef: "0".repeat(40) }),
+  );
+  const fakeSha = "a".repeat(40);
+  assert.equal(
+    evaluateRehearsalScope({
+      eventName: "pull_request",
+      baseRef: fakeSha,
+      git: (args) => (args[0] === "diff" ? "src/app/page.tsx\n" : ""),
+    }).rehearse,
+    false,
+  );
+  assert.equal(
+    evaluateRehearsalScope({
+      eventName: "pull_request",
+      baseRef: fakeSha,
+      git: (args) => (args[0] === "diff" ? "prisma/schema.prisma\n" : ""),
+    }).rehearse,
+    true,
+  );
 });
 
 test("packaging comparison follows image verification and runs only for relevant changes", () => {
@@ -163,6 +295,10 @@ test("parallel jobs retain checks, isolated databases, bounded workers and failu
   for (const job of [checks, tests]) assert.equal(job.needs, undefined);
   assert.equal(image.needs, "checks");
   for (const job of Object.values(workflow.jobs)) {
+    if (job.uses) {
+      assert.equal(job.uses, "./.github/workflows/recovery-rehearsal.yml");
+      continue;
+    }
     assert.equal(job["timeout-minutes"], job === verify ? 2 : 30);
     for (const step of job.steps) assert.ok(step.name);
   }
@@ -292,7 +428,6 @@ test("PR capacity includes every automatic workflow and the full profile populat
       "docker-build.yml",
       "pr-size.yml",
       "production-network-observation.yml",
-      "recovery-rehearsal.yml",
       "scheduling-profile.yml",
     ],
     "new automatic workflows need an explicit capacity review",
@@ -347,21 +482,14 @@ test("PR capacity includes every automatic workflow and the full profile populat
     }),
   );
   assert.deepEqual(counts, {
-    "docker-build.yml": { displayed: 8, peak: 4 },
+    "docker-build.yml": { displayed: 9, peak: 4 },
     "pr-size.yml": { displayed: 1, peak: 1 },
     "production-network-observation.yml": { displayed: 1, peak: 1 },
-    "recovery-rehearsal.yml": { displayed: 1, peak: 1 },
     "scheduling-profile.yml": { displayed: 11, peak: 4 },
   });
   const scenarios = [
     ["docker-build.yml", "pr-size.yml"],
     ["docker-build.yml", "pr-size.yml", "scheduling-profile.yml"],
-    [
-      "docker-build.yml",
-      "pr-size.yml",
-      "scheduling-profile.yml",
-      "recovery-rehearsal.yml",
-    ],
     Object.keys(automatic),
   ].map((names) =>
     names.reduce(
@@ -373,10 +501,9 @@ test("PR capacity includes every automatic workflow and the full profile populat
     ),
   );
   assert.deepEqual(scenarios, [
-    { displayed: 9, peak: 5 },
-    { displayed: 20, peak: 9 },
-    { displayed: 21, peak: 10 },
-    { displayed: 22, peak: 11 },
+    { displayed: 10, peak: 5 },
+    { displayed: 21, peak: 9 },
+    { displayed: 22, peak: 10 },
   ]);
   assert.equal(
     4 * scenarios[0].peak,
@@ -598,7 +725,7 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
     promote.env.EXPECTED_IMAGE_ID,
     "${{ needs.image.outputs.image-id }}",
   );
-  const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
+  const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
   assert.equal(
     steps.filter((step) => step.uses === "docker/build-push-action@v6").length,
     1,

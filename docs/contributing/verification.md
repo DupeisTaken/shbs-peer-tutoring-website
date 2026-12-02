@@ -33,36 +33,51 @@ destructive tests or demo seeds against real program data.
 
 The [CI workflow](../../.github/workflows/docker-build.yml) runs `checks`
 (`npm run check`, `npm run docs:check`, `npm run test:ci`, `npm run test:lint-glob`,
-`npm run test:pr-size`, `npm run test:recovery`, `npm audit`), three parallel test
-shards, `image` (unpacking CI-baked Help screenshots via
-`scripts/unpack-help-assets.mjs`, production Docker build, and image/CLI smoke),
-`image-storage` (layout comparison on packaging changes), and the required `verify`
-gate. Always cite the current revision's CI run rather than historical test totals.
+`npm run test:pr-size`, `npm run test:recovery`, `npm audit`, plus recovery
+rehearsal scope detection), three parallel test shards, `image` (unpacking
+CI-baked Help screenshots via `scripts/unpack-help-assets.mjs`, production Docker
+build, and image/CLI smoke), `image-storage` (layout comparison on packaging
+changes), `recovery-rehearsal` (isolated dual-PostgreSQL recovery rehearsal via
+[recovery-rehearsal.yml](../../.github/workflows/recovery-rehearsal.yml) on PRs
+touching schema or recovery paths), and the required `verify` gate. Always cite
+the current revision's CI run rather than historical test totals.
 
 ## CI capacity and queue discipline
 
 Budget every workflow triggered by a PR within the account's 20 standard hosted
-runner slots. **Displayed checks are not simultaneous runners.** Core CI has 8
-displayed jobs (including the skipped PR publish job) and uses at most 4 runners
-at once; PR Size adds 1 check/runner. **Allow each PR 4 additional concurrent
-scheduling benchmark slots** when profiling triggers. Four core-only PR runs fill
-the 20-slot budget; main-branch runs, manual campaigns and other repos share the
-same pool.
+runner slots. **Displayed checks are not simultaneous runners.** Core CI has 9
+displayed jobs (including conditional `recovery-rehearsal` and the skipped PR
+publish job) and uses at most 4 runners at once; PR Size adds 1 check/runner.
+**Allow each PR 4 additional concurrent scheduling benchmark slots** when
+scheduling profiling triggers. Four core-only PR runs fill the 20-slot budget;
+main-branch runs, manual campaigns and other repos share the same pool.
 
 | Workflows triggered for one PR revision | Displayed checks | Conservative peak runners |
 | --- | ---: | ---: |
-| Core build and PR Size | 9 | 5 |
-| Core plus admitted scheduling profile | 20 | 9 |
-| Also isolated recovery rehearsal | 21 | 10 |
-| Also production network observation | 22 | 11 |
+| Core build (including conditional recovery rehearsal) and PR Size | 10 | 5 |
+| Core plus admitted scheduling profile | 21 | 9 |
+| Also production network observation | 22 | 10 |
 
 - **Scheduling profile** ([scheduling-profile.yml](../../.github/workflows/scheduling-profile.yml))
-  adds **11 checks**: planning, 1 serial preflight group (5 diagnostics), 8 scenario
-  groups (`cold`, `warm`, `Sunday`, `negotiation`, `allocation`, `catalog`,
-  `contention`, `backlog`, `max-parallel: 4`) and aggregation across **60 latency
-  partitions and 10 diagnostics**. It matches file paths (including admin/tutor
-  routers, `prisma/**`, `package.json`, `package-lock.json`, scheduling and
-  benchmark helpers). Check the admission artifact before calling a green run a
+  triggers automatically on PRs editing **scheduling-specific paths**
+  (`src/server/session-planning/**`, `src/server/api/routers/session-planning.ts`,
+  `src/server/room-allocation.ts`, `src/server/ordered-pairing-release.ts`,
+  `src/server/bulk-room-allocation.ts`, `src/server/database-options.ts`,
+  `src/lib/session-planning.ts`, `src/lib/program-time.ts`,
+  `src/lib/school-calendar.ts`, and scheduling harness/manifest/workflow files),
+  and supports manual `workflow_dispatch` for ad-hoc benchmarks on shared
+  dependency or schema changes. Whenever a new scheduler, room allocator, or
+  scheduling module/router is added outside those directories, add its path to
+  both [scheduling-profile.yml](../../.github/workflows/scheduling-profile.yml)
+  (`on.pull_request.paths`) and `SCHEDULING_TRIGGER_PATHS` in
+  [dependency-admission.mjs](../../scripts/scheduling-profile/dependency-admission.mjs)
+  (plus `BENCHMARKED_ROOT_SPECIFIERS` if a new benchmarked tRPC router is mounted
+  on `src/server/api/root.ts`), then run `npm run test:ci` (`group-plan.spec.ts`
+  enforces exact agreement between the workflow and admission lists). It adds **11 checks**: planning, 1 serial
+  preflight group (5 diagnostics), 8 scenario groups (`cold`, `warm`, `Sunday`,
+  `negotiation`, `allocation`, `catalog`, `contention`, `backlog`,
+  `max-parallel: 4`) and aggregation across **60 latency partitions and 10
+  diagnostics**. Check the admission artifact before calling a green run a
   measured PASS — both clock-deferred (`DEFERRED`) and reviewed non-scheduling
   dependency (`NOT_APPLICABLE`, via `pr-<number>-admission.json` or manual
   `admission-manifest`) runs exit green with workers and aggregation skipped
@@ -75,9 +90,11 @@ same pool.
   superseded revisions; cancel only superseded runs owned by the task.
 - **Core shards and gates:** Three balanced shards (`max-parallel: 3`) each use an
   isolated PostgreSQL 16 service and run serially (`--maxWorkers=1`) while
-  `checks` → `image` → `image-storage` run sequentially in a fourth slot (30-minute
-  timeout per job). Required `verify` fails on any failed, cancelled, skipped or
-  missing prerequisite.
+  `checks` → `image` → `image-storage` → conditional `recovery-rehearsal` run
+  sequentially in a fourth slot (30-minute timeout per core job, 25 minutes for
+  `rehearse`). Required `verify` fails closed on any failed, cancelled, missing,
+  or unexpectedly skipped prerequisite (including `recovery-rehearsal` when
+  schema/recovery paths changed).
 - **CI regression tests:** Run `npm run test:ci` after workflow or shard changes.
   After editing the scheduling group plan, regenerate worker steps with
   `node scripts/scheduling-profile/generate-workflow.mjs` so CI rejects no drift.

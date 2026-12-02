@@ -69,7 +69,7 @@ Open: `/dashboard#tutor-preferences`
 
    Look for: Weekday time choices and Save Availability
 
-2. **Save Preferred Sessions separately** In the same dialog under Preferred Sessions, choose 0–4 or clear the preference, then use its own Save. Zero means prefer no assignments; an unset preference is different. Saving availability does not save this separate draft.
+2. **Save Preferred Sessions separately** In the same dialog under Preferred Sessions, choose a required count from 0–4, then use its own Save. New tutors start at 1, and zero means prefer no assignments. Saving availability does not save this separate draft.
 
 3. **Check the saved workload context** Compare assigned session-block count with the saved preference. Group changes refresh this count without replacing an unsaved preference. After an accepted save with failed synchronization use Retry refresh.
 

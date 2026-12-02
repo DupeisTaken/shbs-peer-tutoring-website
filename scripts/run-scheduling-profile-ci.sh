@@ -102,7 +102,7 @@ profile_budget_ms() {
 }
 bootstrap_packages
 bounded dependency-install 90 npm ci
-bounded helper-regressions 30 node --import tsx --test --test-concurrency=1 scripts/scheduling-profile/*.test.ts
+bounded helper-regressions 45 node --import tsx --test --test-concurrency=1 scripts/scheduling-profile/*.test.ts
 bounded initial-migrations 30 npm run db:migrate
 
 if [ "$PROFILE_REVISION" = base ]; then

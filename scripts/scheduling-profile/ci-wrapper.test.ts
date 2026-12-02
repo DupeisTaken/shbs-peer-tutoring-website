@@ -194,6 +194,7 @@ void test("base control, overlay and both harness calls have explicit phases wit
     "initial-migrations", "comparison-inspection", "native-measurement", "comparison-overlay", "client-generation",
     "overlay-migrations", "schema-agreement", "metrics-integration", "shared-measurement"]);
   assert.equal(phases.find((event) => event.phase === "dependency-install")?.budgetSeconds, 90);
+  assert.equal(phases.find((event) => event.phase === "helper-regressions")?.budgetSeconds, 45);
   assert.equal(phases.find((event) => event.phase === "native-measurement")?.budgetSeconds, 90);
   assert.equal(phases.find((event) => event.phase === "shared-measurement")?.budgetSeconds, 150);
   assert.equal(result.trace.filter((label) => label === "measurement").length, 2);

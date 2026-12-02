@@ -22,9 +22,9 @@ export function WorkloadPreferenceRecipe() {
   // independent unsaved edits, mirroring TimeAvailability's retained forms.
   const [available, setAvailable] = useState(false);
   const [savedAvailability, setSavedAvailability] = useState(false);
-  const [draft, setDraft] = useState<number | null>(1);
+  const [draft, setDraft] = useState<number>(1);
   const [reviewing, setReviewing] = useState(false);
-  const [saved, setSaved] = useState<number | null>(1);
+  const [saved, setSaved] = useState<number>(1);
 
   useEffect(() => {
     if (!editorOpen && restoreFocus.current) {
@@ -62,10 +62,7 @@ export function WorkloadPreferenceRecipe() {
             {t("staffHelp")}
           </p>
           <p className="text-sm">
-            {t("current", { count })} ·{" "}
-            {saved === null
-              ? t("unset")
-              : t("savedPreference", { count: saved })}
+            {t("current", { count })} · {t("savedPreference", { count: saved })}
           </p>
           <code className="block text-xs break-words text-slate-500">
             Entrance card · ProfileDialog (retained drafts) · ChoiceButton ·
@@ -155,7 +152,7 @@ export function WorkloadPreferenceRecipe() {
           onClose={() => setReviewing(false)}
         >
           <p>
-            {t("proposedOver", { count, proposed: count + 1, maximum: saved! })}
+            {t("proposedOver", { count, proposed: count + 1, maximum: saved })}
           </p>
           <div className="mt-5 flex flex-wrap gap-3">
             <Button onClick={() => setReviewing(false)}>{t("cancel")}</Button>

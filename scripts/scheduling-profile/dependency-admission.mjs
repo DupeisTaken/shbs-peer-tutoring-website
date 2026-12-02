@@ -5,9 +5,9 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
 
-/** Non-dependency paths from .github/workflows/scheduling-profile.yml plus
- * execution-affecting config files. Verified against the workflow YAML in
- * scripts/scheduling-profile/group-plan.spec.ts so trigger lists never drift. */
+/** Scheduling-specific PR trigger paths from .github/workflows/scheduling-profile.yml.
+ * Verified against the workflow YAML in scripts/scheduling-profile/group-plan.spec.ts
+ * so trigger lists never drift. */
 export const SCHEDULING_TRIGGER_PATHS = Object.freeze([
   ".github/workflows/scheduling-profile.yml",
   ".github/workflows/scheduling-profile-worker.yml",
@@ -17,20 +17,22 @@ export const SCHEDULING_TRIGGER_PATHS = Object.freeze([
   "scripts/scheduling-profile/**",
   "scripts/run-scheduling-profile-ci.sh",
   "src/server/session-planning/**",
+  "src/server/api/routers/session-planning.ts",
   "src/server/room-allocation.ts",
   "src/server/ordered-pairing-release.ts",
   "src/server/bulk-room-allocation.ts",
-  "src/server/api/routers/admin.ts",
-  "src/server/api/routers/tutor.ts",
   "src/server/database-options.ts",
+  "src/lib/session-planning.ts",
   "src/lib/program-time.ts",
   "src/lib/school-calendar.ts",
-  "prisma/**",
 ]);
 
-const EXTRA_RUNTIME_CONFIG_FILES = new Set([
+/** Execution-affecting config/schema patterns that always block a non-scheduling
+ * dependency NOT_APPLICABLE claim even when they do not auto-trigger PR profiling. */
+const EXTRA_RUNTIME_CONFIG_PATTERNS = Object.freeze([
   "tsconfig.json",
   "prisma.config.ts",
+  "prisma/**",
   "Dockerfile",
   ".npmrc",
 ]);
@@ -272,6 +274,21 @@ function barePackageName(specifier) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 }
 
+/** Routers mounted on `src/server/api/root.ts` that scheduling profile scenarios
+ * actually invoke (plus the shared tRPC context). Skipping unrelated routers
+ * prevents non-scheduling endpoints and their exclusive dependencies (e.g.
+ * Aliyun CAPTCHA / `ws`) from falsely inflating the scheduling closure. */
+const BENCHMARKED_ROOT_SPECIFIERS = new Set([
+  "~/server/api/trpc",
+  "./trpc",
+  "~/server/api/routers/session-planning",
+  "./routers/session-planning",
+  "~/server/api/routers/tutor",
+  "./routers/tutor",
+  "~/server/api/routers/admin",
+  "./routers/admin",
+]);
+
 /** Traverse the static local import graph of the scheduling profile runtime and
  * harness helpers inside one checkout.
  * @param {string} root */
@@ -333,6 +350,9 @@ export function collectSchedulingGraph(root) {
       return;
     }
     for (const specifier of extractModuleSpecifiers(source)) {
+      if (rel === "src/server/api/root.ts" && !BENCHMARKED_ROOT_SPECIFIERS.has(specifier)) {
+        continue;
+      }
       if (isBuiltin(specifier) || specifier.startsWith("node:")) continue;
       if (!specifier.startsWith(".") && !specifier.startsWith("~/")) {
         const pkg = barePackageName(specifier);
@@ -584,7 +604,7 @@ export function evaluateDependencyAdmission(options) {
     if (file === "package.json" || file === "package-lock.json") continue;
     if (admissionManifestPath && file === admissionManifestPath) continue;
     const hitsTrigger = SCHEDULING_TRIGGER_PATHS.some((pattern) => matchesWorkflowPattern(file, pattern));
-    const hitsConfig = EXTRA_RUNTIME_CONFIG_FILES.has(file);
+    const hitsConfig = EXTRA_RUNTIME_CONFIG_PATTERNS.some((pattern) => matchesWorkflowPattern(file, pattern));
     const hitsImportGraph = schedulingFiles.has(file);
     if (hitsTrigger || hitsConfig || hitsImportGraph) {
       blockingFiles.push(file);
