@@ -88,7 +88,8 @@ it.each(["en", "zh"] as const)(
       }),
     );
 
-    // Reopening the entrance dialog shows retained drafts and permits saving/clearing.
+    // Reopening the entrance dialog shows retained drafts, marks the count required
+    // with no clear button, and saving 4 removes the advisory over-preference warning.
     fireEvent.click(trigger);
     const reopened = screen.getByRole("dialog");
     expect(
@@ -101,24 +102,34 @@ it.each(["en", "zh"] as const)(
         .getByRole("button", { name: "4" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
+    expect(
+      within(reopened).getByText(locale === "en" ? "Required" : "必填"),
+    ).toBeTruthy();
+    expect(
+      within(reopened).queryByRole("button", {
+        name: locale === "en" ? "Clear preference" : "清除偏好",
+      }),
+    ).toBeNull();
     fireEvent.click(
       within(reopened).getByRole("button", {
         name: locale === "en" ? "Save preference" : "保存偏好",
       }),
     );
     fireEvent.click(
-      within(reopened).getByRole("button", {
-        name: locale === "en" ? "Clear preference" : "清除偏好",
-      }),
+      within(reopened).getByRole("button", { name: messages.accountProfile.close }),
     );
     expect(
-      [0, 1, 2, 3, 4].every(
-        (value) =>
-          within(reopened)
-            .getByRole("button", { name: String(value) })
-            .getAttribute("aria-pressed") === "false",
+      screen.getByText(
+        locale === "en"
+          ? /1 assigned block.*Preferred sessions: 4/
+          : /1 个已分配时段.*期望辅导次数：4/,
       ),
-    ).toBe(true);
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: locale === "en" ? "Try assigning a session" : "尝试分配辅导",
+      }),
+    );
     expect(
       screen.queryByText(
         locale === "en" ? /This assignment would result/ : /此分配将使/,

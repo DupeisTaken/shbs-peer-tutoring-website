@@ -7213,17 +7213,15 @@
     "help": "Approximate workload for the current quarter if your assigned tutees work out. Each valid saved group counts once, including groups awaiting a schedule; other assignments count separately. Your preference is advisory and does not change assignments.",
     "editPreference": "Preferred Sessions",
     "preference": "Preferred Sessions",
-    "unset": "No preference",
     "value": "{count}",
     "current": "{count, plural, one {# assigned block} other {# assigned blocks}}",
     "savedPreference": "Preferred sessions: {count}",
     "draftPreference": "Préférence sélectionnée : {count}",
     "choices": "Choix du nombre de séances souhaité",
-    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred; Clear preference leaves it unset.",
+    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred.",
     "save": "Save preference",
     "saving": "Saving…",
     "cancel": "Cancel",
-    "clear": "Clear preference",
     "saved": "Preference saved.",
     "reload": "Reload saved preference",
     "retry": "Retry refresh",
@@ -7249,7 +7247,7 @@
     "confirmTitle": "Assign Above Preferred Sessions?",
     "continue": "Continue",
     "reviewAssignment": "Try assigning a session",
-    "compactHelp": "Numbers in parentheses show assigned sessions / preferred sessions. One number means no preference; ? means workload is unavailable or being refreshed."
+    "compactHelp": "Numbers in parentheses show assigned sessions / preferred sessions. ? means workload is unavailable or being refreshed."
   },
   "roomAllocation": {
     "summaryLegend": "- Horaire en attente / salle inutile · x Non attribuée",

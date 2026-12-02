@@ -80,13 +80,14 @@ it("aggregates a two-subject unscheduled proposal instead of warning on each ind
     ),
   ).toBe(2);
 });
-it("distinguishes unset/zero and reached/over/proposed-over without warning on a no-increment join", () => {
-  expect(workloadWarning(0, 1, null)).toBeNull();
+it("distinguishes explicit zero and reached/over/proposed-over without warning on a no-increment join", () => {
   expect(workloadWarning(0, 0, 0)).toBe("reached");
   expect(workloadWarning(0, 1, 0)).toBe("proposedOver");
+  expect(workloadWarning(0, 1, 1)).toBeNull();
   expect(workloadWarning(2, 2, 2)).toBe("reached");
   expect(workloadWarning(3, 3, 2)).toBe("over");
   expect(workloadWarning(2, 3, 2)).toBe("proposedOver");
-  expect(effectivePreferredMaximum("ACTIVE", null)).toBeNull();
+  expect(effectivePreferredMaximum("ACTIVE", 1)).toBe(1);
+  expect(effectivePreferredMaximum("ACTIVE", 0)).toBe(0);
   expect(effectivePreferredMaximum("OPTED_OUT", 4)).toBe(0);
 });
