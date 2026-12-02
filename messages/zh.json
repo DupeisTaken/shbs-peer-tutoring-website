@@ -848,7 +848,7 @@
       "removeSelected": "移除 {name}"
     },
     "tutors": {
-      "title": "辅导伙伴",
+      "title": "辅导伙伴名册",
       "help": "辅导伙伴的邮箱会在首次登录时关联其登录账号。用户名（默认：名字首字母 + 姓氏）是另一种登录标识符。",
       "accountMovedNote": "账号设置（邀请链接与登录状态）现已移至“用户与角色”页面。",
       "phFirstName": "常用名（名）",
@@ -925,7 +925,7 @@
       }
     },
     "requests": {
-      "title": "报名请求（学习伙伴）",
+      "title": "报名请求",
       "help": "审核新申请、匹配科目并跟进已分配学生。",
       "noTerm": "请先创建学期，才能分配请求。",
       "decline": "拒绝",
@@ -965,17 +965,17 @@
     },
     "nav": {
       "sections": {
-        "overview": "概览",
-        "tutors": "辅导伙伴",
-        "tutees": "学习伙伴",
-        "schedulingRecords": "排程与记录",
-        "administration": "管理",
-        "dataRecovery": "数据与恢复"
+        "home": "主页",
+        "toDo": "待审队列",
+        "toDoReadOnly": "申请",
+        "people": "成员名册",
+        "sessions": "辅导课次",
+        "setup": "项目配置",
+        "reportsData": "报告与数据"
       },
       "links": {
         "dashboard": "仪表板",
-        "activity": "动态与申请",
-        "history": "项目历史",
+        "activity": "动态",
         "announcements": "公告",
         "program": "项目设置",
         "tutorRoster": "辅导伙伴名册",
@@ -994,9 +994,9 @@
         "policyDocuments": "政策文件",
         "auditLog": "审计日志",
         "usersRoles": "用户与角色",
-        "tutorRequests": "辅导伙伴状态申请",
+        "tutorRequests": "辅导伙伴状态",
         "registrationCodes": "注册码",
-        "tuteeRequests": "退出申请与移除",
+        "tuteeRequests": "学习伙伴退出",
         "reports": "报告",
         "sessionFlags": "考勤标记",
         "crew": "巡查队",
@@ -1071,22 +1071,32 @@
         "active": "活跃",
         "pending": "待处理",
         "inactive": "停用"
+      },
+      "needsAttention": {
+        "viewActivity": "查看动态 →"
       }
     },
     "activity": {
       "title": "动态",
-      "subtitle": "项目中每类请求的当前状态。每一项都链接到可以处理它的页面。",
+      "subtitle": "当前角色在项目中可查看的待处理队列。每一项都链接到可查看或处理的页面。",
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "待处理报名",
-        "openApplications": "待处理申请",
-        "cardsToReview": "待审核卡片",
-        "recentSurveys": "最近调查",
-        "tutorRequests": "状态申请",
-        "tuteeRequests": "待生效退出",
+        "openApplications": "辅导伙伴申请",
+        "cardsToReview": "纪律卡片",
+        "recentSurveys": "最近提交",
+        "tutorRequests": "辅导伙伴状态",
+        "tuteeRequests": "学习伙伴退出",
         "sessionFlags": "考勤标记",
         "crewApplications": "巡查队申请",
-        "crewRequests": "巡查队申请处理"
+        "crewRequests": "巡查队状态",
+        "unverifiedSignups": "待验证报名",
+        "unmatchedSignups": "待匹配报名",
+        "signupReviews": "报名复核",
+        "studentAppeals": "学习伙伴申诉",
+        "accountAppeals": "账号申诉",
+        "translationDrafts": "翻译草稿",
+        "approvals": "管理操作"
       },
       "panels": {
         "tuteeSignups": {
@@ -1106,8 +1116,8 @@
           "tutor": "辅导伙伴"
         },
         "surveys": {
-          "title": "最近出勤调查",
-          "empty": "暂无调查。",
+          "title": "最近考勤提交",
+          "empty": "暂无提交。",
           "hours": "{hours} 小时"
         },
         "tutorRequests": {
@@ -1169,7 +1179,7 @@
       "compareTitle": "比较服务时数明细（{count} 人）",
       "compareLabel": "服务时数明细比较表",
       "compareHelp": "逐项比较各辅导伙伴的时数。窄屏可在表格内横向滚动；键盘用户可聚焦表格后使用左右方向键。",
-      "title": "辅导伙伴服务时数",
+      "title": "服务时数",
       "subtitleMonthly": "各辅导伙伴的服务时数。",
       "scope": "本学期 · {label}",
       "viewHistory": "查看历史 →",
@@ -1673,7 +1683,7 @@
       "create": "新建公告"
     },
     "policies": {
-      "title": "政策文档",
+      "title": "政策文件",
       "subtitle": "编辑辅导伙伴与学习伙伴手册。使用 Markdown 编写；已保存的副本为准。",
       "loading": "加载中…",
       "empty": "尚未发布任何政策。",
@@ -1710,7 +1720,7 @@
       "tutorTitle": "辅导伙伴政策"
     },
     "adjustments": {
-      "title": "辅导伙伴时长调整",
+      "title": "时数调整",
       "subtitle": "为某位辅导伙伴在指定月份增加额外时长或施加处罚（扣减）。（学习伙伴黄牌/红牌见学习伙伴纪律。）",
       "form": {
         "tutorPlaceholder": "辅导伙伴…",
@@ -1969,7 +1979,7 @@
       "kindCrew": "巡查队"
     },
     "tutorRequests": {
-      "title": "辅导伙伴状态申请",
+      "title": "辅导伙伴状态",
       "help": "辅导伙伴发起的成员变更申请。退出申请须经过一周冷静期方可审批；重新加入申请可立即审核，审批通过后生效。",
       "kind": {
         "OPT_OUT": "退出",
@@ -1987,7 +1997,7 @@
       "requeueDismiss": "暂不操作"
     },
     "tuteeRequests": {
-      "title": "退出申请与移除",
+      "title": "学习伙伴退出",
       "help": "审核学习伙伴自行提交的退出申请，跟进辅导伙伴代交的退出申请，并管理移除记录。不同来源保留各自的审核规则。",
       "kind": {
         "VOLUNTARY": "退出",
@@ -5190,7 +5200,8 @@
   },
   "adminNavigation": {
     "title": "管理导航",
-    "open": "菜单"
+    "open": "菜单",
+    "pendingCount": "{count} 项待处理"
   },
   "tuteePortal": {
     "weeklyArrangements": "每周辅导安排",
@@ -7735,7 +7746,7 @@
     "recordedEvidenceHelp": "这些条目只证明系统曾记录相关引用，不代表完整因果关系。每次查看仍受相同的隐私过滤和权限限制。",
     "noRecordedEvidence": "未找到已记录的关联；这不证明该记录没有其他影响。",
     "nav": "数据库记录",
-    "title": "数据库记录检查器",
+    "title": "数据库记录",
     "intro": "用于数据恢复定位的只读查看器，敏感字段和受限表保持隐藏。",
     "rawHelp": "以下为允许查看的已存储值。不会推断被省略的字段。",
     "reference": "CLI 记录引用",

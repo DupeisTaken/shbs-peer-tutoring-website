@@ -111,11 +111,21 @@ see [name-field reference](../reference/name-fields.md).
 
 ## Keep settings and navigation predictable
 
-- **Management sidebar:** **Overview** holds daily queues/rosters; **Administration**
-  holds program settings, signup forms, landing/policies, codes,
-  approvals and users; **Data & Recovery** groups archival,
-  audit and recovery tools (**Program Records**, **Academic Corrections**, **Audit Log**,
-  **Admission Recovery**, **Database Records**). **Translations** (`/localization`, a
+- **Management sidebar:** Grouped by task into six sections: **Home** (Dashboard,
+  Messages, Announcements); **Action Queue** (actionable decision queues — Activity,
+  Signup Requests, Tutor Applications, Tutor Status, Tutee Withdrawals, Tutee Support, Attendance Flags, Management Actions); **Members** (Tutor
+  Roster, Tutee Roster, Subject Availability, Crew, Users & Roles, Registration
+  Codes); **Sessions** (Pairings, Attendance Submissions, Service Hours, Hour
+  Adjustments, Tutor Meetings, Tutee Discipline); **Configuration** (Program
+  Settings, Time Slots, Subjects & Levels, Rooms, Signup Forms, Landing Page,
+  Policy Documents); and **Reports & Data** (Reports, Audit Log, Message
+  Supervision, Program Records, Academic Corrections, Admission Recovery, Database
+  Records). Read-only management observers (`accountPortalAccess(...).managementReadOnly`,
+  covering both Viewers and departure observers) see **Requests** in place of
+  **Action Queue** (keeping the same `admin.nav.sections.toDo` collapse key), keep the
+  **Configuration** label (explained by the read-only banner), never load or render
+  pending-count badges, and retain the Dashboard's hours/KPI hero first without the
+  staff-only "Needs attention" triage block. **Translations** (`/localization`, a
   dedicated sidebar-free workspace) and **Help Center** (`/help`) live in the top bar
   (workspace switcher and `?` icon) rather than the management sidebar. Grouping never
   changes route permissions or approval policy.
