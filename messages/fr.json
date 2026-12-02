@@ -85,7 +85,7 @@
     "chooseLearner": "Choisir un participant",
     "scopeHelp": "Le mode individuel ne change que cette séance du participant choisi. Le mode collectif exige l’accord de tous sur le dernier horaire.",
     "location": "Lieu",
-    "locationUnavailable": "Salle indisponible. Actualise les détails avant de donner ton accord.",
+    "locationUnavailable": "Salle indisponible ou non attribuée (non contraignant — un autre espace disponible peut être utilisé).",
     "sameRoom": "Conserver la salle prévue",
     "online": "En ligne",
     "noRoom": "Sans salle physique",
@@ -157,7 +157,11 @@
     "automaticRoom": "En présentiel — salle attribuée automatiquement",
     "checkingLocation": "Vérification de l’heure et du lieu…",
     "allocationFailed": "Impossible de confirmer l’heure et le lieu. Vérifiez la séance, essayez un autre horaire ou En ligne, puis vérifiez à nouveau.",
-    "roomReviewHelp": "La salle est revérifiée à l’envoi. Si elle est indisponible, vérifiez une nouvelle attribution.",
+    "roomReviewHelp": "L’attribution de salle est indicative et non contraignante. Si la salle est occupée, un autre espace ou une autre salle disponible peut être utilisé.",
+    "roomUnavailablePrompt": "Aucune salle n’est libre à cet horaire. Vous pouvez tout de même continuer—la séance peut avoir lieu dans un autre espace hors salle de classe ou dans une salle disponible.",
+    "oddTimeWarning": "Cet horaire ({start}–{end}) est en dehors des heures habituelles (06:00–22:00). Confirmez que vous souhaitez vraiment planifier à cette heure.",
+    "oddTimeConfirm": "Je confirme vouloir planifier cette séance de {start}–{end}.",
+    "attendanceOddTimeWarning": "L’horaire saisi ({start}–{end}) est en dehors des heures habituelles (06:00–22:00). Confirmez que vous souhaitez l’envoyer.",
     "tutoringPaused": "Tutorat régulier suspendu",
     "tutoringPausedHelp": "Cette séance régulière est suspendue. Aucune présence n’est requise. Une exception nécessite l’accord explicite de chaque participant.",
     "arrangeException": "Prévoir une exception",
@@ -178,7 +182,24 @@
     "cancellationRequested": "Annulation demandée. La séance supplémentaire reste prévue jusqu’à l’accord.",
     "cancellationRequestedRefreshFailed": "Annulation demandée, mais les détails n’ont pas pu être actualisés. Actualisez uniquement ; ne renvoyez pas la demande.",
     "cancellationHelp": "Cette demande concerne uniquement la séance supplémentaire des participants sélectionnés. L’organisation hebdomadaire reste identique.",
-    "cancellationExplicitHelp": "L’annulation exige l’accord explicite de tous les participants avant le début. Le silence ne vaut pas acceptation de cette demande d’annulation."
+    "cancellationExplicitHelp": "L’annulation exige l’accord explicite de tous les participants avant le début. Le silence ne vaut pas acceptation de cette demande d’annulation.",
+    "warningPopupTitle": "Confirmer l’envoi de la présence",
+    "warningPopupIntro": "Vous soumettez la présence pour {subjects} ({date} {start}–{end}).",
+    "warningPopupHoldNote": "Si vous soumettez, les heures de service de cette séance seront fixées à 0 en attente de vérification par l’administration, et vous ainsi que l’administration serez avertis.",
+    "warningPopupQuestion": "Voulez-vous vraiment soumettre ?",
+    "warningPopupEdit": "Modifier",
+    "warningPopupSubmit": "Soumettre",
+    "warningReason": {
+      "stale_cohort_version": "L’horaire de cette séance datée a changé pendant la saisie.",
+      "source_changed": "La liste des élèves ou l’horaire hebdomadaire du jumelage a changé.",
+      "session_date_mismatch": "La date ou le jumelage soumis diffère de la séance prévue.",
+      "group_needs_repair": "Ce groupe de jumelages combinés doit être réparé.",
+      "room_missing": "La salle sélectionnée n’existe plus (enregistrement sans salle).",
+      "overlapping_attendance": "Cette séance chevauche une autre présence enregistrée le même jour.",
+      "overlapping_attendance_detail": "Cette séance chevauche {session}.",
+      "unusual_duration": "La durée saisie est inhabituellement longue (plus de 135 minutes, soit 3× une séance régulière de 45 minutes).",
+      "roster_mismatch": "La liste d’élèves soumise diffère de la liste active actuelle."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "Ouverture enregistrée pour {name}.",
@@ -2183,7 +2204,8 @@
       },
       "resolved": "Vérifié par {name} · {date}",
       "queued": "Décision soumise pour approbation",
-      "refreshFailed": "La décision a été enregistrée. Actualisez les dossiers pour voir le dernier état de vérification."
+      "refreshFailed": "La décision a été enregistrée. Actualisez les dossiers pour voir le dernier état de vérification.",
+      "submissionWarningFallback": "Présence soumise avec des avertissements de vérification (heures fixées à 0 en attente de vérification)."
     },
     "landing": {
       "pageAddress": "Adresse de la page",

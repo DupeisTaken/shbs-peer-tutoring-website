@@ -480,3 +480,22 @@ it("shows one idle denial status with unavailable filters through failed Retry a
   expect(mock.mutate).not.toHaveBeenCalled();
   vi.restoreAllMocks();
 });
+
+it("renders attendance submission-warning flags with their warning summary instead of patrol counts", () => {
+  mock.data = [
+    {
+      ...flag,
+      id: "warn-flag",
+      expected: -1,
+      observed: -1,
+      decisionNote: "Attendance review warnings: overlaps Physics (15:00–15:45).",
+    },
+  ];
+  show();
+  expect(
+    screen.getByText(
+      "Attendance review warnings: overlaps Physics (15:00–15:45).",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Crew saw -1/)).toBeNull();
+});
