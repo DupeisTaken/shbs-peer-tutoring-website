@@ -66,7 +66,14 @@ main-branch runs, manual campaigns and other repos share the same pool.
   `src/lib/session-planning.ts`, `src/lib/program-time.ts`,
   `src/lib/school-calendar.ts`, and scheduling harness/manifest/workflow files),
   and supports manual `workflow_dispatch` for ad-hoc benchmarks on shared
-  dependency or schema changes. It adds **11 checks**: planning, 1 serial
+  dependency or schema changes. Whenever a new scheduler, room allocator, or
+  scheduling module/router is added outside those directories, add its path to
+  both [scheduling-profile.yml](../../.github/workflows/scheduling-profile.yml)
+  (`on.pull_request.paths`) and `SCHEDULING_TRIGGER_PATHS` in
+  [dependency-admission.mjs](../../scripts/scheduling-profile/dependency-admission.mjs)
+  (plus `BENCHMARKED_ROOT_SPECIFIERS` if a new benchmarked tRPC router is mounted
+  on `src/server/api/root.ts`), then run `npm run test:ci` (`group-plan.spec.ts`
+  enforces exact agreement between the workflow and admission lists). It adds **11 checks**: planning, 1 serial
   preflight group (5 diagnostics), 8 scenario groups (`cold`, `warm`, `Sunday`,
   `negotiation`, `allocation`, `catalog`, `contention`, `backlog`,
   `max-parallel: 4`) and aggregation across **60 latency partitions and 10
