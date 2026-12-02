@@ -29,6 +29,7 @@ export default async function SuspendedPage() {
       title={t("suspended.title")}
       description={t("suspended.body")}
       backLabel={t("common.backToMain")}
+      showBack={false}
       skipLabel={t("common.skipToContent")}
     >
       <PublicFormCard>

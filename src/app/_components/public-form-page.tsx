@@ -3,15 +3,18 @@ import type { ReactNode } from "react";
 import { PublicHeader } from "./public-header";
 
 /** Public forms and personal history share one in-flow responsive public header.
- * Clicking the PT logo returns to `backHref` (default `/`); no extra banner link is shown. */
+ * Includes a compact `<` back button (returning to the previous page or `backHref`, default `/`)
+ * beside the PT logo link. */
 export function PublicPageNavigation({
   backLabel,
   backHref = "/",
+  showBack = true,
   skipLabel,
   headerTitle,
 }: {
   backLabel?: string;
   backHref?: string;
+  showBack?: boolean;
   skipLabel?: string;
   /** Optional header wordmark beside the PT logo (defaults to configured APP_TITLE). */
   headerTitle?: string;
@@ -21,6 +24,8 @@ export function PublicPageNavigation({
       href={backHref}
       title={headerTitle}
       linkTitle={backLabel}
+      showBack={showBack}
+      backHref={backHref}
       sticky={false}
       skipLabel={skipLabel}
     />
@@ -34,6 +39,7 @@ export function PublicFormPage({
   description,
   backLabel,
   backHref,
+  showBack = true,
   headerTitle,
   header,
   skipLabel,
@@ -45,8 +51,10 @@ export function PublicFormPage({
   title: string;
   description?: ReactNode;
   backLabel?: string;
-  /** The owning form selects its return route on the brand logo; ordinary public forms return home. */
+  /** The owning form selects its return route on the brand logo and back-button fallback; ordinary public forms return home. */
   backHref?: string;
+  /** Show the compact `<` back control in the public banner (default true; disable on mandatory gate screens). */
+  showBack?: boolean;
   /** Optional header wordmark beside the PT logo when using the public header. */
   headerTitle?: string;
   /** Optional signed-in WorkspaceHeader replacement when an authenticated user visits a shared form. */
@@ -63,6 +71,7 @@ export function PublicFormPage({
         <PublicPageNavigation
           backLabel={backLabel}
           backHref={backHref}
+          showBack={showBack}
           headerTitle={headerTitle}
           skipLabel={skipLabel}
         />

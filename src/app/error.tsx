@@ -18,7 +18,11 @@ export default function RouteError({
 
   return (
     <div className="min-h-screen">
-      <PublicHeader sticky={false} skipLabel={t("common.skipToContent")} />
+      <PublicHeader
+        showBack
+        sticky={false}
+        skipLabel={t("common.skipToContent")}
+      />
       <main
         id="main-content"
         className="mx-auto max-w-lg px-4 pt-10 pb-12 sm:px-6"
