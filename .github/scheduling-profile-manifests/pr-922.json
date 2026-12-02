@@ -2,7 +2,7 @@
   "version": 1,
   "baselineSchemaSha256": "924a7dd1ef494511458ca766f31d8ac70e9174accae83fa1a68e5974ed3dc5ec",
   "candidateSchemaSha256": "37019857c5e75b666100ba4a3e928b7579ca1112047a3b8a787cf2d8dee4d34f",
-  "dependencyLockSha256": "9825f91cb53c999e9cb6fc63f43400df3c364b09cac3a2f739a8c48d1897ca09",
+  "dependencyLockSha256": "88f4c516c1a67841ea9b9146336a54e6f2465c7f56c2aee99dd4cb506e57a3d2",
   "addedMigrations": [
     {
       "path": "prisma/migrations/20261201150000_room_allowed_slots/migration.sql",
