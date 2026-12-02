@@ -14,7 +14,7 @@ All supported operations are available in the website (no SQL console required):
 | Task | Website path | Authority & boundary |
 | --- | --- | --- |
 | Import historical sessions, meetings & amendments | **Reports & Data → Program Records** → Preview → Import | Admin/Head; additive only (changed existing IDs reject) |
-| Find past or accountless tutees | **People → Tutee Roster** → **History** or **All Records** | Staff; undated active/pending stay in Current |
+| Find past or accountless tutees | **Directory → Tutee Roster** → **History** or **All Records** | Staff; undated active/pending stay in Current |
 | Read original academics & attendance | Tutee row → **View History** | Staff or linked owner; observers blocked |
 | Correct historical academics (UI or CSV) | **Reports & Data → Academic Corrections** | Admin/Head direct; Coordinator proposes whole batch |
 | Combine archives or link one ready login | **Edit Profile** or **Users & Roles** → **Combine records** | Admin/Head (password when resolving logins/conflicts) |
@@ -47,7 +47,7 @@ All supported operations are available in the website (no SQL console required):
    affected tables before importing. Historical sessions, meetings and amendments
    reference Tutor/Tutee/Pairing IDs and need no login — never invent emails or
    passwords.
-2. Browse past tutees under **People → Tutee Roster** (**History** or **All
+2. Browse past tutees under **Directory → Tutee Roster** (**History** or **All
    Records**). **View History** paginates sessions in pages of 50 and separates
    original enrollment academics from any linked account's current profile.
 3. Exports preserve original historical evidence (`HistoricalAcademicRecord.csv`
@@ -93,7 +93,7 @@ accessible under **User details → Combined records**.
 
 ### Link archived tutor history
 
-1. Open **People → Tutor Roster**, enable **Show past tutors**, and open the
+1. Open **Directory → Tutor Roster**, enable **Show past tutors**, and open the
    tutor's rightmost **Edit Profile → Combine records**.
 2. Select the exact source records or target account, enter identity evidence, and
    acknowledge the reviewed group.

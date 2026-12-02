@@ -953,11 +953,11 @@
     "nav": {
       "sections": {
         "home": "Home",
-        "toDo": "To Do",
+        "toDo": "Action Queue",
         "toDoReadOnly": "Requests",
-        "people": "People",
+        "people": "Directory",
         "sessions": "Sessions",
-        "setup": "Program Setup",
+        "setup": "Configuration",
         "reportsData": "Reports & Data"
       },
       "links": {
@@ -967,7 +967,7 @@
         "program": "Program Settings",
         "tutorRoster": "Tutor Roster",
         "tutorApplications": "Tutor Applications",
-        "tutorRequests": "Tutor Status Requests",
+        "tutorRequests": "Tutor Status",
         "tutorMeetings": "Tutor Meetings",
         "serviceHours": "Service Hours",
         "hourAdjustments": "Hour Adjustments",
@@ -983,7 +983,7 @@
         "auditLog": "Audit Log",
         "usersRoles": "Users & Roles",
         "registrationCodes": "Registration Codes",
-        "tuteeRequests": "Withdrawals & Removals",
+        "tuteeRequests": "Tutee Withdrawals",
         "reports": "Reports",
         "sessionFlags": "Attendance Flags",
         "crew": "Crew",
@@ -1071,12 +1071,12 @@
         "pendingSignups": "Pending Signups",
         "openApplications": "Tutor Applications",
         "cardsToReview": "Discipline Cards",
-        "tutorRequests": "Tutor Status Requests",
+        "tutorRequests": "Tutor Status",
         "recentSurveys": "Recent Submissions",
         "tuteeRequests": "Tutee Withdrawals",
         "sessionFlags": "Attendance Flags",
         "crewApplications": "Crew Applications",
-        "crewRequests": "Crew Status Requests",
+        "crewRequests": "Crew Status",
         "unverifiedSignups": "Unverified Signups",
         "unmatchedSignups": "Unmatched Signups",
         "signupReviews": "Signup Reviews",
@@ -1458,7 +1458,7 @@
       "kindCrew": "Crew"
     },
     "tutorRequests": {
-      "title": "Tutor Status Requests",
+      "title": "Tutor Status",
       "help": "Tutor-initiated membership changes. Opt-out requests can only be approved after a one-week cooldown; staff can review reentry requests immediately, and reentry takes effect after approval.",
       "kind": {
         "OPT_OUT": "Opt-Out",
@@ -1976,7 +1976,7 @@
       "tableEmpty": "No cards yet."
     },
     "tuteeRequests": {
-      "title": "Withdrawals & Removals",
+      "title": "Tutee Withdrawals",
       "help": "Review tutee requests to leave tutoring, monitor tutor-relayed withdrawals, and manage removals. Each route keeps its own approval policy.",
       "kind": {
         "VOLUNTARY": "Opt-Out",

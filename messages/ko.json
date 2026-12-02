@@ -953,9 +953,9 @@
     "nav": {
       "sections": {
         "home": "홈",
-        "toDo": "할 일",
+        "toDo": "처리 대기열",
         "toDoReadOnly": "요청",
-        "people": "구성원",
+        "people": "명단 및 계정",
         "sessions": "세션",
         "setup": "프로그램 구성",
         "reportsData": "보고서 및 데이터"
@@ -967,7 +967,7 @@
         "program": "프로그램 설정",
         "tutorRoster": "튜터 명단",
         "tutorApplications": "튜터 지원",
-        "tutorRequests": "튜터 상태 요청",
+        "tutorRequests": "튜터 상태",
         "tutorMeetings": "튜터 회의",
         "serviceHours": "봉사 시간",
         "hourAdjustments": "시간 조정",
@@ -983,7 +983,7 @@
         "auditLog": "감사 로그",
         "usersRoles": "사용자 및 역할",
         "registrationCodes": "등록 코드",
-        "tuteeRequests": "탈퇴 및 삭제",
+        "tuteeRequests": "학생 탈퇴",
         "reports": "보고서",
         "sessionFlags": "출석 플래그",
         "crew": "순찰조",
@@ -1071,12 +1071,12 @@
         "pendingSignups": "대기 중인 신청",
         "openApplications": "튜터 지원",
         "cardsToReview": "징계 카드",
-        "tutorRequests": "튜터 상태 요청",
+        "tutorRequests": "튜터 상태",
         "recentSurveys": "최근 제출",
-        "tuteeRequests": "학생 탈퇴 요청",
+        "tuteeRequests": "학생 탈퇴",
         "sessionFlags": "출석 플래그",
         "crewApplications": "크루 지원",
-        "crewRequests": "크루 상태 요청",
+        "crewRequests": "크루 상태",
         "unverifiedSignups": "미확인 신청",
         "unmatchedSignups": "미배정 신청",
         "signupReviews": "신청 검토",
@@ -1458,7 +1458,7 @@
       "kindCrew": "순찰조"
     },
     "tutorRequests": {
-      "title": "튜터 상태 요청",
+      "title": "튜터 상태",
       "help": "튜터가 요청한 멤버십 변경입니다. 탈퇴 요청은 1주일 대기 기간 후에만 승인할 수 있으며, 재가입 요청은 즉시 검토할 수 있고 승인 후 적용됩니다.",
       "kind": {
         "OPT_OUT": "탈퇴",
@@ -1976,7 +1976,7 @@
       "tableEmpty": "아직 카드가 없습니다."
     },
     "tuteeRequests": {
-      "title": "탈퇴 및 삭제",
+      "title": "학생 탈퇴",
       "help": "(튜터가 대신 제출하며 7일 철회 기간이 있는) 학생 탈퇴와 현재 삭제된 학생(자진 탈퇴 또는 징계 삭제).",
       "kind": {
         "VOLUNTARY": "탈퇴",

@@ -35,7 +35,7 @@ import {
 const sections = [
   {
     key: "admin.nav.sections.toDo",
-    title: "To Do",
+    title: "Action Queue",
     items: [
       {
         href: "/admin/requests",

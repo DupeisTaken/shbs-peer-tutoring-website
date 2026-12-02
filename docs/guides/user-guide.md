@@ -353,17 +353,17 @@ Coordinators handle permitted daily operations, settings proposals, profile edit
 | Sidebar group | Pages | Read-only observers (Viewers & departure observers) |
 | --- | --- | --- |
 | **Home** | **Dashboard** (`/admin`), **Messages** (`/admin/messages`), **Announcements** (`/admin/announcements`) | **Dashboard**, **Announcements** |
-| **To Do** *(**Requests** for read-only observers)* | **Activity** (`/admin/activity`), **Signup Requests** (`/admin/requests`), **Tutor Applications** (`/admin/applications`), **Tutor Status Requests** (`/admin/tutor-requests`), **Withdrawals & Removals** (`/admin/tutee-requests`), **Tutee Support** (`/admin/student-support`), **Attendance Flags** (`/admin/session-flags`), **Management Actions** (`/admin/approvals`) | **Activity**, **Signup Requests**, **Tutor Applications** (titled **Requests**, with no pending-count badges) |
-| **People** | **Tutor Roster** (`/admin/tutors`), **Tutee Roster** (`/admin/tutees`), **Subject Availability** (`/admin/subject-availability`), **Crew** (`/admin/crew`), **Users & Roles** (`/admin/users`), **Registration Codes** (`/admin/registration-codes`) | **Tutor Roster**, **Tutee Roster** |
+| **Action Queue** *(**Requests** for read-only observers)* | **Activity** (`/admin/activity`), **Signup Requests** (`/admin/requests`), **Tutor Applications** (`/admin/applications`), **Tutor Status** (`/admin/tutor-requests`), **Tutee Withdrawals** (`/admin/tutee-requests`), **Tutee Support** (`/admin/student-support`), **Attendance Flags** (`/admin/session-flags`), **Management Actions** (`/admin/approvals`) | **Activity**, **Signup Requests**, **Tutor Applications** (titled **Requests**, with no pending-count badges) |
+| **Directory** | **Tutor Roster** (`/admin/tutors`), **Tutee Roster** (`/admin/tutees`), **Subject Availability** (`/admin/subject-availability`), **Crew** (`/admin/crew`), **Users & Roles** (`/admin/users`), **Registration Codes** (`/admin/registration-codes`) | **Tutor Roster**, **Tutee Roster** |
 | **Sessions** | **Pairings** (`/admin/pairings`), **Attendance Submissions** (`/admin/attendance`), **Service Hours** (`/admin/service-hours`), **Hour Adjustments** (`/admin/hour-adjustments`), **Tutor Meetings** (`/admin/meetings`), **Tutee Discipline** (`/admin/discipline`) | Same pages when enabled by program modules (read-only) |
-| **Program Setup** | **Program Settings** (`/admin/program`), **Time Slots** (`/admin/time-slots`), **Subjects & Levels** (`/admin/subjects`), **Rooms** (`/admin/rooms`), **Signup Forms** (`/admin/signup-forms`), **Landing Page** (`/admin/landing`), **Policy Documents** (`/admin/policies`) | **Time Slots**, **Subjects & Levels**, **Rooms**, **Policy Documents** (keeps the **Program Setup** label; read-only banner explains non-editable access) |
+| **Configuration** | **Program Settings** (`/admin/program`), **Time Slots** (`/admin/time-slots`), **Subjects & Levels** (`/admin/subjects`), **Rooms** (`/admin/rooms`), **Signup Forms** (`/admin/signup-forms`), **Landing Page** (`/admin/landing`), **Policy Documents** (`/admin/policies`) | **Time Slots**, **Subjects & Levels**, **Rooms**, **Policy Documents** (keeps the **Configuration** label; read-only banner explains non-editable access) |
 | **Reports & Data** | **Reports** (`/admin/history`), **Audit Log** (`/admin/audit`), **Message Supervision** (`/admin/messages/supervision`), **Program Records** (`/admin/records`), **Academic Corrections** (`/admin/academic-corrections`), **Admission Recovery** (`/admin/recovery`), **Database Records** (`/admin/database`) | **Reports**, **Audit Log**, **Academic Corrections** |
 
 **Translations** (`/localization`) and **Help Center** (`/help`, including **PDF handbooks** at `/help#handbooks`) live in the top-bar workspace switcher rather than the management sidebar.
 
 ### Review a coordinator change
 
-1. Open **To Do → Management Actions**, filter by state or **Requested by** (Coordinators see **My Approval Requests**), and inspect the captured evidence and consequences.
+1. Open **Action Queue → Management Actions**, filter by state or **Requested by** (Coordinators see **My Approval Requests**), and inspect the captured evidence and consequences.
 2. Enter a required decision note and choose **Approve and Apply** or **Reject with Feedback**.
 3. For tutee actions, complete your own fresh timed confirmation. If target records changed, reject and request a fresh proposal.
 4. Check the applied state and audit link. A failed email after a successful assignment does not undo the assignment—use the link resend control and check mail delivery.
@@ -378,7 +378,7 @@ Admin/Head apply intake timing, preview links, staged modules, CAPTCHA, program 
 
 ### Configure signup forms
 
-Open **Program Setup → Signup Forms** and pick **Tutor signup** or **Tutee signup**. Click **Configure** beside a field to set it to **Required**, **Optional**, or **Hidden** (Admin/Head apply directly; Coordinators propose).
+Open **Configuration → Signup Forms** and pick **Tutor signup** or **Tutee signup**. Click **Configure** beside a field to set it to **Required**, **Optional**, or **Hidden** (Admin/Head apply directly; Coordinators propose).
 
 - Name, sign-in email, first subject, and policy acceptance are locked as visible and required; additional subject slots can be toggled independently.
 - Required qualification questions require an explicit **Yes** or **No** (not necessarily positive); dependent details (grade, AP score, self-study) are required only when their visible parent answer is **Yes**. Hidden fields never block submission.
@@ -428,26 +428,26 @@ To attach an accountless archived tutor to an existing verified login without re
 
 ### Find and batch-edit offered courses
 
-In **Program Setup → Subjects & Levels**, use the **Offered Course Catalogue** search, level (**No level** supported), and status filters. **Select all visible** selects matching rows only (showing hidden selected count if filters change); **Apply to … visible selected** batch-updates level and/or status on visible selections only. Group editing and JSON/CSV import sit below the table.
+In **Configuration → Subjects & Levels**, use the **Offered Course Catalogue** search, level (**No level** supported), and status filters. **Select all visible** selects matching rows only (showing hidden selected count if filters change); **Apply to … visible selected** batch-updates level and/or status on visible selections only. Group editing and JSON/CSV import sit below the table.
 
 ### Run the program
 
-- **Program Settings** (`Program Setup → Program Settings`) groups controls into **Recruitment and Refresh**, **Account Settings**, **Deployment Configurations**, and **Optional Features** (full reference in [program configuration](program-configuration.md)):
+- **Program Settings** (`Configuration → Program Settings`) groups controls into **Recruitment and Refresh**, **Account Settings**, **Deployment Configurations**, and **Optional Features** (full reference in [program configuration](program-configuration.md)):
   - **Program Refresh** (under Recruitment and Refresh): one unified card to stage/schedule or run refresh (**Authorize Refresh** defaults to **Schedule for later**, with a **Refresh now** switch, **Effects & full refresh details** disclosure, and embedded **Next-Period Recruitment** opening editors). Admin can stage/prepare and request refresh; **Head** authorizes and applies it.
   - **Holidays & Tutoring Pauses**: unified calendar editor with inclusive start/end dates, reason, **Pause regular tutoring** (default) vs. **Notice only**, and **Review impact** before applying. Pauses cancel future automatic regular sessions and clear 24-hour auto-accept deadlines (requiring **Arrange exception**); confirmed extras and agreed reschedules stay in place, and school-day appeal deadlines stay separate.
 - **Last-resort manual creation:** **New Pairing**, **Add a Tutee**, and **Add Tutor** each require acknowledging a risk warning on every opening (unchecked by default) before revealing fields, so staff prefer normal signup/matching flows when possible.
-- **Tutee Roster** (`People → Tutee Roster`): switch **Current**, **History**, or **All Records** and open **View details** for enrollment summary, subjects, email/account controls, and paginated tutoring history in one dialog.
+- **Tutee Roster** (`Directory → Tutee Roster`): switch **Current**, **History**, or **All Records** and open **View details** for enrollment summary, subjects, email/account controls, and paginated tutoring history in one dialog.
 - **Tutor Roster & Subject Availability** (`People`): **Tutor Roster → View user details** shows grouped approved/inherited qualifications, three-state willingness, linked login state, and policy acceptance history (staff only). **Subject Availability** lets staff filter each tutor by **Qualified**, **Pending Review**, or **Willing to tutor**, approve/remove qualification sources, or record willingness.
-- **Tutor Applications & Interview Records** (`To Do → Tutor Applications`): filter by name/email, status, request type, subject, and **Interview completion**, and sort by completion date, application date, or name. Collapsed and expanded cards show panel count and `{accepts} accept · {rejects} reject` vote tallies. When assigning or repairing panels, **Group panelists by subject** lists qualified tutors first (3–8 active tutors + Admin/Head chair). Panel editor drafts stay bound to their captured application version and require explicit **Reload** when server state advances; open additional/higher panel repairs require a reason, clear operational votes while retaining previous panel/vote evidence, completion, and earned service (whereas initial-application panel replacement starts a fresh review and clears prior votes, completion, and source-owned credits). **Hour Adjustments → Correct interview hours** jumps directly to the exact `#interview-completion-<id>` review without overwriting active drafts or changing hours.
+- **Tutor Applications & Interview Records** (`Action Queue → Tutor Applications`): filter by name/email, status, request type, subject, and **Interview completion**, and sort by completion date, application date, or name. Collapsed and expanded cards show panel count and `{accepts} accept · {rejects} reject` vote tallies. When assigning or repairing panels, **Group panelists by subject** lists qualified tutors first (3–8 active tutors + Admin/Head chair). Panel editor drafts stay bound to their captured application version and require explicit **Reload** when server state advances; open additional/higher panel repairs require a reason, clear operational votes while retaining previous panel/vote evidence, completion, and earned service (whereas initial-application panel replacement starts a fresh review and clears prior votes, completion, and source-owned credits). **Hour Adjustments → Correct interview hours** jumps directly to the exact `#interview-completion-<id>` review without overwriting active drafts or changing hours.
 - **Tutor Meetings** (`Sessions → Tutor Meetings`): opens on the current period (with **Meeting history** for prior periods and a separate section for upcoming meetings in other periods). Recording attendance takes precedence over current membership status.
 - **Crew & Tutee Support**: **Crew** separates review work, roster, and patrol settings; **Tutee Support** separates feedback visibility and disciplinary-card appeals (pending first, then resolved history).
-- **Landing Page** (`Program Setup → Landing Page`): tabbed editor for layout, fixed content, sections, news, pages, and images (arrow keys move focus; Enter/Space selects). Each tab and language keeps an independent local draft while mounted.
-- **Policy Documents** (`Program Setup → Policy Documents`): follow [policy publication steps](policies/README.md#publish-a-revision). Editing a repo draft never updates a live site. **Version History → View** opens archived documents read-only.
+- **Landing Page** (`Configuration → Landing Page`): tabbed editor for layout, fixed content, sections, news, pages, and images (arrow keys move focus; Enter/Space selects). Each tab and language keeps an independent local draft while mounted.
+- **Policy Documents** (`Configuration → Policy Documents`): follow [policy publication steps](policies/README.md#publish-a-revision). Editing a repo draft never updates a live site. **Version History → View** opens archived documents read-only.
 - **Audit Log & Recovery** (`Reports & Data`): filter **Audit Log** by actor, event, operation, record, or program-local date (exact UTC timestamps and raw JSON available in **View details**). Use **Admission Recovery** to preview/apply eligible captured initial admissions (longer chains require the operator CLI), and **Database Records** (Admin/Head) for read-only inspection. See the [recovery guide](recovery.md).
 
 ### Signup request tabs
 
-**To Do → Signup Requests** combines self-service and **Staff-entered** signups (**Earlier signup** when historical source is unknown) across queues in original submission order:
+**Action Queue → Signup Requests** combines self-service and **Staff-entered** signups (**Earlier signup** when historical source is unknown) across queues in original submission order:
 
 - **Needs matching:** valid open requests missing one or more tutor assignments.
 - **Assigned:** valid open requests whose requested subjects all have tutors (cards start collapsed).
@@ -481,8 +481,8 @@ The **Pairings** table displays **Tutor, Subject, When, Room, Tutees, Actions**:
 
 ### Review withdrawals and membership
 
-- **To Do → Withdrawals & Removals:** review self-submitted whole-period withdrawals (approval ends all current-period enrollments for that account) and separate tutor-relayed withdrawals (7-day recall window; staff can cancel before effective time). Decline stale proposals if enrollment ownership or scope changed.
-- **To Do → Tutor Status Requests** & **People → Crew**: review opt-out requests (approvable only after 7 days) and reentry requests (no wait). After approving a tutor opt-out, use the explicit student-requeue action to return affected tutees for matching.
+- **Action Queue → Tutee Withdrawals:** review self-submitted whole-period withdrawals (approval ends all current-period enrollments for that account) and separate tutor-relayed withdrawals (7-day recall window; staff can cancel before effective time). Decline stale proposals if enrollment ownership or scope changed.
+- **Action Queue → Tutor Status** & **Directory → Crew**: review opt-out requests (approvable only after 7 days) and reentry requests (no wait). After approving a tutor opt-out, use the explicit student-requeue action to return affected tutees for matching.
 
 ### Review records and reports
 
@@ -497,7 +497,7 @@ The **Pairings** table displays **Tutor, Subject, When, Room, Tutees, Actions**:
 
 ### Management registration codes
 
-Open **People → Registration Codes** to issue, inspect, export, or revoke **Tutor**, **Crew**, **Admin**, and **Coordinator** codes (no **Head** code exists; use leadership transfer). Admin/Head issue directly; Coordinators can propose Tutor/Crew codes only.
+Open **Directory → Registration Codes** to issue, inspect, export, or revoke **Tutor**, **Crew**, **Admin**, and **Coordinator** codes (no **Head** code exists; use leadership transfer). Admin/Head issue directly; Coordinators can propose Tutor/Crew codes only.
 
 - **Automatic email delivery:** email-bound 5-character codes (manual Admin/Head issuance, accepted tutor applications, and accepted Crew applications) are emailed automatically best-effort after commit.
 - **List columns & source provenance:** each row shows **Source** badges (**Interview**, **Accepted application**, **Crew application**, or manual), **Issued By**, **Bound to** email, status, and a **View application** link where applicable.

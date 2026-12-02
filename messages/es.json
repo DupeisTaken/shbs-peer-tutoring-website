@@ -945,11 +945,11 @@
     "nav": {
       "sections": {
         "home": "Inicio",
-        "toDo": "Pendientes",
+        "toDo": "Cola de revisión",
         "toDoReadOnly": "Solicitudes",
-        "people": "Personas",
+        "people": "Directorio",
         "sessions": "Sesiones",
-        "setup": "Configuración del programa",
+        "setup": "Configuración",
         "reportsData": "Informes y datos"
       },
       "links": {
@@ -973,9 +973,9 @@
         "policyDocuments": "Documentos de políticas",
         "auditLog": "Registro de auditoría",
         "usersRoles": "Usuarios y roles",
-        "tutorRequests": "Solicitudes de estado de tutor",
+        "tutorRequests": "Estado de tutores",
         "registrationCodes": "Códigos de registro",
-        "tuteeRequests": "Bajas y retiros",
+        "tuteeRequests": "Bajas de estudiantes",
         "reports": "Informes",
         "sessionFlags": "Avisos de asistencia",
         "crew": "Ronda",
@@ -1064,11 +1064,11 @@
         "openApplications": "Solicitudes de tutores",
         "cardsToReview": "Tarjetas de disciplina",
         "recentSurveys": "Envíos recientes",
-        "tutorRequests": "Cambios de estado de tutores",
+        "tutorRequests": "Estado de tutores",
         "tuteeRequests": "Bajas de estudiantes",
         "sessionFlags": "Alertas de asistencia",
         "crewApplications": "Solicitudes de Crew",
-        "crewRequests": "Cambios de estado de Crew",
+        "crewRequests": "Estado de Crew",
         "unverifiedSignups": "Registros sin verificar",
         "unmatchedSignups": "Registros sin asignar",
         "signupReviews": "Revisiones de registro",
@@ -1958,7 +1958,7 @@
       "kindCrew": "Ronda"
     },
     "tutorRequests": {
-      "title": "Solicitudes de estado de tutor",
+      "title": "Estado de tutores",
       "help": "Cambios de membresía iniciados por el tutor. Las solicitudes de baja solo pueden aprobarse tras un período de espera de una semana; el personal puede revisar las solicitudes de reincorporación de inmediato y surten efecto tras su aprobación.",
       "kind": {
         "OPT_OUT": "Darse de baja",
@@ -1976,7 +1976,7 @@
       "requeueDismiss": "Ahora no"
     },
     "tuteeRequests": {
-      "title": "Bajas y retiros",
+      "title": "Bajas de estudiantes",
       "help": "Bajas de alumnos (transmitidas por un tutor, con 7 días para retractarse) y alumnos retirados actualmente (baja voluntaria o por disciplina).",
       "kind": {
         "VOLUNTARY": "Baja",

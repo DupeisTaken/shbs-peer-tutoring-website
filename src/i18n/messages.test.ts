@@ -729,14 +729,17 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     expect(en.admin.activity.counters.openApplications).toBe(
       "Tutor Applications",
     );
-    expect(en.admin.activity.counters.tutorRequests).toBe(
-      "Tutor Status Requests",
-    );
+    expect(en.admin.nav.sections.home).toBe("Home");
+    expect(en.admin.nav.sections.toDo).toBe("Action Queue");
+    expect(en.admin.nav.sections.toDoReadOnly).toBe("Requests");
+    expect(en.admin.nav.sections.people).toBe("Directory");
+    expect(en.admin.nav.sections.sessions).toBe("Sessions");
+    expect(en.admin.nav.sections.setup).toBe("Configuration");
+    expect(en.admin.nav.sections.reportsData).toBe("Reports & Data");
+    expect(en.admin.activity.counters.tutorRequests).toBe("Tutor Status");
     expect(en.admin.activity.counters.tuteeRequests).toBe("Tutee Withdrawals");
     expect(en.admin.activity.counters.cardsToReview).toBe("Discipline Cards");
-    expect(en.admin.activity.counters.crewRequests).toBe(
-      "Crew Status Requests",
-    );
+    expect(en.admin.activity.counters.crewRequests).toBe("Crew Status");
     expect(en.admin.activity.counters.accountAppeals).toBe("Account Appeals");
     expect(en.admin.activity.panels.tuteeRequests.title).toBe(
       "Pending Tutee Withdrawals",

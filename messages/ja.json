@@ -953,11 +953,11 @@
     "nav": {
       "sections": {
         "home": "ホーム",
-        "toDo": "対応待ち",
+        "toDo": "対応キュー",
         "toDoReadOnly": "申請",
-        "people": "メンバー",
+        "people": "名簿・アカウント",
         "sessions": "セッション",
-        "setup": "プログラム構成",
+        "setup": "プログラム設定",
         "reportsData": "レポートとデータ"
       },
       "links": {
@@ -967,7 +967,7 @@
         "program": "プログラム設定",
         "tutorRoster": "チューター名簿",
         "tutorApplications": "チューター応募",
-        "tutorRequests": "チューター状態申請",
+        "tutorRequests": "チューター状態",
         "tutorMeetings": "チューターミーティング",
         "serviceHours": "奉仕時間",
         "hourAdjustments": "時間調整",
@@ -983,7 +983,7 @@
         "auditLog": "監査ログ",
         "usersRoles": "ユーザーと権限",
         "registrationCodes": "登録コード",
-        "tuteeRequests": "離脱と削除",
+        "tuteeRequests": "生徒の離脱",
         "reports": "レポート",
         "sessionFlags": "出席フラグ",
         "crew": "巡回班",
@@ -1071,12 +1071,12 @@
         "pendingSignups": "保留中の申請",
         "openApplications": "チューター応募",
         "cardsToReview": "規律カード",
-        "tutorRequests": "チューター状態申請",
+        "tutorRequests": "チューター状態",
         "recentSurveys": "最近の提出",
-        "tuteeRequests": "生徒の離脱申請",
+        "tuteeRequests": "生徒の離脱",
         "sessionFlags": "出席フラグ",
         "crewApplications": "クルー応募",
-        "crewRequests": "クルー状態申請",
+        "crewRequests": "クルー状態",
         "unverifiedSignups": "未確認の申請",
         "unmatchedSignups": "未割り当ての申請",
         "signupReviews": "申請の確認",
@@ -1458,7 +1458,7 @@
       "kindCrew": "巡回班"
     },
     "tutorRequests": {
-      "title": "チューター状態申請",
+      "title": "チューター状態",
       "help": "チューターからの会員変更申請です。離脱申請は1週間のクールダウン後にのみ承認できます。復帰申請はすぐに審査でき、承認後に有効になります。",
       "kind": {
         "OPT_OUT": "離脱",
@@ -1976,7 +1976,7 @@
       "tableEmpty": "カードはまだありません。"
     },
     "tuteeRequests": {
-      "title": "離脱と削除",
+      "title": "生徒の離脱",
       "help": "（チューターが代理提出し、7日間の撤回期間がある）生徒の離脱と、現在削除されている生徒（自主離脱または懲戒削除）。",
       "kind": {
         "VOLUNTARY": "離脱",

@@ -953,11 +953,11 @@
     "nav": {
       "sections": {
         "home": "Accueil",
-        "toDo": "À faire",
+        "toDo": "File d'actions",
         "toDoReadOnly": "Demandes",
-        "people": "Personnes",
+        "people": "Annuaire",
         "sessions": "Séances",
-        "setup": "Configuration du programme",
+        "setup": "Configuration",
         "reportsData": "Rapports et données"
       },
       "links": {
@@ -967,7 +967,7 @@
         "program": "Paramètres du programme",
         "tutorRoster": "Liste des tuteurs",
         "tutorApplications": "Candidatures tuteurs",
-        "tutorRequests": "Demandes de statut de tuteur",
+        "tutorRequests": "Statut des tuteurs",
         "tutorMeetings": "Réunions tuteurs",
         "serviceHours": "Heures de service",
         "hourAdjustments": "Ajustements d'heures",
@@ -983,7 +983,7 @@
         "auditLog": "Journal d'audit",
         "usersRoles": "Utilisateurs & rôles",
         "registrationCodes": "Codes d'inscription",
-        "tuteeRequests": "Départs & retraits",
+        "tuteeRequests": "Départs d'élèves",
         "reports": "Rapports",
         "sessionFlags": "Signalements de présence",
         "crew": "Ronde",
@@ -1071,12 +1071,12 @@
         "pendingSignups": "Inscriptions en attente",
         "openApplications": "Candidatures de tuteurs",
         "cardsToReview": "Cartes de discipline",
-        "tutorRequests": "Demandes de statut tuteur",
+        "tutorRequests": "Statut des tuteurs",
         "recentSurveys": "Déclarations récentes",
         "tuteeRequests": "Départs d'élèves",
         "sessionFlags": "Signalements de présence",
         "crewApplications": "Candidatures Crew",
-        "crewRequests": "Demandes de statut Crew",
+        "crewRequests": "Statut Crew",
         "unverifiedSignups": "Inscriptions à vérifier",
         "unmatchedSignups": "Inscriptions à associer",
         "signupReviews": "Révisions d'inscription",
@@ -1458,7 +1458,7 @@
       "kindCrew": "Ronde"
     },
     "tutorRequests": {
-      "title": "Demandes de statut de tuteur",
+      "title": "Statut des tuteurs",
       "help": "Demandes de changement d'adhésion initiées par les tuteurs. Les demandes de retrait ne peuvent être approuvées qu'après une semaine de délai de réflexion ; les demandes de réintégration peuvent être examinées immédiatement et prennent effet après approbation.",
       "kind": {
         "OPT_OUT": "Retrait",
@@ -1976,7 +1976,7 @@
       "tableEmpty": "Aucune carte pour l'instant."
     },
     "tuteeRequests": {
-      "title": "Départs & retraits",
+      "title": "Départs d'élèves",
       "help": "Départs de tutorés (relayés par un tuteur, avec 7 jours pour se rétracter) et tutorés actuellement retirés (départ volontaire ou retrait disciplinaire).",
       "kind": {
         "VOLUNTARY": "Départ",

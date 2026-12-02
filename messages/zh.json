@@ -945,9 +945,9 @@
     "nav": {
       "sections": {
         "home": "主页",
-        "toDo": "待办事项",
+        "toDo": "待审队列",
         "toDoReadOnly": "申请",
-        "people": "人员",
+        "people": "人员名册",
         "sessions": "辅导课次",
         "setup": "项目配置",
         "reportsData": "报告与数据"
@@ -973,9 +973,9 @@
         "policyDocuments": "政策文件",
         "auditLog": "审计日志",
         "usersRoles": "用户与角色",
-        "tutorRequests": "辅导伙伴状态申请",
+        "tutorRequests": "辅导伙伴状态",
         "registrationCodes": "注册码",
-        "tuteeRequests": "退出申请与移除",
+        "tuteeRequests": "学习伙伴退出",
         "reports": "报告",
         "sessionFlags": "考勤标记",
         "crew": "巡查队",
@@ -1064,11 +1064,11 @@
         "openApplications": "辅导伙伴申请",
         "cardsToReview": "纪律卡片",
         "recentSurveys": "最近提交",
-        "tutorRequests": "辅导伙伴状态申请",
+        "tutorRequests": "辅导伙伴状态",
         "tuteeRequests": "学习伙伴退出",
         "sessionFlags": "考勤标记",
         "crewApplications": "巡查队申请",
-        "crewRequests": "巡查队状态申请",
+        "crewRequests": "巡查队状态",
         "unverifiedSignups": "待验证报名",
         "unmatchedSignups": "待匹配报名",
         "signupReviews": "报名复核",
@@ -1958,7 +1958,7 @@
       "kindCrew": "巡查队"
     },
     "tutorRequests": {
-      "title": "辅导伙伴状态申请",
+      "title": "辅导伙伴状态",
       "help": "辅导伙伴发起的成员变更申请。退出申请须经过一周冷静期方可审批；重新加入申请可立即审核，审批通过后生效。",
       "kind": {
         "OPT_OUT": "退出",
@@ -1976,7 +1976,7 @@
       "requeueDismiss": "暂不操作"
     },
     "tuteeRequests": {
-      "title": "退出申请与移除",
+      "title": "学习伙伴退出",
       "help": "审核学习伙伴自行提交的退出申请，跟进辅导伙伴代交的退出申请，并管理移除记录。不同来源保留各自的审核规则。",
       "kind": {
         "VOLUNTARY": "退出",
