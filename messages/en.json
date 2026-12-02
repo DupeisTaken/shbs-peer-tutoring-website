@@ -1539,7 +1539,10 @@
       "end": "End",
       "addSlot": "Add Slot",
       "propagationTitle": "Schedule Changes Stay in Sync",
-      "propagationNote": "Changing start or end times updates linked pairings and past attendance (hours and flags recalculate; overlapping edits are blocked). Changing only the weekday leaves past attendance as is.",
+      "propagationNote": "Choose whether a time change updates only current and future schedules or also corrects past attendance. Tutor and room conflicts still prevent saving. Changing only the weekday leaves past attendance unchanged.",
+      "preserveHistory": "Preserve past attendance and completed periods",
+      "preserveHistoryHelp": "Update current and future linked schedules. Past attendance, service hours, attendance flags and completed periods stay unchanged.",
+      "correctHistoryHelp": "Correct linked schedules in all periods and past attendance. Service hours and attendance flags recalculate; overlapping changes are blocked.",
       "colLabel": "Label",
       "colDay": "Day",
       "colTime": "Time",
@@ -1566,7 +1569,7 @@
       "hidePeriods": "Hide blocked periods",
       "blockCount": "{count, plural, one {# blocked period} other {# blocked periods}}",
       "noBlocks": "No blocked periods",
-      "recurringHelp": "These periods repeat every week, in the program time zone.",
+      "recurringHelp": "Optional recurring weekly blocks for pairing scheduling (program time zone). One-off sessions and entered attendance are not restricted.",
       "noBlocksHelp": "No recurring blocks are set. Existing bookings still apply.",
       "noReason": "No reason provided",
       "addPeriod": "Add Blocked Period",
@@ -1598,11 +1601,11 @@
       "confirmDeleteRoom": "Delete Room “{name}”?",
       "viewerHelp": "View recurring blocked periods. Your account cannot change room availability.",
       "coordinatorHelp": "Request additions, edits or removals. An Admin or Head must approve each request before room availability changes.",
-      "adminHelp": "Add, edit or remove recurring blocks. Overlapping blocks and conflicts with current bookings are not allowed.",
+      "adminHelp": "Choose available catalog time slots or add optional recurring blocked periods for weekly pairings. Conflicts with current recurring bookings are not allowed.",
       "loading": "Loading rooms…",
       "retry": "Try again",
       "title": "Rooms",
-      "description": "Add classrooms and mark recurring periods when they can't be used. Blocked periods show up on the pairings room grid.",
+      "description": "Add classrooms, choose which catalog time slots they allow for recurring pairings, and optionally add recurring blocked periods. Restrictions show up on the pairings room grid.",
       "deleteRoom": "Delete Room",
       "colName": "Name",
       "colBlackouts": "Blackout Periods",
@@ -1619,7 +1622,18 @@
       "empty": "No rooms yet.",
       "deleteConsequence": "This removes the room and its blocked periods. Rooms currently used by pairings cannot be deleted.",
       "deleteRequestConsequence": "This submits a deletion request for management review. The room and its assignments remain unchanged until approval.",
-      "editDetails": "Edit details"
+      "editDetails": "Edit details",
+      "availableSlotsTitle": "Available Time Slots",
+      "availableSlotsHelp": "Choose whether recurring weekly pairings can use any catalog time slot or only selected ones. One-off sessions and entered attendance are not restricted.",
+      "allSlotsOption": "All catalog time slots",
+      "selectedSlotsOption": "Only selected time slots",
+      "allSlotsAllowed": "All time slots",
+      "allowedSlotCount": "{count, plural, one {# available time slot} other {# available time slots}}",
+      "selectedSlotsSummary": "{selected} of {total} time slots selected",
+      "selectAllSlots": "Select all",
+      "clearAllSlots": "Clear all",
+      "noCatalogSlots": "No active time slots in the catalog yet.",
+      "saveAvailability": "Save available slots"
     },
     "courses": {
       "title": "Subjects & Levels",
@@ -3759,6 +3773,7 @@
         "active": "Active",
         "dayOfWeek": "Day of week",
         "startMin": "Start time",
+        "preserveHistory": "Preserve past attendance and completed periods",
         "endMin": "End time",
         "date": "Date",
         "endDate": "End date (inclusive)",
@@ -3887,7 +3902,9 @@
         "from": "Start date",
         "to": "End date",
         "originalFrom": "Previous start date",
-        "originalTo": "Previous end date"
+        "originalTo": "Previous end date",
+        "restrictToAllowedSlots": "Limit to selected time slots",
+        "allowedSlotIds": "Available time slots"
       },
       "values": {
         "ACTIVE": "Active",
@@ -4130,7 +4147,8 @@
         "student_setCalendarHoliday": "Add a school holiday date range",
         "student_updateCalendarHoliday": "Edit a school holiday date range",
         "student_resetCalendarHoliday": "Reset a school holiday date range",
-        "home_setAboutMode": "Switch About page mode"
+        "home_setAboutMode": "Switch About page mode",
+        "admin_updateRoomAvailability": "Update room available time slots"
       },
       "decisionRequestHelp": "Approve runs the proposed action above. Decline cancels this proposal without changing anything. A short note is required.",
       "confirmPassword": "Confirm your account password",
@@ -4405,7 +4423,8 @@
         "MonthlyHoursReport": "Monthly service-hours report",
         "SchoolHoursSchedule": "School report schedule",
         "SchoolHoursReport": "Individual school-hours report",
-        "ProgramCalendarPolicyRevision": "Tutoring date policy revision"
+        "ProgramCalendarPolicyRevision": "Tutoring date policy revision",
+        "RoomAllowedSlot": "Room available time slot"
       },
       "fields": {
         "importedAt": "Import time",
@@ -4673,6 +4692,7 @@
         "sourceQuarter": "Source program period",
         "startDate": "Start date",
         "startMin": "Start time",
+        "preserveHistory": "Preserve past attendance and completed periods",
         "state": "Record state",
         "status": "Status",
         "subject": "Subject",
@@ -4801,7 +4821,9 @@
         "schoolHoursReport": "School report",
         "schedulingEffect": "Scheduling effect",
         "tutoringPauseSuppressed": "Regular tutoring paused",
-        "recipientLabels": "Recipient labels"
+        "recipientLabels": "Recipient labels",
+        "restrictToAllowedSlots": "Limit to selected time slots",
+        "allowedSlotIds": "Available time slots"
       },
       "enums": {
         "Role": {

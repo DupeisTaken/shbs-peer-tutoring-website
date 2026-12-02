@@ -1064,8 +1064,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "A shared slot is timetable configuration, not a dated attendance record. Review dependent schedules when changing it; historical actual lesson evidence retains its own recorded values.",
-        "共享时间段属于课表配置，并非特定日期出勤记录。变更时须审阅依赖排课；历史实际课程证据保留自身记录值。",
+        "Edit defaults to Preserve past attendance and completed periods. Linked current assignments follow the new timetable without rewriting recorded attendance or hours. Separately agreed sessions and pending offers still keep their conflict protection. Uncheck this option only when deliberately correcting linked historical attendance.",
+        "编辑时默认勾选保留历史出勤和已结束周期。当前周期中关联的配对按新课表调整，已记录的出勤和时数保持不变。另行协商的课程及待回复提议仍受冲突检查保护。仅在确需修正关联历史出勤时取消勾选。",
       ),
     ],
     troubleshooting: [
@@ -1119,10 +1119,10 @@ export const managementArticles: HelpArticle[] = [
         ),
       ],
       [
-        t("Mark unavailability", "标记不可用"),
+        t("Configure availability and blocked periods", "配置可用时间段与禁用时段"),
         t(
-          "Choose Edit details, then Add blocked period. Enter Day, Start time, End time and optional Reason, check the named room and range, then choose Save blocked period or the Coordinator's Submit request. Use Edit period for an existing block and review removal separately.",
-          "选择编辑详情，再选择添加禁用时段。填写星期、开始时间、结束时间及可选理由，核对具体教室和范围，再保存禁用时段；协调员选择提交申请。已有时段使用编辑时段，移除需单独审阅。",
+          "Choose Edit details. Under Available Time Slots, choose either All catalog time slots or Only selected time slots and save your selection. Under Unavailable Periods, optionally add, edit or remove recurring weekly blocked periods with Day, Start time, End time and Reason. Coordinators submit changes for Admin/Head approval.",
+          "选择编辑详情。在可用时间段中选择全部目录时间段或仅所选时间段并保存。在不可用时段中，可按需添加、编辑或移除每周重复的禁用时段并填写星期、起止时间与原因。协调员提交后由管理员或负责人审批。",
         ),
       ],
       [
@@ -1139,8 +1139,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Planned allocation uses room capacity and booking constraints. Actual lesson location is recorded separately in attendance. Inspect the full room reader when a compact grid cell cannot show every detail.",
-        "计划分配使用教室容量及预约约束。实际辅导地点在出勤中单独记录。紧凑网格无法显示全部细节时，应打开完整教室详情。",
+        "Available time slots and recurring blocked periods apply to recurring weekly pairing scheduling and automatic allocation only; one-off reschedules, extra sessions and entered attendance are not restricted. Actual lesson location is recorded separately in attendance. Inspect the full room reader when a compact grid cell cannot show every detail.",
+        "可用时间段与每周禁用时段仅适用于每周固定配对排课与自动分配教室；单次调课、加课及已录入的出勤不受限制。实际辅导地点在出勤中单独记录。紧凑网格无法显示全部细节时，应打开完整教室详情。",
       ),
     ],
     troubleshooting: [

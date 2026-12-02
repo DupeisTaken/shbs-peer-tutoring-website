@@ -285,6 +285,7 @@ export async function proposalAuthority(
   if (slot?.active === false && input.active === true)
     restoresArchivedRecord = true;
   const changesRecordedSlotAttendance =
+    input.preserveHistory !== true &&
     !!slot &&
     (slot.startMin !== input.startMin || slot.endMin !== input.endMin) &&
     (await slotAttendance(client, String(input.id))).some(
@@ -889,7 +890,11 @@ export async function proposalTargets(
     }
   }
   if (automaticRoomIntent) ids.delete("Room");
-  if (operation === "admin.updateTimeSlot" && includeAuthorityContext) {
+  if (
+    operation === "admin.updateTimeSlot" &&
+    includeAuthorityContext &&
+    fields.preserveHistory !== true
+  ) {
     const sessions = await slotAttendance(client, z.string().parse(fields.id));
     if (sessions.length) {
       ids.set("Session", new Set(sessions.map((session) => session.id)));
@@ -1294,6 +1299,7 @@ export async function proposalTargets(
     ["Tutee", "TuteeRemovalRequest", "tuteeId"],
     ["Tutee", "DisciplinaryCard", "tuteeId"],
     ["TimeSlot", "Pairing", "timeSlotId"],
+    ["Room", "RoomAllowedSlot", "roomId"],
     ["Room", "RoomUnavailability", "roomId"],
     ["TutorMeeting", "MeetingAttendance", "meetingId"],
     ["NewsPost", "NewsTranslation", "postId"],
@@ -1320,7 +1326,14 @@ export async function proposalTargets(
       const rows = await client.$queryRaw<unknown[]>(
         Prisma.sql`SELECT ${Prisma.raw(childFields)} AS record FROM ${Prisma.raw('"' + child + '"')} t WHERE ${Prisma.raw('"' + field + '"')} IN (${Prisma.join([...values])}) ORDER BY to_jsonb(t)::text`,
       );
-      if (!["TuteeRequestInvalidity", "LegacySignupDecline"].includes(child) || rows.length)
+      if (
+        ![
+          "TuteeRequestInvalidity",
+          "LegacySignupDecline",
+          "RoomAllowedSlot",
+        ].includes(child) ||
+        rows.length
+      )
         targets[`${parent}.${child}`] = rows;
     }
   }

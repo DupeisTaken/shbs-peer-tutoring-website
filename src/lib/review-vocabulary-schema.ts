@@ -903,6 +903,7 @@ export const reviewSchema = {
       "sessions",
       "tutorAvailabilities",
       "tuteeAvailabilities",
+      "allowedRooms",
     ],
   },
   TutorAvailability: {
@@ -929,12 +930,22 @@ export const reviewSchema = {
       "name",
       "programOrder",
       "patrolOrder",
+      "restrictToAllowedSlots",
       "pairings",
       "createdAt",
+      "allowedSlots",
       "unavailabilities",
       "sessions",
       "patrolObservations",
     ],
+  },
+  RoomAllowedSlot: {
+    references: {
+      roomId: "Room",
+      slotId: "TimeSlot",
+    },
+    enums: {},
+    fields: ["roomId", "slotId", "room", "slot", "createdAt"],
   },
   RoomUnavailability: {
     references: {
@@ -3265,6 +3276,7 @@ export const reviewFieldKeys = [
   "resolvedAt",
   "resolvedById",
   "restricted",
+  "restrictToAllowedSlots",
   "reviewedAt",
   "reviewedById",
   "reviewNote",

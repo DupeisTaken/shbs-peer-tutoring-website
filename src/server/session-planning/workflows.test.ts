@@ -445,7 +445,7 @@ describe("scheduled program refresh boundary", () => {
     expect(restored.revision).toBeGreaterThan(suppressed.revision);
   });
 
-  it("does not restore a suppressed dated commitment across a new room blackout", async () => {
+  it("allows restoring a suppressed dated commitment across a recurring room blackout", async () => {
     const original = await source();
     const room = await db.room.create({ data: { name: "Synthetic boundary room" } });
     await db.sessionPlanCohort.update({ where: { id: original.id }, data: { roomId: room.id, rescheduled: true } });
@@ -454,9 +454,6 @@ describe("scheduled program refresh boundary", () => {
     await ensureSessionPlanningWindow(db, now);
     await db.roomUnavailability.create({ data: { roomId: room.id, dayOfWeek: 1, startMin: 900, endMin: 945 } });
     await cutoff(new Date("2026-10-30T00:00:00Z"), "CANCELLED");
-    await ensureSessionPlanningWindow(db, now);
-    expect((await stored(original.id)).refreshSuppressed).toBe(true);
-    await db.roomUnavailability.deleteMany({ where: { roomId: room.id } });
     await ensureSessionPlanningWindow(db, now);
     expect((await stored(original.id)).refreshSuppressed).toBe(false);
   });
@@ -1753,19 +1750,45 @@ describe("automatic dated-room review", () => {
       ...overrides,
     });
   }
-  it("skips blocked rooms in program order and creates no reservation or consent", async () => {
+  it("skips physically occupied rooms in program order while permitting recurring-blocked rooms for one-off extras", async () => {
     await db.room.createMany({
       data: [
-        { id: "blocked", name: "A", programOrder: 0 },
-        { id: "available", name: "B", programOrder: 1 },
+        { id: "occupied", name: "A", programOrder: 0 },
+        { id: "blocked-only", name: "B", programOrder: 1 },
       ],
     });
+    await db.tutor.create({
+      data: { id: "extra-other-tutor", englishName: "Other Tutor" },
+    });
+    await db.tutee.create({
+      data: {
+        id: "extra-other-tutee",
+        englishName: "Other Learner",
+        status: "ACTIVE",
+        intakeTermId: "planning-term",
+      },
+    });
+    await db.pairing.create({
+      data: {
+        id: "extra-other-pairing",
+        termId: "planning-term",
+        tutorId: "extra-other-tutor",
+        subject: "Physics",
+        dayOfWeek: 2,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        roomMode: "FIXED",
+        roomId: "occupied",
+        tutees: { create: { tuteeId: "extra-other-tutee" } },
+      },
+    });
     await db.roomUnavailability.create({
-      data: { roomId: "blocked", dayOfWeek: 2, startMin: 890, endMin: 960 },
+      data: { roomId: "blocked-only", dayOfWeek: 2, startMin: 890, endMin: 960 },
     });
     const before = await db.sessionPlanCohort.count();
     expect(await preview()).toEqual({
-      roomId: "available",
+      roomId: "blocked-only",
       roomName: "B",
       online: false,
     });
@@ -1803,12 +1826,30 @@ describe("automatic dated-room review", () => {
       ],
     });
     const allocation = await preview();
-    await db.roomUnavailability.create({
+    await db.tutor.create({
+      data: { id: "race-other-tutor", englishName: "Race Tutor" },
+    });
+    await db.tutee.create({
       data: {
-        roomId: allocation.roomId!,
+        id: "race-other-tutee",
+        englishName: "Race Learner",
+        status: "ACTIVE",
+        intakeTermId: "planning-term",
+      },
+    });
+    await db.pairing.create({
+      data: {
+        id: "race-other-pairing",
+        termId: "planning-term",
+        tutorId: "race-other-tutor",
+        subject: "Biology",
         dayOfWeek: 2,
-        startMin: 890,
-        endMin: 960,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        roomMode: "FIXED",
+        roomId: allocation.roomId!,
+        tutees: { create: { tuteeId: "race-other-tutee" } },
       },
     });
     const cohort = await source();
@@ -1822,7 +1863,7 @@ describe("automatic dated-room review", () => {
         scope: "ALL",
         kind: "EXTRA",
       }),
-    ).rejects.toThrow("room is blocked");
+    ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(await db.sessionPlanningRequest.count()).toBe(0);
     expect((await preview()).roomId).toBe("room-b");
   });
@@ -2982,17 +3023,54 @@ describe("publication and scoped attendance", () => {
       where: { id: participantId },
     });
     // The ordinary room was released while the lesson was tombstoned. The
-    // learner's exact prior agreement still retains that room independently.
+    // learner's exact prior agreement still retains that room independently;
+    // a competing dated physical booking in that room prevents restoration until cleared.
     await db.pairing.update({
       where: { id: "planning-pairing" },
       data: { roomId: null, roomMode: "NONE" },
     });
-    const blackout = await db.roomUnavailability.create({
+    await db.tutor.create({
+      data: { id: "tombstone-other-tutor", englishName: "Competing Tutor" },
+    });
+    await db.tutee.create({
       data: {
-        roomId: room.id,
-        dayOfWeek: 1,
+        id: "tombstone-other-tutee",
+        englishName: "Competing Learner",
+        status: "ACTIVE",
+        intakeTermId: "planning-term",
+      },
+    });
+    const competingPlan = await db.sessionPlan.create({
+      data: {
+        generationKey: "tombstone-competing-dated-plan",
+        tutorId: "tombstone-other-tutor",
+        termId: "planning-term",
+        originalDate: original.date,
+        timeZone: "Asia/Shanghai",
+        kind: "EXTRA",
+        sourceFingerprint: "tombstone-competing",
+      },
+    });
+    const competingCohort = await db.sessionPlanCohort.create({
+      data: {
+        planId: competingPlan.id,
+        date: original.date,
         startMin: original.startMin,
         endMin: original.endMin,
+        startsAt: original.startsAt,
+        endsAt: original.endsAt,
+        roomId: room.id,
+        online: false,
+        rescheduled: true,
+      },
+    });
+    await db.sessionPlanParticipant.create({
+      data: {
+        planId: competingPlan.id,
+        cohortId: competingCohort.id,
+        tuteeId: "tombstone-other-tutee",
+        status: "SCHEDULED",
+        scheduleOverride: true,
       },
     });
     await ensureSessionPlanningWindow(db, now);
@@ -3017,7 +3095,14 @@ describe("publication and scoped attendance", () => {
         ),
       ),
     ).rejects.toMatchObject({ code: "CONFLICT" });
-    await db.roomUnavailability.delete({ where: { id: blackout.id } });
+    await db.sessionPlanCohort.update({
+      where: { id: competingCohort.id },
+      data: { status: "CANCELLED" },
+    });
+    await db.sessionPlanParticipant.updateMany({
+      where: { planId: competingPlan.id },
+      data: { status: "CANCELLED" },
+    });
     const sibling = await db.sessionPlanCohort.create({
       data: {
         planId: original.planId,
@@ -3542,13 +3627,15 @@ describe("publication and scoped attendance", () => {
       startMin: 900,
       endMin: 945,
     };
+    // Recurring room blocks govern recurring weekly pairings only; pending
+    // one-off offers and agreed extra sessions do not block saving a blackout.
     await expect(
       db.$transaction((tx) => assertRoomBlackoutAvailable(tx, blackout)),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    ).resolves.toBeUndefined();
     await respond(extra.id, one, "ACCEPT");
     await expect(
       db.$transaction((tx) => assertRoomBlackoutAvailable(tx, blackout)),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    ).resolves.toBeUndefined();
     const block = await db.roomUnavailability.create({
       data: { roomId: room.id, dayOfWeek: 4, startMin: 900, endMin: 945 },
     });
@@ -3559,7 +3646,7 @@ describe("publication and scoped attendance", () => {
           excludeBlockId: block.id,
         }),
       ),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    ).resolves.toBeUndefined();
     await expect(
       db.$transaction((tx) =>
         assertRoomBlackoutAvailable(tx, {

@@ -510,6 +510,12 @@ const POLICY_COLUMNS = [
   "ProgramCalendarDay|schedulingEffect|text",
   "SessionPlanParticipant|tutoringPauseSuppressed|bool",
 ] as const;
+const ROOM_ALLOWED_SLOT_COLUMNS = [
+  "Room|restrictToAllowedSlots|bool",
+  "RoomAllowedSlot|createdAt|timestamp",
+  "RoomAllowedSlot|roomId|text",
+  "RoomAllowedSlot|slotId|text",
+] as const;
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -582,6 +588,10 @@ export function assertReviewedRecoverySchema(
   // Notification requirements are an independent, optional JSONB addition.
   if (counts.get(NOTIFICATION_LOCK_COLUMN) === 1) {
     counts.delete(NOTIFICATION_LOCK_COLUMN);
+  }
+  // Per-room catalog time-slot allowlists are reviewed together as an additive bundle.
+  if (ROOM_ALLOWED_SLOT_COLUMNS.every((col) => counts.get(col) === 1)) {
+    for (const col of ROOM_ALLOWED_SLOT_COLUMNS) counts.delete(col);
   }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.

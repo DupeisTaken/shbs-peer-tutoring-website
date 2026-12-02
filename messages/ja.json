@@ -1539,7 +1539,10 @@
       "end": "終了",
       "addSlot": "スロットを追加",
       "propagationTitle": "スケジュール変更は自動で同期されます",
-      "propagationNote": "開始・終了時刻を変更すると、関連する予定と統合出席ブロック全体が更新されます。記録済みの日付は変わらず、奉仕時間、出席フラグ、関連する減算が再評価されます。同じチューターの同じ日にある別の記録済みブロックと重なる変更は拒否されます。曜日だけを変更しても、記録済みの出席時刻は変わりません。",
+      "propagationNote": "時刻変更を現在および今後の予定のみに反映するか、過去の出席記録も修正するかを選択してください。チューターや教室の競合がある場合は保存できません。曜日のみの変更では過去の出席記録は変わりません。",
+      "preserveHistory": "過去の出席記録と終了済み期間を保持する",
+      "preserveHistoryHelp": "現在および今後の関連予定を更新します。過去の出席、奉仕時間、出席フラグ、終了済み期間の記録は変更されません。",
+      "correctHistoryHelp": "全期間の関連予定と過去の出席記録を修正します。奉仕時間と出席フラグが再計算され、重複する変更はブロックされます。",
       "colLabel": "ラベル",
       "colDay": "曜日",
       "colTime": "時間",
@@ -1566,7 +1569,7 @@
       "hidePeriods": "利用不可時間を閉じる",
       "blockCount": "利用不可時間：{count} 件",
       "noBlocks": "利用不可時間なし",
-      "recurringHelp": "プログラムのタイムゾーンで毎週繰り返されます。",
+      "recurringHelp": "毎週の定期ペアリング向けの任意の利用不可時間帯（プログラムのタイムゾーン）。単発セッションや記録済みの出席には適用されません。",
       "noBlocksHelp": "毎週の利用制限はありません。既存の予約は引き続き有効です。",
       "noReason": "理由なし",
       "addPeriod": "利用不可時間を追加",
@@ -1598,11 +1601,11 @@
       "confirmDeleteRoom": "教室「{name}」を削除しますか？",
       "viewerHelp": "毎週の利用不可時間を確認できます。このアカウントでは変更できません。",
       "coordinatorHelp": "追加・編集・解除を申請できます。AdminまたはHeadの承認後に反映されます。",
-      "adminHelp": "毎週の利用不可時間を追加・編集・解除できます。時間帯の重複や現在の予約との競合は許可されません。",
+      "adminHelp": "毎週の定期ペアリング向けに利用可能な時間枠を選択するか、任意の利用不可時間帯を追加します。現在の定期予約と競合する設定は保存できません。",
       "loading": "教室を読み込み中…",
       "retry": "再試行",
       "title": "部屋",
-      "description": "教室を追加し、使用不可の繰り返し時間帯をマークします。ブロックされた時間帯はペアリングの部屋グリッドに表示されます。",
+      "description": "教室を追加し、毎週の定期ペアリングで許可するカタログ時間枠を選択して、必要に応じて定期的な利用不可時間帯を設定します。",
       "deleteRoom": "部屋を削除",
       "colName": "名前",
       "colBlackouts": "使用不可期間",
@@ -1619,7 +1622,18 @@
       "empty": "部屋はまだありません。",
       "deleteConsequence": "This removes the room and its blocked periods. Rooms currently used by pairings cannot be deleted.",
       "deleteRequestConsequence": "This submits a deletion request for management review. The room and its assignments remain unchanged until approval.",
-      "editDetails": "詳細を編集"
+      "editDetails": "詳細を編集",
+      "availableSlotsTitle": "利用可能な時間枠",
+      "availableSlotsHelp": "毎週の定期ペアリングでカタログ内のすべての時間枠を使うか、選択した時間枠のみを許可するかを設定します。単発セッションや記録済みの出席には制限されません。",
+      "allSlotsOption": "すべてのカタログ時間枠",
+      "selectedSlotsOption": "選択した時間枠のみ",
+      "allSlotsAllowed": "すべての時間枠",
+      "allowedSlotCount": "利用可能な時間枠 {count} 件",
+      "selectedSlotsSummary": "{total} 件中 {selected} 件の時間枠を選択中",
+      "selectAllSlots": "すべて選択",
+      "clearAllSlots": "すべて解除",
+      "noCatalogSlots": "カタログに有効な時間枠がまだありません。",
+      "saveAvailability": "利用可能な時間枠を保存"
     },
     "courses": {
       "title": "科目とレベル",
@@ -3759,6 +3773,7 @@
         "active": "有効",
         "dayOfWeek": "曜日",
         "startMin": "開始時刻",
+        "preserveHistory": "過去の出席記録と終了済み期間を保持する",
         "endMin": "終了時刻",
         "date": "日付",
         "endDate": "終了日（当日を含む）",
@@ -3887,7 +3902,9 @@
         "from": "開始日",
         "to": "終了日",
         "originalFrom": "変更前の開始日",
-        "originalTo": "変更前の終了日"
+        "originalTo": "変更前の終了日",
+        "restrictToAllowedSlots": "選択した時間枠のみに制限",
+        "allowedSlotIds": "利用可能な時間枠"
       },
       "values": {
         "ACTIVE": "有効",
@@ -4130,7 +4147,8 @@
         "student_setCalendarHoliday": "学校の休暇期間を追加",
         "student_updateCalendarHoliday": "学校の休暇期間を編集",
         "student_resetCalendarHoliday": "学校の休暇期間を通常に戻す",
-        "home_setAboutMode": "紹介ページの表示モードを切り替え"
+        "home_setAboutMode": "紹介ページの表示モードを切り替え",
+        "admin_updateRoomAvailability": "教室の利用可能な時間枠を更新"
       },
       "decisionRequestHelp": "「承認して適用」は、元の申請を却下する操作も含め、提案された操作を実行します。「フィードバックを付けて却下」は、この提案を却下し、変更を行いません。どちらの場合も判断の理由を備考に記入してください。",
       "confirmPassword": "アカウントのパスワードを確認",
@@ -4405,7 +4423,8 @@
         "MonthlyHoursReport": "月次サービス時間レポート",
         "SchoolHoursSchedule": "学校向け報告スケジュール",
         "SchoolHoursReport": "学校向け個人奉仕時間報告",
-        "ProgramCalendarPolicyRevision": "指導日ルールの改訂履歴"
+        "ProgramCalendarPolicyRevision": "指導日ルールの改訂履歴",
+        "RoomAllowedSlot": "教室の利用可能な時間枠"
       },
       "fields": {
         "importedAt": "インポート日時",
@@ -4673,6 +4692,7 @@
         "sourceQuarter": "移行元のプログラム期",
         "startDate": "開始日",
         "startMin": "開始時刻",
+        "preserveHistory": "過去の出席記録と終了済み期間を保持する",
         "state": "記録の状態",
         "status": "ステータス",
         "subject": "科目",
@@ -4801,7 +4821,9 @@
         "schoolHoursReport": "学校向け報告",
         "schedulingEffect": "スケジュールへの影響",
         "tutoringPauseSuppressed": "通常の指導は休止中",
-        "recipientLabels": "受信者ラベル"
+        "recipientLabels": "受信者ラベル",
+        "restrictToAllowedSlots": "選択した時間枠のみに制限",
+        "allowedSlotIds": "利用可能な時間枠"
       },
       "enums": {
         "Role": {

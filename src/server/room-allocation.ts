@@ -13,6 +13,7 @@ import { notifyAdmins } from "~/server/notifications/create";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
 import {
   assertPlannedRoomAvailable,
+  isScheduleAllowedByRoom,
   lockPlannedRoomSchedule,
 } from "~/server/room-bookings";
 import type { TransactionDb } from "~/server/transactions";
@@ -34,6 +35,7 @@ export type AllocationSchedule = {
   termId: string;
   tutorId: string;
   tuteeIds: string[];
+  timeSlotId?: string | null;
   dayOfWeek: number;
   startMin: number;
   endMin: number;
@@ -177,7 +179,26 @@ export async function allocateRoom(
     );
   }
   const [rooms, bookings, blocks] = await Promise.all([
-    db.room.findMany({ select: { id: true }, orderBy: { id: "asc" } }),
+    db.room.findMany({
+      select: {
+        id: true,
+        restrictToAllowedSlots: true,
+        allowedSlots: {
+          select: {
+            slotId: true,
+            slot: {
+              select: {
+                active: true,
+                dayOfWeek: true,
+                startMin: true,
+                endMin: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { id: "asc" },
+    }),
     db.pairing.findMany({
       where: {
         AND: [{ id: { notIn: await supersededPairingIds(db) } }],
@@ -211,6 +232,8 @@ export async function allocateRoom(
     }),
   ]);
   const unavailable = new Set(blocks.map((block) => block.roomId));
+  for (const room of rooms)
+    if (!isScheduleAllowedByRoom(room, schedule)) unavailable.add(room.id);
   for (const id of await datedUnavailableRooms(
     db,
     {
@@ -363,6 +386,7 @@ export function roomUnitSchedule(
     id: primary.id,
     termId: primary.termId,
     tutorId: primary.tutorId,
+    timeSlotId: primary.timeSlotId,
     dayOfWeek: primary.dayOfWeek,
     startMin: primary.startMin,
     endMin: primary.endMin,
@@ -487,13 +511,18 @@ export async function notifyRoomShortage(
 export async function allocateSlotCohort(
   db: TransactionDb,
   slot: { id: string; dayOfWeek: number; startMin: number; endMin: number },
+  options: { activeOnly?: boolean } = {},
 ) {
   await lockPlannedRoomSchedule(db);
   const linked = await db.pairing.findMany({
     // A catalog correction never promotes a legacy awaiting placeholder into a
     // confirmed lesson. Only existing confirmed reservations follow its clocks.
     where: {
-        AND: [{ id: { notIn: await supersededPairingIds(db) } }], timeSlotId: slot.id, scheduleConfirmed: true },
+        AND: [{ id: { notIn: await supersededPairingIds(db) } }],
+        timeSlotId: slot.id,
+        scheduleConfirmed: true,
+        ...(options.activeOnly ? { term: { active: true } } : {}),
+    },
     include: roomUnitInclude,
     orderBy: { id: "asc" },
   });
@@ -527,6 +556,7 @@ export async function allocateSlotCohort(
     const primary = unit[0]!;
     await assertPlannedRoomAvailable(db, {
       ...slot,
+      timeSlotId: slot.id,
       roomId: primary.roomId,
       termId: primary.termId,
       excludePairingIds: cohortIds,
@@ -577,6 +607,7 @@ export async function allocateSlotCohort(
     try {
       await assertPlannedRoomAvailable(db, {
         ...slot,
+        timeSlotId: slot.id,
         roomId: primary.roomId,
         termId: primary.termId,
         excludePairingIds: unit.map((row) => row.id),
@@ -603,7 +634,12 @@ export async function allocateSlotCohort(
     const primary = unit[0]!;
     const allocation = await allocateRoom(
       db,
-      { ...roomUnitSchedule(unit), ...slot, scheduleConfirmed: true },
+      {
+        ...roomUnitSchedule(unit),
+        ...slot,
+        timeSlotId: slot.id,
+        scheduleConfirmed: true,
+      },
       {},
       primary,
       { preserveLegacy: true },

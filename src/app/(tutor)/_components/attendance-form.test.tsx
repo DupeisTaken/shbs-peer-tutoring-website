@@ -291,3 +291,12 @@ it("keeps the five rating meanings and labelled actual attendance fields", () =>
       screen.getByLabelText(new RegExp(`^tutor\\.attendance\\.${key}`)),
     ).toBeTruthy();
 });
+it("allows selecting any room in an attendance survey without a room-occupied confirmation prompt", () => {
+  render(tree());
+  const select = screen.getByLabelText<HTMLSelectElement>(
+    "tutor.attendance.roomUsed",
+  );
+  expect(select.disabled).toBe(false);
+  fireEvent.change(select, { target: { value: "room-1" } });
+  expect(select.value).toBe("room-1");
+});

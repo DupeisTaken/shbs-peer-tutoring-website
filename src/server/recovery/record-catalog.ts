@@ -32,6 +32,7 @@ export const RECORD_PRIMARY_KEYS: Readonly<Record<string, readonly string[]>> =
     TutorAvailability: ["tutorId", "slotId"],
     TuteeAvailability: ["tuteeId", "slotId"],
     Room: ["id"],
+    RoomAllowedSlot: ["roomId", "slotId"],
     RoomUnavailability: ["id"],
     PairingCreationRequest: ["actorId", "clientKey"],
     Pairing: ["id"],

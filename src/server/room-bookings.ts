@@ -2,15 +2,13 @@ import { supersededPairingIds } from "./participant-execution";
 import { TRPCError } from "@trpc/server";
 
 import { lockEntity, type TransactionDb } from "~/server/transactions";
-import {
-  datedUnavailableRooms,
-  assertDatedRoomBlackoutAvailable,
-} from "~/server/session-planning/room-occupancy";
+import { datedUnavailableRooms } from "~/server/session-planning/room-occupancy";
 
 type PlannedRoomBooking = {
   preservedPlanIds?: readonly string[];
   roomId: string | null | undefined;
   termId: string;
+  timeSlotId?: string | null;
   dayOfWeek: number;
   startMin: number;
   endMin: number;
@@ -25,6 +23,40 @@ type RoomBlackout = {
   endMin: number;
   excludeBlockId?: string;
 };
+
+type RoomAllowedSlotRule = {
+  restrictToAllowedSlots: boolean;
+  allowedSlots: readonly {
+    slotId: string;
+    slot: {
+      active: boolean;
+      dayOfWeek: number;
+      startMin: number;
+      endMin: number;
+    };
+  }[];
+};
+
+/** Recurring weekly scheduling obeys a room's catalog time-slot allowlist when enabled. */
+export function isScheduleAllowedByRoom(
+  room: RoomAllowedSlotRule,
+  schedule: {
+    timeSlotId?: string | null;
+    dayOfWeek: number;
+    startMin: number;
+    endMin: number;
+  },
+): boolean {
+  if (!room.restrictToAllowedSlots) return true;
+  return room.allowedSlots.some(
+    (entry) =>
+      (schedule.timeSlotId != null && entry.slotId === schedule.timeSlotId) ||
+      (entry.slot.active &&
+        entry.slot.dayOfWeek === schedule.dayOfWeek &&
+        entry.slot.startMin <= schedule.startMin &&
+        entry.slot.endMin >= schedule.endMin),
+  );
+}
 
 /** All planned-room writers share one infrequent lock, including slot propagation and blackouts. */
 export const lockPlannedRoomSchedule = (db: TransactionDb) =>
@@ -74,7 +106,27 @@ export async function assertPlannedRoomAvailable(
     current.endMin === booking.endMin
       ? current.groupId
       : null;
-  const [blackout, pairing] = await Promise.all([
+  const [room, blackout, pairing] = await Promise.all([
+    db.room.findUnique({
+      where: { id: booking.roomId },
+      select: {
+        id: true,
+        restrictToAllowedSlots: true,
+        allowedSlots: {
+          select: {
+            slotId: true,
+            slot: {
+              select: {
+                active: true,
+                dayOfWeek: true,
+                startMin: true,
+                endMin: true,
+              },
+            },
+          },
+        },
+      },
+    }),
     db.roomUnavailability.findFirst({
       where: {
         roomId: booking.roomId,
@@ -100,7 +152,7 @@ export async function assertPlannedRoomAvailable(
     }),
   ]);
 
-  if (blackout) {
+  if (blackout || (room && !isScheduleAllowedByRoom(room, booking))) {
     throw new TRPCError({
       code: "CONFLICT",
       message: "That room is unavailable during the selected time.",
@@ -176,7 +228,75 @@ export async function assertRoomBlackoutAvailable(
       message: "That room already has a planned booking during this time.",
     });
   }
-  await assertDatedRoomBlackoutAvailable(db, blackout);
+  // Recurring room blocks govern recurring weekly pairing scheduling only;
+  // one-off dated sessions and recorded attendance are unrestricted.
+}
+
+/** Validate catalog time-slot allowlist updates against active confirmed recurring pairings. */
+export async function assertRoomAvailabilityChangeAllowed(
+  db: TransactionDb,
+  input: {
+    roomId: string;
+    restrictToAllowedSlots: boolean;
+    allowedSlotIds: readonly string[];
+  },
+): Promise<{ allowedSlotIds: string[] }> {
+  await lockPlannedRoomSchedule(db);
+  const room = await db.room.findUnique({
+    where: { id: input.roomId },
+    select: { id: true },
+  });
+  if (!room)
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message: "This room no longer exists.",
+    });
+  const allowedSlotIds = [...new Set(input.allowedSlotIds)].sort();
+  const slots = allowedSlotIds.length
+    ? await db.timeSlot.findMany({
+        where: { id: { in: allowedSlotIds } },
+        select: {
+          id: true,
+          active: true,
+          dayOfWeek: true,
+          startMin: true,
+          endMin: true,
+        },
+      })
+    : [];
+  if (slots.length !== allowedSlotIds.length)
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "One or more selected time slots no longer exist.",
+    });
+  if (input.restrictToAllowedSlots) {
+    const rule: RoomAllowedSlotRule = {
+      restrictToAllowedSlots: true,
+      allowedSlots: slots.map((slot) => ({ slotId: slot.id, slot })),
+    };
+    const activePairings = await db.pairing.findMany({
+      where: {
+        AND: [{ id: { notIn: await supersededPairingIds(db) } }],
+        roomId: input.roomId,
+        term: { active: true },
+        scheduleConfirmed: true,
+      },
+      select: {
+        id: true,
+        timeSlotId: true,
+        dayOfWeek: true,
+        startMin: true,
+        endMin: true,
+      },
+    });
+    if (activePairings.some((pairing) => !isScheduleAllowedByRoom(rule, pairing)))
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "That room already has a planned booking outside the selected available time slots.",
+      });
+  }
+  return { allowedSlotIds };
 }
 
 /** Read edit/remove targets under the same lock as schedule writers. */
@@ -220,6 +340,7 @@ export async function assertLinkedSlotScheduleAvailable(
     await assertPlannedRoomAvailable(db, {
       roomId: pairing.roomId,
       termId: pairing.termId,
+      timeSlotId: slot.id,
       dayOfWeek: slot.dayOfWeek,
       startMin: slot.startMin,
       endMin: slot.endMin,

@@ -175,6 +175,7 @@ export const APPROVAL_OPERATIONS: Record<string, string> = {
   "admin.deleteTimeSlot": "TimeSlot",
   "admin.createRoom": "Room",
   "admin.updateRoom": "Room",
+  "admin.updateRoomAvailability": "Room",
   "admin.deleteRoom": "Room",
   "admin.createRoomUnavailability": "RoomUnavailability",
   "admin.updateRoomUnavailability": "RoomUnavailability",
