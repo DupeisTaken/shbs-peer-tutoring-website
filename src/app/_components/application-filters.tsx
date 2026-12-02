@@ -8,8 +8,9 @@ import {
   emptyApplicationFilters,
   type ApplicationFilters as Filters,
 } from "~/lib/application-filters";
-import { Button } from "./ui/button";
+import { Button, ChoiceButton } from "./ui/button";
 import { FilterToolbar } from "./ui/patterns";
+import type { InvalidityFilterValue } from "./request-invalidity";
 
 // Native input padding follows the shared control declarations; retain the
 // compact desktop baseline explicitly while leaving touch targets at 44 px.
@@ -21,17 +22,22 @@ const filterSelect =
 export function ApplicationFilters({
   value,
   onChange,
+  invalidity,
+  onInvalidityChange,
   subjects,
   count,
   total,
 }: {
   value: Filters;
   onChange: (value: Filters) => void;
+  invalidity?: InvalidityFilterValue;
+  onInvalidityChange?: (value: InvalidityFilterValue) => void;
   subjects: { id: string; label: string }[];
   count: number;
   total: number;
 }) {
   const t = useTranslations("admin.applications");
+  const invalidityT = useTranslations("requestInvalidity");
   const allT = useTranslations();
   const update = (field: keyof Filters, next: string) =>
     onChange({
@@ -42,9 +48,28 @@ export function ApplicationFilters({
         ? { sort: "COMPLETED_DESC" as const }
         : {}),
     });
-  const active = Object.values(value).some(Boolean);
+  const active =
+    Object.values(value).some(Boolean) ||
+    (invalidity !== undefined && invalidity !== "valid");
   return (
-    <div className="card p-4">
+    <div className="card space-y-3 p-4">
+      {invalidity !== undefined && onInvalidityChange && (
+        <div
+          role="group"
+          aria-label={invalidityT("filterLabel")}
+          className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3"
+        >
+          {(["valid", "invalid", "all"] as const).map((choice) => (
+            <ChoiceButton
+              key={choice}
+              selected={invalidity === choice}
+              onClick={() => onInvalidityChange(choice)}
+            >
+              {invalidityT(`filter.${choice}`)}
+            </ChoiceButton>
+          ))}
+        </div>
+      )}
       <FilterToolbar
         label={t("filters.heading")}
         summary={<p role="status">{t("filters.count", { count, total })}</p>}
@@ -53,7 +78,12 @@ export function ApplicationFilters({
             variant="ghost"
             size="compact"
             disabled={!active}
-            onClick={() => onChange(emptyApplicationFilters)}
+            onClick={() => {
+              onChange(emptyApplicationFilters);
+              if (invalidity !== undefined && invalidity !== "valid") {
+                onInvalidityChange?.("valid");
+              }
+            }}
           >
             {t("filters.reset")}
           </Button>

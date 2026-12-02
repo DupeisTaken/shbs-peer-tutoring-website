@@ -215,6 +215,11 @@ export default function SummaryPage() {
                 <Button
                   size="compact"
                   variant="ghost"
+                  disabled={
+                    view.status === "active" &&
+                    view.activity === "all" &&
+                    !view.search
+                  }
                   onClick={() =>
                     updateView({
                       status: "active",
@@ -262,13 +267,13 @@ export default function SummaryPage() {
                     })
                   }
                 >
-                  <option value="all">{t("admin.summary.activityAll")}</option>
                   <option value="records">
                     {t("admin.summary.activityRecords")}
                   </option>
                   <option value="none">
                     {t("admin.summary.activityNone")}
                   </option>
+                  <option value="all">{t("admin.summary.activityAll")}</option>
                 </select>
               </label>
               <label className="min-w-0 flex-1 basis-48 space-y-1 text-sm">

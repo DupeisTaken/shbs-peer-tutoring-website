@@ -232,9 +232,7 @@ it("keeps legacy evidence visible and blocks publication until resubmission", ()
 it("filters historical drafts through the server and presents failed requests", () => {
   mocks.error = { message: "Review unavailable" };
   render(<TranslationReview />);
-  fireEvent.change(screen.getByLabelText("filter"), {
-    target: { value: "REJECTED" },
-  });
+  fireEvent.click(screen.getByRole("button", { name: "REJECTED" }));
   expect(mocks.query).toHaveBeenLastCalledWith({ page: 0, state: "REJECTED" });
   expect(screen.getByRole("alert").textContent).toBe("Review unavailable");
 });
@@ -525,9 +523,7 @@ it("keeps an accepted decision blocked and recovers failed synchronization with 
     { page: 0, state: "PENDING" },
     { staleTime: 0 },
   );
-  fireEvent.change(screen.getByLabelText("filter"), {
-    target: { value: "ALL" },
-  });
+  fireEvent.click(screen.getByRole("button", { name: "ALL" }));
   mocks.invalidate.mockResolvedValue(undefined);
   fireEvent.click(screen.getByRole("button", { name: "retryRead" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());

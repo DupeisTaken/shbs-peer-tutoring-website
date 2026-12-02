@@ -1445,7 +1445,15 @@
       "empty": "아직 등록 코드가 없습니다.",
       "kindField": "계정 유형",
       "kindTutor": "튜터",
-      "kindCrew": "순찰조"
+      "kindCrew": "순찰조",
+      "filterLabel": "등록 코드 상태",
+      "filter": {
+        "active": "활성",
+        "used": "사용됨",
+        "inactive": "비활성",
+        "all": "전체"
+      },
+      "emptyFiltered": "이 필터와 일치하는 등록 코드가 없습니다."
     },
     "tutorRequests": {
       "title": "튜터 상태 요청",
@@ -5951,7 +5959,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "미인증",
+    "invalid": "무효",
+    "emptyUnverified": "표시할 미인증 튜티 기록이 없습니다.",
+    "emptyInvalid": "표시할 무효 튜티 기록이 없습니다."
   },
   "schoolDeparture": {
     "reportTransfer": "다른 학교로 전학했습니다",

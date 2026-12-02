@@ -544,7 +544,7 @@ export function SessionAgenda({
   const otherEvents = role === "tutor" && !preview ? supplementalEvents : [];
   const filters = onViewChange && (
     <FilterToolbar label={u("eventFilters")} summary={u("filterHelp")}>
-      {(["all", "upcoming", "history"] as const).map((option) => (
+      {(["upcoming", "history", "all"] as const).map((option) => (
         <ChoiceButton
           key={option}
           selected={view === option}

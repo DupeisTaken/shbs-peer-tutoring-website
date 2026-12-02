@@ -1945,7 +1945,15 @@
       "empty": "Aún no hay códigos de registro.",
       "kindField": "Tipo de cuenta",
       "kindTutor": "Tutor",
-      "kindCrew": "Ronda"
+      "kindCrew": "Ronda",
+      "filterLabel": "Estado del código de registro",
+      "filter": {
+        "active": "Activos",
+        "used": "Usados",
+        "inactive": "Inactivos",
+        "all": "Todos"
+      },
+      "emptyFiltered": "Ningún código de registro coincide con este filtro."
     },
     "tutorRequests": {
       "title": "Solicitudes de estado de tutor",
@@ -5951,7 +5959,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "Sin verificar",
+    "invalid": "No válidos",
+    "emptyUnverified": "No hay registros de estudiantes sin verificar.",
+    "emptyInvalid": "No hay registros de estudiantes no válidos."
   },
   "schoolDeparture": {
     "reportTransfer": "Me he trasladado a otra escuela",

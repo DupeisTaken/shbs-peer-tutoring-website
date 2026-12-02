@@ -336,6 +336,17 @@ export function SubjectAvailability() {
                         </ChoiceButton>
                       ),
                     )}
+                    <ChoiceButton
+                      selected={selected === null}
+                      onClick={() =>
+                        setTutorFilters((previous) => ({
+                          ...previous,
+                          [tutor.id]: null,
+                        }))
+                      }
+                    >
+                      {t("all")}
+                    </ChoiceButton>
                   </div>
                 </FilterToolbar>
                 {visible.map((row) => (

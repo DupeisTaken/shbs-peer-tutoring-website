@@ -122,8 +122,28 @@ see [name-field reference](../reference/name-fields.md).
 - **Program Settings tabs:** **Recruitment and Refresh**, **Account Settings**,
   **Deployment Configurations**, and **Optional Features**. Grouping never combines
   independent save operations or broadens authorization.
-- **Invalidity filters:** Default to **Active** (not marked invalid), followed by
-  **Invalid** and **All**.
+- **Compact single-row queue filters:** Prefer one `FilterToolbar` row of
+  `ChoiceButton`s (2–6 mutually-exclusive options) over stacked filter toolbars,
+  separate validity strips, native `<select>` status pickers, or ad hoc checkboxes.
+  When a queue filters closely related visibility states (such as verification and
+  invalidity, or roster history, unverified, and invalid entries), fold them into one
+  mutually-exclusive selector (for example, **Open**, **Unverified**, **Invalid**,
+  **All**). Keep genuinely orthogonal controls (search, subject/requester `<select>`,
+  or `MultiFilter`) in the same `FilterToolbar` card with one shared count summary
+  and one `Reset` button that disables at defaults and resets every control in that
+  toolbar together.
+- **Default visibility of unverified, incomplete and invalid records:** Operational
+  queues default to actionable work (**Open**, **Pending**, **Current**, or **Active**)
+  so unverified, incomplete, and flagged-invalid entries stay hidden by default and
+  do not inflate active counts. Keep pending reviews and appeals reachable regardless
+  of the visibility filter, and reconcile direct notification or deep links (`#…` /
+  `?request=…`) to **All** (or the target's state) via `reconcileValue` once
+  authorized data loads without discarding unrelated drafts or bypassing access checks.
+- **Filter option order, labels and persistence:** Put the default actionable state
+  first, secondary/exception states in the middle, and **All** last. Always include
+  an explicit **All** choice rather than relying on clicking a selected `ChoiceButton`
+  again to clear it. Persist queue filter state with `useSessionViewState` (gated on
+  `!denied`) and include it in `useSessionPageScroll`'s `scope`.
 - **Blur-save groups and file pickers:** Place one shared save-boundary explanation
   above blur-save fields (linked via `aria-describedby`), and keep compact file
   pickers with the selected filename beside them.

@@ -268,7 +268,12 @@ so keyboard navigation, screen-reader announcements and OS mobile pickers stay i
   and cramped touch targets). Use `CheckboxListbox`
   (`src/app/_components/ui/checkbox-listbox.tsx`) for multi-select forms, `ChoiceButton`
   groups for small 2–6 option filter toggles, and `MultiFilter` when explicit
-  Include/Exclude filtering is needed. For long option sets (8+ items), `CheckboxListbox`
+  Include/Exclude filtering is needed. For operational queues, prefer a single compact
+  `ChoiceButton` row inside `FilterToolbar` over native `<select>` or raw checkboxes
+  for 2–6 mutually-exclusive status/visibility states, and avoid stacking a separate
+  validity toolbar underneath; see
+  [compact single-row queue filters](interaction-patterns.md#keep-settings-and-navigation-predictable).
+  For long option sets (8+ items), `CheckboxListbox`
   keeps a bounded scroll container (`max-h-60`) with sticky group headers, local search
   filtering that preserves hidden selections, a `Selected only` view, and a capped
   removable summary strip (`+N more`) so very long lists stay scannable and never expand
