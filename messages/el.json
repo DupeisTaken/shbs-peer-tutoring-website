@@ -1069,14 +1069,21 @@
       "manage": "Διαχείριση →",
       "counters": {
         "pendingSignups": "Εκκρεμείς εγγραφές",
-        "openApplications": "Ανοιχτές αιτήσεις",
-        "cardsToReview": "Κάρτες προς έλεγχο",
-        "tutorRequests": "Αιτήματα κατάστασης",
+        "openApplications": "Αιτήσεις βοηθών",
+        "cardsToReview": "Κάρτες πειθαρχίας",
+        "tutorRequests": "Αιτήματα κατάστασης βοηθών",
         "recentSurveys": "Πρόσφατες υποβολές",
-        "tuteeRequests": "Εκκρεμείς αποχωρήσεις",
-        "sessionFlags": "Επισημάνσεις παρουσιών",
-        "crewApplications": "Αιτήσεις Περιπόλου",
-        "crewRequests": "Αιτήματα Περιπόλου"
+        "tuteeRequests": "Αποχωρήσεις μαθητών",
+        "sessionFlags": "Επισημάνσεις παρουσίας",
+        "crewApplications": "Αιτήσεις Ομάδας",
+        "crewRequests": "Αιτήματα κατάστασης Ομάδας",
+        "unverifiedSignups": "Ανεπιβεβαίωτες εγγραφές",
+        "unmatchedSignups": "Εγγραφές προς αντιστοίχιση",
+        "signupReviews": "Έλεγχοι εγγραφών",
+        "studentAppeals": "Ενστάσεις μαθητών",
+        "accountAppeals": "Ενστάσεις λογαριασμών",
+        "translationDrafts": "Πρόχειρα μεταφράσεων",
+        "approvals": "Ενέργειες διαχείρισης"
       },
       "panels": {
         "tuteeSignups": {

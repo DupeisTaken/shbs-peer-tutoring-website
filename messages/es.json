@@ -1061,14 +1061,21 @@
       "manage": "Gestionar →",
       "counters": {
         "pendingSignups": "Registros pendientes",
-        "openApplications": "Solicitudes abiertas",
-        "cardsToReview": "Tarjetas por revisar",
+        "openApplications": "Solicitudes de tutores",
+        "cardsToReview": "Tarjetas de disciplina",
         "recentSurveys": "Envíos recientes",
-        "tutorRequests": "Solicitudes de estado",
-        "tuteeRequests": "Bajas pendientes",
-        "sessionFlags": "Avisos de asistencia",
-        "crewApplications": "Solicitudes de Ronda",
-        "crewRequests": "Solicitudes de Ronda"
+        "tutorRequests": "Cambios de estado de tutores",
+        "tuteeRequests": "Bajas de estudiantes",
+        "sessionFlags": "Alertas de asistencia",
+        "crewApplications": "Solicitudes de Crew",
+        "crewRequests": "Cambios de estado de Crew",
+        "unverifiedSignups": "Registros sin verificar",
+        "unmatchedSignups": "Registros sin asignar",
+        "signupReviews": "Revisiones de registro",
+        "studentAppeals": "Apelaciones de estudiantes",
+        "accountAppeals": "Apelaciones de cuenta",
+        "translationDrafts": "Borradores de traducción",
+        "approvals": "Acciones de gestión"
       },
       "panels": {
         "tuteeSignups": {

@@ -241,21 +241,21 @@ export async function getDashboardTriage(
   const allItems: DashboardTriageItem[] = [
     {
       key: "unverified",
-      labelKey: "workflow.unverified",
+      labelKey: "admin.activity.counters.unverifiedSignups",
       count: breakdown.signup.unverifiedCount,
       href: "/admin/requests",
       tone: "amber",
     },
     {
       key: "matching",
-      labelKey: "workflow.matching",
+      labelKey: "admin.activity.counters.unmatchedSignups",
       count: breakdown.signup.matchingCount,
       href: "/admin/requests",
       tone: "teal",
     },
     {
       key: "studentReviews",
-      labelKey: "workflow.reviews",
+      labelKey: "admin.activity.counters.signupReviews",
       count: breakdown.signup.studentReviewsCount,
       href: "/admin/requests",
       tone: "amber",
@@ -264,7 +264,7 @@ export async function getDashboardTriage(
       ? [
           {
             key: "studentAppeals",
-            labelKey: "workflows.staffAppeals",
+            labelKey: "admin.activity.counters.studentAppeals",
             count: breakdown.studentSupport,
             href: "/admin/student-support",
             tone: "red" as const,
@@ -273,14 +273,14 @@ export async function getDashboardTriage(
       : []),
     {
       key: "accountAppeals",
-      labelKey: "admin.users.appeals.heading",
+      labelKey: "admin.activity.counters.accountAppeals",
       count: breakdown.accountAppeals,
       href: "/admin/users",
       tone: "red",
     },
     {
       key: "translationDrafts",
-      labelKey: "workflows.reviewDrafts",
+      labelKey: "admin.activity.counters.translationDrafts",
       count: breakdown.translationDrafts,
       href: "/localization?view=review",
       tone: "amber",
@@ -289,7 +289,7 @@ export async function getDashboardTriage(
       ? [
           {
             key: "approvals",
-            labelKey: "approvals.title",
+            labelKey: "admin.activity.counters.approvals",
             count: breakdown.approvals,
             href: "/admin/approvals",
             tone: "amber" as const,

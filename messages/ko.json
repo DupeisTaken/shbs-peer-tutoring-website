@@ -1069,14 +1069,21 @@
       "manage": "관리 →",
       "counters": {
         "pendingSignups": "대기 중인 신청",
-        "openApplications": "진행 중인 지원",
-        "cardsToReview": "검토할 카드",
-        "tutorRequests": "상태 요청",
+        "openApplications": "튜터 지원",
+        "cardsToReview": "징계 카드",
+        "tutorRequests": "튜터 상태 요청",
         "recentSurveys": "최근 제출",
-        "tuteeRequests": "대기 중인 탈퇴",
+        "tuteeRequests": "학생 탈퇴 요청",
         "sessionFlags": "출석 플래그",
-        "crewApplications": "순찰조 지원",
-        "crewRequests": "순찰조 신청"
+        "crewApplications": "크루 지원",
+        "crewRequests": "크루 상태 요청",
+        "unverifiedSignups": "미확인 신청",
+        "unmatchedSignups": "미배정 신청",
+        "signupReviews": "신청 검토",
+        "studentAppeals": "학생 이의 제기",
+        "accountAppeals": "계정 이의 제기",
+        "translationDrafts": "번역 초안",
+        "approvals": "관리 작업"
       },
       "panels": {
         "tuteeSignups": {

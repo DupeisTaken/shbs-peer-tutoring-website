@@ -1061,14 +1061,21 @@
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "待处理报名",
-        "openApplications": "待处理申请",
-        "cardsToReview": "待审核卡片",
+        "openApplications": "辅导伙伴申请",
+        "cardsToReview": "纪律卡片",
         "recentSurveys": "最近提交",
-        "tutorRequests": "状态申请",
-        "tuteeRequests": "待生效退出",
+        "tutorRequests": "辅导伙伴状态申请",
+        "tuteeRequests": "学习伙伴退出",
         "sessionFlags": "考勤标记",
         "crewApplications": "巡查队申请",
-        "crewRequests": "巡查队申请处理"
+        "crewRequests": "巡查队状态申请",
+        "unverifiedSignups": "待验证报名",
+        "unmatchedSignups": "待匹配报名",
+        "signupReviews": "报名复核",
+        "studentAppeals": "学习伙伴申诉",
+        "accountAppeals": "账号申诉",
+        "translationDrafts": "翻译草稿",
+        "approvals": "管理操作"
       },
       "panels": {
         "tuteeSignups": {

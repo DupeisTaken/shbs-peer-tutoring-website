@@ -1069,14 +1069,21 @@
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "保留中の申請",
-        "openApplications": "審査中の応募",
-        "cardsToReview": "確認待ちのカード",
-        "tutorRequests": "状態申請",
+        "openApplications": "チューター応募",
+        "cardsToReview": "規律カード",
+        "tutorRequests": "チューター状態申請",
         "recentSurveys": "最近の提出",
-        "tuteeRequests": "保留中の離脱",
+        "tuteeRequests": "生徒の離脱申請",
         "sessionFlags": "出席フラグ",
-        "crewApplications": "巡回班の申請",
-        "crewRequests": "巡回班の申請対応"
+        "crewApplications": "クルー応募",
+        "crewRequests": "クルー状態申請",
+        "unverifiedSignups": "未確認の申請",
+        "unmatchedSignups": "未割り当ての申請",
+        "signupReviews": "申請の確認",
+        "studentAppeals": "生徒の異議申し立て",
+        "accountAppeals": "アカウント異議申し立て",
+        "translationDrafts": "翻訳下書き",
+        "approvals": "管理操作"
       },
       "panels": {
         "tuteeSignups": {

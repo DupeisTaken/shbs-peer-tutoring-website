@@ -1069,14 +1069,21 @@
       "manage": "Manage →",
       "counters": {
         "pendingSignups": "Pending Signups",
-        "openApplications": "Open Applications",
-        "cardsToReview": "Cards to Review",
-        "tutorRequests": "Status Requests",
+        "openApplications": "Tutor Applications",
+        "cardsToReview": "Discipline Cards",
+        "tutorRequests": "Tutor Status Requests",
         "recentSurveys": "Recent Submissions",
-        "tuteeRequests": "Pending Withdrawals",
+        "tuteeRequests": "Tutee Withdrawals",
         "sessionFlags": "Attendance Flags",
         "crewApplications": "Crew Applications",
-        "crewRequests": "Crew Requests"
+        "crewRequests": "Crew Status Requests",
+        "unverifiedSignups": "Unverified Signups",
+        "unmatchedSignups": "Unmatched Signups",
+        "signupReviews": "Signup Reviews",
+        "studentAppeals": "Tutee Appeals",
+        "accountAppeals": "Account Appeals",
+        "translationDrafts": "Translation Drafts",
+        "approvals": "Management Actions"
       },
       "panels": {
         "tuteeSignups": {

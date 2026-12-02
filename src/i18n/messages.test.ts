@@ -718,8 +718,26 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       expect(readKey(m, "admin.nav.links.history")).toBeUndefined();
     }
 
-    // Concept glossary guards (Withdrawal vs Opt-Out; Submissions vs Surveys).
-    expect(en.admin.activity.counters.tuteeRequests).toBe("Pending Withdrawals");
+    // Concept glossary & concise Needs Attention summary label guards.
+    expect(en.admin.activity.counters.unverifiedSignups).toBe(
+      "Unverified Signups",
+    );
+    expect(en.admin.activity.counters.unmatchedSignups).toBe(
+      "Unmatched Signups",
+    );
+    expect(en.admin.activity.counters.signupReviews).toBe("Signup Reviews");
+    expect(en.admin.activity.counters.openApplications).toBe(
+      "Tutor Applications",
+    );
+    expect(en.admin.activity.counters.tutorRequests).toBe(
+      "Tutor Status Requests",
+    );
+    expect(en.admin.activity.counters.tuteeRequests).toBe("Tutee Withdrawals");
+    expect(en.admin.activity.counters.cardsToReview).toBe("Discipline Cards");
+    expect(en.admin.activity.counters.crewRequests).toBe(
+      "Crew Status Requests",
+    );
+    expect(en.admin.activity.counters.accountAppeals).toBe("Account Appeals");
     expect(en.admin.activity.panels.tuteeRequests.title).toBe(
       "Pending Tutee Withdrawals",
     );
@@ -729,5 +747,10 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     );
     expect(zh.admin.activity.counters.recentSurveys).toBe("最近提交");
     expect(zh.admin.activity.panels.surveys.title).toBe("最近考勤提交");
+    for (const [key, value] of Object.entries(en.admin.activity.counters)) {
+      expect(value, `admin.activity.counters.${key} Title Case`).toMatch(
+        /^[A-Z][A-Za-z]*(?: (?:[A-Z][A-Za-z]*|of|to|and|or))*$/,
+      );
+    }
   });
 });

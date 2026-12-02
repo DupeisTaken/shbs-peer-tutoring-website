@@ -1069,14 +1069,21 @@
       "manage": "Verwalten →",
       "counters": {
         "pendingSignups": "Ausstehende Anmeldungen",
-        "openApplications": "Offene Bewerbungen",
-        "cardsToReview": "Zu prüfende Karten",
-        "tutorRequests": "Statusanträge",
+        "openApplications": "Tutor-Bewerbungen",
+        "cardsToReview": "Disziplinarkarten",
+        "tutorRequests": "Tutor-Statusanträge",
         "recentSurveys": "Aktuelle Einträge",
-        "tuteeRequests": "Ausstehende Abmeldungen",
-        "sessionFlags": "Anwesenheitsmarkierungen",
-        "crewApplications": "Rundgang-Bewerbungen",
-        "crewRequests": "Rundgang-Anträge"
+        "tuteeRequests": "Tutee-Abmeldungen",
+        "sessionFlags": "Anwesenheitsmeldungen",
+        "crewApplications": "Crew-Bewerbungen",
+        "crewRequests": "Crew-Statusanträge",
+        "unverifiedSignups": "Unbestätigte Anmeldungen",
+        "unmatchedSignups": "Offene Zuordnungen",
+        "signupReviews": "Anmeldeprüfungen",
+        "studentAppeals": "Lernenden-Einsprüche",
+        "accountAppeals": "Konto-Einsprüche",
+        "translationDrafts": "Übersetzungsentwürfe",
+        "approvals": "Verwaltungsaktionen"
       },
       "panels": {
         "tuteeSignups": {
