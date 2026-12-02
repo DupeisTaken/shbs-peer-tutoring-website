@@ -117,3 +117,7 @@ END; $$;
 CREATE TRIGGER room_allowed_slot_delete_guard
   BEFORE DELETE ON "RoomAllowedSlot"
   FOR EACH ROW EXECUTE FUNCTION enforce_room_allowed_slot_delete();
+
+CREATE TRIGGER recovery_change_journal
+  AFTER INSERT OR UPDATE OR DELETE ON "RoomAllowedSlot"
+  FOR EACH ROW EXECUTE FUNCTION recovery_capture_change();
