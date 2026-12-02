@@ -263,7 +263,10 @@ import {
   lockPlannedRoomSchedule,
   roomBlockForWrite,
 } from "~/server/room-bookings";
-import { studentRequestRows } from "~/server/student-workflow";
+import {
+  getNavQueueCounts,
+  getPendingSignupSummary,
+} from "~/server/admin/queue-counts";
 
 /** Role writers acquire the namespace/leadership barriers first. Freeze the actor
  * afterwards so suspension, retirement or demotion cannot pass a waiting write. */
@@ -419,70 +422,14 @@ export const adminRouter = createTRPCRouter({
    * roster and therefore never presents one student twice.
    */
   activitySummary: adminProcedure.query(async ({ ctx }) => {
-    const activeTerm = await ctx.db.term.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: "desc" },
-      select: { id: true },
-    });
-    const requests = await studentRequestRows(
-      ctx.db,
-      undefined,
-      undefined,
-      true,
-    );
-    const invalidLegacy = await ctx.db.tuteeRequestInvalidity.findMany({
-      where: { invalidatedAt: { not: null } },
-      select: { tuteeId: true },
-    });
-    const linkedTuteeIds = requests.flatMap((row) =>
-      row.tuteeId ? [row.tuteeId] : [],
-    );
-    const unverified = requests.filter(
-      (row) =>
-        !row.isInvalid && row.state === "OPEN" && row.confirmedAt == null,
-    );
-    const matching = requests.filter(
-      (row) =>
-        !row.isInvalid &&
-        row.state === "OPEN" &&
-        row.confirmedAt != null &&
-        row.subjects.some(
-          (subject) =>
-            !row.pairings.some((pairing) => pairing.subject === subject.name),
-        ),
-    );
     const [
-      legacyPending,
-      legacyReviews,
+      signup,
       studentAppeals,
       accountAppeals,
       translationDrafts,
       approvalRequests,
     ] = await Promise.all([
-      ctx.db.tutee.count({
-        where: {
-          status: "PENDING",
-          ...(linkedTuteeIds.length > 0 || invalidLegacy.length > 0
-            ? {
-                id: {
-                  notIn: [
-                    ...linkedTuteeIds,
-                    ...invalidLegacy.map((row) => row.tuteeId),
-                  ],
-                },
-              }
-            : {}),
-        },
-      }),
-      activeTerm
-        ? ctx.db.studentRequestReview.count({
-            where: {
-              surveyId: null,
-              legacyIntakeTermId: activeTerm.id,
-              state: "PENDING",
-            },
-          })
-        : Promise.resolve(0),
+      getPendingSignupSummary(ctx.db),
       ctx.db.studentAppeal.count({ where: { state: "PENDING" } }),
       ctx.db.accountAppeal.count({ where: { state: "PENDING" } }),
       ctx.db.translationDraft.count({ where: { state: "PENDING" } }),
@@ -492,24 +439,17 @@ export const adminRouter = createTRPCRouter({
     ]);
 
     return {
-      linkedTuteeIds,
-      unverified: unverified.length,
-      matching: matching.length + legacyPending,
-      studentReviews:
-        legacyReviews +
-        requests.reduce(
-          (count, row) =>
-            count +
-            row.reviews.filter((review) => review.state === "PENDING").length,
-          0,
-        ),
+      linkedTuteeIds: signup.linkedTuteeIds,
+      unverified: signup.unverifiedCount,
+      matching: signup.matchingCount,
+      studentReviews: signup.studentReviewsCount,
       studentAppeals,
       accountAppeals,
       translationDrafts,
       // Coordinators can track their proposals on /admin/approvals but cannot review the
       // collective approval queue, so the board omits that management-only count for them.
       approvalRequests,
-      intakeRows: [...unverified, ...matching]
+      intakeRows: [...signup.unverified, ...signup.matching]
         .sort((a, b) => +a.submittedAt - +b.submittedAt)
         .map((row) => ({
           id: row.id,
@@ -524,6 +464,11 @@ export const adminRouter = createTRPCRouter({
         })),
     };
   }),
+
+  /** Pending-count badges for the management sidebar "To Do" group (staff only). */
+  navQueueCounts: adminProcedure.query(({ ctx }) =>
+    getNavQueueCounts(ctx.db, ctx.session.role),
+  ),
 
   // --------------------------------------------------------------------------
   // Reference lists

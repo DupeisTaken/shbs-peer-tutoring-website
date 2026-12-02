@@ -5169,7 +5169,8 @@
   },
   "adminNavigation": {
     "title": "管理导航",
-    "open": "菜单"
+    "open": "菜单",
+    "pendingCount": "{count} 项待处理"
   },
   "tuteePortal": {
     "weeklyArrangements": "每周辅导安排",

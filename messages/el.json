@@ -5169,7 +5169,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count} σε εκκρεμότητα"
   },
   "tuteePortal": {
     "weeklyArrangements": "Εβδομαδιαίες ρυθμίσεις",

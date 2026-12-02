@@ -144,3 +144,77 @@ it("keeps explicit choices usable when storage is unavailable", () => {
       .getAttribute("aria-expanded"),
   ).toBe("true");
 });
+
+it("renders accessible pending-count badges only for positive counts and omits zero or missing counts", () => {
+  const todoSections = [
+    {
+      key: "toDo",
+      title: "To Do",
+      items: [
+        {
+          href: "/admin/requests",
+          label: "Signup Requests",
+          countKey: "signupRequests" as const,
+        },
+        {
+          href: "/admin/applications",
+          label: "Tutor Applications",
+          countKey: "tutorApplications" as const,
+        },
+        {
+          href: "/admin/approvals",
+          label: "Management Actions",
+          countKey: "approvals" as const,
+        },
+        {
+          href: "/admin/activity",
+          label: "Activity & Requests",
+          countKey: "activity" as const,
+        },
+      ],
+    },
+  ];
+  const { rerender } = render(
+    <NavSidebarClient
+      sections={todoSections}
+      collapseAllLabel="Collapse all"
+      expandAllLabel="Expand all"
+      counts={undefined}
+      formatPendingCount={(count) => `${count} pending`}
+    />,
+  );
+  // While loading / on error (`counts === undefined`), no badges or misleading 0s appear.
+  expect(screen.getByRole("link", { name: "Signup Requests" })).toBeTruthy();
+  expect(screen.queryByText(/pending/)).toBeNull();
+
+  rerender(
+    <NavSidebarClient
+      sections={todoSections}
+      collapseAllLabel="Collapse all"
+      expandAllLabel="Expand all"
+      counts={{
+        signupRequests: 3,
+        tutorApplications: 0,
+        activity: 120,
+      }}
+      formatPendingCount={(count) => `${count} pending`}
+    />,
+  );
+  // Positive count renders visual pill + accessible label.
+  const signupsLink = screen.getByRole("link", {
+    name: "Signup Requests (3 pending)",
+  });
+  expect(signupsLink.textContent).toContain("3");
+  // Zero and omitted counts render no badge at all.
+  expect(
+    screen.getByRole("link", { name: "Tutor Applications" }).textContent,
+  ).toBe("Tutor Applications");
+  expect(
+    screen.getByRole("link", { name: "Management Actions" }).textContent,
+  ).toBe("Management Actions");
+  // Counts > 99 cap visual display at 99+ while exposing the full accessible count.
+  const activityLink = screen.getByRole("link", {
+    name: "Activity & Requests (120 pending)",
+  });
+  expect(activityLink.textContent).toContain("99+");
+});

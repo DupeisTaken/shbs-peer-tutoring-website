@@ -5169,7 +5169,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count}건 대기 중"
   },
   "tuteePortal": {
     "weeklyArrangements": "정기 지도 일정",

@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("next-intl/server", () => ({ getTranslations: vi.fn() }));
-vi.mock("./admin-mobile-navigation", () => ({
-  AdminMobileNavigation: () => null,
+vi.mock("./admin-nav-counts", () => ({
+  AdminMobileNavWithCounts: () => null,
+  AdminNavSidebarWithCounts: () => null,
 }));
-vi.mock("./nav-sidebar-client", () => ({ NavSidebarClient: () => null }));
 import { buildNavSections, NAV_SECTIONS } from "./admin-nav";
 import en from "../../../messages/en.json";
 import type { Features } from "~/server/program/features";
@@ -157,11 +157,29 @@ it("titles the To Do group 'To Do' for staff and 'Requests' for read-only observ
     viewerSections.find((s) => s.key === "admin.nav.sections.setup")?.title,
   ).toBe("Program Setup");
 
-  // Read-only observers see only the non-elevated, non-admin links.
+  // Read-only observers see only the non-elevated, non-admin links and no badge countKeys.
   expect(viewerSections.flatMap((s) => s.items)).toHaveLength(20);
   expect(viewerToDo?.items.map((i) => i.href)).toEqual([
     "/admin/activity",
     "/admin/requests",
     "/admin/applications",
+  ]);
+  expect(
+    viewerSections.flatMap((s) => s.items).every((i) => i.countKey === undefined),
+  ).toBe(true);
+  expect(
+    departureObserverSections
+      .flatMap((s) => s.items)
+      .every((i) => i.countKey === undefined),
+  ).toBe(true);
+  expect(adminToDo?.items.map((i) => i.countKey)).toEqual([
+    "activity",
+    "signupRequests",
+    "tutorApplications",
+    "tutorRequests",
+    "tuteeRequests",
+    "studentSupport",
+    "sessionFlags",
+    "approvals",
   ]);
 });
