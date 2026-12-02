@@ -1476,7 +1476,15 @@
       "empty": "登録コードはまだありません。",
       "kindField": "アカウント種別",
       "kindTutor": "チューター",
-      "kindCrew": "巡回班"
+      "kindCrew": "巡回班",
+      "filterLabel": "登録コードの状態",
+      "filter": {
+        "active": "有効",
+        "used": "使用済み",
+        "inactive": "失効・無効",
+        "all": "すべて"
+      },
+      "emptyFiltered": "この条件に一致する登録コードはありません。"
     },
     "tutorRequests": {
       "title": "チューター状態",
@@ -5984,7 +5992,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "未確認",
+    "invalid": "無効",
+    "emptyUnverified": "未確認の学習パートナー記録はありません。",
+    "emptyInvalid": "無効な学習パートナー記録はありません。"
   },
   "schoolDeparture": {
     "reportTransfer": "別の学校に転校しました",

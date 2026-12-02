@@ -1476,7 +1476,15 @@
       "empty": "Aucun code d'inscription pour l'instant.",
       "kindField": "Type de compte",
       "kindTutor": "Tuteur",
-      "kindCrew": "Ronde"
+      "kindCrew": "Ronde",
+      "filterLabel": "Statut des codes d’inscription",
+      "filter": {
+        "active": "Actifs",
+        "used": "Utilisés",
+        "inactive": "Inactifs",
+        "all": "Tous"
+      },
+      "emptyFiltered": "Aucun code d’inscription ne correspond à ce filtre."
     },
     "tutorRequests": {
       "title": "Statut des tuteurs",
@@ -5984,7 +5992,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "Non vérifiés",
+    "invalid": "Invalides",
+    "emptyUnverified": "Aucun dossier d’élève non vérifié à afficher.",
+    "emptyInvalid": "Aucun dossier d’élève invalide à afficher."
   },
   "schoolDeparture": {
     "reportTransfer": "J’ai changé d’établissement",

@@ -34,7 +34,6 @@ import { ApplicationFilters } from "~/app/_components/application-filters";
 import { ApplicationInvalidityControls } from "~/app/_components/request-invalidity-controls";
 import {
   InvalidityBadge,
-  InvalidityFilter,
   InvalidityNotice,
   RequestInvalidityHost,
   type InvalidityFilterValue,
@@ -778,19 +777,15 @@ export default function ApplicationsPage() {
               setNoticeTargetMissing(false);
               setFilters(next);
             }}
-            subjects={subjects}
-            count={filtered.length}
-            total={list.length}
-          />
-        )}
-        {apps.data && (
-          <InvalidityFilter
-            value={invalidity}
-            onChange={(next) => {
+            invalidity={invalidity}
+            onInvalidityChange={(next) => {
               setArrival(null);
               setNoticeTargetMissing(false);
               setInvalidity(next);
             }}
+            subjects={subjects}
+            count={filtered.length}
+            total={list.length}
           />
         )}
         <div className="space-y-3">

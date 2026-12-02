@@ -40,7 +40,8 @@ import { SortHeader, compare } from "~/app/_components/sortable";
 import { useReadOnly } from "~/app/_components/read-only";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import { InvalidityBadge } from "~/app/_components/request-invalidity";
 import { TuteeEditor } from "~/app/_components/tutee-editor";
 import {
   SummaryTable,
@@ -50,12 +51,27 @@ import {
 } from "~/app/_components/ui/summary-table";
 import { TuteeAcademicCell } from "~/app/_components/tutee-academic-cell";
 import { TuteeDetailsDialog } from "~/app/_components/tutee-details";
-import { type TuteeHistoryView } from "~/lib/tutee-history";
 import { GRADUATED_GRADE, normalizeGrade } from "~/lib/academics";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 
 type Status = "PENDING" | "ACTIVE" | "INACTIVE";
+const TUTEE_ROSTER_FILTERS = [
+  "current",
+  "historical",
+  "unverified",
+  "invalid",
+  "all",
+] as const;
+type TuteeRosterFilter = (typeof TUTEE_ROSTER_FILTERS)[number];
+
+function isUnverifiedTutee(row: {
+  owner?: { emailVerifiedAt?: Date | string | null } | null;
+  user?: { emailVerifiedAt?: Date | string | null } | null;
+}) {
+  const owner = row.owner ?? row.user;
+  return !!owner && !owner.emailVerifiedAt;
+}
 
 function StatusBadge({ status, label }: { status: Status; label: string }) {
   const cls =
@@ -152,22 +168,17 @@ export default function TuteesPage() {
     permissions,
     courses,
   );
-  const [historyView, setHistoryView] = useSessionViewState<TuteeHistoryView>({
-    id: "tutees-history-v1",
-    initialState: "current",
-    parse: viewEnum(["current", "historical", "all"]),
-    enabled: !denied,
-  });
+  const [rosterFilter, setRosterFilter] =
+    useSessionViewState<TuteeRosterFilter>({
+      id: "tutees-roster-filter-v2",
+      initialState: "current",
+      parse: viewEnum(TUTEE_ROSTER_FILTERS),
+      enabled: !denied,
+    });
   const [search, setSearch] = useSessionViewState({
     id: "tutees-search-v1",
     initialState: "",
     parse: viewSearch,
-    enabled: !denied,
-  });
-  const [showUnverified, setShowUnverified] = useSessionViewState({
-    id: "tutees-unverified-v1",
-    initialState: false,
-    parse: (value) => (typeof value === "boolean" ? value : undefined),
     enabled: !denied,
   });
   const [showPast, setShowPast] = useSessionViewState({
@@ -192,9 +203,8 @@ export default function TuteesPage() {
     id: "tutees-v1",
     scope: JSON.stringify([
       view,
-      historyView,
+      rosterFilter,
       search,
-      showUnverified,
       showPast,
       sort.key,
       sort.dir,
@@ -236,7 +246,9 @@ export default function TuteesPage() {
   const rosterLoading = tutees.isPending || (!tutees.data && !tutees.error);
   const editing = all.find((row) => row.id === editingId);
   const details = all.find((row) => row.id === detailsId);
-  const pendingCount = all.filter((t) => t.status === "PENDING").length;
+  const pendingCount = all.filter(
+    (row) => row.status === "PENDING" && !row.isInvalid && !isUnverifiedTutee(row),
+  ).length;
   const courseList = courses.data ?? [];
 
   const statusLabel = (s: Status) => t(`admin.tutees.status.${s}`);
@@ -246,16 +258,15 @@ export default function TuteesPage() {
   const scopedRows = useMemo(
     () =>
       (tutees.data ?? []).filter((row) => {
-        const owner = row.owner ?? row.user;
-        return (
-          (historyView === "all" ||
-            (historyView === "historical"
-              ? row.historical
-              : !row.historical)) &&
-          (showUnverified || !owner || !!owner.emailVerifiedAt)
-        );
+        if (rosterFilter === "all") return true;
+        if (rosterFilter === "invalid") return !!row.isInvalid;
+        if (row.isInvalid) return false;
+        const unverified = isUnverifiedTutee(row);
+        if (rosterFilter === "unverified") return unverified;
+        if (unverified) return false;
+        return rosterFilter === "historical" ? row.historical : !row.historical;
       }),
-    [tutees.data, historyView, showUnverified],
+    [tutees.data, rosterFilter],
   );
 
   const rows = useMemo(() => {
@@ -579,7 +590,9 @@ export default function TuteesPage() {
         ]}
       >
         {view === "tutors" && (
-          <PastTutorsToggle showPast={showPast} onChange={setShowPast} />
+          <FilterToolbar label={t("admin.tutees.viewTutors")}>
+            <PastTutorsToggle showPast={showPast} onChange={setShowPast} />
+          </FilterToolbar>
         )}
         {view === "tutors" &&
           (Boolean(tutors.error) || Boolean(pairings.error)) && (
@@ -754,59 +767,63 @@ export default function TuteesPage() {
 
         {view === "tutees" && (
           <section className="space-y-3" aria-label={h("filterTitle")}>
-            <div className="flex flex-wrap items-center gap-2">
-              {(["current", "historical", "all"] as const).map((value) => (
-                <ChoiceButton
-                  key={value}
-                  selected={historyView === value}
-                  onClick={() => setHistoryView(value)}
-                >
-                  {h(value)}
-                </ChoiceButton>
-              ))}
-              <Button
-                size="compact"
-                disabled={tutees.isFetching}
-                onClick={() => void invalidate()}
+            <div className="card space-y-3 p-4">
+              <FilterToolbar
+                label={h("filterTitle")}
+                summary={
+                  <p className="muted text-xs" role="status">
+                    {tutees.isFetching
+                      ? h("loading")
+                      : h("visibleCount", {
+                          count: rows.length,
+                          total: all.length,
+                        })}{" "}
+                    · {h("allPeriods")}
+                  </p>
+                }
+                actions={
+                  <Button
+                    size="compact"
+                    disabled={tutees.isFetching}
+                    onClick={() => void invalidate()}
+                  >
+                    {h("refresh")}
+                  </Button>
+                }
               >
-                {h("refresh")}
-              </Button>
+                <div
+                  role="group"
+                  aria-label={h("filterTitle")}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  {TUTEE_ROSTER_FILTERS.map((value) => (
+                    <ChoiceButton
+                      key={value}
+                      selected={rosterFilter === value}
+                      onClick={() => setRosterFilter(value)}
+                    >
+                      {h(value)}
+                    </ChoiceButton>
+                  ))}
+                </div>
+                <label className="min-w-0 flex-1 basis-56">
+                  <span className="label">{h("searchRecords")}</span>
+                  <input
+                    className="input control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={h("searchRecords")}
+                  />
+                </label>
+                {search && (
+                  <Button size="compact" onClick={() => setSearch("")}>
+                    {t("rosterSearch.clear")}
+                  </Button>
+                )}
+              </FilterToolbar>
+              <p className="muted text-xs">{h("historyHelp")}</p>
             </div>
-            <p className="muted text-sm">{h("historyHelp")}</p>
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex-1">
-                <span className="label">{h("searchRecords")}</span>
-                <input
-                  className="input min-h-11 w-full lg:min-h-10"
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={h("searchRecords")}
-                />
-              </label>
-              {search && (
-                <Button size="compact" onClick={() => setSearch("")}>
-                  {t("rosterSearch.clear")}
-                </Button>
-              )}
-              <label className="flex min-h-11 items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={showUnverified}
-                  onChange={(e) => setShowUnverified(e.target.checked)}
-                />
-                {h("showUnverified")}
-              </label>
-            </div>
-            <p className="muted text-xs" role="status">
-              {tutees.isFetching
-                ? h("loading")
-                : h("visibleCount", {
-                    count: rows.length,
-                    total: all.length,
-                  })}{" "}
-              · {h("allPeriods")}
-            </p>
             {tutees.error && (
               <StatePanel
                 kind="error"
@@ -884,10 +901,13 @@ export default function TuteesPage() {
                     {/* Status is read-only here — transitions follow the procedures: assignment on
                       /admin/requests, removal & reinstatement on /admin/tutee-requests. */}
                     <td>
-                      <StatusBadge
-                        status={t2.status}
-                        label={statusLabel(t2.status)}
-                      />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge
+                          status={t2.status}
+                          label={statusLabel(t2.status)}
+                        />
+                        {t2.isInvalid && <InvalidityBadge />}
+                      </div>
                     </td>
                     <TableActions>
                       {/* One reader owns the presentation; private sections retain their own access boundary. */}
@@ -960,11 +980,15 @@ export default function TuteesPage() {
                         {h(
                           scopedRows.length > 0 && search.trim()
                             ? "noSearchMatches"
-                            : historyView === "historical"
+                            : rosterFilter === "historical"
                               ? "emptyHistory"
-                              : historyView === "current"
-                                ? "emptyCurrent"
-                                : "emptyAll",
+                              : rosterFilter === "unverified"
+                                ? "emptyUnverified"
+                                : rosterFilter === "invalid"
+                                  ? "emptyInvalid"
+                                  : rosterFilter === "current"
+                                    ? "emptyCurrent"
+                                    : "emptyAll",
                         )}
                       </td>
                     </tr>

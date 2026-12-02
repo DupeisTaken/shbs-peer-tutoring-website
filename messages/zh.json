@@ -1976,7 +1976,15 @@
       "empty": "暂无注册码。",
       "kindField": "账号类型",
       "kindTutor": "辅导伙伴",
-      "kindCrew": "巡查队"
+      "kindCrew": "巡查队",
+      "filterLabel": "注册码状态",
+      "filter": {
+        "active": "有效",
+        "used": "已使用",
+        "inactive": "已失效",
+        "all": "全部"
+      },
+      "emptyFiltered": "当前筛选条件下没有注册码。"
     },
     "tutorRequests": {
       "title": "辅导伙伴状态",
@@ -6018,7 +6026,11 @@
     "historyAccessLost": "此历史记录已无法访问。请刷新以确认当前访问权限。",
     "recordDetailsLabel": "查看历史：{name} · 记录 {id}",
     "recordedDateRange": "辅导日期：{first} 至 {last}",
-    "recordedDatesUnknown": "辅导日期未记录"
+    "recordedDatesUnknown": "辅导日期未记录",
+    "unverified": "未验证",
+    "invalid": "无效",
+    "emptyUnverified": "暂无未验证的学习伙伴记录。",
+    "emptyInvalid": "暂无无效的学习伙伴记录。"
   },
   "schoolDeparture": {
     "reportTransfer": "我已转学离校",

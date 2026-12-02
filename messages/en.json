@@ -1476,7 +1476,15 @@
       "empty": "No registration codes yet.",
       "kindField": "Account type",
       "kindTutor": "Tutor",
-      "kindCrew": "Crew"
+      "kindCrew": "Crew",
+      "filterLabel": "Registration Code Status",
+      "filter": {
+        "active": "Active",
+        "used": "Used",
+        "inactive": "Inactive",
+        "all": "All"
+      },
+      "emptyFiltered": "No registration codes match this filter."
     },
     "tutorRequests": {
       "title": "Tutor Status",
@@ -6018,7 +6026,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "Unverified",
+    "invalid": "Invalid",
+    "emptyUnverified": "No unverified tutee records to show.",
+    "emptyInvalid": "No invalid tutee records to show."
   },
   "schoolDeparture": {
     "reportTransfer": "I have transferred away",
