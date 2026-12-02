@@ -112,8 +112,8 @@ see [name-field reference](../reference/name-fields.md).
 ## Keep settings and navigation predictable
 
 - **Management sidebar:** Grouped by task into six sections: **Home** (Dashboard,
-  Messages, Announcements); **To Do** (actionable decision queues — Activity &
-  Requests, Signup Requests, Tutor Applications, Tutor Status Requests, Withdrawals &
+  Messages, Announcements); **To Do** (actionable decision queues — Activity,
+  Signup Requests, Tutor Applications, Tutor Status Requests, Withdrawals &
   Removals, Tutee Support, Attendance Flags, Management Actions); **People** (Tutor
   Roster, Tutee Roster, Subject Availability, Crew, Users & Roles, Registration
   Codes); **Sessions** (Pairings, Attendance Submissions, Service Hours, Hour

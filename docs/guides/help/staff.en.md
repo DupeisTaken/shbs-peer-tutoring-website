@@ -574,9 +574,9 @@ Open: `/admin/tutee-requests`
 
 ### Walkthrough
 
-1. **Choose the correct request section** Open Withdrawal Requests & Removals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.
+1. **Choose the correct request section** Open Withdrawals & Removals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.
 
-   Look for: Read source, scope and effective date in Withdrawal Requests & Removals.
+   Look for: Read source, scope and effective date in Withdrawals & Removals.
 
 2. **Review effective timing** Read the approval-dependent effective date for a self-request. Tutor relays retain their own seven-day recall window and exact scheduled effective time; staff can cancel a relay before it takes effect.
 
@@ -752,7 +752,7 @@ Open: `/admin/discipline`
 
 3. **Open card appeals** In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, then enter a Decision Reason and submit. Use the School calendar in Program Settings link to check which days count as school days.
 
-4. **Verify the resulting standing** In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Withdrawal Requests & Removals.
+4. **Verify the resulting standing** In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Withdrawals & Removals.
 
 ### What happens next
 

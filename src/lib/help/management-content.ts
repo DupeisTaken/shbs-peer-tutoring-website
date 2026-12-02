@@ -1335,14 +1335,14 @@ export const managementArticles: HelpArticle[] = [
     route: "/admin/tutee-requests",
     screenshot: "admin-tutee-requests",
     focus: t(
-      "Read source, scope and effective date in Withdrawal Requests & Removals.",
+      "Read source, scope and effective date in Withdrawals & Removals.",
       "在退出申请与移除中阅读来源、范围及生效日期。",
     ),
     steps: [
       [
         t("Choose the correct request section", "选择正确申请区"),
         t(
-          "Open Withdrawal Requests & Removals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.",
+          "Open Withdrawals & Removals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.",
           "打开退出申请与移除。区分本人提交与辅导伙伴转达申请，阅读学习伙伴、来源、范围及提交时间。",
         ),
       ],
@@ -1762,7 +1762,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Verify the resulting standing", "验证最终纪律状态"),
         t(
-          "In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Withdrawal Requests & Removals.",
+          "In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Withdrawals & Removals.",
           "在“学习伙伴纪律状态”中核对当前状态，并选择“查看详情”查看有效纪律卡。在“学习伙伴申诉”中选择“已处理”可查看申诉决定。若纪律状态显示“待移除”，请在“退出申请与移除”中单独跟进参与状态变更。",
         ),
       ],
@@ -4907,7 +4907,7 @@ export const managementArticles: HelpArticle[] = [
         ),
         solution: t(
           "Check language, destination, key and applied/pending state, then refresh the actual page. Do not republish an unrelated draft; a policy translation must follow its policy document workflow.",
-          "检查语言、目标、键及已应用、待审状态，再刷新实际页面。不要重新发布无关草稿；政策翻译须遵循政策文档流程。",
+          "检查语言、目标、键及已应用、待审状态，再刷新实际页面。不要重新发布无关草稿；政策翻译须遵循政策文件流程。",
         ),
       },
     ],
