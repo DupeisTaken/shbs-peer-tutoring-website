@@ -2606,8 +2606,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Save Preferred Sessions separately", "单独保存期望课次数"),
         body: t(
-          "In the same dialog under Preferred Sessions, choose 0–4 or clear the preference, then use its own Save. Zero means prefer no assignments; an unset preference is different. Saving availability does not save this separate draft.",
-          "在同一对话框的期望课次数下方选择零至四，或清空偏好，再使用该区域的保存。零表示希望不分配课程；未设置是另一种状态。保存时间不会保存此独立草稿。",
+          "In the same dialog under Preferred Sessions, choose a required count from 0–4, then use its own Save. New tutors start at 1, and zero means prefer no assignments. Saving availability does not save this separate draft.",
+          "在同一对话框的期望课次数下方选择零至四，再使用该区域的保存。新辅导伙伴默认为一，零表示希望不分配课程。保存时间不会保存此独立草稿。",
         ),
       },
       {
@@ -2647,7 +2647,6 @@ export const participantArticles: HelpArticle[] = [
       "save tutor availability",
       "cancel availability",
       "preferred sessions",
-      "clear workload preference",
       "workload count",
       "preference recovery",
     ],
