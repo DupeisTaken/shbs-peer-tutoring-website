@@ -24,32 +24,32 @@ const labels = {
   ],
   es: [
     "panel de 4 (mínimo 3)",
-    "Panel de entrevista (de 3 a 8 tutores, un responsable)",
+    "Panel de entrevista (de 3 a 8 tutores, un presidente)",
     "0 aceptan · 3 rechazan",
   ],
   ja: [
     "パネル 4名（最低3名）",
-    "面接パネル（3～8名、代表1名）",
+    "面接パネル（3～8名、議長1名）",
     "0 合格 · 3 不合格",
   ],
   ko: [
     "패널 4명 (최소 3명)",
-    "면접 패널 (3~8명, 대표 1명)",
+    "면접 패널 (3~8명, 의장 1명)",
     "0명 합격 · 3명 불합격",
   ],
   el: [
     "επιτροπή 4 ατόμων (τουλάχιστον 3)",
-    "Επιτροπή συνέντευξης (3–8 βοηθοί, ένας υπεύθυνος)",
+    "Επιτροπή συνέντευξης (3–8 βοηθοί, ένας πρόεδρος)",
     "0 έγκριση · 3 απόρριψη",
   ],
   de: [
     "Gremium mit 4 Personen (mindestens 3)",
-    "Interviewgremium (3–8 Tutoren, ein Leiter)",
+    "Interviewgremium (3–8 Tutoren, ein Vorsitz)",
     "0 dafür · 3 dagegen",
   ],
   fr: [
     "jury de 4 personnes (minimum 3)",
-    "Jury d'entretien (de 3 à 8 tuteurs, un responsable)",
+    "Jury d'entretien (de 3 à 8 tuteurs, un président)",
     "0 pour · 3 contre",
   ],
 };

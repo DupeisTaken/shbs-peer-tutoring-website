@@ -26,5 +26,9 @@ export function getMessageFallback(info: { namespace?: string; key: string }): s
  */
 export function onIntlError(error: { code?: string }): void {
   if (error?.code === "MISSING_MESSAGE") return;
+  if (process.env.NODE_ENV === "production") {
+    console.error("[i18n] intl error", { code: error?.code ?? "UNKNOWN" });
+    return;
+  }
   console.error(error);
 }

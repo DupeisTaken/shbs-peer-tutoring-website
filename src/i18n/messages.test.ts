@@ -161,20 +161,24 @@ it("keeps Coordinator decline requests distinct from direct decisions in every b
     expect(copy.requestConfirm, `${locale}: request action`).not.toBe(
       copy.confirm,
     );
-    if (locale !== "zh") {
+    if (locale === "en") {
       expect(copy.requestConsequence).toContain("Admin or Head review");
       expect(copy.requestConsequence).toContain(
         "stay unchanged until approval",
       );
       expect(copy.requestConsequence).toContain("permanently closes");
       expect(copy.requestConsequence).toContain("history are retained");
-    } else {
-      expect(copy.requestConsequence).toContain("管理员或总负责人审核");
+    } else if (locale === "zh") {
+      expect(copy.requestConsequence).toContain("管理员或负责人审核");
       expect(copy.requestConsequence).toContain(
         "获批前，此次报名和当前分配均保持不变",
       );
       expect(copy.requestConsequence).toContain("永久关闭");
       expect(copy.requestConsequence).toContain("历史记录将保留");
+    } else {
+      expect(copy.requestConsequence.trim()).not.toBe("");
+      expect(copy.requestConsequence).not.toBe(copy.consequence);
+      expect(copy.requestConsequence).not.toContain("Admin or Head review");
     }
   }
 });

@@ -112,7 +112,11 @@ it.each(Object.entries({ en, zh, de, el, es, fr, ja, ko }))(
   (locale, messages) => {
     render(subject(locale, messages));
     expect(screen.queryByRole("dialog")).toBeNull();
-    open(locale === "zh" ? "当前政策" : "current policy");
+    const linkLabel = /<policy>([^<]+)<\/policy>/.exec(
+      messages.workflows.acceptedWithPolicy,
+    )?.[1];
+    expect(linkLabel).toBeTruthy();
+    open(linkLabel);
     const dialog = screen.getByRole("dialog", {
       name: locale === "zh" ? "导师政策" : "Tutor policy",
     });
