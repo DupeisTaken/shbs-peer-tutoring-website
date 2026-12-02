@@ -31,7 +31,7 @@ export function TutorWorkloadPreference({
   const utils = api.useUtils();
   const client = useQueryClient();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [draft, setDraft] = useState<number | null>(null);
+  const [draft, setDraft] = useState<number>(1);
   const [dirty, setDirty] = useState(false);
   const [committed, setCommitted] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -175,10 +175,7 @@ export function TutorWorkloadPreference({
             {query.error || query.isFetching
               ? t("stale", { count: snapshot.count })
               : t("current", { count: live!.count })}{" "}
-            ·{" "}
-            {live!.preferredMaximum === null
-              ? t("unset")
-              : t("savedPreference", { count: live!.preferredMaximum })}
+            · {t("savedPreference", { count: live!.preferredMaximum })}
           </p>
           {live!.status !== "ACTIVE" ? (
             <InlineNotice tone="info" announcement="status">

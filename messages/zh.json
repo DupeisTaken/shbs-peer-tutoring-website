@@ -7201,17 +7201,15 @@
     "help": "这是你本季度预计每周的辅导节数（每个小组计 1 节）。偏好仅作排班参考，不会改动现有配对。",
     "editPreference": "期望辅导次数",
     "preference": "期望辅导次数",
-    "unset": "未设置偏好",
     "value": "{count}",
     "current": "{count} 个已分配时段",
     "savedPreference": "期望辅导次数：{count}",
     "draftPreference": "已选择的偏好：{count}",
     "choices": "期望辅导次数选择",
-    "zeroHelp": "可选择 0–4 次。新辅导伙伴默认为 1；0 表示暂不希望分配，清除偏好表示未设置。",
+    "zeroHelp": "可选择 0–4 次。新辅导伙伴默认为 1；0 表示暂不希望分配。",
     "save": "保存偏好",
     "saving": "正在保存…",
     "cancel": "取消",
-    "clear": "清除偏好",
     "saved": "偏好已保存。",
     "reload": "重新加载已保存偏好",
     "retry": "重试刷新",
@@ -7237,7 +7235,7 @@
     "confirmTitle": "分配次数超过期望次数？",
     "continue": "继续",
     "reviewAssignment": "尝试分配辅导",
-    "compactHelp": "括号中的数字表示已分配次数／期望次数。单个数字表示未设置偏好；? 表示工作量暂不可用或正在刷新。"
+    "compactHelp": "括号中的数字表示已分配次数／期望次数。? 表示工作量暂不可用或正在刷新。"
   },
   "roomAllocation": {
     "summaryLegend": "- 等待排课／无需教室 · x 尚未分配",
