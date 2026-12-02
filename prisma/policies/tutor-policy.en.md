@@ -1,6 +1,6 @@
 # SHBS Peer Tutoring Tutor Policy
 
-**Revision:** 2026.10.14 | **Status:** Draft for school review
+**Revision:** 2026.12.03 | **Status:** Draft for school review
 
 This policy establishes expectations, responsibilities and procedures for tutors in the SHBS Peer Tutoring Program. It retains the structure of the October 2025 policy and incorporates the program website.
 
@@ -18,7 +18,7 @@ Send reminders at least 24 hours before sessions through an available contact ro
 
 ### 3. Attendance documentation
 
-Submit attendance through the **Tutor Dashboard** within 24 hours of each session. This is a program expectation, not an automatic website deadline or penalty. Falsification is prohibited. Record the actual date, start/end times, room or online status, your attendance and each tutee's attendance. Include required comments, absence reasons and ratings. Future school dates cannot be submitted.
+Submit attendance through the **Tutor Dashboard** within 24 hours of each session. This is a program expectation, not an automatic website deadline or penalty. Falsification is prohibited. Record the actual date, start/end times, room or online status, your attendance and each tutee's attendance. Include required comments, absence reasons and ratings. Attendance opens once the planned session's school date begins (00:00 in the program timezone) with no time-of-day warning; submissions before that date, or for unscheduled, cancelled, paused (without explicit agreement) or refresh-suppressed sessions, are blocked. Manually editing attendance to hours outside 06:00–22:00, or submitting with anomalies flagged for review (Section IV.3), opens a confirmation popup allowing you to edit or submit.
 
 For one block covering several assigned subjects, use combined attendance: shared time and distinct present tutees count once. Do not create another entry to change a saved block. Ask management for a correction with the session and error details. Corrections retain reasons and audit evidence and may recalculate hours, cards and assignments.
 
@@ -34,7 +34,7 @@ A tutee arriving 15 minutes or more late without notice is normally recorded as 
 
 ### 3. Scheduling and conflicts
 
-Check the program timezone. Planned room bookings cannot overlap another pairing or a recurring room block; back-to-back sessions are allowed. Online sessions need no physical room check. If the actual room used conflicts with a booking, report the completed session truthfully; the website warns management.
+Check the program timezone. Recurring weekly room bookings cannot overlap another weekly pairing or a recurring room block; back-to-back sessions are allowed. Dated room assignments (for reschedules, extra sessions and attendance) are non-binding: room occupancy does not block proposals, offers, agreements or attendance surveys, and if no classroom is free, the editor warns participants and lets them proceed using another available classroom or space. Online sessions need no physical room check. Multiple non-overlapping extra-session proposals may be queued concurrently for the same pairing. Scheduling outside 06:00–22:00 prompts for confirmation without blocking submission.
 
 If a tutee's availability cannot work, submit a reasoned schedule-review request. The assignment continues until approval. Approval removes only the affected assignment and returns the request for matching without resetting its original priority or verification deadline.
 
@@ -50,7 +50,7 @@ Tutees with the website withdrawal option request withdrawal themselves. For an 
 
 For a held session, **service hours = program-rounded recorded duration × (1 + distinct tutees marked PRESENT)**. The baseline represents preparation and tutor time; additional units reflect attending tutees. These are service-credit units, not elapsed clock hours. Present, rescheduled and extra sessions use the same formula.
 
-An unexcused absent tutee does not increase the multiplier but preserves baseline credit. Credit is zero if the tutor is absent, or if no tutee is present and none is unexcused absent. Excused absence is not present attendance. Identical retries do not earn duplicate credit.
+An unexcused absent tutee does not increase the multiplier but preserves baseline credit. Credit is zero if the tutor is absent, or if no tutee is present and none is unexcused absent. Excused absence is not present attendance. If a session of at least 5 minutes is submitted with review warnings, service hours are temporarily held at zero pending management review and restored if the flag is dismissed as valid (Section IV.3). Identical retries do not earn duplicate credit.
 
 ### 2. Calculation and rounding
 
@@ -89,7 +89,9 @@ This revision does not carry forward the legacy blanket three-absence limit, aut
 
 ### 3. Attendance review and corrections
 
-Crew observations may flag an in-person session when observed headcount is below recorded attendance. A flag requests review; it is not itself a penalty. Management may dismiss it, warn, record an hour deduction or escalate for review. Escalation alone does not remove a tutor. Attendance or patrol corrections can reopen review and remove its linked deduction. Coordinator decisions and historical corrections require approval where applicable.
+Crew observations may flag an in-person session when observed headcount is below recorded attendance. Attendance submissions may also raise review warnings before saving—such as overlapping saved attendance on the same day, an unusually long duration over 135 minutes (3× a regular 45-minute session), a stale session schedule version, underlying pairing or roster drift, a date or pairing mismatch, a missing room, or a legacy combined group needing repair. A confirmation popup lets you edit or submit. When a session of at least 5 minutes is submitted with review warnings, service hours are automatically held at zero pending management review, a review flag is created, and both management and the submitting tutor are notified; sessions shorter than 5 minutes do not trigger admin review warnings.
+
+A flag requests review; it is not itself a penalty. Management may dismiss it, warn, record an hour deduction or escalate for review; dismissing a submission-warning flag as valid restores the session's computed service hours. Escalation alone does not remove a tutor. Attendance or patrol corrections can clear or reopen review and remove its linked deduction. Coordinator decisions and historical corrections require approval where applicable.
 
 ## V. Tutee Disciplinary Guidelines
 
@@ -157,4 +159,4 @@ Keep passwords, codes and account links private. Change login email through veri
 
 By explicitly accepting the school's published version, tutors agree to these responsibilities and procedures. Contact management with questions before accepting.
 
-**The Peer Tutoring Team** | **Revision:** 2026.10.14 | **Draft for school review**
+**The Peer Tutoring Team** | **Revision:** 2026.12.03 | **Draft for school review**

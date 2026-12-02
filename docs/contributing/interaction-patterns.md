@@ -111,24 +111,49 @@ see [name-field reference](../reference/name-fields.md).
 
 ## Keep settings and navigation predictable
 
-- **Management sidebar:** **Overview** holds daily queues/rosters; **Administration**
-  holds program settings, signup forms, landing/policies, codes,
-  approvals and users; **Data & Recovery** groups archival,
-  audit and recovery tools (**Program Records**, **Academic Corrections**, **Audit Log**,
-  **Admission Recovery**, **Database Records**). **Translations** (`/localization`, a
+- **Management sidebar:** Grouped by task into six sections: **Home** (Dashboard,
+  Messages, Announcements); **Action Queue** (actionable decision queues — Activity,
+  Signup Requests, Tutor Applications, Tutor Status, Tutee Withdrawals, Tutee Support, Attendance Flags, Management Actions); **Members** (Tutor
+  Roster, Tutee Roster, Subject Availability, Crew, Users & Roles, Registration
+  Codes); **Sessions** (Pairings, Attendance Submissions, Service Hours, Hour
+  Adjustments, Tutor Meetings, Tutee Discipline); **Configuration** (Program
+  Settings, Time Slots, Subjects & Levels, Rooms, Signup Forms, Landing Page,
+  Policy Documents); and **Reports & Data** (Reports, Audit Log, Message
+  Supervision, Program Records, Academic Corrections, Admission Recovery, Database
+  Records). Read-only management observers (`accountPortalAccess(...).managementReadOnly`,
+  covering both Viewers and departure observers) see **Requests** in place of
+  **Action Queue** (keeping the same `admin.nav.sections.toDo` collapse key), keep the
+  **Configuration** label (explained by the read-only banner), never load or render
+  pending-count badges, and retain the Dashboard's hours/KPI hero first without the
+  staff-only "Needs attention" triage block. **Translations** (`/localization`, a
   dedicated sidebar-free workspace) and **Help Center** (`/help`) live in the top bar
   (workspace switcher and `?` icon) rather than the management sidebar. Grouping never
   changes route permissions or approval policy.
 - **Program Settings tabs:** **Recruitment and Refresh**, **Account Settings**,
   **Deployment Configurations**, and **Optional Features**. Grouping never combines
   independent save operations or broadens authorization.
-- **Invalidity and queue filters:** Default to active/verified entries (excluding
-  unverified and flagged-invalid records). When a queue filters by closely related
-  states such as verification and invalidity, combine them into one compact
-  mutually-exclusive `FilterToolbar` row (for example, **Open**, **Unverified**,
-  **Invalid**, **All**) instead of stacking separate filter toolbars. Keep pending
-  review queues unfiltered and reconcile direct notification links to **All** so
-  targeted records remain reachable.
+- **Compact single-row queue filters:** Prefer one `FilterToolbar` row of
+  `ChoiceButton`s (2–6 mutually-exclusive options) over stacked filter toolbars,
+  separate validity strips, native `<select>` status pickers, or ad hoc checkboxes.
+  When a queue filters closely related visibility states (such as verification and
+  invalidity, or roster history, unverified, and invalid entries), fold them into one
+  mutually-exclusive selector (for example, **Open**, **Unverified**, **Invalid**,
+  **All**). Keep genuinely orthogonal controls (search, subject/requester `<select>`,
+  or `MultiFilter`) in the same `FilterToolbar` card with one shared count summary
+  and one `Reset` button that disables at defaults and resets every control in that
+  toolbar together.
+- **Default visibility of unverified, incomplete and invalid records:** Operational
+  queues default to actionable work (**Open**, **Pending**, **Current**, or **Active**)
+  so unverified, incomplete, and flagged-invalid entries stay hidden by default and
+  do not inflate active counts. Keep pending reviews and appeals reachable regardless
+  of the visibility filter, and reconcile direct notification or deep links (`#…` /
+  `?request=…`) to **All** (or the target's state) via `reconcileValue` once
+  authorized data loads without discarding unrelated drafts or bypassing access checks.
+- **Filter option order, labels and persistence:** Put the default actionable state
+  first, secondary/exception states in the middle, and **All** last. Always include
+  an explicit **All** choice rather than relying on clicking a selected `ChoiceButton`
+  again to clear it. Persist queue filter state with `useSessionViewState` (gated on
+  `!denied`) and include it in `useSessionPageScroll`'s `scope`.
 - **Blur-save groups and file pickers:** Place one shared save-boundary explanation
   above blur-save fields (linked via `aria-describedby`), and keep compact file
   pickers with the selected filename beside them.

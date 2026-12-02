@@ -37,7 +37,7 @@ const state = vi.hoisted(() => ({
   preferenceSave:
     vi.fn<
       (input: {
-        preferredMaximum: number | null;
+        preferredMaximum: number;
         expectedVersion: number;
       }) => Promise<object>
     >(),

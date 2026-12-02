@@ -5,11 +5,17 @@ import { useId, useState, useSyncExternalStore } from "react";
 import { NavLink } from "~/app/_components/nav-link";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { Button } from "~/app/_components/ui/button";
+import type { NavCountKey, NavQueueCounts } from "~/lib/admin-nav-counts";
 
 export type NavSection = {
   key: string;
   title: string;
-  items: { href: string; label: string; exact?: boolean }[];
+  items: {
+    href: string;
+    label: string;
+    exact?: boolean;
+    countKey?: NavCountKey;
+  }[];
 };
 
 const STORAGE_KEY = "adminNavCollapsed";
@@ -60,12 +66,16 @@ export function NavSidebarClient({
   expandAllLabel,
   navLabel,
   sticky = true,
+  counts,
+  formatPendingCount,
 }: {
   sections: NavSection[];
   collapseAllLabel: string;
   expandAllLabel: string;
   navLabel?: string;
   sticky?: boolean;
+  counts?: NavQueueCounts;
+  formatPendingCount?: (count: number) => string;
 }) {
   const stored = useSyncExternalStore(
     subscribeCollapsed,
@@ -129,14 +139,24 @@ export function NavSidebarClient({
               <span>{section.title}</span>
             </Button>
             <div id={sectionId} hidden={isCollapsed} className="space-y-0.5">
-              {section.items.map((item) => (
-                <NavLink
-                  key={item.href}
-                  href={item.href}
-                  label={item.label}
-                  exact={item.exact}
-                />
-              ))}
+              {section.items.map((item) => {
+                const count =
+                  item.countKey && counts ? counts[item.countKey] : undefined;
+                return (
+                  <NavLink
+                    key={item.href}
+                    href={item.href}
+                    label={item.label}
+                    exact={item.exact}
+                    badgeCount={count}
+                    badgeLabel={
+                      count != null && count > 0 && formatPendingCount
+                        ? formatPendingCount(count)
+                        : undefined
+                    }
+                  />
+                );
+              })}
             </div>
           </div>
         );

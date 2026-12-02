@@ -63,7 +63,7 @@ vi.mock("~/trpc/react", async () => {
     },
   };
 });
-const workload = (count = 1, preferredMaximum: number | null = 1) => ({
+const workload = (count = 1, preferredMaximum = 1) => ({
   termId: "term",
   tutors: [
     {
@@ -85,7 +85,7 @@ const workload = (count = 1, preferredMaximum: number | null = 1) => ({
     {
       id: "zero",
       count: 0,
-      preferredMaximum: null,
+      preferredMaximum: 1,
       blocks: [],
       status: "ACTIVE",
       assignable: true,
@@ -147,7 +147,9 @@ it.each(["en", "zh"] as const)(
     expect(
       await screen.findByRole("option", { name: "Synthetic Tutor (1/1)" }),
     ).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Zero Tutor (0)" })).toBeTruthy();
+    expect(
+      screen.getByRole("option", { name: "Zero Tutor (0/1)" }),
+    ).toBeTruthy();
     expect(screen.queryByText(/This assignment|此分配/)).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole<HTMLSelectElement>("combobox").disabled).toBe(
@@ -155,20 +157,20 @@ it.each(["en", "zh"] as const)(
     );
   },
 );
-it("preserves explicit zero and does not substitute the default for unset", async () => {
+it("preserves explicit zero and updates compact option labels on refresh", async () => {
   state.read.mockResolvedValue(workload(2, 0));
   mount();
   expect(
     await screen.findByRole("option", { name: "Synthetic Tutor (2/0)" }),
   ).toBeTruthy();
-  state.read.mockResolvedValue(workload(2, null));
+  state.read.mockResolvedValue(workload(2, 4));
   await act(async () => {
     await state.client!.invalidateQueries({
       queryKey: ["assignment-workload"],
     });
   });
   expect(
-    await screen.findByRole("option", { name: "Synthetic Tutor (2)" }),
+    await screen.findByRole("option", { name: "Synthetic Tutor (2/4)" }),
   ).toBeTruthy();
 });
 it("shows unknown during loading and failure, then refreshes the compact option", async () => {
@@ -323,7 +325,7 @@ it("requires explicit Continue above preference, with Cancel and no extra countd
   fireEvent.click(continueButton);
   expect(state.confirm).toHaveBeenCalledOnce();
 });
-it.each([null, 2, 4])(
+it.each([2, 4])(
   "continues normally when preference is %s and not exceeded",
   async (preference) => {
     state.read.mockResolvedValue(workload(1, preference));

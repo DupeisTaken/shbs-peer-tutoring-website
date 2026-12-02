@@ -1264,7 +1264,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Find the pending request", "找到待处理申请"),
         t(
-          "In Tutor Status Requests, check the tutor, request type and reason. An opt-out may show the approval date and number of affected students. Check current membership in Tutor Roster and earlier decisions in the Audit Log if you have access.",
+          "In Tutor Status, check the tutor, request type and reason. An opt-out may show the approval date and number of affected students. Check current membership in Tutor Roster and earlier decisions in the Audit Log if you have access.",
           "在辅导伙伴状态申请核对辅导伙伴、申请类型及原因。退出申请可能显示可审批日期及受影响学习伙伴人数。在辅导伙伴名册核对当前资格，并在有权限时通过审计日志查看过去的决定。",
         ),
       ],
@@ -1335,14 +1335,14 @@ export const managementArticles: HelpArticle[] = [
     route: "/admin/tutee-requests",
     screenshot: "admin-tutee-requests",
     focus: t(
-      "Read source, scope and effective date in Withdrawal Requests & Removals.",
+      "Read source, scope and effective date in Tutee Withdrawals.",
       "在退出申请与移除中阅读来源、范围及生效日期。",
     ),
     steps: [
       [
         t("Choose the correct request section", "选择正确申请区"),
         t(
-          "Open Withdrawal Requests & Removals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.",
+          "Open Tutee Withdrawals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.",
           "打开退出申请与移除。区分本人提交与辅导伙伴转达申请，阅读学习伙伴、来源、范围及提交时间。",
         ),
       ],
@@ -1762,7 +1762,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Verify the resulting standing", "验证最终纪律状态"),
         t(
-          "In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Withdrawal Requests & Removals.",
+          "In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Tutee Withdrawals.",
           "在“学习伙伴纪律状态”中核对当前状态，并选择“查看详情”查看有效纪律卡。在“学习伙伴申诉”中选择“已处理”可查看申诉决定。若纪律状态显示“待移除”，请在“退出申请与移除”中单独跟进参与状态变更。",
         ),
       ],
@@ -3321,8 +3321,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Find the historical source", "查找历史来源"),
         t(
-          "Under Data & Recovery, open Academic Corrections, choose Tutor or Tutee and search the exact participant. Read original enrollment year, grade/reference year and any existing evidence gaps.",
-          "在“数据与恢复”下打开学业修正，选择辅导伙伴或学习伙伴并搜索准确参与者。阅读原入组年份、年级及参考年份和现有证据缺口。",
+          "Under Reports & Data, open Academic Corrections, choose Tutor or Tutee and search the exact participant. Read original enrollment year, grade/reference year and any existing evidence gaps.",
+          "在“报告与数据”下打开学业修正，选择辅导伙伴或学习伙伴并搜索准确参与者。阅读原入组年份、年级及参考年份和现有证据缺口。",
         ),
       ],
       [
@@ -3562,8 +3562,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Set the filters", "设置筛选"),
         t(
-          "Under Data & Recovery, open Audit Log and choose actor, event, operation, record or date filters. Date controls use the displayed program timezone. Actors with the same name remain separate stable accounts; removed users appear as Former account.",
-          "在“数据与恢复”下打开审计日志并选择操作人、事件、操作、记录或日期筛选。日期控件使用显示的项目时区。同名操作人仍为不同稳定账号；已删除用户显示为原账号。",
+          "Under Reports & Data, open Audit Log and choose actor, event, operation, record or date filters. Date controls use the displayed program timezone. Actors with the same name remain separate stable accounts; removed users appear as Former account.",
+          "在“报告与数据”下打开审计日志并选择操作人、事件、操作、记录或日期筛选。日期控件使用显示的项目时区。同名操作人仍为不同稳定账号；已删除用户显示为原账号。",
         ),
       ],
       [
@@ -3644,8 +3644,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Identify the target", "识别目标"),
         t(
-          "Under Data & Recovery, open Recovery and select the captured initial admission from recorded evidence. Use exact actor/record references from Audit Log or Database Records rather than a similar name.",
-          "在“数据与恢复”下打开恢复并从已记录证据选择捕获初始准入。使用审计日志或数据库记录中的准确操作人、记录参考，不要按相似姓名选择。",
+          "Under Reports & Data, open Recovery and select the captured initial admission from recorded evidence. Use exact actor/record references from Audit Log or Database Records rather than a similar name.",
+          "在“报告与数据”下打开恢复并从已记录证据选择捕获初始准入。使用审计日志或数据库记录中的准确操作人、记录参考，不要按相似姓名选择。",
         ),
       ],
       [
@@ -3730,8 +3730,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Select an approved table", "选择获准表"),
         t(
-          "Under Data & Recovery, open Database Records and choose Database table. Read its primary-key fields and Field Access Policy. Metadata only means rows are not queried under the current policy.",
-          "在“数据与恢复”下打开数据库记录并选择数据库表。阅读其主键字段及字段访问政策。仅元数据表示当前政策下不会查询行。",
+          "Under Reports & Data, open Database Records and choose Database table. Read its primary-key fields and Field Access Policy. Metadata only means rows are not queried under the current policy.",
+          "在“报告与数据”下打开数据库记录并选择数据库表。阅读其主键字段及字段访问政策。仅元数据表示当前政策下不会查询行。",
         ),
       ],
       [
@@ -3820,8 +3820,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Download an archive or templates", "下载归档或模板"),
         t(
-          "Under Data & Recovery, open Program Records and choose Export CSV archive or Download CSV templates. Read the listed export scope. Preserve the ZIP/CSV headers and stable source IDs. A full backup is a separate operator workflow.",
-          "在“数据与恢复”下打开“项目记录”，选择“导出 CSV 归档”或“下载 CSV 模板”。阅读列出的导出范围，保留 ZIP、CSV 表头及稳定来源 ID。完整备份由操作员通过独立流程执行。",
+          "Under Reports & Data, open Program Records and choose Export CSV archive or Download CSV templates. Read the listed export scope. Preserve the ZIP/CSV headers and stable source IDs. A full backup is a separate operator workflow.",
+          "在“报告与数据”下打开“项目记录”，选择“导出 CSV 归档”或“下载 CSV 模板”。阅读列出的导出范围，保留 ZIP、CSV 表头及稳定来源 ID。完整备份由操作员通过独立流程执行。",
         ),
       ],
       [
@@ -4264,8 +4264,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Inspect delivery before changing policy", "变更政策前检查投递"),
         t(
-          "Open Program Settings → Deployment Configurations → Email Notifications. Read Email Delivery Status for security and program mail; when Aliyun Direct Mail quota keys are configured, Admin/Head also see the Email Quota card (daily 200-email free usage and remaining balance) here and on the Overview dashboard. Open School Report Email Preview and check Email HTML or Plain Text. A preview sends nothing. Operators configure SMTP on the host.",
-          "打开“项目设置”→“部署配置”→“邮件通知”。在“邮件投递状态”查看安全邮件和项目邮件；配置邮件推送额度密钥后，管理员或负责人还可在该处与概览首页查看邮件额度卡片（每日200封基础额度及剩余余额）。打开学校报表邮件预览，查看 HTML 或纯文本。预览不会发送邮件。SMTP 由技术操作员在主机上配置。",
+          "Open Program Settings → Deployment Configurations → Email Notifications. Read Email Delivery Status for security and program mail; when Aliyun Direct Mail quota keys are configured, Admin/Head also see the Email Quota card (daily 200-email free usage and remaining balance) here and on the Home dashboard. Open School Report Email Preview and check Email HTML or Plain Text. A preview sends nothing. Operators configure SMTP on the host.",
+          "打开“项目设置”→“部署配置”→“邮件通知”。在“邮件投递状态”查看安全邮件和项目邮件；配置邮件推送额度密钥后，管理员或负责人还可在该处与管理主页查看邮件额度卡片（每日200封基础额度及剩余余额）。打开学校报表邮件预览，查看 HTML 或纯文本。预览不会发送邮件。SMTP 由技术操作员在主机上配置。",
         ),
       ],
       [
@@ -4907,7 +4907,7 @@ export const managementArticles: HelpArticle[] = [
         ),
         solution: t(
           "Check language, destination, key and applied/pending state, then refresh the actual page. Do not republish an unrelated draft; a policy translation must follow its policy document workflow.",
-          "检查语言、目标、键及已应用、待审状态，再刷新实际页面。不要重新发布无关草稿；政策翻译须遵循政策文档流程。",
+          "检查语言、目标、键及已应用、待审状态，再刷新实际页面。不要重新发布无关草稿；政策翻译须遵循政策文件流程。",
         ),
       },
     ],

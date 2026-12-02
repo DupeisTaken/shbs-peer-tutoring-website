@@ -85,7 +85,7 @@
     "chooseLearner": "学習者を選択",
     "scopeHelp": "1人の場合はその学習者の今回の予定だけを変更します。全員の場合は最新の時間への全員の同意が必要です。",
     "location": "場所",
-    "locationUnavailable": "教室の情報を確認できません。同意する前に最新の詳細を再読み込みしてください。",
+    "locationUnavailable": "教室が利用できないか未割り当てです（非拘束 — 別の空きスペースを利用できます）。",
     "sameRoom": "予定の教室を維持",
     "online": "オンライン",
     "noRoom": "教室を使用しない",
@@ -157,7 +157,11 @@
     "automaticRoom": "対面 — 教室を自動割り当て",
     "checkingLocation": "日時と場所を確認中…",
     "allocationFailed": "日時と場所を確認できませんでした。現在のセッションを確認し、別の時間またはオンラインを選んで再確認してください。",
-    "roomReviewHelp": "送信時に教室を再確認します。利用できない場合は、新しい割り当てを確認してください。",
+    "roomReviewHelp": "教室の割り当ては目安であり、拘束力はありません。使用中の場合は別の空き教室やスペースを利用できます。",
+    "roomUnavailablePrompt": "この時間帯に空いている教室はありません。このまま続行できます—教室以外の場所で開催するか、空いている教室を見つけて実施してください。",
+    "oddTimeWarning": "この時間（{start}–{end}）は通常の日中時間帯（06:00–22:00）外です。この時間帯で予定してよいか確認してください。",
+    "oddTimeConfirm": "{start}–{end} でこのセッションを予定することを確認します。",
+    "attendanceOddTimeWarning": "入力された時間（{start}–{end}）は通常の日中時間帯（06:00–22:00）外です。このまま提出してよいか確認してください。",
     "tutoringPaused": "通常の指導は休止中",
     "tutoringPausedHelp": "この通常予定は休止中です。出席は不要です。例外の実施には参加者全員の明示的な同意が必要です。",
     "arrangeException": "例外の指導を調整",
@@ -178,7 +182,24 @@
     "cancellationRequested": "キャンセルを依頼しました。合意が成立するまで追加セッションの予定は維持されます。",
     "cancellationRequestedRefreshFailed": "キャンセルを依頼しましたが、詳細を更新できませんでした。再送信せず、更新のみ行ってください。",
     "cancellationHelp": "この依頼は選択した参加者の追加セッションのみが対象です。毎週の予定は変わりません。",
-    "cancellationExplicitHelp": "このセッションのキャンセルには、開始前に参加者全員の明示的な同意が必要です。未回答はキャンセルへの同意とみなされません。"
+    "cancellationExplicitHelp": "このセッションのキャンセルには、開始前に参加者全員の明示的な同意が必要です。未回答はキャンセルへの同意とみなされません。",
+    "warningPopupTitle": "出席提出の確認",
+    "warningPopupIntro": "{subjects}（{date} {start}–{end}）の出席を提出しようとしています。",
+    "warningPopupHoldNote": "提出すると、管理者の確認が完了するまでこのセッションの奉仕時間は 0 に設定され、あなたと管理者の双方に通知されます。",
+    "warningPopupQuestion": "本当に提出しますか？",
+    "warningPopupEdit": "編集",
+    "warningPopupSubmit": "提出",
+    "warningReason": {
+      "stale_cohort_version": "出席を記録している間にこのセッションの日程予定が変更されました。",
+      "source_changed": "元のペアリング名簿または週間スケジュールが変更されました。",
+      "session_date_mismatch": "提出された日付またはペアリングが予定されたセッションと一致しません。",
+      "group_needs_repair": "この統合ペアリンググループには修復が必要です。",
+      "room_missing": "選択した教室は既に存在しません（教室未設定で保存されます）。",
+      "overlapping_attendance": "このセッションは同日に保存済みの別の出席時間帯と重複しています。",
+      "overlapping_attendance_detail": "このセッションは {session} と重複しています。",
+      "unusual_duration": "入力されたセッション時間が異常に長くなっています（135分超、通常の45分セッションの3倍）。",
+      "roster_mismatch": "提出された受講生リストが現在の在籍名簿と異なります。"
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -827,7 +848,7 @@
       "removeSelected": "{name}を選択から外す"
     },
     "tutors": {
-      "title": "チューター",
+      "title": "チューター名簿",
       "help": "チューターのメールアドレスは初回サインイン時にログインアカウントと紐付けられます。ユーザー名（デフォルト：名の頭文字＋姓）は代替サインイン識別子として使用できます。",
       "accountMovedNote": "アカウントセットアップ（招待リンクとログイン状態）はユーザーと権限ページに移動しました。",
       "phFirstName": "希望する名",
@@ -912,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "申請一覧（生徒）",
+      "title": "申請一覧",
       "help": "新しい申請を確認し、科目をマッチングして割り当て済みの生徒を確認します。",
       "noTerm": "申請を割り当てるには、最初に学期を作成してください。",
       "decline": "却下",
@@ -952,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "概要",
-        "tutors": "チューター",
-        "tutees": "生徒",
-        "schedulingRecords": "スケジュールと記録",
-        "administration": "管理",
-        "dataRecovery": "データと復元"
+        "home": "ホーム",
+        "toDo": "対応キュー",
+        "toDoReadOnly": "申請",
+        "people": "メンバー",
+        "sessions": "セッション",
+        "setup": "プログラム設定",
+        "reportsData": "レポートとデータ"
       },
       "links": {
         "dashboard": "ダッシュボード",
-        "activity": "活動と申請",
-        "history": "プログラム履歴",
+        "activity": "活動",
         "announcements": "お知らせ",
         "program": "プログラム設定",
         "tutorRoster": "チューター名簿",
         "tutorApplications": "チューター応募",
-        "tutorRequests": "チューター状態申請",
+        "tutorRequests": "チューター状態",
         "tutorMeetings": "チューターミーティング",
         "serviceHours": "奉仕時間",
         "hourAdjustments": "時間調整",
@@ -983,7 +1004,7 @@
         "auditLog": "監査ログ",
         "usersRoles": "ユーザーと権限",
         "registrationCodes": "登録コード",
-        "tuteeRequests": "生徒の削除",
+        "tuteeRequests": "生徒の離脱",
         "reports": "レポート",
         "sessionFlags": "出席フラグ",
         "crew": "巡回班",
@@ -1058,22 +1079,32 @@
         "active": "アクティブ",
         "pending": "保留中",
         "inactive": "非アクティブ"
+      },
+      "needsAttention": {
+        "viewActivity": "活動を見る →"
       }
     },
     "activity": {
       "title": "活動",
-      "subtitle": "プログラム全体の各申請の現在の状況です。各項目から対応ページに移動できます。",
+      "subtitle": "現在の役割で確認できるプログラム内の未処理キュー一覧です。各項目から確認・対応ページへ移動できます。",
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "保留中の申請",
-        "openApplications": "審査中の応募",
-        "cardsToReview": "確認待ちのカード",
-        "tutorRequests": "状態申請",
-        "recentSurveys": "最近のアンケート",
-        "tuteeRequests": "保留中の離脱",
+        "openApplications": "チューター応募",
+        "cardsToReview": "規律カード",
+        "tutorRequests": "チューター状態",
+        "recentSurveys": "最近の提出",
+        "tuteeRequests": "生徒の離脱",
         "sessionFlags": "出席フラグ",
-        "crewApplications": "巡回班の申請",
-        "crewRequests": "巡回班の申請対応"
+        "crewApplications": "クルー応募",
+        "crewRequests": "クルー状態",
+        "unverifiedSignups": "未確認の申請",
+        "unmatchedSignups": "未割り当ての申請",
+        "signupReviews": "申請の確認",
+        "studentAppeals": "生徒の異議申し立て",
+        "accountAppeals": "アカウント異議申し立て",
+        "translationDrafts": "翻訳下書き",
+        "approvals": "管理操作"
       },
       "panels": {
         "tuteeSignups": {
@@ -1097,8 +1128,8 @@
           "tutor": "チューター"
         },
         "surveys": {
-          "title": "最近の出席アンケート",
-          "empty": "まだアンケートはありません。",
+          "title": "最近の出席提出",
+          "empty": "まだ提出はありません。",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1156,7 +1187,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "チューター奉仕時間",
+      "title": "奉仕時間",
       "subtitleMonthly": "チューター別奉仕時間。",
       "scope": "現在の学期・{label}",
       "viewHistory": "履歴を表示 →",
@@ -1445,10 +1476,18 @@
       "empty": "登録コードはまだありません。",
       "kindField": "アカウント種別",
       "kindTutor": "チューター",
-      "kindCrew": "巡回班"
+      "kindCrew": "巡回班",
+      "filterLabel": "登録コードの状態",
+      "filter": {
+        "active": "有効",
+        "used": "使用済み",
+        "inactive": "失効・無効",
+        "all": "すべて"
+      },
+      "emptyFiltered": "この条件に一致する登録コードはありません。"
     },
     "tutorRequests": {
-      "title": "チューター状態申請",
+      "title": "チューター状態",
       "help": "チューターからの会員変更申請です。離脱申請は1週間のクールダウン後にのみ承認できます。復帰申請はすぐに審査でき、承認後に有効になります。",
       "kind": {
         "OPT_OUT": "離脱",
@@ -1781,7 +1820,7 @@
       "tutorTitle": "チューター向けポリシー"
     },
     "adjustments": {
-      "title": "チューター時間調整",
+      "title": "時間調整",
       "subtitle": "特定の月のチューターに追加時間を付与するか、減算（罰則）を適用します。（生徒のイエロー・レッドカードは生徒指導ページにあります。）",
       "form": {
         "tutorPlaceholder": "チューター…",
@@ -1966,7 +2005,7 @@
       "tableEmpty": "カードはまだありません。"
     },
     "tuteeRequests": {
-      "title": "離脱と削除",
+      "title": "生徒の離脱",
       "help": "（チューターが代理提出し、7日間の撤回期間がある）生徒の離脱と、現在削除されている生徒（自主離脱または懲戒削除）。",
       "kind": {
         "VOLUNTARY": "離脱",
@@ -2183,7 +2222,8 @@
       },
       "resolved": "確認者：{name} · {date}",
       "queued": "決定を承認申請しました",
-      "refreshFailed": "決定を保存しました。記録を更新して最新の審査状況を確認してください。"
+      "refreshFailed": "決定を保存しました。記録を更新して最新の審査状況を確認してください。",
+      "submissionWarningFallback": "確認が必要な警告付きで出席が提出されました（確認完了まで奉仕時間は 0 になります）。"
     },
     "landing": {
       "pageAddress": "ページアドレス",
@@ -5175,7 +5215,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count} 件保留中"
   },
   "tuteePortal": {
     "weeklyArrangements": "定期予定",
@@ -5501,7 +5542,7 @@
     "requirementsHelp": "項目の必須設定とメール設定"
   },
   "courseGroups": {
-    "title": "Subjects & Levels",
+    "title": "科目とレベル",
     "intro": "Configure a subject group once, then choose the levels it offers.",
     "levels": "Level scale",
     "direction": "Beginner → Advanced",
@@ -5958,7 +5999,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "未確認",
+    "invalid": "無効",
+    "emptyUnverified": "未確認の学習パートナー記録はありません。",
+    "emptyInvalid": "無効な学習パートナー記録はありません。"
   },
   "schoolDeparture": {
     "reportTransfer": "別の学校に転校しました",
@@ -7208,17 +7253,15 @@
     "help": "Approximate workload for the current quarter if your assigned tutees work out. Each valid saved group counts once, including groups awaiting a schedule; other assignments count separately. Your preference is advisory and does not change assignments.",
     "editPreference": "Preferred Sessions",
     "preference": "Preferred Sessions",
-    "unset": "No preference",
     "value": "{count}",
     "current": "{count, plural, one {# assigned block} other {# assigned blocks}}",
     "savedPreference": "Preferred sessions: {count}",
     "draftPreference": "選択した希望回数：{count}",
     "choices": "希望するセッション回数の選択肢",
-    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred; Clear preference leaves it unset.",
+    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred.",
     "save": "Save preference",
     "saving": "Saving…",
     "cancel": "Cancel",
-    "clear": "Clear preference",
     "saved": "Preference saved.",
     "reload": "Reload saved preference",
     "retry": "Retry refresh",
@@ -7244,7 +7287,7 @@
     "confirmTitle": "Assign Above Preferred Sessions?",
     "continue": "Continue",
     "reviewAssignment": "Try assigning a session",
-    "compactHelp": "Numbers in parentheses show assigned sessions / preferred sessions. One number means no preference; ? means workload is unavailable or being refreshed."
+    "compactHelp": "Numbers in parentheses show assigned sessions / preferred sessions. ? means workload is unavailable or being refreshed."
   },
   "roomAllocation": {
     "summaryLegend": "- 日程未定／教室不要 · x 未割り当て",
@@ -7722,7 +7765,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "データベース記録",
-    "title": "データベース記録の確認",
+    "title": "データベース記録",
     "intro": "保存済み記録から復元対象を特定します。この画面は読み取り専用です。機密フィールドと未対応のテーブルは制限されます。",
     "rawHelp": "表示するのは許可された保存値です。省略した値を推測して補完しません。",
     "reference": "CLI 記録参照",

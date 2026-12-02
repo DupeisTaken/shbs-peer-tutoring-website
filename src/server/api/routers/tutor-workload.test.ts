@@ -39,7 +39,6 @@ beforeEach(async () => {
   const tutor = await db.tutor.create({
     data: {
       englishName: "Synthetic Workload Tutor",
-      preferredAssignedBlocks: null,
     },
   });
   const other = await db.tutor.create({
@@ -83,7 +82,7 @@ beforeEach(async () => {
 });
 afterAll(() => db.$disconnect());
 const preference = () => caller("owner", "TUTOR").tutor.workloadPreference();
-const save = (preferredMaximum: number | null, expectedVersion = 0) =>
+const save = (preferredMaximum: number, expectedVersion = 0) =>
   caller("owner", "TUTOR").tutor.setWorkloadPreference({
     preferredMaximum,
     expectedVersion,
@@ -281,19 +280,21 @@ it("refreshes after reassignment, removing the last current tutee and deleting a
   await caller().admin.deletePairing({ id: next.id });
   expect((await workload()).count).toBe(0);
 });
-it("distinguishes unset, explicit zero, upper boundary and clearing with an independent version", async () => {
+it("defaults to one, saves explicit zero and upper boundary, and rejects null with an independent version", async () => {
   expect(await preference()).toMatchObject({
-    preferredMaximum: null,
+    preferredMaximum: 1,
     version: 0,
   });
   await save(0);
   expect(await preference()).toMatchObject({ preferredMaximum: 0, version: 1 });
   await save(4, 1);
   expect(await preference()).toMatchObject({ preferredMaximum: 4, version: 2 });
-  await save(null, 2);
+  await expect(
+    save(null as unknown as number, 2),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   expect(await preference()).toMatchObject({
-    preferredMaximum: null,
-    version: 3,
+    preferredMaximum: 4,
+    version: 2,
   });
   expect(
     safeAuditSnapshot(
@@ -302,10 +303,12 @@ it("distinguishes unset, explicit zero, upper boundary and clearing with an inde
     ),
   ).toMatchObject({ preferredAssignedBlocks: 4, workloadPreferenceVersion: 2 });
 });
-it.each([-1, 5, 1.5, NaN])(
+it.each([-1, 5, 1.5, NaN, null, undefined])(
   "rejects invalid preference %s on the server",
   async (preferredMaximum) => {
-    await expect(save(preferredMaximum)).rejects.toMatchObject({
+    await expect(
+      save(preferredMaximum as unknown as number),
+    ).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
     expect((await preference())?.version).toBe(0);
@@ -332,7 +335,7 @@ it("rejects a target ID, private workload observers and accounts without linked 
     preferredMaximum: 2,
     expectedVersion: 0,
   });
-  expect((await preference())?.preferredMaximum).toBeNull();
+  expect((await preference())?.preferredMaximum).toBe(1);
 });
 it.each(["revoked", "suspended", "departed"] as const)(
   "rejects %s participation even with an old tutor session",

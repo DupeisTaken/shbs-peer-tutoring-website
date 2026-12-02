@@ -904,7 +904,11 @@ async function apply(
             status: before.tutor?.status ?? "ARCHIVED",
             ...(before.tutor
               ? {
-                  preferredAssignedBlocks: before.tutor.preferredAssignedBlocks,
+                  // Pre-NOT NULL historical snapshots may carry null; restore the
+                  // required active default or inactive zero safely.
+                  preferredAssignedBlocks:
+                    before.tutor.preferredAssignedBlocks ??
+                    (before.tutor.status === "ACTIVE" ? 1 : 0),
                 }
               : {}),
           },
