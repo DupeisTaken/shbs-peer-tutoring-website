@@ -952,12 +952,13 @@
     },
     "nav": {
       "sections": {
-        "overview": "概要",
-        "tutors": "チューター",
-        "tutees": "生徒",
-        "schedulingRecords": "スケジュールと記録",
-        "administration": "管理",
-        "dataRecovery": "データと復元"
+        "home": "ホーム",
+        "toDo": "対応待ち",
+        "toDoReadOnly": "申請",
+        "people": "メンバー",
+        "sessions": "セッション",
+        "setup": "プログラム構成",
+        "reportsData": "レポートとデータ"
       },
       "links": {
         "dashboard": "ダッシュボード",

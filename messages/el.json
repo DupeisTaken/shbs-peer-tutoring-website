@@ -952,12 +952,13 @@
     },
     "nav": {
       "sections": {
-        "overview": "Επισκόπηση",
-        "tutors": "Βοηθοί",
-        "tutees": "Μαθητές",
-        "schedulingRecords": "Προγραμματισμός & Αρχεία",
-        "administration": "Διαχείριση",
-        "dataRecovery": "Δεδομένα & ανάκτηση"
+        "home": "Αρχική",
+        "toDo": "Εκκρεμότητες",
+        "toDoReadOnly": "Αιτήματα",
+        "people": "Άτομα",
+        "sessions": "Συνεδρίες",
+        "setup": "Ρύθμιση προγράμματος",
+        "reportsData": "Αναφορές & Δεδομένα"
       },
       "links": {
         "dashboard": "Πίνακας ελέγχου",

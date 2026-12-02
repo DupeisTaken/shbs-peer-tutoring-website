@@ -22,13 +22,20 @@ export type NavItem = {
   feature?: FeatureKey;
 };
 
-/** The shared admin navigation, used by the /admin shell. */
-export const NAV_SECTIONS: { titleKey: string; items: NavItem[] }[] = [
+export type NavSectionDefinition = {
+  titleKey: string;
+  /** Alternative title shown to read-only management observers (Viewers and departure observers).
+   *  The persisted collapse key stays `titleKey` so collapse state remains consistent. */
+  readOnlyTitleKey?: string;
+  items: NavItem[];
+};
+
+/** The shared admin navigation, used by the /admin shell, grouped by task. */
+export const NAV_SECTIONS: NavSectionDefinition[] = [
   {
-    titleKey: "admin.nav.sections.overview",
+    titleKey: "admin.nav.sections.home",
     items: [
       { href: "/admin", labelKey: "admin.nav.links.dashboard", exact: true },
-      { href: "/admin/activity", labelKey: "admin.nav.links.activity" },
       {
         href: "/admin/messages",
         labelKey: "workflows.messages",
@@ -36,27 +43,18 @@ export const NAV_SECTIONS: { titleKey: string; items: NavItem[] }[] = [
         exact: true,
       },
       {
-        href: "/admin/messages/supervision",
-        labelKey: "messaging.supervision",
-        adminOnly: true,
-      },
-      { href: "/admin/history", labelKey: "admin.nav.links.reports" },
-      {
         href: "/admin/announcements",
         labelKey: "admin.nav.links.announcements",
       },
     ],
   },
   {
-    // Everything tutor-facing.
-    titleKey: "admin.nav.sections.tutors",
+    // Actionable decision and review queues across the program.
+    titleKey: "admin.nav.sections.toDo",
+    readOnlyTitleKey: "admin.nav.sections.toDoReadOnly",
     items: [
-      { href: "/admin/tutors", labelKey: "admin.nav.links.tutorRoster" },
-      {
-        href: "/admin/subject-availability",
-        labelKey: "subjectAvailability.title",
-        elevatedOnly: true,
-      },
+      { href: "/admin/activity", labelKey: "admin.nav.links.activity" },
+      { href: "/admin/requests", labelKey: "admin.nav.links.signupRequests" },
       {
         href: "/admin/applications",
         labelKey: "admin.nav.links.tutorApplications",
@@ -67,10 +65,63 @@ export const NAV_SECTIONS: { titleKey: string; items: NavItem[] }[] = [
         elevatedOnly: true,
       },
       {
-        href: "/admin/meetings",
-        labelKey: "admin.nav.links.tutorMeetings",
-        feature: "MEETINGS",
+        href: "/admin/tutee-requests",
+        labelKey: "admin.nav.links.tuteeRequests",
+        elevatedOnly: true,
       },
+      {
+        href: "/admin/student-support",
+        labelKey: "workflows.support",
+        elevatedOnly: true,
+      },
+      {
+        href: "/admin/session-flags",
+        labelKey: "admin.nav.links.sessionFlags",
+        elevatedOnly: true,
+        feature: "CREW",
+      },
+      {
+        href: "/admin/approvals",
+        labelKey: "approvals.title",
+        elevatedOnly: true,
+      },
+    ],
+  },
+  {
+    // Rosters, subject availability, accounts and invitation codes.
+    titleKey: "admin.nav.sections.people",
+    items: [
+      { href: "/admin/tutors", labelKey: "admin.nav.links.tutorRoster" },
+      { href: "/admin/tutees", labelKey: "admin.nav.links.tuteeRoster" },
+      {
+        href: "/admin/subject-availability",
+        labelKey: "subjectAvailability.title",
+        elevatedOnly: true,
+      },
+      {
+        href: "/admin/crew",
+        labelKey: "admin.nav.links.crew",
+        elevatedOnly: true,
+        feature: "CREW",
+      },
+      {
+        href: "/admin/users",
+        labelKey: "admin.nav.links.usersRoles",
+        elevatedOnly: true,
+      },
+      {
+        href: "/admin/registration-codes",
+        labelKey: "admin.nav.links.registrationCodes",
+        elevatedOnly: true,
+      },
+    ],
+  },
+  {
+    // Recurring tutoring delivery, attendance, service hours, meetings and discipline.
+    titleKey: "admin.nav.sections.sessions",
+    items: [
+      { href: "/admin/pairings", labelKey: "admin.nav.links.pairings" },
+      { href: "/admin/attendance", labelKey: "admin.nav.links.attendance" },
       {
         href: "/admin/service-hours",
         labelKey: "admin.nav.links.serviceHours",
@@ -81,23 +132,10 @@ export const NAV_SECTIONS: { titleKey: string; items: NavItem[] }[] = [
         labelKey: "admin.nav.links.hourAdjustments",
         feature: "SERVICE_HOURS",
       },
-    ],
-  },
-  {
-    // Everything tutee-facing.
-    titleKey: "admin.nav.sections.tutees",
-    items: [
-      { href: "/admin/tutees", labelKey: "admin.nav.links.tuteeRoster" },
-      { href: "/admin/requests", labelKey: "admin.nav.links.signupRequests" },
       {
-        href: "/admin/student-support",
-        labelKey: "workflows.support",
-        elevatedOnly: true,
-      },
-      {
-        href: "/admin/tutee-requests",
-        labelKey: "admin.nav.links.tuteeRequests",
-        elevatedOnly: true,
+        href: "/admin/meetings",
+        labelKey: "admin.nav.links.tutorMeetings",
+        feature: "MEETINGS",
       },
       {
         href: "/admin/discipline",
@@ -107,35 +145,17 @@ export const NAV_SECTIONS: { titleKey: string; items: NavItem[] }[] = [
     ],
   },
   {
-    titleKey: "admin.nav.sections.schedulingRecords",
-    items: [
-      { href: "/admin/pairings", labelKey: "admin.nav.links.pairings" },
-      { href: "/admin/attendance", labelKey: "admin.nav.links.attendance" },
-      {
-        href: "/admin/session-flags",
-        labelKey: "admin.nav.links.sessionFlags",
-        elevatedOnly: true,
-        feature: "CREW",
-      },
-      {
-        href: "/admin/crew",
-        labelKey: "admin.nav.links.crew",
-        elevatedOnly: true,
-        feature: "CREW",
-      },
-      { href: "/admin/time-slots", labelKey: "admin.nav.links.timeSlots" },
-      { href: "/admin/subjects", labelKey: "admin.nav.links.coursesLevels" },
-      { href: "/admin/rooms", labelKey: "admin.nav.links.rooms" },
-    ],
-  },
-  {
-    titleKey: "admin.nav.sections.administration",
+    // Program configuration, schedules, catalogues, forms, landing and policies.
+    titleKey: "admin.nav.sections.setup",
     items: [
       {
         href: "/admin/program",
         labelKey: "admin.nav.links.program",
         adminOnly: true,
       },
+      { href: "/admin/time-slots", labelKey: "admin.nav.links.timeSlots" },
+      { href: "/admin/subjects", labelKey: "admin.nav.links.coursesLevels" },
+      { href: "/admin/rooms", labelKey: "admin.nav.links.rooms" },
       {
         href: "/admin/signup-forms",
         labelKey: "signupFields.title",
@@ -147,30 +167,21 @@ export const NAV_SECTIONS: { titleKey: string; items: NavItem[] }[] = [
         elevatedOnly: true,
       },
       { href: "/admin/policies", labelKey: "admin.nav.links.policyDocuments" },
-      {
-        href: "/admin/registration-codes",
-        labelKey: "admin.nav.links.registrationCodes",
-        elevatedOnly: true,
-      },
-      {
-        href: "/admin/approvals",
-        labelKey: "approvals.title",
-        elevatedOnly: true,
-      },
-      {
-        href: "/admin/users",
-        labelKey: "admin.nav.links.usersRoles",
-        elevatedOnly: true,
-      },
     ],
   },
   {
-    // Archival exports, corrections, audit and operator recovery tools stay out of daily overview.
-    titleKey: "admin.nav.sections.dataRecovery",
+    // Reporting, audit, supervision, archival transfers, corrections and recovery tools.
+    titleKey: "admin.nav.sections.reportsData",
     items: [
+      { href: "/admin/history", labelKey: "admin.nav.links.reports" },
+      { href: "/admin/audit", labelKey: "admin.nav.links.auditLog" },
+      {
+        href: "/admin/messages/supervision",
+        labelKey: "messaging.supervision",
+        adminOnly: true,
+      },
       { href: "/admin/records", labelKey: "recordTransfer.title", adminOnly: true },
       { href: "/admin/academic-corrections", labelKey: "historicalAcademics.title" },
-      { href: "/admin/audit", labelKey: "admin.nav.links.auditLog" },
       { href: "/admin/recovery", labelKey: "recovery.title", elevatedOnly: true },
       { href: "/admin/database", labelKey: "recordInspector.nav", adminOnly: true },
     ],
@@ -187,20 +198,44 @@ function makeVisible(role: string, features: Features) {
     (!item.feature || features[item.feature]);
 }
 
-/** Sticky left sidebar (lg+): collapsible nav groups + a collapse/expand-all toggle, filtered by
- *  role. Labels resolve server-side; the client component owns collapse state (persisted). */
-export async function NavSidebar({ role }: { role: string }) {
-  const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
+export function buildNavSections({
+  role,
+  readOnly = false,
+  features,
+  t,
+}: {
+  role: string;
+  readOnly?: boolean;
+  features: Features;
+  t: (key: string) => string;
+}) {
   const visible = makeVisible(role, features);
-  const sections = NAV_SECTIONS.map((section) => ({
+  return NAV_SECTIONS.map((section) => ({
     key: section.titleKey,
-    title: t(section.titleKey),
+    title: t(
+      readOnly && section.readOnlyTitleKey
+        ? section.readOnlyTitleKey
+        : section.titleKey,
+    ),
     items: section.items.filter(visible).map((item) => ({
       href: item.href,
       label: t(item.labelKey),
       exact: item.exact,
     })),
-  })).filter((s) => s.items.length > 0);
+  })).filter((section) => section.items.length > 0);
+}
+
+/** Sticky left sidebar (lg+): collapsible nav groups + a collapse/expand-all toggle, filtered by
+ *  role. Labels resolve server-side; the client component owns collapse state (persisted). */
+export async function NavSidebar({
+  role,
+  readOnly = false,
+}: {
+  role: string;
+  readOnly?: boolean;
+}) {
+  const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
+  const sections = buildNavSections({ role, readOnly, features, t });
   return (
     <aside
       className="hidden min-h-0 w-56 shrink-0 overflow-y-auto overscroll-contain pr-2 lg:block"
@@ -220,25 +255,19 @@ export async function NavSidebar({ role }: { role: string }) {
 /** Small screens use a bounded modal drawer with the same role-filtered sections. */
 export async function NavMobileRow({
   role,
+  readOnly = false,
   embedded = false,
 }: {
   role: string;
+  readOnly?: boolean;
   embedded?: boolean;
 }) {
   const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
-  const visible = makeVisible(role, features);
+  const sections = buildNavSections({ role, readOnly, features, t });
   return (
     <AdminMobileNavigation
       embedded={embedded}
-      sections={NAV_SECTIONS.map((section) => ({
-        key: section.titleKey,
-        title: t(section.titleKey),
-        items: section.items.filter(visible).map((item) => ({
-          href: item.href,
-          label: t(item.labelKey),
-          exact: item.exact,
-        })),
-      })).filter((section) => section.items.length > 0)}
+      sections={sections}
       labels={{
         title: t("adminNavigation.title"),
         open: t("adminNavigation.open"),

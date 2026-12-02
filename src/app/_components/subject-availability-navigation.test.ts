@@ -5,42 +5,163 @@ vi.mock("./admin-mobile-navigation", () => ({
   AdminMobileNavigation: () => null,
 }));
 vi.mock("./nav-sidebar-client", () => ({ NavSidebarClient: () => null }));
-import { NAV_SECTIONS } from "./admin-nav";
-it("places subject availability directly below the roster without an interview feature gate", () => {
-  const items = NAV_SECTIONS.flatMap((section) => section.items);
-  const roster = items.findIndex((item) => item.href === "/admin/tutors");
-  expect(items[roster + 1]).toMatchObject({
-    href: "/admin/subject-availability",
-    elevatedOnly: true,
-  });
-  expect(items[roster + 1]?.feature).toBeUndefined();
-  expect(items.some((item) => item.href === "/admin/interviews")).toBe(false);
-  expect(items.some((item) => item.href === "/admin/applications")).toBe(true);
-});
+import { buildNavSections, NAV_SECTIONS } from "./admin-nav";
+import en from "../../../messages/en.json";
+import type { Features } from "~/server/program/features";
 
-it("keeps archival, audit and recovery routes in Data & Recovery rather than Overview", () => {
-  const overview = NAV_SECTIONS.find(
-    (section) => section.titleKey === "admin.nav.sections.overview",
+const ALL_FEATURES: Features = {
+  CREW: true,
+  DISCIPLINE: true,
+  MEETINGS: true,
+  INTERVIEWS: true,
+  SERVICE_HOURS: true,
+  QUARTER_SYSTEM: true,
+  VIEWER_SIGNUP: true,
+  EMAIL_2FA: true,
+  AUTO_ASSIGN_ROOMS: true,
+};
+
+function translateEn(key: string): string {
+  let cur: unknown = en;
+  for (const part of key.split(".")) {
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return String(cur);
+}
+it("groups management navigation by task while keeping subject availability without an interview gate", () => {
+  const sectionsByKey = Object.fromEntries(
+    NAV_SECTIONS.map((section) => [
+      section.titleKey,
+      section.items.map((item) => item.href),
+    ]),
   );
-  const dataRecovery = NAV_SECTIONS.find(
-    (section) => section.titleKey === "admin.nav.sections.dataRecovery",
-  );
-  expect(overview?.items.map((item) => item.href)).not.toContain("/admin/records");
-  expect(overview?.items.map((item) => item.href)).not.toContain(
-    "/admin/academic-corrections",
-  );
-  expect(dataRecovery?.items.map((item) => item.href)).toEqual([
+
+  expect(NAV_SECTIONS.map((section) => section.titleKey)).toEqual([
+    "admin.nav.sections.home",
+    "admin.nav.sections.toDo",
+    "admin.nav.sections.people",
+    "admin.nav.sections.sessions",
+    "admin.nav.sections.setup",
+    "admin.nav.sections.reportsData",
+  ]);
+
+  expect(sectionsByKey["admin.nav.sections.home"]).toEqual([
+    "/admin",
+    "/admin/messages",
+    "/admin/announcements",
+  ]);
+  expect(sectionsByKey["admin.nav.sections.toDo"]).toEqual([
+    "/admin/activity",
+    "/admin/requests",
+    "/admin/applications",
+    "/admin/tutor-requests",
+    "/admin/tutee-requests",
+    "/admin/student-support",
+    "/admin/session-flags",
+    "/admin/approvals",
+  ]);
+  expect(sectionsByKey["admin.nav.sections.people"]).toEqual([
+    "/admin/tutors",
+    "/admin/tutees",
+    "/admin/subject-availability",
+    "/admin/crew",
+    "/admin/users",
+    "/admin/registration-codes",
+  ]);
+  expect(sectionsByKey["admin.nav.sections.sessions"]).toEqual([
+    "/admin/pairings",
+    "/admin/attendance",
+    "/admin/service-hours",
+    "/admin/hour-adjustments",
+    "/admin/meetings",
+    "/admin/discipline",
+  ]);
+  expect(sectionsByKey["admin.nav.sections.setup"]).toEqual([
+    "/admin/program",
+    "/admin/time-slots",
+    "/admin/subjects",
+    "/admin/rooms",
+    "/admin/signup-forms",
+    "/admin/landing",
+    "/admin/policies",
+  ]);
+  expect(sectionsByKey["admin.nav.sections.reportsData"]).toEqual([
+    "/admin/history",
+    "/admin/audit",
+    "/admin/messages/supervision",
     "/admin/records",
     "/admin/academic-corrections",
-    "/admin/audit",
     "/admin/recovery",
     "/admin/database",
   ]);
-  const allHrefs = NAV_SECTIONS.flatMap((section) =>
-    section.items.map((item) => item.href),
+
+  const items = NAV_SECTIONS.flatMap((section) => section.items);
+  const subjectAvailability = items.find(
+    (item) => item.href === "/admin/subject-availability",
   );
+  expect(subjectAvailability).toMatchObject({
+    href: "/admin/subject-availability",
+    elevatedOnly: true,
+  });
+  expect(subjectAvailability?.feature).toBeUndefined();
+  expect(items.some((item) => item.href === "/admin/interviews")).toBe(false);
+  expect(items.some((item) => item.href === "/admin/applications")).toBe(true);
+
+  const allHrefs = items.map((item) => item.href);
+  expect(new Set(allHrefs).size).toBe(allHrefs.length);
   // Translations and Help Center live in the top-bar workspace switcher, not the management sidebar.
   expect(allHrefs).not.toContain("/help");
   expect(allHrefs).not.toContain("/admin/help");
   expect(allHrefs).not.toContain("/localization");
+});
+
+it("titles the To Do group 'To Do' for staff and 'Requests' for read-only observers with the same collapse key", () => {
+  const adminSections = buildNavSections({
+    role: "ADMIN",
+    readOnly: false,
+    features: ALL_FEATURES,
+    t: translateEn,
+  });
+  const viewerSections = buildNavSections({
+    role: "VIEWER",
+    readOnly: true,
+    features: ALL_FEATURES,
+    t: translateEn,
+  });
+  // Departure observers retain their original non-elevated role (e.g. USER) with managementReadOnly=true.
+  const departureObserverSections = buildNavSections({
+    role: "USER",
+    readOnly: true,
+    features: ALL_FEATURES,
+    t: translateEn,
+  });
+
+  const adminToDo = adminSections.find(
+    (section) => section.key === "admin.nav.sections.toDo",
+  );
+  const viewerToDo = viewerSections.find(
+    (section) => section.key === "admin.nav.sections.toDo",
+  );
+  const departureToDo = departureObserverSections.find(
+    (section) => section.key === "admin.nav.sections.toDo",
+  );
+
+  expect(adminToDo?.title).toBe("To Do");
+  expect(viewerToDo?.title).toBe("Requests");
+  expect(departureToDo?.title).toBe("Requests");
+  expect(viewerToDo?.key).toBe("admin.nav.sections.toDo");
+  expect(departureToDo?.key).toBe("admin.nav.sections.toDo");
+
+  // Program Setup keeps its label for both staff and read-only observers.
+  expect(
+    viewerSections.find((s) => s.key === "admin.nav.sections.setup")?.title,
+  ).toBe("Program Setup");
+
+  // Read-only observers see only the non-elevated, non-admin links.
+  expect(viewerSections.flatMap((s) => s.items)).toHaveLength(20);
+  expect(viewerToDo?.items.map((i) => i.href)).toEqual([
+    "/admin/activity",
+    "/admin/requests",
+    "/admin/applications",
+  ]);
 });

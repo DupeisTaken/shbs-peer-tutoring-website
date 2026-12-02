@@ -18,7 +18,7 @@ enforces every permission independently of page visibility.
 
 **Head** is the root management role and inherits every **Admin** capability.
 Admin and Head apply non-refresh management changes directly; **Coordinators**
-submit permitted changes to **Administration → Management Actions** (a queued
+submit permitted changes to **To Do → Management Actions** (a queued
 proposal never modifies live records). Review notices go to eligible Admins, with
 Head as fallback when none can review; Head retains review authority regardless.
 See [approval-policy.ts](../../src/lib/approval-policy.ts).
@@ -56,19 +56,19 @@ See [approval-policy.ts](../../src/lib/approval-policy.ts).
 | Purpose | User entry | Management entry / outcome |
 | --- | --- | --- |
 | Help & guides | **Help Center** (`/help`) | Top-bar **Help Center** (`/help#handbooks`, or direct `/admin/help`) for bilingual Geist PDF role handbooks |
-| Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 4-digit mailbox code → receipt popup → `/register-account` | **Tutees → Signup Requests** (`/admin/requests`): verify demand, match by original priority |
-| Become a tutor | `/tutor-signup` (`/tutor` redirects) | **Tutors → Tutor Applications**: assign qualified panel/chair, interview, vote and record completion |
-| Accept an invitation | `/register-account` (`/register` redirects) or signed-in **Add access** | **Administration → Registration Codes** and **Users & Roles**; codes alone never grant access without verification and review |
-| Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support, Messages, Account) | **Tutees → Tutee Roster**, **Pairings**, **Withdrawals & Removals**, **Tutee Discipline** |
-| Teach & record attendance | Unified Tutor Workspace (`/dashboard` / `/schedule`), Settings (`/settings`), Handbook (`/handbook`) | **Scheduling & Records → Attendance Submissions**, **Attendance Flags**; **Tutors → Service Hours**, **Hour Adjustments** |
-| Schedule teaching | Tutor **Preferences** & **Pairings** tabs | **Scheduling & Records → Subjects & Levels**, **Time Slots**, **Rooms**, **Pairings** |
-| Review subject availability | **Tutors → Subject Availability** (`/admin/subject-availability`) | Admin/Head/Coordinator inspect qualifications and willingness separately (including inherited grants); availability requires active subject/level, active tutor, approved grant and explicit willingness |
-| Communicate | Workspace Messages & notifications | **Overview → Announcements** (fixed recipient snapshot), **Messages**, **Message Supervision** (Admin/Head; see [contact controls](#message-permissions-and-supervision)) |
-| Get support | Tutee Support tab, feedback, card appeals, private messages | **Tutees → Tutee Support** (`/admin/student-support`); **Users & Roles → User details** holds policy acceptance history |
+| Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 4-digit mailbox code → receipt popup → `/register-account` | **To Do → Signup Requests** (`/admin/requests`): verify demand, match by original priority |
+| Become a tutor | `/tutor-signup` (`/tutor` redirects) | **To Do → Tutor Applications**: assign qualified panel/chair, interview, vote and record completion |
+| Accept an invitation | `/register-account` (`/register` redirects) or signed-in **Add access** | **People → Registration Codes** and **Users & Roles**; codes alone never grant access without verification and review |
+| Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support, Messages, Account) | **People → Tutee Roster**, **Sessions → Pairings** / **Tutee Discipline**, **To Do → Withdrawals & Removals** |
+| Teach & record attendance | Unified Tutor Workspace (`/dashboard` / `/schedule`), Settings (`/settings`), Handbook (`/handbook`) | **Sessions → Attendance Submissions**, **Service Hours**, **Hour Adjustments**; **To Do → Attendance Flags** |
+| Schedule teaching | Tutor **Preferences** & **Pairings** tabs | **Program Setup → Subjects & Levels**, **Time Slots**, **Rooms**; **Sessions → Pairings** |
+| Review subject availability | **People → Subject Availability** (`/admin/subject-availability`) | Admin/Head/Coordinator inspect qualifications and willingness separately (including inherited grants); availability requires active subject/level, active tutor, approved grant and explicit willingness |
+| Communicate | Workspace Messages & notifications | **Home → Announcements** (fixed recipient snapshot), **Messages**; **Reports & Data → Message Supervision** (Admin/Head; see [contact controls](#message-permissions-and-supervision)) |
+| Get support | Tutee Support tab, feedback, card appeals, private messages | **To Do → Tutee Support** (`/admin/student-support`); **People → Users & Roles → User details** holds policy acceptance history |
 | Observe the program | `/viewer-signup` (`/viewer` redirects) → mailbox code → receipt popup → `/register-account` | Exclusive **Viewer** sees permitted summaries with private fields masked; existing accounts keep credentials/access on login |
-| Patrol rooms | `/crew-signup` (`/crew` redirects); active Crew → `/patrol` | **Scheduling & Records → Crew** (applications, membership, patrol room order, patrols, corrections) |
-| Publish content & policies | Homepage, Info menu, `/about`, custom pages | **Administration → Landing Page** (including toggling `/about` between the built-in page and an editor-built custom alternative under **Pages**), **Policy Documents**; top-bar switcher → **Translations** (`/localization`) |
-| Report, audit & recover | **Overview → Reports** (`/admin/history`) | Period summaries, CSV/print, **Data & Recovery → Program Records**, **Academic Corrections**, **Audit Log**, **Admission Recovery**, **Database records** |
+| Patrol rooms | `/crew-signup` (`/crew` redirects); active Crew → `/patrol` | **People → Crew** (applications, membership, patrol room order, patrols, corrections) |
+| Publish content & policies | Homepage, Info menu, `/about`, custom pages | **Program Setup → Landing Page** (including toggling `/about` between the built-in page and an editor-built custom alternative under **Pages**), **Policy Documents**; top-bar switcher → **Translations** (`/localization`) |
+| Report, audit & recover | **Reports & Data → Reports** (`/admin/history`) | Period summaries, CSV/print, **Reports & Data → Program Records**, **Academic Corrections**, **Audit Log**, **Admission Recovery**, **Database Records** |
 
 ### Invitation and verification codes
 
@@ -91,7 +91,7 @@ See [approval-policy.ts](../../src/lib/approval-policy.ts).
 
 ## Optional modules
 
-**Administration → Program Settings** organizes controls into **Recruitment and
+**Program Setup → Program Settings** organizes controls into **Recruitment and
 Refresh**, **Account Settings**, **Deployment Configurations**, and **Optional
 Features**.
 
@@ -128,7 +128,7 @@ and mutations without erasing historical records. See
 
 ## Optional email notifications
 
-In **Administration → Program Settings → Deployment Configurations → Email
+In **Program Setup → Program Settings → Deployment Configurations → Email
 Notifications**:
 
 - **Enable email notifications:** Defaults off; takes effect immediately when
@@ -229,8 +229,8 @@ Notifications**:
   accepts JSON (up to 500 offerings / 1 MB; [example](../../public/examples/course-groups.json))
   or `name,level` CSV. Removing a subject archives it without erasing history;
   levels with variants cannot be deleted.
-- **Qualifications:** Managed in **Tutors → Subject Availability** and **Tutor
-  Applications**. Approving a variant grants it plus all lower offered levels in
+- **Qualifications:** Managed in **People → Subject Availability** and **To Do →
+  Tutor Applications**. Approving a variant grants it plus all lower offered levels in
   that group at approval time (later reordering never changes past grants).
   Removing an approval source is a reversal (Admin/Head direct; Coordinator
   proposes) and removes only that source's grants.
@@ -250,7 +250,7 @@ Notifications**:
 
 ## Refresh the program
 
-**Administration → Program Settings → Recruitment and Refresh** provides one
+**Program Setup → Program Settings → Recruitment and Refresh** provides one
 unified **Program Refresh** card combining scheduled-refresh status, run
 conditions, compact embedded **Next-Period Recruitment** openings, pending staged
 optional features, and the single **Authorize Refresh** entrance.
@@ -323,7 +323,7 @@ converting to the exclusive Viewer role).
 
 ## Review attendance flags
 
-**Scheduling & Records → Attendance Flags** compares in-person session present
+**To Do → Attendance Flags** compares in-person session present
 counts against Crew observations in the same room/date within ±15 minutes
 (online sessions excluded; combined blocks count distinct students once; `4+` is
 a lower bound).
@@ -337,7 +337,7 @@ a lower bound).
 
 ## Tutor hour adjustments
 
-**Tutors → Hour Adjustments** (`/admin/hour-adjustments`) adds extra hours or
+**Sessions → Hour Adjustments** (`/admin/hour-adjustments`) adds extra hours or
 deductions for a tutor and `YYYY-MM` month (requires `SERVICE_HOURS` enabled).
 Fractional hours display without rounding (e.g., `0.75`). Admin/Head apply
 additions and supported deletions directly; Coordinators propose both; Viewers
@@ -352,7 +352,7 @@ no invented correction link.
 
 ## Reports and exports
 
-**Overview → Reports** (`/admin/history`) supports **Summary**, **Detailed**, and
+**Reports & Data → Reports** (`/admin/history`) supports **Summary**, **Detailed**, and
 **Full** views scoped by school year and quarter, semester or whole year.
 Admin/Head can export displayed tables as CSV or use **Print / Save as PDF**
 (with optional private-data masking; Viewers are always masked server-side).
@@ -361,7 +361,7 @@ preserved enrollment grade.
 
 ## Import and export program records
 
-**Data & Recovery → Program Records** (`/admin/records`, Admin/Head only — no
+**Reports & Data → Program Records** (`/admin/records`, Admin/Head only — no
 Coordinator proposals) exports all periods as a ZIP of CSVs (`Export CSV archive`
 / `Download CSV templates`) and imports historical archives atomically.
 
@@ -391,7 +391,7 @@ Coordinator proposals) exports all periods as a ZIP of CSVs (`Export CSV archive
 
 ## Program Time Zone
 
-In **Administration → Program Settings → Recruitment and Refresh → Program Time
+In **Program Setup → Program Settings → Recruitment and Refresh → Program Time
 Zone**, Admin/Head apply any supported IANA zone (default `Asia/Shanghai`;
 Coordinators propose). Use **Preview date** to inspect seasonal offsets without
 saving.
@@ -404,7 +404,7 @@ saving.
 
 ## Publish an announcement
 
-In **Overview → Announcements → Recipients**, target all current tutors,
+In **Home → Announcements → Recipients**, target all current tutors,
 filtered tutors (grade, status, qualifications, assignments, active-tutee count)
 or explicit **Include** / **Exclude** overrides (**Exclude** always wins; empty
 audience blocked).
@@ -418,7 +418,7 @@ audience blocked).
 
 ## Message permissions and supervision
 
-In **Administration → Program Settings → Account Settings → Contact permissions**
+In **Program Setup → Program Settings → Account Settings → Contact permissions**
 (Admin/Head only — no Coordinator proposals), configure role defaults (Management
 defaults to all accounts; others default to Management) as a union of groups:
 
@@ -431,7 +431,7 @@ defaults to all accounts; others default to Management) as a union of groups:
 | All available accounts | All active, non-restricted accounts other than self |
 
 A per-user override replaces role groups (empty blocks new sends; removing
-restores inheritance). Messages deliver immediately. In **Overview → Message
+restores inheritance). Messages deliver immediately. In **Reports & Data → Message
 Supervision**, Admin/Head can search disclosed messages, view conversations
 (requiring a reason, logged without marking read), hide/restore messages with a
 reason, or restrict messaging. Participant-only legacy messages stay outside
@@ -439,7 +439,7 @@ supervision; Coordinators have no supervision access.
 
 ## Publish pages and translations
 
-- **Administration → Landing Page:** Manages homepage blocks, Program News,
+- **Program Setup → Landing Page:** Manages homepage blocks, Program News,
   media, menus and custom pages (custom pages and page-mode sections share the
   URL namespace; unpublished items still reserve slugs and are previewable by
   editors via **View page**). Missing translations fall back to English, then
@@ -479,7 +479,7 @@ per [deployment guidance](deployment.md#public-qr-domain-and-regeneration).
 
 ### School calendar and timetable dates
 
-Under **Administration → Program Settings → Recruitment and Refresh**:
+Under **Program Setup → Program Settings → Recruitment and Refresh**:
 
 - **Holidays & Tutoring Pauses** combines school closures and tutoring pauses/notices
   in one sortable table (`Reason / Note` column; Admin/Head direct, Coordinator
@@ -563,7 +563,7 @@ Available only after an official Q1 → Q2 or Q3 → Q4 refresh in quarter mode:
 
 ## CAPTCHA verification
 
-**Administration → Program Settings → Deployment Configurations** provides an
+**Program Setup → Program Settings → Deployment Configurations** provides an
 immediate **CAPTCHA Verification** switch (defaults off; Admin/Head apply,
 Coordinators propose) covering public tutee/viewer signup/resend and Crew
 application/status email. Enabling validates local provider configuration and

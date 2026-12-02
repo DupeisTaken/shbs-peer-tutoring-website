@@ -952,12 +952,13 @@
     },
     "nav": {
       "sections": {
-        "overview": "Overview",
-        "tutors": "Tutors",
-        "tutees": "Tutees",
-        "schedulingRecords": "Scheduling & Records",
-        "administration": "Administration",
-        "dataRecovery": "Data & Recovery"
+        "home": "Home",
+        "toDo": "To Do",
+        "toDoReadOnly": "Requests",
+        "people": "People",
+        "sessions": "Sessions",
+        "setup": "Program Setup",
+        "reportsData": "Reports & Data"
       },
       "links": {
         "dashboard": "Dashboard",

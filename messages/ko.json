@@ -952,12 +952,13 @@
     },
     "nav": {
       "sections": {
-        "overview": "개요",
-        "tutors": "튜터",
-        "tutees": "학생",
-        "schedulingRecords": "일정 및 기록",
-        "administration": "관리",
-        "dataRecovery": "데이터 및 복구"
+        "home": "홈",
+        "toDo": "할 일",
+        "toDoReadOnly": "요청",
+        "people": "구성원",
+        "sessions": "세션",
+        "setup": "프로그램 구성",
+        "reportsData": "보고서 및 데이터"
       },
       "links": {
         "dashboard": "대시보드",

@@ -246,7 +246,7 @@ test inboxes.
 
 ### Show the Direct Mail quota on the dashboard
 
-The **Email Quota** card (visible to Admin/Head on `/admin` and **Administration
+The **Email Quota** card (visible to Admin/Head on `/admin` and **Program Setup
 → Program Settings → Deployment Configurations → Delivery settings**) queries
 `DescAccountSummary` at `https://dm.aliyuncs.com/` (`cn-hangzhou`) for
 `DailyRemainFreeQuota` (200/day free cap) and `RemainFreeQuota` (one-time free
@@ -448,7 +448,7 @@ gunzip -c backups/<file>.sql.gz | docker compose exec -T db sh -c 'psql -v ON_ER
 
 ## Public QR domain and regeneration
 
-**Administration → Program Settings → Recruitment and Refresh → Share Signup Links**
+**Program Setup → Program Settings → Recruitment and Refresh → Share Signup Links**
 encodes `AUTH_URL` (`https://${DOMAIN}` in Compose; strict public HTTPS origin
 required in production — never derived from request `Host`). Regenerate and
 replace all four transparent PNGs (`/tutor`, `/tutee`, `/crew`, `/`) after any
@@ -493,7 +493,7 @@ Active school service-hours reporting runs via the persistent `school-hours-work
 Legacy monthly overviews are retired.
 
 - Automation starts disabled: review opening balances and configure school
-  recipients under **Tutors → Service Hours → School reports** before enabling
+  recipients under **Sessions → Service Hours → School reports** before enabling
   (requires Service Hours module, global program mail, and `PROGRAM` SMTP).
 - **Log redaction:** Configure reverse-proxy access logs to redact
   `/reports/service-hours/*` paths (they carry the report capability token) and

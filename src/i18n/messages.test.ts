@@ -584,7 +584,17 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
       expect(m.tutor.attendance.tutorAbsentReason).not.toMatch(/\*$/);
       expect(m.signupAppeal.action.trim()).not.toBe("");
       expect(m.messaging.privacyDetails.trim()).not.toBe("");
-      expect(m.admin.nav.sections.dataRecovery.trim()).not.toBe("");
+      for (const section of [
+        m.admin.nav.sections.home,
+        m.admin.nav.sections.toDo,
+        m.admin.nav.sections.toDoReadOnly,
+        m.admin.nav.sections.people,
+        m.admin.nav.sections.sessions,
+        m.admin.nav.sections.setup,
+        m.admin.nav.sections.reportsData,
+      ]) {
+        expect(section.trim()).not.toBe("");
+      }
     }
   });
 

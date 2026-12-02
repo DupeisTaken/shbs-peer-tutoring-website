@@ -944,12 +944,13 @@
     },
     "nav": {
       "sections": {
-        "overview": "Resumen",
-        "tutors": "Tutores",
-        "tutees": "Estudiantes",
-        "schedulingRecords": "Programación y registros",
-        "administration": "Administración",
-        "dataRecovery": "Datos y recuperación"
+        "home": "Inicio",
+        "toDo": "Pendientes",
+        "toDoReadOnly": "Solicitudes",
+        "people": "Personas",
+        "sessions": "Sesiones",
+        "setup": "Configuración del programa",
+        "reportsData": "Informes y datos"
       },
       "links": {
         "dashboard": "Panel",

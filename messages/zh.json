@@ -944,12 +944,13 @@
     },
     "nav": {
       "sections": {
-        "overview": "概览",
-        "tutors": "辅导伙伴",
-        "tutees": "学习伙伴",
-        "schedulingRecords": "排程与记录",
-        "administration": "管理",
-        "dataRecovery": "数据与恢复"
+        "home": "主页",
+        "toDo": "待办事项",
+        "toDoReadOnly": "申请",
+        "people": "人员",
+        "sessions": "辅导课次",
+        "setup": "项目配置",
+        "reportsData": "报告与数据"
       },
       "links": {
         "dashboard": "仪表板",
