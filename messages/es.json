@@ -85,7 +85,7 @@
     "chooseLearner": "Seleccionar participante",
     "scopeHelp": "Individual solo cambia esta sesión del participante elegido. Todos requiere el acuerdo de cada persona con la última hora.",
     "location": "Lugar",
-    "locationUnavailable": "Aula no disponible. Actualiza los detalles antes de aceptar.",
+    "locationUnavailable": "Aula no disponible o sin asignar (no vinculante — el tutor puede usar otro espacio disponible).",
     "sameRoom": "Mantener el aula prevista",
     "online": "En línea",
     "noRoom": "Sin aula física",
@@ -157,7 +157,11 @@
     "automaticRoom": "Presencial — aula asignada automáticamente",
     "checkingLocation": "Comprobando hora y lugar…",
     "allocationFailed": "No se pudieron confirmar la hora y el lugar. Revisa la sesión actual, prueba otra hora o En línea y vuelve a revisar.",
-    "roomReviewHelp": "El aula se comprueba de nuevo al enviar. Si no está disponible, revisa una nueva asignación.",
+    "roomReviewHelp": "Las asignaciones de aula son orientativas y no vinculantes. Si el aula está ocupada, se puede usar otra aula o espacio disponible.",
+    "roomUnavailablePrompt": "No hay aulas disponibles en este horario. Puedes continuar igualmente: el tutor puede celebrar la sesión en otro espacio fuera de las aulas o buscar un aula libre.",
+    "oddTimeWarning": "Esta hora ({start}–{end}) está fuera del horario habitual (06:00–22:00). Confirma que deseas programar en este horario.",
+    "oddTimeConfirm": "Confirmo que deseo programar esta sesión de {start}–{end}.",
+    "attendanceOddTimeWarning": "La hora ingresada ({start}–{end}) está fuera del horario habitual (06:00–22:00). Confirma que deseas enviarla.",
     "tutoringPaused": "Tutoría regular pausada",
     "tutoringPausedHelp": "Esta sesión regular está pausada. No se exige asistencia. Una excepción requiere el acuerdo expreso de todos los participantes.",
     "arrangeException": "Acordar excepción",
@@ -178,7 +182,24 @@
     "cancellationRequested": "Cancelación solicitada. La sesión extra sigue programada hasta el acuerdo.",
     "cancellationRequestedRefreshFailed": "Cancelación solicitada, pero no se pudieron actualizar los detalles. Actualiza únicamente; no vuelvas a enviar la solicitud.",
     "cancellationHelp": "Esta solicitud solo afecta a la sesión extra de los participantes seleccionados. El horario semanal se mantiene.",
-    "cancellationExplicitHelp": "Cancelar esta sesión requiere el acuerdo expreso de todos los participantes antes del inicio. El silencio no acepta esta solicitud de cancelación."
+    "cancellationExplicitHelp": "Cancelar esta sesión requiere el acuerdo expreso de todos los participantes antes del inicio. El silencio no acepta esta solicitud de cancelación.",
+    "warningPopupTitle": "Confirmar envío de asistencia",
+    "warningPopupIntro": "Estás enviando la asistencia de {subjects} ({date} {start}–{end}).",
+    "warningPopupHoldNote": "Si envías, las horas de servicio de esta sesión quedarán en 0 pendientes de revisión administrativa, y tanto tú como la administración recibiréis un aviso.",
+    "warningPopupQuestion": "¿Seguro que quieres enviarla?",
+    "warningPopupEdit": "Editar",
+    "warningPopupSubmit": "Enviar",
+    "warningReason": {
+      "stale_cohort_version": "El horario de esta sesión cambió mientras registrabas la asistencia.",
+      "source_changed": "La lista de estudiantes o el horario semanal del emparejamiento cambió.",
+      "session_date_mismatch": "La fecha o el emparejamiento enviado difiere de la sesión planificada.",
+      "group_needs_repair": "Este grupo combinado de emparejamientos necesita reparación.",
+      "room_missing": "El aula seleccionada ya no existe (se guardará sin aula).",
+      "overlapping_attendance": "Esta sesión se solapa con otra asistencia guardada en la misma fecha.",
+      "overlapping_attendance_detail": "Esta sesión se solapa con {session}.",
+      "unusual_duration": "La duración indicada es inusualmente larga (más de 135 minutos, el triple de una sesión regular de 45 minutos).",
+      "roster_mismatch": "La lista de estudiantes enviada difiere de la lista activa actual."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "Apertura guardada para {name}.",
@@ -2183,7 +2204,8 @@
       },
       "resolved": "Revisado por {name} · {date}",
       "queued": "Decisión enviada para su aprobación",
-      "refreshFailed": "La decisión se ha guardado. Actualiza los registros para ver el estado de revisión más reciente."
+      "refreshFailed": "La decisión se ha guardado. Actualiza los registros para ver el estado de revisión más reciente.",
+      "submissionWarningFallback": "Asistencia enviada con avisos de revisión (horas fijadas en 0 pendientes de revisión)."
     },
     "landing": {
       "pageAddress": "Dirección de la página",

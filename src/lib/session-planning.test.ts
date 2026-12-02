@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createProgramDateTimeParser } from "./program-time";
 import {
+  PLANNED_SESSION_MINUTES,
+  UNUSUAL_SESSION_DURATION_MAX_MIN,
+  isOddSessionTime,
   oneNegotiationAction,
   plannedWindow,
   planningWeeks,
@@ -129,5 +132,17 @@ describe("dated planning contracts", () => {
     expect(oneNegotiationAction(2, "REJECT")).toBe("COUNTER");
     expect(oneNegotiationAction(3, "REJECT")).toBe("CANCEL");
     expect(oneNegotiationAction(3, "ACCEPT")).toBe("AGREE");
+  });
+  it("flags odd session hours outside 06:00–22:00 without flagging normal daytime windows", () => {
+    expect(isOddSessionTime(60)).toBe(true); // 01:00–01:45
+    expect(isOddSessionTime(359)).toBe(true); // 05:59–06:44
+    expect(isOddSessionTime(360)).toBe(false); // 06:00–06:45
+    expect(isOddSessionTime(900)).toBe(false); // 15:00–15:45
+    expect(isOddSessionTime(1275)).toBe(false); // 21:15–22:00
+    expect(isOddSessionTime(1276)).toBe(true); // 21:16–22:01
+    expect(isOddSessionTime(1320)).toBe(true); // 22:00–22:45
+    expect(isOddSessionTime(600, 1330)).toBe(true); // ends after 22:00
+    expect(UNUSUAL_SESSION_DURATION_MAX_MIN).toBe(PLANNED_SESSION_MINUTES * 3);
+    expect(UNUSUAL_SESSION_DURATION_MAX_MIN).toBe(135);
   });
 });

@@ -85,7 +85,7 @@
     "chooseLearner": "Lernende Person auswählen",
     "scopeHelp": "Einzeln ändert nur die Sitzung der ausgewählten Person. Alle müssen dem neuesten Gruppenangebot zustimmen.",
     "location": "Ort",
-    "locationUnavailable": "Raum nicht verfügbar. Lade die aktuellen Angaben neu, bevor du zustimmst.",
+    "locationUnavailable": "Raum nicht verfügbar oder nicht zugewiesen (unverbindlich — ein anderer freier Raum kann genutzt werden).",
     "sameRoom": "Geplanten Raum beibehalten",
     "online": "Online",
     "noRoom": "Kein physischer Raum",
@@ -157,7 +157,11 @@
     "automaticRoom": "Vor Ort — Raum automatisch zugewiesen",
     "checkingLocation": "Zeit und Ort werden geprüft…",
     "allocationFailed": "Zeit und Ort konnten nicht bestätigt werden. Prüfe die aktuelle Sitzung, wähle eine andere Zeit oder Online und prüfe den Vorschlag erneut.",
-    "roomReviewHelp": "Der Raum wird beim Senden erneut geprüft. Ist er nicht verfügbar, prüfe eine neue Zuweisung.",
+    "roomReviewHelp": "Raumzuweisungen sind unverbindliche Vorschläge. Falls der Raum belegt ist, kann ein anderer freier Raum oder Ort genutzt werden.",
+    "roomUnavailablePrompt": "Derzeit ist kein Klassenzimmer für diese Zeit frei. Du kannst trotzdem fortfahren—die Sitzung kann in einem anderen Bereich außerhalb der Klassenzimmer oder in einem freien Raum stattfinden.",
+    "oddTimeWarning": "Diese Zeit ({start}–{end}) liegt außerhalb der üblichen Tageszeiten (06:00–22:00). Bestätige, dass du diese Zeit wirklich planen möchtest.",
+    "oddTimeConfirm": "Ich möchte diese Sitzung wirklich für {start}–{end} planen.",
+    "attendanceOddTimeWarning": "Die eingegebene Zeit ({start}–{end}) liegt außerhalb der üblichen Tageszeiten (06:00–22:00). Bestätige, dass du diese Zeit übermitteln möchtest.",
     "tutoringPaused": "Reguläre Nachhilfe pausiert",
     "tutoringPausedHelp": "Dieser reguläre Termin pausiert. Es besteht keine Anwesenheitspflicht. Eine Ausnahme erfordert die ausdrückliche Zustimmung aller Teilnehmenden.",
     "arrangeException": "Ausnahme vereinbaren",
@@ -178,7 +182,24 @@
     "cancellationRequested": "Absage angefragt. Der Zusatztermin bleibt bis zur Einigung geplant.",
     "cancellationRequestedRefreshFailed": "Absage angefragt, aber die Details konnten nicht aktualisiert werden. Nur aktualisieren; die Anfrage nicht erneut senden.",
     "cancellationHelp": "Diese Anfrage betrifft nur den Zusatztermin der ausgewählten Lernpartner. Die wöchentliche Vereinbarung bleibt bestehen.",
-    "cancellationExplicitHelp": "Die Absage erfordert vor Beginn die ausdrückliche Zustimmung aller Beteiligten. Schweigen bedeutet keine Zustimmung zu dieser Absageanfrage."
+    "cancellationExplicitHelp": "Die Absage erfordert vor Beginn die ausdrückliche Zustimmung aller Beteiligten. Schweigen bedeutet keine Zustimmung zu dieser Absageanfrage.",
+    "warningPopupTitle": "Anwesenheitsmeldung bestätigen",
+    "warningPopupIntro": "Du reichst die Anwesenheit für {subjects} ({date} {start}–{end}) ein.",
+    "warningPopupHoldNote": "Wenn du einreichst, werden die Dienststunden dieser Sitzung bis zur Prüfung durch die Verwaltung auf 0 gesetzt, und sowohl du als auch die Verwaltung werden benachrichtigt.",
+    "warningPopupQuestion": "Bist du sicher, dass du einreichen möchtest?",
+    "warningPopupEdit": "Bearbeiten",
+    "warningPopupSubmit": "Einreichen",
+    "warningReason": {
+      "stale_cohort_version": "Der Terminplan dieser Sitzung hat sich während der Eingabe geändert.",
+      "source_changed": "Die zugrunde liegende Gruppenliste oder der Wochenplan hat sich geändert.",
+      "session_date_mismatch": "Das eingereichte Datum oder die Zuordnung weicht von der geplanten Sitzung ab.",
+      "group_needs_repair": "Diese kombinierte Zuordnungsgruppe muss repariert werden.",
+      "room_missing": "Der ausgewählte Raum existiert nicht mehr (wird ohne Raum gespeichert).",
+      "overlapping_attendance": "Diese Sitzung überschneidet sich mit einer anderen gespeicherten Anwesenheit am selben Tag.",
+      "overlapping_attendance_detail": "Diese Sitzung überschneidet sich mit {session}.",
+      "unusual_duration": "Die angegebene Dauer ist ungewöhnlich lang (über 135 Minuten, das 3-Fache einer regulären 45-Minuten-Sitzung).",
+      "roster_mismatch": "Die eingereichte Teilnehmerliste weicht von der aktuellen aktiven Liste ab."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "Öffnung für {name} gespeichert.",
@@ -2183,7 +2204,8 @@
       },
       "resolved": "Geprüft von {name} · {date}",
       "queued": "Entscheidung zur Genehmigung eingereicht",
-      "refreshFailed": "Die Entscheidung wurde gespeichert. Aktualisieren Sie die Einträge, um den aktuellen Prüfstatus zu sehen."
+      "refreshFailed": "Die Entscheidung wurde gespeichert. Aktualisieren Sie die Einträge, um den aktuellen Prüfstatus zu sehen.",
+      "submissionWarningFallback": "Anwesenheit mit Prüfhinweisen eingereicht (Stunden bis zur Prüfung auf 0 gesetzt)."
     },
     "landing": {
       "pageAddress": "Seitenadresse",
