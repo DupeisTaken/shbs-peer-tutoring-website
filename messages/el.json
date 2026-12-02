@@ -848,7 +848,7 @@
       "removeSelected": "Αφαίρεση του/της {name}"
     },
     "tutors": {
-      "title": "Βοηθοί",
+      "title": "Κατάλογος βοηθών",
       "help": "Το email ενός βοηθού τον συνδέει με τον λογαριασμό σύνδεσής του κατά την πρώτη σύνδεση. Το όνομα χρήστη (προεπιλογή: πρώτο γράμμα + επώνυμο) είναι εναλλακτικό αναγνωριστικό σύνδεσης.",
       "accountMovedNote": "Η ρύθμιση λογαριασμού (σύνδεσμοι πρόσκλησης και κατάσταση σύνδεσης) βρίσκεται πλέον στη σελίδα Χρήστες & Ρόλοι.",
       "phFirstName": "Προτιμώμενο μικρό όνομα",
@@ -933,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "Αιτήματα εγγραφής (μαθητές)",
+      "title": "Αιτήματα εγγραφής",
       "help": "Ελέγξτε νέα αιτήματα, αντιστοιχίστε μαθήματα και παρακολουθήστε τους ανατεθειμένους μαθητές.",
       "noTerm": "Δημιουργήστε πρώτα μια περίοδο για να γίνουν αναθέσεις.",
       "decline": "Απόρριψη",
@@ -973,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "Επισκόπηση",
-        "tutors": "Βοηθοί",
-        "tutees": "Μαθητές",
-        "schedulingRecords": "Προγραμματισμός & Αρχεία",
-        "administration": "Διαχείριση",
-        "dataRecovery": "Δεδομένα & ανάκτηση"
+        "home": "Αρχική",
+        "toDo": "Ουρά ελέγχου",
+        "toDoReadOnly": "Αιτήματα",
+        "people": "Μέλη",
+        "sessions": "Συνεδρίες",
+        "setup": "Ρύθμιση",
+        "reportsData": "Αναφορές & Δεδομένα"
       },
       "links": {
         "dashboard": "Πίνακας ελέγχου",
-        "activity": "Δραστηριότητα & Αιτήματα",
-        "history": "Ιστορικό προγράμματος",
+        "activity": "Δραστηριότητα",
         "announcements": "Ανακοινώσεις",
         "program": "Ρυθμίσεις προγράμματος",
         "tutorRoster": "Κατάλογος βοηθών",
         "tutorApplications": "Αιτήσεις βοηθών",
-        "tutorRequests": "Αιτήματα κατάστασης βοηθού",
+        "tutorRequests": "Κατάσταση βοηθών",
         "tutorMeetings": "Συναντήσεις βοηθών",
         "serviceHours": "Ώρες προσφοράς",
         "hourAdjustments": "Προσαρμογές ωρών",
@@ -1004,7 +1004,7 @@
         "auditLog": "Αρχείο ελέγχου",
         "usersRoles": "Χρήστες & Ρόλοι",
         "registrationCodes": "Κωδικοί εγγραφής",
-        "tuteeRequests": "Διαγραφές μαθητών",
+        "tuteeRequests": "Αποχωρήσεις μαθητών",
         "reports": "Αναφορές",
         "sessionFlags": "Επισημάνσεις παρουσιών",
         "crew": "Περίπολος",
@@ -1079,22 +1079,32 @@
         "active": "Ενεργοί",
         "pending": "Σε εκκρεμότητα",
         "inactive": "Ανενεργοί"
+      },
+      "needsAttention": {
+        "viewActivity": "Προβολή δραστηριότητας →"
       }
     },
     "activity": {
       "title": "Δραστηριότητα",
-      "subtitle": "Τρέχουσα κατάσταση κάθε αιτήματος στο πρόγραμμα. Κάθε στοιχείο συνδέεται με τη σελίδα από όπου μπορείτε να ενεργήσετε.",
+      "subtitle": "Ανοιχτές ουρές διαθέσιμες για τον ρόλο σου στο πρόγραμμα. Κάθε στοιχείο συνδέεται με τη σελίδα όπου μπορείς να το δεις ή να το διαχειριστείς.",
       "manage": "Διαχείριση →",
       "counters": {
         "pendingSignups": "Εκκρεμείς εγγραφές",
-        "openApplications": "Ανοιχτές αιτήσεις",
-        "cardsToReview": "Κάρτες προς έλεγχο",
-        "tutorRequests": "Αιτήματα κατάστασης",
-        "recentSurveys": "Πρόσφατες έρευνες",
-        "tuteeRequests": "Εκκρεμείς αποχωρήσεις",
-        "sessionFlags": "Επισημάνσεις παρουσιών",
-        "crewApplications": "Αιτήσεις Περιπόλου",
-        "crewRequests": "Αιτήματα Περιπόλου"
+        "openApplications": "Αιτήσεις βοηθών",
+        "cardsToReview": "Κάρτες πειθαρχίας",
+        "tutorRequests": "Κατάσταση βοηθών",
+        "recentSurveys": "Πρόσφατες υποβολές",
+        "tuteeRequests": "Αποχωρήσεις μαθητών",
+        "sessionFlags": "Επισημάνσεις παρουσίας",
+        "crewApplications": "Αιτήσεις Ομάδας",
+        "crewRequests": "Κατάσταση Ομάδας",
+        "unverifiedSignups": "Ανεπιβεβαίωτες εγγραφές",
+        "unmatchedSignups": "Εγγραφές προς αντιστοίχιση",
+        "signupReviews": "Έλεγχοι εγγραφών",
+        "studentAppeals": "Ενστάσεις μαθητών",
+        "accountAppeals": "Ενστάσεις λογαριασμών",
+        "translationDrafts": "Πρόχειρα μεταφράσεων",
+        "approvals": "Ενέργειες διαχείρισης"
       },
       "panels": {
         "tuteeSignups": {
@@ -1118,8 +1128,8 @@
           "tutor": "βοηθός"
         },
         "surveys": {
-          "title": "Πρόσφατες έρευνες παρουσίας",
-          "empty": "Δεν υπάρχουν ακόμη έρευνες.",
+          "title": "Πρόσφατες υποβολές παρουσίας",
+          "empty": "Δεν υπάρχουν ακόμη υποβολές.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1177,7 +1187,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "Ώρες προσφοράς βοηθών",
+      "title": "Ώρες προσφοράς",
       "subtitleMonthly": "Ώρες προσφοράς ανά βοηθό.",
       "scope": "Τρέχον εξάμηνο · {label}",
       "viewHistory": "Προβολή ιστορικού →",
@@ -1477,7 +1487,7 @@
       "emptyFiltered": "Δεν υπάρχουν κωδικοί εγγραφής για αυτό το φίλτρο."
     },
     "tutorRequests": {
-      "title": "Αιτήματα κατάστασης βοηθού",
+      "title": "Κατάσταση βοηθών",
       "help": "Αλλαγές συμμετοχής με πρωτοβουλία βοηθών. Τα αιτήματα αποχώρησης μπορούν να εγκριθούν μόνο μετά από αναμονή μίας εβδομάδας· τα αιτήματα επανένταξης μπορούν να εξεταστούν άμεσα και ισχύουν μετά την έγκριση.",
       "kind": {
         "OPT_OUT": "Αποχώρηση",
@@ -1810,7 +1820,7 @@
       "tutorTitle": "Πολιτική εκπαιδευτών"
     },
     "adjustments": {
-      "title": "Προσαρμογές ωρών βοηθών",
+      "title": "Προσαρμογές ωρών",
       "subtitle": "Προσθέστε επιπλέον ώρες ή εφαρμόστε ποινή (αφαίρεση) σε βοηθό για συγκεκριμένο μήνα. (Κίτρινες/κόκκινες κάρτες μαθητών βρίσκονται στην Πειθαρχία μαθητών.)",
       "form": {
         "tutorPlaceholder": "Βοηθός…",
@@ -1995,7 +2005,7 @@
       "tableEmpty": "Δεν υπάρχουν ακόμη κάρτες."
     },
     "tuteeRequests": {
-      "title": "Αποχωρήσεις & διαγραφές",
+      "title": "Αποχωρήσεις μαθητών",
       "help": "Αποχωρήσεις μαθητών (που διαβιβάζει ένας βοηθός, με 7ήμερο περιθώριο ανάκλησης) και μαθητές που έχουν διαγραφεί (εθελοντικά ή πειθαρχικά).",
       "kind": {
         "VOLUNTARY": "Αποχώρηση",
@@ -5198,7 +5208,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count} σε εκκρεμότητα"
   },
   "tuteePortal": {
     "weeklyArrangements": "Εβδομαδιαίες ρυθμίσεις",
@@ -5524,7 +5535,7 @@
     "requirementsHelp": "Απαιτήσεις πεδίων και ρυθμίσεις email"
   },
   "courseGroups": {
-    "title": "Subjects & Levels",
+    "title": "Μαθήματα & Επίπεδα",
     "intro": "Configure a subject group once, then choose the levels it offers.",
     "levels": "Level scale",
     "direction": "Beginner → Advanced",
@@ -7747,7 +7758,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "Εγγραφές βάσης",
-    "title": "Επιθεώρηση εγγραφών βάσης",
+    "title": "Εγγραφές βάσης",
     "intro": "Δείτε αποθηκευμένες εγγραφές για να εντοπίσετε στόχο ανάκτησης. Ο χώρος είναι μόνο για ανάγνωση· ευαίσθητα πεδία και μη υποστηριζόμενοι πίνακες παραμένουν περιορισμένοι.",
     "rawHelp": "Επιτρεπόμενες αποθηκευμένες τιμές. Τα παραλειπόμενα πεδία δεν ανακατασκευάζονται.",
     "reference": "Αναφορά εγγραφής CLI",

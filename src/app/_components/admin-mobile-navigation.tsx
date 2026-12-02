@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import type { NavQueueCounts } from "~/lib/admin-nav-counts";
 import { NavSidebarClient, type NavSection } from "./nav-sidebar-client";
 
 /** Native dialog keeps focus inside the drawer, supports Escape and restores the opener.
@@ -9,6 +10,8 @@ export function AdminMobileNavigation({
   sections,
   labels,
   embedded = false,
+  counts,
+  formatPendingCount,
 }: {
   embedded?: boolean;
   sections: NavSection[];
@@ -19,6 +22,8 @@ export function AdminMobileNavigation({
     collapse: string;
     expand: string;
   };
+  counts?: NavQueueCounts;
+  formatPendingCount?: (count: number) => string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
@@ -76,6 +81,8 @@ export function AdminMobileNavigation({
               collapseAllLabel={labels.collapse}
               expandAllLabel={labels.expand}
               sticky={false}
+              counts={counts}
+              formatPendingCount={formatPendingCount}
             />
           </div>
         </div>

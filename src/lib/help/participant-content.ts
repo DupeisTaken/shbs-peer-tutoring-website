@@ -47,8 +47,8 @@ export const participantArticles: HelpArticle[] = [
           "下载离线 PDF 手册",
         ),
         body: t(
-          "Sign in to reveal current account, participation and assigned-role guides. Select PDF Handbooks in Help Center to download English or Chinese handbooks for every collection available to you, stamped with the download date and time. Staff can also open Administration → PDF Handbooks to distribute training editions. Old FAQ links continue to this catalogue.",
-          "登录后显示当前账号、参与资格及分工对应指南。在帮助中心选择PDF操作手册，可下载本人可用指南集的中英文PDF，并附带下载日期与时间。工作人员也可在系统管理→PDF操作手册分发培训版本。旧常见问题链接会继续进入本目录。",
+          "Sign in to reveal current account, participation and assigned-role guides. Select PDF Handbooks in Help Center to download English or Chinese handbooks for every collection available to you, stamped with the download date and time. Staff can also open /admin/help to distribute training editions. Old FAQ links continue to this catalogue.",
+          "登录后显示当前账号、参与资格及分工对应指南。在帮助中心选择PDF操作手册，可下载本人可用指南集的中英文PDF，并附带下载日期与时间。工作人员也可打开 /admin/help 分发培训版本。旧常见问题链接会继续进入本目录。",
         ),
       },
     ],
@@ -1459,7 +1459,7 @@ export const participantArticles: HelpArticle[] = [
         screenshot: "policy",
         focus: t(
           "Opened policy document, scroll area and agreement controls",
-          "已打开的政策文档、滚动区域及同意控件",
+          "已打开的政策文件、滚动区域及同意控件",
         ),
       },
       {

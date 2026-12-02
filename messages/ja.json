@@ -848,7 +848,7 @@
       "removeSelected": "{name}を選択から外す"
     },
     "tutors": {
-      "title": "チューター",
+      "title": "チューター名簿",
       "help": "チューターのメールアドレスは初回サインイン時にログインアカウントと紐付けられます。ユーザー名（デフォルト：名の頭文字＋姓）は代替サインイン識別子として使用できます。",
       "accountMovedNote": "アカウントセットアップ（招待リンクとログイン状態）はユーザーと権限ページに移動しました。",
       "phFirstName": "希望する名",
@@ -933,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "申請一覧（生徒）",
+      "title": "申請一覧",
       "help": "新しい申請を確認し、科目をマッチングして割り当て済みの生徒を確認します。",
       "noTerm": "申請を割り当てるには、最初に学期を作成してください。",
       "decline": "却下",
@@ -973,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "概要",
-        "tutors": "チューター",
-        "tutees": "生徒",
-        "schedulingRecords": "スケジュールと記録",
-        "administration": "管理",
-        "dataRecovery": "データと復元"
+        "home": "ホーム",
+        "toDo": "対応キュー",
+        "toDoReadOnly": "申請",
+        "people": "メンバー",
+        "sessions": "セッション",
+        "setup": "プログラム設定",
+        "reportsData": "レポートとデータ"
       },
       "links": {
         "dashboard": "ダッシュボード",
-        "activity": "活動と申請",
-        "history": "プログラム履歴",
+        "activity": "活動",
         "announcements": "お知らせ",
         "program": "プログラム設定",
         "tutorRoster": "チューター名簿",
         "tutorApplications": "チューター応募",
-        "tutorRequests": "チューター状態申請",
+        "tutorRequests": "チューター状態",
         "tutorMeetings": "チューターミーティング",
         "serviceHours": "奉仕時間",
         "hourAdjustments": "時間調整",
@@ -1004,7 +1004,7 @@
         "auditLog": "監査ログ",
         "usersRoles": "ユーザーと権限",
         "registrationCodes": "登録コード",
-        "tuteeRequests": "生徒の削除",
+        "tuteeRequests": "生徒の離脱",
         "reports": "レポート",
         "sessionFlags": "出席フラグ",
         "crew": "巡回班",
@@ -1079,22 +1079,32 @@
         "active": "アクティブ",
         "pending": "保留中",
         "inactive": "非アクティブ"
+      },
+      "needsAttention": {
+        "viewActivity": "活動を見る →"
       }
     },
     "activity": {
       "title": "活動",
-      "subtitle": "プログラム全体の各申請の現在の状況です。各項目から対応ページに移動できます。",
+      "subtitle": "現在の役割で確認できるプログラム内の未処理キュー一覧です。各項目から確認・対応ページへ移動できます。",
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "保留中の申請",
-        "openApplications": "審査中の応募",
-        "cardsToReview": "確認待ちのカード",
-        "tutorRequests": "状態申請",
-        "recentSurveys": "最近のアンケート",
-        "tuteeRequests": "保留中の離脱",
+        "openApplications": "チューター応募",
+        "cardsToReview": "規律カード",
+        "tutorRequests": "チューター状態",
+        "recentSurveys": "最近の提出",
+        "tuteeRequests": "生徒の離脱",
         "sessionFlags": "出席フラグ",
-        "crewApplications": "巡回班の申請",
-        "crewRequests": "巡回班の申請対応"
+        "crewApplications": "クルー応募",
+        "crewRequests": "クルー状態",
+        "unverifiedSignups": "未確認の申請",
+        "unmatchedSignups": "未割り当ての申請",
+        "signupReviews": "申請の確認",
+        "studentAppeals": "生徒の異議申し立て",
+        "accountAppeals": "アカウント異議申し立て",
+        "translationDrafts": "翻訳下書き",
+        "approvals": "管理操作"
       },
       "panels": {
         "tuteeSignups": {
@@ -1118,8 +1128,8 @@
           "tutor": "チューター"
         },
         "surveys": {
-          "title": "最近の出席アンケート",
-          "empty": "まだアンケートはありません。",
+          "title": "最近の出席提出",
+          "empty": "まだ提出はありません。",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1177,7 +1187,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "チューター奉仕時間",
+      "title": "奉仕時間",
       "subtitleMonthly": "チューター別奉仕時間。",
       "scope": "現在の学期・{label}",
       "viewHistory": "履歴を表示 →",
@@ -1477,7 +1487,7 @@
       "emptyFiltered": "この条件に一致する登録コードはありません。"
     },
     "tutorRequests": {
-      "title": "チューター状態申請",
+      "title": "チューター状態",
       "help": "チューターからの会員変更申請です。離脱申請は1週間のクールダウン後にのみ承認できます。復帰申請はすぐに審査でき、承認後に有効になります。",
       "kind": {
         "OPT_OUT": "離脱",
@@ -1810,7 +1820,7 @@
       "tutorTitle": "チューター向けポリシー"
     },
     "adjustments": {
-      "title": "チューター時間調整",
+      "title": "時間調整",
       "subtitle": "特定の月のチューターに追加時間を付与するか、減算（罰則）を適用します。（生徒のイエロー・レッドカードは生徒指導ページにあります。）",
       "form": {
         "tutorPlaceholder": "チューター…",
@@ -1995,7 +2005,7 @@
       "tableEmpty": "カードはまだありません。"
     },
     "tuteeRequests": {
-      "title": "離脱と削除",
+      "title": "生徒の離脱",
       "help": "（チューターが代理提出し、7日間の撤回期間がある）生徒の離脱と、現在削除されている生徒（自主離脱または懲戒削除）。",
       "kind": {
         "VOLUNTARY": "離脱",
@@ -5198,7 +5208,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count} 件保留中"
   },
   "tuteePortal": {
     "weeklyArrangements": "定期予定",
@@ -5524,7 +5535,7 @@
     "requirementsHelp": "項目の必須設定とメール設定"
   },
   "courseGroups": {
-    "title": "Subjects & Levels",
+    "title": "科目とレベル",
     "intro": "Configure a subject group once, then choose the levels it offers.",
     "levels": "Level scale",
     "direction": "Beginner → Advanced",
@@ -7747,7 +7758,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "データベース記録",
-    "title": "データベース記録の確認",
+    "title": "データベース記録",
     "intro": "保存済み記録から復元対象を特定します。この画面は読み取り専用です。機密フィールドと未対応のテーブルは制限されます。",
     "rawHelp": "表示するのは許可された保存値です。省略した値を推測して補完しません。",
     "reference": "CLI 記録参照",
