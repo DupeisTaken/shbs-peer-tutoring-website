@@ -378,6 +378,40 @@ it("queues room block additions, edits and removals until Admin/Head approval", 
   expect(await db.roomUnavailability.count()).toBe(0);
 });
 
+it("queues coordinator room available-slots changes until Admin/Head approval", async () => {
+  const room = await db.room.create({ data: { name: "Lab allowlist" } });
+  const slot = await db.timeSlot.create({
+    data: { label: "Thursday T", dayOfWeek: 4, startMin: 970, endMin: 1015 },
+  });
+  const request = await queued(() =>
+    trainee().admin.updateRoomAvailability({
+      roomId: room.id,
+      restrictToAllowedSlots: true,
+      allowedSlotIds: [slot.id],
+    }),
+  );
+  expect(
+    await db.room.findUniqueOrThrow({ where: { id: room.id } }),
+  ).toMatchObject({ restrictToAllowedSlots: false });
+  expect(await db.roomAllowedSlot.count({ where: { roomId: room.id } })).toBe(
+    0,
+  );
+  await head().approval.decide({
+    id: request.id,
+    approve: true,
+    note: "Approved lab slot list",
+  });
+  expect(
+    await db.room.findUniqueOrThrow({
+      where: { id: room.id },
+      include: { allowedSlots: { select: { slotId: true } } },
+    }),
+  ).toMatchObject({
+    restrictToAllowedSlots: true,
+    allowedSlots: [{ slotId: slot.id }],
+  });
+});
+
 it("rejection of each room block request leaves availability unchanged", async () => {
   const room = await db.room.create({
     data: { name: "Rejected block requests" },

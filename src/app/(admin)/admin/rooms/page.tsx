@@ -26,7 +26,25 @@ type Block = {
   endMin: number;
   reason: string | null;
 };
-type Room = { id: string; name: string; unavailabilities: Block[] };
+type CatalogSlot = {
+  id: string;
+  label: string;
+  dayOfWeek: number;
+  startMin: number;
+  endMin: number;
+  active: boolean;
+};
+type Room = {
+  id: string;
+  name: string;
+  restrictToAllowedSlots?: boolean;
+  allowedSlots?: readonly { slotId: string }[];
+  unavailabilities: Block[];
+};
+type AvailabilityDraft = {
+  restrictToAllowedSlots: boolean;
+  allowedSlotIds: string[];
+};
 type Draft = {
   id?: string;
   dayOfWeek: number;
@@ -68,6 +86,7 @@ function Notice({ feedback }: { feedback: Feedback }) {
  * feedback only: it never changes the list of live blocked periods. */
 function RoomCard({
   room,
+  slots,
   readOnly,
   coordinator,
   onChanged,
@@ -76,6 +95,7 @@ function RoomCard({
   orderControls,
 }: {
   room: Room;
+  slots: CatalogSlot[];
   readOnly: boolean;
   coordinator: boolean;
   onChanged: () => Promise<unknown>;
@@ -88,9 +108,23 @@ function RoomCard({
   const regionId = useId();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [availDraft, setAvailDraft] = useState<AvailabilityDraft | null>(null);
   const [removing, setRemoving] = useState<Block | null>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [name, setName] = useState(room.name);
+  const savedRestrict = room.restrictToAllowedSlots ?? false;
+  const savedAllowedIds = (room.allowedSlots ?? []).map((entry) => entry.slotId);
+  const currentRestrict = availDraft?.restrictToAllowedSlots ?? savedRestrict;
+  const currentAllowedIds = availDraft?.allowedSlotIds ?? savedAllowedIds;
+  const allowedSet = new Set(currentAllowedIds);
+  const visibleSlots = slots.filter(
+    (slot) => slot.active || allowedSet.has(slot.id),
+  );
+  const availDirty =
+    availDraft !== null &&
+    (availDraft.restrictToAllowedSlots !== savedRestrict ||
+      [...new Set(availDraft.allowedSlotIds)].sort().join(",") !==
+        [...new Set(savedAllowedIds)].sort().join(","));
   const dayName = (day: number) =>
     format.dateTime(new Date(Date.UTC(2026, 0, 4 + day)), {
       weekday: "long",
@@ -104,10 +138,15 @@ function RoomCard({
     );
   const onSuccess = async () => {
     setDraft(null);
+    setAvailDraft(null);
     setRemoving(null);
     setFeedback({ message: t("saved") });
     await onChanged();
   };
+  const updateAvailability = api.admin.updateRoomAvailability.useMutation({
+    onSuccess,
+    onError,
+  });
   const add = api.admin.createRoomUnavailability.useMutation({
     onSuccess,
     onError,
@@ -123,6 +162,7 @@ function RoomCard({
   const rename = api.admin.updateRoom.useMutation({ onSuccess, onError });
   const deleteRoom = api.admin.deleteRoom.useMutation();
   const busy =
+    updateAvailability.isPending ||
     add.isPending ||
     edit.isPending ||
     remove.isPending ||
@@ -151,9 +191,17 @@ function RoomCard({
             {room.name}
           </h2>
           <p className="text-sm text-slate-600">
-            {room.unavailabilities.length
-              ? t("blockCount", { count: room.unavailabilities.length })
-              : t("noBlocks")}
+            <span>
+              {savedRestrict
+                ? t("allowedSlotCount", { count: savedAllowedIds.length })
+                : t("allSlotsAllowed")}
+            </span>
+            <span aria-hidden="true"> · </span>
+            <span>
+              {room.unavailabilities.length
+                ? t("blockCount", { count: room.unavailabilities.length })
+                : t("noBlocks")}
+            </span>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -177,8 +225,171 @@ function RoomCard({
       {open && (
         <div
           id={regionId}
-          className="space-y-4 border-t border-slate-200 p-4 sm:p-5"
+          className="space-y-6 border-t border-slate-200 p-4 sm:p-5"
         >
+          <section className="space-y-3" aria-label={t("availableSlotsTitle")}>
+            <div>
+              <h3 className="font-semibold text-slate-900">
+                {t("availableSlotsTitle")}
+              </h3>
+              <p className="mt-1 text-sm text-slate-500">
+                {t("availableSlotsHelp")}
+              </p>
+            </div>
+            <fieldset disabled={readOnly || busy} className="space-y-3">
+              <div className="flex flex-wrap gap-4">
+                <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800">
+                  <input
+                    type="radio"
+                    name={`room-slot-mode-${room.id}`}
+                    checked={!currentRestrict}
+                    onChange={() => {
+                      setFeedback(null);
+                      setAvailDraft({
+                        restrictToAllowedSlots: false,
+                        allowedSlotIds: currentAllowedIds,
+                      });
+                    }}
+                  />
+                  {t("allSlotsOption")}
+                </label>
+                <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800">
+                  <input
+                    type="radio"
+                    name={`room-slot-mode-${room.id}`}
+                    checked={currentRestrict}
+                    onChange={() => {
+                      setFeedback(null);
+                      setAvailDraft({
+                        restrictToAllowedSlots: true,
+                        allowedSlotIds: currentAllowedIds,
+                      });
+                    }}
+                  />
+                  {t("selectedSlotsOption")}
+                </label>
+              </div>
+              {currentRestrict && (
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                  {!readOnly && visibleSlots.length > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm text-slate-600">
+                        {t("selectedSlotsSummary", {
+                          selected: currentAllowedIds.length,
+                          total: visibleSlots.length,
+                        })}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${compact}`}
+                          disabled={busy}
+                          onClick={() =>
+                            setAvailDraft({
+                              restrictToAllowedSlots: true,
+                              allowedSlotIds: visibleSlots.map(
+                                (slot) => slot.id,
+                              ),
+                            })
+                          }
+                        >
+                          {t("selectAllSlots")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-ghost btn-sm ${compact}`}
+                          disabled={busy}
+                          onClick={() =>
+                            setAvailDraft({
+                              restrictToAllowedSlots: true,
+                              allowedSlotIds: [],
+                            })
+                          }
+                        >
+                          {t("clearAllSlots")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {visibleSlots.length === 0 ? (
+                    <p className="text-sm text-slate-500">
+                      {t("noCatalogSlots")}
+                    </p>
+                  ) : (
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                      {visibleSlots.map((slot) => {
+                        const checked = allowedSet.has(slot.id);
+                        return (
+                          <label
+                            key={slot.id}
+                            className="flex min-h-11 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(event) => {
+                                const next = event.target.checked
+                                  ? [...new Set([...currentAllowedIds, slot.id])]
+                                  : currentAllowedIds.filter(
+                                      (id) => id !== slot.id,
+                                    );
+                                setAvailDraft({
+                                  restrictToAllowedSlots: true,
+                                  allowedSlotIds: next,
+                                });
+                              }}
+                            />
+                            <span className="min-w-0 break-words">
+                              <span className="font-medium">{slot.label}</span>{" "}
+                              <span className="text-slate-500 tabular-nums">
+                                {dayName(slot.dayOfWeek)}{" "}
+                                {minToHm(slot.startMin)}–{minToHm(slot.endMin)}
+                              </span>
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </fieldset>
+            {!readOnly && availDirty && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={`btn-primary ${control}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setFeedback(null);
+                    updateAvailability.mutate({
+                      roomId: room.id,
+                      restrictToAllowedSlots: currentRestrict,
+                      allowedSlotIds: currentRestrict ? currentAllowedIds : [],
+                    });
+                  }}
+                >
+                  {busy
+                    ? t("saving")
+                    : coordinator
+                      ? t("submitRequest")
+                      : t("saveAvailability")}
+                </button>
+                <button
+                  type="button"
+                  className={`btn-secondary ${control}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setAvailDraft(null);
+                    setFeedback(null);
+                  }}
+                >
+                  {t("cancel")}
+                </button>
+              </div>
+            )}
+          </section>
+          <div className="space-y-4 border-t border-slate-200 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="font-semibold text-slate-900">
@@ -414,6 +625,7 @@ function RoomCard({
             </div>
           )}
           <Notice feedback={feedback} />
+          </div>
           {!readOnly && (
             <details className="border-t border-slate-200 pt-3">
               <summary
@@ -489,10 +701,13 @@ export default function RoomsPage() {
   const rooms = api.admin.rooms.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
   });
+  const timeSlots = api.admin.timeSlots.useQuery(undefined, {
+    staleTime: REFERENCE_STALE_TIME,
+  });
   const me = api.account.me.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
   });
-  const denied = useSessionAccessDenied(rooms, me);
+  const denied = useSessionAccessDenied(rooms, timeSlots, me);
   useSessionPageScroll({
     id: "rooms-v1",
     ready: !!rooms.data && !!me.data,
@@ -532,6 +747,7 @@ export default function RoomsPage() {
     <RoomCard
       key={room.id}
       room={room}
+      slots={timeSlots.data ?? []}
       readOnly={readOnly}
       coordinator={coordinator}
       review={review}
@@ -588,14 +804,19 @@ export default function RoomsPage() {
           {t("loading")}
         </p>
       )}
-      {(rooms.error ?? me.error) && (
+      {(rooms.error ?? timeSlots.error ?? me.error) && (
         <div role="alert" className="space-y-2 text-sm text-red-700">
-          <p>{rooms.error?.message ?? me.error?.message}</p>
+          <p>
+            {rooms.error?.message ??
+              timeSlots.error?.message ??
+              me.error?.message}
+          </p>
           <button
             type="button"
             className={`btn-secondary ${control}`}
             onClick={() => {
               void rooms.refetch();
+              void timeSlots.refetch();
               void me.refetch();
             }}
           >

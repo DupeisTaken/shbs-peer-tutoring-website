@@ -117,6 +117,18 @@ evidence remains a real difference when the baseline cannot produce it; it must
 not be omitted or relabelled as matching to obtain a passing comparison. The harness must retain
 all semantic comparisons and disclose cross-partition variation.
 
+PR #922 pins its integrated main base `25b76b9bdae4bead9956707d975f29daf108fe60`
+for all existing scheduling scenarios. Its scoped manifest binds both complete
+schema hashes, the unchanged dependency lock, all 147 historical migrations and
+the sole `20261201150000_room_allowed_slots` addition. That migration adds a
+default-false `Room.restrictToAllowedSlots` flag, the `RoomAllowedSlot` join
+table with its `recovery_change_journal` trigger, and PostgreSQL triggers
+enforcing allowed catalog time slots for recurring weekly pairings. Existing
+ordinary scheduling fixtures leave `restrictToAllowedSlots` false and exercise
+no per-room allowlists; allowlist and recurring-only restriction behavior have
+separate candidate regression evidence. Hashes come from immutable Git blob
+bytes.
+
 Update these inputs only after reviewing every additional migration and schema
 change. Missing, changed or unlisted inputs fail comparison. Manual workflow inputs
 take precedence; a baseline override requires an explicit selected manifest.

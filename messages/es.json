@@ -1447,7 +1447,10 @@
       "end": "Fin",
       "addSlot": "Agregar horario",
       "propagationTitle": "Los cambios de horario se mantienen sincronizados",
-      "propagationNote": "Cambiar las horas actualiza los horarios vinculados y los bloques completos de asistencia combinada. Las fechas se conservan; se revisan las horas, las alertas de asistencia y las deducciones vinculadas. Se rechazan los cambios que se solapen con otro bloque guardado del mismo tutor y fecha. Cambiar solo el día de la semana no modifica las horas de asistencia registradas.",
+      "propagationNote": "Elige si un cambio de horario actualiza solo los horarios actuales y futuros o si también corrige la asistencia pasada. Los conflictos de tutores o aulas siguen impidiendo guardar. Cambiar solo el día de la semana deja intacta la asistencia pasada.",
+      "preserveHistory": "Conservar asistencia pasada y periodos completados",
+      "preserveHistoryHelp": "Actualiza los horarios vinculados actuales y futuros. La asistencia pasada, las horas, las alertas y los periodos completados permanecen sin cambios.",
+      "correctHistoryHelp": "Corrige los horarios vinculados de todos los periodos y la asistencia pasada. Las horas y alertas se recalculan; los solapamientos se bloquean.",
       "colLabel": "Etiqueta",
       "colDay": "Día",
       "colTime": "Hora",
@@ -1474,7 +1477,7 @@
       "hidePeriods": "Ocultar bloqueos",
       "blockCount": "{count} períodos bloqueados",
       "noBlocks": "Sin períodos bloqueados",
-      "recurringHelp": "Estos períodos se repiten cada semana, en la zona horaria del programa.",
+      "recurringHelp": "Bloqueos semanales recurrentes opcionales para emparejamientos (zona horaria del programa). Las sesiones puntuales y la asistencia registrada no están restringidas.",
       "noBlocksHelp": "No hay bloqueos semanales. Las reservas existentes siguen vigentes.",
       "noReason": "Sin motivo indicado",
       "addPeriod": "Añadir bloqueo",
@@ -1506,11 +1509,11 @@
       "confirmDeleteRoom": "¿Eliminar el aula «{name}»?",
       "viewerHelp": "Puede consultar los bloqueos semanales. Su cuenta no puede cambiar la disponibilidad.",
       "coordinatorHelp": "Solicite altas, cambios o eliminaciones. Admin o Head debe aprobar cada solicitud antes de cambiar la disponibilidad.",
-      "adminHelp": "Añada, edite o elimine bloqueos semanales. No se permiten solapamientos ni conflictos con reservas actuales.",
+      "adminHelp": "Selecciona franjas del catálogo disponibles o añade periodos bloqueados recurrentes opcionales para emparejamientos semanales. No se permiten conflictos con reservas recurrentes actuales.",
       "loading": "Cargando aulas…",
       "retry": "Reintentar",
       "title": "Aulas",
-      "description": "Agrega aulas y marca los períodos recurrentes en que no pueden usarse. Los períodos bloqueados aparecen en la cuadrícula de aulas de emparejamientos.",
+      "description": "Agrega aulas, elige qué franjas del catálogo permiten para emparejamientos recurrentes y añade opcionalmente periodos bloqueados recurrentes.",
       "deleteRoom": "Eliminar aula",
       "colName": "Nombre",
       "colBlackouts": "Períodos bloqueados",
@@ -1527,7 +1530,18 @@
       "empty": "Aún no hay aulas.",
       "deleteConsequence": "This removes the room and its blocked periods. Rooms currently used by pairings cannot be deleted.",
       "deleteRequestConsequence": "This submits a deletion request for management review. The room and its assignments remain unchanged until approval.",
-      "editDetails": "Editar detalles"
+      "editDetails": "Editar detalles",
+      "availableSlotsTitle": "Franjas horarias disponibles",
+      "availableSlotsHelp": "Elige si los emparejamientos semanales recurrentes pueden usar cualquier franja del catálogo o solo las seleccionadas. Las sesiones puntuales y la asistencia registrada no están restringidas.",
+      "allSlotsOption": "Todas las franjas del catálogo",
+      "selectedSlotsOption": "Solo las franjas seleccionadas",
+      "allSlotsAllowed": "Todas las franjas",
+      "allowedSlotCount": "{count, plural, one {# franja disponible} other {# franjas disponibles}}",
+      "selectedSlotsSummary": "{selected} de {total} franjas seleccionadas",
+      "selectAllSlots": "Seleccionar todo",
+      "clearAllSlots": "Limpiar todo",
+      "noCatalogSlots": "Todavía no hay franjas activas en el catálogo.",
+      "saveAvailability": "Guardar franjas disponibles"
     },
     "courses": {
       "title": "Materias y niveles",
@@ -3759,6 +3773,7 @@
         "active": "Activo",
         "dayOfWeek": "Día de la semana",
         "startMin": "Hora de inicio",
+        "preserveHistory": "Conservar asistencia pasada y periodos completados",
         "endMin": "Hora de fin",
         "date": "Fecha",
         "endDate": "Fecha de fin (incluida)",
@@ -3887,7 +3902,9 @@
         "from": "Fecha de inicio",
         "to": "Fecha de fin",
         "originalFrom": "Fecha de inicio anterior",
-        "originalTo": "Fecha de fin anterior"
+        "originalTo": "Fecha de fin anterior",
+        "restrictToAllowedSlots": "Limitar a franjas seleccionadas",
+        "allowedSlotIds": "Franjas horarias disponibles"
       },
       "values": {
         "ACTIVE": "Activo",
@@ -4130,7 +4147,8 @@
         "student_setCalendarHoliday": "Añadir un intervalo de vacaciones escolares",
         "student_updateCalendarHoliday": "Editar un intervalo de vacaciones escolares",
         "student_resetCalendarHoliday": "Restablecer un intervalo de vacaciones escolares",
-        "home_setAboutMode": "Cambiar el modo de la página Acerca de"
+        "home_setAboutMode": "Cambiar el modo de la página Acerca de",
+        "admin_updateRoomAvailability": "Actualizar franjas disponibles del aula"
       },
       "decisionRequestHelp": "Aprobar y aplicar ejecuta la acción solicitada, incluso cuando esta consiste en rechazar una solicitud. Rechazar con comentarios descarta esta propuesta sin aplicar cambios. Añada una nota para explicar su decisión.",
       "confirmPassword": "Confirma la contraseña de tu cuenta",
@@ -4405,7 +4423,8 @@
         "MonthlyHoursReport": "Informe mensual de horas de servicio",
         "SchoolHoursSchedule": "Calendario de informes escolares",
         "SchoolHoursReport": "Informe individual de horas para la escuela",
-        "ProgramCalendarPolicyRevision": "Revisión de la política de fechas de tutoría"
+        "ProgramCalendarPolicyRevision": "Revisión de la política de fechas de tutoría",
+        "RoomAllowedSlot": "Franja disponible del aula"
       },
       "fields": {
         "importedAt": "Hora de importación",
@@ -4673,6 +4692,7 @@
         "sourceQuarter": "Periodo de origen del programa",
         "startDate": "Fecha de inicio",
         "startMin": "Hora de inicio",
+        "preserveHistory": "Conservar asistencia pasada y periodos completados",
         "state": "Estado del registro",
         "status": "Estado",
         "subject": "Asignatura",
@@ -4801,7 +4821,9 @@
         "schoolHoursReport": "Informe escolar",
         "schedulingEffect": "Efecto en la programación",
         "tutoringPauseSuppressed": "Tutoría regular pausada",
-        "recipientLabels": "Etiquetas de destinatarios"
+        "recipientLabels": "Etiquetas de destinatarios",
+        "restrictToAllowedSlots": "Limitar a franjas seleccionadas",
+        "allowedSlotIds": "Franjas horarias disponibles"
       },
       "enums": {
         "Role": {

@@ -192,7 +192,8 @@ const fieldPolicies: Record<string, string> = {
   TimeSlot: "id termId dayOfWeek startMin endMin active createdAt updatedAt",
   TutorAvailability: "tutorId slotId",
   TuteeAvailability: "tuteeId slotId",
-  Room: "id name capacity active order programOrder createdAt updatedAt",
+  Room: "id name capacity active order programOrder restrictToAllowedSlots createdAt updatedAt",
+  RoomAllowedSlot: "roomId slotId createdAt",
   RoomUnavailability: "id roomId date startMin endMin createdAt updatedAt",
   Pairing:
     "id tutorId tuteeId subjectId timeSlotId roomId termId groupId status active createdAt updatedAt roomVersion roomMode roomNeedsAssignment",

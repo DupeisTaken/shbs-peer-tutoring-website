@@ -2,8 +2,10 @@ import {
   createRoomBlockSchema,
   updateRoomBlockSchema,
   removeRoomBlockSchema,
+  updateRoomAvailabilitySchema,
 } from "~/lib/room-blocks";
 import {
+  assertRoomAvailabilityChangeAllowed,
   assertRoomBlackoutAvailable,
   roomBlockForWrite,
 } from "./room-bookings";
@@ -28,5 +30,10 @@ export async function validateRoomBlockProposal(
     });
   } else if (operation === "admin.deleteRoomUnavailability") {
     await roomBlockForWrite(db, removeRoomBlockSchema.parse(value).id);
+  } else if (operation === "admin.updateRoomAvailability") {
+    await assertRoomAvailabilityChangeAllowed(
+      db,
+      updateRoomAvailabilitySchema.parse(value),
+    );
   }
 }

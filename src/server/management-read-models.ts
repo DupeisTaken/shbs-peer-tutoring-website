@@ -72,11 +72,15 @@ const subject = summary("id name baseName groupId levelId active createdAt", {
   level: level.nullish(),
   group: group.nullish(),
 });
-const room = summary("id name patrolOrder createdAt", {
-  unavailabilities: list(
-    summary("id roomId dayOfWeek startMin endMin createdAt", {}, "reason"),
-  ).optional(),
-});
+const room = summary(
+  "id name patrolOrder restrictToAllowedSlots createdAt",
+  {
+    allowedSlots: list(summary("slotId")).optional(),
+    unavailabilities: list(
+      summary("id roomId dayOfWeek startMin endMin createdAt", {}, "reason"),
+    ).optional(),
+  },
+);
 const tutee = summary(
   "id englishName firstName lastName preferredName legacyName alternativeNames gradeLevel academicallyGraduated status firstChoiceId secondChoiceId signedRulebook signedAt createdAt updatedAt signupSource intakeTermId signupSubmittedAt historical historicalGrade",
   {

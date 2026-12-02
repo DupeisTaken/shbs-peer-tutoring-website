@@ -14,6 +14,7 @@ export const PROVENANCE_RECORD_TABLES = [
   "HistoricalAcademicRecord",
   "Room",
   "TimeSlot",
+  "RoomAllowedSlot",
   "RoomUnavailability",
   "TutorAvailability",
   "TuteeAvailability",
@@ -224,6 +225,10 @@ export function directProvenanceRecoveryReferences(
     case "InterviewVote":
       add("TutorApplication", key.applicationId);
       add("Tutor", key.tutorId);
+      break;
+    case "RoomAllowedSlot":
+      add("Room", key.roomId);
+      add("TimeSlot", key.slotId);
       break;
     case "TutorAvailability":
       add("Tutor", key.tutorId);

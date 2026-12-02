@@ -1225,6 +1225,8 @@ export default function PairingsPage() {
               rooms={(rooms.data ?? []).map((r) => ({
                 id: r.id,
                 name: r.name,
+                restrictToAllowedSlots: r.restrictToAllowedSlots,
+                allowedSlots: r.allowedSlots,
               }))}
               slots={(timeSlots.data ?? []).filter((s) => s.active)}
               pairings={pairings.data ?? []}

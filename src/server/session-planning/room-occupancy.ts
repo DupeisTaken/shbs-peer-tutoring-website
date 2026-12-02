@@ -382,8 +382,22 @@ export async function assertDatedRoomBlackoutAvailable(
         endsAt: { gt: now },
       },
       include: {
-        plan: { select: { termId: true } },
-        participants: { where: { status: "SCHEDULED" }, select: { id: true } },
+        plan: {
+          include: {
+            assignments: true,
+            _count: {
+              select: {
+                requests: {
+                  where: { status: { in: ["PENDING", "SPLIT_REQUESTED"] } },
+                },
+              },
+            },
+          },
+        },
+        participants: {
+          where: { status: "SCHEDULED" },
+          select: { id: true, scheduleOverride: true },
+        },
       },
       take: 5001,
     }),
@@ -408,12 +422,44 @@ export async function assertDatedRoomBlackoutAvailable(
     start < blackout.endMin &&
     end > blackout.startMin;
   const requestSources = await readSessionRequestSources(tx, requests);
+  const overlappingCohorts = cohorts.filter(
+    (cohort) =>
+      cohort.participants.length &&
+      !cohort.refreshSuppressed &&
+      !sessionRefreshSuppressed(
+        cohort,
+        refreshSchedules.get(cohort.plan.termId),
+        now,
+      ) &&
+      overlaps(cohort.date, cohort.startMin, cohort.endMin),
+  );
+  // A weekly edit is reconciled lazily. Its old ordinary projection cannot
+  // reserve a released room/time, while started lessons and exact agreements
+  // remain authoritative even when their source pairing subsequently changes.
+  // Pending negotiations defer ordinary reconciliation, so their original
+  // lesson still holds its room even if the offer is elsewhere or outside this
+  // blackout. Count them independently of the room-filtered offer read above.
+  const ordinaryCandidates = overlappingCohorts.filter(
+    (cohort) =>
+      cohort.startsAt > now &&
+      isOrdinaryRegularCohort(cohort) &&
+      cohort.participants.every((person) => !person.scheduleOverride) &&
+      cohort.plan._count.requests === 0,
+  );
+  const ordinaryStatus = ordinaryCandidates.length
+    ? await evaluateOrdinaryCohorts(
+        tx,
+        ordinaryCandidates,
+        createSchoolCalendarSnapshot(await tx.schoolCalendarDay.findMany()),
+        new Set(),
+      )
+    : new Map<string, OrdinaryCohortStatus>();
+  const ordinaryIds = new Set(ordinaryCandidates.map((cohort) => cohort.id));
   if (
-    cohorts.some(
+    overlappingCohorts.some(
       (cohort) =>
-        cohort.participants.length &&
-        !cohort.refreshSuppressed && !sessionRefreshSuppressed(cohort, refreshSchedules.get(cohort.plan.termId), now) &&
-        overlaps(cohort.date, cohort.startMin, cohort.endMin),
+        !ordinaryIds.has(cohort.id) ||
+        ordinaryStatus.get(cohort.id)?.roomLive !== false,
     ) ||
     requests.some((request) => {
       const offer = request.offers.find(

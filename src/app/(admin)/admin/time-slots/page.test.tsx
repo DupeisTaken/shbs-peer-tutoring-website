@@ -18,6 +18,7 @@ const auditMutations = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   endMin: 990,
+  secondSlot: false,
 }));
 
 vi.mock("~/trpc/react", () => ({
@@ -53,6 +54,18 @@ vi.mock("~/trpc/react", () => ({
               endMin: auditMutations.endMin,
               active: true,
             },
+            ...(auditMutations.secondSlot
+              ? [
+                  {
+                    id: "slot-2",
+                    label: "Another slot",
+                    dayOfWeek: 2,
+                    startMin: 960,
+                    endMin: 1005,
+                    active: true,
+                  },
+                ]
+              : []),
           ],
           isSuccess: true,
         }),
@@ -70,6 +83,7 @@ vi.mock("~/trpc/react", () => ({
 beforeEach(() => {
   vi.clearAllMocks();
   auditMutations.endMin = 990;
+  auditMutations.secondSlot = false;
 });
 afterEach(cleanup);
 
@@ -123,6 +137,97 @@ it("keeps authorized editing and propagation guidance after removing the redunda
   expect(
     screen.getAllByText(en.admin.timeslots.propagationNote).length,
   ).toBeGreaterThan(0);
+});
+
+it.each(["en", "zh"] as const)(
+  "preserves attendance by default when saving a timetable change in %s",
+  (locale) => {
+    const copy = locale === "en" ? en : zh;
+    mount(locale, false);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: `${copy.admin.timeslots.edit}: Synthetic slot`,
+      }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(
+      dialog.getByRole<HTMLInputElement>("checkbox", {
+        name: copy.admin.timeslots.preserveHistory,
+      }).checked,
+    ).toBe(true);
+    expect(
+      dialog.getByText(copy.admin.timeslots.preserveHistoryHelp),
+    ).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText(copy.admin.timeslots.start), {
+      target: { value: "15:40" },
+    });
+    fireEvent.change(dialog.getByLabelText(copy.admin.timeslots.end), {
+      target: { value: "16:40" },
+    });
+    fireEvent.click(
+      dialog.getByRole("button", { name: copy.admin.timeslots.save }),
+    );
+    expect(auditMutations.update).toHaveBeenCalledWith({
+      id: "slot",
+      label: "Synthetic slot",
+      dayOfWeek: 1,
+      startMin: 940,
+      endMin: 1000,
+      active: true,
+      preserveHistory: true,
+    });
+  },
+);
+
+it("requires an explicit choice to apply a time correction to past attendance", () => {
+  mount("en", false);
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.admin.timeslots.edit}: Synthetic slot`,
+    }),
+  );
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(
+    dialog.getByRole("checkbox", {
+      name: en.admin.timeslots.preserveHistory,
+    }),
+  );
+  expect(dialog.getByText(en.admin.timeslots.correctHistoryHelp)).toBeTruthy();
+  fireEvent.click(
+    dialog.getByRole("button", { name: en.admin.timeslots.save }),
+  );
+  expect(auditMutations.update).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "slot", preserveHistory: false }),
+  );
+});
+
+it("does not carry a historical-correction choice into a different slot", () => {
+  auditMutations.secondSlot = true;
+  mount("en", false);
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.admin.timeslots.edit}: Synthetic slot`,
+    }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("checkbox", {
+      name: en.admin.timeslots.preserveHistory,
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.timeslots.cancel }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.admin.timeslots.edit}: Another slot`,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByRole<HTMLInputElement>("checkbox", {
+      name: en.admin.timeslots.preserveHistory,
+    }).checked,
+  ).toBe(true);
+  expect(auditMutations.update).not.toHaveBeenCalled();
 });
 
 it("keeps a new slot draft after dismissing and reopening creation", () => {

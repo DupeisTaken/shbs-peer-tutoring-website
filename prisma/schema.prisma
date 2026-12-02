@@ -936,6 +936,7 @@ model TimeSlot {
   sessions            Session[]
   tutorAvailabilities TutorAvailability[]
   tuteeAvailabilities TuteeAvailability[]
+  allowedRooms        RoomAllowedSlot[]
 
   @@index([dayOfWeek, startMin])
 }
@@ -963,19 +964,36 @@ model TuteeAvailability {
 }
 
 model Room {
-  id        String    @id @default(cuid())
-  name      String    @unique
+  id                     String   @id @default(cuid())
+  name                   String   @unique
   /// Program display order is independent of the crew's patrol sequence.
-  programOrder Int @default(0)
+  programOrder           Int      @default(0)
   /// The crew's patrol sequence — rooms are visited in ascending `patrolOrder` on /patrol.
   /// Admin-customizable; null sorts last. Default 0 so new rooms group at the front until ordered.
-  patrolOrder Int     @default(0)
-  pairings  Pairing[]
-  createdAt DateTime  @default(now())
+  patrolOrder            Int      @default(0)
+  /// When true, recurring weekly pairings in this room are limited to `allowedSlots`
+  /// in addition to any custom `unavailabilities` blocked periods.
+  restrictToAllowedSlots Boolean  @default(false)
+  pairings               Pairing[]
+  createdAt              DateTime @default(now())
 
-  unavailabilities RoomUnavailability[]
-  sessions         Session[]
+  allowedSlots       RoomAllowedSlot[]
+  unavailabilities   RoomUnavailability[]
+  sessions           Session[]
   patrolObservations PatrolObservation[]
+}
+
+/// Catalog time slots explicitly permitted for recurring weekly scheduling in a room
+/// when `Room.restrictToAllowedSlots` is enabled.
+model RoomAllowedSlot {
+  roomId    String
+  slotId    String
+  room      Room     @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  slot      TimeSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([roomId, slotId])
+  @@index([slotId])
 }
 
 /// A recurring weekly period during which a room cannot be used (e.g. another class).

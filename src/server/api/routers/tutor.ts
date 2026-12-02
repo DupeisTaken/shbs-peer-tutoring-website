@@ -1085,64 +1085,8 @@ export const tutorRouter = createTRPCRouter({
             }
           }
 
-          // Historical reports remain truthful even when the actual room was allocated elsewhere.
-          if (actualRoomId && input.tutorStatus !== "TUTOR_ABSENT") {
-            const dayOfWeek = input.date.getUTCDay() || 7;
-            const conflict = await tx.pairing.findFirst({
-              where: {
-                scheduleConfirmed: true,
-                id: { notIn: ordered.map((p) => p.id) },
-                termId: primary.termId,
-                roomId: actualRoomId,
-                dayOfWeek,
-                startMin: { lt: endMin },
-                endMin: { gt: startMin },
-              },
-            });
-            const blocked = await tx.roomUnavailability.findFirst({
-              where: {
-                roomId: actualRoomId,
-                dayOfWeek,
-                startMin: { lt: endMin },
-                endMin: { gt: startMin },
-              },
-            });
-            if (conflict || blocked) {
-              const reportedRoom = await tx.room.findUnique({
-                where: { id: actualRoomId },
-                select: { name: true },
-              });
-              await tx.auditLog.create({
-                data: {
-                  userId: ctx.session.user.id,
-                  entity: "Session",
-                  entityId: result.id,
-                  action: "Reported actual attendance in an allocated room",
-                  details: {
-                    roomId: actualRoomId,
-                    conflictPairingId: conflict?.id ?? null,
-                    blockId: blocked?.id ?? null,
-                  },
-                },
-              });
-              await notifyAdmins(
-                {
-                  ...notificationInAppEvent(
-                    "attendance_room_reported",
-                    undefined,
-                    {
-                      en: `${ctx.session.user.name ?? "A tutor"} logged ${primary.subject} attendance on ${input.date.toISOString().slice(0, 10)} in ${reportedRoom?.name ?? "an unavailable room"}, which is already booked or blocked.`,
-                      zh: `${ctx.session.user.name ?? "一位辅导伙伴"}记录了 ${input.date.toISOString().slice(0, 10)} 在 ${reportedRoom?.name ?? "不可用教室"} 的 ${primary.subject} 出勤，但该教室已被占用或禁用。`,
-                    },
-                  ),
-                  title: "Attendance reported in an allocated room",
-                  link: "/admin/attendance",
-                },
-                undefined,
-                tx,
-              );
-            }
-          }
+          // Attendance surveys allow multiple sessions in the same room at the same time
+          // and are unrestricted by recurring room bans or slot allowlists.
           // Validate this entry against any crew patrol of the same room/time (raises a flag if the
           // crew saw fewer students than were marked present).
           await syncSessionFlag(tx, result.id);
@@ -1633,7 +1577,15 @@ export const tutorRouter = createTRPCRouter({
     const [rooms, slots, pairings, blocks] = await Promise.all([
       ctx.db.room.findMany({
         orderBy: [...programRoomOrder],
-        select: { id: true, name: true },
+        select: {
+          id: true,
+          name: true,
+          restrictToAllowedSlots: true,
+          allowedSlots: {
+            select: { slotId: true },
+            orderBy: { slotId: "asc" },
+          },
+        },
       }),
       ctx.db.timeSlot.findMany({
         where: { active: true },

@@ -342,6 +342,7 @@ it("edits a complete time-slot draft in a dialog and keeps the summary unchanged
   expect(mocks.updateSlot).toHaveBeenCalledWith({
     id: "slot-1",
     label: "New Monday block",
+    preserveHistory: true,
     dayOfWeek: 1,
     startMin: 930,
     endMin: 960,

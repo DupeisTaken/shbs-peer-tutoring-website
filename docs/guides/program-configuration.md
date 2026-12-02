@@ -201,9 +201,25 @@ Notifications**:
   preference shows an advisory Continue/Cancel confirmation. Tutors edit this in
   **Preferences → My Time Availability → Edit availability** ([tutor guide](user-guide.md#tutors)).
 - **Time slots:** Clearing a pairing's catalog slot link keeps its agreed copied
-  day/time. Editing a catalog slot's clock times also updates linked recorded
-  sessions (recalculating combined-block hours once, re-evaluating attendance
-  flags, notifying Head; Admin/Head direct, Coordinator proposes).
+  day/time. The editor defaults to **Preserve past attendance and completed periods**:
+  linked confirmed assignments in the active period follow the new timetable;
+  recorded attendance, hours, flags and completed-period assignments stay unchanged.
+  Continued learners remain assigned when staff replace their weekly timetable;
+  their original continuation snapshot remains historical evidence. Automatically
+  published upcoming lessons reconcile with the new authoritative pairing schedule.
+  Separately agreed extras, reschedules and pending offers keep their own conflict
+  protection; this option does not override them. Uncheck the option only for a
+  historical correction: linked native attendance is then updated, hours and flags
+  recalculate, and Head is notified (Admin/Head direct, Coordinator proposes).
+- **Room availability & blocked periods:** Each room can either allow all
+  catalog time slots or restrict recurring weekly pairings to selected catalog
+  time slots (`RoomAllowedSlot`), and may also declare optional recurring weekly
+  blocked periods (`RoomUnavailability`). Both rules govern recurring weekly
+  pairing scheduling and automatic allocation only — they do not restrict
+  one-off dated reschedules, extra sessions or entered attendance (and entering
+  attendance in a blocked room does not emit a blocked-room alert). Changes
+  reject conflicts with active confirmed recurring pairings (Admin/Head direct,
+  Coordinator proposes).
 
 ### Subjects, qualifications and interviews
 
