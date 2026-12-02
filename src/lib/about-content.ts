@@ -87,9 +87,9 @@ const en: AboutContent = {
   // Spell out the full school name once here; use SHBS everywhere else.
   introduction:
     "Founded in 2024 at Shanghai Hongrun Boyuan School (SHBS), SHBS Peer Tutoring is a completely student-run mutual-help organization. Tutors and tutees meet as equals—supporting one another across coursework while building genuine connections across campus.",
-  contentsLabel: "On this page",
+  contentsLabel: "Contents",
   stats: {
-    heading: "Program activity to date",
+    heading: "Program Activity to Date",
     sessionsLabel: "Total sessions held",
     sessionsCaption: "Completed peer-tutoring sessions recorded to date.",
     minutesLabel: "Total minutes tutored",
@@ -97,33 +97,33 @@ const en: AboutContent = {
   },
   story: {
     id: "story",
-    title: "Our story & philosophy",
+    title: "Mission & Philosophy",
     paragraphs: [
       "SHBS Peer Tutoring began in 2024 with a straightforward idea: students who have just navigated a demanding course are often the clearest, most approachable guides for classmates working through it next.",
       "Rather than replicating a formal classroom hierarchy, the program is built on mutual help. Tutors and tutees collaborate as fellow students—sharing study strategies, working through difficult concepts together, and turning regular sessions into lasting friendships across grades.",
     ],
     pillars: [
       {
-        title: "100% student-run",
+        title: "100% Student-Run",
         body: "Students lead every part of the organization—from recruitment and matching to scheduling, policies, and daily operations—independent of school faculty intervention.",
       },
       {
-        title: "Equals in learning",
+        title: "Equals in Learning",
         body: "Tutors and tutees sit on the same side of the table. Asking a question is welcomed, and teaching a concept deepens understanding for both students.",
       },
       {
-        title: "Built for connection",
+        title: "Built for Connection",
         body: "Consistent after-school sessions create cross-grade mentorship and peer relationships that extend well beyond a single assignment or exam.",
       },
     ],
   },
   howItWorks: {
     id: "how-it-works",
-    title: "Curriculum, sessions & tutor admission",
-    curriculumTitle: "Honors & Advanced Placement (AP) coverage",
+    title: "How the Program Works",
+    curriculumTitle: "Honors & AP Coverage",
     curriculumBody:
       "We support SHBS's Honors and Advanced Placement (AP) curriculum, offering peer tutoring for almost every course taught at the school. As course offerings or student interests grow, new subjects can be added to the program.",
-    formatTitle: "How sessions work",
+    formatTitle: "Session Format",
     facts: [
       {
         label: "Group size",
@@ -147,30 +147,30 @@ const en: AboutContent = {
           "When regular timetables do not line up, tutors and tutees can agree on a rescheduled time.",
       },
     ],
-    admissionTitle: "How students become tutors",
+    admissionTitle: "Becoming a Tutor",
     admissionIntro:
       "Every tutor enters the program through a transparent, student-led selection process focused on subject mastery, communication, and reliability.",
     admissionSteps: [
       {
         step: "01",
-        title: "Self-application",
+        title: "Application",
         body: "Students apply during tutor recruitment, choosing the subjects they want to support and sharing their academic background.",
       },
       {
         step: "02",
-        title: "Panel interview & training",
+        title: "Interview & Training",
         body: "Applicants complete a student-run panel interview and training session covering teaching approach, expectations, and program policies.",
       },
       {
         step: "03",
-        title: "Official admission",
+        title: "Admission",
         body: "Accepted applicants join the active tutor roster, receive subject qualifications, and begin matching with tutees while earning service hours.",
       },
     ],
   },
   team: {
     id: "team",
-    title: "Who makes the program run",
+    title: "Roles & Team",
     independenceLead:
       "SHBS Peer Tutoring is 100% student-run and operates independently of school faculty intervention. Every role below has a clear scope so students can collaborate reliably and transparently.",
     roles: [
@@ -212,37 +212,37 @@ const en: AboutContent = {
   },
   audiences: {
     id: "community",
-    title: "A closer look for every visitor",
+    title: "Who It’s For",
     intro:
       "Whether you are already on campus, considering joining SHBS, or reviewing our student community from outside, here is what the program reflects.",
     cards: [
       {
-        audience: "SHBS students",
-        title: "Thinking about joining?",
+        audience: "SHBS Students",
+        title: "Learn, Teach, or Support",
         body: "Asking for help is normal here. Join as a tutee to stay ahead in a demanding course, apply as a tutor to sharpen what you know, or join Crew to support sessions across campus.",
       },
       {
-        audience: "Prospective & transfer students",
-        title: "Exploring life at SHBS?",
+        audience: "Prospective Students",
+        title: "Campus Culture at SHBS",
         body: "Peer Tutoring shows how SHBS students actually treat one another: collaborative, self-motivated, and willing to invest after-school time to help classmates succeed.",
       },
       {
-        audience: "College admissions officers",
-        title: "Evaluating student initiative?",
+        audience: "College Admissions",
+        title: "Independent Student Governance",
         body: "From custom scheduling and attendance software to peer interviews, policy governance, and Crew verification, the entire operation is built and run by students without faculty intervention.",
       },
     ],
   },
   getInvolved: {
     id: "get-involved",
-    title: "Get involved",
+    title: "Get Involved",
     body: "Ready to request a tutor, apply to teach, help run campus patrols, or learn how the portal works?",
     requestTutor: "Request a Tutor",
     becomeTutor: "Become a Tutor",
     joinCrew: "Join the Crew",
     followProgram: "Follow the Program",
     helpCenter: "Help Center",
-    privacyPolicy: "Privacy policy",
+    privacyPolicy: "Privacy Policy",
   },
   customPreviewNote:
     "You are previewing the editor-authored alternative About page. Visitors currently see the built-in About page until you switch the alternative on and publish it.",
@@ -257,7 +257,7 @@ const zh: AboutContent = {
   // Spell out the full school name once here; use 宏润博源 everywhere else in Chinese.
   introduction:
     "宏润博源同伴辅导创立于 2024 年，是上海青浦区宏润博源高级中学完全由学生自主运营的校园互助组织。在这里，辅导伙伴与学习伙伴平等交流，在攻克学业难题的同时建立真诚而长久的校园联结。",
-  contentsLabel: "本页目录",
+  contentsLabel: "目录",
   stats: {
     heading: "项目累计数据",
     sessionsLabel: "累计辅导场次",
@@ -267,7 +267,7 @@ const zh: AboutContent = {
   },
   story: {
     id: "story",
-    title: "我们的初心与理念",
+    title: "理念与起源",
     paragraphs: [
       "宏润博源同伴辅导始于 2024 年一个朴素的想法：刚刚走过一门挑战性课程的同学，往往最了解学习中的卡点，也最容易与学弟学妹产生共鸣。",
       "我们不追求传统课堂式的上下级关系，而是强调同学之间的平等互助。辅导伙伴与学习伙伴并肩探讨问题、分享学习方法，也在每周的相处中建立跨越年级的信任与友谊。",
@@ -289,11 +289,11 @@ const zh: AboutContent = {
   },
   howItWorks: {
     id: "how-it-works",
-    title: "课程体系、辅导形式与招募流程",
+    title: "课程与运作",
     curriculumTitle: "覆盖荣誉与 AP 课程体系",
     curriculumBody:
       "项目面向宏润博源的荣誉课程与 AP 大学先修课程体系，涵盖校内几乎所有开设科目；随着课程变化与同学需求增长，也可以随时加入新的辅导科目。",
-    formatTitle: "日常辅导如何开展",
+    formatTitle: "日常辅导形式",
     facts: [
       {
         label: "辅导规模",
@@ -316,18 +316,18 @@ const zh: AboutContent = {
         detail: "当常规课表冲突时，辅导伙伴与学习伙伴可以协商改期。",
       },
     ],
-    admissionTitle: "如何成为辅导伙伴",
+    admissionTitle: "成为辅导伙伴",
     admissionIntro:
       "每位辅导伙伴都需通过透明、由学生主导的选拔流程，确保学科基础、沟通能力与责任心。",
     admissionSteps: [
       {
         step: "01",
-        title: "自主报名",
+        title: "提交申请",
         body: "在辅导伙伴招募期内提交申请，选择希望辅导的科目并说明相关学习经历。",
       },
       {
         step: "02",
-        title: "小组面试与培训",
+        title: "面试与培训",
         body: "参加由学生团队主持的小组面试与培训，了解辅导方法、沟通礼仪与项目规范。",
       },
       {
@@ -339,7 +339,7 @@ const zh: AboutContent = {
   },
   team: {
     id: "team",
-    title: "认识整个团队",
+    title: "团队与角色",
     independenceLead:
       "宏润博源同伴辅导 100% 由学生自主管理，独立于学校教职人员干预之外。不同角色分工明确，共同保障项目稳健、透明运转。",
     roles: [
@@ -381,30 +381,30 @@ const zh: AboutContent = {
   },
   audiences: {
     id: "community",
-    title: "致每一位来访者",
+    title: "面向群体",
     intro:
       "无论你是正在校园就读的同学、考虑转入宏润博源的学生，还是希望进一步了解我们学生社区的大学招生官，这里都是观察宏润博源的真实窗口。",
     cards: [
       {
         audience: "宏润博源在校同学",
-        title: "想要加入我们？",
+        title: "学习、辅导或参与巡查",
         body: "在这里寻求帮助很自然。你可以成为学习伙伴攻克难点科目，申请成为辅导伙伴分享经验，或加入巡查队一起支持校园互助。",
       },
       {
         audience: "关注宏润博源的校外与转学同学",
-        title: "想了解宏润博源的学习氛围？",
+        title: "真实的校园学习氛围",
         body: "同伴辅导展现了宏润博源真实的校园文化：同学彼此支持、主动担当，愿意在放学后花时间一起把课程学扎实。",
       },
       {
         audience: "大学招生官与外部观察者",
-        title: "想了解学生自主领导力？",
+        title: "独立的学生组织治理",
         body: "从排课出勤系统到同伴面试、制度治理与巡查核验，整个组织完全由学生搭建和运行，不受校方教职干预。",
       },
     ],
   },
   getInvolved: {
     id: "get-involved",
-    title: "参与其中",
+    title: "加入项目",
     body: "准备好申请同伴辅导、加入辅导伙伴或巡查队，或进一步了解平台使用方式了吗？",
     requestTutor: "申请同伴辅导",
     becomeTutor: "成为辅导伙伴",

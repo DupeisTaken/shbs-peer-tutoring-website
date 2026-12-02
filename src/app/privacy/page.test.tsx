@@ -39,12 +39,16 @@ it.each(["en", "zh", "fr", "custom"])(
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       policy.title,
     );
-    for (const link of within(screen.getByRole("navigation")).getAllByRole(
-      "link",
-    )) {
-      const id = link.getAttribute("href")!.slice(1);
+    const tocNav = screen.getByRole("navigation", { name: policy.contentsLabel });
+    expect(within(tocNav).queryAllByRole("link")).toHaveLength(0);
+    const tocButtons = within(within(tocNav).getByRole("list")).getAllByRole(
+      "button",
+    );
+    expect(tocButtons).toHaveLength(policy.sections.length + 1);
+    for (const button of tocButtons) {
+      const id = button.getAttribute("data-section-target")!;
       expect(document.getElementById(id)?.textContent).toContain(
-        link.textContent,
+        button.textContent,
       );
     }
     expect(within(article).getAllByRole("heading", { level: 2 })).toHaveLength(

@@ -20,7 +20,7 @@ const en: PrivacyPolicy = {
   introduction:
     "This policy explains how the peer-tutoring website handles information when you browse, create an account or take part in the program.",
   updatedLabel: "Last updated",
-  contentsLabel: "On this page",
+  contentsLabel: "Contents",
   contactTitle: "Questions about your information?",
   contactBody:
     "Contact program management to ask about your information, request access, correction or deletion, or raise a privacy concern. The team may need to verify your identity and review which records must be retained. Do not send passwords or verification codes.",
@@ -102,7 +102,7 @@ const zh: PrivacyPolicy = {
   introduction:
     "本政策说明你在浏览同伴辅导网站、创建账号或参与项目时，网站如何处理相关信息。",
   updatedLabel: "最近更新",
-  contentsLabel: "本页目录",
+  contentsLabel: "目录",
   contactTitle: "对你的信息有疑问？",
   contactBody:
     "你可以联系项目管理团队，了解个人信息的处理情况、申请查阅、更正或删除信息，或提出隐私问题。团队可能需要核实你的身份，并确认哪些记录需要保留。请勿发送密码或验证码。",

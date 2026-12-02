@@ -22,7 +22,7 @@ and `src/app/ui-gallery/recipes.tsx`).
 | Collapsible content                                      | `DisclosureSection` with an explicit lifetime (`lazy`, `retained`, or `mounted`)                                    |
 | Settings and reviewed changes                            | `SettingRow` and `ChangeReview` with feature-owned state                                                            |
 | Initial query state / background recovery                | `StatePanel` / `QueryFeedback` / `InlineNotice` alongside retained content; `formatClientError`; `RouteError` / `GlobalError` |
-| Header branding, skip navigation and public forms        | `BrandMark`, `.skip-link`, `PublicHeader` / `WorkspaceHeader`, `PublicFormPage`, `PublicFormCard`, `PublicPageNavigation` |
+| Header branding, skip navigation and public forms        | `BrandMark`, `.skip-link`, `PublicHeader` / `WorkspaceHeader`, `PageContentsNav`, `PublicFormPage`, `PublicFormCard`, `PublicPageNavigation` |
 
 Extend a shared component only when its contract fits every caller; otherwise
 compose existing components. Add a gallery example and behavior tests for any new

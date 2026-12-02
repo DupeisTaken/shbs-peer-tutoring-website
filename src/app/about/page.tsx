@@ -14,6 +14,7 @@ import { getAboutContent } from "~/lib/about-content";
 import { getPrivacyPolicy } from "~/lib/privacy-policy";
 import { ArrowRightIcon } from "~/app/_components/icons";
 import { PageBlocks } from "~/app/_components/page-blocks";
+import { PageContentsNav } from "~/app/_components/page-contents-nav";
 import { PublicHeader } from "~/app/_components/public-header";
 import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
 
@@ -202,33 +203,20 @@ export default async function AboutPage({
           </header>
 
           <div className="grid gap-10 pt-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-12">
-            <nav
-              aria-label={content.contentsLabel}
-              className="self-start lg:sticky lg:top-8"
-            >
-              <h2 className="mb-2 text-sm font-semibold text-slate-900">
-                {content.contentsLabel}
-              </h2>
-              <ul>
-                {navSections.map((section) => (
-                  <li key={section.id}>
-                    <a
-                      href={`#${section.id}`}
-                      className="link inline-flex min-h-11 items-center py-2 text-sm"
-                    >
-                      {section.title}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </nav>
+            <PageContentsNav
+              label={content.contentsLabel}
+              items={navSections}
+              variant="plain"
+              headingAs="h2"
+              hasStickyHeader={Boolean(signedInHeader)}
+            />
 
             <div className="min-w-0 space-y-12">
               {/* Story & Philosophy */}
               <section
                 id={content.story.id}
                 aria-labelledby={`${content.story.id}-title`}
-                className="scroll-mt-8"
+                className="scroll-mt-8 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
               >
                 <h2
                   id={`${content.story.id}-title`}
@@ -262,7 +250,7 @@ export default async function AboutPage({
               <section
                 id={content.howItWorks.id}
                 aria-labelledby={`${content.howItWorks.id}-title`}
-                className="scroll-mt-8 space-y-6"
+                className="scroll-mt-8 space-y-6 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
               >
                 <h2
                   id={`${content.howItWorks.id}-title`}
@@ -330,7 +318,7 @@ export default async function AboutPage({
               <section
                 id={content.team.id}
                 aria-labelledby={`${content.team.id}-title`}
-                className="scroll-mt-8"
+                className="scroll-mt-8 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
               >
                 <h2
                   id={`${content.team.id}-title`}
@@ -398,7 +386,7 @@ export default async function AboutPage({
               <section
                 id={content.audiences.id}
                 aria-labelledby={`${content.audiences.id}-title`}
-                className="scroll-mt-8"
+                className="scroll-mt-8 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
               >
                 <h2
                   id={`${content.audiences.id}-title`}
@@ -430,7 +418,7 @@ export default async function AboutPage({
               <section
                 id={content.getInvolved.id}
                 aria-labelledby={`${content.getInvolved.id}-title`}
-                className="bg-accent-50 border-accent-200 scroll-mt-8 rounded-xl border p-6"
+                className="bg-accent-50 border-accent-200 scroll-mt-8 rounded-xl border p-6 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
               >
                 <h2
                   id={`${content.getInvolved.id}-title`}

@@ -143,9 +143,12 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
     if (!header) return;
     const inset = registerDocumentInset(header);
     let frame: number | null = null;
-    const schedule = (target: EventTarget | null) => {
+    const cancelPending = () => {
       if (frame !== null) cancelAnimationFrame(frame);
       frame = null;
+    };
+    const schedule = (target: EventTarget | null) => {
+      cancelPending();
       if (!(target instanceof HTMLElement) || target === document.body) return;
       // Native focus scrolling settles before this frame. CSS scroll padding
       // handles document navigation; this fallback corrects remaining occlusion.
@@ -166,13 +169,17 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
         : new ResizeObserver(measure);
     observer?.observe(header);
     window.addEventListener("resize", measure);
+    // Cancel any focusin reveal queued by clicking an in-page anchor before the
+    // browser's hash jump completes, so the viewport is not snapped back to it.
+    window.addEventListener("hashchange", cancelPending);
     const focused = (event: FocusEvent) => schedule(event.target);
     document.addEventListener("focusin", focused);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", measure);
+      window.removeEventListener("hashchange", cancelPending);
       document.removeEventListener("focusin", focused);
-      if (frame !== null) cancelAnimationFrame(frame);
+      cancelPending();
       inset.release();
     };
   }, []);

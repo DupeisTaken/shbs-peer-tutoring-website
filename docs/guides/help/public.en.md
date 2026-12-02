@@ -34,7 +34,7 @@ Open: `/help`
 
 1. **Search or filter the catalogue** Open Help Center from the top bar on any page or from the landing-page footer. Search a task or symptom such as password, attendance or approval; search includes instructions and troubleshooting. Use Guide audience and Browse by task to narrow results, and Clear filters to reset search and both filters.
 
-2. **Follow the task guide** Choose Read guide, check Before you start, then follow numbered steps and Look for directions beside the screens. Use On this page to jump to What happens next, How it works or If something goes wrong. Open this page opens the actual feature; reading instructions grants no access.
+2. **Follow the task guide** Choose Read guide, check Prerequisites, then follow numbered steps and Look for directions beside the screens. Use Contents to jump to Expected Result, How It Works, or Troubleshooting. Open this page opens the actual feature; reading instructions grants no access.
 
 3. **Enlarge and identify a screenshot** Select the screenshot to enlarge it. Open Capture details for the original image, route, date and source revision. About these screenshots identifies the development baseline and server. Screens use synthetic demonstration accounts.
 
