@@ -1,7 +1,10 @@
 import { getTranslations } from "next-intl/server";
 
-import { AdminMobileNavigation } from "~/app/_components/admin-mobile-navigation";
-import { NavSidebarClient } from "~/app/_components/nav-sidebar-client";
+import {
+  AdminMobileNavWithCounts,
+  AdminNavSidebarWithCounts,
+} from "~/app/_components/admin-nav-counts";
+import type { NavCountKey } from "~/lib/admin-nav-counts";
 import { db } from "~/server/db";
 import {
   getFeatures,
@@ -20,6 +23,8 @@ export type NavItem = {
   elevatedOnly?: boolean;
   /** Hidden when this optional module is switched off (see /admin/program). */
   feature?: FeatureKey;
+  /** Optional pending-count badge key (shown to staff only in the To Do group). */
+  countKey?: NavCountKey;
 };
 
 export type NavSectionDefinition = {
@@ -53,37 +58,51 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
     titleKey: "admin.nav.sections.toDo",
     readOnlyTitleKey: "admin.nav.sections.toDoReadOnly",
     items: [
-      { href: "/admin/activity", labelKey: "admin.nav.links.activity" },
-      { href: "/admin/requests", labelKey: "admin.nav.links.signupRequests" },
+      {
+        href: "/admin/activity",
+        labelKey: "admin.nav.links.activity",
+        countKey: "activity",
+      },
+      {
+        href: "/admin/requests",
+        labelKey: "admin.nav.links.signupRequests",
+        countKey: "signupRequests",
+      },
       {
         href: "/admin/applications",
         labelKey: "admin.nav.links.tutorApplications",
+        countKey: "tutorApplications",
       },
       {
         href: "/admin/tutor-requests",
         labelKey: "admin.nav.links.tutorRequests",
         elevatedOnly: true,
+        countKey: "tutorRequests",
       },
       {
         href: "/admin/tutee-requests",
         labelKey: "admin.nav.links.tuteeRequests",
         elevatedOnly: true,
+        countKey: "tuteeRequests",
       },
       {
         href: "/admin/student-support",
         labelKey: "workflows.support",
         elevatedOnly: true,
+        countKey: "studentSupport",
       },
       {
         href: "/admin/session-flags",
         labelKey: "admin.nav.links.sessionFlags",
         elevatedOnly: true,
         feature: "CREW",
+        countKey: "sessionFlags",
       },
       {
         href: "/admin/approvals",
         labelKey: "approvals.title",
         elevatedOnly: true,
+        countKey: "approvals",
       },
     ],
   },
@@ -221,6 +240,7 @@ export function buildNavSections({
       href: item.href,
       label: t(item.labelKey),
       exact: item.exact,
+      countKey: readOnly ? undefined : item.countKey,
     })),
   })).filter((section) => section.items.length > 0);
 }
@@ -241,12 +261,12 @@ export async function NavSidebar({
       className="hidden min-h-0 w-56 shrink-0 overflow-y-auto overscroll-contain pr-2 lg:block"
       aria-label={t("adminNavigation.title")}
     >
-      <NavSidebarClient
-        sticky={false}
+      <AdminNavSidebarWithCounts
         sections={sections}
         navLabel={t("adminNavigation.title")}
         collapseAllLabel={t("common.collapseAll")}
         expandAllLabel={t("common.expandAll")}
+        showCounts={!readOnly}
       />
     </aside>
   );
@@ -265,9 +285,10 @@ export async function NavMobileRow({
   const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
   const sections = buildNavSections({ role, readOnly, features, t });
   return (
-    <AdminMobileNavigation
+    <AdminMobileNavWithCounts
       embedded={embedded}
       sections={sections}
+      showCounts={!readOnly}
       labels={{
         title: t("adminNavigation.title"),
         open: t("adminNavigation.open"),

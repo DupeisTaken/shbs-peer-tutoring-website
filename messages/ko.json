@@ -827,7 +827,7 @@
       "removeSelected": "{name} 선택 해제"
     },
     "tutors": {
-      "title": "튜터",
+      "title": "튜터 명단",
       "help": "튜터의 이메일은 첫 로그인 시 로그인 계정과 연결됩니다. 사용자명(기본값: 이름 첫 글자 + 성)은 대체 로그인 식별자입니다.",
       "accountMovedNote": "계정 설정(초대 링크 및 로그인 상태)은 이제 사용자 및 역할 페이지에 있습니다.",
       "phFirstName": "선호하는 이름",
@@ -912,7 +912,7 @@
       }
     },
     "requests": {
-      "title": "신청 요청 (학생)",
+      "title": "신청 요청",
       "help": "새 신청을 검토하고 과목을 매칭하며 배정된 학생을 확인하세요.",
       "noTerm": "요청을 배정하려면 먼저 학기를 생성하세요.",
       "decline": "거절",
@@ -953,7 +953,7 @@
     "nav": {
       "sections": {
         "home": "홈",
-        "toDo": "할 일",
+        "toDo": "처리 대기열",
         "toDoReadOnly": "요청",
         "people": "구성원",
         "sessions": "세션",
@@ -962,13 +962,12 @@
       },
       "links": {
         "dashboard": "대시보드",
-        "activity": "활동 및 요청",
-        "history": "프로그램 이력",
+        "activity": "활동",
         "announcements": "공지사항",
         "program": "프로그램 설정",
         "tutorRoster": "튜터 명단",
         "tutorApplications": "튜터 지원",
-        "tutorRequests": "튜터 상태 요청",
+        "tutorRequests": "튜터 상태",
         "tutorMeetings": "튜터 회의",
         "serviceHours": "봉사 시간",
         "hourAdjustments": "시간 조정",
@@ -984,7 +983,7 @@
         "auditLog": "감사 로그",
         "usersRoles": "사용자 및 역할",
         "registrationCodes": "등록 코드",
-        "tuteeRequests": "학생 삭제",
+        "tuteeRequests": "학생 탈퇴",
         "reports": "보고서",
         "sessionFlags": "출석 플래그",
         "crew": "순찰조",
@@ -1059,22 +1058,32 @@
         "active": "활성",
         "pending": "대기",
         "inactive": "비활성"
+      },
+      "needsAttention": {
+        "viewActivity": "활동 보기 →"
       }
     },
     "activity": {
       "title": "활동",
-      "subtitle": "프로그램 전체 요청의 현재 상태입니다. 각 항목을 클릭하면 처리 페이지로 이동합니다.",
+      "subtitle": "현재 역할로 확인할 수 있는 프로그램 내 대기 목록입니다. 각 항목은 확인하거나 처리할 수 있는 페이지로 연결됩니다.",
       "manage": "관리 →",
       "counters": {
         "pendingSignups": "대기 중인 신청",
-        "openApplications": "진행 중인 지원",
-        "cardsToReview": "검토할 카드",
-        "tutorRequests": "상태 요청",
-        "recentSurveys": "최근 설문",
-        "tuteeRequests": "대기 중인 탈퇴",
+        "openApplications": "튜터 지원",
+        "cardsToReview": "징계 카드",
+        "tutorRequests": "튜터 상태",
+        "recentSurveys": "최근 제출",
+        "tuteeRequests": "학생 탈퇴",
         "sessionFlags": "출석 플래그",
-        "crewApplications": "순찰조 지원",
-        "crewRequests": "순찰조 신청"
+        "crewApplications": "크루 지원",
+        "crewRequests": "크루 상태",
+        "unverifiedSignups": "미확인 신청",
+        "unmatchedSignups": "미배정 신청",
+        "signupReviews": "신청 검토",
+        "studentAppeals": "학생 이의 제기",
+        "accountAppeals": "계정 이의 제기",
+        "translationDrafts": "번역 초안",
+        "approvals": "관리 작업"
       },
       "panels": {
         "tuteeSignups": {
@@ -1098,8 +1107,8 @@
           "tutor": "튜터"
         },
         "surveys": {
-          "title": "최근 출석 설문",
-          "empty": "아직 설문이 없습니다.",
+          "title": "최근 출석 제출",
+          "empty": "아직 제출이 없습니다.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1157,7 +1166,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "튜터 봉사 시간",
+      "title": "봉사 시간",
       "subtitleMonthly": "튜터별 봉사 시간.",
       "scope": "현재 학기 · {label}",
       "viewHistory": "이력 보기 →",
@@ -1449,7 +1458,7 @@
       "kindCrew": "순찰조"
     },
     "tutorRequests": {
-      "title": "튜터 상태 요청",
+      "title": "튜터 상태",
       "help": "튜터가 요청한 멤버십 변경입니다. 탈퇴 요청은 1주일 대기 기간 후에만 승인할 수 있으며, 재가입 요청은 즉시 검토할 수 있고 승인 후 적용됩니다.",
       "kind": {
         "OPT_OUT": "탈퇴",
@@ -1782,7 +1791,7 @@
       "tutorTitle": "튜터 정책"
     },
     "adjustments": {
-      "title": "튜터 시간 조정",
+      "title": "시간 조정",
       "subtitle": "특정 월의 튜터에게 추가 시간을 부여하거나 차감 처벌을 적용합니다. (학생 옐로/레드 카드는 학생 규정 준수에 있습니다.)",
       "form": {
         "tutorPlaceholder": "튜터…",
@@ -1967,7 +1976,7 @@
       "tableEmpty": "아직 카드가 없습니다."
     },
     "tuteeRequests": {
-      "title": "탈퇴 및 삭제",
+      "title": "학생 탈퇴",
       "help": "(튜터가 대신 제출하며 7일 철회 기간이 있는) 학생 탈퇴와 현재 삭제된 학생(자진 탈퇴 또는 징계 삭제).",
       "kind": {
         "VOLUNTARY": "탈퇴",
@@ -5169,7 +5178,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count}건 대기 중"
   },
   "tuteePortal": {
     "weeklyArrangements": "정기 지도 일정",
@@ -5495,7 +5505,7 @@
     "requirementsHelp": "필드 요구 사항 및 이메일 설정"
   },
   "courseGroups": {
-    "title": "Subjects & Levels",
+    "title": "과목 및 수준",
     "intro": "Configure a subject group once, then choose the levels it offers.",
     "levels": "Level scale",
     "direction": "Beginner → Advanced",
@@ -7716,7 +7726,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "데이터베이스 기록",
-    "title": "데이터베이스 기록 검사",
+    "title": "데이터베이스 기록",
     "intro": "저장된 기록에서 복구 대상을 확인합니다. 읽기 전용 화면이며 민감한 필드와 지원되지 않는 테이블은 제한됩니다.",
     "rawHelp": "허용된 저장 값입니다. 생략된 필드를 추정하여 복원하지 않습니다.",
     "reference": "CLI 기록 참조",
