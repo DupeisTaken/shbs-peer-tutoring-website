@@ -13,7 +13,7 @@ import { sendEmailWithReceipt, type DirectEmailReceipt } from "~/server/email/di
 import { linkedEmailCopy } from "~/server/email/direct-email-copy";
 import { emailText, normalizeEmailLocale, type EmailLocale } from "~/lib/email-locale";
 import { emailOrigin } from "~/server/email/urls";
-import { hashPassword } from "./password";
+import { hashPasswordAsync } from "./password";
 import { TRPCError } from "@trpc/server";
 import { lockEntity } from "~/server/transactions";
 import { newPasswordLengthError } from "~/lib/password-contract";
@@ -280,7 +280,7 @@ export async function resetPassword(
     const updated = await tx.user.update({
       where: { id: account.id },
       data: {
-        passwordHash: hashPassword(newPassword),
+        passwordHash: await hashPasswordAsync(newPassword),
         mustChangePassword: false,
         ...(address.email === account.email
           ? { emailVerifiedAt: new Date() }

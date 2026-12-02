@@ -2,6 +2,7 @@ import { academicSummary } from "~/lib/academics";
 /** DB-injected canonical handles. This core never imports the application's global client. */
 import { TRPCError } from "@trpc/server";
 import { lockAccountProfile } from "~/server/account-profile-lock";
+import { databaseScope } from "~/server/db-scope";
 import {
   inTransaction,
   type DomainDb,
@@ -108,6 +109,35 @@ export async function ensureUserUsername(
     namelessIdentity?: boolean;
   } = {},
 ): Promise<string> {
+  // Fast path for root-client reads (e.g. account.me, sign-in): avoid acquiring the global
+  // username namespace lock and updating UsernameNamespaceGuard when no handle needs allocation
+  // or mirror reconciliation. Callers inside an active transaction always take the locked path.
+  if (!databaseScope.getStore() && "$connect" in client) {
+    const existing = await client.user.findUnique({
+      where: { id: userId },
+      select: {
+        username: true,
+        role: true,
+        emailVerifiedAt: true,
+        tutor: { select: { username: true } },
+      },
+    });
+    if (!existing) return "";
+    if (
+      !options.namelessIdentity &&
+      !existing.tutor &&
+      (existing.role === "VIEWER" ||
+        (existing.role === "STUDENT" &&
+          (!options.verifiedStudent || !existing.emailVerifiedAt)))
+    )
+      return existing.username ?? "";
+    if (
+      existing.username &&
+      (!existing.tutor || existing.tutor.username === existing.username)
+    )
+      return existing.username;
+  }
+
   return inTransaction(client, async (tx) => {
     await lockUsernameNamespace(tx);
     await lockAccountProfile(tx, userId);

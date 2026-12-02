@@ -35,7 +35,11 @@ export default async function CrewSignupPage() {
       headerTitle={headerTitle}
       header={signedInHeader ?? undefined}
       title={t("public.crewSignup.title")}
-      description={t("public.crewSignup.intro")}
+      description={
+        signedIn
+          ? t("public.signedInSignup.crewIntro")
+          : t("public.crewSignup.intro")
+      }
       backLabel={t("common.backToMain")}
     >
       <CrewSignupForm signedIn={signedIn} />

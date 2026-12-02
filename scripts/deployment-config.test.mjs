@@ -378,7 +378,7 @@ test("production Compose publishes only the public web proxy", () => {
   );
   assert.equal(services.app.ports, undefined);
   assert.equal(services.db.ports, undefined);
-  assert.deepEqual(services.caddy.ports, ["80:80", "443:443"]);
+  assert.deepEqual(services.caddy.ports, ["80:80", "443:443", "443:443/udp"]);
   for (const service of Object.values(services))
     assert.notEqual(service.network_mode, "host");
 });
@@ -410,6 +410,7 @@ test("proxy policy preserves the single client-IP overwrite and separates enforc
     caddy,
     /handle_errors \{\s+import browser_security_headers\s+respond "" \{err.status_code\}/,
   );
+  assert.match(caddy, /^\tencode zstd gzip$/m);
   assert.doesNotMatch(
     caddy,
     /(?:header_up|header_down) (?:[+-]?Cookie|[+-]?Set-Cookie)|tls internal/,

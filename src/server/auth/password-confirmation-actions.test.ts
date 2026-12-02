@@ -12,7 +12,10 @@ vi.mock("~/server/db", () => ({ db: {
   user: { findFirst: mocks.findUser, findUnique: mocks.findUser, findUniqueOrThrow: mocks.findUser, update: mocks.updateUser },
   auditLog: { create: mocks.audit }, $executeRaw: vi.fn(), $queryRaw: vi.fn(),
 } }));
-vi.mock("./password", () => ({ verifyPassword: mocks.hash }));
+vi.mock("./password", () => ({
+  verifyPassword: mocks.hash,
+  verifyPasswordAsync: mocks.hash,
+}));
 vi.mock("./step-up", () => ({ issueStepUpCode: mocks.issueCode, verifyStepUpCode: mocks.verifyCode }));
 vi.mock("./session-version", () => ({ changeVerifiedPassword: mocks.change }));
 vi.mock("~/server/program/features", () => ({ getFeatures: mocks.features }));

@@ -148,6 +148,15 @@ SHBS Peer Tutoring began in 2024 at Shanghai Hongrun Boyuan School (SHBS) as a 1
 - Primary and verified secondary emails resolve to the same account; primary proof confirms primary email, while secondary proof does not confirm a different primary. Existing passwords and 2FA remain enforced.
 - Source write and completion receipt commit atomically so lost-response retries recover receipts without duplicating accounts or replaying membership writes.
 
+### Signed-in verified account signups
+
+Email verification during signup is for setting up or proving ownership of an unauthenticated account. Active signed-in accounts that satisfy `hasReadyCredentials` (`emailVerifiedAt`, `passwordHash`, `!mustChangePassword`, non-suspended, non-merged, non-voided) via [`signed-in-signup.ts`](../../src/server/auth/signed-in-signup.ts) use dedicated authenticated procedures that derive canonical identity and primary email from the live database account without email inputs, mailbox codes, CAPTCHA mail lanes, or SMTP:
+
+- **Tutee (`tutee.submitSignedInSurvey`, [`student-signup-signed-in.ts`](../../src/server/student-signup-signed-in.ts)):** atomically confirms `StudentSurvey`, materializes `Tutee`, links ownership, applies academic intake and policy acceptance, consumes any `recoveryDraft`, and preserves `clientKey` idempotency. Existing `OPEN` confirmed requests route to `/student`; unverified onboarding accounts remain directed to `/onboarding/email`.
+- **Crew (`crew.submitSignedInApplication`, `crew.myApplication`, `crew.claimMyInvitation`):** submits `CrewApplication` directly, displays live status without a mailbox lookup code, and claims an accepted application's `AccountInvitation` receipt directly for review.
+- **Tutor (`application.submitSignedIn`):** submits `TutorApplication` bound to the canonical account identity and primary email so acceptance links directly in [`promote.ts`](../../src/server/tutors/promote.ts). Active tutors are directed to in-portal qualification requests.
+- **Viewer (`/viewer-signup`) and staff keys (`/register`):** signed-in users visiting `/viewer-signup` see a workspace/sign-out notice instead of the Viewer account-setup form. In `enterDisplayedInvitation`, a signed-in verified account redeeming an unbound staff key or one bound to its verified primary/secondary email proceeds directly to access review without a mailbox challenge (codes bound to another email keep the mailbox proof boundary).
+
 ### Crew application verification and status
 
 `CrewSignupVerification` stages unverified applications separately from durable `CrewApplication`. `crew.submitApplication` sends a mailbox challenge without creating an application or staff notification; `crew.verifyApplication` commits the first verified pending application and notification together (retries keep original answers).

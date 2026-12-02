@@ -52,7 +52,9 @@ const mocks = vi.hoisted(() => ({
   policy: vi.fn(),
   retry: vi.fn(),
   mutate: vi.fn(),
+  submitSignedIn: vi.fn(),
   receipt: vi.fn(),
+  signedInReceipt: vi.fn(),
   captchaRun: vi.fn(),
   captchaPending: false,
 }));
@@ -80,6 +82,9 @@ vi.mock("~/trpc/react", async () => ({
     },
     tutee: {
       signupReceipt: { useMutation: () => ({ mutateAsync: mocks.receipt }) },
+      signedInSignupReceipt: {
+        useMutation: () => ({ mutateAsync: mocks.signedInReceipt }),
+      },
       signupOptions: {
         useQuery: (...args: unknown[]) => {
           const result = mocks.options(...args) as OptionsMockResult;
@@ -99,6 +104,12 @@ vi.mock("~/trpc/react", async () => ({
         useMutation: () => ({
           mutateAsync: mocks.mutate,
           mutate: mocks.mutate,
+        }),
+      },
+      submitSignedInSurvey: {
+        useMutation: () => ({
+          mutateAsync: mocks.submitSignedIn,
+          mutate: mocks.submitSignedIn,
         }),
       },
     },

@@ -11,8 +11,28 @@
 import { TRPCError } from "@trpc/server";
 
 import type { PrismaClient } from "../../../generated/prisma";
+import { databaseScope } from "../db-scope";
 
 type Db = Pick<PrismaClient, "programFeature">;
+
+const FEATURES_CACHE_TTL_MS = 30_000;
+let featuresCacheEnabled =
+  !process.env.VITEST && process.env.NODE_ENV !== "test";
+let featuresCache = new WeakMap<
+  object,
+  { value: Features; expiresAt: number }
+>();
+
+/** Clear cached effective features after a refresh applies staged changes. */
+export function invalidateFeaturesCache(): void {
+  featuresCache = new WeakMap();
+}
+
+/** Test-only toggle so dedicated cache tests can exercise TTL and invalidation explicitly. */
+export function setFeaturesCacheEnabledForTest(enabled: boolean): void {
+  featuresCacheEnabled = enabled;
+  invalidateFeaturesCache();
+}
 
 export const FEATURE_KEYS = [
   "CREW",
@@ -46,13 +66,30 @@ export const DEFAULT_FEATURES: Features = {
 
 /** Effective on/off for every module (missing row = its safe default). */
 export async function getFeatures(db: Db): Promise<Features> {
+  // Only cache root PrismaClient reads outside an active transaction/scope.
+  const cacheable =
+    featuresCacheEnabled && "$connect" in db && !databaseScope.getStore();
+  if (cacheable) {
+    const cached = featuresCache.get(db);
+    if (cached && cached.expiresAt > Date.now()) {
+      return { ...cached.value };
+    }
+  }
   const rows = await db.programFeature.findMany({
     select: { key: true, enabled: true },
   });
   const byKey = new Map(rows.map((r) => [r.key, r.enabled]));
-  return Object.fromEntries(
+  const features = Object.fromEntries(
     FEATURE_KEYS.map((k) => [k, byKey.get(k) ?? DEFAULT_FEATURES[k]]),
   ) as Features;
+  if (cacheable) {
+    featuresCache.set(db, {
+      value: features,
+      expiresAt: Date.now() + FEATURES_CACHE_TTL_MS,
+    });
+    return { ...features };
+  }
+  return features;
 }
 
 /**
@@ -93,5 +130,6 @@ export async function applyPendingFeatures(
     });
     changed.push(row.key);
   }
+  if (changed.length > 0) invalidateFeaturesCache();
   return changed;
 }

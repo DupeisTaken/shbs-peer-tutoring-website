@@ -40,6 +40,10 @@ import {
 import { api } from "~/trpc/react";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
+import {
+  OnboardingRequiredNotice,
+  SignedInSignupNotice,
+} from "~/app/_components/signed-in-signup-notice";
 
 type CourseRow = {
   subjectId: string;
@@ -70,6 +74,19 @@ export function TutorSignupForm() {
   });
   const policy = api.application.policy.useQuery({ locale });
   const submit = api.application.submit.useMutation();
+  const submitSignedIn = api.application.submitSignedIn.useMutation();
+  const signedInAccount = options.data?.signedInAccount ?? null;
+  const isSignedInReady = signedInAccount?.ready === true;
+  const needsOnboarding = signedInAccount?.needsOnboarding === true;
+  const alreadyActiveTutor =
+    isSignedInReady &&
+    Boolean(signedInAccount.tutorId) &&
+    signedInAccount.tutorStatus === "ACTIVE" &&
+    !signedInAccount.tutorAccessRevoked;
+  const tutorRevoked =
+    isSignedInReady && signedInAccount.tutorAccessRevoked;
+  const hasPendingApplication =
+    isSignedInReady && signedInAccount.hasPendingApplication;
   const transition = options.data?.transition;
   const transitionNow = useSignupClock(transition?.serverNow);
   const signupView = transition
@@ -127,13 +144,15 @@ export function TutorSignupForm() {
 
     ...(!policy.data?.body?.trim() || !policy.data?.revision ? ["policy"] : []),
   ];
+  const submitting = submit.isPending || submitSignedIn.isPending;
+  const submitError = submitSignedIn.error ?? submit.error;
   const readOnly = status !== "open" || missing.length > 0;
   const canSubmit =
-    namePolicyReady &&
+    (isSignedInReady || namePolicyReady) &&
     !readOnly &&
     !options.isError &&
     !policy.isError &&
-    email.trim() &&
+    (isSignedInReady || email.trim()) &&
     !fieldMissing(fields, "preferredContact", preferredContact) &&
     requiredSubjectsComplete &&
     qualificationsComplete &&
@@ -141,7 +160,24 @@ export function TutorSignupForm() {
     chosen.length >= 1 &&
     new Set(chosen).size === chosen.length &&
     agreed &&
-    !submit.isPending;
+    !submitting;
+
+  if (submitSignedIn.isSuccess && isSignedInReady) {
+    return (
+      <div className="card p-8 text-center">
+        <h2 className="text-xl font-semibold text-slate-900">
+          {t("public.tutorSignup.successTitle")}
+        </h2>
+        <p className="muted mt-2">
+          {t("public.signedInSignup.tutorSuccessBody", {
+            name: signedInAccount.name,
+            email: signedInAccount.email,
+          })}
+        </p>
+        <p className="muted mt-4">{t("public.applicationRetryNotice")}</p>
+      </div>
+    );
+  }
 
   if (submit.isSuccess) {
     return (
@@ -196,6 +232,45 @@ export function TutorSignupForm() {
         {t("workflows.loading")}
       </p>
     );
+  if (needsOnboarding) {
+    return <OnboardingRequiredNotice />;
+  }
+  if (alreadyActiveTutor) {
+    return (
+      <InlineNotice
+        tone="info"
+        announcement="status"
+        action={
+          <Link href="/dashboard" className="btn-primary">
+            {t("public.signedInSignup.openTutorDashboard")}
+          </Link>
+        }
+      >
+        <p>{t("public.signedInSignup.tutorAlreadyActive")}</p>
+      </InlineNotice>
+    );
+  }
+  if (tutorRevoked) {
+    return (
+      <InlineNotice tone="warning" announcement="status">
+        <p>{t("public.signedInSignup.tutorRevoked")}</p>
+      </InlineNotice>
+    );
+  }
+  if (hasPendingApplication) {
+    return (
+      <div className="space-y-4">
+        <SignedInSignupNotice
+          name={signedInAccount.name}
+          email={signedInAccount.email}
+          returnTo="/tutor-signup"
+        />
+        <InlineNotice tone="info" announcement="status">
+          <p>{t("public.signedInSignup.tutorPendingApplication")}</p>
+        </InlineNotice>
+      </div>
+    );
+  }
   return (
     <>
       {/* Cached prerequisites and controlled drafts stay mounted during recovery. */}
@@ -252,64 +327,93 @@ export function TutorSignupForm() {
         onSubmit={(e) => {
           e.preventDefault();
           if (!canSubmit || !policy.data) return;
+          const normalizedSubjects = rows.map((row, i) =>
+            fields[subjectFieldKey(i)] === "hidden"
+              ? { subjectId: "" }
+              : normalizeTutorSubject(
+                  row,
+                  fields,
+                  courses.find((c) => c.id === row.subjectId)?.level
+                    ?.apScored ?? false,
+                ),
+          );
+          const contactValue =
+            fields.preferredContact === "hidden"
+              ? ""
+              : preferredContact.trim();
+          if (isSignedInReady) {
+            submitSignedIn.mutate({
+              agreed: true,
+              policyRevision: policy.data.revision,
+              preferredContact: contactValue,
+              subjects: normalizedSubjects,
+            });
+            return;
+          }
           submit.mutate({
             ...names,
             name: name.trim(),
             email: email.trim(),
             agreed: true,
             policyRevision: policy.data.revision,
-            preferredContact:
-              fields.preferredContact === "hidden"
-                ? ""
-                : preferredContact.trim(),
+            preferredContact: contactValue,
             // Keep all three positions so a hidden second choice cannot shift the third.
-            subjects: rows.map((row, i) =>
-              fields[subjectFieldKey(i)] === "hidden"
-                ? { subjectId: "" }
-                : normalizeTutorSubject(
-                    row,
-                    fields,
-                    courses.find((c) => c.id === row.subjectId)?.level
-                      ?.apScored ?? false,
-                  ),
-            ),
+            subjects: normalizedSubjects,
           });
         }}
       >
         {/* Native fieldset prevents mouse, keyboard and assistive-input edits in preview mode. */}
         <fieldset
-          disabled={readOnly || submit.isPending}
-          aria-busy={submit.isPending}
+          disabled={readOnly || submitting}
+          aria-busy={submitting}
           className="min-w-0 space-y-6"
           aria-label={t("recruitment.responses")}
         >
           <FormSection title={t("signupSections.identityTitle")}>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <PersonNameFields
-                  onPolicyAvailabilityChange={observeNamePolicy}
-                  accountType="TUTOR"
-                  value={names}
-                  onChange={setNames}
+            {isSignedInReady ? (
+              <>
+                <SignedInSignupNotice
+                  name={signedInAccount.name}
+                  email={signedInAccount.email}
+                  returnTo="/tutor-signup"
+                  disabled={submitting}
                 />
-              </div>
-              <label className="space-y-1">
-                <span className="label">
-                  {t("public.tutorSignup.fields.email")}
-                  <FieldRequirement state="required" />
-                </span>
-                <input
-                  type="email"
-                  className="input min-h-11 lg:min-h-10"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                  required
-                />
-              </label>
-            </div>
+                {signedInAccount.role === "VIEWER" && (
+                  <InlineNotice tone="info" announcement="status">
+                    {t("public.signedInSignup.viewerToTutorNote")}
+                  </InlineNotice>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="sm:col-span-2">
+                    <PersonNameFields
+                      onPolicyAvailabilityChange={observeNamePolicy}
+                      accountType="TUTOR"
+                      value={names}
+                      onChange={setNames}
+                    />
+                  </div>
+                  <label className="space-y-1">
+                    <span className="label">
+                      {t("public.tutorSignup.fields.email")}
+                      <FieldRequirement state="required" />
+                    </span>
+                    <input
+                      type="email"
+                      className="input min-h-11 lg:min-h-10"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      autoComplete="email"
+                      required
+                    />
+                  </label>
+                </div>
 
-            {hasLatinFields && <ProfilePolicyHint />}
+                {hasLatinFields && <ProfilePolicyHint />}
+              </>
+            )}
 
             {fields.preferredContact !== "hidden" && (
               <label className="space-y-1">
@@ -570,9 +674,9 @@ export function TutorSignupForm() {
             />
           </FormSection>
 
-          {submit.error && (
+          {submitError && (
             <p role="alert" className="text-sm text-red-600">
-              <ProfilePolicyError message={submit.error.message} />
+              <ProfilePolicyError message={submitError.message} />
             </p>
           )}
 
@@ -583,7 +687,7 @@ export function TutorSignupForm() {
               className="w-full"
               disabled={!canSubmit}
             >
-              {submit.isPending
+              {submitting
                 ? t("public.tutorSignup.submitting")
                 : t("public.tutorSignup.submit")}
             </Button>

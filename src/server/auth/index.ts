@@ -139,9 +139,11 @@ const {
           return null;
         }
         // A password-only credentials POST cannot bypass a user's enabled second factor.
-        const features = await getFeatures(db);
-        if (features.EMAIL_2FA && verified.user.twoFactorEnabled) {
-          throw new TwoFactorRequiredSignin();
+        if (verified.user.twoFactorEnabled) {
+          const features = await getFeatures(db);
+          if (features.EMAIL_2FA) {
+            throw new TwoFactorRequiredSignin();
+          }
         }
 
         return {
@@ -169,24 +171,6 @@ const {
         const email =
           (user.email ?? token.email ?? null)?.toLowerCase() ?? null;
 
-        const identity = await db.user.findUnique({
-          where: { id: userId },
-          select: {
-            emailVerifiedAt: true,
-            tutorId: true,
-            sessionVersion: true,
-            mergedIntoId: true,
-            recoveryVoidedAt: true,
-          },
-        });
-        if (
-          !identity ||
-          identity.mergedIntoId ||
-          identity.recoveryVoidedAt ||
-          identity.sessionVersion !== user.sessionVersion
-        )
-          return null;
-
         // Bootstrap roles. The FIRST email in AUTH_BOOTSTRAP_ADMIN_EMAILS is the designated HEAD
         // (singleton leader); the rest are ADMIN. Grants only ever ELEVATE — never demote — so a
         // head whose leadership was transferred away (and is now ADMIN) isn't knocked back up, and
@@ -196,78 +180,179 @@ const {
         const isBootstrapAdmin = email ? emails.includes(email) : false;
         const isDesignatedHead = email ? emails[0] === email : false;
 
-        const dbUser = await db.$transaction(async (tx) => {
-          await lockUsernameNamespace(tx);
-          await lockEntity(tx, "program:leadership");
-          await lockAccountProfile(tx, userId);
-          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
-          const credentialState = await tx.user.findUnique({
+        // Fast path: verify credential generation under a per-user row lock (FOR SHARE) with
+        // no global advisory locks and no writes. Only enter the serialized mutation path when
+        // a legacy tutor email link, bootstrap elevation, or username reconciliation is needed.
+        const initial = await db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+          const current = await tx.user.findUnique({
             where: { id: userId },
-            select: { sessionVersion: true, mergedIntoId: true, recoveryVoidedAt: true },
-          });
-          if (
-            !credentialState ||
-            credentialState.mergedIntoId ||
-            credentialState.recoveryVoidedAt ||
-            credentialState.sessionVersion !== user.sessionVersion
-          )
-            return null;
-          // Resolve the optional legacy link under the same account locks as
-          // issuance so a reviewed transfer cannot leave an obsolete email claim.
-          const tutorId = await resolveTutorLink(tx, userId, email);
-          let roleBump: "HEAD" | "ADMIN" | undefined;
-          if (isBootstrapAdmin && identity?.emailVerifiedAt) {
-            const [current, headCount] = await Promise.all([
-              tx.user.findUnique({
-                where: { id: userId },
-                select: { role: true },
-              }),
-              tx.user.count({ where: { role: "HEAD" } }),
-            ]);
-            if (isDesignatedHead && headCount === 0) {
-              roleBump = "HEAD";
-            } else if (
-              current &&
-              current.role !== "HEAD" &&
-              current.role !== "ADMIN"
-            ) {
-              roleBump = "ADMIN";
-            }
-          }
-
-          // Persist the linkage/role bump so the admin UI can manage them later.
-          if (roleBump) await ensureNameFallbackForRole(tx, userId, roleBump);
-          const updated = await tx.user.update({
-            where: { id: userId },
-            data: {
-              ...(tutorId ? { tutorId } : {}),
-              ...(roleBump ? { role: roleBump } : {}),
-            },
             select: {
               id: true,
               name: true,
               email: true,
+              username: true,
               role: true,
+              emailVerifiedAt: true,
               tutorId: true,
               tutorAccessRevoked: true,
               sessionVersion: true,
               historyAccessRevision: true,
               mergedIntoId: true,
+              recoveryVoidedAt: true,
+              tutor: { select: { id: true, username: true } },
             },
           });
-          if (tutorId && identity?.tutorId !== tutorId)
-            await updateAccountProfile(tx, userId);
-          if (roleBump) {
-            const { reconcileManagementReviewNotifications } = await import("~/server/notifications/create");
-            await reconcileManagementReviewNotifications(tx);
-          }
-          return updated;
+          if (
+            !current ||
+            current.mergedIntoId ||
+            current.recoveryVoidedAt ||
+            current.sessionVersion !== user.sessionVersion
+          )
+            return null;
+          return current;
         });
-        if (!dbUser) return null;
+        if (!initial) return null;
 
-        // Uphold the "every account has a username" invariant — assign one on first sign-in if
-        // this login predates the field (mirrors the linked tutor's handle when present).
-        await ensureUserUsername(dbUser.id);
+        const needsTutorLinkCheck =
+          initial.role === "TUTOR" &&
+          !initial.tutorId &&
+          !initial.tutorAccessRevoked &&
+          Boolean(email) &&
+          Boolean(initial.emailVerifiedAt);
+        const needsBootstrapCheck =
+          isBootstrapAdmin &&
+          Boolean(initial.emailVerifiedAt) &&
+          initial.role !== "HEAD" &&
+          (isDesignatedHead || initial.role !== "ADMIN");
+        const usernameManagedAtSignIn =
+          Boolean(initial.tutor) ||
+          (initial.role !== "VIEWER" && initial.role !== "STUDENT");
+        const needsUsernameSync =
+          usernameManagedAtSignIn &&
+          (!initial.username ||
+            (Boolean(initial.tutor) &&
+              initial.tutor?.username !== initial.username));
+
+        let dbUser: {
+          id: string;
+          name: string | null;
+          email: string;
+          role: typeof initial.role;
+          tutorId: string | null;
+          tutorAccessRevoked: boolean;
+          sessionVersion: number;
+          historyAccessRevision: number;
+          mergedIntoId: string | null;
+        } = initial;
+        let shouldEnsureUsername = needsUsernameSync;
+
+        if (needsTutorLinkCheck || needsBootstrapCheck) {
+          // Separate transaction after releasing FOR SHARE so canonical lock order holds:
+          // username-namespace -> program:leadership -> account-profile -> User FOR UPDATE.
+          const mutated = await db.$transaction(async (tx) => {
+            await lockUsernameNamespace(tx);
+            if (needsBootstrapCheck) await lockEntity(tx, "program:leadership");
+            await lockAccountProfile(tx, userId);
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+            const credentialState = await tx.user.findUnique({
+              where: { id: userId },
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+                emailVerifiedAt: true,
+                tutorId: true,
+                tutorAccessRevoked: true,
+                sessionVersion: true,
+                historyAccessRevision: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+              },
+            });
+            if (
+              !credentialState ||
+              credentialState.mergedIntoId ||
+              credentialState.recoveryVoidedAt ||
+              credentialState.sessionVersion !== user.sessionVersion
+            )
+              return null;
+            // Resolve the optional legacy link under the same account locks as
+            // issuance so a reviewed transfer cannot leave an obsolete email claim.
+            const tutorId = needsTutorLinkCheck
+              ? await resolveTutorLink(tx, userId, email)
+              : credentialState.tutorId;
+            const hasNewTutorLink = Boolean(
+              tutorId && tutorId !== credentialState.tutorId,
+            );
+            let roleBump: "HEAD" | "ADMIN" | undefined;
+            if (
+              needsBootstrapCheck &&
+              isBootstrapAdmin &&
+              credentialState.emailVerifiedAt
+            ) {
+              const headCount =
+                isDesignatedHead && credentialState.role !== "HEAD"
+                  ? await tx.user.count({ where: { role: "HEAD" } })
+                  : 1;
+              if (
+                isDesignatedHead &&
+                credentialState.role !== "HEAD" &&
+                headCount === 0
+              ) {
+                roleBump = "HEAD";
+              } else if (
+                credentialState.role !== "HEAD" &&
+                credentialState.role !== "ADMIN"
+              ) {
+                roleBump = "ADMIN";
+              }
+            }
+
+            if (!hasNewTutorLink && !roleBump) {
+              return { user: credentialState, mutated: false };
+            }
+
+            // Persist the linkage/role bump so the admin UI can manage them later.
+            if (roleBump) await ensureNameFallbackForRole(tx, userId, roleBump);
+            const updated = await tx.user.update({
+              where: { id: userId },
+              data: {
+                ...(hasNewTutorLink && tutorId ? { tutorId } : {}),
+                ...(roleBump ? { role: roleBump } : {}),
+              },
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                role: true,
+                tutorId: true,
+                tutorAccessRevoked: true,
+                sessionVersion: true,
+                historyAccessRevision: true,
+                mergedIntoId: true,
+              },
+            });
+            if (hasNewTutorLink) await updateAccountProfile(tx, userId);
+            if (roleBump) {
+              const { reconcileManagementReviewNotifications } = await import(
+                "~/server/notifications/create"
+              );
+              await reconcileManagementReviewNotifications(tx);
+            }
+            return { user: updated, mutated: true };
+          });
+          if (!mutated) return null;
+          dbUser = mutated.user;
+          if (mutated.mutated) shouldEnsureUsername = true;
+        }
+
+        // Uphold the "every account has a username" invariant — assign or reconcile only when
+        // missing, diverged from the linked tutor mirror, or newly linked/promoted above.
+        if (shouldEnsureUsername) {
+          await ensureUserUsername(dbUser.id);
+        }
 
         token.sub = dbUser.id;
         token.sessionVersion = user.sessionVersion;
