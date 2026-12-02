@@ -31,6 +31,7 @@ export default async function PrivacyPage() {
       {signedInHeader ?? (
         <PublicHeader
           href="/"
+          showBack
           linkTitle={t("backToMain")}
           sticky={false}
           skipLabel={t("skipToContent")}

@@ -52,6 +52,28 @@ export function ChevronDownIcon({
   );
 }
 
+/** Crisp 1.9px stroke back chevron optically centered for circular banner controls. */
+export function ChevronLeftIcon({
+  className = "h-4 w-4",
+}: {
+  className?: string;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      className={className}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M10 3.5 5.5 8 10 12.5" />
+    </svg>
+  );
+}
+
 /** Crisp 1.75px stroke inline SVGs shared across chrome and landing cards so icons render
  * consistently across Windows, macOS, iOS and Android without OS emoji drift. */
 export function BellIcon({ className = "h-5 w-5" }: { className?: string }) {

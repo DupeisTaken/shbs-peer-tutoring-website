@@ -65,6 +65,7 @@ export default async function AboutPage({
         {signedInHeader ?? (
           <PublicHeader
             href="/"
+            showBack
             linkTitle={t("backToMain")}
             sticky={false}
             title={headerTitle}
@@ -126,6 +127,7 @@ export default async function AboutPage({
       {signedInHeader ?? (
         <PublicHeader
           href="/"
+          showBack
           linkTitle={t("backToMain")}
           sticky={false}
           title={headerTitle}

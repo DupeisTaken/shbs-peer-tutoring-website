@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import Link from "next/link";
 import { afterEach, expect, it, vi } from "vitest";
-import { PublicHeader } from "./public-header";
+import { PublicHeader, PublicHeaderFrame } from "./public-header";
 import { BrandingProvider } from "./branding-provider";
 import { resolveBranding } from "~/lib/branding-config";
 import { Markdown } from "./markdown";
@@ -109,8 +109,77 @@ it.each([
       );
       expect(actionIdx).toBeGreaterThan(langIdx);
     }
+    expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
   },
 );
+
+it("unifies < [Logo] Title on desktop while keeping the symmetric circular back button on mobile when showBack is true", () => {
+  const { container } = render(
+    <BrandingProvider
+      branding={resolveBranding({
+        APP_TITLE: "SHBS Peer Tutoring",
+      })}
+    >
+      <PublicHeader showBack title="Signup Forms" />
+    </BrandingProvider>,
+  );
+
+  const backButton = screen.getByRole("button", { name: "Go back" });
+  const brandLink = screen.getByRole("link", { name: "Signup Forms" });
+  const mobileBackSlot = backButton.parentElement!;
+  const row1 = mobileBackSlot.parentElement!;
+  expect(mobileBackSlot.className).toContain("lg:hidden");
+  expect(row1.className).toContain(
+    "grid-cols-[2.75rem_minmax(0,1fr)_2.75rem]",
+  );
+  expect(row1.className).toContain("lg:contents");
+  expect(brandLink.className).toContain("lg:-ml-2");
+  expect(brandLink.className).toContain("lg:py-1.5");
+  expect(brandLink.className).toContain("lg:rounded-xl");
+  expect(brandLink.querySelector("svg")).toBeTruthy();
+
+  const controls = [
+    ...container.querySelectorAll("header a, header button, header select"),
+  ];
+  expect(controls.indexOf(backButton)).toBe(0);
+  expect(controls.indexOf(brandLink)).toBe(1);
+});
+
+it("triggers onDesktopBack on normal desktop clicks while preserving modified new-tab clicks", () => {
+  const onDesktopBack = vi.fn();
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query === "(min-width: 1024px)",
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+
+  try {
+    render(
+      <PublicHeaderFrame
+        title="About"
+        back={<button type="button">Go back</button>}
+        onDesktopBack={onDesktopBack}
+        language={<select aria-label="Language" />}
+        theme={<button type="button">Theme</button>}
+      />,
+    );
+
+    const brandLink = screen.getByRole("link", { name: "About" });
+    fireEvent.click(brandLink, { ctrlKey: true });
+    expect(onDesktopBack).not.toHaveBeenCalled();
+
+    fireEvent.click(brandLink);
+    expect(onDesktopBack).toHaveBeenCalledTimes(1);
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});
 it.each(["en", "zh"])(
   "provides localized branded not-found recovery with one page heading (%s)",
   async (locale) => {

@@ -124,6 +124,7 @@ async function Shell({
       {signedInHeader ?? (
         <PublicHeader
           href="/"
+          showBack
           linkTitle={tc("backToMain")}
           skipLabel={tc("skipToContent")}
         />

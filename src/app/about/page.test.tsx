@@ -124,7 +124,8 @@ it.each(["en", "zh", "fr", "custom"])(
     expect(screen.getByTestId("about-stat-sessions").textContent).toBe("128");
     expect(screen.getByTestId("about-stat-minutes").textContent).toBe("5,760");
 
-    // Header uses the Program Information / About location title without a redundant Back to Main Page link.
+    // Header uses the Program Information / About location title with a compact back button and no redundant text return link.
+    expect(screen.getByRole("button", { name: "Go back" })).toBeTruthy();
     expect(
       screen.getByRole("link", { name: content.headerTitle }).getAttribute("href"),
     ).toBe("/");

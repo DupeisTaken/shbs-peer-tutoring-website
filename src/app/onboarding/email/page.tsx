@@ -55,6 +55,7 @@ export default async function OnboardingEmailPage() {
       title={t("auth.onboarding.title")}
       description={t("auth.onboarding.intro")}
       backLabel={t("common.backToMain")}
+      showBack={false}
       notice={
         <p className="text-center text-sm text-slate-600">
           {t("auth.onboarding.welcome", { appTitle: APP_TITLE })}

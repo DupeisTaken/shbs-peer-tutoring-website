@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
+import { BackButton } from "~/app/_components/back-button";
 import { PublicHeaderFrame } from "~/app/_components/public-header";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PageContentsNav } from "~/app/_components/page-contents-nav";
@@ -17,6 +18,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
   const t = useTranslations("registrationFlow");
   const { APP_TITLE } = useBranding();
   const [alternateTheme, setAlternateTheme] = useState(false);
+  const [backCount, setBackCount] = useState(0);
   const [current, setCurrent] = useState(0);
   const steps = [t("identityTitle"), t("verifyTitle"), t("passwordTitle")];
   const zh = locale === "zh";
@@ -30,11 +32,11 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
       </h2>
       <p className="muted">
         {zh
-          ? "页面链接保留浏览器历史；步骤变化时聚焦标题。BrandMark 使用官方 PT 标志，.skip-link 在键盘聚焦时显示。标题栏偏好控件为本地示例；上方语言选择器翻译整个示例。"
-          : "Page links preserve browser history; step changes focus the heading. BrandMark renders the official PT logo and .skip-link reveals on keyboard focus. Header preferences are local examples; the gallery language selector translates this preview."}
+          ? "页面链接保留浏览器历史；公开子页标题栏左侧提供紧凑的圆形返回按钮（返回上一页或回退到主页）。BrandMark 使用官方 PT 标志，.skip-link 在键盘聚焦时显示。标题栏偏好控件为本地示例；上方语言选择器翻译整个示例。"
+          : "Page links preserve browser history; public subpage headers place a compact circular back button beside the logo (returning to the last in-app page or falling back safely). BrandMark renders the official PT logo and .skip-link reveals on keyboard focus. Header preferences are local examples; the gallery language selector translates this preview."}
       </p>
       <code className="block text-xs break-words text-slate-500">
-        PublicHeaderFrame · BrandMark · .skip-link · SectionLinks ·
+        PublicHeaderFrame · BackButton · BrandMark · .skip-link · SectionLinks ·
         PageContentsNav · RegistrationProgress
       </code>
       <PublicHeaderFrame
@@ -42,6 +44,13 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
         sticky={false}
         skipLabel={zh ? "跳到主要内容" : "Skip to main content"}
         skipToId="ui-gallery-main"
+        back={
+          <BackButton
+            label={zh ? "返回上一页" : "Go back"}
+            onClick={() => setBackCount((count) => count + 1)}
+          />
+        }
+        onDesktopBack={() => setBackCount((count) => count + 1)}
         help={
           <Link
             href="/help"
@@ -71,6 +80,13 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
           </Button>
         }
       />
+      {backCount > 0 ? (
+        <p role="status" className="muted text-xs">
+          {zh
+            ? `已触发本地返回示例（${backCount} 次）`
+            : `Local back preview triggered (${backCount})`}
+        </p>
+      ) : null}
       <SectionLinks
         label={zh ? "导航示例" : "Navigation example"}
         currentHref="/ui-gallery"
