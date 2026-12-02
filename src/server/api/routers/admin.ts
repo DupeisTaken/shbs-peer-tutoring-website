@@ -181,7 +181,7 @@ import {
   headProcedure,
   viewerProcedure,
 } from "~/server/api/trpc";
-import { monthKey } from "~/lib/service-hours";
+import { computeSessionHours, monthKey } from "~/lib/service-hours";
 import { serviceHoursSummary } from "~/server/service-hours-summary";
 import { lockAdjustmentDeletion } from "~/server/interview-adjustment-source";
 import {
@@ -5397,12 +5397,19 @@ export const adminRouter = createTRPCRouter({
           select: {
             id: true,
             state: true,
+            expected: true,
+            decisionNote: true,
             tutorId: true,
             tutor: {
               select: { englishName: true, user: { select: { id: true } } },
             },
             session: {
               select: {
+                id: true,
+                mergeGroupId: true,
+                tutorStatus: true,
+                startMin: true,
+                endMin: true,
                 schoolYear: true,
                 quarter: true,
                 month: true,
@@ -5418,13 +5425,18 @@ export const adminRouter = createTRPCRouter({
             message: "This flag is already resolved.",
           });
         }
+        const isSubmissionWarning = flag.expected < 0;
         const stateByAction = {
           DISMISS: "DISMISSED",
           WARN: "WARNED",
           PENALIZE: "PENALIZED",
           ESCALATE: "ESCALATED",
         } as const;
-        const note = input.note?.trim() ? input.note.trim() : null;
+        const note = input.note?.trim()
+          ? input.note.trim()
+          : isSubmissionWarning
+            ? flag.decisionNote
+            : null;
 
         const changed = await tx.sessionFlag.updateMany({
           where: { id: flag.id, state: "PENDING" },
@@ -5439,6 +5451,39 @@ export const adminRouter = createTRPCRouter({
 
         if (changed.count !== 1) staleConflict();
 
+        // When an admin dismisses (approves) a submission-warning flag whose hours were
+        // auto-marked null, restore the session's computed service hours on the primary row.
+        let restoredHours: number | null = null;
+        if (isSubmissionWarning && input.action === "DISMISS") {
+          const primaryId = flag.session.mergeGroupId ?? flag.session.id;
+          const blockTutees = await tx.sessionTutee.findMany({
+            where: {
+              session: flag.session.mergeGroupId
+                ? { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] }
+                : { id: primaryId },
+            },
+            select: { tuteeId: true, status: true },
+          });
+          const statusByTutee = new Map(
+            blockTutees.map((row) => [row.tuteeId, row.status]),
+          );
+          const restored = computeSessionHours({
+            tutorStatus: flag.session.tutorStatus,
+            tuteeStatuses: [...statusByTutee.values()],
+            startMin: flag.session.startMin,
+            endMin: flag.session.endMin,
+            date: flag.session.date,
+          });
+          await tx.session.update({
+            where: { id: primaryId },
+            data: {
+              shFactor: restored.shFactor,
+              shCount: restored.shCount,
+            },
+          });
+          restoredHours = restored.shCount;
+        }
+
         if (input.action === "PENALIZE") {
           await tx.serviceHourAdjustment.create({
             data: {
@@ -5449,18 +5494,26 @@ export const adminRouter = createTRPCRouter({
               quarter: flag.session.quarter,
               type: "PUNISHMENT",
               amount: input.penaltyHours ?? 0.5,
-              reason: `Attendance discrepancy (crew check)${note ? ` — ${note}` : ""}.`,
+              reason: `${isSubmissionWarning ? "Attendance warning review" : "Attendance discrepancy (crew check)"}${note ? ` — ${note}` : ""}.`,
             },
           });
         }
 
-        if (input.action !== "DISMISS" && flag.tutor.user?.id) {
+        if (
+          (input.action !== "DISMISS" || isSubmissionWarning) &&
+          flag.tutor.user?.id
+        ) {
+          const sourceLabel = isSubmissionWarning
+            ? "an attendance submission warning"
+            : "a crew check";
           const body =
-            input.action === "WARN"
-              ? "An attendance entry was flagged after a crew check — a warning was recorded."
-              : input.action === "PENALIZE"
-                ? "An attendance entry was flagged after a crew check — a service-hour penalty was applied."
-                : "An attendance entry was flagged after a crew check and escalated for review.";
+            input.action === "DISMISS"
+              ? `Your flagged attendance entry was approved — ${restoredHours ?? 0} service hours were restored.`
+              : input.action === "WARN"
+                ? `An attendance entry was flagged after ${sourceLabel} — a warning was recorded.`
+                : input.action === "PENALIZE"
+                  ? `An attendance entry was flagged after ${sourceLabel} — a service-hour penalty was applied.`
+                  : `An attendance entry was flagged after ${sourceLabel} and escalated for review.`;
           await notifyUsers(
             [flag.tutor.user.id],
             {
@@ -5468,15 +5521,15 @@ export const adminRouter = createTRPCRouter({
               body,
               link: "/dashboard",
               ...notificationInAppEvent(
-                input.action === "WARN"
-                  ? "attendance_review_warning"
-                  : input.action === "PENALIZE"
-                    ? "attendance_review_penalty"
-                    : "attendance_review_escalated",
+                input.action === "PENALIZE"
+                  ? "attendance_review_penalty"
+                  : input.action === "ESCALATE"
+                    ? "attendance_review_escalated"
+                    : "attendance_review_warning",
                 undefined,
                 {
-                  en: `Your ${flag.session.pairing.subject} session on ${flag.session.date.toISOString().slice(0, 10)}: ${input.action === "WARN" ? "a warning was recorded" : input.action === "PENALIZE" ? `${input.penaltyHours ?? 0.5} service hours were deducted` : "flagged for further review"}.`,
-                  zh: `你 ${flag.session.date.toISOString().slice(0, 10)} 的 ${flag.session.pairing.subject} 辅导：${input.action === "WARN" ? "已记录警告" : input.action === "PENALIZE" ? `已扣减 ${input.penaltyHours ?? 0.5} 服务时数` : "已提交进一步审核"}。`,
+                  en: `Your ${flag.session.pairing.subject} session on ${flag.session.date.toISOString().slice(0, 10)}: ${input.action === "DISMISS" ? `approved after review (${restoredHours ?? 0} service hours restored)` : input.action === "WARN" ? "a warning was recorded" : input.action === "PENALIZE" ? `${input.penaltyHours ?? 0.5} service hours were deducted` : "flagged for further review"}.`,
+                  zh: `你 ${flag.session.date.toISOString().slice(0, 10)} 的 ${flag.session.pairing.subject} 辅导：${input.action === "DISMISS" ? `审核已通过（已恢复 ${restoredHours ?? 0} 服务时数）` : input.action === "WARN" ? "已记录警告" : input.action === "PENALIZE" ? `已扣减 ${input.penaltyHours ?? 0.5} 服务时数` : "已提交进一步审核"}。`,
                 },
               ),
             },

@@ -85,7 +85,7 @@
     "chooseLearner": "选择学习伙伴",
     "scopeHelp": "单人改期仅影响所选学习伙伴的本次辅导。全体改期要求所有人同意最新时间。",
     "location": "地点",
-    "locationUnavailable": "教室信息不可用。请先刷新当前详情，再作出同意决定。",
+    "locationUnavailable": "教室不可用或未分配（非强制——辅导伙伴可使用其他可用场地）。",
     "sameRoom": "保留计划教室",
     "online": "线上",
     "noRoom": "无需实体教室",
@@ -157,7 +157,11 @@
     "automaticRoom": "线下 — 自动分配教室",
     "checkingLocation": "正在检查时间和地点…",
     "allocationFailed": "无法确认该时间和地点。请核对本次辅导安排，尝试其他时间或选择线上辅导，然后重新预览。",
-    "roomReviewHelp": "发送时会再次检查教室。如不可用，请重新预览分配结果。",
+    "roomReviewHelp": "教室分配仅供参考，不具强制约束力。如教室已被占用，辅导伙伴可使用其他可用教室或场地。",
+    "roomUnavailablePrompt": "该时段暂无空闲教室。你仍可继续提交——辅导伙伴可能需要在教室外的其他空间开展辅导，或自行寻找可用教室。",
+    "oddTimeWarning": "该时间（{start}–{end}）不在常规白天时段（06:00–22:00）内。请确认你确实打算安排在此时间。",
+    "oddTimeConfirm": "我确认打算将本次辅导安排在 {start}–{end}。",
+    "attendanceOddTimeWarning": "填写的时间（{start}–{end}）不在常规白天时段（06:00–22:00）内。请确认你确实打算提交此时间。",
     "tutoringPaused": "常规辅导已暂停",
     "tutoringPausedHelp": "此常规辅导已暂停，无出勤要求。例外安排必须获得每位参加者明确同意。",
     "arrangeException": "安排例外辅导",
@@ -178,7 +182,24 @@
     "cancellationRequested": "已提交取消请求。达成一致前，此次额外辅导仍按原计划进行。",
     "cancellationRequestedRefreshFailed": "已提交取消请求，但无法刷新详情。请仅刷新，不要重复发送请求。",
     "cancellationHelp": "此请求仅涉及所选学习伙伴的此次额外辅导。每周辅导安排保持不变。",
-    "cancellationExplicitHelp": "取消此次辅导需要所有参与者在开始前明确同意。未回复不视为同意此取消请求。"
+    "cancellationExplicitHelp": "取消此次辅导需要所有参与者在开始前明确同意。未回复不视为同意此取消请求。",
+    "warningPopupTitle": "确认提交出勤记录",
+    "warningPopupIntro": "你正在提交 {subjects}（{date} {start}–{end}）的出勤记录。",
+    "warningPopupHoldNote": "如果继续提交，本次辅导的服务时长将暂记为 0 并等待管理员审核，你和管理人员都会收到通知。",
+    "warningPopupQuestion": "确定要提交吗？",
+    "warningPopupEdit": "修改",
+    "warningPopupSubmit": "提交",
+    "warningReason": {
+      "stale_cohort_version": "记录期间该次辅导的日期安排已发生变化。",
+      "source_changed": "对应的配对名单或每周安排已变更。",
+      "session_date_mismatch": "提交的日期或配对与计划辅导不一致。",
+      "group_needs_repair": "该组合配对存在待修复问题。",
+      "room_missing": "所选教室已不存在（将按未填教室保存）。",
+      "overlapping_attendance": "本次辅导与你同日另一条已保存的出勤时段重叠。",
+      "overlapping_attendance_detail": "本次辅导与 {session} 时段重叠。",
+      "unusual_duration": "填写的辅导时长异常偏长（超过 135 分钟，即常规 45 分钟辅导的 3 倍）。",
+      "roster_mismatch": "提交的学习伙伴名单与当前在册名单不一致。"
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "已为 {name} 保存开放时间。",
@@ -2193,7 +2214,8 @@
       },
       "resolved": "复核人：{name} · {date}",
       "queued": "处理决定已提交审批",
-      "refreshFailed": "处理决定已保存。请刷新记录以查看最新复核状态。"
+      "refreshFailed": "处理决定已保存。请刷新记录以查看最新复核状态。",
+      "submissionWarningFallback": "出勤记录存在需核对提示（服务时长已暂记为 0，等待审核）。"
     },
     "landing": {
       "pageAddress": "页面地址",

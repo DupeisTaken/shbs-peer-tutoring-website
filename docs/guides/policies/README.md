@@ -2,7 +2,7 @@
 
 [Documentation hub](../../README.md) · [User guide](../user-guide.md) · [Technical report](../../reference/technical-report.md#policy-documents-and-translations)
 
-The bundled English and Chinese documents are **policy review drafts**, not approved school policies. Revision 2026.10.14 preserves the legacy tutor I–VIII and tutee I–IV structure while incorporating current website workflows. The [revision review](revision-notes.md) identifies retained expectations, changed rules, legacy sources and printable PDF export instructions. Adapt the drafts to enabled modules and school requirements, supply contact details and an effective date, and approve both languages before publication. Their source revision is defined by `POLICY_VERSION` in [the catalog](../../../prisma/policies.ts).
+The bundled English and Chinese documents are **policy review drafts**, not approved school policies. Revision 2026.12.03 preserves the legacy tutor I–VIII and tutee I–IV structure while incorporating current website workflows. The [revision review](revision-notes.md) identifies retained expectations, changed rules, legacy sources and printable PDF export instructions. Adapt the drafts to enabled modules and school requirements, supply contact details and an effective date, and approve both languages before publication. Their source revision is defined by `POLICY_VERSION` in [the catalog](../../../prisma/policies.ts).
 
 | Audience | English | 中文 |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Staff review acceptance evidence in **Users & Roles → User details → Policy 
 
 Repository edits do **not** publish to an existing database or deploy the website. The development seed loads the four current EN/ZH sources; on an older development database it updates those rows without deleting other pre-existing translations. Rebuild a disposable development database or remove obsolete translations through the editor before testing fallback.
 
-The 2026.10.14 review draft aligns confirmation wording with the action-specific two-/three-second reviews and five-second policy consent. Existing published database content and historical acceptance snapshots are not rewritten by this source change; use the normal reviewed publication process for a live revision.
+The 2026.12.03 review draft aligns scheduler and attendance wording with non-binding dated room assignments, concurrent non-overlapping extra sessions, odd-hour confirmation prompts, same-day attendance opening, and attendance review warnings that hold service hours at zero pending management review (building on 2026.10.14's confirmation-delay wording). Existing published database content and historical acceptance snapshots are not rewritten by this source change; use the normal reviewed publication process for a live revision.
 
 ## Maintain a revision
 

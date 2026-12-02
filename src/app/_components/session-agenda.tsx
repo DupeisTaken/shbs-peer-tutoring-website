@@ -35,7 +35,10 @@ import {
 import { SessionCoordinateMessage } from "./session-coordinate-message";
 import { SessionCalendarSubscription } from "./session-calendar-subscription";
 import { programDateKey } from "~/lib/program-time";
-import { SESSION_REFRESH_BOUNDARY_ERROR } from "~/lib/session-planning";
+import {
+  isOddSessionTime,
+  SESSION_REFRESH_BOUNDARY_ERROR,
+} from "~/lib/session-planning";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
@@ -876,6 +879,7 @@ export function SessionAgenda({
               const pendingChange = data.requests.some(
                 (request) =>
                   request.cohortId === cohort.id &&
+                  request.kind !== "EXTRA" &&
                   (request.status === "PENDING" ||
                     request.status === "SPLIT_REQUESTED"),
               );
@@ -1278,10 +1282,7 @@ export function SessionAgenda({
                   {canRespond && offer && (
                     <div className="flex flex-wrap gap-2">
                       <Button
-                        disabled={
-                          blocked ||
-                          (request.kind !== "CANCEL" && !locationKnown(offer))
-                        }
+                        disabled={blocked}
                         onClick={() => beginDecision(request, "ACCEPT")}
                       >
                         {t(
@@ -1450,6 +1451,7 @@ export function SessionAgenda({
                   data.requests.some(
                     (request) =>
                       request.cohortId === editor.cohort.id &&
+                      request.kind !== "EXTRA" &&
                       (request.status === "PENDING" ||
                         request.status === "SPLIT_REQUESTED"),
                   )))
@@ -1549,13 +1551,7 @@ export function SessionAgenda({
                 </Button>
                 <Button
                   variant="primary"
-                  disabled={
-                    blocked ||
-                    (decisionReview.decision === "ACCEPT" &&
-                      decisionReview.request.kind !== "CANCEL" &&
-                      !!decisionReview.request.currentOffer &&
-                      !locationKnown(decisionReview.request.currentOffer))
-                  }
+                  disabled={blocked}
                   onClick={() =>
                     void commit(() => {
                       const request = decisionReview.request;
@@ -1784,6 +1780,8 @@ function SessionPlanningEditor({
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [roomName, setRoomName] = useState<string | null>(null);
+  const [roomUnavailable, setRoomUnavailable] = useState(false);
+  const [oddTimeConfirmed, setOddTimeConfirmed] = useState(false);
   const previewGuard = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -1829,6 +1827,10 @@ function SessionPlanningEditor({
             : crypto.randomUUID(),
       });
       setRoomName(allocation.roomName);
+      setRoomUnavailable(
+        Boolean(allocation.roomUnavailable ?? (!value.online && allocation.roomId === null)),
+      );
+      setOddTimeConfirmed(false);
       setReview(true);
     } catch {
       if (mounted.current) setPreviewError(t("allocationFailed"));
@@ -1851,6 +1853,9 @@ function SessionPlanningEditor({
               : "reschedule",
   );
   const valid = !!value.date && (value.scope === "ALL" || !!value.tuteeId);
+  const oddTime = editor.mode !== "cancel" && isOddSessionTime(value.startMin);
+  const oddStart = minToHm(value.startMin);
+  const oddEnd = minToHm((value.startMin + 45) % 1440);
   const closedDate = schoolCalendarDays.some(
     (day) => day.active && day.date === value.date && !day.isSchoolDay,
   );
@@ -1900,6 +1905,11 @@ function SessionPlanningEditor({
       {editor.mode !== "cancel" && pausedDate && (
         <InlineNotice tone="warning">{t("tutoringPauseProposal")}</InlineNotice>
       )}
+      {oddTime && (
+        <InlineNotice tone="warning">
+          {t("oddTimeWarning", { start: oddStart, end: oddEnd })}
+        </InlineNotice>
+      )}
       {review ? (
         <ChangeReview
           title={t("review")}
@@ -1942,9 +1952,14 @@ function SessionPlanningEditor({
                   ? t("online")
                   : editor.mode === "cancel"
                     ? (editor.cohort.roomName ?? t("noRoom"))
-                    : roomName}
+                    : (roomName ?? t("noRoom"))}
               </p>
-              {editor.mode !== "cancel" && !value.online && (
+              {editor.mode !== "cancel" && !value.online && roomUnavailable && (
+                <InlineNotice tone="warning">
+                  {t("roomUnavailablePrompt")}
+                </InlineNotice>
+              )}
+              {editor.mode !== "cancel" && !value.online && !roomUnavailable && (
                 <p className="muted text-sm">{t("roomReviewHelp")}</p>
               )}
               <p>
@@ -1962,6 +1977,17 @@ function SessionPlanningEditor({
                   .map((item) => item.name)
                   .join(", ")}
               </p>
+              {oddTime && (
+                <label className="flex min-h-11 items-center gap-2 pt-1 text-sm font-medium text-amber-950 lg:min-h-8">
+                  <input
+                    type="checkbox"
+                    checked={oddTimeConfirmed}
+                    disabled={working}
+                    onChange={(event) => setOddTimeConfirmed(event.target.checked)}
+                  />
+                  <span>{t("oddTimeConfirm", { start: oddStart, end: oddEnd })}</span>
+                </label>
+              )}
             </div>
           }
           consequences={
@@ -1995,7 +2021,7 @@ function SessionPlanningEditor({
               </Button>
               <Button
                 variant="primary"
-                disabled={blocked || !valid}
+                disabled={blocked || !valid || (oddTime && !oddTimeConfirmed)}
                 onClick={() => void onCommit(value)}
               >
                 {t(
