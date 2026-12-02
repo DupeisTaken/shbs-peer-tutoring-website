@@ -12,6 +12,7 @@ import { BrandingProvider } from "~/app/_components/branding-provider";
 import { brandingMetadata } from "~/server/branding-metadata";
 import { DEFAULT_THEME, THEME_COOKIE, isTheme } from "~/lib/theme";
 import { StudentPolicyGate } from "~/app/_components/student-policy-gate";
+import { NavigationHistoryTracker } from "~/app/_components/back-button";
 import { auth } from "~/server/auth";
 import { sessionIdentity } from "~/lib/session-identity";
 import { TranslationIntentRecoveryLink } from "~/app/_components/translation-intent-recovery-link";
@@ -52,6 +53,7 @@ export default async function RootLayout({
           timeZone={timeZone}
         >
           <BrandingProvider branding={BRANDING}>
+            <NavigationHistoryTracker />
             <TRPCReactProvider identity={identity}>
               {session?.user?.id && (
                 <>

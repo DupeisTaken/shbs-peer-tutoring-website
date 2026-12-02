@@ -127,6 +127,10 @@ it.each(["en", "zh"] as const)(
       const brand = screen.getByRole("link", { name: expected });
       expect(brand.getAttribute("href"), route).toBe(expectedHref);
       expect(
+        screen.getByRole("button", { name: "Go back" }),
+        route,
+      ).toBeTruthy();
+      expect(
         container.querySelector<HTMLImageElement>("[data-brand-mark] img")?.getAttribute("src"),
         route,
       ).toBe("/icon.png");

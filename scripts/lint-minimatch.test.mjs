@@ -32,7 +32,7 @@ test("TypeScript ESLint uses the patched named-export matcher", () => {
   const consumer = createRequire(
     require.resolve("@typescript-eslint/typescript-estree"),
   );
-  assert.equal(consumer("minimatch/package.json").version, "11.0.1");
+  assert.equal(consumer("minimatch/package.json").version, "11.0.10");
   assert.equal(consumer("minimatch").minimatch("config.ts", "*.ts"), true);
 });
 
