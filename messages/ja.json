@@ -3570,6 +3570,13 @@
     "current": "Current Request",
     "processed": "終了",
     "notFlaggedInvalid": "無効指定なし",
+    "requestFilterLabel": "申請フィルター",
+    "requestFilter": {
+      "open": "有効",
+      "unverified": "未確認",
+      "invalid": "無効",
+      "all": "すべて"
+    },
     "loading": "Loading requests…",
     "noActive": "You have no active confirmed request for this quarter. Check your email if you have just submitted.",
     "newRequest": "Submit a new request",

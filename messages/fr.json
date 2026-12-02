@@ -3570,6 +3570,13 @@
     "current": "Current Request",
     "processed": "Clôturées",
     "notFlaggedInvalid": "Non marquées comme invalides",
+    "requestFilterLabel": "Filtre des demandes",
+    "requestFilter": {
+      "open": "Ouvertes",
+      "unverified": "Non vérifiées",
+      "invalid": "Invalides",
+      "all": "Toutes"
+    },
     "loading": "Loading requests…",
     "noActive": "You have no active confirmed request for this quarter. Check your email if you have just submitted.",
     "newRequest": "Submit a new request",

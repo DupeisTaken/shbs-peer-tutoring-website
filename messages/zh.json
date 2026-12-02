@@ -3570,6 +3570,13 @@
     "current": "当前申请",
     "processed": "已关闭",
     "notFlaggedInvalid": "未标记为无效",
+    "requestFilterLabel": "申请筛选",
+    "requestFilter": {
+      "open": "有效",
+      "unverified": "未验证",
+      "invalid": "无效",
+      "all": "全部"
+    },
     "loading": "正在加载申请…",
     "noActive": "本季度暂无已确认的有效申请。如果刚提交，请查看邮箱。",
     "newRequest": "提交新申请",

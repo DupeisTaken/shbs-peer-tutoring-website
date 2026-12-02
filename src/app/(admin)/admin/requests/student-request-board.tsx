@@ -11,10 +11,8 @@ import { DisclosureIcon } from "~/app/_components/icons";
 import { StudentRequestInvalidityControls } from "~/app/_components/request-invalidity-controls";
 import {
   InvalidityBadge,
-  InvalidityFilter,
   InvalidityNotice,
   RequestInvalidityHost,
-  type InvalidityFilterValue,
 } from "~/app/_components/request-invalidity";
 import {
   useCallback,
@@ -59,6 +57,12 @@ import {
   ParticipantName,
   participantNameLabel,
 } from "~/app/_components/participant-name";
+import {
+  RequestQueueFilter,
+  REQUEST_QUEUE_FILTER_VALUES,
+  matchesRequestQueueFilter,
+  type RequestQueueFilterValue,
+} from "./request-queue-filter";
 
 type Row = RouterOutputs["studentWorkflow"]["adminRequests"][number];
 type Tutor = {
@@ -329,6 +333,7 @@ export type AdditionalRequestEntry = {
   /** The board supplies the ordinal after merging, filtering and priority sorting. */
   content: ReactNode | ((order: number) => ReactNode);
   invalid?: boolean;
+  unverified?: boolean;
 };
 type StudentRequestBoardProps = {
   additionalEntries?: AdditionalRequestEntry[];
@@ -452,11 +457,11 @@ function StudentRequestBoardView({
     if (!denied && initialPeriod.pending && viewScopeLoading)
       setInitialPeriod({ ...initialPeriod, choice: next });
   };
-  const [invalidity, setInvalidity, reconcileInvalidity] =
-    useSessionViewState<InvalidityFilterValue>({
-      id: "requests.invalidity.v1",
-      initialState: "all",
-      parse: viewEnum(["valid", "invalid", "all"]),
+  const [filter, setFilter, reconcileFilter] =
+    useSessionViewState<RequestQueueFilterValue>({
+      id: "requests.filter.v1",
+      initialState: "open",
+      parse: viewEnum(REQUEST_QUEUE_FILTER_VALUES),
       scope: viewScope,
       enabled: !denied,
     });
@@ -524,16 +529,13 @@ function StudentRequestBoardView({
       // storage writes during render. Consume this arrival once; later manual
       // choices and background reads must not replay its filter selection.
       reconcileTab(group);
-      reconcileInvalidity("all");
+      reconcileFilter("all");
       setArrival({ ...arrival, group });
     } else setArrival(null);
   }
   useNotificationRecordReveal(
     arrival,
-    !denied &&
-      !!arrival?.group &&
-      tab === arrival.group &&
-      invalidity === "all",
+    !denied && !!arrival?.group && tab === arrival.group && filter === "all",
     (cancelled) =>
       setArrival((current) =>
         current?.sequence === cancelled.sequence ? null : current,
@@ -541,7 +543,7 @@ function StudentRequestBoardView({
   );
   useSessionPageScroll({
     id: "requests",
-    scope: JSON.stringify([viewScope, tab, invalidity]),
+    scope: JSON.stringify([viewScope, tab, filter]),
     ready:
       !additionalLoading &&
       !!rows.data &&
@@ -549,15 +551,21 @@ function StudentRequestBoardView({
       !!legacyReviews.data,
     enabled: !denied,
   });
-  const matchingValidity = (invalid: boolean) =>
-    invalidity === "all" || invalid === (invalidity === "invalid");
+  const showLegacyProcessed = filter === "open" || filter === "all";
   const visibleRows = (rows.data ?? []).filter((row) =>
-    matchingValidity(row.isInvalid),
+    matchesRequestQueueFilter(
+      { invalid: row.isInvalid, unverified: !row.confirmedAt },
+      filter,
+    ),
   );
   const visibleAdditional = groupedAdditional.filter(
     (entry) =>
-      // Pending decisions must remain reachable regardless of the validity filter.
-      entry.group === "reviews" || matchingValidity(!!entry.invalid),
+      // Pending decisions must remain reachable regardless of the queue filter.
+      entry.group === "reviews" ||
+      matchesRequestQueueFilter(
+        { invalid: !!entry.invalid, unverified: !!entry.unverified },
+        filter,
+      ),
   );
   const groups = {
     matching: visibleRows.filter((r) => rowGroup(r) === "matching"),
@@ -611,7 +619,7 @@ function StudentRequestBoardView({
     processed:
       groups.processed.length +
       visibleAdditional.filter((entry) => entry.group === "processed").length +
-      (invalidity !== "invalid" ? legacyProcessed.length : 0),
+      (showLegacyProcessed ? legacyProcessed.length : 0),
   };
   if (denied)
     return (
@@ -656,11 +664,7 @@ function StudentRequestBoardView({
           {/* The queue owns spacing between its filters and every results state. */}
           <div className="space-y-4">
             {tab !== "reviews" && (
-              <InvalidityFilter
-                value={invalidity}
-                onChange={setInvalidity}
-                validLabel={t("notFlaggedInvalid")}
-              />
+              <RequestQueueFilter value={filter} onChange={setFilter} />
             )}
             <div className="space-y-3">
               {tab === "reviews" &&
@@ -707,7 +711,7 @@ function StudentRequestBoardView({
                 ))
               )}
               {tab === "processed" &&
-                invalidity !== "invalid" &&
+                showLegacyProcessed &&
                 legacyProcessed.map((r) => (
                   <article key={r.id} className="card space-y-2 p-5">
                     <h3 className="font-semibold">
@@ -731,7 +735,7 @@ function StudentRequestBoardView({
                 !(tab === "reviews" && pendingAppeals.length) &&
                 !(
                   tab === "processed" &&
-                  invalidity !== "invalid" &&
+                  showLegacyProcessed &&
                   legacyProcessed.length
                 ) && (
                   <p className="muted rounded-xl border border-dashed border-slate-200 p-8 text-center">
