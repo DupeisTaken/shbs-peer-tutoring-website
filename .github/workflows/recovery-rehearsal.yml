@@ -2,20 +2,7 @@ name: Isolated PostgreSQL recovery rehearsal
 
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/recovery-rehearsal.yml
-      - scripts/recovery-postgres.test.ts
-      - scripts/recovery-transfer-journal-postgres.test.ts
-      - scripts/recovery.ts
-      - src/server/recovery/admission.ts
-      - src/server/recovery/capture.ts
-      - src/server/person-participation.ts
-      - src/server/recovery/checkpoint.ts
-      - src/server/recovery/adapters/participant.ts
-      - src/server/recovery/operator-*.ts
-      - prisma/migrations/**
-      - prisma/schema.prisma
+  workflow_call:
 
 permissions:
   contents: read

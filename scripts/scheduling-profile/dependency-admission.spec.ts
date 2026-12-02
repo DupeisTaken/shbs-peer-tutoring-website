@@ -1,3 +1,5 @@
+// Orchestration spec: runs in root CI (`npm run test:ci`) and `matrix`, never
+// inside each of the 70 measurement partitions (`*.test.ts`).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -456,6 +458,75 @@ void test("evaluate-admission CLI writes distinct NOT_APPLICABLE and BLOCKED rec
     assert.match(readFileSync(blockedOutput, "utf8"), /^status=BLOCKED$/m);
     assert.match(failRun.stderr, /BLOCKED_LOCKFILE_MISMATCH/);
     assert.match(readFileSync(blockedSummary, "utf8"), /Expected manifest hashes/);
+  } finally {
+    f.close();
+  }
+});
+
+void test("root.ts traversal scopes to benchmarked routers so unrelated routers and their dependencies do not falsely block admission", () => {
+  const f = createRepoFixture();
+  try {
+    const baseSha = "a".repeat(40);
+    const candSha = "b".repeat(40);
+    const seedRouters = (write: (rel: string, content: string) => void, extraTutee = "") => {
+      write(
+        "scripts/profile-scheduling-requests.ts",
+        'import { appRouter } from "../src/server/api/root";\nexport const run = () => appRouter;\n',
+      );
+      write(
+        "src/server/api/root.ts",
+        [
+          'import { createTRPCRouter } from "~/server/api/trpc";',
+          'import { sessionPlanningRouter } from "~/server/api/routers/session-planning";',
+          'import { tutorRouter } from "~/server/api/routers/tutor";',
+          'import { adminRouter } from "~/server/api/routers/admin";',
+          'import { tuteeRouter } from "~/server/api/routers/tutee";',
+          "export const appRouter = createTRPCRouter({ sessionPlanningRouter, tutorRouter, adminRouter, tuteeRouter });",
+        ].join("\n") + "\n",
+      );
+      write("src/server/api/trpc.ts", "export const createTRPCRouter = (x: unknown) => x;\n");
+      write("src/server/api/routers/session-planning.ts", 'import { z } from "zod";\nexport const sessionPlanningRouter = z;\n');
+      write("src/server/api/routers/tutor.ts", "export const tutorRouter = {};\n");
+      write("src/server/api/routers/admin.ts", "export const adminRouter = {};\n");
+      write(
+        "src/server/api/routers/tutee.ts",
+        `import ws from "ws";\nexport const tuteeRouter = { ws${extraTutee} };\n`,
+      );
+    };
+
+    seedRouters(f.writeBase);
+    seedRouters(f.writeCand, ", extra: true");
+    f.writeBase("package.json", makeBasePackageJson({ dependencies: { ws: "^8.22.0" } }));
+    f.writeBase("package-lock.json", makeBaseLockfile({ "node_modules/ws": { version: "8.22.0" } }));
+    f.writeCand("package.json", makeBasePackageJson({ dependencies: { ws: "^8.23.1" } }));
+    f.writeCand("package-lock.json", makeBaseLockfile({ "node_modules/ws": { version: "8.23.1" } }));
+    const manifestRel = ".github/scheduling-profile-manifests/pr-923-admission.json";
+    f.writeCand(manifestRel, makeManifest(f.baselineRoot, f.candidateRoot, baseSha, ["ws"], "Non-scheduling ws security update"));
+
+    const nonScheduling = evaluateDependencyAdmission({
+      baselineRoot: f.baselineRoot,
+      candidateRoot: f.candidateRoot,
+      baselineRevision: baseSha,
+      candidateRevision: candSha,
+      admissionManifestPath: manifestRel,
+    });
+    assert.equal(nonScheduling.status, "NOT_APPLICABLE");
+    assert.equal(nonScheduling.schedulingClosureUnchanged, true);
+    assert.deepEqual(nonScheduling.blockingFiles, []);
+    assert.deepEqual(nonScheduling.blockingPackages, []);
+
+    // Touching a benchmarked router must still fail closed.
+    f.writeCand("src/server/api/routers/session-planning.ts", 'import { z } from "zod";\nexport const sessionPlanningRouter = { z, changed: true };\n');
+    const schedulingChange = evaluateDependencyAdmission({
+      baselineRoot: f.baselineRoot,
+      candidateRoot: f.candidateRoot,
+      baselineRevision: baseSha,
+      candidateRevision: candSha,
+      admissionManifestPath: manifestRel,
+    });
+    assert.equal(schedulingChange.status, "BLOCKED");
+    assert.equal(schedulingChange.disposition, "BLOCKED_SCHEDULING_DEPENDENCY_CHANGE");
+    assert.ok(schedulingChange.blockingFiles.includes("src/server/api/routers/session-planning.ts"));
   } finally {
     f.close();
   }

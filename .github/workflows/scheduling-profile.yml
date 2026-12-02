@@ -1,7 +1,11 @@
 name: Scheduling request profile
 
 on:
+  # Opt-in on pull requests via collaborator-applied `run:scheduling-profile`
+  # label (and subsequent pushes while labelled) so routine PRs never fail or
+  # burn runner capacity on 90-minute benchmark campaigns.
   pull_request:
+    types: [labeled, synchronize, reopened]
     paths:
       - ".github/workflows/scheduling-profile.yml"
       - ".github/workflows/scheduling-profile-worker.yml"
@@ -20,8 +24,6 @@ on:
       - "src/lib/program-time.ts"
       - "src/lib/school-calendar.ts"
       - "prisma/**"
-      - "package.json"
-      - "package-lock.json"
   workflow_dispatch:
     inputs:
       baseline:
@@ -44,11 +46,21 @@ permissions:
   actions: read
 
 concurrency:
-  group: scheduling-profile-${{ github.event.pull_request.number || github.ref }}
+  # Isolate unrelated label events (such as automated PR size labels) so they
+  # never cancel an active opted-in scheduling benchmark campaign.
+  group: >-
+    ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && github.event.label.name != 'run:scheduling-profile')
+        && format('scheduling-profile-noop-{0}', github.run_id)
+        || format('scheduling-profile-{0}', github.event.pull_request.number || github.ref) }}
   cancel-in-progress: true
 
 jobs:
   matrix:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       ((github.event.action == 'labeled' && github.event.label.name == 'run:scheduling-profile') ||
+        (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'run:scheduling-profile'))))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     outputs:
@@ -164,7 +176,7 @@ jobs:
           PROFILE_NODE_IMAGE: ${{ steps.plan.outputs.node_image }}
         run: |
           docker run --rm --cpus=2 --memory=4g -v "$PWD:/work" -w /work \
-            "$PROFILE_NODE_IMAGE" sh -ec 'apk add --no-cache git python3 && npm ci --ignore-scripts && node --import tsx --test --test-concurrency=1 scripts/scheduling-profile/*.test.ts scripts/scheduling-profile/resume-*.spec.ts scripts/scheduling-profile/group-plan.spec.ts'
+            "$PROFILE_NODE_IMAGE" sh -ec 'apk add --no-cache git python3 && npm ci --ignore-scripts && node --import tsx --test --test-concurrency=1 scripts/scheduling-profile/*.test.ts scripts/scheduling-profile/*.spec.ts'
   preflight:
     needs: matrix
     if: needs.matrix.outputs.admission == 'ADMITTED'

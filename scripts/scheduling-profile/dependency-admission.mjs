@@ -272,6 +272,21 @@ function barePackageName(specifier) {
   return specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
 }
 
+/** Routers mounted on `src/server/api/root.ts` that scheduling profile scenarios
+ * actually invoke (plus the shared tRPC context). Skipping unrelated routers
+ * prevents non-scheduling endpoints and their exclusive dependencies (e.g.
+ * Aliyun CAPTCHA / `ws`) from falsely inflating the scheduling closure. */
+const BENCHMARKED_ROOT_SPECIFIERS = new Set([
+  "~/server/api/trpc",
+  "./trpc",
+  "~/server/api/routers/session-planning",
+  "./routers/session-planning",
+  "~/server/api/routers/tutor",
+  "./routers/tutor",
+  "~/server/api/routers/admin",
+  "./routers/admin",
+]);
+
 /** Traverse the static local import graph of the scheduling profile runtime and
  * harness helpers inside one checkout.
  * @param {string} root */
@@ -333,6 +348,9 @@ export function collectSchedulingGraph(root) {
       return;
     }
     for (const specifier of extractModuleSpecifiers(source)) {
+      if (rel === "src/server/api/root.ts" && !BENCHMARKED_ROOT_SPECIFIERS.has(specifier)) {
+        continue;
+      }
       if (isBuiltin(specifier) || specifier.startsWith("node:")) continue;
       if (!specifier.startsWith(".") && !specifier.startsWith("~/")) {
         const pkg = barePackageName(specifier);

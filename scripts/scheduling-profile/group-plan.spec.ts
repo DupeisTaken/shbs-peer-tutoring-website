@@ -104,31 +104,38 @@ void test("partition cleanup restores only owned checkout trees after evidence u
   assert.doesNotMatch(script, /rm |chmod|chown.*"\$workspace"/);
 });
 
-void test("scheduling-profile workflow evaluates dependency admission early and gates aggregate on admitted matrix success", () => {
+void test("scheduling-profile workflow is opt-in on PRs, evaluates admission early, and gates aggregate on admitted matrix success", () => {
   const parent = yaml.load(readFileSync(new URL("../../.github/workflows/scheduling-profile.yml", import.meta.url), "utf8")) as {
-    on: { pull_request: { paths: string[] }; workflow_dispatch: { inputs: Record<string, unknown> } };
+    on: { pull_request: { types: string[]; paths: string[] }; workflow_dispatch: { inputs: Record<string, unknown> } };
+    concurrency: { group: string; "cancel-in-progress": boolean };
     jobs: {
-      matrix: { outputs: Record<string, string>; steps: Array<{ id?: string; name?: string; if?: string; uses?: string; run?: string }> };
+      matrix: { if?: string; outputs: Record<string, string>; steps: Array<{ id?: string; name?: string; if?: string; uses?: string; run?: string }> };
       preflight: { if?: string };
       profile: { if?: string };
       aggregate: { if?: string };
     };
   };
-  const nonDepWorkflowPaths = parent.on.pull_request.paths.filter(
-    (entry) => entry !== "package.json" && entry !== "package-lock.json",
-  );
-  assert.deepEqual([...nonDepWorkflowPaths].sort(), [...SCHEDULING_TRIGGER_PATHS].sort());
+  assert.deepEqual(parent.on.pull_request.types, ["labeled", "synchronize", "reopened"]);
+  assert.deepEqual([...parent.on.pull_request.paths].sort(), [...SCHEDULING_TRIGGER_PATHS].sort());
+  assert.ok(!parent.on.pull_request.paths.includes("package.json"));
+  assert.ok(!parent.on.pull_request.paths.includes("package-lock.json"));
   assert.ok("admission-manifest" in parent.on.workflow_dispatch.inputs);
+  assert.equal(parent.concurrency["cancel-in-progress"], true);
+  assert.match(parent.concurrency.group, /github\.event\.action == 'labeled' && github\.event\.label\.name != 'run:scheduling-profile'/);
+  assert.match(parent.jobs.matrix.if ?? "", /github\.event_name == 'workflow_dispatch'/);
+  assert.match(parent.jobs.matrix.if ?? "", /run:scheduling-profile/);
 
   const steps = parent.jobs.matrix.steps;
   const admissionIdx = steps.findIndex((step) => step.id === "admission");
   const uploadAdmissionIdx = steps.findIndex((step) => step.name === "Preserve the admission decision");
   const clockIdx = steps.findIndex((step) => step.id === "clock");
   const planIdx = steps.findIndex((step) => step.id === "plan");
+  const helperStep = steps.find((step) => step.name === "Validate helpers under the measurement resource limits");
   assert.ok(admissionIdx >= 0 && uploadAdmissionIdx > admissionIdx && clockIdx > uploadAdmissionIdx && planIdx > clockIdx);
   assert.equal(steps[admissionIdx]?.run, "node scripts/scheduling-profile/evaluate-admission.mjs");
   assert.equal(steps[uploadAdmissionIdx]?.if, "always() && (steps.admission.outputs.status == 'NOT_APPLICABLE' || steps.admission.outputs.status == 'BLOCKED')");
   assert.equal(steps[clockIdx]?.if, "steps.admission.outputs.status == 'ELIGIBLE'");
+  assert.match(helperStep?.run ?? "", /scripts\/scheduling-profile\/\*\.spec\.ts/);
   assert.equal(parent.jobs.matrix.outputs.admission, "${{ steps.clock.outputs.status || steps.admission.outputs.status }}");
   assert.equal(parent.jobs.preflight.if, "needs.matrix.outputs.admission == 'ADMITTED'");
   assert.equal(parent.jobs.profile.if, "needs.matrix.outputs.admission == 'ADMITTED'");

@@ -698,22 +698,29 @@ node --import tsx --import ./scripts/scheduling-profile/register-server-runtime.
 ```
 
 CI runs [scheduling-profile.yml](../../.github/workflows/scheduling-profile.yml)
-(`scripts/profile-scheduling-requests.ts` on Node 22 Linux + PostgreSQL 16):
+(`scripts/profile-scheduling-requests.ts` on Node 22 Linux + PostgreSQL 16) as an
+**opt-in** PR campaign via the collaborator-applied `run:scheduling-profile` label
+(on scheduling/schema paths) or manual `workflow_dispatch`:
 
 - **Topology and population:** 11 checks — planning, 1 serial preflight (5
   prerequisite diagnostics), 8 scenario groups (`cold`, `warm`, `Sunday`,
   `negotiation`, `allocation`, `catalog`, `contention`, `backlog`; `max-parallel: 4`)
   and final aggregation across **60 latency partitions and 10 diagnostics**.
   Baseline and candidate run serially on the same runner with pristine checkouts,
-  fresh databases and 7-minute per-partition budgets.
+  fresh databases and 7-minute per-partition budgets. Unrelated PR label events
+  (such as automated PR size labels) are isolated from the campaign concurrency
+  group so they never cancel an active run.
 - **Dependency admission (early matrix gate):** Before clock deferral or Docker
   pulls, `scripts/scheduling-profile/evaluate-admission.mjs` inspects the
-  immutable control(s) and candidate. Lockfile differences fail closed
-  (`BLOCKED`) whenever any scheduling trigger path, runtime config file, file in
-  the static scheduling import graph, non-dependency `package.json` field, or
-  package in the transitive `package-lock.json` scheduling closure changes
-  (requiring an independently reviewed immutable control with compatible locked
-  dependencies). When programmatic inspection proves zero scheduling impact, a
+  immutable control(s) and candidate. Its static import-graph traversal scopes
+  `src/server/api/root.ts` to the routers exercised by the harness (`trpc`,
+  `session-planning`, `tutor`, `admin`) so unrelated routers and their exclusive
+  dependencies do not falsely inflate the scheduling closure. Lockfile differences
+  fail closed (`BLOCKED`) whenever any scheduling trigger path, runtime config
+  file, file in the static scheduling import graph, non-dependency `package.json`
+  field, or package in the transitive `package-lock.json` scheduling closure
+  changes (requiring an independently reviewed immutable control with compatible
+  locked dependencies). When programmatic inspection proves zero scheduling impact, a
   PR-scoped `.github/scheduling-profile-manifests/pr-<number>-admission.json`
   (or manual `admission-manifest`) pinning baseline/candidate hashes and sorted
   `changedPackages` emits a `NOT_APPLICABLE` receipt (`measured: false`,
