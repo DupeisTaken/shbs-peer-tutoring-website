@@ -9,6 +9,7 @@ import type {
 import {
   inTransaction,
   lockEntity,
+  safeErrorMeta,
   type DomainDb,
   type TransactionDb,
 } from "./transactions";
@@ -362,7 +363,9 @@ export async function deliverSignupNotices(
   db: DomainDb,
   surveyId?: string,
   limit = 5,
+  shouldStop?: () => boolean,
 ) {
+  if (shouldStop?.()) return false;
   const rows = await db.studentSignupNotice.findMany({
     where: {
       ...(surveyId ? { surveyId } : {}),
@@ -379,8 +382,17 @@ export async function deliverSignupNotices(
     take: Math.min(limit, 5),
   });
   let sent = false;
-  for (const row of rows)
-    sent = (await deliverSignupNotice(db, row.id)) || sent;
+  for (const row of rows) {
+    if (shouldStop?.()) break;
+    try {
+      sent = (await deliverSignupNotice(db, row.id)) || sent;
+    } catch (error) {
+      console.error(
+        "[signup-notices] Failed to deliver signup notice; continuing remaining batch.",
+        safeErrorMeta(error),
+      );
+    }
+  }
   return sent;
 }
 /** Existing staff resend authority applies only to an already-applied survey flag.

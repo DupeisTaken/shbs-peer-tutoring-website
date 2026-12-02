@@ -22,6 +22,7 @@ vi.mock("nodemailer", () => ({
   },
 }));
 import {
+  closeTransports,
   emailSender,
   isEmailConfigured,
   isEmailDeliveryAvailable,
@@ -377,5 +378,20 @@ describe("purpose-based sender routing", () => {
     expect(smtp.close).toHaveBeenCalledTimes(1);
     expect(smtp.send).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it("sets dnsTimeout, bounds pooled sends at 35s, and closes pooled transports on shutdown", async () => {
+    vi.useFakeTimers();
+    dedicated("PROGRAM");
+    smtp.send.mockImplementationOnce(() => new Promise(() => undefined));
+    const pending = emailSender.send(message("PROGRAM"));
+    const assertion = expect(pending).rejects.toThrow("Email delivery failed");
+    expect(smtp.create).toHaveBeenCalledWith(
+      expect.objectContaining({ dnsTimeout: 10_000, pool: true }),
+    );
+    await vi.advanceTimersByTimeAsync(35_000);
+    await assertion;
+    expect(vi.getTimerCount()).toBe(0);
+    closeTransports();
+    expect(smtp.close).toHaveBeenCalledTimes(1);
   });
 });

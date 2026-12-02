@@ -35,6 +35,19 @@ persistent Node process — not serverless hosting — is required):
 | `session-planning-delivery` | Boot + every 30 s (weekly plan prep every 15 m) | Settles response deadlines and sends `SessionNotice` batches of 10 (5-minute lease; requires configured `PROGRAM` SMTP) |
 | `school-hours-worker` | Boot + every 60 s | Generates due monthly school service-hours reports |
 
+**Graceful shutdown contract:** Container startup (`entrypoint.sh`) and
+`docker-compose.yml` set `NEXT_MANUAL_SIG_HANDLE=1` and `stop_grace_period: 20s`
+so `src/instrumentation.ts` handles `SIGTERM` and `SIGINT` idempotently. On
+signal, it synchronously marks shutdown (immediately returning HTTP `503` from
+`/api/trpc/health`) and concurrently drains all five workers and in-flight
+HTTP/tRPC requests within the shared 10 s `WORKER_DRAIN_GRACE_MS` ceiling before
+closing pooled SMTP transports, disconnecting PostgreSQL (`DB_DISCONNECT_GRACE_MS = 5 s`),
+and exiting with `143` (`SIGTERM`) or `130` (`SIGINT`). Leaving
+`NEXT_MANUAL_SIG_HANDLE` unset outside Compose lets Next.js retain its default
+signal handlers, so `gracefulShutdown` drains workers and closes pools without
+calling `process.exit` and Next.js may terminate the process before slow drains
+complete.
+
 ### Scheduled program refresh worker
 
 Checks up to 10 approved refresh schedules serially (earliest first) using
@@ -208,10 +221,10 @@ Keep production secrets strictly in VPS `.env` (never Git, build args, or
 | `SIGNUP_MAIL_*`, `SIGNUP_COMPLETE_*`, `SIGNUP_READ_*`, `SIGNUP_RESEND_SECONDS` | VPS `.env` (optional tuning; see [signup protection](../reference/signup-protection.md#defaults-and-tuning)) | Recreate `app` |
 | `CAPTCHA_PROVIDER`, `ALIYUN_CAPTCHA_*`, `CAPTCHA_BUDGET_*`, `CAPTCHA_CONCURRENCY` | VPS `.env` (optional; see [CAPTCHA reference](../reference/captcha.md)) | Recreate `app` |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | VPS `.env`, chosen once at empty-volume init | Keep fixed for existing `db-data` volume |
-| `DATABASE_URL`, `AUTH_URL`, `AUTH_TRUST_HOST`, `SIGNUP_TRUST_PROXY`, `NODE_ENV` | Derived by `docker-compose.yml` (`https://${DOMAIN}`, `true`, `true`, `production`) | Do not override in `.env` (non-Compose defaults `SIGNUP_TRUST_PROXY=false`) |
+| `DATABASE_URL`, `AUTH_URL`, `AUTH_TRUST_HOST`, `SIGNUP_TRUST_PROXY`, `NODE_ENV`, `NEXT_MANUAL_SIG_HANDLE` | Derived by `docker-compose.yml` (`https://${DOMAIN}`, `true`, `true`, `production`, `"1"`) | Do not override in `.env` (non-Compose defaults `SIGNUP_TRUST_PROXY=false`; unsetting `NEXT_MANUAL_SIG_HANDLE` restores Next.js default signal handling) |
 | `DOMAIN` | VPS `.env` (real DNS hostname) | Update DNS; recreate `app` **and** `caddy` |
 | `APP_IMAGE` | VPS `.env` (`ghcr.io/<owner>/shbs-peer-tutoring-website:latest`) | Pull and recreate `app` |
-| `BACKUP_DIR`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST` | Host `.env` (`BACKUP_DIR` defaults to `backups/`) | Next `backup.sh` run |
+| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; timeouts default to `3600` s dump / `1800` s upload) | Next `backup.sh` run |
 
 - Leave `SKIP_ENV_VALIDATION` unset in production (any non-empty string disables validation).
 - Editing `POSTGRES_*` after volume initialization does **not** change Postgres credentials — it breaks app connections and backups.
@@ -275,7 +288,7 @@ and promotes the verified image artifact by exact ID to `:sha-<7-char>` and
 
 - CI imports build cache (`cache-from: type=gha`) with **no `cache-to` export**.
 - Local/source Docker builds (`docker compose up --build`) fall back cleanly to
-  text-only Help unless you first run `node scripts/unpack-help-assets.mjs` or
+  text-only Help unless you first run `npm run help:unpack` or
   `npm run help:capture`.
 - For private GHCR packages, authenticate once on the VPS:
   `echo <GITHUB_PAT_with_read:packages> | docker login ghcr.io -u <github-user> --password-stdin`.
@@ -381,9 +394,11 @@ curl --fail --show-error --silent https://tutoring.example.edu/api/trpc/health
 curl --fail --show-error --silent https://tutoring.example.edu/icon.png -o /dev/null
 ```
 
-Expect `result.data.json.ok: true`, clean migration status, expected titles/tab
-icon (`TEST_BASE_URL=https://... node --test scripts/test-tab-icon.mjs`), and
-verified email sender/subject after SMTP or branding edits.
+Expect `result.data.json.ok: true` (`/api/trpc/health` verifies PostgreSQL via a
+coalesced `SELECT 1` with a 3 s timeout and 1.5 s healthy cache, failing closed
+with HTTP `503` during DB outage or shutdown), clean migration status, expected
+titles/tab icon (`TEST_BASE_URL=https://... node --test scripts/test-tab-icon.mjs`),
+and verified email sender/subject after SMTP or branding edits.
 
 ### Browser response policy and rollout
 
@@ -393,10 +408,11 @@ and `next.config.js` disables `X-Powered-By`:
 | Policy | Current behavior |
 | --- | --- |
 | HTTPS/HSTS | Auto HTTPS; `max-age=86400` on exact host (no `includeSubDomains`/`preload`) |
-| Framing/context | Enforced `frame-ancestors 'none'; object-src 'none'; base-uri 'self'` + `X-Frame-Options: DENY` |
+| Framing/context | Enforced `frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'` + `X-Frame-Options: DENY` |
 | MIME/referrer | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` |
 | Resource CSP | **Report-only** (no collector; lists first-party, Aliyun CAPTCHA script, `data:`/`blob:`, inline styles) — do not flip to enforced without per-request nonces |
-| Proxy IP header | Overwrites `X-Signup-Client-IP {remote_host}` (never append) |
+| Proxy IP headers | Overwrites `X-Signup-Client-IP`, `X-Real-IP`, and `X-Forwarded-For` with `{remote_host}` (never appends) |
+| Request body cap | Enforces `request_body { max_size 10MB }` at the reverse proxy boundary (Node tRPC ingress also maintains separate 32-slot public and 32-slot authenticated concurrency pools, with `/api/trpc/health` exempt) |
 
 Validate and reload after editing `Caddyfile` (keep prior copy for rollback;
 recreate only `caddy` if a replaced bind-mount inode is stale):
@@ -416,11 +432,13 @@ TEST_BASE_URL=https://<host> node --test scripts/test-security-headers.mjs
 # 0 3 * * *  /opt/shbs/scripts/backup.sh >> /var/log/shbs-backup.log 2>&1
 ```
 
-- **Atomic validation:** Holds `BACKUP_DIR/.backup.lock`, writes mode-600
-  `pg_dump | gzip` inside the mode-700 lock dir, verifies `gzip -t` and plain SQL
+- **Atomic validation & timeouts:** Holds `BACKUP_DIR/.backup.lock`, writes mode-600
+  `pg_dump | gzip` inside the mode-700 lock dir (bounded by `BACKUP_DUMP_TIMEOUT`,
+  default `3600` s), verifies `gzip -t` and plain SQL
   header/footer markers, and hard-links `<db>-daily-YYYYMMDD-HHMMSS-<10chars>.sql.gz`.
 - **Off-host copy:** Optional `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, or
-  `BACKUP_SCP_DEST` in `.env` (host CLI required). All configured uploads must
+  `BACKUP_SCP_DEST` in `.env` (host CLI required; each upload is bounded by
+  `BACKUP_UPLOAD_TIMEOUT`, default `1800` s). All configured uploads must
   succeed before local rotation runs.
 - **Retention & `.hold` markers:** Rotates only top-level daily files for the
   current DB older than `find -mtime +14` (15 completed 24-hour periods), always

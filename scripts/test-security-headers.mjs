@@ -20,6 +20,17 @@ assert.equal(
   "Supply the origin, without an application path",
 );
 
+const EXPECTED_REPORT_ONLY_CSP_DIRECTIVES = [
+  "default-src 'self'",
+  "script-src 'self' https://o.alicdn.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self'",
+  "frame-src 'self'",
+  "form-action 'self'",
+];
+
 const routes = [
   "/",
   "/signin",
@@ -63,13 +74,17 @@ for (const route of routes) {
       assert.equal(h.get("x-frame-options"), "DENY");
       assert.equal(
         h.get("content-security-policy"),
-        "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+        "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
       );
       const observation = h.get("content-security-policy-report-only");
       assert.ok(observation);
-      assert.match(
-        observation,
-        /(?:^|;\s*)script-src 'self' https:\/\/o\.alicdn\.com(?:;|$)/,
+      const observedDirectives = observation
+        .split(";")
+        .map((directive) => directive.trim())
+        .filter(Boolean);
+      assert.deepEqual(
+        observedDirectives,
+        EXPECTED_REPORT_ONLY_CSP_DIRECTIVES,
       );
       assert.doesNotMatch(observation, /report-uri|report-to/);
       assert.equal(h.get("x-powered-by"), null);

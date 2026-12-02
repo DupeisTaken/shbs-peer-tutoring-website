@@ -23,7 +23,7 @@ export AUTH_URL='https://tutoring.example.test'
 # The first boot has no branding overrides, including no build-time public env values.
 unset APP_TITLE TEAM_TITLE ORG_NAME SUPPORT_EMAIL PROGRAM_TERM_LABEL
 start_app() {
-  docker run --detach --rm --network host --name "$name" \
+  docker run --detach --network host --name "$name" \
     -e DATABASE_URL -e AUTH_SECRET -e AUTH_TRUST_HOST=true \
     -e SMTP_PASSWORD -e EMAIL_FROM -e EMAIL_FROM_NAME \
     -e APP_TITLE -e TEAM_TITLE -e ORG_NAME -e SUPPORT_EMAIL -e PROGRAM_TERM_LABEL \
@@ -133,8 +133,16 @@ assert.deepEqual(report.findings.map(({ code, source }) => [code, source.kind, s
 ]);
 JS
 # Recreate the exact image with different runtime settings; keep the original database.
-# This also proves pending migrations/startup are safe when existing records are present.
-docker rm -f "$name" >/dev/null
+# Exercise graceful SIGTERM shutdown before recreating, assert clean exit code 143 (never
+# 137 SIGKILL), and verify pending migrations/startup are safe when existing records exist.
+docker stop --time=20 "$name" >/dev/null
+stop_exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$name")"
+if [ "$stop_exit_code" != "143" ]; then
+  echo "Expected graceful SIGTERM exit code 143, got ${stop_exit_code:-<empty>} (137 indicates SIGKILL timeout)" >&2
+  docker logs "$name" >&2 || true
+  exit 1
+fi
+docker rm -f "$name" >/dev/null 2>&1 || true
 export APP_TITLE='Runtime Campus Help'
 export TEAM_TITLE='Runtime Campus Team'
 export ORG_NAME='Runtime School'

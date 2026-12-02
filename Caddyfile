@@ -9,9 +9,9 @@
 		defer
 		Strict-Transport-Security "max-age=86400"
 		X-Content-Type-Options "nosniff"
-		Referrer-Policy "strict-origin-when-cross-origin"
+		?Referrer-Policy "strict-origin-when-cross-origin"
 		X-Frame-Options "DENY"
-		Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+		?Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
 		# Observe resource violations without blocking Next's inline scripts or CAPTCHA.
 		# No collector is configured: review browser console evidence before enforcing.
 		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https://o.alicdn.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; form-action 'self'"
@@ -22,10 +22,32 @@
 {$DOMAIN} {
 	import browser_security_headers
 	encode zstd gzip
+	request_body {
+		max_size 10MB
+	}
 	reverse_proxy app:3000 {
 		# Single public proxy: overwrite, never append a client-supplied identity.
 		header_up X-Signup-Client-IP {remote_host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-For {remote_host}
 	}
+	# Optional redacted access log template: if enabling HTTP access logs, always strip
+	# capability query strings and sensitive token/calendar routes before persisting logs.
+	# log {
+	# 	output file /data/access.log
+	# 	format filter {
+	# 		wrap json
+	# 		fields {
+	# 			request>uri query {
+	# 				replace token REDACTED
+	# 				replace callbackUrl REDACTED
+	# 			}
+	# 			request>uri path_regexp /reports/service-hours/.* /reports/service-hours/REDACTED
+	# 			request>headers>Cookie delete
+	# 			request>headers>Authorization delete
+	# 		}
+	# 	}
+	# }
 	# Deferred response headers do not run when an upstream connection fails.
 	# Reuse the policy on that error path without exposing internal error details.
 	handle_errors {

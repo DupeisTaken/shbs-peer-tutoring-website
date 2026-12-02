@@ -1,24 +1,82 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ParticipantConsolidation, SessionNotice, SessionResponseExecution } from "../../generated/prisma";
 import type { DomainDb } from "./transactions";
 
-const transport = vi.hoisted(() => ({ send: vi.fn(), configured: vi.fn(), mark: vi.fn(), lock: vi.fn(), sweep: vi.fn(), owned: vi.fn() }));
+const transport = vi.hoisted(() => ({
+  send: vi.fn(),
+  configured: vi.fn(),
+  mark: vi.fn(),
+  lock: vi.fn(),
+  ensure: vi.fn(),
+  sweep: vi.fn(),
+  owned: vi.fn(),
+  findAccountPolicy: vi.fn(),
+  queryRaw: vi.fn(),
+  updateMany: vi.fn(),
+}));
+vi.mock("~/server/db", () => ({
+  db: {
+    $queryRaw: transport.queryRaw,
+    sessionNotice: {
+      updateMany: transport.updateMany,
+    },
+  },
+}));
 vi.mock("~/server/email/sender", () => ({ emailSender: { send: transport.send }, isEmailConfigured: transport.configured }));
-vi.mock("~/server/session-planning", () => ({ ensureSessionPlanningWindow: vi.fn(), lockSessionPlanning: transport.lock, markSessionResponseDelivered: transport.mark, sweepSessionPlanning: transport.sweep }));
+vi.mock("~/server/session-planning", () => ({
+  ensureSessionPlanningWindow: transport.ensure,
+  lockSessionPlanning: transport.lock,
+  markSessionResponseDelivered: transport.mark,
+  sweepSessionPlanning: transport.sweep,
+}));
 vi.mock("~/server/student-ownership", () => ({ ownedStudentIds: transport.owned }));
-import { admitSessionNotice, deliverSessionNotices, finishSessionNotice, retrySessionNotice } from "./session-planning-delivery";
+vi.mock("~/server/policy-acceptance", () => ({
+  findAccountPolicy: transport.findAccountPolicy,
+}));
+import {
+  admitSessionNotice,
+  deliverSessionNotices,
+  finishSessionNotice,
+  retrySessionNotice,
+  startSessionPlanningWorker,
+  stopSessionPlanningWorker,
+} from "./session-planning-delivery";
+import { resetRateLimitsForTest } from "./rate-limit";
+
+const workerState = globalThis as typeof globalThis & {
+  sessionPlanningWorker?: ReturnType<typeof setInterval>;
+  sessionPlanningShutdown?: boolean;
+  sessionPlanningActiveTick?: Promise<void>;
+};
 
 const now = new Date("2026-10-29T04:00:00Z");
 beforeEach(() => {
   vi.resetAllMocks();
+  resetRateLimitsForTest();
   vi.useFakeTimers();
   vi.setSystemTime(now);
   vi.stubEnv("AUTH_URL", "https://school.example.test");
   transport.configured.mockReturnValue(true);
   transport.send.mockResolvedValue(undefined);
   transport.owned.mockResolvedValue(["tutee-1"]);
+  transport.findAccountPolicy.mockResolvedValue({ id: "pa-1" });
+  transport.ensure.mockResolvedValue(undefined);
+  transport.sweep.mockResolvedValue(undefined);
+  transport.queryRaw.mockResolvedValue([]);
+  transport.updateMany.mockResolvedValue({ count: 0 });
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
+afterEach(async () => {
+  await stopSessionPlanningWorker();
+  if (workerState.sessionPlanningWorker) {
+    clearInterval(workerState.sessionPlanningWorker);
+  }
+  delete workerState.sessionPlanningWorker;
+  delete workerState.sessionPlanningShutdown;
+  delete workerState.sessionPlanningActiveTick;
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
 
 function fixture() {
   const responseExecutions = new Map<string, SessionResponseExecution>();
@@ -40,7 +98,9 @@ function fixture() {
     emailLocale: "en",
     id: "user-1", email: notice.recipientEmail, role: "STUDENT", tuteeMember: true,
     tutorId: null as string | null, tutor: null as { status: string } | null,
-    tutorAccessRevoked: false, suspendedAt: null, mergedIntoId: null, schoolDeparture: null,
+    tutorAccessRevoked: false, suspendedAt: null, mergedIntoId: null,
+    recoveryVoidedAt: null as Date | null,
+    schoolDeparture: null as { reason: string } | null,
     // Essential delivery must ignore all of these optional settings.
     emailInfo: false, emailSecondaryRecipients: false,
     emails: [{ email: notice.recipientEmail, verifiedAt: now }],
@@ -55,7 +115,12 @@ function fixture() {
   });
   const database = {
     $queryRaw: vi.fn(async () => [{ id: notice.id, leaseUntil: notice.leaseUntil, attemptId: notice.attemptId }]),
-    sessionNotice: { findUnique: vi.fn(async () => ({ ...notice })), update, count: vi.fn(async () => 0) },
+    sessionNotice: {
+      findUnique: vi.fn(async () => ({ ...notice })),
+      update,
+      updateMany: vi.fn(async () => ({ count: 1 })),
+      count: vi.fn(async () => 0),
+    },
     sessionPlanningResponse: { findUnique: vi.fn(async () => response) },
     sessionPlanCohort: { findUnique: vi.fn(async () => source) },
     scheduledProgramRefresh: { findMany: vi.fn(async () => refreshSchedules) },
@@ -272,6 +337,51 @@ it("blocks removed address ownership and revoked respondent access", async () =>
   expect(transport.mark).not.toHaveBeenCalled();
 });
 
+it("blocks dual-role tutee delivery and response qualification until tutee-policy is accepted", async () => {
+  const blocked = fixture();
+  blocked.user.role = "TUTOR";
+  blocked.user.tutorId = "tutor-other";
+  blocked.user.tuteeMember = true;
+  transport.findAccountPolicy.mockResolvedValueOnce(null);
+
+  await deliverSessionNotices(10, blocked.database);
+  expect(transport.findAccountPolicy).toHaveBeenCalledWith(
+    blocked.database,
+    blocked.user.id,
+    "tutee-policy",
+  );
+  expect(blocked.notice.status).toBe("BLOCKED");
+  expect(transport.send).not.toHaveBeenCalled();
+  expect(transport.mark).not.toHaveBeenCalled();
+
+  // If tutee-policy acceptance is present at admission but absent at finish, acceptance is preserved without starting the clock.
+  const midFlight = fixture();
+  midFlight.user.role = "TUTOR";
+  midFlight.user.tutorId = "tutor-other";
+  midFlight.user.tuteeMember = true;
+  transport.findAccountPolicy
+    .mockResolvedValueOnce({ id: "pa-1" })
+    .mockResolvedValueOnce(null);
+  await deliverSessionNotices(10, midFlight.database);
+  expect(midFlight.notice).toMatchObject({ status: "SENT", acceptedAt: now });
+  expect(transport.mark).not.toHaveBeenCalled();
+
+  // With accepted tutee-policy, dual-role tutee delivery succeeds and qualifies the response.
+  const allowed = fixture();
+  allowed.user.role = "TUTOR";
+  allowed.user.tutorId = "tutor-other";
+  allowed.user.tuteeMember = true;
+  transport.findAccountPolicy.mockResolvedValue({ id: "pa-1" });
+  await deliverSessionNotices(10, allowed.database);
+  expect(allowed.notice).toMatchObject({ status: "SENT", acceptedAt: now });
+  expect(transport.mark).toHaveBeenCalledWith(
+    allowed.database,
+    allowed.response.id,
+    now,
+    false,
+  );
+});
+
 it("bounds retry exhaustion and uses priority order in a bounded claim", async () => {
   const f = fixture();
   f.notice.attempts = 4;
@@ -372,4 +482,373 @@ it("does not qualify an old recipient after response execution moves during SMTP
   expect(f.notice).toMatchObject({ status: "SENT", acceptedAt: now });
   expect(f.response).toMatchObject({ actorUserId: "user-1", actorKey: "tutee:tutee-1" });
   expect(transport.mark).not.toHaveBeenCalled();
+});
+
+it("isolates per-row admission failures and releases leases for unprocessed rows in finally", async () => {
+  const f = fixture();
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const firstLease = f.notice.leaseUntil;
+  const secondLease = new Date(now.getTime() + 300_000);
+  f.raw.$queryRaw
+    .mockResolvedValueOnce([
+      { id: "broken-notice", leaseUntil: firstLease, attemptId: null },
+      { id: f.notice.id, leaseUntil: secondLease, attemptId: null },
+    ])
+    .mockResolvedValue([]);
+  f.notice.leaseUntil = secondLease;
+  f.raw.sessionNotice.findUnique
+    .mockRejectedValueOnce(new Error("transient admission error"))
+    .mockImplementation(async () => ({ ...f.notice }));
+  try {
+    await deliverSessionNotices(10, f.database);
+  } finally {
+    errorSpy.mockRestore();
+  }
+  expect(transport.send).toHaveBeenCalledTimes(1);
+  expect(f.notice).toMatchObject({ status: "SENT", acceptedAt: now });
+  expect(f.raw.sessionNotice.updateMany).toHaveBeenCalledWith({
+    where: { id: "broken-notice", leaseUntil: firstLease, attemptId: null },
+    data: { leaseUntil: null },
+  });
+});
+
+it("enforces rate limit, departure/voided checks, and actionability on retrySessionNotice", async () => {
+  const f = fixture();
+  f.notice.status = "FAILED";
+  f.notice.leaseUntil = null;
+  f.notice.attempts = 5;
+
+  // Non-actionable (obsolete) actionable notice is not requeued.
+  f.response.offer.request.status = "CANCELLED";
+  expect(await retrySessionNotice(f.database, f.notice.id, f.user.id)).toEqual({
+    queued: false,
+    status: "FAILED",
+  });
+  expect(f.raw.auditLog.create).not.toHaveBeenCalled();
+
+  // Restore actionable state, then verify departed/voided actor is blocked.
+  f.response.offer.request.status = "PENDING";
+  f.raw.user.findUnique.mockResolvedValueOnce({
+    ...f.user,
+    schoolDeparture: { reason: "GRADUATED" },
+  });
+  await expect(retrySessionNotice(f.database, f.notice.id, f.user.id)).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+  f.raw.user.findUnique.mockResolvedValueOnce({
+    ...f.user,
+    recoveryVoidedAt: now,
+  });
+  await expect(retrySessionNotice(f.database, f.notice.id, f.user.id)).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+
+  // Exhaust per-actor/notice rate limit (5 calls per window; 3 already used above).
+  await retrySessionNotice(f.database, f.notice.id, f.user.id);
+  await retrySessionNotice(f.database, f.notice.id, f.user.id);
+  await expect(retrySessionNotice(f.database, f.notice.id, f.user.id)).rejects.toMatchObject({
+    code: "TOO_MANY_REQUESTS",
+  });
+});
+
+it("stops mid-batch during worker shutdown and releases unprocessed leases", async () => {
+  const f = fixture();
+  const secondLease = new Date(now.getTime() + 300_000);
+  f.raw.$queryRaw
+    .mockResolvedValueOnce([
+      { id: f.notice.id, leaseUntil: f.notice.leaseUntil, attemptId: null },
+      { id: "notice-2", leaseUntil: secondLease, attemptId: null },
+    ])
+    .mockResolvedValue([]);
+  transport.send.mockImplementationOnce(async () => {
+    await stopSessionPlanningWorker();
+  });
+  try {
+    await deliverSessionNotices(10, f.database);
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(f.raw.sessionNotice.updateMany).toHaveBeenCalledWith({
+      where: { id: "notice-2", leaseUntil: secondLease, attemptId: null },
+      data: { leaseUntil: null },
+    });
+  } finally {
+    (
+      globalThis as typeof globalThis & { sessionPlanningShutdown?: boolean }
+    ).sessionPlanningShutdown = false;
+  }
+});
+
+it("rejects VIEWER self-retry with FORBIDDEN and blocks admin retry when recipient owner is VIEWER", async () => {
+  const f = fixture();
+  f.notice.status = "FAILED";
+  f.notice.leaseUntil = null;
+  f.notice.attempts = 5;
+
+  // VIEWER recipient cannot self-retry.
+  f.raw.user.findUnique.mockResolvedValueOnce({ ...f.user, role: "VIEWER" });
+  await expect(
+    retrySessionNotice(f.database, f.notice.id, f.user.id),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(f.raw.auditLog.create).not.toHaveBeenCalled();
+
+  // Admin retrying a notice for a VIEWER owner marks the notice BLOCKED instead of requeuing.
+  f.raw.user.findUnique
+    .mockResolvedValueOnce({ ...f.user, id: "admin-1", role: "ADMIN" })
+    .mockResolvedValueOnce({ ...f.user, role: "VIEWER" });
+  expect(
+    await retrySessionNotice(f.database, f.notice.id, "admin-1"),
+  ).toEqual({ queued: false, status: "BLOCKED" });
+  expect(f.notice.status).toBe("BLOCKED");
+  expect(f.raw.auditLog.create).not.toHaveBeenCalled();
+});
+
+describe("session planning worker lifecycle", () => {
+  it("starts idempotently with a single unref'd 30s interval", async () => {
+    const realSetInterval = globalThis.setInterval;
+    const unrefSpy = vi.fn();
+    const setIntervalSpy = vi
+      .spyOn(globalThis, "setInterval")
+      .mockImplementation(((fn: () => void, delay?: number) => {
+        const handle = realSetInterval(fn, delay);
+        const realUnref = handle.unref.bind(handle);
+        handle.unref = () => {
+          unrefSpy();
+          return realUnref();
+        };
+        return handle;
+      }) as typeof setInterval);
+
+    startSessionPlanningWorker();
+    startSessionPlanningWorker();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 30_000);
+    expect(unrefSpy).toHaveBeenCalledTimes(1);
+    expect(transport.ensure).toHaveBeenCalledTimes(1);
+    expect(transport.sweep).toHaveBeenCalledTimes(1);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it("prevents overlapping ticks while a tick is running and executes phases in order", async () => {
+    const order: string[] = [];
+    let releaseEnsure: (() => void) | undefined;
+
+    transport.ensure.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          order.push("ensure");
+          releaseEnsure = resolve;
+        }),
+    );
+    transport.sweep.mockImplementation(async () => {
+      order.push("sweep");
+    });
+    transport.queryRaw.mockImplementation(async () => {
+      order.push("deliver");
+      return [];
+    });
+
+    try {
+      startSessionPlanningWorker();
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+      expect(transport.sweep).not.toHaveBeenCalled();
+
+      // Multiple 30s intervals pass while the first tick is still in flight.
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+      expect(transport.sweep).not.toHaveBeenCalled();
+      expect(transport.queryRaw).not.toHaveBeenCalled();
+
+      releaseEnsure?.();
+      releaseEnsure = undefined;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(order).toEqual(["ensure", "sweep", "deliver"]);
+
+      // Once released, the next 30s tick proceeds normally (skipping ensure within 15m window).
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+      expect(transport.sweep).toHaveBeenCalledTimes(2);
+      expect(transport.queryRaw).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseEnsure?.();
+    }
+  });
+
+  it("uses 15-minute success and 60-second failure cadence for ensureSessionPlanningWindow", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    startSessionPlanningWorker();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(transport.ensure).toHaveBeenCalledTimes(1);
+
+    // 14m30s later: sweep and delivery run every 30s, but preparation stays gated until 15m.
+    await vi.advanceTimersByTimeAsync(14 * 60_000 + 30_000);
+    expect(transport.ensure).toHaveBeenCalledTimes(1);
+    expect(transport.sweep).toHaveBeenCalledTimes(30);
+
+    // At 15m00s: preparation runs again; fail this attempt to trigger the 60s retry cadence.
+    transport.ensure.mockRejectedValueOnce(
+      Object.assign(new Error("transient db failure"), { code: "P2024" }),
+    );
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(transport.ensure).toHaveBeenCalledTimes(2);
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[session-planning] Publication catch-up failed; inspect database and source plans.",
+      { name: "Error", code: "P2024" },
+    );
+
+    // 30s after failure: still waiting for the 60s backoff window.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(transport.ensure).toHaveBeenCalledTimes(2);
+
+    // 60s after failure: retries and succeeds, restoring the 15-minute cadence.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(transport.ensure).toHaveBeenCalledTimes(3);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(transport.ensure).toHaveBeenCalledTimes(3);
+  });
+
+  it("contains per-phase failures across ensure, sweep, and delivery with safeErrorMeta logging", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    transport.ensure.mockRejectedValueOnce(
+      Object.assign(new Error("SENSITIVE_ENSURE_SECRET"), { code: "P2024" }),
+    );
+    transport.sweep.mockRejectedValueOnce(
+      Object.assign(new Error("SENSITIVE_SWEEP_SECRET"), { code: "P2028" }),
+    );
+    transport.queryRaw.mockRejectedValueOnce(
+      Object.assign(new Error("SENSITIVE_DELIVERY_SECRET"), { code: "ECONNRESET" }),
+    );
+
+    startSessionPlanningWorker();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(transport.ensure).toHaveBeenCalledTimes(1);
+    expect(transport.sweep).toHaveBeenCalledTimes(1);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(1);
+
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[session-planning] Publication catch-up failed; inspect database and source plans.",
+      { name: "Error", code: "P2024" },
+    );
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[session-planning] Deadline sweep failed; inspect database and request state.",
+      { name: "Error", code: "P2028" },
+    );
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[session-planning] Delivery sweep failed; inspect session delivery and database status.",
+      { name: "Error", code: "ECONNRESET" },
+    );
+    const logged = JSON.stringify(errorSpy.mock.calls);
+    expect(logged).not.toContain("SENSITIVE_ENSURE_SECRET");
+    expect(logged).not.toContain("SENSITIVE_SWEEP_SECRET");
+    expect(logged).not.toContain("SENSITIVE_DELIVERY_SECRET");
+
+    // Subsequent tick recovers cleanly without stale error state.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(transport.sweep).toHaveBeenCalledTimes(2);
+    expect(transport.queryRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it("short-circuits remaining phases when stopSessionPlanningWorker is called mid-tick", async () => {
+    // 1) Stop during ensureSessionPlanningWindow -> skips sweep and deliver.
+    let releaseEnsure: (() => void) | undefined;
+    transport.ensure.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseEnsure = resolve;
+        }),
+    );
+
+    let stoppingAfterEnsure: Promise<void> | undefined;
+    try {
+      startSessionPlanningWorker();
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+      stoppingAfterEnsure = stopSessionPlanningWorker();
+      releaseEnsure?.();
+      releaseEnsure = undefined;
+      await stoppingAfterEnsure;
+    } finally {
+      releaseEnsure?.();
+      await Promise.allSettled(
+        stoppingAfterEnsure ? [stoppingAfterEnsure] : [],
+      );
+    }
+
+    expect(transport.sweep).not.toHaveBeenCalled();
+    expect(transport.queryRaw).not.toHaveBeenCalled();
+
+    // 2) Stop during sweepSessionPlanning -> skips deliver.
+    let releaseSweep: (() => void) | undefined;
+    transport.ensure.mockResolvedValueOnce(undefined);
+    transport.sweep.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseSweep = resolve;
+        }),
+    );
+
+    let stoppingAfterSweep: Promise<void> | undefined;
+    try {
+      startSessionPlanningWorker();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transport.ensure).toHaveBeenCalledTimes(2);
+      expect(transport.sweep).toHaveBeenCalledTimes(1);
+
+      stoppingAfterSweep = stopSessionPlanningWorker();
+      releaseSweep?.();
+      releaseSweep = undefined;
+      await stoppingAfterSweep;
+    } finally {
+      releaseSweep?.();
+      await Promise.allSettled(stoppingAfterSweep ? [stoppingAfterSweep] : []);
+    }
+
+    expect(transport.queryRaw).not.toHaveBeenCalled();
+  });
+
+  it("drains an active tick on stopSessionPlanningWorker and prevents future ticks", async () => {
+    // Idle stop resolves immediately.
+    await expect(stopSessionPlanningWorker()).resolves.toBeUndefined();
+
+    let finishEnsure: (() => void) | undefined;
+    transport.ensure.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishEnsure = resolve;
+        }),
+    );
+
+    let stopping: Promise<void> | undefined;
+    try {
+      startSessionPlanningWorker();
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+
+      let drained = false;
+      stopping = stopSessionPlanningWorker().then(() => {
+        drained = true;
+      });
+
+      await Promise.resolve();
+      expect(drained).toBe(false);
+
+      finishEnsure?.();
+      finishEnsure = undefined;
+      await stopping;
+      expect(drained).toBe(true);
+      expect(transport.sweep).not.toHaveBeenCalled();
+      expect(transport.queryRaw).not.toHaveBeenCalled();
+
+      // No future ticks fire after stopping.
+      await vi.advanceTimersByTimeAsync(180_000);
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+      expect(transport.sweep).not.toHaveBeenCalled();
+      expect(transport.queryRaw).not.toHaveBeenCalled();
+    } finally {
+      finishEnsure?.();
+      await Promise.allSettled(stopping ? [stopping] : []);
+    }
+  });
 });
