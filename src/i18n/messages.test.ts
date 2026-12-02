@@ -732,7 +732,7 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     expect(en.admin.nav.sections.home).toBe("Home");
     expect(en.admin.nav.sections.toDo).toBe("Action Queue");
     expect(en.admin.nav.sections.toDoReadOnly).toBe("Requests");
-    expect(en.admin.nav.sections.people).toBe("Directory");
+    expect(en.admin.nav.sections.people).toBe("Members");
     expect(en.admin.nav.sections.sessions).toBe("Sessions");
     expect(en.admin.nav.sections.setup).toBe("Configuration");
     expect(en.admin.nav.sections.reportsData).toBe("Reports & Data");

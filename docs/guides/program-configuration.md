@@ -58,15 +58,15 @@ See [approval-policy.ts](../../src/lib/approval-policy.ts).
 | Help & guides | **Help Center** (`/help`) | Top-bar **Help Center** (`/help#handbooks`, or direct `/admin/help`) for bilingual Geist PDF role handbooks |
 | Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 4-digit mailbox code → receipt popup → `/register-account` | **Action Queue → Signup Requests** (`/admin/requests`): verify demand, match by original priority |
 | Become a tutor | `/tutor-signup` (`/tutor` redirects) | **Action Queue → Tutor Applications**: assign qualified panel/chair, interview, vote and record completion |
-| Accept an invitation | `/register-account` (`/register` redirects) or signed-in **Add access** | **Directory → Registration Codes** and **Users & Roles**; codes alone never grant access without verification and review |
-| Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support, Messages, Account) | **Directory → Tutee Roster**, **Sessions → Pairings** / **Tutee Discipline**, **Action Queue → Tutee Withdrawals** |
+| Accept an invitation | `/register-account` (`/register` redirects) or signed-in **Add access** | **Members → Registration Codes** and **Users & Roles**; codes alone never grant access without verification and review |
+| Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support, Messages, Account) | **Members → Tutee Roster**, **Sessions → Pairings** / **Tutee Discipline**, **Action Queue → Tutee Withdrawals** |
 | Teach & record attendance | Unified Tutor Workspace (`/dashboard` / `/schedule`), Settings (`/settings`), Handbook (`/handbook`) | **Sessions → Attendance Submissions**, **Service Hours**, **Hour Adjustments**; **Action Queue → Attendance Flags** |
 | Schedule teaching | Tutor **Preferences** & **Pairings** tabs | **Configuration → Subjects & Levels**, **Time Slots**, **Rooms**; **Sessions → Pairings** |
-| Review subject availability | **Directory → Subject Availability** (`/admin/subject-availability`) | Admin/Head/Coordinator inspect qualifications and willingness separately (including inherited grants); availability requires active subject/level, active tutor, approved grant and explicit willingness |
+| Review subject availability | **Members → Subject Availability** (`/admin/subject-availability`) | Admin/Head/Coordinator inspect qualifications and willingness separately (including inherited grants); availability requires active subject/level, active tutor, approved grant and explicit willingness |
 | Communicate | Workspace Messages & notifications | **Home → Announcements** (fixed recipient snapshot), **Messages**; **Reports & Data → Message Supervision** (Admin/Head; see [contact controls](#message-permissions-and-supervision)) |
-| Get support | Tutee Support tab, feedback, card appeals, private messages | **Action Queue → Tutee Support** (`/admin/student-support`); **Directory → Users & Roles → User details** holds policy acceptance history |
+| Get support | Tutee Support tab, feedback, card appeals, private messages | **Action Queue → Tutee Support** (`/admin/student-support`); **Members → Users & Roles → User details** holds policy acceptance history |
 | Observe the program | `/viewer-signup` (`/viewer` redirects) → mailbox code → receipt popup → `/register-account` | Exclusive **Viewer** sees permitted summaries with private fields masked; existing accounts keep credentials/access on login |
-| Patrol rooms | `/crew-signup` (`/crew` redirects); active Crew → `/patrol` | **Directory → Crew** (applications, membership, patrol room order, patrols, corrections) |
+| Patrol rooms | `/crew-signup` (`/crew` redirects); active Crew → `/patrol` | **Members → Crew** (applications, membership, patrol room order, patrols, corrections) |
 | Publish content & policies | Homepage, Info menu, `/about`, custom pages | **Configuration → Landing Page** (including toggling `/about` between the built-in page and an editor-built custom alternative under **Pages**), **Policy Documents**; top-bar switcher → **Translations** (`/localization`) |
 | Report, audit & recover | **Reports & Data → Reports** (`/admin/history`) | Period summaries, CSV/print, **Reports & Data → Program Records**, **Academic Corrections**, **Audit Log**, **Admission Recovery**, **Database Records** |
 
@@ -229,7 +229,7 @@ Notifications**:
   accepts JSON (up to 500 offerings / 1 MB; [example](../../public/examples/course-groups.json))
   or `name,level` CSV. Removing a subject archives it without erasing history;
   levels with variants cannot be deleted.
-- **Qualifications:** Managed in **Directory → Subject Availability** and **Action Queue →
+- **Qualifications:** Managed in **Members → Subject Availability** and **Action Queue →
   Tutor Applications**. Approving a variant grants it plus all lower offered levels in
   that group at approval time (later reordering never changes past grants).
   Removing an approval source is a reversal (Admin/Head direct; Coordinator
