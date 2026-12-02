@@ -1059,11 +1059,14 @@
         "active": "Actifs",
         "pending": "En attente",
         "inactive": "Inactifs"
+      },
+      "needsAttention": {
+        "viewActivity": "Voir l’activité →"
       }
     },
     "activity": {
       "title": "Activité",
-      "subtitle": "État actuel de toutes les demandes du programme. Chaque élément renvoie à la page où vous pouvez agir.",
+      "subtitle": "Files en attente accessibles à ton rôle dans le programme. Chaque élément renvoie vers la page où le consulter ou le traiter.",
       "manage": "Gérer →",
       "counters": {
         "pendingSignups": "Inscriptions en attente",

@@ -1059,11 +1059,14 @@
         "active": "활성",
         "pending": "대기",
         "inactive": "비활성"
+      },
+      "needsAttention": {
+        "viewActivity": "활동 보기 →"
       }
     },
     "activity": {
       "title": "활동",
-      "subtitle": "프로그램 전체 요청의 현재 상태입니다. 각 항목을 클릭하면 처리 페이지로 이동합니다.",
+      "subtitle": "현재 역할로 확인할 수 있는 프로그램 내 대기 목록입니다. 각 항목은 확인하거나 처리할 수 있는 페이지로 연결됩니다.",
       "manage": "관리 →",
       "counters": {
         "pendingSignups": "대기 중인 신청",

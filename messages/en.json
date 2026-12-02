@@ -1059,11 +1059,14 @@
         "active": "Active",
         "pending": "Pending",
         "inactive": "Inactive"
+      },
+      "needsAttention": {
+        "viewActivity": "View Activity →"
       }
     },
     "activity": {
       "title": "Activity",
-      "subtitle": "Current status of every request across the program. Each item links to where you can act on it.",
+      "subtitle": "Open queues available to your role across the program. Each item links to the page where you can view or handle it.",
       "manage": "Manage →",
       "counters": {
         "pendingSignups": "Pending Signups",

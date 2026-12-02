@@ -1051,11 +1051,14 @@
         "active": "Activos",
         "pending": "Pendientes",
         "inactive": "Inactivos"
+      },
+      "needsAttention": {
+        "viewActivity": "Ver actividad →"
       }
     },
     "activity": {
       "title": "Actividad",
-      "subtitle": "Estado actual de cada solicitud del programa. Cada elemento enlaza con el lugar donde puedes gestionarlo.",
+      "subtitle": "Colas abiertas disponibles para tu rol en el programa. Cada elemento enlaza a la página donde puedes verlo o gestionarlo.",
       "manage": "Gestionar →",
       "counters": {
         "pendingSignups": "Registros pendientes",

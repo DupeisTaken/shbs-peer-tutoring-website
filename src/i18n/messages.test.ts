@@ -597,6 +597,7 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
       }
       const t = createTranslator({ locale, messages: m });
       expect(t("adminNavigation.pendingCount", { count: 3 })).toContain("3");
+      expect(m.admin.dashboard.needsAttention.viewActivity.trim()).not.toBe("");
     }
   });
 

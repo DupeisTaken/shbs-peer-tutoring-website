@@ -1059,11 +1059,14 @@
         "active": "アクティブ",
         "pending": "保留中",
         "inactive": "非アクティブ"
+      },
+      "needsAttention": {
+        "viewActivity": "活動を見る →"
       }
     },
     "activity": {
       "title": "活動",
-      "subtitle": "プログラム全体の各申請の現在の状況です。各項目から対応ページに移動できます。",
+      "subtitle": "現在の役割で確認できるプログラム内の未処理キュー一覧です。各項目から確認・対応ページへ移動できます。",
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "保留中の申請",

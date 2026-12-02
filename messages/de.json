@@ -1059,11 +1059,14 @@
         "active": "Aktiv",
         "pending": "Ausstehend",
         "inactive": "Inaktiv"
+      },
+      "needsAttention": {
+        "viewActivity": "Aktivität ansehen →"
       }
     },
     "activity": {
       "title": "Aktivität",
-      "subtitle": "Aktueller Status aller Anfragen im Programm. Jeder Eintrag verlinkt zur zugehörigen Aktionsseite.",
+      "subtitle": "Offene Warteschlangen, die für deine Rolle im Programm verfügbar sind. Jeder Eintrag führt zur Seite, auf der du ihn ansehen oder bearbeiten kannst.",
       "manage": "Verwalten →",
       "counters": {
         "pendingSignups": "Ausstehende Anmeldungen",

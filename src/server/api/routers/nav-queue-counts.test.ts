@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
+import { getDashboardTriage } from "~/server/admin/queue-counts";
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 
@@ -254,13 +255,43 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     activity: 9,
   });
 
-  // Viewer and departure observers are strictly rejected.
+  // Viewer and departure observers are strictly rejected from staff queue counts,
+  // but still receive the shared integer Pending Signups count matching Activity.
   await expect(
     callerFor("VIEWER", VIEWER_ID).admin.navQueueCounts(),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
   await expect(
     callerFor("STUDENT", DEPARTED_ID).admin.navQueueCounts(),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+  // Shared Pending Signups rule (1 unverified + 1 confirmed survey + 1 non-linked legacy = 3;
+  // excludes invalid legacy tutee and survey-linked tutee) applies to everyone.
+  for (const [role, id] of [
+    ["HEAD", HEAD_ID],
+    ["ADMIN", ADMIN_ID],
+    ["COORDINATOR", COORD_ID],
+    ["VIEWER", VIEWER_ID],
+    ["STUDENT", DEPARTED_ID],
+  ] as const) {
+    expect(await callerFor(role, id).admin.pendingSignupCount()).toEqual({
+      count: 3,
+    });
+  }
+
+  // Dashboard triage matches navQueueCounts.activity and respects role permissions.
+  const adminTriage = await getDashboardTriage(db, "ADMIN");
+  expect(adminTriage.totalOpen).toBe(adminCounts.activity);
+  expect(adminTriage.items.map((item) => item.key)).toContain("approvals");
+
+  const coordTriage = await getDashboardTriage(db, "COORDINATOR");
+  expect(coordTriage.totalOpen).toBe(coordCounts.activity);
+  expect(coordTriage.items.map((item) => item.key)).not.toContain("approvals");
+
+  expect(await getDashboardTriage(db, "VIEWER")).toEqual({
+    totalOpen: 0,
+    activeQueues: 0,
+    items: [],
+  });
 
   // Feature gates omit disabled module queues from counts and from the activity total.
   await db.programFeature.createMany({
@@ -280,4 +311,8 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     approvals: 1,
     activity: 8,
   });
+  const gatedTriage = await getDashboardTriage(db, "ADMIN");
+  expect(gatedTriage.totalOpen).toBe(8);
+  expect(gatedTriage.items.map((item) => item.key)).not.toContain("flags");
+  expect(gatedTriage.items.map((item) => item.key)).not.toContain("studentAppeals");
 });

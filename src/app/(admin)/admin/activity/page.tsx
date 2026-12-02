@@ -23,6 +23,9 @@ export default function ActivityPage() {
   const activitySummary = api.admin.activitySummary.useQuery(undefined, {
     enabled: elevated,
   });
+  const pendingSignupCount = api.admin.pendingSignupCount.useQuery(undefined, {
+    enabled: me.data != null && !elevated,
+  });
   const tutees = api.admin.tutees.useQuery();
   const apps = api.admin.tutorApplications.useQuery();
   const cards = api.admin.disciplinaryCards.useQuery();
@@ -64,7 +67,7 @@ export default function ActivityPage() {
   // Triage: every actionable queue, sized by backlog and tinted by urgency (red = a problem to
   // resolve, amber = a member-initiated request on a clock, accent = an inbound waiting to process).
   const triage: BarItem[] = [
-    ...(activitySummary.data
+    ...(elevated && activitySummary.data
       ? [
           {
             key: "unverified",
@@ -128,7 +131,7 @@ export default function ActivityPage() {
           {
             key: "signups",
             label: t("admin.activity.counters.pendingSignups"),
-            value: pendingTutees.length,
+            value: pendingSignupCount.data?.count ?? pendingTutees.length,
             tone: "teal" as const,
             href: "/admin/requests",
           },
@@ -211,14 +214,22 @@ export default function ActivityPage() {
     me.isLoading ||
     featuresQuery.isLoading ||
     (elevated && activitySummary.isLoading) ||
+    (me.data != null && !elevated && pendingSignupCount.isLoading) ||
     requiredQueries.some((q) => q.isLoading);
   const dataIncomplete =
     me.error != null ||
     featuresQuery.error != null ||
     (elevated && activitySummary.error != null) ||
+    (me.data != null && !elevated && pendingSignupCount.error != null) ||
     requiredQueries.some((q) => q.error != null);
   const dataReady = !loading && !dataIncomplete;
-  const ownedQueries = [me, featuresQuery, ...requiredQueries, ...(elevated ? [activitySummary] : [])];
+  const ownedQueries = [
+    me,
+    featuresQuery,
+    ...requiredQueries,
+    ...(elevated ? [activitySummary] : []),
+    ...(me.data != null && !elevated ? [pendingSignupCount] : []),
+  ];
   const denied = useSessionAccessDenied(...ownedQueries);
   useSessionPageScroll({ id: "activity", scope: JSON.stringify([elevated, !!features?.DISCIPLINE, !!features?.CREW]),
     ready: ownedQueries.every((query) => query.data !== undefined), enabled: !denied });
@@ -283,7 +294,11 @@ export default function ActivityPage() {
       {/* Tutee signups */}
       <Panel
         title={t("admin.activity.panels.tuteeSignups.title")}
-        count={pendingTutees.length + intakeRows.length}
+        count={
+          elevated
+            ? pendingTutees.length + intakeRows.length
+            : (pendingSignupCount.data?.count ?? pendingTutees.length)
+        }
         href="/admin/requests"
         empty={t("admin.activity.panels.tuteeSignups.empty")}
         manageLabel={t("admin.activity.manage")}

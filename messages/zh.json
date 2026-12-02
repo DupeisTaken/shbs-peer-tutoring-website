@@ -1051,11 +1051,14 @@
         "active": "活跃",
         "pending": "待处理",
         "inactive": "停用"
+      },
+      "needsAttention": {
+        "viewActivity": "查看动态 →"
       }
     },
     "activity": {
       "title": "动态",
-      "subtitle": "项目中每类请求的当前状态。每一项都链接到可以处理它的页面。",
+      "subtitle": "当前角色在项目中可查看的待处理队列。每一项都链接到可查看或处理的页面。",
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "待处理报名",

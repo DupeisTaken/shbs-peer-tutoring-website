@@ -6,13 +6,26 @@ import { parse } from "postcss";
 import { compile } from "tailwindcss";
 import { afterEach, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({
+const state = vi.hoisted((): {
+  role: "ADMIN" | "VIEWER";
+  summaryError: boolean;
+  meError: boolean;
+  featuresLoading: boolean;
+  featuresError: boolean;
+  disabledFeatureError: boolean;
+  pendingRequests: number;
+  sharedPendingSignups: number;
+  applicationStatus: string;
+  invalidBacklog: boolean;
+} => ({
+  role: "ADMIN",
   summaryError: false,
   meError: false,
   featuresLoading: false,
   featuresError: false,
   disabledFeatureError: false,
   pendingRequests: 0,
+  sharedPendingSignups: 0,
   applicationStatus: "",
   invalidBacklog: false,
 }));
@@ -36,29 +49,41 @@ vi.mock("~/trpc/react", () => ({
         useQuery: () =>
           state.meError
             ? { data: undefined, isLoading: false, error: new Error("account") }
-            : { data: { role: "ADMIN" }, isLoading: false, error: null },
+            : { data: { role: state.role }, isLoading: false, error: null },
       },
     },
     admin: {
-      activitySummary: {
-        useQuery: () =>
-          state.summaryError
-            ? { data: undefined, isLoading: false, error: new Error("summary") }
+      pendingSignupCount: {
+        useQuery: (_input?: unknown, options?: { enabled?: boolean }) =>
+          options?.enabled === false
+            ? { data: undefined, isLoading: false, error: null }
             : {
-                data: {
-                  linkedTuteeIds: [],
-                  intakeRows: [],
-                  unverified: state.pendingRequests,
-                  matching: 0,
-                  studentReviews: 0,
-                  studentAppeals: 0,
-                  accountAppeals: 0,
-                  translationDrafts: 0,
-                  approvalRequests: 0,
-                },
+                data: { count: state.sharedPendingSignups },
                 isLoading: false,
                 error: null,
               },
+      },
+      activitySummary: {
+        useQuery: (_input?: unknown, options?: { enabled?: boolean }) =>
+          options?.enabled === false
+            ? { data: undefined, isLoading: false, error: null }
+            : state.summaryError
+              ? { data: undefined, isLoading: false, error: new Error("summary") }
+              : {
+                  data: {
+                    linkedTuteeIds: [],
+                    intakeRows: [],
+                    unverified: state.pendingRequests,
+                    matching: 0,
+                    studentReviews: 0,
+                    studentAppeals: 0,
+                    accountAppeals: 0,
+                    translationDrafts: 0,
+                    approvalRequests: 0,
+                  },
+                  isLoading: false,
+                  error: null,
+                },
       },
       tutees: {
         useQuery: () => ({
@@ -158,12 +183,14 @@ import ActivityPage from "./page";
 
 afterEach(() => {
   cleanup();
+  state.role = "ADMIN";
   state.summaryError = false;
   state.meError = false;
   state.featuresLoading = false;
   state.featuresError = false;
   state.disabledFeatureError = false;
   state.pendingRequests = 0;
+  state.sharedPendingSignups = 0;
   state.applicationStatus = "";
   state.invalidBacklog = false;
 });
@@ -266,4 +293,20 @@ it("bounds the populated mobile hero grid without changing desktop columns or qu
   });
   expect(desktopMedia).toContain("(width >= 64rem)");
   expect(hero.className).not.toMatch(/\boverflow-(hidden|clip)\b/);
+});
+
+it("uses the shared pendingSignupCount for read-only observers", () => {
+  state.role = "VIEWER";
+  state.sharedPendingSignups = 14;
+  render(<ActivityPage />);
+  const hero = screen
+    .getByText("admin.activity.hero.title")
+    .closest("section")!;
+  expect(within(hero).getByText("14", { selector: "p" })).toBeTruthy();
+  expect(
+    within(hero)
+      .getByText("admin.activity.counters.pendingSignups")
+      .closest("a")
+      ?.getAttribute("href"),
+  ).toBe("/admin/requests");
 });
