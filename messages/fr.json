@@ -827,7 +827,7 @@
       "removeSelected": "Retirer {name}"
     },
     "tutors": {
-      "title": "Tuteurs",
+      "title": "Liste des tuteurs",
       "help": "L'e-mail d'un tuteur le lie à son compte de connexion lors de la première connexion. Le nom d'utilisateur (par défaut : initiale du prénom + nom de famille) est un identifiant de connexion alternatif.",
       "accountMovedNote": "La configuration du compte (liens d'invitation et statut de connexion) se trouve désormais sur la page Utilisateurs & rôles.",
       "phFirstName": "Prénom d’usage",
@@ -912,7 +912,7 @@
       }
     },
     "requests": {
-      "title": "Demandes d'inscription (élèves)",
+      "title": "Demandes d'inscription",
       "help": "Examinez les nouvelles demandes, associez les matières et suivez les élèves affectés.",
       "noTerm": "Créez d'abord une période pour pouvoir attribuer les demandes.",
       "decline": "Refuser",
@@ -953,22 +953,21 @@
     "nav": {
       "sections": {
         "home": "Accueil",
-        "toDo": "À faire",
+        "toDo": "File d'actions",
         "toDoReadOnly": "Demandes",
-        "people": "Personnes",
+        "people": "Membres",
         "sessions": "Séances",
-        "setup": "Configuration du programme",
+        "setup": "Configuration",
         "reportsData": "Rapports et données"
       },
       "links": {
         "dashboard": "Tableau de bord",
-        "activity": "Activité & demandes",
-        "history": "Historique du programme",
+        "activity": "Activité",
         "announcements": "Annonces",
         "program": "Paramètres du programme",
         "tutorRoster": "Liste des tuteurs",
         "tutorApplications": "Candidatures tuteurs",
-        "tutorRequests": "Demandes de statut de tuteur",
+        "tutorRequests": "Statut des tuteurs",
         "tutorMeetings": "Réunions tuteurs",
         "serviceHours": "Heures de service",
         "hourAdjustments": "Ajustements d'heures",
@@ -984,7 +983,7 @@
         "auditLog": "Journal d'audit",
         "usersRoles": "Utilisateurs & rôles",
         "registrationCodes": "Codes d'inscription",
-        "tuteeRequests": "Retraits de tutorés",
+        "tuteeRequests": "Départs d'élèves",
         "reports": "Rapports",
         "sessionFlags": "Signalements de présence",
         "crew": "Ronde",
@@ -1059,22 +1058,32 @@
         "active": "Actifs",
         "pending": "En attente",
         "inactive": "Inactifs"
+      },
+      "needsAttention": {
+        "viewActivity": "Voir l’activité →"
       }
     },
     "activity": {
       "title": "Activité",
-      "subtitle": "État actuel de toutes les demandes du programme. Chaque élément renvoie à la page où vous pouvez agir.",
+      "subtitle": "Files en attente accessibles à ton rôle dans le programme. Chaque élément renvoie vers la page où le consulter ou le traiter.",
       "manage": "Gérer →",
       "counters": {
         "pendingSignups": "Inscriptions en attente",
-        "openApplications": "Candidatures ouvertes",
-        "cardsToReview": "Cartes à examiner",
-        "tutorRequests": "Demandes de statut",
-        "recentSurveys": "Sondages récents",
-        "tuteeRequests": "Départs en attente",
+        "openApplications": "Candidatures de tuteurs",
+        "cardsToReview": "Cartes de discipline",
+        "tutorRequests": "Statut des tuteurs",
+        "recentSurveys": "Déclarations récentes",
+        "tuteeRequests": "Départs d'élèves",
         "sessionFlags": "Signalements de présence",
-        "crewApplications": "Candidatures Ronde",
-        "crewRequests": "Demandes Ronde"
+        "crewApplications": "Candidatures Crew",
+        "crewRequests": "Statut Crew",
+        "unverifiedSignups": "Inscriptions à vérifier",
+        "unmatchedSignups": "Inscriptions à associer",
+        "signupReviews": "Révisions d'inscription",
+        "studentAppeals": "Recours d'élèves",
+        "accountAppeals": "Recours de compte",
+        "translationDrafts": "Brouillons de traduction",
+        "approvals": "Actions de gestion"
       },
       "panels": {
         "tuteeSignups": {
@@ -1098,8 +1107,8 @@
           "tutor": "tuteur"
         },
         "surveys": {
-          "title": "Sondages de présence récents",
-          "empty": "Aucun sondage pour l'instant.",
+          "title": "Déclarations de présence récentes",
+          "empty": "Aucune déclaration pour l'instant.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1157,7 +1166,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "Heures de service des tuteurs",
+      "title": "Heures de service",
       "subtitleMonthly": "Heures de service par tuteur.",
       "scope": "Semestre en cours · {label}",
       "viewHistory": "Voir l'historique →",
@@ -1449,7 +1458,7 @@
       "kindCrew": "Ronde"
     },
     "tutorRequests": {
-      "title": "Demandes de statut de tuteur",
+      "title": "Statut des tuteurs",
       "help": "Demandes de changement d'adhésion initiées par les tuteurs. Les demandes de retrait ne peuvent être approuvées qu'après une semaine de délai de réflexion ; les demandes de réintégration peuvent être examinées immédiatement et prennent effet après approbation.",
       "kind": {
         "OPT_OUT": "Retrait",
@@ -1782,7 +1791,7 @@
       "tutorTitle": "Politique des tuteurs"
     },
     "adjustments": {
-      "title": "Ajustements d'heures des tuteurs",
+      "title": "Ajustements d'heures",
       "subtitle": "Ajoutez des heures supplémentaires ou appliquez une pénalité (déduction) à un tuteur pour un mois donné. (Les cartes jaunes/rouges des élèves se trouvent sous Discipline des élèves.)",
       "form": {
         "tutorPlaceholder": "Tuteur…",
@@ -1967,7 +1976,7 @@
       "tableEmpty": "Aucune carte pour l'instant."
     },
     "tuteeRequests": {
-      "title": "Départs & retraits",
+      "title": "Départs d'élèves",
       "help": "Départs de tutorés (relayés par un tuteur, avec 7 jours pour se rétracter) et tutorés actuellement retirés (départ volontaire ou retrait disciplinaire).",
       "kind": {
         "VOLUNTARY": "Départ",
@@ -5496,7 +5505,7 @@
     "requirementsHelp": "Exigences des champs et paramètres e-mail"
   },
   "courseGroups": {
-    "title": "Subjects & Levels",
+    "title": "Matières & niveaux",
     "intro": "Configure a subject group once, then choose the levels it offers.",
     "levels": "Level scale",
     "direction": "Beginner → Advanced",
@@ -7717,7 +7726,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "Enregistrements de base",
-    "title": "Inspecteur de base de données",
+    "title": "Enregistrements de base",
     "intro": "Consultez les valeurs enregistrées pour identifier une cible de récupération. Cet espace est en lecture seule ; les champs sensibles et tables non pris en charge restent restreints.",
     "rawHelp": "Valeurs enregistrées autorisées. Les champs omis ne sont pas reconstitués.",
     "reference": "Référence CLI du dossier",

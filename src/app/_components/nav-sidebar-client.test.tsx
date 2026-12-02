@@ -149,7 +149,7 @@ it("renders accessible pending-count badges only for positive counts and omits z
   const todoSections = [
     {
       key: "toDo",
-      title: "To Do",
+      title: "Action Queue",
       items: [
         {
           href: "/admin/requests",
@@ -168,7 +168,7 @@ it("renders accessible pending-count badges only for positive counts and omits z
         },
         {
           href: "/admin/activity",
-          label: "Activity & Requests",
+          label: "Activity",
           countKey: "activity" as const,
         },
       ],
@@ -214,7 +214,7 @@ it("renders accessible pending-count badges only for positive counts and omits z
   ).toBe("Management Actions");
   // Counts > 99 cap visual display at 99+ while exposing the full accessible count.
   const activityLink = screen.getByRole("link", {
-    name: "Activity & Requests (120 pending)",
+    name: "Activity (120 pending)",
   });
   expect(activityLink.textContent).toContain("99+");
 });

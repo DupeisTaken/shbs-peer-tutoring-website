@@ -470,6 +470,16 @@ export const adminRouter = createTRPCRouter({
     getNavQueueCounts(ctx.db, ctx.session.role),
   ),
 
+  /**
+   * Aggregate pending-signup count using Activity's shared rule (excludes flagged-invalid
+   * records and survey-linked legacy tutees). Returns only the integer total so both staff
+   * and read-only observers see the same Pending Signups figure across Dashboard and Activity
+   * without exposing private intake details.
+   */
+  pendingSignupCount: viewerProcedure.query(async ({ ctx }) => ({
+    count: (await getPendingSignupSummary(ctx.db)).pendingSignupsCount,
+  })),
+
   // --------------------------------------------------------------------------
   // Reference lists
   // --------------------------------------------------------------------------

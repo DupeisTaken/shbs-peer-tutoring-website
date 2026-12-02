@@ -1459,7 +1459,7 @@ export const participantArticles: HelpArticle[] = [
         screenshot: "policy",
         focus: t(
           "Opened policy document, scroll area and agreement controls",
-          "已打开的政策文档、滚动区域及同意控件",
+          "已打开的政策文件、滚动区域及同意控件",
         ),
       },
       {
