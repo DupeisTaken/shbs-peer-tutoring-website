@@ -85,7 +85,7 @@
     "chooseLearner": "Choose a tutee",
     "scopeHelp": "One changes only the selected tutee’s dated session. All requires agreement to the latest time from everyone.",
     "location": "Location",
-    "locationUnavailable": "Room unavailable. Refresh the current details before agreeing.",
+    "locationUnavailable": "Room unavailable or unassigned (non-binding — the tutor can use another available space).",
     "sameRoom": "Keep the planned room",
     "online": "Online",
     "noRoom": "No physical room",
@@ -157,7 +157,11 @@
     "automaticRoom": "In person — room assigned automatically",
     "checkingLocation": "Checking time and location…",
     "allocationFailed": "Could not confirm this time and location. Check the current session, try another time or Online, then review again.",
-    "roomReviewHelp": "This room is checked again when you send. If unavailable, review a new assignment.",
+    "roomReviewHelp": "Room assignments are suggested and non-binding. If the room is occupied, the tutor can use another available classroom or space.",
+    "roomUnavailablePrompt": "No classroom is currently available at this time. You can still proceed—the tutor may need to host the session in another space outside of classrooms or find an available classroom.",
+    "oddTimeWarning": "This time ({start}–{end}) is outside typical daytime hours (06:00–22:00). Confirm that you intend to schedule at this time.",
+    "oddTimeConfirm": "I intend to schedule this session at {start}–{end}.",
+    "attendanceOddTimeWarning": "The entered time ({start}–{end}) is outside typical daytime hours (06:00–22:00). Confirm that this is the time you intend to submit.",
     "tutoringPaused": "Regular tutoring paused",
     "tutoringPausedHelp": "This regular session is paused. Attendance is not required. Arrange an exception only with affirmative agreement from every participant.",
     "arrangeException": "Arrange Exception",
@@ -178,7 +182,24 @@
     "cancellationRequested": "Cancellation requested. The extra session stays scheduled until agreement.",
     "cancellationRequestedRefreshFailed": "Cancellation requested, but details could not be refreshed. Refresh only; do not send the request again.",
     "cancellationHelp": "This request concerns only the selected tutees’ extra session. The weekly arrangement stays the same.",
-    "cancellationExplicitHelp": "Cancelling this session requires explicit agreement from every participant before it starts. Silence does not accept this cancellation request."
+    "cancellationExplicitHelp": "Cancelling this session requires explicit agreement from every participant before it starts. Silence does not accept this cancellation request.",
+    "warningPopupTitle": "Confirm Attendance Submission",
+    "warningPopupIntro": "You are submitting attendance for {subjects} ({date} {start}–{end}).",
+    "warningPopupHoldNote": "If you submit, this session’s service hours will be set to 0 pending admin review, and both you and management will be notified.",
+    "warningPopupQuestion": "Are you sure you want to submit?",
+    "warningPopupEdit": "Edit",
+    "warningPopupSubmit": "Submit",
+    "warningReason": {
+      "stale_cohort_version": "The dated session schedule changed while you were recording attendance.",
+      "source_changed": "The underlying pairing roster or weekly schedule changed.",
+      "session_date_mismatch": "The submitted date or pairing differs from the planned session.",
+      "group_needs_repair": "This combined pairing group needs repair.",
+      "room_missing": "The selected room no longer exists (it will be saved without a room).",
+      "overlapping_attendance": "This session overlaps with another saved attendance block on the same date.",
+      "overlapping_attendance_detail": "This session overlaps with {session}.",
+      "unusual_duration": "The entered session duration is unusually long (over 135 minutes, 3× a regular 45-minute session).",
+      "roster_mismatch": "The submitted tutee list differs from the current active roster."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "Opening saved for {name}.",
@@ -2191,7 +2212,8 @@
       },
       "resolved": "Reviewed by {name} · {date}",
       "queued": "Decision submitted for approval",
-      "refreshFailed": "The decision was saved. Refresh the records to see the latest review state."
+      "refreshFailed": "The decision was saved. Refresh the records to see the latest review state.",
+      "submissionWarningFallback": "Attendance submitted with review warnings (service hours set to 0 pending review)."
     },
     "landing": {
       "pageAddress": "Page address",

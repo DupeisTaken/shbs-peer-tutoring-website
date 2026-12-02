@@ -85,7 +85,7 @@
     "chooseLearner": "학습 파트너 선택",
     "scopeHelp": "한 명을 선택하면 해당 학습 파트너의 이번 일정만 변경합니다. 전체 변경은 최신 시간에 대한 모든 사람의 동의가 필요합니다.",
     "location": "장소",
-    "locationUnavailable": "교실 정보를 확인할 수 없습니다. 동의하기 전에 최신 정보를 새로 고침하세요.",
+    "locationUnavailable": "강의실을 사용할 수 없거나 미배정 상태입니다(비구속 — 다른 빈 공간을 이용할 수 있습니다).",
     "sameRoom": "계획된 교실 유지",
     "online": "온라인",
     "noRoom": "실제 교실 없음",
@@ -157,7 +157,11 @@
     "automaticRoom": "대면 — 강의실 자동 배정",
     "checkingLocation": "시간과 장소 확인 중…",
     "allocationFailed": "시간과 장소를 확인할 수 없습니다. 현재 수업을 확인하고 다른 시간이나 온라인을 선택한 후 다시 검토하세요.",
-    "roomReviewHelp": "전송할 때 강의실을 다시 확인합니다. 사용할 수 없으면 새 배정을 검토하세요.",
+    "roomReviewHelp": "강의실 배정은 참고용이며 구속력이 없습니다. 사용 중인 경우 다른 빈 강의실이나 공간을 이용할 수 있습니다.",
+    "roomUnavailablePrompt": "이 시간대에 비어 있는 강의실이 없습니다. 계속 진행할 수 있으며, 강의실 외 다른 공간에서 진행하거나 빈 강의실을 찾아 진행할 수 있습니다.",
+    "oddTimeWarning": "이 시간({start}–{end})은 일반 주간 시간대(06:00–22:00) 밖입니다. 이 시간으로 예약하려는 것이 맞는지 확인하세요.",
+    "oddTimeConfirm": "{start}–{end} 시간으로 이 세션을 예약하려는 것이 맞습니다.",
+    "attendanceOddTimeWarning": "입력한 시간({start}–{end})은 일반 주간 시간대(06:00–22:00) 밖입니다. 이대로 제출하려는 것이 맞는지 확인하세요.",
     "tutoringPaused": "정규 튜터링 일시 중단",
     "tutoringPausedHelp": "이 정규 일정은 일시 중단되었습니다. 출석 의무가 없습니다. 예외 일정에는 모든 참여자의 명시적인 동의가 필요합니다.",
     "arrangeException": "예외 일정 조정",
@@ -178,7 +182,24 @@
     "cancellationRequested": "취소를 요청했습니다. 합의할 때까지 추가 세션은 예정대로 유지됩니다.",
     "cancellationRequestedRefreshFailed": "취소를 요청했지만 세부 정보를 새로 고치지 못했습니다. 다시 보내지 말고 새로 고침만 하세요.",
     "cancellationHelp": "이 요청은 선택한 참여자의 추가 세션에만 해당합니다. 정기 주간 일정은 그대로 유지됩니다.",
-    "cancellationExplicitHelp": "이 세션을 취소하려면 시작 전에 모든 참여자의 명시적 동의가 필요합니다. 무응답은 취소 요청에 대한 동의로 간주되지 않습니다."
+    "cancellationExplicitHelp": "이 세션을 취소하려면 시작 전에 모든 참여자의 명시적 동의가 필요합니다. 무응답은 취소 요청에 대한 동의로 간주되지 않습니다.",
+    "warningPopupTitle": "출석 제출 확인",
+    "warningPopupIntro": "{subjects}({date} {start}–{end}) 출석을 제출하려고 합니다.",
+    "warningPopupHoldNote": "제출하면 관리자 검토가 완료될 때까지 이 세션의 봉사 시간이 0으로 설정되며, 본인과 관리자 모두에게 알림이 전송됩니다.",
+    "warningPopupQuestion": "정말 제출하시겠습니까?",
+    "warningPopupEdit": "수정",
+    "warningPopupSubmit": "제출",
+    "warningReason": {
+      "stale_cohort_version": "출석을 기록하는 동안 이 세션의 날짜 일정이 변경되었습니다.",
+      "source_changed": "연결된 페어링 명단 또는 주간 일정이 변경되었습니다.",
+      "session_date_mismatch": "제출한 날짜 또는 페어링이 예정된 세션과 다릅니다.",
+      "group_needs_repair": "이 통합 페어링 그룹은 정비가 필요합니다.",
+      "room_missing": "선택한 교실이 더 이상 존재하지 않습니다(교실 미지정으로 저장됩니다).",
+      "overlapping_attendance": "이 세션은 같은 날 저장된 다른 출석 시간과 겹칩니다.",
+      "overlapping_attendance_detail": "이 세션은 {session}과(와) 겹칩니다.",
+      "unusual_duration": "입력한 세션 시간이 비정상적으로 깁니다(135분 초과, 정규 45분 세션의 3배).",
+      "roster_mismatch": "제출한 학생 명단이 현재 활성 명단과 다릅니다."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "{name}의 시작 시간을 저장했습니다.",
@@ -2191,7 +2212,8 @@
       },
       "resolved": "검토자: {name} · {date}",
       "queued": "승인을 위해 결정을 제출했습니다",
-      "refreshFailed": "결정이 저장되었습니다. 최신 검토 상태를 보려면 기록을 새로 고침하세요."
+      "refreshFailed": "결정이 저장되었습니다. 최신 검토 상태를 보려면 기록을 새로 고침하세요.",
+      "submissionWarningFallback": "검토 경고가 포함된 출석이 제출되었습니다(검토 완료 전까지 봉사 시간은 0으로 설정됩니다)."
     },
     "landing": {
       "pageAddress": "페이지 주소",

@@ -235,19 +235,23 @@ export function SessionFlagBoard() {
                   })}
                 </p>
                 <p className="mt-1 text-sm">
-                  {t("discrepancy", {
-                    observed: flag.observed,
-                    expected: flag.expected,
-                  })}
+                  {flag.expected < 0
+                    ? (flag.decisionNote ?? t("submissionWarningFallback"))
+                    : t("discrepancy", {
+                        observed: flag.observed,
+                        expected: flag.expected,
+                      })}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <TableDetails title={`${tutorLabel(flag)} · ${flag.subject}`}>
                   <p>
-                    {t("discrepancy", {
-                      observed: flag.observed,
-                      expected: flag.expected,
-                    })}
+                    {flag.expected < 0
+                      ? (flag.decisionNote ?? t("submissionWarningFallback"))
+                      : t("discrepancy", {
+                          observed: flag.observed,
+                          expected: flag.expected,
+                        })}
                   </p>
                   <p>{t(`states.${flag.state}`)}</p>
                   {flag.decisionNote && (

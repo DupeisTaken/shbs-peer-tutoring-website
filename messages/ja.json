@@ -85,7 +85,7 @@
     "chooseLearner": "学習者を選択",
     "scopeHelp": "1人の場合はその学習者の今回の予定だけを変更します。全員の場合は最新の時間への全員の同意が必要です。",
     "location": "場所",
-    "locationUnavailable": "教室の情報を確認できません。同意する前に最新の詳細を再読み込みしてください。",
+    "locationUnavailable": "教室が利用できないか未割り当てです（非拘束 — 別の空きスペースを利用できます）。",
     "sameRoom": "予定の教室を維持",
     "online": "オンライン",
     "noRoom": "教室を使用しない",
@@ -157,7 +157,11 @@
     "automaticRoom": "対面 — 教室を自動割り当て",
     "checkingLocation": "日時と場所を確認中…",
     "allocationFailed": "日時と場所を確認できませんでした。現在のセッションを確認し、別の時間またはオンラインを選んで再確認してください。",
-    "roomReviewHelp": "送信時に教室を再確認します。利用できない場合は、新しい割り当てを確認してください。",
+    "roomReviewHelp": "教室の割り当ては目安であり、拘束力はありません。使用中の場合は別の空き教室やスペースを利用できます。",
+    "roomUnavailablePrompt": "この時間帯に空いている教室はありません。このまま続行できます—教室以外の場所で開催するか、空いている教室を見つけて実施してください。",
+    "oddTimeWarning": "この時間（{start}–{end}）は通常の日中時間帯（06:00–22:00）外です。この時間帯で予定してよいか確認してください。",
+    "oddTimeConfirm": "{start}–{end} でこのセッションを予定することを確認します。",
+    "attendanceOddTimeWarning": "入力された時間（{start}–{end}）は通常の日中時間帯（06:00–22:00）外です。このまま提出してよいか確認してください。",
     "tutoringPaused": "通常の指導は休止中",
     "tutoringPausedHelp": "この通常予定は休止中です。出席は不要です。例外の実施には参加者全員の明示的な同意が必要です。",
     "arrangeException": "例外の指導を調整",
@@ -178,7 +182,24 @@
     "cancellationRequested": "キャンセルを依頼しました。合意が成立するまで追加セッションの予定は維持されます。",
     "cancellationRequestedRefreshFailed": "キャンセルを依頼しましたが、詳細を更新できませんでした。再送信せず、更新のみ行ってください。",
     "cancellationHelp": "この依頼は選択した参加者の追加セッションのみが対象です。毎週の予定は変わりません。",
-    "cancellationExplicitHelp": "このセッションのキャンセルには、開始前に参加者全員の明示的な同意が必要です。未回答はキャンセルへの同意とみなされません。"
+    "cancellationExplicitHelp": "このセッションのキャンセルには、開始前に参加者全員の明示的な同意が必要です。未回答はキャンセルへの同意とみなされません。",
+    "warningPopupTitle": "出席提出の確認",
+    "warningPopupIntro": "{subjects}（{date} {start}–{end}）の出席を提出しようとしています。",
+    "warningPopupHoldNote": "提出すると、管理者の確認が完了するまでこのセッションの奉仕時間は 0 に設定され、あなたと管理者の双方に通知されます。",
+    "warningPopupQuestion": "本当に提出しますか？",
+    "warningPopupEdit": "編集",
+    "warningPopupSubmit": "提出",
+    "warningReason": {
+      "stale_cohort_version": "出席を記録している間にこのセッションの日程予定が変更されました。",
+      "source_changed": "元のペアリング名簿または週間スケジュールが変更されました。",
+      "session_date_mismatch": "提出された日付またはペアリングが予定されたセッションと一致しません。",
+      "group_needs_repair": "この統合ペアリンググループには修復が必要です。",
+      "room_missing": "選択した教室は既に存在しません（教室未設定で保存されます）。",
+      "overlapping_attendance": "このセッションは同日に保存済みの別の出席時間帯と重複しています。",
+      "overlapping_attendance_detail": "このセッションは {session} と重複しています。",
+      "unusual_duration": "入力されたセッション時間が異常に長くなっています（135分超、通常の45分セッションの3倍）。",
+      "roster_mismatch": "提出された受講生リストが現在の在籍名簿と異なります。"
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -2191,7 +2212,8 @@
       },
       "resolved": "確認者：{name} · {date}",
       "queued": "決定を承認申請しました",
-      "refreshFailed": "決定を保存しました。記録を更新して最新の審査状況を確認してください。"
+      "refreshFailed": "決定を保存しました。記録を更新して最新の審査状況を確認してください。",
+      "submissionWarningFallback": "確認が必要な警告付きで出席が提出されました（確認完了まで奉仕時間は 0 になります）。"
     },
     "landing": {
       "pageAddress": "ページアドレス",

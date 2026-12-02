@@ -1791,18 +1791,35 @@ describe("automatic dated-room review", () => {
       roomId: "blocked-only",
       roomName: "B",
       online: false,
+      roomUnavailable: false,
+      oddTime: false,
     });
     expect(await db.sessionPlanningRequest.count()).toBe(0);
     expect(await db.sessionPlanningOffer.count()).toBe(0);
     expect(await db.sessionPlanningSuggestion.count()).toBe(0);
     expect(await db.sessionPlanCohort.count()).toBe(before);
   });
-  it("fails without physical rooms but permits an explicit Online proposal", async () => {
-    await expect(preview()).rejects.toThrow("No room is available");
+  it("falls back to non-binding no-room prompt without physical rooms, flags odd hours, and permits Online", async () => {
+    expect(await preview()).toEqual({
+      roomId: null,
+      roomName: null,
+      online: false,
+      roomUnavailable: true,
+      oddTime: false,
+    });
+    expect(await preview({ startMin: 60 })).toEqual({
+      roomId: null,
+      roomName: null,
+      online: false,
+      roomUnavailable: true,
+      oddTime: true,
+    });
     expect(await preview({ online: true })).toEqual({
       roomId: null,
       roomName: null,
       online: true,
+      roomUnavailable: false,
+      oddTime: false,
     });
   });
   it("does not release the original lesson for an extra and denies unrelated actors", async () => {
@@ -1818,7 +1835,7 @@ describe("automatic dated-room review", () => {
       preview({ expectedVersion: cohort.version + 1 }),
     ).rejects.toThrow("session changed");
   });
-  it("rechecks the reviewed room at submission without silently substituting another room", async () => {
+  it("treats room assignments as non-binding on submission while still preferring open rooms in preview", async () => {
     await db.room.createMany({
       data: [
         { id: "room-a", name: "A" },
@@ -1852,11 +1869,48 @@ describe("automatic dated-room review", () => {
         tutees: { create: { tuteeId: "race-other-tutee" } },
       },
     });
+    expect((await preview()).roomId).toBe("room-b");
     const cohort = await source();
+    const created = await proposeSession(db, tutor, {
+      ...time(),
+      roomId: allocation.roomId,
+      cohortId: cohort.id,
+      expectedVersion: cohort.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+      kind: "EXTRA",
+    });
+    expect(created.id).toBeTruthy();
+    expect(await db.sessionPlanningRequest.count()).toBe(1);
+  });
+  it("allows queueing multiple non-overlapping extra sessions while still blocking overlapping extras", async () => {
+    const cohort = await source();
+    const first = await proposeSession(db, tutor, {
+      date: "2026-11-03",
+      startMin: 900,
+      online: true,
+      cohortId: cohort.id,
+      expectedVersion: cohort.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+      kind: "EXTRA",
+    });
+    const second = await proposeSession(db, tutor, {
+      date: "2026-11-04",
+      startMin: 900,
+      online: true,
+      cohortId: cohort.id,
+      expectedVersion: cohort.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+      kind: "EXTRA",
+    });
+    expect(second.id).not.toBe(first.id);
     await expect(
       proposeSession(db, tutor, {
-        ...time(),
-        roomId: allocation.roomId,
+        date: "2026-11-03",
+        startMin: 915,
+        online: true,
         cohortId: cohort.id,
         expectedVersion: cohort.version,
         clientKey: randomUUID(),
@@ -1864,8 +1918,6 @@ describe("automatic dated-room review", () => {
         kind: "EXTRA",
       }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
-    expect(await db.sessionPlanningRequest.count()).toBe(0);
-    expect((await preview()).roomId).toBe("room-b");
   });
   it("allocates suggestions and current counteroffers without recording a response", async () => {
     await db.room.create({ data: { id: "room", name: "Room" } });
@@ -3022,23 +3074,15 @@ describe("publication and scoped attendance", () => {
     const before = await db.sessionPlanParticipant.findUniqueOrThrow({
       where: { id: participantId },
     });
-    // The ordinary room was released while the lesson was tombstoned. The
-    // learner's exact prior agreement still retains that room independently;
-    // a competing dated physical booking in that room prevents restoration until cleared.
+    // The ordinary room was released while the lesson was tombstoned. Physical rooms are
+    // non-binding, while a competing dated commitment for the same learner prevents
+    // restoration until cleared.
     await db.pairing.update({
       where: { id: "planning-pairing" },
       data: { roomId: null, roomMode: "NONE" },
     });
     await db.tutor.create({
       data: { id: "tombstone-other-tutor", englishName: "Competing Tutor" },
-    });
-    await db.tutee.create({
-      data: {
-        id: "tombstone-other-tutee",
-        englishName: "Competing Learner",
-        status: "ACTIVE",
-        intakeTermId: "planning-term",
-      },
     });
     const competingPlan = await db.sessionPlan.create({
       data: {
@@ -3068,7 +3112,7 @@ describe("publication and scoped attendance", () => {
       data: {
         planId: competingPlan.id,
         cohortId: competingCohort.id,
-        tuteeId: "tombstone-other-tutee",
+        tuteeId: "planning-one",
         status: "SCHEDULED",
         scheduleOverride: true,
       },

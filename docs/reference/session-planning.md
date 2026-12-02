@@ -139,19 +139,27 @@ the participant directly. This introduces no arbitrary-subset agreement model.
 
 In-person proposals, suggestions and counteroffers call `previewLocation` when
 Review is selected. This authorized read takes the normal period/planning fences,
-checks current cohort/request versions and applicable participant ownership, then
-uses the existing dated conflict validator. It prefers a usable existing room,
-then program order, name and ID. Published cohorts, pending offers,
-calendar-mapped recurrence and shared participant conflicts remain authoritative.
-Online is an explicit alternative; unavailable rooms never silently become Online.
+checks current cohort/request versions, participant ownership, and participant/time
+conflicts first, then looks for an unoccupied room (preferring a usable existing
+room, then program order, name and ID). Published cohorts, pending offers,
+calendar-mapped recurrence and shared participant conflicts remain authoritative for
+**tutor and tutee time overlaps** (including preventing overlapping queued extra
+sessions while allowing multiple non-overlapping `EXTRA` requests from the same
+source). Physical room assignments are **non-binding**: if no classroom is free,
+`previewLocation` returns `roomId: null` with `roomUnavailable: true` so the review
+screen prompts the tutor/tutee that another space outside of classrooms or an
+available classroom may be needed without blocking submission. Online remains an
+explicit alternative; unavailable rooms never silently become Online. Unusual hours
+(outside 06:00–22:00) return `oddTime: true` and require an intent confirmation
+prompt before sending.
 
 The preview creates no reservation, request, response, receipt or notification.
-Review shows the concrete room. Submission passes that exact room through the
-existing locked write validator; a newly occupied/deleted room rejects the write
-without substituting another location. Edit and Review again to obtain a new room.
-Existing explicit-room and no-room historical evidence is unchanged. A formalized
-suggestion carries agreement forward only if date, time, room and Online status
-still match; changed automatic allocation requires fresh agreement.
+Review shows the suggested room (or unassigned space prompt). Because room
+assignments are non-binding, a concurrently occupied room does not block submission
+or agreement, and a removed room falls back to `roomId: null` rather than failing
+the write. Existing explicit-room and no-room historical evidence is unchanged. A
+formalized suggestion carries agreement forward only if date, time, room and Online
+status still match; changed automatic allocation requires fresh agreement.
 
 ## Publication and existing data
 
@@ -592,12 +600,26 @@ lessons acquire no scheduling authority from this query.
 ## Attendance and permissions
 
 The tutor agenda owns the retained wide attendance dialog. Its input identifies
-the cohort and expected version. The server locks and validates the cohort, checks
-its exact participant/subject snapshot, and records actual clocks. Extra and
-rescheduled provenance comes from planning, while tutor/tutee attendance outcomes
-remain explicit. A cohort-based immutable receipt prevents changed clocks from
-earning a second credit; exact retries replay the original result. Planned records
-do not inherit mutable catalog-slot links.
+the cohort and expected version. Active tutors can open and submit attendance on
+unrecorded scheduled cohorts starting once the planned session date begins
+(`00:00` in the program timezone), with no time-of-day warning; submissions before
+the planned session date and submissions for unscheduled, cancelled, paused, or
+suppressed sessions remain blocked. Before saving, the form checks
+`tutor.checkAttendanceWarnings` (and checks for manually edited odd hours outside
+`06:00–22:00`) and displays a confirmation popup with **Edit** and **Submit**
+actions whenever a warning applies (such as an overlapping saved session, an
+unusually long duration over 135 minutes (3× a regular 45-minute session), a
+missing room, a stale cohort version, or roster/schedule drift). When a submission with review warnings is confirmed for a
+session of at least 5 minutes, its service hours are automatically held at `0`
+(`shFactor = 0`, `shCount = 0`), a `PENDING` `SessionFlag` is created for admin
+review on `/admin/session-flags`, and both management and the submitting tutor
+receive an `attendance_review_warning` notification; sessions shorter than 5
+minutes do not trigger admin review warnings. Dismissing a submission-warning
+flag restores the computed service hours on the session. Extra and rescheduled
+provenance still comes from planning, while tutor/tutee attendance outcomes
+remain explicit. A cohort-based immutable receipt still prevents changed clocks
+from earning a second credit on an already-recorded cohort; exact retries replay
+the original result. Planned records do not inherit mutable catalog-slot links.
 
 Legacy attendance payloads and historical corrections remain compatible. They are
 not exposed as a generic future-planning form. Combining unrelated dated cohorts
