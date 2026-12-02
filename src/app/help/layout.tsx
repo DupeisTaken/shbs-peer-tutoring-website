@@ -138,6 +138,7 @@ export default async function HelpLayout({
     <div className="min-h-screen">
       <PublicHeader
         href="/"
+        showBack
         title={t("helpNav.title")}
         linkTitle={t("common.backToMain")}
         skipLabel={t("common.skipToContent")}

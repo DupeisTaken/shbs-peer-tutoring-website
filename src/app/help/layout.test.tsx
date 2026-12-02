@@ -20,12 +20,14 @@ vi.mock("~/app/_components/public-header", () => ({
     href = "/",
     title,
     navigation,
+    showBack,
   }: {
     href?: string;
     title?: string;
     navigation?: React.ReactNode;
+    showBack?: boolean;
   }) => (
-    <header data-header="public">
+    <header data-header="public" data-show-back={showBack ? "true" : "false"}>
       <a href={href}>{title}</a>
       {navigation}
     </header>
@@ -79,8 +81,8 @@ it("uses PublicHeader for visitors and suspended accounts", async () => {
   mocks.auth.mockResolvedValue(null);
   const { unmount } = render(await HelpLayout({ children: <p>Content</p> }));
   expect(
-    document.querySelector('[data-header="public"]'),
-  ).toBeTruthy();
+    document.querySelector('[data-header="public"]')?.getAttribute("data-show-back"),
+  ).toBe("true");
   expect(
     screen.getByRole("link", { name: "helpNav.title" }).getAttribute("href"),
   ).toBe("/");
