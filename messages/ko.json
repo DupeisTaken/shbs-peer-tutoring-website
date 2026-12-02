@@ -3530,6 +3530,13 @@
     "current": "Current Request",
     "processed": "종료",
     "notFlaggedInvalid": "무효 표시 없음",
+    "requestFilterLabel": "신청 필터",
+    "requestFilter": {
+      "open": "유효",
+      "unverified": "미인증",
+      "invalid": "무효",
+      "all": "전체"
+    },
     "loading": "Loading requests…",
     "noActive": "You have no active confirmed request for this quarter. Check your email if you have just submitted.",
     "newRequest": "Submit a new request",

@@ -122,8 +122,13 @@ see [name-field reference](../reference/name-fields.md).
 - **Program Settings tabs:** **Recruitment and Refresh**, **Account Settings**,
   **Deployment Configurations**, and **Optional Features**. Grouping never combines
   independent save operations or broadens authorization.
-- **Invalidity filters:** Default to **Active** (not marked invalid), followed by
-  **Invalid** and **All**.
+- **Invalidity and queue filters:** Default to active/verified entries (excluding
+  unverified and flagged-invalid records). When a queue filters by closely related
+  states such as verification and invalidity, combine them into one compact
+  mutually-exclusive `FilterToolbar` row (for example, **Open**, **Unverified**,
+  **Invalid**, **All**) instead of stacking separate filter toolbars. Keep pending
+  review queues unfiltered and reconcile direct notification links to **All** so
+  targeted records remain reachable.
 - **Blur-save groups and file pickers:** Place one shared save-boundary explanation
   above blur-save fields (linked via `aria-describedby`), and keep compact file
   pickers with the selected filename beside them.

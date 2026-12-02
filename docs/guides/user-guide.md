@@ -454,9 +454,10 @@ In **Scheduling & Records → Subjects & Levels**, use the **Offered Course Cata
 - **Needs review:** pending decisions, including invalidity appeals.
 - **Closed:** closed/declined requests, invalid entries, and completed review history.
 
-**Validity & invalidity notices:**
+**Filtering & invalidity notices:**
 
-- Click **Flag invalid** with a submitter-safe reason (Admin/Head apply; Coordinators propose) to block processing without deleting records or imposing discipline. Filter with **Request validity** (`All`, `Not flagged invalid`, `Invalid`).
+- Filter the queue with **Request filter** (`Open`, `Unverified`, `Invalid`, `All`), defaulting to **Open** (verified, non-invalid requests) so unverified and invalid entries stay hidden until selected. Pending decisions under **Needs review** and direct notification links remain reachable.
+- Click **Flag invalid** with a submitter-safe reason (Admin/Head apply; Coordinators propose) to block processing without deleting records or imposing discipline.
 - Each applied flag, clear, or reflag queues an essential email to the request's address (independent of optional email switches). Unverified recipients see only request kind and submission time; request-specific mailbox verification permits the reason.
 - **Review invalid flag** shows delivery state (`Blocked`, `Sending`, `Sent`, failed retry up to 5 attempts) and any submitted appeal. Admin/Head accept appeals (clearing the flag with original priority) or finally reject them (closing the active survey request). Tutor applications and legacy tutee requests include a 90-day private appeal link in the invalidity email.
 - **Clear invalid flag** returns an open request to matching/assigned without altering assignments, priority, or verification deadlines.

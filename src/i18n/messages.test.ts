@@ -128,6 +128,11 @@ describe("UI recovery and persistent field labels", () => {
     "crew.patrol.statusLabel",
     "crew.patrol.noteLabel",
     "crew.patrol.optOut.reasonLabel",
+    "workflow.requestFilterLabel",
+    "workflow.requestFilter.open",
+    "workflow.requestFilter.unverified",
+    "workflow.requestFilter.invalid",
+    "workflow.requestFilter.all",
   ];
   function messageAt(messages: unknown, path: string): unknown {
     let value = messages;

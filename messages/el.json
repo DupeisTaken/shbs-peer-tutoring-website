@@ -3530,6 +3530,13 @@
     "current": "Current Request",
     "processed": "Κλειστά",
     "notFlaggedInvalid": "Χωρίς επισήμανση ακυρότητας",
+    "requestFilterLabel": "Φίλτρο αιτήσεων",
+    "requestFilter": {
+      "open": "Ανοιχτές",
+      "unverified": "Μη επαληθευμένες",
+      "invalid": "Άκυρες",
+      "all": "Όλες"
+    },
     "loading": "Loading requests…",
     "noActive": "You have no active confirmed request for this quarter. Check your email if you have just submitted.",
     "newRequest": "Submit a new request",

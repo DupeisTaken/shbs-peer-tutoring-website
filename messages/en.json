@@ -3530,6 +3530,13 @@
     "current": "Current Request",
     "processed": "Closed",
     "notFlaggedInvalid": "Not flagged invalid",
+    "requestFilterLabel": "Request filter",
+    "requestFilter": {
+      "open": "Open",
+      "unverified": "Unverified",
+      "invalid": "Invalid",
+      "all": "All"
+    },
     "loading": "Loading requests…",
     "noActive": "You have no active confirmed request for this quarter. Check your email if you have just submitted.",
     "newRequest": "Submit a new request",
