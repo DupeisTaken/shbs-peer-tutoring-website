@@ -15,12 +15,8 @@ export const RECOVERY_REHEARSAL_PATHS = Object.freeze([
   "scripts/recovery-postgres.test.ts",
   "scripts/recovery-transfer-journal-postgres.test.ts",
   "scripts/recovery.ts",
-  "src/server/recovery/admission.ts",
-  "src/server/recovery/capture.ts",
   "src/server/person-participation.ts",
-  "src/server/recovery/checkpoint.ts",
-  "src/server/recovery/adapters/participant.ts",
-  "src/server/recovery/operator-*.ts",
+  "src/server/recovery/**",
   "prisma/migrations/**",
   "prisma/schema.prisma",
 ]);
@@ -30,9 +26,6 @@ function matchesRehearsalPattern(file, pattern) {
   if (pattern.endsWith("/**")) {
     const prefix = pattern.slice(0, -3);
     return file === prefix || file.startsWith(`${prefix}/`);
-  }
-  if (pattern === "src/server/recovery/operator-*.ts") {
-    return /^src\/server\/recovery\/operator-[^/]+\.ts$/.test(file);
   }
   return file === pattern;
 }

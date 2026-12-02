@@ -187,7 +187,8 @@ test("recovery rehearsal runs under verify for schema/recovery PRs and stays cal
     true,
   );
   assert.equal(needsRecoveryRehearsal(["src/server/recovery/operator-cli.ts"]), true);
-  assert.equal(needsRecoveryRehearsal(["src/server/recovery/nested/operator-cli.ts"]), false);
+  assert.equal(needsRecoveryRehearsal(["src/server/recovery/adapters/card.ts"]), true);
+  assert.equal(needsRecoveryRehearsal(["src/server/recovery/receipt.ts"]), true);
   assert.equal(needsRecoveryRehearsal(["scripts/ci-rehearsal-scope.mjs"]), true);
   assert.deepEqual(
     matchedRecoveryRehearsalFiles(["README.md", "scripts/recovery.ts", "prisma/schema.prisma"]),

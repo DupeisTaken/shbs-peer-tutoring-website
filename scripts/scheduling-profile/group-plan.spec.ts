@@ -104,9 +104,9 @@ void test("partition cleanup restores only owned checkout trees after evidence u
   assert.doesNotMatch(script, /rm |chmod|chown.*"\$workspace"/);
 });
 
-void test("scheduling-profile workflow is opt-in on PRs, evaluates admission early, and gates aggregate on admitted matrix success", () => {
+void test("scheduling-profile workflow auto-triggers on focused scheduling paths, evaluates admission early, and gates aggregate on admitted matrix success", () => {
   const parent = yaml.load(readFileSync(new URL("../../.github/workflows/scheduling-profile.yml", import.meta.url), "utf8")) as {
-    on: { pull_request: { types: string[]; paths: string[] }; workflow_dispatch: { inputs: Record<string, unknown> } };
+    on: { pull_request: { types?: string[]; paths: string[] }; workflow_dispatch: { inputs: Record<string, unknown> } };
     concurrency: { group: string; "cancel-in-progress": boolean };
     jobs: {
       matrix: { if?: string; outputs: Record<string, string>; steps: Array<{ id?: string; name?: string; if?: string; uses?: string; run?: string }> };
@@ -115,15 +115,20 @@ void test("scheduling-profile workflow is opt-in on PRs, evaluates admission ear
       aggregate: { if?: string };
     };
   };
-  assert.deepEqual(parent.on.pull_request.types, ["labeled", "synchronize", "reopened"]);
+  assert.equal(parent.on.pull_request.types, undefined);
   assert.deepEqual([...parent.on.pull_request.paths].sort(), [...SCHEDULING_TRIGGER_PATHS].sort());
-  assert.ok(!parent.on.pull_request.paths.includes("package.json"));
-  assert.ok(!parent.on.pull_request.paths.includes("package-lock.json"));
+  for (const noisyPath of [
+    "package.json",
+    "package-lock.json",
+    "prisma/**",
+    "src/server/api/routers/admin.ts",
+    "src/server/api/routers/tutor.ts",
+  ]) {
+    assert.ok(!parent.on.pull_request.paths.includes(noisyPath), `unexpected broad trigger path: ${noisyPath}`);
+  }
   assert.ok("admission-manifest" in parent.on.workflow_dispatch.inputs);
   assert.equal(parent.concurrency["cancel-in-progress"], true);
-  assert.match(parent.concurrency.group, /github\.event\.action == 'labeled' && github\.event\.label\.name != 'run:scheduling-profile'/);
-  assert.match(parent.jobs.matrix.if ?? "", /github\.event_name == 'workflow_dispatch'/);
-  assert.match(parent.jobs.matrix.if ?? "", /run:scheduling-profile/);
+  assert.equal(parent.jobs.matrix.if, undefined);
 
   const steps = parent.jobs.matrix.steps;
   const admissionIdx = steps.findIndex((step) => step.id === "admission");

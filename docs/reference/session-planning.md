@@ -698,18 +698,17 @@ node --import tsx --import ./scripts/scheduling-profile/register-server-runtime.
 ```
 
 CI runs [scheduling-profile.yml](../../.github/workflows/scheduling-profile.yml)
-(`scripts/profile-scheduling-requests.ts` on Node 22 Linux + PostgreSQL 16) as an
-**opt-in** PR campaign via the collaborator-applied `run:scheduling-profile` label
-(on scheduling/schema paths) or manual `workflow_dispatch`:
+(`scripts/profile-scheduling-requests.ts` on Node 22 Linux + PostgreSQL 16)
+automatically on PRs editing scheduling-specific code, harness, or manifest
+paths (excluding noisy shared paths like `package*.json`, `prisma/**`, and
+general `admin.ts`/`tutor.ts` routers), or on demand via `workflow_dispatch`:
 
 - **Topology and population:** 11 checks — planning, 1 serial preflight (5
   prerequisite diagnostics), 8 scenario groups (`cold`, `warm`, `Sunday`,
   `negotiation`, `allocation`, `catalog`, `contention`, `backlog`; `max-parallel: 4`)
   and final aggregation across **60 latency partitions and 10 diagnostics**.
   Baseline and candidate run serially on the same runner with pristine checkouts,
-  fresh databases and 7-minute per-partition budgets. Unrelated PR label events
-  (such as automated PR size labels) are isolated from the campaign concurrency
-  group so they never cancel an active run.
+  fresh databases and 7-minute per-partition budgets.
 - **Dependency admission (early matrix gate):** Before clock deferral or Docker
   pulls, `scripts/scheduling-profile/evaluate-admission.mjs` inspects the
   immutable control(s) and candidate. Its static import-graph traversal scopes

@@ -8,8 +8,8 @@ broader trackers open until their full scope is complete.
 For delegated work, the lead integrates the changes, verifies them locally and
 batches them into one push. Check queued and active runs before opening a PR,
 pushing or requesting a rerun. Four core PR runs (including conditional recovery
-rehearsals on the fourth slot) fill the planning budget; include opted-in
-`run:scheduling-profile` campaigns and network workflows when applying the
+rehearsals on the fourth slot) fill the planning budget; include matching
+scheduling-profile and network workflows when applying the
 [shared capacity budget](verification.md#ci-capacity-and-queue-discipline).
 
 ## Pull request size labels

@@ -49,23 +49,28 @@ runner slots. **Displayed checks are not simultaneous runners.** Core CI has 9
 displayed jobs (including conditional `recovery-rehearsal` and the skipped PR
 publish job) and uses at most 4 runners at once; PR Size adds 1 check/runner.
 **Allow each PR 4 additional concurrent scheduling benchmark slots** when
-explicitly opted into profiling. Four core-only PR runs fill the 20-slot budget;
+scheduling profiling triggers. Four core-only PR runs fill the 20-slot budget;
 main-branch runs, manual campaigns and other repos share the same pool.
 
 | Workflows triggered for one PR revision | Displayed checks | Conservative peak runners |
 | --- | ---: | ---: |
 | Core build (including conditional recovery rehearsal) and PR Size | 10 | 5 |
-| Core plus opted-in scheduling profile (`run:scheduling-profile`) | 21 | 9 |
+| Core plus admitted scheduling profile | 21 | 9 |
 | Also production network observation | 22 | 10 |
 
 - **Scheduling profile** ([scheduling-profile.yml](../../.github/workflows/scheduling-profile.yml))
-  is **opt-in on PRs** via the collaborator-applied `run:scheduling-profile` label
-  (on scheduling/schema paths) or manual `workflow_dispatch`. It adds **11 checks**:
-  planning, 1 serial preflight group (5 diagnostics), 8 scenario groups (`cold`,
-  `warm`, `Sunday`, `negotiation`, `allocation`, `catalog`, `contention`, `backlog`,
+  triggers automatically on PRs editing **scheduling-specific paths**
+  (`src/server/session-planning/**`, `src/server/api/routers/session-planning.ts`,
+  `src/server/room-allocation.ts`, `src/server/ordered-pairing-release.ts`,
+  `src/server/bulk-room-allocation.ts`, `src/server/database-options.ts`,
+  `src/lib/session-planning.ts`, `src/lib/program-time.ts`,
+  `src/lib/school-calendar.ts`, and scheduling harness/manifest/workflow files),
+  and supports manual `workflow_dispatch` for ad-hoc benchmarks on shared
+  dependency or schema changes. It adds **11 checks**: planning, 1 serial
+  preflight group (5 diagnostics), 8 scenario groups (`cold`, `warm`, `Sunday`,
+  `negotiation`, `allocation`, `catalog`, `contention`, `backlog`,
   `max-parallel: 4`) and aggregation across **60 latency partitions and 10
-  diagnostics**. Unrelated label events (such as PR size updates) do not cancel an
-  active campaign. Check the admission artifact before calling a green run a
+  diagnostics**. Check the admission artifact before calling a green run a
   measured PASS — both clock-deferred (`DEFERRED`) and reviewed non-scheduling
   dependency (`NOT_APPLICABLE`, via `pr-<number>-admission.json` or manual
   `admission-manifest`) runs exit green with workers and aggregation skipped
