@@ -259,7 +259,11 @@ it("preserves a review on unchanged refetch, but resets read evidence and consen
   view.rerender(<StudentPolicyGate />);
   expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(true);
   const refresh = screen.getByRole("button", { name: "policyRefresh" });
-  expect(refresh.closest("footer")).toBeTruthy();
+  expect(screen.queryByRole("contentinfo")).toBeNull();
+  expect(refresh.closest("footer")).toBeNull();
+  expect(refresh.parentElement).toBe(
+    screen.getByRole("button", { name: "cancel" }).parentElement,
+  );
   fireEvent.click(refresh);
   expect(screen.getByRole<HTMLInputElement>("checkbox").disabled).toBe(true);
   expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(false);

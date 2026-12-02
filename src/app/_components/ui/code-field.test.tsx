@@ -125,7 +125,23 @@ describe("purpose-specific code entry", () => {
       input.getAttribute("aria-describedby")!,
     );
     expect(help?.textContent).toBe(en.codes.emailHelp);
-    expect(help?.classList.contains("sr-only")).toBe(true);
+    expect(help?.classList.contains("sr-only")).toBe(false);
+    expect(help?.className).toContain("text-slate-600");
+    expect(input.className).toContain("text-lg");
+  });
+
+  it("exposes localized aria-label on the email keyboard toggle without aria-pressed", () => {
+    mount("email");
+    const toggle = screen.getByRole("button", {
+      name: en.codes.lettersKeyboard,
+    });
+    expect(toggle.textContent).toBe("A–Z");
+    expect(toggle.getAttribute("aria-pressed")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-label")).toBe(en.codes.numericKeyboard);
+    expect(toggle.textContent).toBe("0–9");
+    expect(toggle.getAttribute("aria-pressed")).toBeNull();
   });
 
   it("retains the draft and focus target when pending or errors change", () => {
@@ -155,16 +171,22 @@ describe("purpose-specific code entry", () => {
     expect(onValueChange).not.toHaveBeenCalled();
   });
 
-  it("uses translated purpose labels and exports the complete code as text", () => {
+  it("uses translated purpose labels, sets dir=ltr on code elements, and exports the complete code as text", () => {
     mount("email", {}, "zh");
-    expect(screen.getByLabelText(new RegExp(zh.codes.emailLabel))).toBeTruthy();
+    const emailInput = screen.getByLabelText<HTMLInputElement>(
+      new RegExp(zh.codes.emailLabel),
+    );
+    expect(emailInput).toBeTruthy();
+    expect(emailInput.getAttribute("dir")).toBe("ltr");
     cleanup();
     render(
       <NextIntlClientProvider locale="en" messages={en}>
         <CodeDisplay code="A2B3C" />
       </NextIntlClientProvider>,
     );
-    expect(screen.getByText("A2B3C").textContent).toBe("A2B3C");
+    const displayed = screen.getByText("A2B3C");
+    expect(displayed.textContent).toBe("A2B3C");
+    expect(displayed.getAttribute("dir")).toBe("ltr");
     expect(screen.getByText(en.codes.invitationLabel)).toBeTruthy();
     expect(screen.queryByText(en.codes.invitationHelp)).toBeNull();
   });

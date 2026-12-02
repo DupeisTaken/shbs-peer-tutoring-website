@@ -1,22 +1,58 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useLocale, useTranslations } from "next-intl";
 
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { api } from "~/trpc/react";
 import { useSessionAccessDenied } from "./session-view-state";
 import { Button } from "./ui/button";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 
+function settleRefetch<T>(
+  fn: (() => T) | undefined,
+): Promise<Awaited<T> | undefined> {
+  try {
+    const pending: unknown = fn?.();
+    if (
+      (typeof pending !== "object" && typeof pending !== "function") ||
+      pending === null ||
+      !("then" in pending) ||
+      typeof (pending as { then?: unknown }).then !== "function"
+    ) {
+      return Promise.reject(new Error("Refetch did not return a promise"));
+    }
+    return Promise.resolve(pending as PromiseLike<Awaited<T>>);
+  } catch (error) {
+    return Promise.reject(
+      error instanceof Error ? error : new Error(String(error)),
+    );
+  }
+}
+
 /** Shared self-service control used by both tutor and administrative account settings. */
-export function TwoFactorSettings() {
+export function TwoFactorSettings({
+  suppressReadAlert = false,
+  suppressAllAlerts = false,
+}: {
+  suppressReadAlert?: boolean;
+  /** Omit role="alert" on read, sync, and mutation errors when an upper card owns the sole alert. */
+  suppressAllAlerts?: boolean;
+} = {}) {
   const t = useTranslations("auth.twoFactor.settings");
   const ui = useTranslations("uiPatterns");
-  const me = api.account.me.useQuery();
-  const features = api.program.features.useQuery();
+  const actionReview = useTranslations("actionReview");
+  const locale = useLocale();
+  const queryClient = useContext(QueryClientContext);
+  const [deniedState, setDeniedState] = useState(false);
+  const me = api.account.me.useQuery(undefined, { enabled: !deniedState });
+  const features = api.program.features.useQuery(undefined, {
+    enabled: !deniedState,
+  });
   const [currentPassword, setCurrentPassword] = useState("");
   const [committed, setCommitted] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -24,6 +60,18 @@ export function TwoFactorSettings() {
   const [syncFailed, setSyncFailed] = useState(false);
   const admitted = useRef(false);
   const reading = useRef(false);
+
+  const evictDeniedCaches = useCallback(() => {
+    if (!queryClient) return;
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.account.me, ["account", "me"]),
+      exact: false,
+    });
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.program.features, ["program", "features"]),
+      exact: false,
+    });
+  }, [queryClient]);
 
   const refreshReads = async (accepted = committed) => {
     if (reading.current) return;
@@ -33,15 +81,21 @@ export function TwoFactorSettings() {
       // Replace older cached requests: a pre-write read must not release the
       // accepted-write fence. Retry always reads; it never repeats the toggle.
       const results = await Promise.allSettled([
-        me.refetch({ throwOnError: true, cancelRefetch: true }),
-        features.refetch({ throwOnError: true, cancelRefetch: true }),
+        settleRefetch(() =>
+          me.refetch({ throwOnError: true, cancelRefetch: true }),
+        ),
+        settleRefetch(() =>
+          features.refetch({ throwOnError: true, cancelRefetch: true }),
+        ),
       ]);
       if (
         results.some(
           (result) =>
             result.status === "rejected" ||
-            !result.value.isSuccess ||
-            !result.value.data,
+            !result.value ||
+            result.value.isSuccess === false ||
+            !result.value.data ||
+            Boolean(result.value.error),
         )
       )
         throw new Error("Two-factor settings refresh failed");
@@ -49,6 +103,7 @@ export function TwoFactorSettings() {
       if (accepted) setCommitted(false);
       update.reset();
     } catch {
+      if (deniedState) evictDeniedCaches();
       if (accepted) setSyncFailed(true);
     } finally {
       reading.current = false;
@@ -85,6 +140,13 @@ export function TwoFactorSettings() {
       isFetching: refreshing,
     },
   );
+  // Reconcile denial before committing children so eviction cannot trigger
+  // an immediate auto-refetch loop and denial stays latched until explicit Retry.
+  if (deniedState !== denied) setDeniedState(denied);
+  useEffect(() => {
+    if (!denied) return;
+    evictDeniedCaches();
+  }, [denied, evictDeniedCaches]);
   const hasData = !!me.data && !!features.data;
   const readError = !!me.error || !!features.error;
   const loading = me.isFetching || features.isFetching || refreshing;
@@ -103,6 +165,18 @@ export function TwoFactorSettings() {
     if (admitted.current || update.isPending) return;
     void refreshReads();
   };
+
+  const showUpdateError = hasData && Boolean(update.error);
+  const showReadError = readError && !syncFailed;
+  const alertOwner = suppressAllAlerts
+    ? null
+    : syncFailed
+      ? "sync"
+      : showUpdateError
+        ? "update"
+        : showReadError && !suppressReadAlert
+          ? "read"
+          : null;
 
   return (
     <section
@@ -124,6 +198,7 @@ export function TwoFactorSettings() {
       {denied ? (
         <StatePanel
           kind="denied"
+          as="h3"
           title={t("accessDenied")}
           action={
             <Button disabled={retryBlocked} onClick={retry}>
@@ -133,16 +208,31 @@ export function TwoFactorSettings() {
         />
       ) : (
         <>
-          <QueryFeedback
-            hasData={hasData}
-            loading={!hasData && !readError}
-            error={readError && !syncFailed}
-            retrying={retryBlocked}
-            loadingTitle={t("loading")}
-            errorTitle={t(hasData ? "refreshFailed" : "loadFailed")}
-            retryLabel={ui("retry")}
-            onRetry={retry}
-          />
+          {showReadError && alertOwner !== "read" ? (
+            <InlineNotice
+              tone="warning"
+              action={
+                <Button size="compact" disabled={retryBlocked} onClick={retry}>
+                  {ui("retry")}
+                </Button>
+              }
+            >
+              <p className="font-medium">
+                {t(hasData ? "refreshFailed" : "loadFailed")}
+              </p>
+            </InlineNotice>
+          ) : (
+            <QueryFeedback
+              hasData={hasData}
+              loading={!hasData && !readError}
+              error={showReadError}
+              retrying={retryBlocked}
+              loadingTitle={t("loading")}
+              errorTitle={t(hasData ? "refreshFailed" : "loadFailed")}
+              retryLabel={ui("retry")}
+              onRetry={retry}
+            />
+          )}
           {hasData && loading && !readError && (
             <InlineNotice announcement="status">{t("refreshing")}</InlineNotice>
           )}
@@ -164,6 +254,7 @@ export function TwoFactorSettings() {
 
               {canToggle && (
                 <form
+                  aria-busy={update.isPending || refreshing}
                   className="space-y-3 border-t border-slate-100 pt-4"
                   onSubmit={(event) => {
                     event.preventDefault();
@@ -184,11 +275,13 @@ export function TwoFactorSettings() {
                           return;
                         setCurrentPassword(event.target.value);
                         setSaved(false);
+                        if (update.error) update.reset?.();
                       }}
                       disabled={blocked}
                       type="password"
                       autoComplete="current-password"
                       maxLength={PASSWORD_MAX_LENGTH}
+                      aria-invalid={Boolean(update.error)}
                       aria-describedby={
                         update.error ? "two-factor-error" : undefined
                       }
@@ -211,10 +304,14 @@ export function TwoFactorSettings() {
               {update.error && (
                 <p
                   id="two-factor-error"
-                  role="alert"
+                  role={alertOwner === "update" ? "alert" : undefined}
                   className="text-sm text-red-700"
                 >
-                  {update.error.message}
+                  {localizeAccountErrorOrFallback(
+                    update.error.message,
+                    locale,
+                    actionReview("failed"),
+                  )}
                 </p>
               )}
             </>
@@ -227,7 +324,7 @@ export function TwoFactorSettings() {
           {syncFailed && (
             <InlineNotice
               tone="warning"
-              announcement="alert"
+              announcement={alertOwner === "sync" ? "alert" : undefined}
               action={
                 <Button disabled={retryBlocked} onClick={retry}>
                   {ui("retry")}

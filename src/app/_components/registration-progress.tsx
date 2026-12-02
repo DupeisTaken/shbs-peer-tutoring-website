@@ -50,7 +50,7 @@ export function RegistrationProgress({
       <h2
         ref={heading}
         tabIndex={-1}
-        className="section-title outline-offset-4"
+        className="section-title outline-offset-4 focus-visible:outline-2 focus-visible:outline-accent-500"
       >
         {title}
       </h2>

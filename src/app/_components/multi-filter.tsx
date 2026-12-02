@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { DetailsAutoClose } from "~/app/_components/details-auto-close";
 import { ChevronDownIcon } from "~/app/_components/icons";
+import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 import type { Selection } from "~/lib/user-filters";
 
 export type MultiFilterOption = {
@@ -49,7 +50,8 @@ export function MultiFilter({
         ? "exclude"
         : "include",
   );
-  const [alignRight, setAlignRight] = useState(false);
+  const [open, setOpen] = useState(!disabled && defaultOpen);
+  const panelRef = useClampedPopover<HTMLDivElement>(open && !disabled);
 
   // Derive active mode from value when populated so external updates (like Clear
   // filters or chip removal) stay in sync; fall back to local preference when empty.
@@ -77,18 +79,10 @@ export function MultiFilter({
     if (!details) return;
     if (disabled && details.open) {
       details.open = false;
+      setOpen(false);
       return;
     }
-    if (!details.open) return;
-
-    // Flip horizontally to right-aligned on desktop/tablet when a left-aligned
-    // popover would overflow the scroll pane or viewport edge.
-    const rect = details.getBoundingClientRect();
-    const container = details.closest("#admin-content");
-    const rightBound = container
-      ? container.getBoundingClientRect().right
-      : window.innerWidth;
-    setAlignRight(rect.left + 288 > rightBound - 8);
+    setOpen(details.open);
   };
 
   const switchMode = (nextMode: "include" | "exclude") => {
@@ -133,16 +127,16 @@ export function MultiFilter({
           disabled ? "pointer-events-none opacity-50" : ""
         } ${
           activeCount === 0
-            ? "border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/80 hover:text-slate-900 group-open:border-slate-300 group-open:bg-slate-50"
+            ? "border-slate-200/90 bg-white text-slate-700 group-open:border-slate-300 group-open:bg-slate-50 hover:border-slate-300 hover:bg-slate-50/80 hover:text-slate-900"
             : isExcludeMode
-              ? "border-red-200 bg-red-50/70 text-red-900 hover:border-red-300 hover:bg-red-50 group-open:border-red-300 group-open:ring-2 group-open:ring-red-500/15"
+              ? "border-red-200 bg-red-50/70 text-red-900 group-open:border-red-300 group-open:ring-2 group-open:ring-red-500/15 hover:border-red-300 hover:bg-red-50"
               : "border-accent-300/90 bg-accent-50/70 text-accent-900 hover:border-accent-400 hover:bg-accent-50 group-open:border-accent-400 group-open:ring-accent-500/15 group-open:ring-2"
         }`}
       >
         {label}
         {activeCount > 0 && (
           <span
-            className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[11px] leading-none font-semibold tabular-nums ${
+            className={`inline-flex shrink-0 items-center rounded-md border border-transparent px-1.5 py-0.5 text-[11px] leading-none font-semibold tabular-nums forced-colors:border-[CanvasText] ${
               isExcludeMode
                 ? "bg-red-100/90 text-red-800"
                 : "bg-accent-100/90 text-accent-800"
@@ -153,9 +147,9 @@ export function MultiFilter({
           </span>
         )}
         <ChevronDownIcon
-          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 group-open:rotate-180 ${
+          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 motion-reduce:transition-none group-open:rotate-180 ${
             activeCount === 0
-              ? "text-slate-400 group-hover:text-slate-600"
+              ? "text-slate-500 group-hover:text-slate-600"
               : isExcludeMode
                 ? "text-red-500"
                 : "text-accent-600"
@@ -164,9 +158,8 @@ export function MultiFilter({
       </summary>
 
       <div
-        className={`popover-surface absolute inset-x-0 z-30 mt-2 overflow-hidden sm:inset-x-auto sm:w-72 ${
-          alignRight ? "sm:right-0 sm:left-auto" : "sm:left-0"
-        }`}
+        ref={panelRef}
+        className="popover-surface absolute inset-x-0 z-30 mt-2 overflow-hidden sm:inset-x-auto sm:start-0 sm:w-72"
       >
         <div className="border-b border-slate-100 p-2">
           <div
@@ -184,11 +177,11 @@ export function MultiFilter({
                   disabled={disabled}
                   aria-pressed={active}
                   onClick={() => switchMode(tab)}
-                  className={`focus-visible:ring-accent-500 inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-2.5 py-1 tracking-[-0.01em] transition-all duration-150 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-7 ${
+                  className={`focus-visible:ring-accent-500 inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-transparent px-2.5 py-1 tracking-[-0.01em] transition-all duration-150 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 ${
                     active
                       ? isExcludeTab
-                        ? "bg-white font-semibold text-red-700 shadow-xs ring-1 ring-slate-900/5"
-                        : "text-accent-800 bg-white font-semibold shadow-xs ring-1 ring-slate-900/5"
+                        ? "bg-white font-semibold text-red-700 shadow-xs ring-1 ring-slate-900/5 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:focus-visible:outline-[CanvasText]"
+                        : "text-accent-800 bg-white font-semibold shadow-xs ring-1 ring-slate-900/5 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:focus-visible:outline-[CanvasText]"
                       : "font-medium text-slate-600 hover:text-slate-900"
                   }`}
                 >
@@ -196,7 +189,7 @@ export function MultiFilter({
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 16 16"
-                      className={`h-3 w-3 shrink-0 ${active ? "text-red-600" : "text-slate-400"}`}
+                      className={`h-3 w-3 shrink-0 ${active ? "text-red-600 forced-colors:text-[HighlightText]" : "text-slate-500"}`}
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="2.2"
@@ -208,7 +201,7 @@ export function MultiFilter({
                     <svg
                       aria-hidden="true"
                       viewBox="0 0 16 16"
-                      className={`h-3 w-3 shrink-0 ${active ? "text-accent-600" : "text-slate-400"}`}
+                      className={`h-3 w-3 shrink-0 ${active ? "text-accent-600 forced-colors:text-[HighlightText]" : "text-slate-500"}`}
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="2.2"
@@ -252,13 +245,13 @@ export function MultiFilter({
                   />
                   <span
                     aria-hidden="true"
-                    className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-all duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-disabled:opacity-50 ${
+                    className={`inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-all duration-150 peer-focus-visible:ring-2 peer-focus-visible:ring-offset-2 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-transparent peer-disabled:opacity-50 ${
                       isExcludeMode
                         ? checked
-                          ? "border-red-600 bg-red-600 text-white shadow-xs peer-focus-visible:ring-red-500 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]"
-                          : "border-slate-300/90 bg-white text-transparent shadow-[0_1px_1px_rgba(15,23,42,0.04)] group-hover/toggle:peer-enabled:border-red-300 group-hover/toggle:peer-enabled:bg-red-50/70 group-hover/toggle:peer-enabled:text-red-500/60 peer-focus-visible:ring-red-500"
+                          ? "border-red-600 bg-red-600 text-white shadow-xs peer-focus-visible:ring-red-500 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:peer-focus-visible:outline-[CanvasText]"
+                          : "border-slate-300/90 bg-white text-transparent shadow-[0_1px_1px_rgba(15,23,42,0.04)] peer-focus-visible:ring-red-500 group-hover/toggle:peer-enabled:border-red-300 group-hover/toggle:peer-enabled:bg-red-50/70 group-hover/toggle:peer-enabled:text-red-500/60"
                         : checked
-                          ? "peer-focus-visible:ring-accent-500 border-[var(--action-background)] bg-[var(--action-background)] text-white shadow-xs forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]"
+                          ? "peer-focus-visible:ring-accent-500 border-[var(--action-background)] bg-[var(--action-background)] text-white shadow-xs forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:peer-focus-visible:outline-[CanvasText]"
                           : "group-hover/toggle:peer-enabled:border-accent-400 group-hover/toggle:peer-enabled:bg-accent-50/70 group-hover/toggle:peer-enabled:text-accent-600/60 peer-focus-visible:ring-accent-500 border-slate-300/90 bg-white text-transparent shadow-[0_1px_1px_rgba(15,23,42,0.04)]"
                     }`}
                   >
@@ -366,7 +359,7 @@ export function ActiveFilterChips({
             disabled={disabled}
             aria-label={t("removeFilter", { label: chipSummary })}
             onClick={chip.remove}
-            className={`group/chip focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border py-1 pr-1.5 pl-2.5 text-xs tracking-[-0.01em] transition-colors focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7 lg:py-0.5 ${
+            className={`group/chip focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border py-1 ps-2.5 pe-1.5 text-xs tracking-[-0.01em] transition-colors focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7 lg:py-0.5 ${
               isExclude
                 ? "border-red-200/90 bg-red-50/75 text-red-950 hover:border-red-300 hover:bg-red-50 focus-visible:ring-red-500"
                 : "border-accent-200/90 bg-accent-50/75 text-accent-950 hover:border-accent-300 hover:bg-accent-50"

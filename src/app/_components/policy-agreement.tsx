@@ -2,14 +2,18 @@
 
 import { FieldRequirement } from "~/app/_components/field-requirement";
 
-import { useEffect, useRef, useState } from "react";
+import { Children, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 
+import { localeDirection } from "~/i18n/config";
 import { Markdown } from "~/app/_components/markdown";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
 
-type Policy = { title: string; body: string } | null | undefined;
+type Policy =
+  | { title: string; body: string; locale?: string }
+  | null
+  | undefined;
 
 /**
  * Agreement checkbox whose label links to the program policy. Clicking the policy name opens a
@@ -23,6 +27,8 @@ export function PolicyAgreement({
   policy,
   checked,
   onChange,
+  invalid = false,
+  errorId,
 }: {
   /** i18n key of the agreement sentence; must contain a `<policy>…</policy>` tag. */
   messageKey: string;
@@ -30,47 +36,79 @@ export function PolicyAgreement({
   policy: Policy;
   checked: boolean;
   onChange: (value: boolean) => void;
+  invalid?: boolean;
+  errorId?: string;
 }) {
   const t = useTranslations();
+  const checkboxId = useId();
+  const labelId = useId();
+  const mustReadId = useId();
   const [open, setOpen] = useState(false);
   const [hasRead, setHasRead] = useState(false);
 
   const requiresRead = !!policy?.body;
   const canCheck = hasRead || !requiresRead;
+  const unread = requiresRead && !hasRead;
+  const describedBy =
+    [unread ? mustReadId : null, invalid && errorId ? errorId : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
 
   return (
     <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-      <label className="flex min-h-11 items-start gap-2 text-sm">
+      <div className="flex min-h-11 items-start gap-2 text-sm">
         <input
+          id={checkboxId}
           type="checkbox"
-          className="mt-1"
+          className="mt-1 shrink-0"
           checked={checked}
           disabled={!canCheck}
+          aria-labelledby={labelId}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
           onChange={(e) => onChange(e.target.checked)}
         />
-        <span className="text-slate-700">
-          {t.rich(messageKey, {
-            appTitle,
-            policy: (chunks) => (
-              <button
-                type="button"
-                className="link inline-flex min-h-11 items-center text-left lg:min-h-0"
-                onClick={() => requiresRead && setOpen(true)}
-              >
-                {chunks}
-              </button>
-            ),
-          })}
+        <span id={labelId} className="text-slate-700">
+          {Children.map(
+            t.rich(messageKey, {
+              appTitle,
+              policy: (chunks) =>
+                requiresRead ? (
+                  <button
+                    type="button"
+                    className="link inline-flex min-h-11 items-center text-start lg:min-h-0"
+                    onClick={() => setOpen(true)}
+                  >
+                    {chunks}
+                  </button>
+                ) : (
+                  <label htmlFor={checkboxId} className="cursor-pointer">
+                    {chunks}
+                  </label>
+                ),
+            }),
+            (child) =>
+              typeof child === "string" ? (
+                <label htmlFor={checkboxId} className="cursor-pointer">
+                  {child}
+                </label>
+              ) : (
+                child
+              ),
+          )}
           <FieldRequirement state="required" />
         </span>
-      </label>
+      </div>
       {requiresRead && !hasRead && (
-        <p className="muted mt-2 text-xs">{t("public.policy.mustRead")}</p>
+        <p id={mustReadId} className="muted mt-2 text-xs">
+          {t("public.policy.mustRead")}
+        </p>
       )}
       {open && policy && (
         <PolicyModal
           title={policy.title}
           body={policy.body}
+          locale={policy.locale}
           onClose={() => setOpen(false)}
           onRead={() => {
             setHasRead(true);
@@ -85,22 +123,33 @@ export function PolicyAgreement({
 function PolicyModal({
   title,
   body,
+  locale,
   onClose,
   onRead,
 }: {
   title: string;
   body: string;
+  locale?: string;
   onClose: () => void;
   onRead: () => void;
 }) {
   const t = useTranslations();
+  const promptId = useId();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(false);
 
   useEffect(() => {
     const el = scrollRef.current;
+    if (!el) return;
     // A policy short enough to fit without scrolling counts as read-to-end right away.
-    if (el && el.scrollHeight <= el.clientHeight + 4) setAtBottom(true);
+    const checkFits = () => {
+      if (el.scrollHeight <= el.clientHeight + 4) setAtBottom(true);
+    };
+    checkFits();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(checkFits);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
   const onScroll = () => {
@@ -112,21 +161,34 @@ function PolicyModal({
   return (
     <Modal
       title={title}
+      titleLang={locale}
+      titleDir={locale ? localeDirection(locale) : undefined}
       onClose={onClose}
       wide
       footer={
         <>
-          <span className="muted mr-auto text-xs">
+          <span
+            id={promptId}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className="muted me-auto text-xs"
+          >
             {t(
               atBottom
                 ? "public.policy.readPrompt"
                 : "public.policy.scrollPrompt",
             )}
           </span>
-          <Button data-dialog-autofocus onClick={onClose}>
+          <Button onClick={onClose}>
             {t("public.policy.close")}
           </Button>
-          <Button variant="primary" disabled={!atBottom} onClick={onRead}>
+          <Button
+            variant="primary"
+            disabled={!atBottom}
+            aria-describedby={!atBottom ? promptId : undefined}
+            onClick={onRead}
+          >
             {t("public.policy.done")}
           </Button>
         </>
@@ -134,11 +196,14 @@ function PolicyModal({
     >
       <div
         ref={scrollRef}
+        data-dialog-autofocus
         onScroll={onScroll}
         tabIndex={0}
         role="region"
         aria-label={title}
-        className="max-h-[50dvh] overflow-y-auto py-2 text-sm leading-relaxed text-slate-700"
+        lang={locale}
+        dir={locale ? localeDirection(locale) : undefined}
+        className="focus-visible:ring-accent-500 max-h-[50dvh] overflow-y-auto py-2 text-sm leading-relaxed text-slate-700 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
       >
         <Markdown>{body}</Markdown>
       </div>

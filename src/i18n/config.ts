@@ -30,6 +30,26 @@ export const LOCALE_LABELS: Record<Locale, string> = {
   fr: "Français",
 };
 
+const RTL_PRIMARY_SUBTAGS = new Set([
+  "ar",
+  "he",
+  "fa",
+  "ur",
+  "ps",
+  "sd",
+  "ug",
+  "yi",
+  "dv",
+  "ku",
+  "ckb",
+  "arc",
+]);
+
+export function localeDirection(locale: string): "rtl" | "ltr" {
+  const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "";
+  return RTL_PRIMARY_SUBTAGS.has(primary) ? "rtl" : "ltr";
+}
+
 export function isLocale(value: string | undefined): value is Locale {
   return !!value && (LOCALES as readonly string[]).includes(value);
 }

@@ -14,7 +14,69 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import * as nextIntl from "next-intl";
 import { useIdentityChecking } from "../identity-curtain";
+
+const FOOTER_ACTIONS_LABELS: Record<string, string> = {
+  en: "Dialog actions",
+  zh: "对话框操作",
+  es: "Acciones del diálogo",
+  fr: "Actions de la boîte de dialogue",
+  de: "Dialogaktionen",
+  ja: "ダイアログの操作",
+  ko: "대화상자 작업",
+  el: "Ενέργειες διαλόγου",
+};
+
+const readModalLocale: () => string = (() => {
+  try {
+    return typeof nextIntl.useLocale === "function"
+      ? nextIntl.useLocale
+      : () => "en";
+  } catch {
+    return () => "en";
+  }
+})();
+
+type ModalFooterTranslator = {
+  (key: "uiPatterns.dialogActions"): string;
+  has?: (key: "uiPatterns.dialogActions") => boolean;
+};
+
+const readModalTranslations: () => ModalFooterTranslator | null = (() => {
+  try {
+    return typeof nextIntl.useTranslations === "function"
+      ? () => nextIntl.useTranslations()
+      : () => null;
+  } catch {
+    return () => null;
+  }
+})();
+
+function useModalFooterLabel(): string {
+  let locale = "en";
+  try {
+    locale = readModalLocale();
+  } catch {
+    locale = "en";
+  }
+  try {
+    const t = readModalTranslations();
+    if (
+      t &&
+      (typeof t.has !== "function" || t.has("uiPatterns.dialogActions"))
+    ) {
+      const label = t("uiPatterns.dialogActions");
+      if (label && label !== "uiPatterns.dialogActions") {
+        return label;
+      }
+    }
+  } catch {
+    // Provider-less tests or providers without messages fall back to FOOTER_ACTIONS_LABELS.
+  }
+  const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
+  return FOOTER_ACTIONS_LABELS[primary] ?? FOOTER_ACTIONS_LABELS.en!;
+}
 
 const DialogWork = createContext<{
   busy: boolean;
@@ -52,11 +114,15 @@ function isVisibleAndEnabled(element: HTMLElement): boolean {
     const style = getComputedStyle(node);
     if (style.display === "none" || style.visibility === "hidden") return false;
   }
-  const closedDetails = element.closest("details:not([open])");
-  return (
-    !closedDetails ||
-    !!closedDetails.querySelector("summary")?.contains(element)
-  );
+  for (
+    let closed = element.closest("details:not([open])");
+    closed;
+    closed = closed.parentElement?.closest("details:not([open])") ?? null
+  ) {
+    const directSummary = closed.querySelector(":scope > summary");
+    if (!directSummary?.contains(element)) return false;
+  }
+  return true;
 }
 
 function canReceiveReturnFocus(
@@ -84,11 +150,12 @@ function containFocus(event: KeyboardEvent<HTMLDialogElement>) {
     return;
   const candidates = [
     ...dialog.querySelectorAll<HTMLElement>(
-      "button, input, select, textarea, a[href], summary, [tabindex]",
+      'button, input, select, textarea, a[href], summary, [tabindex], [contenteditable]:not([contenteditable="false"]), iframe, audio[controls], video[controls]',
     ),
   ].filter(
     (el) =>
-      el.tabIndex >= 0 &&
+      (el.tabIndex >= 0 ||
+        (el.isContentEditable && el.getAttribute("tabindex") !== "-1")) &&
       el.closest("dialog") === dialog &&
       isVisibleAndEnabled(el),
   );
@@ -128,6 +195,8 @@ export function NativeDialog({
   children,
   onClose,
   busy = false,
+  localBusy = false,
+  preventClose = false,
   labelledBy,
   describedBy,
   className,
@@ -138,6 +207,9 @@ export function NativeDialog({
   children: ReactNode | ((busy: boolean) => ReactNode);
   onClose: () => void;
   busy?: boolean;
+  /** Locks this dialog's own aria-busy, close guard, focus recovery, and render prop without propagating to ancestor DialogWork. */
+  localBusy?: boolean;
+  preventClose?: boolean;
   labelledBy: string;
   describedBy?: string;
   className: string;
@@ -164,8 +236,9 @@ export function NativeDialog({
   }, []);
   // Propagate owned writes upward, never the inherited busy state (which would latch).
   const effectiveBusy = useDialogPending(busy || writes.size > 0);
+  const dialogBusy = effectiveBusy || localBusy;
   const checkingIdentity = useIdentityChecking();
-  const blockClose = effectiveBusy || checkingIdentity;
+  const blockClose = dialogBusy || preventClose || checkingIdentity;
   const context = useMemo(
     () => ({ busy: effectiveBusy, register }),
     [effectiveBusy, register],
@@ -190,12 +263,15 @@ export function NativeDialog({
         active === dialog ||
         (active instanceof Element && active.closest("dialog") === dialog);
       dialog?.close();
+      // A replacement surface may already own focus; never steal it back to
+      // the previous trigger, parent dialog, or fallback.
+      if (!ownsFocus) return;
       // A successful child write can disable or remove its opener while the
       // parent remains open. Return focus there instead of leaving it on body.
       if (canReceiveReturnFocus(trigger)) trigger.focus();
       else if (parentDialog?.isConnected && parentDialog.open)
         parentDialog.focus();
-      else if (ownsFocus) {
+      else {
         const fallback = returnFocusFallbackNow.current?.();
         if (canReceiveReturnFocus(fallback)) fallback.focus();
       }
@@ -204,7 +280,7 @@ export function NativeDialog({
   useEffect(() => {
     const active = document.activeElement;
     if (
-      effectiveBusy &&
+      dialogBusy &&
       // Browsers can blur a newly disabled fieldset control straight to body.
       // Recover focus there too, without taking it from a nested child dialog.
       (active === document.body ||
@@ -213,7 +289,7 @@ export function NativeDialog({
           active.matches(":disabled")))
     )
       ref.current?.focus();
-  }, [effectiveBusy]);
+  }, [dialogBusy]);
   if (typeof document === "undefined") return null;
   return createPortal(
     <DialogWork.Provider value={context}>
@@ -227,7 +303,7 @@ export function NativeDialog({
         style={checkingIdentity ? { visibility: "hidden" } : undefined}
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
-        aria-busy={effectiveBusy}
+        aria-busy={dialogBusy}
         // Disable the native close watcher as well: its later cancel events can
         // be non-cancellable. The key/cancel handlers cover older browsers.
         closedby={blockClose ? "none" : "closerequest"}
@@ -261,7 +337,7 @@ export function NativeDialog({
         }}
         className={className}
       >
-        {typeof children === "function" ? children(effectiveBusy) : children}
+        {typeof children === "function" ? children(dialogBusy) : children}
       </dialog>
     </DialogWork.Provider>,
     document.body,
@@ -271,33 +347,41 @@ export function NativeDialog({
 /** Native modality supplies an inert background. Callers own confirmation rules and mutations. */
 export function Modal({
   title,
+  titleLang,
+  titleDir,
   description,
   children,
   footer,
   onClose,
   busy = false,
+  preventClose = false,
   wide = false,
   tone = "default",
   returnFocusFallback,
 }: {
   title: string;
+  titleLang?: string;
+  titleDir?: "ltr" | "rtl";
   description?: string;
   children?: ReactNode;
   footer: ReactNode;
   onClose: () => void;
   busy?: boolean;
+  preventClose?: boolean;
   wide?: boolean;
   tone?: "default" | "warning";
   returnFocusFallback?: () => HTMLElement | null;
 }) {
   const titleId = useId();
   const descriptionId = useId();
+  const footerActionsLabel = useModalFooterLabel();
   const warning = tone === "warning";
   return (
     <NativeDialog
       labelledBy={titleId}
       describedBy={description ? descriptionId : undefined}
       busy={busy}
+      preventClose={preventClose}
       tone={tone}
       onClose={onClose}
       returnFocusFallback={returnFocusFallback}
@@ -305,7 +389,12 @@ export function Modal({
     >
       {(effectiveBusy) => (
         <>
-          <h2 id={titleId} className="section-title">
+          <h2
+            id={titleId}
+            lang={titleLang}
+            dir={titleDir}
+            className="section-title"
+          >
             {title}
           </h2>
           {description && (
@@ -318,6 +407,7 @@ export function Modal({
             disabled={effectiveBusy}
             className="mt-5 flex min-w-0 flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4"
           >
+            <legend className="sr-only">{footerActionsLabel}</legend>
             {footer}
           </fieldset>
         </>
