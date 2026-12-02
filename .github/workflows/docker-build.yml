@@ -23,17 +23,26 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      rehearse: ${{ steps.rehearsal-scope.outputs.rehearse }}
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shbs_shipping_test
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - name: Select recovery rehearsal scope
+        id: rehearsal-scope
+        env:
+          REHEARSAL_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-rehearsal-scope.mjs
       - name: Install dependencies
         run: npm ci
       - name: Generate route types, lint and type-check
@@ -246,10 +255,17 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  recovery-rehearsal:
+    # Reuses the fourth runner slot after image-storage on matching PRs, keeping
+    # core CI at a 4-runner peak while enforcing recovery checks under verify.
+    needs: [checks, image-storage]
+    if: github.event_name == 'pull_request' && needs.checks.outputs.rehearse == 'true'
+    uses: ./.github/workflows/recovery-rehearsal.yml
+
   verify:
     # Preserve the required check's name. always() makes failed/skipped prerequisites
     # visible here instead of allowing GitHub to treat a skipped gate as success.
-    needs: [checks, tests, image, image-storage]
+    needs: [checks, tests, image, image-storage, recovery-rehearsal]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -258,6 +274,8 @@ jobs:
         uses: actions/github-script@v8
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+          REHEARSE_REQUIRED: ${{ needs.checks.outputs.rehearse }}
         with:
           script: |
             const results = JSON.parse(process.env.NEEDS_JSON);
@@ -265,6 +283,27 @@ jobs:
               if (results[job]?.result !== "success") {
                 core.setFailed(`${job}: ${results[job]?.result ?? "missing"}`);
               }
+            }
+            const rehearseResult = results["recovery-rehearsal"]?.result;
+            const eventName = process.env.EVENT_NAME;
+            const rehearseRequired = process.env.REHEARSE_REQUIRED;
+            if (eventName === "pull_request") {
+              if (rehearseRequired === "false") {
+                if (rehearseResult !== "skipped" && rehearseResult !== "success") {
+                  core.setFailed(`recovery-rehearsal: ${rehearseResult ?? "missing"}`);
+                }
+              } else if (rehearseResult !== "success") {
+                core.setFailed(
+                  `recovery-rehearsal: ${rehearseResult ?? "missing"} (required=${rehearseRequired || "missing"})`,
+                );
+              }
+            } else if (
+              rehearseRequired !== "false" ||
+              (rehearseResult !== "skipped" && rehearseResult !== "success")
+            ) {
+              core.setFailed(
+                `recovery-rehearsal: ${rehearseResult ?? "missing"} (event=${eventName || "missing"}, required=${rehearseRequired || "missing"})`,
+              );
             }
 
   publish:

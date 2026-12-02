@@ -1,6 +1,10 @@
 name: Scheduling request profile
 
 on:
+  # Auto-trigger on pull requests touching scheduling-specific code, harness, or
+  # manifests (avoiding noisy shared paths like package*.json, prisma/**, or
+  # general admin/tutor routers). Use workflow_dispatch for ad-hoc benchmarks
+  # on shared dependency/schema changes.
   pull_request:
     paths:
       - ".github/workflows/scheduling-profile.yml"
@@ -11,17 +15,14 @@ on:
       - "scripts/scheduling-profile/**"
       - "scripts/run-scheduling-profile-ci.sh"
       - "src/server/session-planning/**"
+      - "src/server/api/routers/session-planning.ts"
       - "src/server/room-allocation.ts"
       - "src/server/ordered-pairing-release.ts"
       - "src/server/bulk-room-allocation.ts"
-      - "src/server/api/routers/admin.ts"
-      - "src/server/api/routers/tutor.ts"
       - "src/server/database-options.ts"
+      - "src/lib/session-planning.ts"
       - "src/lib/program-time.ts"
       - "src/lib/school-calendar.ts"
-      - "prisma/**"
-      - "package.json"
-      - "package-lock.json"
   workflow_dispatch:
     inputs:
       baseline:
@@ -164,7 +165,7 @@ jobs:
           PROFILE_NODE_IMAGE: ${{ steps.plan.outputs.node_image }}
         run: |
           docker run --rm --cpus=2 --memory=4g -v "$PWD:/work" -w /work \
-            "$PROFILE_NODE_IMAGE" sh -ec 'apk add --no-cache git python3 && npm ci --ignore-scripts && node --import tsx --test --test-concurrency=1 scripts/scheduling-profile/*.test.ts scripts/scheduling-profile/resume-*.spec.ts scripts/scheduling-profile/group-plan.spec.ts'
+            "$PROFILE_NODE_IMAGE" sh -ec 'apk add --no-cache git python3 && npm ci --ignore-scripts && node --import tsx --test --test-concurrency=1 scripts/scheduling-profile/*.test.ts scripts/scheduling-profile/*.spec.ts'
   preflight:
     needs: matrix
     if: needs.matrix.outputs.admission == 'ADMITTED'
