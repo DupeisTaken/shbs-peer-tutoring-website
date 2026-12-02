@@ -314,8 +314,8 @@ Tutor and Crew membership requests lock the member and recheck current state bef
 [`tutor-workload.ts`](../../src/server/tutor-workload.ts) (pure helpers in [`lib/tutor-workload.ts`](../../src/lib/tutor-workload.ts), cache helper [`workload-cache.ts`](../../src/lib/workload-cache.ts)) computes current-quarter estimated block load in one Repeatable Read snapshot:
 
 - Counts only pairings with ≥1 non-`INACTIVE` tutee (including `PENDING`) on active non-revoked tutors. Each valid explicit `PairingGroup` counts as **1** block (even while `Awaiting schedule`); independent pairings count separately even at matching times; repair groups do not collapse.
-- `admin.assignmentWorkloads` renders `(count/preference)`, `(count)`, or `(?)` in selectors and shares `WorkloadAssignmentConfirmation` ([`assignment-workload.tsx`](../../src/app/_components/assignment-workload.tsx)) with qualification review (advisory only—never a hard cap).
-- `workloadPreference` / `setWorkloadPreference` accepts `null` or `0–4` (new tutors default `1`; DB trigger resets inactive tutors to `0` and bumps independent preference version; preserves `Tutor.updatedAt` and `User.profileVersion`). Edited via [`WorkloadPreferenceChoices`](../../src/app/_components/workload-preference-choices.tsx) inside the **Preferences** tab's availability modal independently of weekday slot drafts.
+- `admin.assignmentWorkloads` renders `(count/preference)` or `(?)` in selectors and shares `WorkloadAssignmentConfirmation` ([`assignment-workload.tsx`](../../src/app/_components/assignment-workload.tsx)) with qualification review (advisory only—never a hard cap).
+- `workloadPreference` / `setWorkloadPreference` requires an integer `0–4` (non-null; new tutors default `1`; DB trigger resets inactive tutors to `0` and bumps independent preference version; preserves `Tutor.updatedAt` and `User.profileVersion`). Edited via [`WorkloadPreferenceChoices`](../../src/app/_components/workload-preference-choices.tsx) inside the **Preferences** tab's availability modal independently of weekday slot drafts.
 
 ### Assignment qualification confirmations
 
