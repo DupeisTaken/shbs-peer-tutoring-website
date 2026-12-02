@@ -3074,23 +3074,15 @@ describe("publication and scoped attendance", () => {
     const before = await db.sessionPlanParticipant.findUniqueOrThrow({
       where: { id: participantId },
     });
-    // The ordinary room was released while the lesson was tombstoned. The
-    // learner's exact prior agreement still retains that room independently;
-    // a competing dated physical booking in that room prevents restoration until cleared.
+    // The ordinary room was released while the lesson was tombstoned. Physical rooms are
+    // non-binding, while a competing dated commitment for the same learner prevents
+    // restoration until cleared.
     await db.pairing.update({
       where: { id: "planning-pairing" },
       data: { roomId: null, roomMode: "NONE" },
     });
     await db.tutor.create({
       data: { id: "tombstone-other-tutor", englishName: "Competing Tutor" },
-    });
-    await db.tutee.create({
-      data: {
-        id: "tombstone-other-tutee",
-        englishName: "Competing Learner",
-        status: "ACTIVE",
-        intakeTermId: "planning-term",
-      },
     });
     const competingPlan = await db.sessionPlan.create({
       data: {
@@ -3120,7 +3112,7 @@ describe("publication and scoped attendance", () => {
       data: {
         planId: competingPlan.id,
         cohortId: competingCohort.id,
-        tuteeId: "tombstone-other-tutee",
+        tuteeId: "planning-one",
         status: "SCHEDULED",
         scheduleOverride: true,
       },

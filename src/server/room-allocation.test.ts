@@ -190,12 +190,15 @@ describe("automatic room ranking", () => {
       participants: [{ id: "member", tuteeId: "other-student" }],
     };
     raw.sessionPlanCohort.findMany.mockResolvedValue([own]);
-    await expect(allocateRoom(db, schedule, { roomMode: "FIXED", roomId: "a" }, current)).resolves.toMatchObject({ roomId: "a" });
+    await expect(allocateRoom(db, schedule, {}, current)).resolves.toMatchObject({ roomId: "a" });
     raw.sessionPlanCohort.findMany.mockResolvedValue([own, {
       ...own, id: "dated-independent", planId: "independent-plan",
       plan: { ...own.plan, assignments: [{ pairingId: "independent" }] },
     }]);
-    await expect(allocateRoom(db, schedule, { roomMode: "FIXED", roomId: "a" }, current)).rejects.toMatchObject({ code: "CONFLICT" });
+    // Automatic ranking avoids the room occupied by an independent dated session,
+    // while explicit FIXED room selection remains non-binding.
+    await expect(allocateRoom(db, schedule, {}, current)).resolves.toMatchObject({ roomId: "b" });
+    await expect(allocateRoom(db, schedule, { roomMode: "FIXED", roomId: "a" }, current)).resolves.toMatchObject({ roomId: "a" });
   });
   it("excludes an otherwise preferred room occupied by another tutor's dated exception", async () => {
     const { db, raw } = fixture();
@@ -218,7 +221,7 @@ describe("automatic room ranking", () => {
     expect((await allocateRoom(db, schedule, {}, current)).roomId).toBe("b");
     await expect(
       allocateRoom(db, schedule, { roomMode: "FIXED", roomId: "a" }, current),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    ).resolves.toMatchObject({ roomId: "a" });
   });
   it("counts an explicit combined reservation once for usage instead of once per subject", async () => {
     const { db } = fixture([

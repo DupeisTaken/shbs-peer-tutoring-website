@@ -1223,10 +1223,14 @@ export const tutorRouter = createTRPCRouter({
           // de-duplicated by tutee (so a merged block can't double-card the same person):
           //  - tutor-requested -> PENDING (team rechecks), with the required reason;
           //  - auto-issued: each UNEXCUSED_ABSENT tutee -> RED (created VALID per policy).
+          // Skip auto-issued absence cards when an overlapping submission is held for
+          // review so a duplicate/overlapping entry cannot double-card a tutee.
           const autoRed = new Set(
-            tuteeRows
-              .filter((t) => t.status === "UNEXCUSED_ABSENT")
-              .map((t) => t.tuteeId),
+            triggerReview && warnings.has("overlapping_attendance")
+              ? []
+              : tuteeRows
+                  .filter((t) => t.status === "UNEXCUSED_ABSENT")
+                  .map((t) => t.tuteeId),
           );
           const cardRows: {
             tuteeId: string;
