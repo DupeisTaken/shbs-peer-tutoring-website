@@ -960,18 +960,17 @@ describe("durable publication maintenance", () => {
     })).rejects.toBe(rollback);
   });
 
-  it.each(["delete", "truncate"])("retries a suppressed ordinary lesson after its room block is removed by %s", async (removal) => {
+  it.each(["delete", "truncate"])("retries a suppressed ordinary lesson after its calendar suppression is removed by %s", async (removal) => {
     const room = await db.room.create({ data: { id: "maintenance-room", name: "Synthetic Room" } });
-    const block = await db.roomUnavailability.create({ data: { roomId: room.id, dayOfWeek: 1, startMin: 900, endMin: 945 } });
-    // The recurring Tuesday booking is legal. Its dated Monday timetable
-    // exception collides with the civil-Monday block, so publication suppresses
-    // that lesson without bypassing the recurring allocator's database guard.
-    await db.pairing.update({ where: { id: "maintenance-pairing" }, data: { dayOfWeek: 2, roomId: room.id, roomMode: "FIXED" } });
-    await db.schoolCalendarDay.create({ data: { date: "2026-11-02", isSchoolDay: true, timetableWeekday: 2 } });
+    // Recurring room blocks apply to recurring weekly pairing scheduling only;
+    // dated sessions remain permitted in that room once calendar suppression clears.
+    await db.roomUnavailability.create({ data: { roomId: room.id, dayOfWeek: 2, startMin: 900, endMin: 945 } });
+    await db.pairing.update({ where: { id: "maintenance-pairing" }, data: { roomId: room.id, roomMode: "FIXED" } });
+    await db.schoolCalendarDay.create({ data: { date: "2026-11-02", isSchoolDay: false, timetableWeekday: null } });
     await cleanPublication();
     expect((await source()).status).toBe("CANCELLED");
-    if (removal === "delete") await db.roomUnavailability.delete({ where: { id: block.id } });
-    else await db.$executeRawUnsafe('TRUNCATE public."RoomUnavailability"');
+    if (removal === "delete") await db.schoolCalendarDay.delete({ where: { date: "2026-11-02" } });
+    else await db.$executeRawUnsafe('TRUNCATE public."SchoolCalendarDay"');
     await cleanPublication();
     expect((await source()).status).toBe("SCHEDULED");
     expect((await source()).roomId).toBe(room.id);
