@@ -815,3 +815,113 @@ it("releases room and tutor schedule reservations when a pairing or full group i
     (await caller("HEAD", "groups-head").admin.pairings()).map((p) => p.id),
   ).toEqual(["reused-slot"]);
 });
+
+it.each(["split-same-subject", "multi-subject"] as const)(
+  "consolidates combined %s attendance across admin, tutor history, service hours and report views without duplicate rows",
+  async (mode) => {
+    if (mode === "split-same-subject") {
+      await db.pairing.update({ where: { id: "b" }, data: { subject: "Math" } });
+      await db.pairingTutee.deleteMany({
+        where: {
+          OR: [
+            { pairingId: "a", tuteeId: "two" },
+            { pairingId: "b", tuteeId: "one" },
+          ],
+        },
+      });
+    }
+    await save(["a", "b"], "slot-one");
+    const submitted = await caller().tutor.submitAttendance(attendance());
+    // Storage retains one Session row per pairing linked by mergeGroupId so
+    // block corrections and recovery remain intact.
+    expect(await db.session.count()).toBe(2);
+
+    const expectedSubject =
+      mode === "split-same-subject" ? "Math" : "Math + Physics";
+    const head = caller("HEAD", "groups-head");
+
+    const adminSessions = await head.admin.sessions({ month: "2026-01" });
+    expect(adminSessions).toHaveLength(1);
+    expect(adminSessions[0]).toMatchObject({
+      id: submitted.id,
+      shCount: submitted.shCount,
+      pairing: { subject: expectedSubject },
+    });
+    expect(adminSessions[0]!.tutees.map((entry) => entry.tuteeId)).toEqual([
+      "one",
+      "two",
+    ]);
+
+    const mySessions = await caller().tutor.mySessions({ month: "2026-01" });
+    expect(mySessions).toHaveLength(1);
+    expect(mySessions[0]!.pairing.subject).toBe(expectedSubject);
+    expect(mySessions[0]!.tutees.map((entry) => entry.tuteeId)).toEqual([
+      "one",
+      "two",
+    ]);
+
+    const summary = await head.admin.periodSummary({ month: "2026-01" });
+    expect(
+      summary.rows.find((row) => row.tutorId === "groups-tutor"),
+    ).toMatchObject({
+      sessions: 1,
+      earned: submitted.shCount,
+      total: submitted.shCount,
+    });
+    expect(summary.totals).toMatchObject({
+      sessions: 1,
+      earned: submitted.shCount,
+      present: 2,
+    });
+
+    const report = await head.admin.periodReport({
+      schoolYear: "26-27",
+      quarter: "Q1",
+      depth: "detailed",
+      maskPii: false,
+    });
+    expect(report.summary).toMatchObject({
+      sessions: 1,
+      attendance: { present: 2, excused: 0, unexcused: 0 },
+    });
+    expect(report.tutors).toMatchObject([
+      { tutorId: "groups-tutor", sessions: 1, earned: submitted.shCount },
+    ]);
+    expect(report.sessions).toHaveLength(1);
+    expect(report.sessions[0]).toMatchObject({
+      id: submitted.id,
+      subject: expectedSubject,
+      shCount: submitted.shCount,
+      tutees: [
+        { name: "Student One", status: "PRESENT" },
+        { name: "Student Two", status: "PRESENT" },
+      ],
+    });
+
+    const tutorRecords = await caller().tuteeHistory.myTutorRecords();
+    expect(tutorRecords).toMatchObject([
+      {
+        id: "groups-tutor",
+        sessionCount: 1,
+        storedSessionHours: submitted.shCount,
+      },
+    ]);
+    const tutorDetails = await caller().tuteeHistory.myTutorDetails({
+      tutorId: "groups-tutor",
+      page: 0,
+    });
+    expect(tutorDetails.counts.sessions).toBe(1);
+    expect(tutorDetails.sessions).toHaveLength(1);
+    expect(tutorDetails.sessions[0]).toMatchObject({
+      id: submitted.id,
+      shCount: submitted.shCount,
+      pairing: { subject: expectedSubject },
+    });
+
+    // Block correction reader still sees every underlying row in the merge group.
+    const correctionBlock = await head.corrections.attendance({
+      id: submitted.id,
+    });
+    expect(correctionBlock).toHaveLength(2);
+  },
+);
