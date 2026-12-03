@@ -303,6 +303,25 @@ it("defaults to one, saves explicit zero and upper boundary, and rejects null wi
     ),
   ).toMatchObject({ preferredAssignedBlocks: 4, workloadPreferenceVersion: 2 });
 });
+it("preserves legacy null preferences on read until explicitly saved as 0-4", async () => {
+  await db.tutor.update({
+    where: { id: tutorId },
+    data: { preferredAssignedBlocks: null },
+  });
+  expect(await preference()).toMatchObject({
+    preferredMaximum: null,
+    version: 0,
+  });
+  expect(await workload()).toMatchObject({ preferredMaximum: null });
+  await expect(
+    save(null as unknown as number, 0),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  await save(2, 0);
+  expect(await preference()).toMatchObject({
+    preferredMaximum: 2,
+    version: 1,
+  });
+});
 it.each([-1, 5, 1.5, NaN, null, undefined])(
   "rejects invalid preference %s on the server",
   async (preferredMaximum) => {

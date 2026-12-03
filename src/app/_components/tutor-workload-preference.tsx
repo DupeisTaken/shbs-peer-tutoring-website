@@ -31,7 +31,7 @@ export function TutorWorkloadPreference({
   const utils = api.useUtils();
   const client = useQueryClient();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [draft, setDraft] = useState<number>(1);
+  const [draft, setDraft] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [committed, setCommitted] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -175,7 +175,10 @@ export function TutorWorkloadPreference({
             {query.error || query.isFetching
               ? t("stale", { count: snapshot.count })
               : t("current", { count: live!.count })}{" "}
-            · {t("savedPreference", { count: live!.preferredMaximum })}
+            ·{" "}
+            {live!.preferredMaximum === null
+              ? t("unset")
+              : t("savedPreference", { count: live!.preferredMaximum })}
           </p>
           {live!.status !== "ACTIVE" ? (
             <InlineNotice tone="info" announcement="status">
@@ -191,7 +194,7 @@ export function TutorWorkloadPreference({
               aria-label={t("preference")}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (blocked || admission.current) return;
+                if (blocked || admission.current || draft === null) return;
                 admission.current = true;
                 setSaved(false);
                 mutation.mutate({
@@ -209,7 +212,7 @@ export function TutorWorkloadPreference({
                     <Button
                       type="submit"
                       variant="primary"
-                      disabled={blocked || !dirty}
+                      disabled={blocked || !dirty || draft === null}
                     >
                       {t(mutation.isPending ? "saving" : "save")}
                     </Button>

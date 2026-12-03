@@ -311,3 +311,60 @@ it("does not prompt inactive tutors for availability/preferred sessions, and ski
     await caller("user-departed", "STUDENT", null).account.profileCompletion(),
   ).toBeNull();
 });
+
+it("prompts active tutors with a legacy null preferred session count even when workloadPreferenceVersion > 0", async () => {
+  await db.tutor.create({
+    data: {
+      id: "tutor-legacy-null",
+      englishName: "Legacy Tutor",
+      username: "legacytutor",
+      status: "ACTIVE",
+      preferredAssignedBlocks: null,
+      workloadPreferenceVersion: 2,
+      availabilities: { create: [{ slotId: "slot-mon-a" }] },
+    },
+  });
+  await db.user.create({
+    data: {
+      id: "user-legacy-null",
+      email: "legacy@example.test",
+      role: "TUTOR",
+      tutorId: "tutor-legacy-null",
+      username: "legacytutor",
+      firstName: "Legacy",
+      lastName: "Tutor",
+      name: "Legacy Tutor",
+      academicProfile: {
+        create: {
+          status: "REPORTED",
+          gradeLevel: 11,
+          schoolYear: "26-27",
+          confirmedAt: new Date(),
+          reconfirmRequired: false,
+        },
+      },
+    },
+  });
+
+  const api = caller("user-legacy-null", "TUTOR", "tutor-legacy-null");
+  const initial = await api.account.profileCompletion();
+  expect(initial!.complete).toBe(false);
+  expect(initial!.missing).toEqual(["preferredSessions"]);
+  expect(initial!.tutor?.preferredAssignedBlocks).toBeNull();
+  expect(initial!.tutor?.workloadPreferenceVersion).toBe(2);
+
+  await api.account.completeRequiredProfile({
+    expectedProfileVersion: initial!.profileVersion,
+    expectedWorkloadVersion: 2,
+    preferredSessions: 0,
+  });
+
+  const after = await api.account.profileCompletion();
+  expect(after!.complete).toBe(true);
+  expect(after!.missing).toEqual([]);
+  const saved = await db.tutor.findUniqueOrThrow({
+    where: { id: "tutor-legacy-null" },
+  });
+  expect(saved.preferredAssignedBlocks).toBe(0);
+  expect(saved.workloadPreferenceVersion).toBe(3);
+});

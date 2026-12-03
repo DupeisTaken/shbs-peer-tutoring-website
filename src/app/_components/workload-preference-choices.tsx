@@ -48,7 +48,7 @@ export function WorkloadPreferenceChoices({
       </p>
       <p role="status" className="text-sm text-slate-700">
         {value === null
-          ? (emptyLabel ?? "")
+          ? (emptyLabel ?? t("unset"))
           : t("draftPreference", { count: value })}
       </p>
     </div>

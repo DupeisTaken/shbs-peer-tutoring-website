@@ -7253,6 +7253,7 @@
     "help": "Your estimated weekly sessions this quarter (each group counts as one). Setting a preference helps staff plan, but won't change current pairings.",
     "editPreference": "Preferred Sessions",
     "preference": "Preferred Sessions",
+    "unset": "No preference",
     "value": "{count}",
     "current": "{count, plural, one {# assigned block} other {# assigned blocks}}",
     "savedPreference": "Preferred sessions: {count}",
@@ -7287,7 +7288,7 @@
     "confirmTitle": "Assign Above Preferred Sessions?",
     "continue": "Continue",
     "reviewAssignment": "Try assigning a session",
-    "compactHelp": "Numbers in parentheses show assigned sessions / preferred sessions. ? means workload is unavailable or being refreshed."
+    "compactHelp": "Numbers in parentheses show assigned sessions / preferred sessions. One number means no preference; ? means workload is unavailable or being refreshed."
   },
   "roomAllocation": {
     "summaryLegend": "- Awaiting schedule / no room needed · x Unassigned",
