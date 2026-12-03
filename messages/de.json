@@ -8922,5 +8922,35 @@
     },
     "authorityRequired": "Prüfen Sie vor dem Wiederholen den Kontozugriff erneut oder stoppen Sie die Anfrage.",
     "noRequests": "Für dieses Konto sind keine Übersetzungsanfragen gespeichert."
+  },
+  "profileCompletion": {
+    "title": "Erforderliche Angaben vervollständigen",
+    "description": "In deinem Konto fehlen erforderliche Angaben. Fülle alle folgenden Abschnitte aus, bevor du fortfährst.",
+    "progress": "{ready} von {total} erforderlichen Angaben bereit",
+    "allReady": "Alle erforderlichen Angaben sind bereit",
+    "sectionRequired": "Erforderlich",
+    "sectionReady": "Bereit",
+    "usernameHelp": "Verwende 1–64 Buchstaben oder Ziffern. Du kannst dich mit diesem Benutzernamen oder deiner E-Mail-Adresse anmelden.",
+    "usernameInvalid": "Verwende nur Buchstaben und Ziffern ohne Leerzeichen.",
+    "previousAcademics": "Zuvor bestätigt: Klasse {grade} ({year}). Bestätige deinen Status für {currentYear}.",
+    "availabilityHelp": "Wähle die wöchentlichen Zeitfenster aus, in denen du Nachhilfe geben kannst.",
+    "slotsSelected": "{count, plural, one {# Zeitfenster ausgewählt} other {# Zeitfenster ausgewählt}}",
+    "selectAtLeastOneSlot": "Wähle mindestens ein Zeitfenster aus.",
+    "selectPreferredSessions": "Wähle deine bevorzugte Anzahl wöchentlicher Sitzungen aus.",
+    "proceed": "Weiter",
+    "saving": "Wird gespeichert…",
+    "reload": "Neu laden",
+    "reloadFailed": "Kontodaten konnten nicht neu geladen werden. Versuche es erneut.",
+    "refreshFailed": "Gespeichert, aber die Seite konnte nicht aktualisiert werden. Versuche es erneut.",
+    "retryRefresh": "Aktualisierung wiederholen",
+    "loadError": "Erforderliche Kontodaten konnten nicht geprüft werden. Versuche es erneut.",
+    "retry": "Erneut versuchen",
+    "sections": {
+      "username": "Benutzername",
+      "name": "Name",
+      "academics": "Schuldaten",
+      "availability": "Zeitliche Verfügbarkeit",
+      "preferredSessions": "Bevorzugte Sitzungen"
+    }
   }
 }

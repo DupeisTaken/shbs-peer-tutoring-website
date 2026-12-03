@@ -8922,5 +8922,35 @@
     },
     "authorityRequired": "Recheck account access before retrying the original request, or stop it.",
     "noRequests": "No retained translation requests for this account."
+  },
+  "profileCompletion": {
+    "title": "Complete Required Information",
+    "description": "Your account is missing required details. Fill in every section below before continuing.",
+    "progress": "{ready} of {total} required items ready",
+    "allReady": "All required items ready",
+    "sectionRequired": "Required",
+    "sectionReady": "Ready",
+    "usernameHelp": "Use 1–64 letters or numbers. You can sign in with this username or your email.",
+    "usernameInvalid": "Use letters and numbers only, without spaces.",
+    "previousAcademics": "Previously confirmed: Grade {grade} ({year}). Confirm your status for {currentYear}.",
+    "availabilityHelp": "Select the weekly time slots when you can tutor.",
+    "slotsSelected": "{count, plural, one {# time slot selected} other {# time slots selected}}",
+    "selectAtLeastOneSlot": "Select at least one time slot.",
+    "selectPreferredSessions": "Select a preferred number of weekly sessions.",
+    "proceed": "Proceed",
+    "saving": "Saving…",
+    "reload": "Reload",
+    "reloadFailed": "Could not reload your account details. Try again.",
+    "refreshFailed": "Saved, but the page could not refresh. Try refreshing.",
+    "retryRefresh": "Retry refresh",
+    "loadError": "Could not check required account details. Try again.",
+    "retry": "Retry",
+    "sections": {
+      "username": "Username",
+      "name": "Name",
+      "academics": "Academic Details",
+      "availability": "Time Availability",
+      "preferredSessions": "Preferred Sessions"
+    }
   }
 }

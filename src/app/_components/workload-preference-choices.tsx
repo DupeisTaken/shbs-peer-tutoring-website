@@ -11,10 +11,12 @@ import { ChoiceButton } from "./ui/button";
 export function WorkloadPreferenceChoices({
   value,
   disabled = false,
+  emptyLabel,
   onChange,
 }: {
-  value: number;
+  value: number | null;
   disabled?: boolean;
+  emptyLabel?: string;
   onChange: (value: number) => void;
 }) {
   const t = useTranslations("tutorWorkload");
@@ -45,7 +47,9 @@ export function WorkloadPreferenceChoices({
         {t("zeroHelp")}
       </p>
       <p role="status" className="text-sm text-slate-700">
-        {t("draftPreference", { count: value })}
+        {value === null
+          ? (emptyLabel ?? "")
+          : t("draftPreference", { count: value })}
       </p>
     </div>
   );

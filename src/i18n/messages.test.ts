@@ -761,4 +761,39 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       );
     }
   });
+
+  it("provides required profile completion copy and Title Case headings across all locales", () => {
+    expect(en.profileCompletion.title).toBe("Complete Required Information");
+    expect(en.profileCompletion.sections).toEqual({
+      username: "Username",
+      name: "Name",
+      academics: "Academic Details",
+      availability: "Time Availability",
+      preferredSessions: "Preferred Sessions",
+    });
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      const t = createTranslator({ locale, messages: m });
+      expect(m.profileCompletion.title.trim()).not.toBe("");
+      expect(m.profileCompletion.proceed.trim()).not.toBe("");
+      expect(m.profileCompletion.usernameHelp.trim()).not.toBe("");
+      expect(m.profileCompletion.selectPreferredSessions.trim()).not.toBe("");
+      expect(m.profileCompletion.refreshFailed.trim()).not.toBe("");
+      expect(m.profileCompletion.retryRefresh.trim()).not.toBe("");
+      expect(m.profileCompletion.loadError.trim()).not.toBe("");
+      expect(t("profileCompletion.progress", { ready: 1, total: 3 })).toContain(
+        "1",
+      );
+      expect(
+        t("profileCompletion.slotsSelected", { count: 2 }),
+      ).toContain("2");
+      expect(
+        t("profileCompletion.previousAcademics", {
+          grade: 10,
+          year: "25-26",
+          currentYear: "26-27",
+        }),
+      ).toContain("26-27");
+    }
+  });
 });

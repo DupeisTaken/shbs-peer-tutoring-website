@@ -8922,5 +8922,35 @@
     },
     "authorityRequired": "元のリクエストを再試行する前にアカウント権限を再確認するか、リクエストを停止してください。",
     "noRequests": "このアカウントには保持された翻訳リクエストがありません。"
+  },
+  "profileCompletion": {
+    "title": "必須情報の入力",
+    "description": "アカウントの必須情報が不足しています。続行する前に以下のすべての項目を入力してください。",
+    "progress": "必須項目 {ready} / {total} 完了",
+    "allReady": "すべての必須項目が入力済みです",
+    "sectionRequired": "必須",
+    "sectionReady": "準備完了",
+    "usernameHelp": "1〜64文字の英数字を使用してください。このユーザー名またはメールアドレスでサインインできます。",
+    "usernameInvalid": "スペースを含めず、英数字のみを使用してください。",
+    "previousAcademics": "前回の確認：第{grade}学年（{year}）。{currentYear}年度の状況を確認してください。",
+    "availabilityHelp": "毎週チュータリングを担当できる時間帯を選択してください。",
+    "slotsSelected": "{count}件の時間帯を選択中",
+    "selectAtLeastOneSlot": "時間帯を1つ以上選択してください。",
+    "selectPreferredSessions": "毎週の希望セッション数を選択してください。",
+    "proceed": "続行",
+    "saving": "保存中…",
+    "reload": "再読み込み",
+    "reloadFailed": "アカウント情報を再読み込みできませんでした。もう一度お試しください。",
+    "refreshFailed": "保存しましたが、ページを更新できませんでした。更新を再試行してください。",
+    "retryRefresh": "更新を再試行",
+    "loadError": "必須のアカウント情報を確認できませんでした。もう一度お試しください。",
+    "retry": "再試行",
+    "sections": {
+      "username": "ユーザー名",
+      "name": "氏名",
+      "academics": "学年情報",
+      "availability": "対応可能な時間帯",
+      "preferredSessions": "希望セッション数"
+    }
   }
 }

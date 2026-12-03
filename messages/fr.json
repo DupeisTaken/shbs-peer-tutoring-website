@@ -8922,5 +8922,35 @@
     },
     "authorityRequired": "Revérifiez les autorisations du compte avant de réessayer la demande originale, ou arrêtez-la.",
     "noRequests": "Aucune demande de traduction conservée pour ce compte."
+  },
+  "profileCompletion": {
+    "title": "Compléter les informations requises",
+    "description": "Des informations obligatoires manquent sur votre compte. Remplissez toutes les sections ci-dessous avant de continuer.",
+    "progress": "{ready} sur {total} éléments requis prêts",
+    "allReady": "Tous les éléments requis sont prêts",
+    "sectionRequired": "Obligatoire",
+    "sectionReady": "Prêt",
+    "usernameHelp": "Utilisez de 1 à 64 lettres ou chiffres. Vous pourrez vous connecter avec ce nom d’utilisateur ou votre adresse e-mail.",
+    "usernameInvalid": "Utilisez uniquement des lettres et des chiffres, sans espaces.",
+    "previousAcademics": "Confirmé précédemment : Niveau {grade} ({year}). Confirmez votre statut pour {currentYear}.",
+    "availabilityHelp": "Sélectionnez les créneaux hebdomadaires pendant lesquels vous pouvez donner du tutorat.",
+    "slotsSelected": "{count, plural, one {# créneau sélectionné} other {# créneaux sélectionnés}}",
+    "selectAtLeastOneSlot": "Sélectionnez au moins un créneau horaire.",
+    "selectPreferredSessions": "Sélectionnez le nombre souhaité de séances hebdomadaires.",
+    "proceed": "Continuer",
+    "saving": "Enregistrement…",
+    "reload": "Recharger",
+    "reloadFailed": "Impossible de recharger les détails de votre compte. Réessayez.",
+    "refreshFailed": "Enregistré, mais la page n’a pas pu être actualisée. Essayez de réactualiser.",
+    "retryRefresh": "Réessayer l’actualisation",
+    "loadError": "Impossible de vérifier les informations requises du compte. Réessayez.",
+    "retry": "Réessayer",
+    "sections": {
+      "username": "Nom d’utilisateur",
+      "name": "Nom",
+      "academics": "Informations scolaires",
+      "availability": "Disponibilités horaires",
+      "preferredSessions": "Séances souhaitées"
+    }
   }
 }
