@@ -14,11 +14,11 @@ import { WorkspaceSwitcher } from "./workspace-switcher";
  * Desktop (`lg+`, single 56px row spanning `max-w-7xl` so Tier-1 chrome keeps calm outer side
  * margins on wide screens, aligns flush with Management, and cleanly supervises `max-w-6xl` and
  * `max-w-5xl` workspaces beneath it without jumping across routes):
- *   `[(PT Logo) Title ⌄]   ...   [Bell] [?] [Theme]  [Language]  |  [Account Text ⌄]`
+ *   `[(PT Logo) Title ⌄]   ...   [?] [Theme]  [Language]  [Bell]  |  [Account Text ⌄]`
  *
  * Mobile (`<lg`, compact 2 rows with full 44px touch targets & centered brand lockup):
  *   Row 1: `[☰?]   [(PT Logo) Title ⌄]   [   ]` (symmetric 44px tracks keep the brand centered)
- *   Row 2: `[Bell] [?] [Theme]   ...   [Language] [Avatar]`
+ *   Row 2: `[?] [Theme]   ...   [Language] [Bell] [Avatar]`
  */
 export function WorkspaceHeader({
   href,
@@ -108,13 +108,10 @@ export function WorkspaceHeader({
         <div aria-hidden="true" className="hidden lg:block lg:flex-1" />
 
         {/* Right controls: unified DOM & visual order across desktop and mobile puts
-            Bell ? Theme (left on mobile) ... Language | Account (far right). Symmetric 14px
+            ? Theme (left on mobile) ... Language Bell | Account (far right). Symmetric 14px
             visual clearance flanks the desktop divider against UserAvatar's lg:px-2 padding. */}
         <div className="flex min-w-0 flex-wrap items-center gap-2 lg:contents">
           <div className="flex shrink-0 items-center gap-1 lg:gap-2">
-            <div className="shrink-0">
-              <NotificationBell />
-            </div>
             <div className="shrink-0 empty:hidden">
               <HelpLink />
             </div>
@@ -125,6 +122,10 @@ export function WorkspaceHeader({
 
           <div className="ml-auto shrink-0 lg:ml-2">
             <LanguageSwitcher compactAtDesktop />
+          </div>
+
+          <div className="shrink-0 lg:ml-2">
+            <NotificationBell />
           </div>
 
           <span
