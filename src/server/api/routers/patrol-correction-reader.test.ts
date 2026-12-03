@@ -39,17 +39,17 @@ beforeEach(async () => {
   );
   headId = (
     await db.user.create({
-      data: { email: "head@example.test", name: "Head User", role: "HEAD" },
+      data: { emailVerifiedAt: new Date(), email: "head@example.test", name: "Head User", role: "HEAD" },
     })
   ).id;
   adminId = (
     await db.user.create({
-      data: { email: "admin@example.test", name: "Admin User", role: "ADMIN" },
+      data: { emailVerifiedAt: new Date(), email: "admin@example.test", name: "Admin User", role: "ADMIN" },
     })
   ).id;
   coordinatorId = (
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         email: "coord@example.test",
         name: "Coordinator User",
         role: "COORDINATOR",
@@ -58,7 +58,7 @@ beforeEach(async () => {
   ).id;
   viewerId = (
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         email: "viewer@example.test",
         name: "Viewer User",
         role: "VIEWER",
@@ -67,7 +67,7 @@ beforeEach(async () => {
   ).id;
   crewId = (
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         email: "crew@example.test",
         name: "Crew Member",
         role: "CREW",

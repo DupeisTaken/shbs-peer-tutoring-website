@@ -13,10 +13,12 @@ export async function resolveTutorLink(
       tutorId: true,
       emailVerifiedAt: true,
       tutorAccessRevoked: true,
+      suspendedAt: true,
     },
   });
   if (
     !user ||
+    user.suspendedAt != null ||
     user.tutorAccessRevoked ||
     user.tutorId ||
     !email ||

@@ -160,6 +160,7 @@ beforeEach(async () => {
       name: role,
       role: role as "HEAD" | "ADMIN" | "COORDINATOR",
       email: `${role.toLowerCase()}@example.test`,
+      emailVerifiedAt: new Date(),
     })),
   });
 });

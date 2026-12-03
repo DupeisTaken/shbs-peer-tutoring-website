@@ -211,7 +211,7 @@ beforeAll(async () => {
       });
   }
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: adminSession.user.id,
       email: "booking-integrity-admin@example.test",
       name: adminSession.user.name,
@@ -219,7 +219,7 @@ beforeAll(async () => {
     },
   });
   const user = await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       email: "booking-integrity-tutor-c@example.test",
       name: `${TUTOR_PREFIX} Tutor C`,
       role: "TUTOR",

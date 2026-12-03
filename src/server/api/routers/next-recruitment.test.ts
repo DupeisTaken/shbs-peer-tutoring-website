@@ -56,7 +56,7 @@ beforeEach(async () => {
     throw new Error("Next recruitment integration tests require local shbs_shipping_test");
   const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
-  await db.user.createMany({ data: (["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] as const).map((role) => ({
+  await db.user.createMany({ data: (["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] as const).map((role) => ({ emailVerifiedAt: new Date(),
     id: `next-${role}`, role, name: `Synthetic ${role}`, email: `${role}@example.test`,
   })) });
   await db.term.create({ data: { id: sourceId, name: "26-27 Q1", schoolYear: "26-27", quarter: "Q1", active: true,

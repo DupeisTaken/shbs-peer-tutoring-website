@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import type { departureChange } from "~/lib/school-departure";
-import { lockAccountProfile } from "./account-profile-lock";
+import { lockUsernameNamespace } from "./auth/username-namespace";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { ownedStudentIds } from "./student-ownership";
 import { recordAudit } from "./audit/record";
@@ -37,22 +37,93 @@ export async function changeSchoolDeparture(
   input: z.infer<typeof departureChange>,
   actorId: string | null,
   source = "HEAD",
+  options?: { skipLock?: boolean },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockEntity(tx, "program:period");
-    await lockAccountProfile(tx, input.userId);
+    let lockIds: string[] | null = null;
+    if (!options?.skipLock) {
+      await lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
+      const initialReaderId = await accountHistoryReaderId(tx, input.userId);
+      lockIds = [
+        ...new Set([
+          input.userId,
+          ...(initialReaderId ? [initialReaderId] : []),
+        ]),
+      ].sort();
+      for (const id of lockIds) await lockEntity(tx, `account-profile:${id}`);
+      const rowLockIds = [
+        ...new Set([...lockIds, ...(actorId ? [actorId] : [])]),
+      ].sort();
+      for (const id of rowLockIds) {
+        if (lockIds.includes(id)) {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+        } else {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+        }
+      }
+    }
     const user = await tx.user.findUniqueOrThrow({
       where: { id: input.userId },
-      include: { schoolDeparture: true, tutor: true },
+      include: {
+        schoolDeparture: true,
+        tutor: true,
+        emails: {
+          where: { verifiedAt: { not: null } },
+          select: { email: true },
+        },
+      },
     });
-    const previous = user.schoolDeparture;
-    if (user.mergedIntoId) {
-      const actor = actorId ? await tx.user.findUnique({ where: { id: actorId } }) : null;
-      if (!actor || !["ADMIN", "HEAD"].includes(actor.role) || actor.mergedIntoId || actor.suspendedAt || actor.recoveryVoidedAt)
-        throw new TRPCError({ code: "FORBIDDEN", message: "Admin or Head must review the original retired source's factual return." });
-      if (input.action !== "RETURN") throw new TRPCError({
-        code: "CONFLICT", message: "A retired source permits only a factual return review; its login and capabilities remain retired.",
+    if (user.recoveryVoidedAt) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Cannot update school departure for a recovery-voided account.",
       });
+    }
+    const actor = actorId
+      ? await tx.user.findUnique({
+          where: { id: actorId },
+          select: {
+            id: true,
+            role: true,
+            name: true,
+            username: true,
+            mergedIntoId: true,
+            suspendedAt: true,
+            recoveryVoidedAt: true,
+          },
+        })
+      : null;
+    const previous = user.schoolDeparture;
+    if (
+      actorId &&
+      (!actor ||
+        !["ADMIN", "HEAD"].includes(actor.role) ||
+        actor.mergedIntoId ||
+        actor.suspendedAt ||
+        actor.recoveryVoidedAt)
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: user.mergedIntoId
+          ? "Admin or Head must review the original retired source's factual return."
+          : "Only an active Admin or Head may update school departure.",
+      });
+    }
+    if (user.mergedIntoId) {
+      if (!actor)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Admin or Head must review the original retired source's factual return.",
+        });
+      if (input.action !== "RETURN")
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "A retired source permits only a factual return review; its login and capabilities remain retired.",
+        });
     }
     if ((previous?.revision ?? 0) !== input.expectedRevision)
       throw new TRPCError({
@@ -148,10 +219,13 @@ export async function changeSchoolDeparture(
         where: { id: { in: ids }, status: { in: ["ACTIVE", "PENDING"] } },
         data: { status: "INACTIVE" },
       });
+      const verifiedEmails = [
+        ...new Set([user.email, ...user.emails.map((address) => address.email)]),
+      ];
       const surveys = await tx.studentSurvey.findMany({
         where: {
           state: "OPEN",
-          OR: [{ tuteeId: { in: ids } }, { email: user.email }],
+          OR: [{ tuteeId: { in: ids } }, { email: { in: verifiedEmails } }],
         },
         select: { id: true },
       });
@@ -187,7 +261,19 @@ export async function changeSchoolDeparture(
       // Invalidate the effective reader's in-flight review without restoring any
       // credential, pointer, membership, assignment or observer capability.
       const readerId = await accountHistoryReaderId(tx, user.id);
-      if (readerId) await tx.user.update({ where: { id: readerId }, data: { historyAccessRevision: { increment: 1 } } });
+      if (readerId) {
+        if (lockIds && !lockIds.includes(readerId)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Account history ownership changed. Reload and try again.",
+          });
+        }
+        await tx.user.update({
+          where: { id: readerId },
+          data: { historyAccessRevision: { increment: 1 } },
+        });
+      }
     }
     const departureEvent = await tx.schoolDepartureEvent.create({
       data: {
@@ -202,45 +288,67 @@ export async function changeSchoolDeparture(
     await recordAudit(
       {
         userId: actorId,
+        userName: actor?.name ?? actor?.username ?? null,
+        operation: "departure.setState",
         action: "School departure: " + input.action,
         entity: "User",
         entityId: user.id,
+        before: {
+          id: user.id,
+          schoolDeparture: previous?.reason ?? null,
+          version: previous?.revision ?? 0,
+          active: !previous?.reason,
+        },
+        after: {
+          id: user.id,
+          schoolDeparture: reason,
+          version: revision,
+          active: !reason,
+        },
+        effects: {
+          action: input.action,
+          source,
+          revision,
+          observerRevoked: data.observerRevoked,
+        },
       },
       tx,
     );
-    await withRecoveryDeliverySource(
-      tx,
-      { entity: "SchoolDepartureEvent", recordId: departureEvent.id },
-      () =>
-        tx.notification.create({
-          data: {
-            userId: user.id,
-            title: "School departure updated",
-            ...notificationInAppEvent("school_departure_updated", undefined, {
-              en: {
-                GRADUATED: "Your school status was updated to graduated.",
-                TRANSFERRED: "Your school status was updated to transferred.",
-                RETURN:
-                  "Your return to school was recorded. Check your participation status.",
-                REVOKE: "Your post-departure observer access was removed.",
-                RESTORE: "Your post-departure observer access was restored.",
-              }[input.action],
-              zh: {
-                GRADUATED: "你的在校状态已更新为已毕业。",
-                TRANSFERRED: "你的在校状态已更新为已转学。",
-                RETURN: "你的返校状态已记录，请查看参与状态。",
-                REVOKE: "你的离校后观察员权限已移除。",
-                RESTORE: "你的离校后观察员权限已恢复。",
-              }[input.action],
-            }),
-            body: input.action,
-            link:
-              user.tutorId && !user.tutorAccessRevoked
-                ? "/settings"
-                : "/student?view=account",
-          },
-        }),
-    );
+    if (!user.mergedIntoId) {
+      await withRecoveryDeliverySource(
+        tx,
+        { entity: "SchoolDepartureEvent", recordId: departureEvent.id },
+        () =>
+          tx.notification.create({
+            data: {
+              userId: user.id,
+              title: "School departure updated",
+              ...notificationInAppEvent("school_departure_updated", undefined, {
+                en: {
+                  GRADUATED: "Your school status was updated to graduated.",
+                  TRANSFERRED: "Your school status was updated to transferred.",
+                  RETURN:
+                    "Your return to school was recorded. Check your participation status.",
+                  REVOKE: "Your post-departure observer access was removed.",
+                  RESTORE: "Your post-departure observer access was restored.",
+                }[input.action],
+                zh: {
+                  GRADUATED: "你的在校状态已更新为已毕业。",
+                  TRANSFERRED: "你的在校状态已更新为已转学。",
+                  RETURN: "你的返校状态已记录，请查看参与状态。",
+                  REVOKE: "你的离校后观察员权限已移除。",
+                  RESTORE: "你的离校后观察员权限已恢复。",
+                }[input.action],
+              }),
+              body: input.action,
+              link:
+                user.tutorId && !user.tutorAccessRevoked
+                  ? "/settings"
+                  : "/student?view=account",
+            },
+          }),
+      );
+    }
     return { ok: true, revision };
   });
 }

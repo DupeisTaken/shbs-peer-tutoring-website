@@ -1,5 +1,6 @@
 import { signinIdentifiers } from "./signin-identifiers";
 import { lockAccountProfile } from "~/server/account-profile";
+import { lockUsernameNamespace } from "./username-namespace";
 /**
  * Forgot-password flow. The reset link is emailed via the configured provider (Aliyun Direct
  * Mail — see src/server/email/sender.ts). When email isn't configured, the sender logs the
@@ -15,22 +16,54 @@ import { emailText, normalizeEmailLocale, type EmailLocale } from "~/lib/email-l
 import { emailOrigin } from "~/server/email/urls";
 import { hashPasswordAsync } from "./password";
 import { TRPCError } from "@trpc/server";
-import { lockEntity } from "~/server/transactions";
+import { rateLimit } from "~/server/rate-limit";
+import { recordAudit } from "~/server/audit/log";
+import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 import { newPasswordLengthError } from "~/lib/password-contract";
 
 /** Staff can resend setup to an existing account ID, never to a client-supplied address.
  * Uses the existing email-proof/password setup flow and does not alter any participation link. */
 export async function issueAccountVerification(
   userId: string,
+  actorId?: string,
+  database: DomainDb = db,
 ): Promise<{ emailed: boolean }> {
   const receipt: DirectEmailReceipt = { emailed: false };
   if (!isEmailDeliveryAvailable("SECURITY")) return receipt;
   const token = randomBytes(32).toString("hex");
-  const recipient = await db.$transaction(async (tx) => {
+  const recipient = await inTransaction(database, async (tx) => {
+    // Canonical lock order: username-namespace -> account-profile:* -> sorted User locks
+    // (FOR UPDATE for target, FOR SHARE for distinct actor) -> account-verification:*.
+    await lockUsernameNamespace(tx);
+    await lockEntity(tx, `account-profile:${userId}`);
+    const rowLockIds = actorId
+      ? [...new Set([actorId, userId])].sort()
+      : [userId];
+    for (const id of rowLockIds) {
+      if (id === userId) {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+      }
+    }
+    if (actorId) {
+      const currentActor = await tx.user.findUnique({ where: { id: actorId } });
+      if (
+        !currentActor ||
+        !["COORDINATOR", "ADMIN", "HEAD"].includes(currentActor.role) ||
+        currentActor.suspendedAt ||
+        currentActor.mergedIntoId ||
+        currentActor.recoveryVoidedAt
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Management access required.",
+        });
+      }
+    }
     await lockEntity(tx, `account-verification:${userId}`);
-    await lockAccountProfile(tx, userId);
     const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-    if (user.mergedIntoId)
+    if (user.mergedIntoId || user.recoveryVoidedAt)
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "This login has been retired.",
@@ -92,6 +125,8 @@ function appBaseUrl(): string {
 }
 
 /** SHA-256 of the token (the plaintext token is high-entropy, so a fast hash is fine). */
+const PASSWORD_RESET_TOKEN_RE = /^[a-f0-9]{64}$/i;
+
 function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
@@ -108,11 +143,73 @@ export async function issuePasswordReset(
   await issuePasswordResetDelivery(identifier, options?.mode ?? "reset");
 }
 
+/**
+ * Authenticated onboarding setup delivery: binds directly to `userId` under
+ * canonical lock order (`username-namespace` -> `account-profile:${userId}` ->
+ * `User FOR UPDATE`), verifies live email, suspension, retirement, and
+ * onboarding state under lock, and returns the exact post-commit delivery
+ * receipt so callers do not falsely report `{ sent: true }` when no setup
+ * email was emitted.
+ */
+export async function issueOnboardingSetup(
+  userId: string,
+  database: DomainDb = db,
+): Promise<DirectEmailReceipt> {
+  const receipt: DirectEmailReceipt = { emailed: false };
+  if (!isEmailDeliveryAvailable("SECURITY")) return receipt;
+  const id = userId.trim();
+  if (!id) return receipt;
+
+  const token = randomBytes(32).toString("hex");
+  const issued = await inTransaction(database, async (tx) => {
+    // Canonical lock order: username-namespace -> account-profile:* -> User FOR UPDATE.
+    await lockUsernameNamespace(tx);
+    await lockEntity(tx, `account-profile:${id}`);
+    const locked = await tx.$queryRaw<
+      Array<{ id: string }>
+    >`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+    if (Array.isArray(locked) && locked.length === 0) return false;
+    const current = await tx.user.findUniqueOrThrow({ where: { id } });
+    const liveEmail = current.email?.trim().toLowerCase();
+    if (
+      !liveEmail ||
+      current.mergedIntoId ||
+      current.recoveryVoidedAt ||
+      current.suspendedAt ||
+      (current.emailVerifiedAt && !current.mustChangePassword)
+    )
+      return false;
+    const address = await tx.accountEmail.findUnique({
+      where: { email: liveEmail },
+    });
+    if (address?.userId !== id) return false;
+    await tx.passwordResetToken.create({
+      data: {
+        userId: id,
+        targetEmail: liveEmail,
+        tokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + TOKEN_TTL_MINUTES * 60_000),
+      },
+    });
+    return {
+      email: liveEmail,
+      locale: normalizeEmailLocale(current.emailLocale),
+    };
+  });
+  if (issued) {
+    await deliverResetLink(issued.email, token, issued.locale, receipt, "setup");
+  }
+  return receipt;
+}
+
 /** Staff setup needs the exact post-commit outcome; public recovery deliberately
  * discards it so unknown accounts and delivery failures cannot expose identity. */
 async function issuePasswordResetDelivery(
   identifier: string,
   mode: "reset" | "setup" = "reset",
+  actorId?: string,
+  database: DomainDb = db,
+  auditTutorSetup?: { tutorId: string },
 ): Promise<DirectEmailReceipt> {
   const receipt: DirectEmailReceipt = { emailed: false };
   if (!isEmailDeliveryAvailable("SECURITY")) return receipt;
@@ -120,28 +217,108 @@ async function issuePasswordResetDelivery(
   const id = identifier.trim().toLowerCase();
   if (!id) return receipt;
 
-  const user = await db.user.findFirst({
-    where: { mergedIntoId: null, OR: signinIdentifiers(id) },
+  const user = await database.user.findFirst({
+    where: {
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      OR: signinIdentifiers(id),
+    },
     select: {
       id: true,
       email: true,
       emails: { where: { verifiedAt: { not: null } }, select: { email: true } },
     },
   });
-  if (!user) return receipt; // silently no-op — don't reveal whether the account exists
+  if (!user) {
+    if (actorId) {
+      await inTransaction(database, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actorId} FOR SHARE`;
+        const currentActor = await tx.user.findUnique({ where: { id: actorId } });
+        if (
+          !currentActor ||
+          !["COORDINATOR", "ADMIN", "HEAD"].includes(currentActor.role) ||
+          currentActor.suspendedAt ||
+          currentActor.mergedIntoId ||
+          currentActor.recoveryVoidedAt
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Management access required.",
+          });
+        }
+      });
+    }
+    return receipt; // silently no-op — don't reveal whether the account exists
+  }
+
+  // Canonical per-user cap across primary email, secondary emails, and username aliases.
+  // Silently return the identical receipt so anti-enumeration is preserved.
+  if (
+    !actorId &&
+    mode === "reset" &&
+    !rateLimit(`pwreset:user:${user.id}`, {
+      max: 3,
+      windowMs: 60 * 60_000,
+    }).ok
+  ) {
+    return receipt;
+  }
 
   const targetEmail = user.emails.some((address) => address.email === id)
     ? id
     : user.email;
   const token = randomBytes(32).toString("hex");
-  const issued = await db.$transaction(async (tx) => {
-    await lockAccountProfile(tx, user.id);
+  const issued = await inTransaction(database, async (tx) => {
+    // Canonical lock order: username-namespace -> account-profile:* -> sorted User locks.
+    await lockUsernameNamespace(tx);
+    await lockEntity(tx, `account-profile:${user.id}`);
+    const rowLockIds = actorId
+      ? [...new Set([actorId, user.id])].sort()
+      : [user.id];
+    for (const rowId of rowLockIds) {
+      if (rowId === user.id) {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${rowId} FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${rowId} FOR SHARE`;
+      }
+    }
+    let liveActorName: string | null = null;
+    if (actorId) {
+      const currentActor = await tx.user.findUnique({ where: { id: actorId } });
+      if (
+        !currentActor ||
+        !["COORDINATOR", "ADMIN", "HEAD"].includes(currentActor.role) ||
+        currentActor.suspendedAt ||
+        currentActor.mergedIntoId ||
+        currentActor.recoveryVoidedAt
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Management access required.",
+        });
+      }
+      liveActorName = currentActor.name ?? currentActor.username ?? null;
+      if (
+        mode === "reset" &&
+        !rateLimit(`pwreset:user:${user.id}`, {
+          max: 3,
+          windowMs: 60 * 60_000,
+        }).ok
+      ) {
+        return false;
+      }
+    }
     const address = await tx.accountEmail.findUnique({
       where: { email: targetEmail },
     });
     const current = await tx.user.findUniqueOrThrow({ where: { id: user.id } });
     if (
       current.mergedIntoId ||
+      current.recoveryVoidedAt ||
+      (mode === "setup" &&
+        (current.suspendedAt ||
+          (current.emailVerifiedAt && !current.mustChangePassword))) ||
       address?.userId !== user.id ||
       (current.email !== targetEmail && !address.verifiedAt)
     )
@@ -154,6 +331,25 @@ async function issuePasswordResetDelivery(
         expiresAt: new Date(Date.now() + TOKEN_TTL_MINUTES * 60_000),
       },
     });
+    if (auditTutorSetup && actorId) {
+      const lockedTutor = await tx.tutor.findUnique({
+        where: { id: auditTutorSetup.tutorId },
+        select: { englishName: true },
+      });
+      const trimmedName = lockedTutor?.englishName?.trim() ?? "";
+      const tutorLabel = trimmedName.length > 0 ? trimmedName : "tutor";
+      await recordAudit(
+        {
+          userId: actorId,
+          userName: liveActorName,
+          operation: "admin.sendTutorSetup",
+          action: `Requested account setup email for ${tutorLabel}`,
+          entity: "Tutor",
+          entityId: auditTutorSetup.tutorId,
+        },
+        tx,
+      );
+    }
     return { locale: normalizeEmailLocale(current.emailLocale) };
   });
   if (issued) await deliverResetLink(targetEmail, token, issued.locale, receipt, mode);
@@ -241,19 +437,22 @@ async function deliverResetLink(
 export async function resetPassword(
   token: string,
   newPassword: string,
+  database: DomainDb = db,
 ): Promise<{ username: string | null; email: string } | null> {
   // Reject before even inspecting the grant: invalid new credentials must not
   // consume proof, rotate a session, or incur password hashing work.
   const passwordError = newPasswordLengthError(newPassword);
   if (passwordError)
     throw new TRPCError({ code: "BAD_REQUEST", message: passwordError });
-  const tokenHash = hashToken(token.trim());
+  const normalizedToken = token.trim();
+  if (!PASSWORD_RESET_TOKEN_RE.test(normalizedToken)) return null;
+  const tokenHash = hashToken(normalizedToken);
 
-  const record = await db.passwordResetToken.findUnique({
+  const record = await database.passwordResetToken.findUnique({
     where: { tokenHash },
   });
   if (!record) return null;
-  return db.$transaction(async (tx) => {
+  return inTransaction(database, async (tx) => {
     await lockAccountProfile(tx, record.userId);
     const grant = await tx.passwordResetToken.findUnique({
       where: { id: record.id },
@@ -273,17 +472,19 @@ export async function resetPassword(
     });
     if (
       account.mergedIntoId ||
+      account.recoveryVoidedAt ||
       address?.userId !== account.id ||
       (address.email !== account.email && !address.verifiedAt)
     )
       return null;
+    const now = new Date();
     const updated = await tx.user.update({
       where: { id: account.id },
       data: {
         passwordHash: await hashPasswordAsync(newPassword),
         mustChangePassword: false,
         ...(address.email === account.email
-          ? { emailVerifiedAt: new Date() }
+          ? { emailVerifiedAt: now }
           : {}),
       },
       select: {
@@ -294,7 +495,16 @@ export async function resetPassword(
     });
     await tx.passwordResetToken.updateMany({
       where: { userId: account.id, consumedAt: null },
-      data: { consumedAt: new Date() },
+      data: { consumedAt: now },
+    });
+    // Revoke any unconsumed 2FA or password-change step-up codes issued prior to reset.
+    await tx.emailVerificationCode.updateMany({
+      where: {
+        userId: account.id,
+        purpose: { in: ["LOGIN_2FA", "PASSWORD_CHANGE"] },
+        consumedAt: null,
+      },
+      data: { consumedAt: now },
     });
     return {
       username: updated.username ?? updated.tutor?.username ?? null,
@@ -310,6 +520,8 @@ export async function resetPassword(
 export async function issueTutorSetupLink(
   tutorId: string,
   actorId: string,
+  database: DomainDb = db,
+  options?: { recordSetupAudit?: boolean },
 ): Promise<
   { ok: true; delivery: DirectEmailReceipt } | { ok: false; error: "no-tutor" | "no-email" }
 > {
@@ -319,11 +531,16 @@ export async function issueTutorSetupLink(
       message:
         "Email delivery must be configured before sending account setup links.",
     });
-  const tutor = await db.tutor.findUnique({
+  const tutor = await database.tutor.findUnique({
     where: { id: tutorId },
     include: { user: true, retainedOwner: { select: { tutorId: true } } },
   });
   if (!tutor) return { ok: false, error: "no-tutor" };
+  if (tutor.user && (tutor.user.mergedIntoId || tutor.user.recoveryVoidedAt))
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "This tutor's linked login was retired or recovery-voided.",
+    });
   if (!tutor.user && tutor.retainedOwner)
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -334,15 +551,140 @@ export async function issueTutorSetupLink(
   if (!email) return { ok: false, error: "no-email" };
   if (tutor.user) {
     // Existing-account recovery remains deliberate and never returns a bearer secret to staff.
-    const delivery = await issuePasswordResetDelivery(tutor.user.email);
+    // Re-verify the tutor-user link, live email, and management authority atomically under
+    // canonical lock order: username-namespace -> account-profile -> sorted User -> Tutor FOR UPDATE.
+    const linkedUserId = tutor.user.id;
+    const token = randomBytes(32).toString("hex");
+    const delivery: DirectEmailReceipt = { emailed: false };
+    const issued = await inTransaction(database, async (tx) => {
+      await lockUsernameNamespace(tx);
+      await lockEntity(tx, `account-profile:${linkedUserId}`);
+      const rowLockIds = [...new Set([actorId, linkedUserId])].sort();
+      for (const rowId of rowLockIds) {
+        if (rowId === linkedUserId) {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${rowId} FOR UPDATE`;
+        } else {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${rowId} FOR SHARE`;
+        }
+      }
+      const currentActor = await tx.user.findUnique({
+        where: { id: actorId },
+      });
+      if (
+        !currentActor ||
+        !["COORDINATOR", "ADMIN", "HEAD"].includes(currentActor.role) ||
+        currentActor.suspendedAt ||
+        currentActor.mergedIntoId ||
+        currentActor.recoveryVoidedAt
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Management access required.",
+        });
+      }
+      await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${tutorId} FOR UPDATE`;
+      const currentTutor = await tx.tutor.findUnique({
+        where: { id: tutorId },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              emailLocale: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+            },
+          },
+        },
+      });
+      if (currentTutor?.user?.id !== linkedUserId) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This tutor's linked login changed while sending setup. Refresh and try again.",
+        });
+      }
+      if (
+        currentTutor.user.mergedIntoId ||
+        currentTutor.user.recoveryVoidedAt
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This tutor's linked login was retired or recovery-voided.",
+        });
+      }
+      const liveEmail = currentTutor.user.email?.trim().toLowerCase();
+      if (!liveEmail || liveEmail !== email) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This tutor's linked email changed while sending setup. Refresh and try again.",
+        });
+      }
+      const address = await tx.accountEmail.findUnique({
+        where: { email: liveEmail },
+      });
+      if (address?.userId !== linkedUserId) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This tutor's linked email changed while sending setup. Refresh and try again.",
+        });
+      }
+      if (
+        !rateLimit(`pwreset:user:${linkedUserId}`, {
+          max: 3,
+          windowMs: 60 * 60_000,
+        }).ok
+      ) {
+        return false;
+      }
+      await tx.passwordResetToken.create({
+        data: {
+          userId: linkedUserId,
+          targetEmail: liveEmail,
+          tokenHash: hashToken(token),
+          expiresAt: new Date(Date.now() + TOKEN_TTL_MINUTES * 60_000),
+        },
+      });
+      if (options?.recordSetupAudit) {
+        const liveActorName = currentActor.name ?? currentActor.username ?? null;
+        const trimmedName = currentTutor.englishName?.trim() ?? "";
+        const tutorLabel = trimmedName.length > 0 ? trimmedName : "tutor";
+        await recordAudit(
+          {
+            userId: actorId,
+            userName: liveActorName,
+            operation: "admin.sendTutorSetup",
+            action: `Requested account setup email for ${tutorLabel}`,
+            entity: "Tutor",
+            entityId: tutorId,
+          },
+          tx,
+        );
+      }
+      return {
+        email: liveEmail,
+        locale: normalizeEmailLocale(currentTutor.user.emailLocale),
+      };
+    });
+    if (issued) {
+      await deliverResetLink(issued.email, token, issued.locale, delivery, "reset");
+    }
     return { ok: true, delivery };
   }
   const { issueRegistrationCode, setEmailVerification } =
     await import("./registration");
   const { deliverAccountInvitation } = await import("./account-invitations");
   const delivery: DirectEmailReceipt = { emailed: false };
-  const actor = await db.user.findUnique({ where: { id: actorId } });
-  if (!actor || !["ADMIN", "HEAD"].includes(actor.role) || actor.suspendedAt || actor.mergedIntoId)
+  const actor = await database.user.findUnique({ where: { id: actorId } });
+  if (
+    !actor ||
+    !["ADMIN", "HEAD"].includes(actor.role) ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt
+  )
     throw new TRPCError({
       code: "FORBIDDEN",
       message:
@@ -350,7 +692,8 @@ export async function issueTutorSetupLink(
     });
   // An accountless roster is not a login. Only recipient redemption creates credentials or links
   // participation; the staff action merely authorizes and delivers the typed Tutor invitation.
-  await db.$transaction(
+  await inTransaction(
+    database,
     async (tx) => {
       const { lockUsernameNamespace } = await import("./username");
       await lockUsernameNamespace(tx);
@@ -358,7 +701,13 @@ export async function issueTutorSetupLink(
       const currentActor = await tx.user.findUnique({
         where: { id: actor.id },
       });
-      if (!currentActor || !["ADMIN", "HEAD"].includes(currentActor.role) || currentActor.suspendedAt || currentActor.mergedIntoId)
+      if (
+        !currentActor ||
+        !["ADMIN", "HEAD"].includes(currentActor.role) ||
+        currentActor.suspendedAt ||
+        currentActor.mergedIntoId ||
+        currentActor.recoveryVoidedAt
+      )
         throw new TRPCError({
           code: "FORBIDDEN",
           message: "Only Admin or Head can provision tutor access.",
@@ -370,7 +719,9 @@ export async function issueTutorSetupLink(
       const currentTutor = await tx.tutor.findUnique({
         where: { id: tutorId },
         include: {
-          user: { select: { id: true } },
+          user: {
+            select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+          },
           retainedOwner: { select: { tutorId: true } },
         },
       });
@@ -382,26 +733,33 @@ export async function issueTutorSetupLink(
           message:
             "This tutor record has a retained historical owner. Use existing account recovery.",
         });
-      if (currentTutor.user)
+      if (currentTutor.user) {
+        if (currentTutor.user.mergedIntoId || currentTutor.user.recoveryVoidedAt)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This tutor's linked login was retired or recovery-voided.",
+          });
         throw new TRPCError({
           code: "CONFLICT",
           message:
             "This tutor now has an attached login. Refresh before sending setup.",
         });
+      }
       const currentEmail = currentTutor.email?.trim().toLowerCase();
       if (!currentEmail)
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "Add an email for this tutor before sending a setup link.",
         });
+      const liveActorName = currentActor.name ?? currentActor.username ?? null;
       const issued = await issueRegistrationCode(
         {
           tutorId,
           email: currentEmail,
           kind: "TUTOR",
           label: currentTutor.englishName?.trim() || null,
-          issuedById: actor.id,
-          issuedByName: actor.name,
+          issuedById: currentActor.id,
+          issuedByName: liveActorName,
         },
         tx,
       );
@@ -431,6 +789,19 @@ export async function issueTutorSetupLink(
           challenge: current.emailCodeHash!,
         },
       });
+      if (options?.recordSetupAudit) {
+        await recordAudit(
+          {
+            userId: currentActor.id,
+            userName: liveActorName,
+            operation: "admin.sendTutorSetup",
+            action: `Requested account setup email for ${currentTutor.englishName?.trim() || "tutor"}`,
+            entity: "Tutor",
+            entityId: tutorId,
+          },
+          tx,
+        );
+      }
     },
     { timeout: 20000 },
   );

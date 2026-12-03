@@ -814,11 +814,33 @@ it("a pending address cannot recover an account, and essential delivery outages 
   expect(mail.send).not.toHaveBeenCalled();
 });
 
-it("replacing an unverified primary permanently revokes its recovery grants", async () => {
+it("blocks email changes for unverified accounts and revokes recovery grants when replacing a verified primary", async () => {
   const previous = `${userId}@example.test`;
   await db.user.update({
     where: { id: userId },
     data: { emailVerifiedAt: null },
+  });
+  await expect(
+    requestEmailChange(userId, secondary(), password),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message:
+      "Confirm your email address and password before making account changes.",
+  });
+  await db.user.update({
+    where: { id: userId },
+    data: { emailVerifiedAt: new Date(), mustChangePassword: true },
+  });
+  await expect(
+    requestEmailChange(userId, secondary(), password),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message:
+      "Confirm your email address and password before making account changes.",
+  });
+  await db.user.update({
+    where: { id: userId },
+    data: { mustChangePassword: false },
   });
   await issuePasswordReset(previous);
   const token = /token=([a-f0-9]+)/.exec(
@@ -826,6 +848,7 @@ it("replacing an unverified primary permanently revokes its recovery grants", as
   )![1]!;
   await requestEmailChange(userId, secondary(), password);
   expect(await confirmEmailChange(userId, lastCode())).toBe(true);
+  await manageSecondaryEmail(userId, previous, password, "remove");
   await db.accountEmail.create({
     data: { userId, email: previous, verifiedAt: new Date() },
   });

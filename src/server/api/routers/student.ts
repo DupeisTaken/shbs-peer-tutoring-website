@@ -2,7 +2,7 @@ import { notificationInAppEvent } from "~/lib/notification-details";
 import { notificationCard } from "~/lib/notification-facts";
 import { accountHistoryIds } from "~/server/account-history";
 import { findAccountPolicy } from "~/server/policy-acceptance";
-import type { Prisma } from "../../../../generated/prisma";
+import { Prisma } from "../../../../generated/prisma";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -10,10 +10,12 @@ import {
   protectedProcedure,
   adminProcedure,
 } from "~/server/api/trpc";
-import { inTransaction, lockEntity } from "~/server/transactions";
+import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { currentPolicy } from "~/server/policy-acceptance";
 import {
   applicablePolicySlugs,
+  policyActionTarget,
   policySnapshotDocuments,
 } from "~/lib/policy-evidence";
 import { consumeStudentAction } from "~/server/student-workflow";
@@ -21,7 +23,16 @@ import { ownedStudentIds } from "~/server/student-ownership";
 import { supersededPairingIds } from "~/server/participant-execution";
 import { notifyAdmins, notifyUsers } from "~/server/notifications/create";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
+import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
+import { participantOwnerIds } from "~/server/recovery/adapters/participant";
+import { executionParticipantId } from "~/server/participant-execution";
+import {
+  lockLegacySignupReview,
+  lockStudentRequestReview,
+} from "~/server/request-review";
 import { assertFeatureEnabled } from "~/server/program/features";
+import { requireSchoolParticipation } from "~/server/school-departure";
+import { safeAuditSnapshot } from "~/server/audit/evidence";
 
 import { getProgramTimeZone } from "~/server/program/time-zone";
 import { programDateKey, programDayEnd } from "~/lib/program-time";
@@ -44,9 +55,92 @@ import {
 } from "~/server/program/school-calendar";
 const staff = (role: string) => ["HEAD", "ADMIN", "COORDINATOR"].includes(role);
 const text = z.string().trim().min(1).max(2000);
+const pageNumber = z.number().int().min(0).max(10000);
 const paging = z
-  .object({ page: z.number().int().min(0).default(0) })
+  .object({ page: pageNumber.default(0) })
   .default({ page: 0 });
+const studentMeInput = z
+  .object({
+    page: pageNumber.default(0),
+    cardsPage: pageNumber.optional(),
+    appealsPage: pageNumber.optional(),
+  })
+  .default({ page: 0 });
+
+function shiftDateKey(dateKey: string, days: number) {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+async function fetchFeedbackPage(
+  db: DomainDb,
+  session: { role: string; tutorId: string | null },
+  page: number,
+) {
+  return inTransaction(
+    db,
+    async (tx) => {
+      const shared =
+        (await tx.studentSettings.findUnique({ where: { id: "program" } }))
+          ?.shareFeedbackWithTutors ?? false;
+      if (!staff(session.role) && (!shared || !session.tutorId))
+        throw new TRPCError({ code: "FORBIDDEN" });
+      const rawRows = !staff(session.role)
+        ? await tx.$queryRaw<
+            {
+              id: string;
+              studentId: string;
+              sessionId: string;
+              rating: number;
+              body: string;
+              updatedAt: Date;
+            }[]
+          >`
+            SELECT f.id, f."studentId", f."sessionId", f.rating, f.body, f."updatedAt"
+            FROM "StudentFeedback" f
+            JOIN "Session" s ON s.id = f."sessionId"
+            WHERE s."tutorId" = ${session.tutorId!}
+            ORDER BY f."updatedAt" DESC, f.id DESC
+            LIMIT 21 OFFSET ${page * 20}
+          `
+        : await tx.studentFeedback.findMany({
+            orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+            take: 21,
+            skip: page * 20,
+          });
+      const more = rawRows.length > 20;
+      const rows = rawRows.slice(0, 20);
+      const [students, lessons] = await Promise.all([
+        rows.length
+          ? tx.tutee.findMany({
+              where: { id: { in: rows.map((r) => r.studentId) } },
+              select: { id: true, englishName: true },
+            })
+          : Promise.resolve([]),
+        rows.length
+          ? tx.session.findMany({
+              where: { id: { in: rows.map((r) => r.sessionId) } },
+              select: { id: true, pairing: { select: { subject: true } } },
+            })
+          : Promise.resolve([]),
+      ]);
+      return {
+        more,
+        rows: rows.map((r) => ({
+          ...r,
+          studentName:
+            students.find((s) => s.id === r.studentId)?.englishName ??
+            "Deleted tutee",
+          subject:
+            lessons.find((l) => l.id === r.sessionId)?.pairing.subject ??
+            "Archived session",
+        })),
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
 /** Weekday deadline uses the configured school calendar; staff may still correct cards independently. */
 export function appealDeadline(
   date: Date,
@@ -70,71 +164,81 @@ export const studentRouter = createTRPCRouter({
     .input(
       z.object({
         userId: z.string().min(1).max(128),
-        page: z.number().int().min(0).default(0),
+        page: pageNumber.default(0),
       }),
     )
-    .query(async ({ ctx, input }) => {
-      // Scope by immutable account ID, even when contact details are missing.
-      // Never match names/email or return the old cross-user support feed.
-      const user = await ctx.db.user.findUnique({
-        where: { id: input.userId },
-        select: { studentId: true, tutorId: true, tuteeMember: true },
-      });
-      if (!user) throw new TRPCError({ code: "NOT_FOUND" });
-      const rows = await ctx.db.policyAcceptance.findMany({
-        where: {
-          userId: { in: await accountHistoryIds(ctx.db, input.userId) },
+    .query(async ({ ctx, input }) =>
+      inTransaction(
+        ctx.db,
+        async (tx) => {
+          // Scope by immutable account ID, even when contact details are missing.
+          // Never match names/email or return the old cross-user support feed.
+          const user = await tx.user.findUnique({
+            where: {
+              id: input.userId,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+            },
+            select: { studentId: true, tutorId: true, tuteeMember: true },
+          });
+          if (!user) throw new TRPCError({ code: "NOT_FOUND" });
+          const rows = await tx.policyAcceptance.findMany({
+            where: {
+              userId: { in: await accountHistoryIds(tx, input.userId) },
+            },
+            orderBy: [{ acceptedAt: "desc" }, { id: "desc" }],
+            take: 21,
+            skip: input.page * 20,
+          });
+          const current = await Promise.all(
+            applicablePolicySlugs(user)
+              .concat(
+                user.tutorId && !user.tuteeMember && !user.studentId
+                  ? ["tutee-policy"]
+                  : [],
+              )
+              .map(async (slug) => {
+                const documents = await tx.policyDocument.count({
+                  where: { slug, locale: "en" },
+                });
+                if (!documents)
+                  return {
+                    slug,
+                    documents: [],
+                    acceptedAt: null,
+                    published: false,
+                  };
+                const policy = await currentPolicy(tx, slug);
+                const acceptance = await findAccountPolicy(
+                  tx,
+                  input.userId,
+                  slug,
+                  policy.revision,
+                );
+                return {
+                  slug,
+                  documents: policy.documents,
+                  acceptedAt: acceptance?.acceptedAt ?? null,
+                  published: true,
+                };
+              }),
+          );
+          return {
+            current,
+            more: rows.length > 20,
+            rows: rows.slice(0, 20).map((r) => ({
+              id: r.id,
+              slug: r.slug,
+              signature: r.signature,
+              revision: r.revision,
+              acceptedAt: r.acceptedAt,
+              documents: policySnapshotDocuments(r.snapshot),
+            })),
+          };
         },
-        orderBy: [{ acceptedAt: "desc" }, { id: "desc" }],
-        take: 21,
-        skip: input.page * 20,
-      });
-      const current = await Promise.all(
-        applicablePolicySlugs(user)
-          .concat(
-            user.tutorId && !user.tuteeMember && !user.studentId
-              ? ["tutee-policy"]
-              : [],
-          )
-          .map(async (slug) => {
-            const documents = await ctx.db.policyDocument.count({
-              where: { slug, locale: "en" },
-            });
-            if (!documents)
-              return {
-                slug,
-                documents: [],
-                acceptedAt: null,
-                published: false,
-              };
-            const policy = await currentPolicy(ctx.db, slug);
-            const acceptance = await findAccountPolicy(
-              ctx.db,
-              input.userId,
-              slug,
-              policy.revision,
-            );
-            return {
-              slug,
-              documents: policy.documents,
-              acceptedAt: acceptance?.acceptedAt ?? null,
-              published: true,
-            };
-          }),
-      );
-      return {
-        current,
-        more: rows.length > 20,
-        rows: rows.slice(0, 20).map((r) => ({
-          id: r.id,
-          slug: r.slug,
-          signature: r.signature,
-          revision: r.revision,
-          acceptedAt: r.acceptedAt,
-          documents: policySnapshotDocuments(r.snapshot),
-        })),
-      };
-    }),
+        { isolationLevel: "RepeatableRead" },
+      ),
+    ),
   calendar: adminProcedure.query(({ ctx }) =>
     ctx.db.schoolCalendarDay.findMany({ orderBy: { date: "asc" } }),
   ),
@@ -166,16 +270,22 @@ export const studentRouter = createTRPCRouter({
 
   policy: protectedProcedure
     .input(z.object({ slug: z.enum(["tutee-policy", "tutor-policy"]) }))
-    .query(async ({ ctx, input }) => {
-      const policy = await currentPolicy(ctx.db, input.slug);
-      const accepted = await findAccountPolicy(
+    .query(async ({ ctx, input }) =>
+      inTransaction(
         ctx.db,
-        ctx.session.user.id,
-        input.slug,
-        policy.revision,
-      );
-      return { ...policy, accepted: !!accepted };
-    }),
+        async (tx) => {
+          const policy = await currentPolicy(tx, input.slug);
+          const accepted = await findAccountPolicy(
+            tx,
+            ctx.session.user.id,
+            input.slug,
+            policy.revision,
+          );
+          return { ...policy, accepted: !!accepted };
+        },
+        { isolationLevel: "RepeatableRead" },
+      ),
+    ),
   acceptPolicy: protectedProcedure
     .input(
       z.object({
@@ -187,28 +297,45 @@ export const studentRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         await lockEntity(tx, `policy:${input.slug}`);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR UPDATE`;
         const user = await tx.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
         });
-        if (user.role === "VIEWER")
+        if (
+          user.role === "VIEWER" ||
+          user.suspendedAt ||
+          user.mergedIntoId ||
+          user.recoveryVoidedAt ||
+          (input.slug !== "tutee-policy" &&
+            (!applicablePolicySlugs(user).includes(input.slug) ||
+              user.tutorAccessRevoked))
+        )
           throw new TRPCError({
             code: "FORBIDDEN",
-            message: "Viewer cannot acquire participant membership.",
+            message:
+              user.role === "VIEWER"
+                ? "Viewer cannot acquire participant membership."
+                : "This account cannot accept that policy.",
           });
+        await requireSchoolParticipation(tx, ctx.session.user.id);
         const current = await currentPolicy(tx, input.slug);
         if (current.revision !== input.revision)
           throw new TRPCError({
             code: "CONFLICT",
             message: "Policy changed. Read the latest version.",
           });
-        if (input.slug === "tutee-policy")
+        // Tutee policy always requires a timed confirmation ticket. Tutor consent on the
+        // legacy PolicyConsent form submits a typed signature without a timer ticket, while
+        // any supplied ticket must still match the slug-scoped policyActionTarget.
+        if (input.slug === "tutee-policy" || input.ticket !== undefined)
           await consumeStudentAction(
             tx,
             input.ticket ?? "",
             ctx.session.user.id,
             "POLICY",
-            current.revision,
+            policyActionTarget(input.slug, current.revision),
           );
         await tx.policyAcceptance.upsert({
           where: {
@@ -230,188 +357,278 @@ export const studentRouter = createTRPCRouter({
         if (input.slug === "tutee-policy")
           await tx.user.update({
             where: { id: user.id },
-            data: { tuteeMember: true },
+            data: { tuteeMember: true, profileVersion: { increment: 1 } },
           });
         return { ok: true };
       }),
     ),
-  me: protectedProcedure.input(paging).query(async ({ ctx, input }) => {
-    const owned = await ownedStudentIds(ctx.db, ctx.session.user.id);
-    const user = await ctx.db.user.findUniqueOrThrow({
-      where: { id: ctx.session.user.id },
-      select: { studentId: true, name: true, email: true },
-    });
-    const student = user.studentId
-      ? await ctx.db.tutee.findUnique({
-          where: { id: user.studentId },
-          select: {
-            id: true,
-            englishName: true,
-            status: true,
-            intakeTermId: true,
-            pairings: {
-              where: { pairing: { term: { active: true } } },
+  me: protectedProcedure.input(studentMeInput).query(async ({ ctx, input }) =>
+    inTransaction(
+      ctx.db,
+      async (tx) => {
+        const owned = await ownedStudentIds(tx, ctx.session.user.id);
+        const user = await tx.user.findUniqueOrThrow({
+          where: { id: ctx.session.user.id },
+          select: { studentId: true, name: true, email: true },
+        });
+        const student = user.studentId
+          ? await tx.tutee.findUnique({
+              where: { id: user.studentId },
               select: {
-                pairingId: true,
-                pairing: {
+                id: true,
+                englishName: true,
+                status: true,
+                intakeTermId: true,
+                pairings: {
+                  where: { pairing: { term: { active: true } } },
                   select: {
-                    subject: true,
-                    timeSlotId: true,
-                    scheduleConfirmed: true,
-                    roomMode: true,
-                    roomNeedsAssignment: true,
-                    dayOfWeek: true,
-                    startMin: true,
-                    endMin: true,
-                    room: { select: { name: true } },
-                    tutor: {
+                    pairingId: true,
+                    pairing: {
                       select: {
-                        englishName: true,
-                        user: { select: { username: true } },
+                        subject: true,
+                        timeSlotId: true,
+                        scheduleConfirmed: true,
+                        roomMode: true,
+                        roomNeedsAssignment: true,
+                        dayOfWeek: true,
+                        startMin: true,
+                        endMin: true,
+                        room: { select: { name: true } },
+                        tutor: {
+                          select: {
+                            englishName: true,
+                            user: { select: { username: true } },
+                          },
+                        },
                       },
                     },
                   },
                 },
               },
-            },
-          },
-        })
-      : null;
-    // A verified account can retain several profiles across intakes. Query pairings once
-    // across explicit ownership, so the current pointer cannot hide another current subject.
-    const schedule = owned.length
-      ? await ctx.db.pairing.findMany({
-          where: {
-            term: { active: true },
-            tutees: {
-              some: {
-                tuteeId: { in: owned },
-                tutee: { status: { not: "INACTIVE" } },
+            })
+          : null;
+        // A verified account can retain several profiles across intakes. Query pairings once
+        // across explicit ownership, so the current pointer cannot hide another current subject.
+        const schedule = owned.length
+          ? await tx.pairing.findMany({
+              where: {
+                term: { active: true },
+                tutees: {
+                  some: {
+                    tuteeId: { in: owned },
+                    tutee: { status: { not: "INACTIVE" } },
+                  },
+                },
               },
-            },
-          },
-          orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }, { id: "asc" }],
-          select: {
-            id: true,
-            subject: true,
-            timeSlotId: true,
-            groupId: true,
-            scheduleConfirmed: true,
-            roomMode: true,
-            roomNeedsAssignment: true,
-            dayOfWeek: true,
-            startMin: true,
-            endMin: true,
-            room: { select: { name: true } },
-            tutor: {
-              select: {
-                englishName: true,
-                user: { select: { username: true } },
-              },
-            },
-          },
-        })
-      : [];
-    const sessions = owned.length
-      ? await ctx.db.sessionTutee.findMany({
-          where: { tuteeId: { in: owned } },
-          orderBy: { session: { date: "desc" } },
-          take: 20,
-          skip: input.page * 20,
-          select: {
-            status: true,
-            session: {
+              orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }, { id: "asc" }],
               select: {
                 id: true,
-                date: true,
-                pairing: { select: { subject: true } },
+                subject: true,
+                timeSlotId: true,
+                groupId: true,
+                scheduleConfirmed: true,
+                roomMode: true,
+                roomNeedsAssignment: true,
+                dayOfWeek: true,
+                startMin: true,
+                endMin: true,
+                room: { select: { name: true } },
+                tutor: {
+                  select: {
+                    englishName: true,
+                    user: { select: { username: true } },
+                  },
+                },
               },
-            },
+            })
+          : [];
+        const cardsPage = input.cardsPage ?? input.page;
+        const appealsPage = input.appealsPage ?? input.page;
+        const sessionRows = owned.length
+          ? await tx.sessionTutee.findMany({
+              where: { tuteeId: { in: owned } },
+              orderBy: [
+                { session: { date: "desc" } },
+                { sessionId: "desc" },
+                { tuteeId: "desc" },
+              ],
+              take: 21,
+              skip: input.page * 20,
+              select: {
+                status: true,
+                session: {
+                  select: {
+                    id: true,
+                    date: true,
+                    pairing: { select: { subject: true } },
+                  },
+                },
+              },
+            })
+          : [];
+        const sessionsMore = sessionRows.length > 20;
+        const sessions = sessionRows.slice(0, 20);
+        const cardRows = owned.length
+          ? await tx.disciplinaryCard.findMany({
+              where: { tuteeId: { in: owned } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              take: 21,
+              skip: cardsPage * 20,
+              select: {
+                id: true,
+                color: true,
+                reason: true,
+                reviewStatus: true,
+                createdAt: true,
+              },
+            })
+          : [];
+        const cardsMore = cardRows.length > 20;
+        const cards = cardRows.slice(0, 20);
+        const appealRows = owned.length
+          ? await tx.studentAppeal.findMany({
+              where: { studentId: { in: owned } },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              take: 21,
+              skip: appealsPage * 20,
+            })
+          : [];
+        const appealsMore = appealRows.length > 20;
+        const appeals = appealRows.slice(0, 20);
+        const timeZone = await getProgramTimeZone(tx);
+        let calendar: SchoolCalendarOverride[] = [];
+        if (cards.length) {
+          const cardKeys = cards
+            .map((card) => programDateKey(card.createdAt, timeZone))
+            .sort();
+          const minDateKey = cardKeys[0]!;
+          const maxDateKey = shiftDateKey(cardKeys.at(-1)!, 366);
+          calendar = await tx.schoolCalendarDay.findMany({
+            where: { date: { gte: minDateKey, lte: maxDateKey } },
+          });
+        }
+        // Appeal history is paginated independently, so derive the action state from every
+        // card on this page instead of assuming its appeal appears on the same history page.
+        const appealedCardIds = cards.length
+          ? await tx.studentAppeal.findMany({
+              where: {
+                cardId: { in: cards.map((card) => card.id) },
+                studentId: { in: owned },
+              },
+              select: { cardId: true, state: true },
+            })
+          : [];
+        const appealedCards = new Set(appealedCardIds.map((row) => row.cardId));
+        const appealedCardStates = new Map<
+          string,
+          "PENDING" | "UPHELD" | "REJECTED"
+        >(
+          appealedCardIds.flatMap((row) =>
+            row.state === "PENDING" ||
+            row.state === "UPHELD" ||
+            row.state === "REJECTED"
+              ? ([[row.cardId, row.state]] as const)
+              : [],
+          ),
+        );
+        const feedback = owned.length
+          ? await tx.studentFeedback.findMany({
+              where: {
+                studentId: { in: owned },
+                sessionId: { in: sessions.map((s) => s.session.id) },
+              },
+            })
+          : [];
+        // A transfer retains the original assignment for attendance. Both current
+        // schedule views omit those originals, including independently owned profiles.
+        const candidates = [
+          ...new Set([
+            ...schedule.map((row) => row.id),
+            ...(student?.pairings.map((row) => row.pairingId) ?? []),
+          ]),
+        ];
+        const superseded = new Set(await supersededPairingIds(tx, candidates));
+        return {
+          serverNow: new Date().toISOString(),
+          user,
+          student: student && {
+            ...student,
+            pairings: student.pairings
+              .filter((row) => !superseded.has(row.pairingId))
+              .map(({ pairing }) => ({ pairing })),
           },
-        })
-      : [];
-    const calendar = await ctx.db.schoolCalendarDay.findMany();
-    const cards = owned.length
-      ? await ctx.db.disciplinaryCard.findMany({
-          where: { tuteeId: { in: owned } },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          take: 20,
-          skip: input.page * 20,
-          select: {
-            id: true,
-            color: true,
-            reason: true,
-            reviewStatus: true,
-            createdAt: true,
-          },
-        })
-      : [];
-    const appeals = owned.length
-      ? await ctx.db.studentAppeal.findMany({
-          where: { studentId: { in: owned } },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          take: 20,
-          skip: input.page * 20,
-        })
-      : [];
-    // Appeal history is paginated independently, so derive the action state from every
-    // card on this page instead of assuming its appeal appears on the same history page.
-    const appealedCardIds = cards.length
-      ? await ctx.db.studentAppeal.findMany({
-          where: {
-            cardId: { in: cards.map((card) => card.id) },
-            studentId: { in: owned },
-          },
-          select: { cardId: true },
-        })
-      : [];
-    const timeZone = await getProgramTimeZone(ctx.db);
-    const appealedCards = new Set(appealedCardIds.map((row) => row.cardId));
-    const feedback = owned.length
-      ? await ctx.db.studentFeedback.findMany({
-          where: {
-            studentId: { in: owned },
-            sessionId: { in: sessions.map((s) => s.session.id) },
-          },
-        })
-      : [];
-    // A transfer retains the original assignment for attendance. Both current
-    // schedule views omit those originals, including independently owned profiles.
-    const candidates = [...new Set([
-      ...schedule.map((row) => row.id),
-      ...(student?.pairings.map((row) => row.pairingId) ?? []),
-    ])];
-    const superseded = new Set(await supersededPairingIds(ctx.db, candidates));
-    return {
-      user,
-      student: student && {
-        ...student,
-        pairings: student.pairings
-          .filter((row) => !superseded.has(row.pairingId))
-          .map(({ pairing }) => ({ pairing })),
+          schedule: schedule.filter((row) => !superseded.has(row.id)),
+          sessions: sessions.map((s) => ({
+            ...s,
+            feedback: feedback.find((f) => f.sessionId === s.session.id) ?? null,
+          })),
+          sessionsMore,
+          cards: cards.map((c) => ({
+            ...c,
+            deadline: appealDeadline(c.createdAt, calendar, timeZone),
+            hasExistingAppeal: appealedCards.has(c.id),
+            existingAppealState: appealedCardStates.get(c.id) ?? null,
+          })),
+          cardsMore,
+          appeals,
+          appealsMore,
+        };
       },
-      schedule: schedule.filter((row) => !superseded.has(row.id)),
-      sessions: sessions.map((s) => ({
-        ...s,
-        feedback: feedback.find((f) => f.sessionId === s.session.id) ?? null,
-      })),
-      cards: cards.map((c) => ({
-        ...c,
-        deadline: appealDeadline(c.createdAt, calendar, timeZone),
-        hasExistingAppeal: appealedCards.has(c.id),
-      })),
-      appeals,
-    };
-  }),
+      { isolationLevel: "RepeatableRead" },
+    ),
+  ),
   feedbackSettings: protectedProcedure.query(
     async ({ ctx }) =>
       (await ctx.db.studentSettings.findUnique({ where: { id: "program" } }))
         ?.shareFeedbackWithTutors ?? false,
   ),
   setFeedbackSettings: adminProcedure
-    .input(z.object({ share: z.boolean() }))
+    .input(
+      z.object({
+        share: z.boolean(),
+        expectedShare: z.boolean().optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Acquire username namespace before User FOR SHARE to match the canonical lock hierarchy.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const actor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            name: true,
+            username: true,
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            schoolDeparture: { select: { reason: true } },
+          },
+        });
+        if (
+          !actor ||
+          !["HEAD", "ADMIN"].includes(actor.role) ||
+          actor.suspendedAt ||
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt ||
+          actor.schoolDeparture?.reason
+        )
+          throw new TRPCError({ code: "FORBIDDEN" });
+        await lockEntity(tx, "student-settings:program");
+        const current = await tx.studentSettings.findUnique({
+          where: { id: "program" },
+          select: { shareFeedbackWithTutors: true },
+        });
+        const currentShare = current?.shareFeedbackWithTutors ?? false;
+        if (
+          input.expectedShare !== undefined &&
+          currentShare !== input.expectedShare
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "The setting changed. Reload and try again.",
+          });
         await tx.studentSettings.upsert({
           where: { id: "program" },
           update: { shareFeedbackWithTutors: input.share },
@@ -420,6 +637,8 @@ export const studentRouter = createTRPCRouter({
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
+            userName: actor.name ?? actor.username ?? null,
+            operation: "student.setFeedbackSettings",
             action: `Feedback visibility: ${input.share ? "staff and assigned tutors" : "staff only"}`,
             entity: "StudentSettings",
             entityId: "program",
@@ -438,6 +657,37 @@ export const studentRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const actor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            tuteeMember: true,
+            tutorId: true,
+            schoolDeparture: { select: { reason: true } },
+          },
+        });
+        if (
+          !actor ||
+          actor.role === "VIEWER" ||
+          actor.suspendedAt ||
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt ||
+          (!actor.tuteeMember && !actor.schoolDeparture?.reason)
+        )
+          throw new TRPCError({ code: "FORBIDDEN" });
+        if (
+          actor.tutorId &&
+          !actor.schoolDeparture?.reason &&
+          !(await findAccountPolicy(tx, ctx.session.user.id, "tutee-policy"))
+        )
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Accept the tutee policy before participating.",
+          });
         const owned = await ownedStudentIds(tx, ctx.session.user.id);
         const attendance = await tx.sessionTutee.findFirst({
           where: { sessionId: input.sessionId, tuteeId: { in: owned } },
@@ -453,6 +703,23 @@ export const studentRouter = createTRPCRouter({
           },
         });
         if (!attendance) throw new TRPCError({ code: "FORBIDDEN" });
+        await lockEntity(
+          tx,
+          `student-feedback:${attendance.tuteeId}:${input.sessionId}`,
+        );
+        const existing = await tx.studentFeedback.findUnique({
+          where: {
+            studentId_sessionId: {
+              studentId: attendance.tuteeId,
+              sessionId: input.sessionId,
+            },
+          },
+          select: { rating: true, body: true },
+        });
+        const isUnchangedRetry =
+          existing !== null &&
+          existing.rating === input.rating &&
+          existing.body === input.body;
         const row = await tx.studentFeedback.upsert({
           where: {
             studentId_sessionId: {
@@ -463,66 +730,79 @@ export const studentRouter = createTRPCRouter({
           update: { rating: input.rating, body: input.body },
           create: { studentId: attendance.tuteeId, ...input },
         });
-        await notifyAdmins(
-          {
-            ...notificationInAppEvent("tutee_feedback_received", undefined, {
-              en: `Tutee ${attendance.tutee.englishName} submitted feedback for ${attendance.session.pairing.subject} with ${attendance.session.tutor.englishName} on ${attendance.session.date.toISOString().slice(0, 10)}.`,
-              zh: `学习伙伴 ${attendance.tutee.englishName} 提交了 ${attendance.session.date.toISOString().slice(0, 10)} 与辅导伙伴 ${attendance.session.tutor.englishName} 的 ${attendance.session.pairing.subject} 辅导反馈。`,
-            }),
-            title: "Tutee feedback received",
-            link: "/admin/student-support",
-          },
-          undefined,
-          tx,
-        );
+        if (!isUnchangedRetry) {
+          await notifyAdmins(
+            {
+              ...notificationInAppEvent("tutee_feedback_received", undefined, {
+                en: `Tutee ${attendance.tutee.englishName} submitted feedback for ${attendance.session.pairing.subject} with ${attendance.session.tutor.englishName} on ${attendance.session.date.toISOString().slice(0, 10)}.`,
+                zh: `学习伙伴 ${attendance.tutee.englishName} 提交了 ${attendance.session.date.toISOString().slice(0, 10)} 与辅导伙伴 ${attendance.session.tutor.englishName} 的 ${attendance.session.pairing.subject} 辅导反馈。`,
+              }),
+              title: "Tutee feedback received",
+              link: "/admin/student-support",
+            },
+            undefined,
+            tx,
+          );
+        }
         return row;
       }),
     ),
   feedbackList: protectedProcedure
     .input(paging)
-    .query(async ({ ctx, input }) => {
-      const shared =
-        (await ctx.db.studentSettings.findUnique({ where: { id: "program" } }))
-          ?.shareFeedbackWithTutors ?? false;
-      if (!staff(ctx.session.role) && (!shared || !ctx.session.tutorId))
-        throw new TRPCError({ code: "FORBIDDEN" });
-      const sessions = !staff(ctx.session.role)
-        ? await ctx.db.session.findMany({
-            where: { tutorId: ctx.session.tutorId! },
-            select: { id: true },
-          })
-        : null;
-      const rows = await ctx.db.studentFeedback.findMany({
-        where: sessions ? { sessionId: { in: sessions.map((s) => s.id) } } : {},
-        orderBy: { updatedAt: "desc" },
-        take: 20,
-        skip: input.page * 20,
-      });
-      const [students, lessons] = await Promise.all([
-        ctx.db.tutee.findMany({
-          where: { id: { in: rows.map((r) => r.studentId) } },
-          select: { id: true, englishName: true },
-        }),
-        ctx.db.session.findMany({
-          where: { id: { in: rows.map((r) => r.sessionId) } },
-          select: { id: true, pairing: { select: { subject: true } } },
-        }),
-      ]);
-      return rows.map((r) => ({
-        ...r,
-        studentName:
-          students.find((s) => s.id === r.studentId)?.englishName ??
-          "Deleted tutee",
-        subject:
-          lessons.find((l) => l.id === r.sessionId)?.pairing.subject ??
-          "Archived session",
-      }));
-    }),
+    .query(async ({ ctx, input }) =>
+      (await fetchFeedbackPage(ctx.db, ctx.session, input.page)).rows,
+    ),
+  feedbackListPage: protectedProcedure
+    .input(paging)
+    .query(({ ctx, input }) =>
+      fetchFeedbackPage(ctx.db, ctx.session, input.page),
+    ),
   appeal: protectedProcedure
     .input(z.object({ cardId: z.string(), body: text }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await assertFeatureEnabled(tx, "DISCIPLINE");
+        const initialOwned = await ownedStudentIds(tx, ctx.session.user.id);
+        const initialCard = await tx.disciplinaryCard.findUnique({
+          where: { id: input.cardId },
+          select: { id: true, tuteeId: true },
+        });
+        if (!initialCard || !initialOwned.includes(initialCard.tuteeId))
+          throw new TRPCError({ code: "FORBIDDEN" });
+        await lockEntity(tx, `tutee:${initialCard.tuteeId}`);
+        const actor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            tuteeMember: true,
+            tutorId: true,
+            schoolDeparture: { select: { reason: true } },
+          },
+        });
+        if (
+          !actor ||
+          actor.role === "VIEWER" ||
+          actor.suspendedAt ||
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt ||
+          (!actor.tuteeMember && !actor.schoolDeparture?.reason)
+        )
+          throw new TRPCError({ code: "FORBIDDEN" });
+        if (
+          actor.tutorId &&
+          !actor.schoolDeparture?.reason &&
+          !(await findAccountPolicy(tx, ctx.session.user.id, "tutee-policy"))
+        )
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: "Accept the tutee policy before participating.",
+          });
         const owned = await ownedStudentIds(tx, ctx.session.user.id);
         const card = await tx.disciplinaryCard.findUnique({
           where: { id: input.cardId },
@@ -534,13 +814,14 @@ export const studentRouter = createTRPCRouter({
             code: "BAD_REQUEST",
             message: "This card has already been invalidated.",
           });
-        if (
-          appealDeadline(
-            card.createdAt,
-            await tx.schoolCalendarDay.findMany(),
-            await getProgramTimeZone(tx),
-          ) < new Date()
-        )
+        const timeZone = await getProgramTimeZone(tx);
+        const cardDateKey = programDateKey(card.createdAt, timeZone);
+        const calendar = await tx.schoolCalendarDay.findMany({
+          where: {
+            date: { gte: cardDateKey, lte: shiftDateKey(cardDateKey, 366) },
+          },
+        });
+        if (appealDeadline(card.createdAt, calendar, timeZone) < new Date())
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
@@ -555,9 +836,22 @@ export const studentRouter = createTRPCRouter({
             code: "CONFLICT",
             message: "This card already has an appeal.",
           });
-        await tx.studentAppeal.create({
-          data: { studentId: card.tuteeId, ...input },
-        });
+        try {
+          await tx.studentAppeal.create({
+            data: { studentId: card.tuteeId, ...input },
+          });
+        } catch (error) {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2002"
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "This card already has an appeal.",
+            });
+          }
+          throw error;
+        }
         const tutee = await tx.tutee.findUniqueOrThrow({
           where: { id: card.tuteeId },
           select: { englishName: true },
@@ -565,8 +859,8 @@ export const studentRouter = createTRPCRouter({
         await notifyAdmins(
           {
             ...notificationInAppEvent("tutee_card_appeal", undefined, {
-              en: `Tutee ${tutee.englishName} appealed the ${notificationCard(card.color, "en")} issued on ${programDateKey(card.createdAt, await getProgramTimeZone(tx))}. Awaiting review.`,
-              zh: `学习伙伴 ${tutee.englishName} 对 ${programDateKey(card.createdAt, await getProgramTimeZone(tx))} 发出的${notificationCard(card.color, "zh")}提出申诉，待审核。`,
+              en: `Tutee ${tutee.englishName} appealed the ${notificationCard(card.color, "en")} issued on ${cardDateKey}. Awaiting review.`,
+              zh: `学习伙伴 ${tutee.englishName} 对 ${cardDateKey} 发出的${notificationCard(card.color, "zh")}提出申诉，待审核。`,
             }),
             title: "Tutee card appeal",
             link: "/admin/student-support",
@@ -581,46 +875,52 @@ export const studentRouter = createTRPCRouter({
     .input(
       z
         .object({
-          page: z.number().int().min(0).default(0),
+          page: pageNumber.default(0),
           state: z.enum(["PENDING", "RESOLVED"]).default("PENDING"),
         })
         .default({ page: 0, state: "PENDING" }),
     )
-    .query(async ({ ctx, input }) => {
-      const where =
-        input.state === "PENDING"
-          ? { state: "PENDING" }
-          : { state: { in: ["UPHELD", "REJECTED"] } };
-      const [rows, total] = await Promise.all([
-        ctx.db.studentAppeal.findMany({
-          where,
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          take: 20,
-          skip: input.page * 20,
-        }),
-        ctx.db.studentAppeal.count({ where }),
-      ]);
-      const [students, cards] = await Promise.all([
-        ctx.db.tutee.findMany({
-          where: { id: { in: rows.map((r) => r.studentId) } },
-          select: { id: true, englishName: true },
-        }),
-        ctx.db.disciplinaryCard.findMany({
-          where: { id: { in: rows.map((r) => r.cardId) } },
-          select: { id: true, reason: true },
-        }),
-      ]);
-      return {
-        rows: rows.map((r) => ({
-          ...r,
-          studentName:
-            students.find((s) => s.id === r.studentId)?.englishName ??
-            "Deleted tutee",
-          cardReason: cards.find((c) => c.id === r.cardId)?.reason,
-        })),
-        total,
-      };
-    }),
+    .query(async ({ ctx, input }) =>
+      inTransaction(
+        ctx.db,
+        async (tx) => {
+          const where =
+            input.state === "PENDING"
+              ? { state: "PENDING" }
+              : { state: { in: ["UPHELD", "REJECTED"] } };
+          const [rows, total] = await Promise.all([
+            tx.studentAppeal.findMany({
+              where,
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              take: 20,
+              skip: input.page * 20,
+            }),
+            tx.studentAppeal.count({ where }),
+          ]);
+          const [students, cards] = await Promise.all([
+            tx.tutee.findMany({
+              where: { id: { in: rows.map((r) => r.studentId) } },
+              select: { id: true, englishName: true },
+            }),
+            tx.disciplinaryCard.findMany({
+              where: { id: { in: rows.map((r) => r.cardId) } },
+              select: { id: true, reason: true },
+            }),
+          ]);
+          return {
+            rows: rows.map((r) => ({
+              ...r,
+              studentName:
+                students.find((s) => s.id === r.studentId)?.englishName ??
+                "Deleted tutee",
+              cardReason: cards.find((c) => c.id === r.cardId)?.reason,
+            })),
+            total,
+          };
+        },
+        { isolationLevel: "RepeatableRead" },
+      ),
+    ),
   decideAppeal: adminProcedure
     .input(
       z.object({
@@ -635,32 +935,93 @@ export const studentRouter = createTRPCRouter({
         // Recovery and ordinary card review take the period fence before card
         // rows. Appeal decisions must not hold a card while waiting for it.
         await lockEntity(tx, "program:period");
-        await assertFeatureEnabled(tx, "DISCIPLINE");
+        // Acquire username namespace before assignment/profile/tutee locks so
+        // syncPunishmentRemoval -> captureCheckpoint cannot invert lock order or
+        // upgrade the acting reviewer from FOR SHARE to FOR UPDATE.
+        await lockUsernameNamespace(tx);
         const appeal = await tx.studentAppeal.findUniqueOrThrow({
           where: { id: input.id },
         });
-        await lockEntity(tx, `tutee:${appeal.studentId}`);
-        const updated = await tx.studentAppeal.updateMany({
-          where: {
-            id: input.id,
-            state: "PENDING",
-            updatedAt: input.expectedUpdatedAt,
-          },
-          data: {
-            state: input.overturn ? "UPHELD" : "REJECTED",
-            decision: input.reason,
-            decidedById: ctx.session.user.id,
-          },
-        });
-        if (!updated.count)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "This appeal was already reviewed. Refresh the page.",
-          });
-        const before = await tx.disciplinaryCard.findUniqueOrThrow({
-          where: { id: appeal.cardId },
-        });
+        let overturnTuteeIds: string[] = [];
+        let targetOwnerIds: string[] = [];
         if (input.overturn) {
+          const executionId = await executionParticipantId(
+            tx,
+            "TUTEE",
+            appeal.studentId,
+          );
+          overturnTuteeIds = [...new Set([appeal.studentId, executionId])].sort();
+          const owners = new Set<string>();
+          for (const tuteeId of overturnTuteeIds) {
+            for (const ownerId of await participantOwnerIds(tx, "TUTEE", tuteeId))
+              owners.add(ownerId);
+          }
+          targetOwnerIds = [...owners].sort();
+        }
+        for (const ownerId of targetOwnerIds) {
+          await lockEntity(tx, `account-profile:${ownerId}`);
+        }
+        const targetOwnerSet = new Set(targetOwnerIds);
+        for (const userId of [
+          ...new Set([ctx.session.user.id, ...targetOwnerIds]),
+        ].sort()) {
+          if (targetOwnerSet.has(userId)) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+          } else {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+          }
+        }
+        const actor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            name: true,
+            username: true,
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (
+          !actor ||
+          !["HEAD", "ADMIN"].includes(actor.role) ||
+          actor.suspendedAt ||
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt
+        )
+          throw new TRPCError({ code: "FORBIDDEN" });
+        await assertFeatureEnabled(tx, "DISCIPLINE");
+        let before;
+        if (input.overturn) {
+          await lockCorrectionAssignments(tx);
+          for (const tuteeId of overturnTuteeIds) {
+            const survey = await tx.studentSurvey.findUnique({
+              where: { tuteeId },
+            });
+            if (survey) await lockStudentRequestReview(tx, survey);
+            else await lockLegacySignupReview(tx, tuteeId);
+            await lockEntity(tx, `tutee:${tuteeId}`);
+          }
+          const updated = await tx.studentAppeal.updateMany({
+            where: {
+              id: input.id,
+              state: "PENDING",
+              updatedAt: input.expectedUpdatedAt,
+            },
+            data: {
+              state: "UPHELD",
+              decision: input.reason,
+              decidedById: ctx.session.user.id,
+            },
+          });
+          if (!updated.count)
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "This appeal was already reviewed. Refresh the page.",
+            });
+          before = await tx.disciplinaryCard.findUniqueOrThrow({
+            where: { id: appeal.cardId },
+          });
           await tx.disciplinaryCard.update({
             where: { id: appeal.cardId },
             data: {
@@ -670,17 +1031,53 @@ export const studentRouter = createTRPCRouter({
               reviewedById: ctx.session.user.id,
             },
           });
-          await syncPunishmentRemoval(tx, appeal.studentId);
+          await syncPunishmentRemoval(tx, appeal.studentId, {
+            prelockedProfiles: true,
+          });
+        } else {
+          await lockEntity(tx, `tutee:${appeal.studentId}`);
+          const updated = await tx.studentAppeal.updateMany({
+            where: {
+              id: input.id,
+              state: "PENDING",
+              updatedAt: input.expectedUpdatedAt,
+            },
+            data: {
+              state: "REJECTED",
+              decision: input.reason,
+              decidedById: ctx.session.user.id,
+            },
+          });
+          if (!updated.count)
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "This appeal was already reviewed. Refresh the page.",
+            });
+          before = await tx.disciplinaryCard.findUniqueOrThrow({
+            where: { id: appeal.cardId },
+          });
         }
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
+            userName: actor.name ?? actor.username ?? null,
+            operation: "student.decideAppeal",
             entity: "StudentAppeal",
             entityId: appeal.id,
-            action: `Appeal ${input.overturn ? "upheld" : "rejected"}: ${input.reason}`,
-            details: JSON.parse(
-              JSON.stringify({ before, appeal }),
-            ) as Prisma.InputJsonValue,
+            action: input.overturn ? "Appeal upheld" : "Appeal rejected",
+            details: {
+              before: safeAuditSnapshot(before, "DisciplinaryCard"),
+              appeal: safeAuditSnapshot(
+                {
+                  ...appeal,
+                  state: input.overturn ? "UPHELD" : "REJECTED",
+                  decision: input.reason,
+                  decidedById: ctx.session.user.id,
+                },
+                "StudentAppeal",
+              ),
+              overturn: input.overturn,
+            },
           },
         });
         const historyOwner = await tx.studentProfileOwnership.findUnique({

@@ -24,7 +24,7 @@ async function fixture(
         databaseScope.run(tx as unknown as typeof db, async () => {
           const actorId = id();
           await tx.user.create({
-            data: {
+            data: { emailVerifiedAt: new Date(),
               id: actorId,
               role: "HEAD",
               email: `${actorId}@example.test`,

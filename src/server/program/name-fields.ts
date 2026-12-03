@@ -37,6 +37,7 @@ export async function ensureNameFallbackForRole(
   tx: TransactionDb,
   userId: string,
   role: NameAccountType,
+  options?: { skipLock?: boolean },
 ) {
   const user = await tx.user.findUniqueOrThrow({
     where: { id: userId },
@@ -67,7 +68,10 @@ export async function ensureNameFallbackForRole(
       display.showAlternateNames,
     )
   )
-    await ensureUserUsername(userId, tx, { namelessIdentity: true });
+    await ensureUserUsername(userId, tx, {
+      namelessIdentity: true,
+      skipLock: options?.skipLock,
+    });
 }
 /** Explicit reviewed settings writes allocate only identities whose resulting live label needs a handle. */
 export async function allocateNameFallbacks(
@@ -76,6 +80,7 @@ export async function allocateNameFallbacks(
   display: { usePreferredNames: boolean; showAlternateNames: boolean },
   accountType?: NameAccountType,
 ) {
+  await lockUsernameNamespace(tx);
   let afterId: string | undefined;
   for (;;) {
     // Bound memory to 100 rows. All pages share the same reviewed transaction: a late
@@ -114,7 +119,10 @@ export async function allocateNameFallbacks(
           display.showAlternateNames,
         )
       )
-        await ensureUserUsername(user.id, tx, { namelessIdentity: true });
+        await ensureUserUsername(user.id, tx, {
+          namelessIdentity: true,
+          skipLock: true,
+        });
     if (users.length < 100) break;
     afterId = users.at(-1)!.id;
   }
@@ -292,6 +300,7 @@ export async function saveNameFieldPolicy(
     states: NameFieldStates;
     expectedVersion: number;
   },
+  actor?: { id: string; name?: string | null },
 ) {
   return inTransaction(db, async (tx) => {
     await lockUsernameNamespace(tx);
@@ -302,6 +311,29 @@ export async function saveNameFieldPolicy(
         message: "NAME_FIELD_POLICY_CHANGED",
       });
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;
+    if (actor) {
+      const liveActor = await tx.user.findUnique({
+        where: { id: actor.id },
+        select: {
+          role: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      if (
+        !liveActor ||
+        !["ADMIN", "HEAD"].includes(liveActor.role) ||
+        liveActor.suspendedAt ||
+        liveActor.mergedIntoId ||
+        liveActor.recoveryVoidedAt
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Administrator access required.",
+        });
+      }
+    }
     // Bounded explicit backfill happens only in this reviewed policy write, never in a read.
     // Allocate before labels refresh; retained original fields are untouched.
     const display = await getProfilePolicy(tx);

@@ -1,7 +1,9 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { EmailMessage } from "~/server/email/sender";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 const mail = vi.hoisted(() => ({
   send: vi.fn<(message: EmailMessage) => Promise<void>>(),
 }));
@@ -50,6 +52,7 @@ const isSafeTestDb = () => {
 beforeEach(async () => {
   if (!isSafeTestDb())
     throw new Error("Use the isolated local shbs_shipping_test database.");
+  resetRateLimitsForTest();
   const stamp = Date.now().toString(36);
   userId = `pwlen636-${stamp}-${++serial}`;
   mail.send.mockReset().mockResolvedValue(undefined);
@@ -148,6 +151,7 @@ it("rejects 7-char and 1025-char passwords before consuming the reset grant or m
   );
   expect(reuseRes).toEqual({
     error: "This reset link is invalid or has expired.",
+    code: "invalid-link",
   });
 });
 

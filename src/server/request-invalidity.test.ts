@@ -143,7 +143,7 @@ beforeEach(async () => {
   await db.user.createMany({
     data: (
       ["ADMIN", "HEAD", "COORDINATOR", "VIEWER", "TUTOR", "STUDENT"] as const
-    ).map((role) => ({
+    ).map((role) => ({ emailVerifiedAt: new Date(),
       id: `invalid-${role.toLowerCase()}`,
       role,
       name: `Stored ${role}`,

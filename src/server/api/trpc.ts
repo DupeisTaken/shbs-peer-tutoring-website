@@ -4,7 +4,14 @@ import { projectManagementRead } from "~/server/management-read-models";
 import { SignupRetry } from "~/server/signup-admission";
 import { EmailDeliveryError } from "~/server/email/sender";
 import { accountPolicyIds } from "~/server/policy-acceptance";
-import { ApprovalQueued, queueProposal, proposalAuthority } from "~/server/approvals";
+import {
+  ApprovalQueued,
+  CATALOGUE_AUTHORITY_OPERATIONS,
+  canRequestProposal,
+  queueProposal,
+  queueProposalPrelocked,
+  proposalAuthority,
+} from "~/server/approvals";
 import {
   lockAccountAppealDecisionReview,
   parseAccountAppealDecisionReview,
@@ -17,7 +24,13 @@ import {
   captureTranslationReviewAuthority,
   lockTranslationReviewAuthority,
 } from "~/server/translation-review-authority";
-import { inTransaction } from "~/server/transactions";
+import {
+  inTransaction,
+  isSerializationOrSnapshotConflict,
+  safeErrorMeta,
+  SERIALIZATION_CONFLICT_MESSAGE,
+  serializationConflictError,
+} from "~/server/transactions";
 import { withTranslationWrite } from "~/server/translation-destination";
 import {
   databaseScope,
@@ -82,14 +95,34 @@ export function validationSummary(error: ZodError): string {
 /** Apply the transport additions in one testable step before tRPC serializes the error shape. */
 export function formatTRPCErrorShape<
   TShape extends { message: string; data: object },
->(shape: TShape, error: { cause?: unknown }) {
+>(shape: TShape, error: { code?: string; cause?: unknown }) {
   const zodError = error.cause instanceof ZodError ? error.cause : null;
   const summary = zodError ? validationSummary(zodError) : null;
+  const serializationConflict =
+    error.code === "INTERNAL_SERVER_ERROR" &&
+    isSerializationOrSnapshotConflict(error.cause);
+  const redactInternal =
+    !serializationConflict &&
+    error.code === "INTERNAL_SERVER_ERROR" &&
+    env.NODE_ENV === "production";
   return {
     ...shape,
-    message: summary ?? shape.message,
+    ...(serializationConflict && typeof (shape as { code?: unknown }).code === "number"
+      ? { code: -32009 }
+      : {}),
+    message: serializationConflict
+      ? SERIALIZATION_CONFLICT_MESSAGE
+      : redactInternal
+        ? "An unexpected error occurred."
+        : (summary ?? shape.message),
     data: {
       ...shape.data,
+      ...(serializationConflict
+        ? {
+            code: "CONFLICT",
+            ...("httpStatus" in shape.data ? { httpStatus: 409 } : {}),
+          }
+        : {}),
       approvalId:
         error.cause instanceof ApprovalQueued ? error.cause.approvalId : null,
       zodError: zodError ? zodError.flatten() : null,
@@ -132,7 +165,10 @@ export const createTRPCContext = async (opts: { headers: Headers }) => {
 const t = initTRPC.context<typeof createTRPCContext>().create({
   transformer: superjson,
   errorFormatter({ shape, error }) {
-    return formatTRPCErrorShape(shape, error);
+    return formatTRPCErrorShape(shape, {
+      code: error.code,
+      cause: error.cause,
+    });
   },
 });
 
@@ -172,8 +208,32 @@ const timingMiddleware = t.middleware(async ({ next, path, type }) => {
   }
 
   const start = Date.now();
-  const result = await next();
+  let result: Awaited<ReturnType<typeof next>>;
+  try {
+    result = await next();
+  } catch (error) {
+    if (
+      !databaseScope.getStore() &&
+      !(error instanceof TRPCError) &&
+      isSerializationOrSnapshotConflict(error)
+    ) {
+      throw serializationConflictError(error);
+    }
+    throw error;
+  }
   const ms = Date.now() - start;
+
+  if (
+    !result.ok &&
+    !databaseScope.getStore() &&
+    result.error.code === "INTERNAL_SERVER_ERROR" &&
+    isSerializationOrSnapshotConflict(result.error.cause)
+  ) {
+    result = {
+      ...result,
+      error: serializationConflictError(result.error.cause),
+    };
+  }
 
   if (t._config.isDev) {
     console.log(
@@ -209,10 +269,17 @@ export const protectedProcedure = t.procedure
     const capture = async (error: unknown) => {
       if (type !== "mutation" || !ctx.session?.user || databaseScope.getStore() || auditAttemptRecorded(error) ||
           (error instanceof TRPCError && error.cause instanceof ApprovalQueued)) return;
-      const account = await ctx.db.user.findUnique({ where: { id: ctx.session.user.id }, select: { role: true, name: true, username: true } });
-      if (!account) return;
-      await recordAuditAttempt(ctx.db, { id: ctx.session.user.id,
-        name: account.name ?? account.username ?? null, role: account.role }, path, error);
+      try {
+        const account = await ctx.db.user.findUnique({ where: { id: ctx.session.user.id }, select: { role: true, name: true, username: true } });
+        if (!account) return;
+        await recordAuditAttempt(ctx.db, { id: ctx.session.user.id,
+          name: account.name ?? account.username ?? null, role: account.role }, path, error);
+      } catch (auditError) {
+        console.error(
+          "[trpc] failed to record audit attempt",
+          safeErrorMeta(auditError),
+        );
+      }
     };
     try {
       const result = await next();
@@ -237,11 +304,14 @@ export const protectedProcedure = t.procedure
         role: true,
         mergedIntoId: true,
         recoveryVoidedAt: true,
+        emailVerifiedAt: true,
+        mustChangePassword: true,
         historyAccessRevision: true,
         tutorId: true,
         tutorAccessRevoked: true,
         schoolDeparture: true,
         canTranslate: true,
+        crewStatus: true,
         tuteeMember: true,
         studentId: true,
         suspendedAt: true,
@@ -267,8 +337,40 @@ export const protectedProcedure = t.procedure
         message: "Your account is suspended.",
       });
     }
+    if (
+      (account.mustChangePassword === true || account.emailVerifiedAt === null) &&
+      !(
+        account.suspendedAt &&
+        ["account.me", "account.suspension", "account.submitAppeal"].includes(
+          path,
+        )
+      )
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Confirm your email address and password before making account changes.",
+      });
+    }
     const access = portalAccess(account);
-    if (type === "mutation" && access.departed && ["tutor.activateAccount", "tutor.requestReentry", "tutor.setAvailability", "tutor.setInterviewTime", "studentWorkflow.editAvailability", "studentWorkflow.applyAbort", "studentWorkflow.applyLegacyWithdrawal"].includes(path))
+    if (
+      type === "mutation" &&
+      access.departed &&
+      [
+        "tutor.activateAccount",
+        "tutor.requestReentry",
+        "tutor.setAvailability",
+        "tutor.setInterviewTime",
+        "studentWorkflow.editAvailability",
+        "studentWorkflow.applyAbort",
+        "studentWorkflow.applyLegacyWithdrawal",
+        "crew.requestOptOut",
+        "crew.recallOptOut",
+        "crew.requestReentry",
+        "student.acceptPolicy",
+        "studentWorkflow.acceptPolicy",
+      ].includes(path)
+    )
       throw new TRPCError({ code: "FORBIDDEN", message: "School departure is confirmed. Ask Admin or Head to review your return." });
     // Participant reads and writes share the same consent boundary as the tutee page.
     // Policy/onboarding and staff inspection remain available before participation is granted.
@@ -277,10 +379,16 @@ export const protectedProcedure = t.procedure
       "student.feedback",
       "student.appeal",
       "studentWorkflow.mine",
+      "studentWorkflow.signup",
       "studentWorkflow.signupRestriction",
       "studentWorkflow.legacyParticipation",
+      "studentWorkflow.continuationStatus",
+      "studentWorkflow.continuationReceipt",
+      "studentWorkflow.joinContinuation",
       "studentWorkflow.applyLegacyWithdrawal",
       "studentWorkflow.editAvailability",
+      "studentWorkflow.editSignup",
+      "studentWorkflow.appealOwnedSignup",
       "studentWorkflow.recall",
       "studentWorkflow.applyAbort",
       "studentWorkflow.abortReceipt",
@@ -337,7 +445,54 @@ export const protectedProcedure = t.procedure
     // Check additional requests before legacy membership/coordinator proposal middleware.
     // A coordinator must not turn a prohibited decision into an approval replay loophole.
     if (type === "mutation" && ["admin.assignInterviewers", "admin.setApplicationStatus", "admin.deleteApplication", "tutor.decideInterview"].includes(path)) {
+      const allowedRoles =
+        path === "tutor.decideInterview"
+          ? ["TUTOR", "COORDINATOR", "ADMIN", "HEAD"]
+          : ["COORDINATOR", "ADMIN", "HEAD"];
+      if (!allowedRoles.includes(account.role))
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Your current role cannot submit this change.",
+        });
       const raw = await getRawInput();
+      if (
+        path === "tutor.decideInterview" &&
+        !["ADMIN", "HEAD"].includes(account.role)
+      ) {
+        if (
+          raw &&
+          typeof raw === "object" &&
+          "accept" in raw &&
+          raw.accept === true
+        )
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Your current role cannot submit this change.",
+          });
+        const id =
+          raw && typeof raw === "object" && "applicationId" in raw
+            ? raw.applicationId
+            : null;
+        const chair =
+          account.tutorId &&
+          !account.tutorAccessRevoked &&
+          typeof id === "string"
+            ? await ctx.db.interviewAssignment.findUnique({
+                where: {
+                  applicationId_tutorId: {
+                    applicationId: id,
+                    tutorId: account.tutorId,
+                  },
+                },
+                select: { isHead: true },
+              })
+            : null;
+        if (!chair?.isHead)
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Your current role cannot submit this change.",
+          });
+      }
       if (raw && typeof raw === "object") {
         const id = "applicationId" in raw ? raw.applicationId : "id" in raw ? raw.id : null;
         const app = typeof id === "string" ? await ctx.db.tutorApplication.findUnique({ where: { id }, select: { type: true, status: true } }) : null;
@@ -374,16 +529,19 @@ export const protectedProcedure = t.procedure
     ].includes(path);
     if (type === "mutation" && !translationDraftWrite && Object.hasOwn(APPROVAL_OPERATIONS, path)) {
       const raw = await getRawInput();
-      const appealReview =
-        path === "admin.decideAppeal"
-          ? parseAccountAppealDecisionReview(raw)
-          : null;
       const authority = await proposalAuthority(ctx.db, path, raw);
       if (authority && !authority.directRoles.includes(account.role)) {
         // This check precedes queuing and resolver-specific gates, so a forbidden role
         // cannot turn an inaccessible management mutation into a request/replay loophole.
-        if (!authority.requesterRoles.includes(account.role))
+        if (
+          !authority.requesterRoles.includes(account.role) ||
+          !canRequestProposal(authority, account.role, session.user.id, path, raw)
+        )
           throw new TRPCError({ code: "FORBIDDEN", message: "Your current role cannot submit this change." });
+        const appealReview =
+          path === "admin.decideAppeal"
+            ? parseAccountAppealDecisionReview(raw)
+            : null;
         const translationReview =
           path === "translationReview.decide"
             ? {
@@ -396,10 +554,15 @@ export const protectedProcedure = t.procedure
               databaseScope.run(tx, async () => {
                 // Queue the original reviewed evidence while its source fences are
                 // held. Throw ApprovalQueued only after this transaction commits.
-                await lockAccountAppealDecisionReview(tx, appealReview);
-                return queueProposal(
+                await lockAccountAppealDecisionReview(
+                  tx,
+                  appealReview,
+                  session.user.id,
+                );
+                return queueProposalPrelocked(
+                  tx,
                   { ...session, role: account.role },
-                  path,
+                  "admin.decideAppeal",
                   raw,
                 );
               }),
@@ -419,9 +582,10 @@ export const protectedProcedure = t.procedure
                     tx,
                     translationReview.input,
                   );
-                  return queueProposal(
+                  return queueProposalPrelocked(
+                    tx,
                     { ...session, role: requester.role },
-                    path,
+                    "translationReview.decide",
                     raw,
                   );
                 }),
@@ -494,6 +658,9 @@ export const protectedProcedure = t.procedure
               });
             throw cause;
           }
+          await auditedDb.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
+          const { lockCatalogue } = await import("~/server/qualifications");
+          await lockCatalogue(auditedDb);
           await lockApplicationReview(auditedDb, raw.applicationId);
         }
       }
@@ -505,11 +672,20 @@ export const protectedProcedure = t.procedure
         await lockAttendanceApproval(auditedDb, path, [session.user.id]);
         await lockAttendanceApprovalTarget(auditedDb, path, await getRawInput());
         const currentActor = await auditedDb.user.findUnique({ where: { id: session.user.id },
-          select: { role: true, suspendedAt: true, mergedIntoId: true } });
-        if (!currentActor || currentActor.suspendedAt || currentActor.mergedIntoId || currentActor.role !== account.role)
+          select: { role: true, suspendedAt: true, mergedIntoId: true, recoveryVoidedAt: true } });
+        if (!currentActor || currentActor.suspendedAt || currentActor.mergedIntoId || currentActor.recoveryVoidedAt || currentActor.role !== account.role)
           throw new TRPCError({ code: "CONFLICT", message: "Your current authority changed. Reload before editing this slot." });
       }
       if (type === "mutation" && !translationDraftWrite && Object.hasOwn(APPROVAL_OPERATIONS, path)) {
+        // Canonical lock order: acquire username-namespace -> User FOR SHARE BEFORE
+        // proposalAuthority takes course-catalogue so direct catalogue mutations never
+        // invert course-catalogue -> username-namespace / User FOR SHARE.
+        if (CATALOGUE_AUTHORITY_OPERATIONS.has(path)) {
+          const { lockUsernameNamespace } =
+            await import("~/server/auth/username");
+          await lockUsernameNamespace(auditedDb);
+          await auditedDb.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
+        }
         // Conditional direct authority is re-read inside the application transaction.
         // Its Serializable boundary rejects a concurrent first decision/correction too.
         const currentAuthority = await proposalAuthority(auditedDb, path, await getRawInput());
@@ -520,6 +696,10 @@ export const protectedProcedure = t.procedure
       ctx: {
         db: auditedDb,
         portalAccess: access,
+        account: {
+          canTranslate: account.canTranslate,
+          crewStatus: account.crewStatus,
+        },
         // infers the `session` as non-nullable
         session: {
           ...session,
@@ -528,7 +708,13 @@ export const protectedProcedure = t.procedure
             account.role === "VIEWER" || account.tutorAccessRevoked
               ? null
               : account.tutorId,
-          user: session.user,
+          user: {
+            ...session.user,
+            name:
+              account.name !== undefined || account.username !== undefined
+                ? (account.name ?? account.username ?? null)
+                : (session.user.name ?? null),
+          },
         },
       },
       });
@@ -696,11 +882,7 @@ export const translatorProcedure = protectedProcedure.use(
           "Translation publication authority changed. Reload the current review.",
       });
     }
-    const me = await ctx.db.user.findUnique({
-      where: { id: ctx.session.user.id },
-      select: { canTranslate: true, role: true },
-    });
-    if (!me?.canTranslate || me.role === "VIEWER") {
+    if (!ctx.account.canTranslate || ctx.session.role === "VIEWER") {
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Translation access required.",
@@ -715,11 +897,7 @@ export const translationReviewerProcedure = protectedProcedure.use(
   async ({ ctx, next }) => {
     if (["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role))
       return next();
-    const user = await ctx.db.user.findUniqueOrThrow({
-      where: { id: ctx.session.user.id },
-      select: { canTranslate: true },
-    });
-    if (!user.canTranslate)
+    if (!ctx.account.canTranslate)
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Translation access required.",
@@ -741,12 +919,15 @@ export const crewProcedure = protectedProcedure.use(async ({ ctx, next }) => {
       message: "The crew module is disabled.",
     });
   }
+  if (!ctx.portalAccess.canParticipate) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "School departure is confirmed. Ask Admin or Head to review your return.",
+    });
+  }
   if (isElevated(ctx.session.role)) return next();
-  const me = await ctx.db.user.findUnique({
-    where: { id: ctx.session.user.id },
-    select: { crewStatus: true },
-  });
-  if (me?.crewStatus !== "ACTIVE") {
+  if (ctx.account.crewStatus !== "ACTIVE") {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Active crew access required.",
@@ -762,25 +943,11 @@ export const crewProcedure = protectedProcedure.use(async ({ ctx, next }) => {
  * their separate ownership guards and are deliberately outside this boundary.
  */
 export const viewerProcedure = protectedProcedure.use(async ({ ctx, next, path, type }) => {
-  const { role } = ctx.session;
   if (!ctx.portalAccess.canReadManagement || type !== "query") {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Admin access required.",
     });
-  }
-  // A suspended viewer keeps their login but loses read access (until reinstated / appeal).
-  if (role === "VIEWER") {
-    const me = await ctx.db.user.findUnique({
-      where: { id: ctx.session.user.id },
-      select: { suspendedAt: true },
-    });
-    if (me?.suspendedAt) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Your account is suspended.",
-      });
-    }
   }
   const result = await next();
   if (ctx.portalAccess.maskManagementData && result.ok) {

@@ -114,7 +114,9 @@ async function plan(db: DomainDb, raw: Selection) {
 }
 
 export async function previewPersonPartition(db: DomainDb, input: Selection) {
-  return (await plan(db, input)).preview;
+  return inTransaction(db, async (tx) => (await plan(tx, input)).preview, {
+    isolationLevel: "RepeatableRead",
+  });
 }
 
 function receiptResult(receipt: { id: string; personId: string; newPersonId: string; sources: unknown }) {

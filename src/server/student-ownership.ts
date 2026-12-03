@@ -6,13 +6,16 @@ import { lockUsernameNamespace } from "./auth/username-namespace";
 /** Account IDs are stable; emails and the current-intake pointer are not ownership evidence. */
 export async function ownedStudentIds(db: DomainDb, userId: string) {
   const [user, records] = await Promise.all([
-    db.user.findUnique({ where: { id: userId }, select: { studentId: true } }),
+    db.user.findUnique({
+      where: { id: userId },
+      select: { studentId: true, mergedIntoId: true, recoveryVoidedAt: true },
+    }),
     db.studentProfileOwnership.findMany({
       where: { userId },
       select: { tuteeId: true },
     }),
   ]);
-  if (!user) return [];
+  if (!user || user.mergedIntoId || user.recoveryVoidedAt) return [];
   return [
     ...new Set([
       ...records.map((r) => r.tuteeId),

@@ -83,7 +83,7 @@ beforeEach(async () => {
   ).id;
   userId = (
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         name: "Audit tutor",
         email: "workflow-tutor@example.test",
         role: "TUTOR",
@@ -93,7 +93,7 @@ beforeEach(async () => {
   ).id;
   headId = (
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         name: "Audit head",
         email: "workflow-head@example.test",
         role: "HEAD",
@@ -576,7 +576,7 @@ it("audit: Head can delete an eligible account and linked tutor history survives
 it("audit: a deletion already in flight loses authority after demotion out of management", async () => {
   await passwordForHead();
   const successor = await db.user.create({
-    data: { name: "Next Head", email: "next-head@example.test", role: "ADMIN" },
+    data: { emailVerifiedAt: new Date(), name: "Next Head", email: "next-head@example.test", role: "ADMIN" },
   });
   const preview = await head().admin.previewDeleteUser({ userId });
   let entered!: () => void;

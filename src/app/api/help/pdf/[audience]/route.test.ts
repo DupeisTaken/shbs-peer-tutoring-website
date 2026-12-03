@@ -1,10 +1,25 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HelpAudience } from "~/lib/help/types";
 import type * as PdfModule from "~/server/help/pdf";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  getInFlightRequestCount,
+  resetShutdownStateForTest,
+} from "~/server/shutdown";
 import { GET } from "./route";
 
-const mock = vi.hoisted(() => ({ access: vi.fn(), render: vi.fn() }));
+const mock = vi.hoisted(() => ({
+  auth: vi.fn(),
+  access: vi.fn(),
+  render: vi.fn(),
+  timeZone: vi.fn(),
+}));
 vi.mock("server-only", () => ({}));
+vi.mock("~/server/auth", () => ({ auth: mock.auth }));
+vi.mock("~/server/db", () => ({ db: {} }));
+vi.mock("~/server/program/time-zone-reader", () => ({
+  getProgramTimeZone: mock.timeZone,
+}));
 vi.mock("~/server/help/access", () => ({ getHelpAccess: mock.access }));
 vi.mock("~/server/help/pdf", async (importOriginal) => {
   const actual = await importOriginal<typeof PdfModule>();
@@ -35,10 +50,11 @@ vi.mock("~/server/help/assets", () => ({
   },
 }));
 
-const request = (audience: string, query = "") =>
+const request = (audience: string, query = "", headers?: HeadersInit) =>
   GET(
     new Request(
       `https://school.example/api/help/pdf/${encodeURIComponent(audience)}${query}`,
+      headers ? { headers } : undefined,
     ),
     { params: Promise.resolve({ audience }) },
   );
@@ -51,6 +67,11 @@ function expectPrivate(response: Response) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest("public-endpoints");
+  resetRateLimitsForTest("authenticated");
+  resetShutdownStateForTest();
+  mock.auth.mockResolvedValue({ user: { id: "staff-user-1" } });
+  mock.timeZone.mockResolvedValue("Asia/Shanghai");
   mock.access.mockResolvedValue({
     audiences: [
       "public",
@@ -77,11 +98,16 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest("public-endpoints");
+  resetRateLimitsForTest("authenticated");
+  resetShutdownStateForTest();
 });
 
 it("lets visitors download the public handbook with a download timestamp and rejects private editions", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-11-24T04:55:00Z")); // 2026-11-24 12:55 UTC+8
+  mock.auth.mockResolvedValue(null);
   mock.access.mockResolvedValue({
     audiences: ["public"],
     downloadableAudiences: ["public"],
@@ -97,6 +123,7 @@ it("lets visitors download the public handbook with a download timestamp and rej
     "public",
     "en",
     new Date("2026-11-24T04:55:00Z"),
+    "Asia/Shanghai",
   );
   mock.render.mockClear();
   for (const forbidden of ["account", "student", "tutor", "staff", "admin", "head"]) {
@@ -115,7 +142,12 @@ it("lets participants download only their authorized editions", async () => {
     canDownload: false,
   });
   expect((await request("student", "?locale=zh")).status).toBe(200);
-  expect(mock.render).toHaveBeenCalledWith("student", "zh", expect.any(Date));
+  expect(mock.render).toHaveBeenCalledWith(
+    "student",
+    "zh",
+    expect.any(Date),
+    "Asia/Shanghai",
+  );
   mock.render.mockClear();
   expect((await request("tutor")).status).toBe(403);
   expect((await request("staff")).status).toBe(403);
@@ -139,6 +171,7 @@ it.each(["tutor", "crew", "student", "public"])(
       audience,
       "zh",
       new Date("2026-11-24T01:05:00Z"),
+      "Asia/Shanghai",
     );
   },
 );
@@ -169,7 +202,12 @@ it("allows the Admin edition while keeping Head-only content out of Admin reques
     canDownload: true,
   });
   expect((await request("admin")).status).toBe(200);
-  expect(mock.render).toHaveBeenCalledWith("admin", "en", expect.any(Date));
+  expect(mock.render).toHaveBeenCalledWith(
+    "admin",
+    "en",
+    expect.any(Date),
+    "Asia/Shanghai",
+  );
   mock.render.mockClear();
   expect((await request("head")).status).toBe(403);
   expect(mock.render).not.toHaveBeenCalled();
@@ -200,6 +238,7 @@ it("allows the Head edition only after current Head access is established", asyn
     "head",
     "en",
     new Date("2026-11-24T06:30:00Z"),
+    "Asia/Shanghai",
   );
   expect(response.headers.get("Content-Disposition")).toBe(
     'attachment; filename="shbs-help-head-en-2026-11-24-1430.pdf"',
@@ -230,18 +269,25 @@ it.each(["fr", "EN", "", "../../en"])(
   },
 );
 
-it("returns private actionable 503 guidance without leaking renderer paths or partial PDF bytes", async () => {
+it("returns localized private actionable 503 guidance referencing Help Center without leaking renderer paths", async () => {
   mock.render.mockRejectedValueOnce(
     new Error("ENOENT /private-server/fonts/internal-font.otf"),
   );
-  const response = await request("public");
-  expect(response.status).toBe(503);
-  expectPrivate(response);
-  expect(response.headers.get("Content-Disposition")).toBeNull();
-  const message = await response.text();
-  expect(message).toContain("Return to PDF Handbooks");
-  expect(message).not.toContain("private-server");
-  expect(message).not.toContain("%PDF");
+  const enResponse = await request("public", "?locale=en");
+  expect(enResponse.status).toBe(503);
+  expectPrivate(enResponse);
+  expect(enResponse.headers.get("Content-Disposition")).toBeNull();
+  const enMessage = await enResponse.text();
+  expect(enMessage).toContain("Help Center");
+  expect(enMessage).not.toContain("PDF Handbooks");
+  expect(enMessage).not.toContain("private-server");
+  expect(enMessage).not.toContain("%PDF");
+
+  mock.render.mockRejectedValueOnce(new Error("boom"));
+  const zhResponse = await request("public", "?locale=zh");
+  expect(zhResponse.status).toBe(503);
+  const zhMessage = await zhResponse.text();
+  expect(zhMessage).toContain("帮助中心");
 });
 
 it("fails closed with private 503 guidance when live authorization fails", async () => {
@@ -256,7 +302,7 @@ it("fails closed with private 503 guidance when live authorization fails", async
   expect(mock.render).not.toHaveBeenCalled();
 });
 
-it("bounds concurrent PDF renders with a retryable 503 and releases slots after completion", async () => {
+it("bounds concurrent PDF renders globally and per identity with retryable 503", async () => {
   const resolvers: (() => void)[] = [];
   mock.render.mockImplementation(
     () =>
@@ -264,17 +310,247 @@ it("bounds concurrent PDF renders with a retryable 503 and releases slots after 
         resolvers.push(() => resolve(pdfBytes));
       }),
   );
-  const first = request("public");
-  const second = request("student");
-  await vi.waitFor(() => expect(resolvers).toHaveLength(2));
-  const third = await request("tutor");
-  expect(third.status).toBe(503);
-  expectPrivate(third);
-  expect(third.headers.get("Retry-After")).toBe("5");
-  expect(mock.render).toHaveBeenCalledTimes(2);
-  resolvers.forEach((resolve) => resolve());
-  expect((await first).status).toBe(200);
-  expect((await second).status).toBe(200);
-  mock.render.mockResolvedValueOnce(pdfBytes);
-  expect((await request("tutor")).status).toBe(200);
+  mock.auth
+    .mockResolvedValueOnce({ user: { id: "user-a" } })
+    .mockResolvedValueOnce({ user: { id: "user-a" } })
+    .mockResolvedValueOnce({ user: { id: "user-b" } })
+    .mockResolvedValueOnce({ user: { id: "user-c" } })
+    .mockResolvedValueOnce({ user: { id: "user-c" } });
+
+  const pending: Promise<Response>[] = [];
+  try {
+    const first = request("public");
+    pending.push(first);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+
+    // Same user cannot hold a second concurrent render.
+    const sameUser = await request("student");
+    expect(sameUser.status).toBe(503);
+    expectPrivate(sameUser);
+    expect(sameUser.headers.get("Retry-After")).toBe("5");
+
+    // Second distinct user fills the 2nd global slot.
+    const second = request("student");
+    pending.push(second);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+
+    // Third distinct user is blocked by the global cap.
+    const third = await request("tutor");
+    expect(third.status).toBe(503);
+    expectPrivate(third);
+    expect(third.headers.get("Retry-After")).toBe("5");
+    expect(mock.render).toHaveBeenCalledTimes(2);
+
+    resolvers.splice(0).forEach((resolve) => resolve());
+    expect((await first).status).toBe(200);
+    expect((await second).status).toBe(200);
+    mock.render.mockResolvedValueOnce(pdfBytes);
+    expect((await request("tutor")).status).toBe(200);
+  } finally {
+    resolvers.splice(0).forEach((resolve) => resolve());
+    await Promise.allSettled(pending);
+  }
+});
+
+it("rate-limits authenticated handbook PDF downloads per user and formats program timezone", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-24T04:55:00Z")); // 2026-11-23 23:55 America/New_York
+  mock.timeZone.mockResolvedValue("America/New_York");
+  mock.auth.mockResolvedValue({ user: { id: "rate-limited-user" } });
+  for (let i = 0; i < 10; i++) {
+    const res = await request("student", "?locale=en");
+    expect(res.status).toBe(200);
+    if (i === 0) {
+      expect(res.headers.get("Content-Disposition")).toBe(
+        'attachment; filename="shbs-help-student-en-2026-11-23-2355.pdf"',
+      );
+      expect(mock.render).toHaveBeenCalledWith(
+        "student",
+        "en",
+        new Date("2026-11-24T04:55:00Z"),
+        "America/New_York",
+      );
+    }
+  }
+  const blocked = await request("student", "?locale=en");
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("Retry-After")).toBeTruthy();
+});
+
+it("rate-limits public handbook PDF downloads per trusted IP", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  mock.auth.mockResolvedValue(null);
+  try {
+    const publicReq = () =>
+      GET(
+        new Request("https://school.example/api/help/pdf/public?locale=en", {
+          headers: { "x-signup-client-ip": "192.0.2.77" },
+        }),
+        { params: Promise.resolve({ audience: "public" }) },
+      );
+    for (let i = 0; i < 30; i++) {
+      expect((await publicReq()).status).toBe(200);
+    }
+    const blocked = await publicReq();
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("Retry-After")).toBeTruthy();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("enforces pre-auth per-IP rate limit across private audiences before auth or access checks", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  mock.auth.mockResolvedValue(null);
+  mock.access.mockResolvedValue({
+    audiences: ["public"],
+    downloadableAudiences: ["public"],
+    canDownload: false,
+  });
+  try {
+    const headers = { "x-signup-client-ip": "198.51.100.88" };
+    for (let i = 0; i < 30; i++) {
+      expect((await request("head", "?locale=en", headers)).status).toBe(403);
+    }
+    mock.auth.mockClear();
+    mock.access.mockClear();
+    mock.render.mockClear();
+
+    const blocked = await request("head", "?locale=en", headers);
+    expect(blocked.status).toBe(429);
+    expectPrivate(blocked);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(mock.auth).not.toHaveBeenCalled();
+    expect(mock.access).not.toHaveBeenCalled();
+    expect(mock.render).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("enforces global cap on unauthenticated public PDF renders while keeping authenticated renders available", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  mock.auth.mockResolvedValue(null);
+  mock.access.mockResolvedValue({
+    audiences: ["public"],
+    downloadableAudiences: ["public"],
+    canDownload: false,
+  });
+  try {
+    for (let i = 0; i < 60; i++) {
+      const ip = `192.0.2.${(i % 20) + 1}`;
+      expect(
+        (await request("public", "?locale=en", { "x-signup-client-ip": ip }))
+          .status,
+      ).toBe(200);
+    }
+    mock.render.mockClear();
+    const blocked = await request("public", "?locale=en", {
+      "x-signup-client-ip": "203.0.113.55",
+    });
+    expect(blocked.status).toBe(429);
+    expectPrivate(blocked);
+    expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(mock.render).not.toHaveBeenCalled();
+
+    // Authenticated staff can still render even when unauthenticated public global quota is exhausted.
+    mock.auth.mockResolvedValue({ user: { id: "staff-after-public-cap" } });
+    mock.access.mockResolvedValue({
+      audiences: ["public", "staff"],
+      downloadableAudiences: ["public", "staff"],
+      canDownload: true,
+    });
+    const authed = await request("staff", "?locale=en", {
+      "x-signup-client-ip": "203.0.113.56",
+    });
+    expect(authed.status).toBe(200);
+    expect(mock.render).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("reserves one concurrency slot for authenticated renders and releases the public slot in finally", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const resolvers: Array<() => void> = [];
+  const rejecters: Array<(err: Error) => void> = [];
+  mock.render.mockImplementation(
+    () =>
+      new Promise<Buffer>((resolve, reject) => {
+        resolvers.push(() => resolve(pdfBytes));
+        rejecters.push(reject);
+      }),
+  );
+  mock.auth
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ user: { id: "reserved-staff" } })
+    .mockResolvedValueOnce(null);
+  const pending: Promise<Response>[] = [];
+  try {
+    const publicOne = request("public", "?locale=en", {
+      "x-signup-client-ip": "198.51.100.1",
+    });
+    pending.push(publicOne);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+
+    // A second unauthenticated visitor from a different IP cannot consume the reserved slot.
+    const publicTwo = await request("public", "?locale=en", {
+      "x-signup-client-ip": "198.51.100.2",
+    });
+    expect(publicTwo.status).toBe(503);
+    expectPrivate(publicTwo);
+    expect(publicTwo.headers.get("Retry-After")).toBe("5");
+
+    // An authenticated render still acquires the reserved second concurrency slot.
+    const authed = request("staff", "?locale=en", {
+      "x-signup-client-ip": "198.51.100.3",
+    });
+    pending.push(authed);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+
+    // Even if the public render fails, finally releases the public slot.
+    rejecters[0]?.(new Error("renderer failed"));
+    resolvers[1]?.();
+    expect((await publicOne).status).toBe(503);
+    expect((await authed).status).toBe(200);
+
+    mock.render.mockResolvedValueOnce(pdfBytes);
+    const publicRetry = await request("public", "?locale=en", {
+      "x-signup-client-ip": "198.51.100.2",
+    });
+    expect(publicRetry.status).toBe(200);
+  } finally {
+    resolvers.forEach((resolve) => resolve());
+    await Promise.allSettled(pending);
+    vi.unstubAllEnvs();
+  }
+});
+
+it("tracks in-flight requests during PDF GET and returns count to 0 after settlement", async () => {
+  resetShutdownStateForTest();
+  let release: (() => void) | undefined;
+  mock.render.mockImplementationOnce(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        expect(getInFlightRequestCount()).toBe(1);
+        release = () => resolve(pdfBytes);
+      }),
+  );
+  const pending = request("public", "?locale=en");
+  try {
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(getInFlightRequestCount()).toBe(1);
+    release!();
+    release = undefined;
+    expect((await pending).status).toBe(200);
+    expect(getInFlightRequestCount()).toBe(0);
+  } finally {
+    release?.();
+    await Promise.allSettled([pending]);
+  }
 });

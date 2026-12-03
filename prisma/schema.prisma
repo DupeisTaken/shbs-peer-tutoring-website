@@ -1066,6 +1066,8 @@ model Pairing {
   @@index([tutorId])
   @@index([termId])
   @@index([groupId])
+  @@index([roomId])
+  @@index([timeSlotId])
 }
 
 /// Tutor-owned current-period groups. Schedule/room values are copied atomically to every member.
@@ -1389,6 +1391,9 @@ model TutorMeeting {
   term   Term?   @relation(fields: [termId], references: [id])
 
   attendances MeetingAttendance[]
+
+  @@index([date])
+  @@index([termId])
 }
 
 model MeetingAttendance {
@@ -1696,6 +1701,7 @@ model DisciplinaryCard {
 
   @@index([tuteeId])
   @@index([reviewStatus])
+  @@index([sessionId])
 }
 
 // ----------------------------------------------------------------------------
@@ -2160,6 +2166,8 @@ model StudentRequestReview {
   resolvedAt DateTime?
   resolvedByUserId String?
   @@index([state, createdAt])
+  @@index([surveyId, state])
+  @@index([legacyTuteeId, legacyIntakeTermId])
 }
 
 enum StudentReviewKind {
@@ -2206,6 +2214,8 @@ model Person {
   receipts PersonCombineReceipt[]
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
+
+  @@index([mergedIntoId])
 }
 
 enum PersonResolutionState {
@@ -2713,6 +2723,7 @@ model EmailDelivery {
   /// First authenticated personal-link GET; not proof of a human reading email.
   schoolHoursLinkOpenedAt DateTime?
   @@index([status, availableAt])
+  @@index([userId])
   @@index([sourceNotificationId])
   @@unique([requestKind, requestId, requestVersion])
   @@unique([monthlyHoursReportId, recipient])
@@ -3110,6 +3121,7 @@ model SessionPlan {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([tutorId, originalDate])
+  @@index([termId])
 }
 
 /// One selected prior assignment is retained even when automatic assignment is unavailable.
@@ -3216,6 +3228,7 @@ model SessionPlanParticipant {
   updatedAt DateTime @updatedAt
   @@unique([planId, tuteeId])
   @@index([cohortId, status])
+  @@index([tuteeId])
 }
 
 model SessionPlanningSuggestion {
@@ -3256,6 +3269,8 @@ model SessionPlanningRequest {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([status, planId])
+  @@index([planId])
+  @@index([parentRequestId])
 }
 
 model SessionPlanningOffer {
@@ -3330,6 +3345,8 @@ model SessionNotice {
   @@index([status, availableAt, priority])
   // Exact-offer consent checks must not scan unrelated notice history.
   @@index([offerId])
+  @@index([recipientUserId])
+  @@index([responseId])
 }
 
 model SessionCalendarToken {

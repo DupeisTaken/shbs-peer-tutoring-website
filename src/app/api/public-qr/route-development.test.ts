@@ -1,12 +1,23 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import jsQR from "jsqr";
 import { PNG } from "pngjs";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+import { resetShutdownStateForTest } from "~/server/shutdown";
 import { compositePng } from "~/test/composite-png";
 import { GET } from "./route";
 
 // next/og initializes CSS parsing for the process mode. Keep development renders
 // in their own module lifetime, as a real development server would do.
-afterEach(() => vi.unstubAllEnvs());
+beforeEach(() => {
+  resetRateLimitsForTest("public-endpoints");
+  resetShutdownStateForTest();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest("public-endpoints");
+  resetShutdownStateForTest();
+});
 
 it.each([
   [undefined, "http://localhost:3000/crew"],

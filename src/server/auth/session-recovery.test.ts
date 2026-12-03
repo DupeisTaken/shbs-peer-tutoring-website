@@ -41,19 +41,43 @@ describe("session recovery at the HTTP boundary", () => {
     ).toBeNull();
   });
 
-  it("keeps the password-change explanation when clearing the requesting browser", async () => {
+  it("clears stale cookies and passes through public routes and capability links without redirecting", async () => {
+    for (const path of [
+      "/",
+      "/reset-password?token=secret-reset-token",
+      "/unsubscribe?token=secret-unsub-token",
+      "/request-appeal?token=secret-appeal-token",
+      "/p/about",
+      "/help/public",
+      "/signin?reason=password-changed&callbackUrl=https://evil.example",
+    ]) {
+      const response = await recoverInvalidSession(
+        request(`${cookieName}=${await token()}; theme=dark`, path),
+        secret,
+        async () => false,
+      );
+      expect(response?.headers.get("location")).toBeNull();
+      expect(response?.headers.get("x-middleware-request-cookie")).toBe(
+        "theme=dark",
+      );
+      expect(response?.cookies.get(cookieName)?.maxAge).toBe(0);
+      expect(response?.cookies.get("theme")).toBeUndefined();
+    }
+  });
+
+  it("strips token query parameters from callbackUrl when redirecting protected routes", async () => {
     const response = await recoverInvalidSession(
       request(
         `${cookieName}=${await token()}`,
-        "/signin?reason=password-changed&callbackUrl=https://evil.example",
+        "/messages?token=secret-cap&tab=inbox",
       ),
       secret,
       async () => false,
     );
     expect(response?.headers.get("location")).toBe(
-      "http://localhost:3109/signin?reason=password-changed",
+      "http://localhost:3109/signin?reason=session-expired&callbackUrl=%2Fmessages%3Ftab%3Dinbox",
     );
-    expect(response?.cookies.get(cookieName)?.maxAge).toBe(0);
+    expect(response?.headers.get("location")).not.toContain("secret-cap");
   });
 
   it("strips revoked API credentials before a handler sees them but retains current sessions", async () => {
@@ -88,21 +112,15 @@ describe("session recovery at the HTTP boundary", () => {
     ).toBeNull();
   });
 
-  it.each([
-    "/",
-    "/admin/approvals",
-    "/student",
-    "/messages",
-    "/signin?callbackUrl=https://evil.example",
-  ])(
-    "clears a previous-secret cookie and offers local sign-in on %s",
+  it.each(["/admin/approvals", "/student", "/messages"])(
+    "clears a previous-secret cookie and offers local sign-in on protected route %s",
     async (path) => {
       const response = await recoverInvalidSession(
         request(`${cookieName}=${await token("old-secret")}; theme=dark`, path),
         secret,
       );
       expect(response?.headers.get("location")).toBe(
-        `http://localhost:3109/signin?reason=session-expired${path === "/" || path.startsWith("/signin") ? "" : `&callbackUrl=${encodeURIComponent(path)}`}`,
+        `http://localhost:3109/signin?reason=session-expired&callbackUrl=${encodeURIComponent(path)}`,
       );
       expect(response?.cookies.get(cookieName)?.maxAge).toBe(0);
       expect(response?.cookies.get("theme")).toBeUndefined();

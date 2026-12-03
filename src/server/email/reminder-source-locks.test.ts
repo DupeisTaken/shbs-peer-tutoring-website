@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TransactionDb } from "~/server/transactions";
+
+const events: string[] = [];
+
+vi.mock("~/server/auth/username-namespace", () => ({
+  lockUsernameNamespace: vi.fn(async () => {
+    events.push("lockUsernameNamespace");
+  }),
+}));
+
+vi.mock("~/server/session-planning/source-locks", () => ({
+  lockActivePlanningUsers: vi.fn(async () => {
+    events.push("lockActivePlanningUsers");
+  }),
+  lockPlanningSources: vi.fn(async () => {
+    events.push("lockPlanningSources");
+  }),
+}));
+
+const mockReadCohort = vi.fn(async (_tx: unknown, cohortId: string) => {
+  events.push(`readCurrentSessionReminderCohort:${cohortId}`);
+  return {
+    id: cohortId,
+    roomId: "room-1",
+    plan: { termId: "term-1" },
+  };
+});
+
+vi.mock("~/server/session-planning", () => ({
+  readCurrentSessionReminderCohort: (tx: unknown, cohortId: string) =>
+    mockReadCohort(tx, cohortId),
+}));
+
+import {
+  lockEventReminderSource,
+  ReminderSourceBusy,
+} from "./reminder-source-locks";
+
+function validContext(
+  kind:
+    | "tutoring_cohort"
+    | "tutoring"
+    | "tutoring_group"
+    | "meeting"
+    | "interview",
+  sourceId: string,
+) {
+  return {
+    kind,
+    sourceId,
+    startsAt: "2026-12-03T08:00:00.000Z",
+    timeZone: "Asia/Shanghai",
+    leadMinutes: 60 as const,
+    fingerprint: "a".repeat(64),
+    emailDetail: {
+      en: "Upcoming session reminder",
+      zh: "即将开始的辅导提醒",
+    },
+  };
+}
+
+function createMockTx(options?: {
+  busyKey?: string;
+  tutorId?: string | null;
+}) {
+  return {
+    $queryRaw: vi.fn(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?").replace(/\s+/g, " ").trim();
+        const key = values[0];
+        if (sql.includes("pg_try_advisory_xact_lock")) {
+          events.push(`tryLock:${String(key)}`);
+          if (options?.busyKey && key === options.busyKey) {
+            return [{ locked: false }];
+          }
+          return [{ locked: true }];
+        }
+        events.push(`queryRaw:${sql}:${values.map(String).join(",")}`);
+        if (sql.includes('FROM "SessionPlanCohort"')) {
+          return [{ id: String(key), planId: "plan-1" }];
+        }
+        if (
+          sql.includes('FROM "SessionPlan"') ||
+          sql.includes('FROM "TutorMeeting"') ||
+          sql.includes('FROM "TutorApplication"') ||
+          sql.includes('FROM "PairingGroup"')
+        ) {
+          return [{ id: String(key) }];
+        }
+        return [];
+      },
+    ),
+    user: {
+      findUnique: vi.fn(async () => ({
+        tutorId: options?.tutorId ?? null,
+      })),
+    },
+    pairing: {
+      findMany: vi.fn(async () => []),
+    },
+  } as unknown as TransactionDb;
+}
+
+describe("reminder-source-locks canonical lock sequence", () => {
+  beforeEach(() => {
+    events.length = 0;
+    vi.clearAllMocks();
+  });
+
+  it("acquires program:period -> identity:username-namespace -> lockUsernameNamespace -> User FOR UPDATE NOWAIT -> readCurrentSessionReminderCohort in exact Turn 50.10 order", async () => {
+    const tx = createMockTx({ tutorId: "tutor-7" });
+
+    const ok = await lockEventReminderSource(tx, {
+      userId: "user-42",
+      context: validContext("tutoring_cohort", "cohort-9"),
+    });
+
+    expect(ok).toBe(true);
+    expect(events).toEqual([
+      "tryLock:program:period",
+      "tryLock:identity:username-namespace",
+      "lockUsernameNamespace",
+      "tryLock:email-notifications-setting",
+      `queryRaw:SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT:`,
+      `queryRaw:SELECT key FROM "ProgramFeature" WHERE key IN ('MEETINGS','INTERVIEWS') ORDER BY key FOR SHARE NOWAIT:`,
+      `queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-42`,
+      `queryRaw:SELECT email FROM "AccountEmail" WHERE "userId"=? ORDER BY email FOR SHARE NOWAIT:user-42`,
+      `queryRaw:SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=? FOR SHARE NOWAIT:user-42`,
+      `queryRaw:SELECT id FROM "Tutor" WHERE id=? FOR SHARE NOWAIT:tutor-7`,
+      "lockActivePlanningUsers",
+      "tryLock:planned-room-schedule",
+      "tryLock:session-planning",
+      `queryRaw:SELECT id, "planId" FROM "SessionPlanCohort" WHERE id=? FOR UPDATE NOWAIT:cohort-9`,
+      `queryRaw:SELECT id FROM "SessionPlan" WHERE id=? FOR UPDATE NOWAIT:plan-1`,
+      "readCurrentSessionReminderCohort:cohort-9",
+      `queryRaw:SELECT id FROM "Term" WHERE id=? FOR SHARE NOWAIT:term-1`,
+      `queryRaw:SELECT id FROM "Room" WHERE id=? FOR SHARE NOWAIT:room-1`,
+    ]);
+
+    expect(events.indexOf("tryLock:program:period")).toBeLessThan(
+      events.indexOf("tryLock:identity:username-namespace"),
+    );
+    expect(events.indexOf("tryLock:identity:username-namespace")).toBeLessThan(
+      events.indexOf("lockUsernameNamespace"),
+    );
+    expect(events.indexOf("lockUsernameNamespace")).toBeLessThan(
+      events.indexOf(
+        'queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-42',
+      ),
+    );
+    expect(
+      events.indexOf(
+        'queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-42',
+      ),
+    ).toBeLessThan(events.indexOf("readCurrentSessionReminderCohort:cohort-9"));
+  });
+
+  it("defers with ReminderSourceBusy when the non-blocking identity:username-namespace try-lock is contested", async () => {
+    const tx = createMockTx({ busyKey: "identity:username-namespace" });
+
+    await expect(
+      lockEventReminderSource(tx, {
+        userId: "user-42",
+        context: validContext("tutoring_cohort", "cohort-9"),
+      }),
+    ).rejects.toBeInstanceOf(ReminderSourceBusy);
+
+    expect(events).toEqual([
+      "tryLock:program:period",
+      "tryLock:identity:username-namespace",
+    ]);
+  });
+
+  it("acquires program:period -> identity:username-namespace -> lockUsernameNamespace -> User FOR UPDATE NOWAIT before meeting/interview target locks", async () => {
+    const tx = createMockTx();
+
+    expect(
+      await lockEventReminderSource(tx, {
+        userId: "user-1",
+        context: validContext("meeting", "meeting-5"),
+      }),
+    ).toBe(true);
+
+    expect(events).toEqual([
+      "tryLock:program:period",
+      "tryLock:identity:username-namespace",
+      "lockUsernameNamespace",
+      "tryLock:email-notifications-setting",
+      `queryRaw:SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT:`,
+      `queryRaw:SELECT key FROM "ProgramFeature" WHERE key IN ('MEETINGS','INTERVIEWS') ORDER BY key FOR SHARE NOWAIT:`,
+      `queryRaw:SELECT id FROM "User" WHERE id=? FOR UPDATE NOWAIT:user-1`,
+      `queryRaw:SELECT email FROM "AccountEmail" WHERE "userId"=? ORDER BY email FOR SHARE NOWAIT:user-1`,
+      `queryRaw:SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=? FOR SHARE NOWAIT:user-1`,
+      `queryRaw:SELECT id FROM "TutorMeeting" WHERE id=? FOR UPDATE NOWAIT:meeting-5`,
+      `queryRaw:SELECT id FROM "MeetingAttendance" WHERE "meetingId"=? ORDER BY id FOR SHARE NOWAIT:meeting-5`,
+    ]);
+  });
+});

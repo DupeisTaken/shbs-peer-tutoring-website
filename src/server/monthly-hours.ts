@@ -31,6 +31,7 @@ import {
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { databaseScope } from "~/server/db-scope";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { toCsv } from "~/lib/csv";
 import { monthlyHoursEmailCopy } from "./monthly-hours-email";
 
 export const monthlyHoursCategory = "monthly_hours";
@@ -164,7 +165,7 @@ async function staffAccounts(db: DomainDb, selected: string[]) {
       }))
       .sort((a, b) => a.email.localeCompare(b.email));
     const reason =
-      user.suspendedAt || user.mergedIntoId
+      user.suspendedAt || user.mergedIntoId || user.recoveryVoidedAt
         ? "UNAVAILABLE_ACCOUNT"
         : !["ADMIN", "HEAD"].includes(user.role)
           ? "ROLE_CHANGED"
@@ -246,6 +247,7 @@ async function assertActor(tx: TransactionDb, actorId: string) {
     !actor ||
     actor.suspendedAt ||
     actor.mergedIntoId ||
+    actor.recoveryVoidedAt ||
     !["ADMIN", "HEAD"].includes(actor.role)
   )
     throw new TRPCError({
@@ -385,7 +387,7 @@ export async function saveMonthlyHoursSettings(
     await tx.auditLog.create({
       data: {
         userId: actorId,
-        userName: actor.name,
+        userName: actor.name ?? actor.username ?? null,
         operation: "monthlyHours.save",
         entity: "MonthlyHoursSchedule",
         entityId: "program",
@@ -495,6 +497,7 @@ async function createReport(
   generationKey: string,
   generationHash: string,
   actorId: string | null,
+  actorName: string | null,
   reason: string | null,
   dueAt: Date | null,
   expected?: MonthlyHoursGenerateInput,
@@ -554,6 +557,7 @@ async function createReport(
   await tx.auditLog.create({
     data: {
       userId: actorId,
+      userName: actorName,
       operation: actorId ? "monthlyHours.generate" : "monthlyHours.sweep",
       entity: "MonthlyHoursReport",
       entityId: report.id,
@@ -595,7 +599,7 @@ export async function generateMonthlyHours(
   const generationHash = hash(input);
   return snapshotTransaction(db, async (tx) => {
     await lockMonthlyHoursGeneration(tx);
-    await assertActor(tx, actorId);
+    const actor = await assertActor(tx, actorId);
     await lockEntity(tx, monthlyHoursLock);
     const prior = await tx.monthlyHoursReport.findUnique({
       where: { generationKey },
@@ -626,6 +630,7 @@ export async function generateMonthlyHours(
       generationKey,
       generationHash,
       actorId,
+      actor.name ?? actor.username ?? null,
       input.reason ?? null,
       null,
       input,
@@ -793,6 +798,7 @@ export async function sweepMonthlyHours(db: DomainDb, now = new Date()) {
         hash({ month }),
         null,
         null,
+        null,
         config.nextDueAt,
       );
       const nextReportMonth = shiftMonth(month, 1);
@@ -872,7 +878,7 @@ export async function retryMonthlyHoursReport(
     await tx.auditLog.create({
       data: {
         userId: actorId,
-        userName: actor.name,
+        userName: actor.name ?? actor.username ?? null,
         operation: "monthlyHours.retry",
         entity: "MonthlyHoursReport",
         entityId: id,
@@ -884,14 +890,6 @@ export async function retryMonthlyHoursReport(
   });
 }
 
-const csvCell = (value: string | number) => {
-  const text = String(value);
-  const safe =
-    typeof value === "string" && /^[\s]*[=+\-@\t\r\n]/.test(text)
-      ? `'${text}`
-      : text;
-  return `"${safe.replaceAll('"', '""')}"`;
-};
 export async function monthlyHoursCsv(db: DomainDb, id: string) {
   const report = await getMonthlyHoursReport(db, id);
   const rows: (string | number)[][] = [
@@ -935,6 +933,6 @@ export async function monthlyHoursCsv(db: DomainDb, id: string) {
   ]);
   return {
     filename: `service-hours-${report.month}-r${report.revision}.csv`,
-    content: `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`,
+    content: `\uFEFF${toCsv(rows)}\r\n`,
   };
 }

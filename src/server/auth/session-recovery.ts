@@ -3,8 +3,27 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { NextAuthConfig } from "next-auth";
 import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
 import { returnDestination } from "~/lib/return-destination";
+import { authConfig } from "./config";
 
 const sessionCookie = /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/;
+
+/** Reuse the single public-route allowlist from `authConfig.callbacks.authorized`. */
+export function isPublicAuthRoute(request: NextRequest): boolean {
+  return authConfig.callbacks.authorized({ auth: null, request }) === true;
+}
+
+/** Remove any capability `token` query parameter before carrying a protected URL into `callbackUrl`. */
+function stripTokenQueryParam(destination: string, origin: string): string {
+  if (destination === "/") return "/";
+  try {
+    const parsed = new URL(destination, origin);
+    if (!parsed.searchParams.has("token")) return destination;
+    parsed.searchParams.delete("token");
+    return `${parsed.pathname}${parsed.search}${parsed.hash}` || "/";
+  } catch {
+    return "/";
+  }
+}
 
 /** Background page/prefetch requests can finish after sign-out. Only full-document
  * GET navigation may renew a cookie; always preserve explicit Auth.js deletions.
@@ -76,7 +95,9 @@ export async function recoverInvalidSession(
   if (!invalidNames.length) return null;
 
   // Preserve unrelated preferences/CSRF cookies and valid sessions of the other
-  // cookie namespace. API handlers still perform their normal authentication.
+  // cookie namespace. API handlers and public routes pass through without bouncing
+  // to /signin so capability links (/reset-password?token=..., /unsubscribe?token=...,
+  // /request-appeal?token=...) keep working even when the browser has a stale session.
   const headers = new Headers(request.headers);
   const kept = request.cookies
     .getAll()
@@ -85,23 +106,28 @@ export async function recoverInvalidSession(
     "cookie",
     kept.map(({ name, value }) => `${name}=${value}`).join("; "),
   );
-  const reason =
-    request.nextUrl.pathname === "/signin" &&
-    request.nextUrl.searchParams.get("reason") === "password-changed"
-      ? "password-changed"
-      : "session-expired";
-  const signInUrl = new URL(`/signin?reason=${reason}`, request.url);
-  const destination = returnDestination(
-    request.nextUrl.pathname === "/signin"
-      ? request.nextUrl.searchParams.get("callbackUrl")
-      : `${request.nextUrl.pathname}${request.nextUrl.search}`,
-    request.nextUrl.origin,
-  );
-  if (destination !== "/")
-    signInUrl.searchParams.set("callbackUrl", destination);
-  const response = request.nextUrl.pathname.startsWith("/api/")
-    ? NextResponse.next({ request: { headers } })
-    : NextResponse.redirect(signInUrl);
+
+  const isApiRoute = request.nextUrl.pathname.startsWith("/api/");
+  const isPublic = !isApiRoute && isPublicAuthRoute(request);
+
+  let response: NextResponse;
+  if (isApiRoute || isPublic) {
+    response = NextResponse.next({ request: { headers } });
+  } else {
+    const signInUrl = new URL("/signin?reason=session-expired", request.url);
+    const destination = stripTokenQueryParam(
+      returnDestination(
+        `${request.nextUrl.pathname}${request.nextUrl.search}`,
+        request.nextUrl.origin,
+      ),
+      request.nextUrl.origin,
+    );
+    if (destination !== "/") {
+      signInUrl.searchParams.set("callbackUrl", destination);
+    }
+    response = NextResponse.redirect(signInUrl);
+  }
+
   for (const name of invalidNames)
     response.cookies.set(name, "", {
       path: "/",
@@ -111,14 +137,28 @@ export async function recoverInvalidSession(
       maxAge: 0,
     });
   response.headers.set("Cache-Control", "private, no-store");
-  // An API/prefetch can discover expiry before the next page navigation. Carry
-  // the explanation to sign-in even when that page no longer receives the JWT.
-  response.cookies.set(SESSION_RECOVERY_COOKIE, "1", {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    maxAge: 60,
-    secure: request.nextUrl.protocol === "https:",
-  });
+
+  // Carry the session-expired explanation across API/protected recoveries. On public
+  // routes, avoid polluting unrelated capability flows (and clear any stale marker on /signin).
+  if (!isPublic) {
+    response.cookies.set(SESSION_RECOVERY_COOKIE, "1", {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      maxAge: 60,
+      secure: request.nextUrl.protocol === "https:",
+    });
+  } else if (
+    request.nextUrl.pathname === "/signin" &&
+    request.cookies.has(SESSION_RECOVERY_COOKIE)
+  ) {
+    response.cookies.set(SESSION_RECOVERY_COOKIE, "", {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax",
+      maxAge: 0,
+      secure: request.nextUrl.protocol === "https:",
+    });
+  }
   return response;
 }

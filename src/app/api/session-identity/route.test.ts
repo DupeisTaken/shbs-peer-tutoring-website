@@ -1,7 +1,23 @@
-import { expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  getInFlightRequestCount,
+  resetShutdownStateForTest,
+} from "~/server/shutdown";
+
 const mocks = vi.hoisted(() => ({ auth: vi.fn() }));
 vi.mock("~/server/auth", () => ({ auth: mocks.auth }));
 import { GET } from "./route";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetShutdownStateForTest();
+});
+
+afterEach(() => {
+  resetShutdownStateForTest();
+});
 
 it("checks the current identity without renewing a cookie that could revive a signed-out session", async () => {
   for (const { session, identity } of [
@@ -23,4 +39,86 @@ it("checks the current identity without renewing a cookie that could revive a si
       identity,
     });
   }
+});
+
+it("tracks in-flight requests while auth() is pending and releases on settlement and rejection", async () => {
+  let resolveAuth: ((value: unknown) => void) | undefined;
+  mocks.auth.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveAuth = resolve;
+    }),
+  );
+
+  const pendingOk = GET();
+  try {
+    expect(getInFlightRequestCount()).toBe(1);
+    resolveAuth?.(null);
+    resolveAuth = undefined;
+    const okResponse = await pendingOk;
+    expect(okResponse.status).toBe(200);
+    expect(getInFlightRequestCount()).toBe(0);
+  } finally {
+    resolveAuth?.(null);
+    await Promise.allSettled([pendingOk]);
+  }
+
+  let rejectAuth: ((reason?: unknown) => void) | undefined;
+  mocks.auth.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      rejectAuth = reject;
+    }),
+  );
+
+  const pendingErr = GET();
+  try {
+    expect(getInFlightRequestCount()).toBe(1);
+    rejectAuth?.(new Error("auth unavailable"));
+    rejectAuth = undefined;
+    await expect(pendingErr).rejects.toThrow("auth unavailable");
+    expect(getInFlightRequestCount()).toBe(0);
+  } finally {
+    rejectAuth?.(new Error("auth unavailable"));
+    await Promise.allSettled([pendingErr]);
+  }
+});
+
+it("ensures every src/app/**/route.ts handler participates in the shutdown in-flight drain barrier", () => {
+  const appRoot = path.resolve(process.cwd(), "src/app");
+  const routeFiles: string[] = [];
+
+  function walk(dir: string) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.name === "route.ts") {
+        routeFiles.push(fullPath);
+      }
+    }
+  }
+
+  walk(appRoot);
+  expect(routeFiles.length).toBeGreaterThanOrEqual(14);
+
+  const directImportRe =
+    /import\s*\{[^}]*\bwithInFlightRequest\b[^}]*\}\s*from\s*["']~\/server\/shutdown["']/;
+  const trpcIngressImportRe =
+    /import\s*\{[^}]*\bsignupIngress\b[^}]*\}\s*from\s*["']~\/server\/signup-ingress["']/;
+
+  const missing: string[] = [];
+  for (const filePath of routeFiles) {
+    const rel = path.relative(appRoot, filePath).replace(/\\/g, "/");
+    const source = readFileSync(filePath, "utf8");
+    const hasDirectWrapper =
+      directImportRe.test(source) && /\bwithInFlightRequest\s*\(/.test(source);
+    const hasTrpcIngressWrapper =
+      rel === "api/trpc/[trpc]/route.ts" &&
+      trpcIngressImportRe.test(source) &&
+      /\bsignupIngress\s*\(/.test(source);
+    if (!hasDirectWrapper && !hasTrpcIngressWrapper) {
+      missing.push(rel);
+    }
+  }
+
+  expect(missing).toEqual([]);
 });

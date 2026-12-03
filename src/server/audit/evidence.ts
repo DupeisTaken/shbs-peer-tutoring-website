@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { Prisma, type PrismaClient } from "../../../generated/prisma";
 import { humanizeOperation, actionKind } from "~/lib/approval-policy";
 import { SIGNUP_FIELDS } from "~/lib/signup-fields";
@@ -16,6 +17,9 @@ import {
 } from "~/server/db-scope";
 import {
   inTransaction,
+  isSerializationOrSnapshotConflict,
+  safeErrorMeta,
+  serializationConflictError,
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
@@ -122,6 +126,10 @@ const safeFields = new Set([
   "feature",
   "startDate",
   "endDate",
+  "schedulingEffect",
+  "isSchoolDay",
+  "timetableWeekday",
+  "scheduleRevision",
   "requireLatinNames",
   "requireLatinLegalNames",
   "usePreferredNames",
@@ -143,6 +151,7 @@ const safeFields = new Set([
   "captchaEnabled",
   "emailNotificationsEnabled",
   "secondaryEmailBindingEnabled",
+  "shareFeedbackWithTutors",
   "timeZone",
   "count",
   "points",
@@ -220,6 +229,7 @@ const contactFields = new Set(["email", "phone", "preferredContact"]);
 // reason/note. Participant appeals, messages and credential payloads stay private.
 const decisionFields = new Map<string, ReadonlySet<string>>([
   ["ProgramCalendarDay", new Set(["reason"])],
+  ["SchoolCalendarDay", new Set(["note"])],
   ["TutorApplication", new Set(["invalidReason"])],
   ["StudentSurvey", new Set(["invalidReason"])],
   ["TuteeRequestInvalidity", new Set(["invalidReason"])],
@@ -591,6 +601,12 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
                 ...input,
                 data: {
                   ...input.data,
+                  userName:
+                    input.data.userName ??
+                    (input.data.userId === actor.id
+                      ? (actor.name ?? null)
+                      : null),
+                  operation: input.data.operation ?? operation,
                   approvalId: input.data.approvalId ?? approvalScope.getStore(),
                   details: {
                     evidenceVersion: 1,
@@ -851,16 +867,62 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
         ),
       );
   } catch (error) {
+    // Normalize outer-boundary PostgreSQL SSI (P2034/40001) and username-snapshot
+    // conflicts to HTTP 409 CONFLICT so they never leak as HTTP 500. Inside a nested
+    // approval replay (`currentTransaction` set), preserve the raw error for the outer owner.
+    let normalizedError: unknown = error;
+    let normalizedResolverResult: T | null = null;
+    if (!currentTransaction) {
+      if (error instanceof ResolverFailed) {
+        const inner = (error.result as { error?: unknown }).error;
+        const isUnmappedInternalSerialization =
+          inner instanceof TRPCError &&
+          inner.code === "INTERNAL_SERVER_ERROR" &&
+          isSerializationOrSnapshotConflict(inner.cause);
+        if (
+          isUnmappedInternalSerialization ||
+          (!(inner instanceof TRPCError) &&
+            isSerializationOrSnapshotConflict(inner))
+        ) {
+          const conflict = serializationConflictError(
+            inner instanceof TRPCError ? inner.cause : inner,
+            "This record changed while your request was being processed. Reload and try again.",
+          );
+          normalizedError = conflict;
+          normalizedResolverResult = {
+            ...(error.result as Record<string, unknown>),
+            error: conflict,
+          } as unknown as T;
+        }
+      } else if (
+        !(error instanceof TRPCError) &&
+        isSerializationOrSnapshotConflict(error)
+      ) {
+        normalizedError = serializationConflictError(
+          error,
+          "This record changed while your request was being processed. Reload and try again.",
+        );
+      }
+    }
     // A replay failure belongs to the outer approval attempt, never its rolled-back replay.
     if (!currentTransaction) {
-      const failure =
-        error instanceof ResolverFailed
+      const failure = normalizedResolverResult
+        ? normalizedError
+        : error instanceof ResolverFailed
           ? (error.result as { error?: unknown }).error
-          : error;
-      await recordAuditAttempt(client, actor, operation, failure);
+          : normalizedError;
+      try {
+        await recordAuditAttempt(client, actor, operation, failure);
+      } catch (auditError) {
+        console.error(
+          "[audit] Failed to record audit attempt",
+          safeErrorMeta(auditError),
+        );
+      }
     }
+    if (normalizedResolverResult) return normalizedResolverResult;
     if (error instanceof ResolverFailed) return error.result as T;
-    throw error;
+    throw normalizedError;
   }
   // Result-producing effects settle the resolver's exact receipt before tRPC
   // serializes it; an already-computed primitive cannot report deferred SMTP.

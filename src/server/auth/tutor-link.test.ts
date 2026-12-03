@@ -19,6 +19,7 @@ beforeEach(() => {
     tutorId: null,
     tutorAccessRevoked: false,
     emailVerifiedAt: new Date(),
+    suspendedAt: null,
   });
   tutor.mockResolvedValue({ id: "legacy", user: null, retainedOwner: null });
   ownership.mockResolvedValue(null);
@@ -79,8 +80,24 @@ it.each(["STUDENT", "VIEWER"])(
       role,
       tutorId: null,
       emailVerifiedAt: new Date(),
+      suspendedAt: null,
     });
     expect(await resolve()).toBeNull();
     expect(tutor).not.toHaveBeenCalled();
   },
 );
+it("skips legacy tutor linking when the account is suspended", async () => {
+  user.mockResolvedValue({
+    role: "TUTOR",
+    tutorId: null,
+    tutorAccessRevoked: false,
+    emailVerifiedAt: new Date(),
+    suspendedAt: new Date("2026-10-01T00:00:00Z"),
+  });
+  expect(await resolve()).toBeNull();
+  expect(user).toHaveBeenCalledOnce();
+  expect(user.mock.calls[0]?.[0]).toMatchObject({
+    select: { suspendedAt: true },
+  });
+  expect(tutor).not.toHaveBeenCalled();
+});

@@ -11,6 +11,7 @@ import { db } from "./db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import {
   reserveSignupQuotas,
+  resetSignupBurstsForTest,
   withSignupAdmission,
   withSignupLease,
 } from "./signup-admission";
@@ -36,9 +37,11 @@ beforeEach(async () => {
       " CASCADE",
   );
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  resetSignupBurstsForTest();
   send.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
+  resetSignupBurstsForTest();
   vi.unstubAllEnvs();
   vi.useRealTimers();
 });

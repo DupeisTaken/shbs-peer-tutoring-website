@@ -1,9 +1,14 @@
+import { lockAccountProfiles } from "~/server/account-profile-lock";
 import {
   inTransaction,
   lockEntity,
   type DomainDb,
 } from "~/server/transactions";
-import { promoteApplicantToTutor, type PromotionIssuer } from "./promote";
+import {
+  promoteApplicantToTutorPrelocked,
+  resolvePromotionProfileLockIds,
+  type PromotionIssuer,
+} from "./promote";
 import {
   assertRequestProcessable,
   lockApplicationReview,
@@ -15,6 +20,30 @@ import { assertMutableProgramRecords } from "~/server/imported-records";
 export async function reconcileApplication(
   db: DomainDb,
   applicationId: string,
+  issuer?: PromotionIssuer,
+): Promise<void> {
+  await inTransaction(db, async (tx) => {
+    await lockUsernameNamespace(tx);
+    const prelockedProfileIds = await resolvePromotionProfileLockIds(
+      tx,
+      applicationId,
+    );
+    await lockAccountProfiles(tx, prelockedProfileIds);
+    await reconcileApplicationPrelocked(
+      tx,
+      applicationId,
+      prelockedProfileIds,
+      issuer,
+    );
+  });
+}
+
+/** Reconcile an application when the caller ALREADY holds username-namespace and sorted
+ * account-profile:* + User FOR UPDATE locks for `prelockedProfileIds` before `lockApplicationReview`. */
+export async function reconcileApplicationPrelocked(
+  db: DomainDb,
+  applicationId: string,
+  prelockedProfileIds: readonly string[],
   issuer?: PromotionIssuer,
 ): Promise<void> {
   await inTransaction(db, async (tx) => {
@@ -34,7 +63,12 @@ export async function reconcileApplication(
     ]);
     assertRequestProcessable(app);
     if (app.status === "ACCEPTED") {
-      await promoteApplicantToTutor(applicationId, tx, issuer);
+      await promoteApplicantToTutorPrelocked(
+        applicationId,
+        tx,
+        prelockedProfileIds,
+        issuer,
+      );
       return;
     }
     const grants = await tx.registrationCode.findMany({
@@ -103,6 +137,7 @@ export async function reconcileApplication(
                         tutorAccessRevoked: false,
                         suspendedAt: null,
                         mergedIntoId: null,
+                        recoveryVoidedAt: null,
                       },
                     },
                   ],

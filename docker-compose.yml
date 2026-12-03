@@ -14,6 +14,9 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      # Let src/instrumentation.ts drain background workers and close DB/SMTP pools
+      # on SIGTERM/SIGINT before exiting inside the 20s stop_grace_period.
+      NEXT_MANUAL_SIG_HANDLE: "1"
       # App talks to the db service over the internal network.
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       # Behind Caddy's TLS-terminating proxy.
@@ -22,9 +25,31 @@ services:
       AUTH_URL: https://${DOMAIN}
     expose:
       - "3000" # internal only — NOT published to the host
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/trpc/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     depends_on:
       db:
         condition: service_healthy
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    stop_grace_period: 20s
     restart: unless-stopped
 
   db:
@@ -37,10 +62,17 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 10s
       timeout: 5s
       retries: 5
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # Port 5432 is intentionally NOT published — the database is reachable only
     # on the internal Compose network.
     restart: unless-stopped
@@ -58,7 +90,19 @@ services:
       - caddy-data:/data # certificates / ACME state
       - caddy-config:/config
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
 
 volumes:

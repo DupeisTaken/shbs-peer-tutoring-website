@@ -26,7 +26,7 @@ beforeEach(async () => {
     `TRUNCATE ${tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",")} CASCADE`,
   );
   await db.user.create({
-    data: { id: "reviewer", email: "reviewer@example.test", role: "HEAD" },
+    data: { emailVerifiedAt: new Date(), id: "reviewer", email: "reviewer@example.test", role: "HEAD" },
   });
   await db.tutee.create({
     data: { id: "learner", englishName: "Synthetic learner", status: "ACTIVE" },

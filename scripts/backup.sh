@@ -6,13 +6,39 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR"
 
-# Load POSTGRES_* from .env
+# Safely load only POSTGRES_* and BACKUP_* assignments from .env without shell execution.
+parse_env_file() {
+  local file="$1" line key raw value
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?((POSTGRES|BACKUP)_[A-Z0-9_]+)=(.*)$ ]]; then
+      key="${BASH_REMATCH[2]}"
+      raw="${BASH_REMATCH[4]}"
+      if [[ "$raw" =~ ^\$\'(.*)\'[[:space:]]*$ ]]; then
+        value="${BASH_REMATCH[1]}"
+        value="${value//\\n/$'\n'}"
+        value="${value//\\r/$'\r'}"
+        value="${value//\\\'/\'}"
+        value="${value//\\\\/\\}"
+      elif [[ "$raw" =~ ^\'(.*)\'[[:space:]]*$ ]]; then
+        value="${BASH_REMATCH[1]}"
+      elif [[ "$raw" =~ ^\"(.*)\"[[:space:]]*$ ]]; then
+        value="${BASH_REMATCH[1]}"
+      else
+        value="$raw"
+      fi
+      printf -v "$key" '%s' "$value"
+      export "$key"
+    fi
+  done < "$file"
+}
 if [ -f .env ]; then
-  set -a
-  # shellcheck disable=SC1091
-  . ./.env
-  set +a
+  parse_env_file .env
 fi
+
+BACKUP_DUMP_TIMEOUT="${BACKUP_DUMP_TIMEOUT:-3600}"
+BACKUP_UPLOAD_TIMEOUT="${BACKUP_UPLOAD_TIMEOUT:-1800}"
 
 BACKUP_DIR="${BACKUP_DIR:-$PROJECT_DIR/backups}"
 umask 077
@@ -69,7 +95,7 @@ TS="$(date +%Y%m%d-%H%M%S)"
 FILE="$BACKUP_DIR/${POSTGRES_DB}-daily-${TS}-${TEMP_FILE##*.}.sql.gz"
 
 echo "[backup] Dumping ${POSTGRES_DB} into private staging."
-docker compose exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > "$TEMP_FILE"
+timeout -- "$BACKUP_DUMP_TIMEOUT" docker compose exec -T db pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB" | gzip > "$TEMP_FILE"
 gzip -t -- "$TEMP_FILE"
 # CRC integrity alone accepts an empty gzip. Require the plain pg_dump framing,
 # consuming the whole stream so pipefail also catches decompression errors.
@@ -90,17 +116,18 @@ echo "[backup] Published validated local backup: ${FILE}"
 
 if [ -n "${BACKUP_RCLONE_REMOTE:-}" ]; then
   echo "[backup] Copying ${FILE} to rclone remote ${BACKUP_RCLONE_REMOTE}"
-  rclone copy "$FILE" "$BACKUP_RCLONE_REMOTE"
+  timeout -- "$BACKUP_UPLOAD_TIMEOUT" rclone copy "$FILE" "$BACKUP_RCLONE_REMOTE"
 fi
 
 if [ -n "${BACKUP_S3_URI:-}" ]; then
-  echo "[backup] Copying ${FILE} to S3 URI ${BACKUP_S3_URI}"
-  aws s3 cp "$FILE" "$BACKUP_S3_URI"
+  S3_TARGET="${BACKUP_S3_URI%/}/${FILE##*/}"
+  echo "[backup] Copying ${FILE} to S3 URI ${S3_TARGET}"
+  timeout -- "$BACKUP_UPLOAD_TIMEOUT" aws s3 cp "$FILE" "$S3_TARGET"
 fi
 
 if [ -n "${BACKUP_SCP_DEST:-}" ]; then
   echo "[backup] Copying ${FILE} to SCP destination ${BACKUP_SCP_DEST}"
-  scp "$FILE" "$BACKUP_SCP_DEST"
+  timeout -- "$BACKUP_UPLOAD_TIMEOUT" scp -o BatchMode=yes -o ConnectTimeout=30 -- "$FILE" "$BACKUP_SCP_DEST"
 fi
 
 # Only this script's daily namespace is retention-owned. Legacy archives, release

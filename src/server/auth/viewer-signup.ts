@@ -6,6 +6,7 @@ import {
  * Existing recipients follow exactly the same public response and retain their role. */
 import { db } from "~/server/db";
 import { hashPasswordAsync } from "./password";
+import { hashesEqual } from "./timing-safe";
 import {
   hashCode,
   freshEmailCode,
@@ -99,6 +100,7 @@ async function startViewerSignupLocked(
 export async function verifyViewerCode(
   email: string,
   code: string,
+  database: DomainDb = db,
 ): Promise<
   | { ok: true; completionProof: string }
   | {
@@ -106,7 +108,7 @@ export async function verifyViewerCode(
       error: "not-found" | "expired" | "too-many-attempts" | "mismatch";
     }
 > {
-  return inTransaction(db, async (tx) => {
+  return inTransaction(database, async (tx) => {
     const normalized = email.trim().toLowerCase();
     await tx.$queryRaw`SELECT id FROM "ViewerSignup" WHERE email = ${normalized} FOR UPDATE`;
     const row = await tx.viewerSignup.findUnique({
@@ -117,7 +119,7 @@ export async function verifyViewerCode(
       return { ok: false, error: "expired" } as const;
     if (row.attempts >= MAX_ATTEMPTS)
       return { ok: false, error: "too-many-attempts" } as const;
-    if (hashCode(code) !== row.codeHash) {
+    if (!hashesEqual(hashCode(code), row.codeHash)) {
       await tx.viewerSignup.updateMany({
         where: {
           id: row.id,
@@ -182,13 +184,15 @@ export async function completeViewerSignup(
   if (
     !row.verifiedAt ||
     row.codeExpiresAt <= new Date() ||
-    completionProof !==
+    !hashesEqual(
+      completionProof,
       registrationCompletionProof(
         "viewer",
         row.id,
         row.codeHash,
         row.verifiedAt,
-      )
+      ),
+    )
   )
     return { ok: false, error: "email-unverified" };
 
@@ -246,7 +250,10 @@ export async function completeViewerSignup(
     await initializePersonSource(tx, { kind: "USER", id: created.id });
     // Existing named Viewer accounts still retain their email-only login; nameless new identities need a public handle.
     if (!created.name?.trim())
-      await ensureUserUsername(created.id, tx, { namelessIdentity: true });
+      await ensureUserUsername(created.id, tx, {
+        namelessIdentity: true,
+        skipLock: true,
+      });
     return { ok: true as const };
   });
 }

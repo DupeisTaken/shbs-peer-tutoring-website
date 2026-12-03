@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lockAccountProfile } from "~/server/account-profile-lock";
+import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { lockCatalogue } from "~/server/qualifications";
 import { lockStudentRequestReview } from "~/server/request-review";
 import { currentStudentSignupPayload, studentSignupLocalAnswers } from "~/server/student-signup-answers";
@@ -8,7 +8,7 @@ import { lockEntity, type TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
 import type { CheckpointAdapter, CheckpointJournalChange } from "../checkpoint-contract";
 import { createRecoveryWorkflowDraft } from "../workflow-draft";
-import { tuteeCheckpointAdapter } from "./participant";
+import { lockParticipantDomain, participantOwnerIds, tuteeCheckpointAdapter } from "./participant";
 import { eligibilityBlocker, fieldsOnly, participantIdentity, preservedCheckpointChange } from "./shared";
 
 const savedSchema = z.object({ version: z.literal(1), id: z.string(), intakeTermId: z.string(),
@@ -31,17 +31,49 @@ function localChange(change: CheckpointJournalChange, sourceId: string, tuteeId:
   if (change.entity === "StudentQuarterBlock" && change.operation === "INSERT" && key.surveyId === sourceId) return true;
   return false;
 }
+export async function studentWorkflowOwnerIds(
+  tx: TransactionDb,
+  id: string,
+  raw?: unknown,
+): Promise<string[]> {
+  const survey = await tx.studentSurvey.findUnique({
+    where: { id },
+    select: { tuteeId: true },
+  });
+  const parsed = raw !== undefined ? savedSchema.safeParse(raw) : null;
+  const saved = parsed?.success ? parsed.data : null;
+  const tuteeIds = [
+    ...new Set(
+      [survey?.tuteeId, saved?.tuteeId].filter(
+        (value): value is string => !!value,
+      ),
+    ),
+  ].sort();
+  const ownerIds = new Set<string>();
+  for (const tuteeId of tuteeIds) {
+    for (const ownerId of await participantOwnerIds(
+      tx,
+      "TUTEE",
+      tuteeId,
+      saved?.participant ?? undefined,
+    ))
+      ownerIds.add(ownerId);
+  }
+  return [...ownerIds].sort();
+}
 export const studentWorkflowCheckpointAdapter: CheckpointAdapter = {
   id: "STUDENT_WORKFLOW", version: 1, sourceEntity: "StudentSurvey", directRoles: ["ADMIN", "HEAD"],
   async lock(tx, id, raw) {
-    await lockCatalogue(tx);
-    const current = await state(tx, id);
-    await lockStudentRequestReview(tx, current.row);
-    if (current.row.tuteeId) {
-      const saved = raw ? savedSchema.parse(raw) : null;
-      await tuteeCheckpointAdapter.lock(tx, current.row.tuteeId, saved?.participant ?? undefined);
-      for (const ownerId of current.identity?.ownerIds ?? []) await lockAccountProfile(tx, ownerId);
+    const saved = raw ? savedSchema.parse(raw) : null;
+    const ownerIds = await studentWorkflowOwnerIds(tx, id, raw);
+    await lockAccountProfiles(tx, ownerIds);
+    const current = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
+    if (current.tuteeId) {
+      await lockParticipantDomain(tx, "TUTEE", current.tuteeId, saved?.participant ?? undefined);
+    } else {
+      await lockCatalogue(tx);
     }
+    await lockStudentRequestReview(tx, current);
     await lockEntity(tx, "signup-fields");
   },
   async capture(tx, id) {

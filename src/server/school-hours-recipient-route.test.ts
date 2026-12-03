@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   html: vi.fn(),
   panel: vi.fn(),
   rate: vi.fn(),
+  peekRate: vi.fn(),
 }));
 vi.mock("./db", () => ({ db: fixture.db }));
 vi.mock("./school-hours-recipient", async (original) => ({
@@ -19,7 +20,10 @@ vi.mock("./school-hours-recipient", async (original) => ({
   scheduleSchoolHoursRecipientReminder: fixture.schedule,
   cancelSchoolHoursRecipientReminder: fixture.cancel,
 }));
-vi.mock("./rate-limit", () => ({ rateLimit: fixture.rate }));
+vi.mock("./rate-limit", () => ({
+  rateLimit: fixture.rate,
+  peekRateLimit: fixture.peekRate,
+}));
 vi.mock("./school-hours-reminder-panel", () => ({
   schoolHoursReminderPanel: (...args: unknown[]) => {
     fixture.panel(...args);
@@ -90,6 +94,7 @@ beforeEach(() => {
   });
   fixture.cancel.mockResolvedValue({ count: 1 });
   fixture.rate.mockReturnValue({ ok: true, remaining: 19, retryAfterMs: 0 });
+  fixture.peekRate.mockReturnValue({ ok: true, remaining: 19, retryAfterMs: 0 });
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -176,7 +181,7 @@ it("bounds Content-Length before reading or resolving the recipient", async () =
   const request = post(fields(), { headers: { "Content-Length": "2049" } });
   const read = vi.spyOn(request.body!, "getReader");
   expect((await postSchoolHoursRecipientResponse(request, token)).status).toBe(
-    400,
+    413,
   );
   expect(read).not.toHaveBeenCalled();
   expect(fixture.state).not.toHaveBeenCalled();
@@ -210,7 +215,7 @@ it.each([undefined, "1"])(
       new Request(`${origin}/reports/service-hours/${token}`, init),
       token,
     );
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(413);
     expect(cancelled).toHaveBeenCalledOnce();
     expect(fixture.state).not.toHaveBeenCalled();
     expectNoWrite();
@@ -296,6 +301,16 @@ it.each(["en", "zh"] as const)(
       token,
     );
     expect(fixture.panel).toHaveBeenLastCalledWith(state, token, { locale });
+    await getSchoolHoursRecipientResponse(
+      new Request(
+        `${origin}/reports/service-hours/${token}?lang=${locale}&reminder=edit`,
+      ),
+      token,
+    );
+    expect(fixture.panel).toHaveBeenLastCalledWith(state, token, {
+      locale,
+      open: true,
+    });
     expect(fixture.html).toHaveBeenLastCalledWith(
       state.report,
       token,
@@ -452,6 +467,187 @@ it("a denied write rate limit returns a retryable response without touching reci
   expectNoWrite();
 });
 
+it("enforces per-IP read limits before the global read bucket so a blocked IP cannot exhaust global quota", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  fixture.rate.mockImplementation((key: string) =>
+    key === "school-hours-recipient:ip:203.0.113.77"
+      ? { ok: false, remaining: 0, retryAfterMs: 60_000 }
+      : { ok: true, remaining: 599, retryAfterMs: 0 },
+  );
+  const blocked = await getSchoolHoursRecipientResponse(
+    new Request(`${origin}/reports/service-hours/${token}`, {
+      headers: { "x-signup-client-ip": "203.0.113.77" },
+    }),
+    token,
+  );
+  expect(blocked.status).toBe(429);
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:ip:203.0.113.77",
+  ]);
+  expect(fixture.state).not.toHaveBeenCalled();
+
+  fixture.rate.mockClear();
+  const allowed = await getSchoolHoursRecipientResponse(
+    new Request(`${origin}/reports/service-hours/${token}`, {
+      headers: { "x-signup-client-ip": "198.51.100.88" },
+    }),
+    token,
+  );
+  expect(allowed.status).toBe(200);
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:ip:198.51.100.88",
+    "school-hours-recipient:read",
+  ]);
+});
+
+it("enforces per-IP write limits before the global write bucket so a blocked IP cannot exhaust global quota", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  fixture.rate.mockImplementation((key: string) =>
+    key === "school-hours-recipient:write:ip:203.0.113.77"
+      ? { ok: false, remaining: 0, retryAfterMs: 60_000 }
+      : { ok: true, remaining: 119, retryAfterMs: 0 },
+  );
+  const blocked = await postSchoolHoursRecipientResponse(
+    post(fields(), { headers: { "x-signup-client-ip": "203.0.113.77" } }),
+    token,
+  );
+  expect(blocked.status).toBe(429);
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:203.0.113.77",
+  ]);
+  expect(fixture.state).not.toHaveBeenCalled();
+  expectNoWrite();
+
+  fixture.rate.mockClear();
+  const allowed = await postSchoolHoursRecipientResponse(
+    post(fields(), { headers: { "x-signup-client-ip": "198.51.100.88" } }),
+    token,
+  );
+  expect(allowed.status).toBe(303);
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:198.51.100.88",
+    "school-hours-recipient:write:lookup",
+    "school-hours-recipient:write:synthetic-recipient-delivery",
+    "school-hours-recipient:write",
+  ]);
+});
+
+it("validates form, HMAC state, and per-deliveryId limit before decrementing global write quota", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  // Invalid form body must not touch lookup, delivery, or global write buckets.
+  fixture.rate.mockClear();
+  fixture.peekRate.mockClear();
+  const badForm = await postSchoolHoursRecipientResponse(
+    post({ operation: "schedule", requestId: "not-a-uuid", localTime }, {
+      headers: { "x-signup-client-ip": "198.51.100.11" },
+    }),
+    token,
+  );
+  expect(badForm.status).toBe(400);
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:198.51.100.11",
+  ]);
+  expect(fixture.peekRate).not.toHaveBeenCalled();
+
+  // Forged token rejected by state/HMAC check must not touch delivery or global write buckets.
+  fixture.rate.mockClear();
+  fixture.peekRate.mockClear();
+  fixture.state.mockRejectedValueOnce(new SchoolHoursRecipientFault("unavailable"));
+  const forged = await postSchoolHoursRecipientResponse(
+    post(fields(), { headers: { "x-signup-client-ip": "198.51.100.12" } }),
+    token,
+  );
+  expect(forged.status).toBe(404);
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:198.51.100.12",
+    "school-hours-recipient:write:lookup",
+  ]);
+
+  // An already-saturated per-deliveryId bucket short-circuits via peekRateLimit before DB or lookup quota.
+  fixture.rate.mockClear();
+  fixture.peekRate.mockClear();
+  fixture.state.mockClear();
+  fixture.peekRate.mockImplementation((key: string) =>
+    key === "school-hours-recipient:write:synthetic-recipient-delivery"
+      ? { ok: false, remaining: 0, retryAfterMs: 60_000 }
+      : { ok: true, remaining: 119, retryAfterMs: 0 },
+  );
+  const preDbDeliveryLimited = await postSchoolHoursRecipientResponse(
+    post(fields(), { headers: { "x-signup-client-ip": "198.51.100.13" } }),
+    token,
+  );
+  expect(preDbDeliveryLimited.status).toBe(429);
+  expect(preDbDeliveryLimited.headers.get("retry-after")).toBe("60");
+  expect(fixture.state).not.toHaveBeenCalled();
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:198.51.100.13",
+  ]);
+  expectNoWrite();
+
+  // An already-saturated global write bucket short-circuits via peekRateLimit before DB or lookup quota.
+  fixture.rate.mockClear();
+  fixture.peekRate.mockClear();
+  fixture.state.mockClear();
+  fixture.peekRate.mockImplementation((key: string) =>
+    key === "school-hours-recipient:write"
+      ? { ok: false, remaining: 0, retryAfterMs: 60_000 }
+      : { ok: true, remaining: 19, retryAfterMs: 0 },
+  );
+  const preDbGlobalLimited = await postSchoolHoursRecipientResponse(
+    post(fields(), { headers: { "x-signup-client-ip": "198.51.100.14" } }),
+    token,
+  );
+  expect(preDbGlobalLimited.status).toBe(429);
+  expect(preDbGlobalLimited.headers.get("retry-after")).toBe("60");
+  expect(fixture.state).not.toHaveBeenCalled();
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:198.51.100.14",
+  ]);
+  expectNoWrite();
+
+  // If a concurrent request saturates the per-deliveryId bucket after peek, post-DB rateLimit still stops before global write quota.
+  fixture.rate.mockClear();
+  fixture.peekRate.mockReset();
+  fixture.peekRate.mockReturnValue({ ok: true, remaining: 19, retryAfterMs: 0 });
+  fixture.rate.mockImplementation((key: string) =>
+    key === "school-hours-recipient:write:synthetic-recipient-delivery"
+      ? { ok: false, remaining: 0, retryAfterMs: 60_000 }
+      : { ok: true, remaining: 119, retryAfterMs: 0 },
+  );
+  const deliveryLimited = await postSchoolHoursRecipientResponse(
+    post(fields(), { headers: { "x-signup-client-ip": "198.51.100.15" } }),
+    token,
+  );
+  expect(deliveryLimited.status).toBe(429);
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:198.51.100.15",
+    "school-hours-recipient:write:lookup",
+    "school-hours-recipient:write:synthetic-recipient-delivery",
+  ]);
+  expectNoWrite();
+});
+
+it("enforces the global pre-DB lookup cap on forged POSTs across rotating IPs before hitting recipient state", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  fixture.rate.mockImplementation((key: string) =>
+    key === "school-hours-recipient:write:lookup"
+      ? { ok: false, remaining: 0, retryAfterMs: 60_000 }
+      : { ok: true, remaining: 29, retryAfterMs: 0 },
+  );
+  const response = await postSchoolHoursRecipientResponse(
+    post(fields(), { headers: { "x-signup-client-ip": "203.0.113.201" } }),
+    token,
+  );
+  expect(response.status).toBe(429);
+  expect(response.headers.get("retry-after")).toBe("60");
+  expect(fixture.state).not.toHaveBeenCalled();
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:203.0.113.201",
+    "school-hours-recipient:write:lookup",
+  ]);
+  expectNoWrite();
+});
+
 it("review resolves the timezone and shows confirmation without creating mail or recording an open", async () => {
   const response = await postSchoolHoursRecipientResponse(
     post(fields("review")),
@@ -569,4 +765,124 @@ it("refuses an ineligible reminder review while keeping report reading available
     draft: { requestId, localTime },
   });
   expectNoWrite();
+});
+
+it("returns 400 without hitting recipient state or post-form rate limits when the form body stream errors or aborts", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.error(new DOMException("Stream aborted", "AbortError"));
+    },
+  });
+  const init: RequestInit & { duplex: "half" } = {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/x-www-form-urlencoded",
+      "x-signup-client-ip": "198.51.100.31",
+    },
+    body: stream,
+    duplex: "half",
+  };
+  const response = await postSchoolHoursRecipientResponse(
+    new Request(`${origin}/reports/service-hours/${token}`, init),
+    token,
+  );
+  expect(response.status).toBe(400);
+  expect(fixture.state).not.toHaveBeenCalled();
+  expect(fixture.peekRate).not.toHaveBeenCalled();
+  expect(fixture.rate.mock.calls.map((call) => String(call[0]))).toEqual([
+    "school-hours-recipient:write:ip:198.51.100.31",
+  ]);
+  expectNoWrite();
+});
+
+it.each([
+  { label: "missing AUTH_URL in production", env: { NODE_ENV: "production", AUTH_URL: "" } },
+  { label: "invalid AUTH_URL in production", env: { NODE_ENV: "production", AUTH_URL: "http://localhost:3000" } },
+])(
+  "fails closed with 503 without calling recipient state when emailOrigin() throws ($label)",
+  async ({ env }) => {
+    vi.stubEnv("NODE_ENV", env.NODE_ENV);
+    vi.stubEnv("AUTH_URL", env.AUTH_URL);
+    const response = await postSchoolHoursRecipientResponse(post(), token);
+    expect(response.status).toBe(503);
+    expect(fixture.state).not.toHaveBeenCalled();
+    expect(fixture.peekRate).not.toHaveBeenCalled();
+    expectNoWrite();
+  },
+);
+
+it("fails closed with 503 without re-reading recipient state when initial state lookup throws", async () => {
+  fixture.state.mockRejectedValue(
+    new Error("synthetic-private-storage-detail"),
+  );
+  const response = await postSchoolHoursRecipientResponse(post(), token);
+  expect(response.status).toBe(503);
+  expect(fixture.state).toHaveBeenCalledExactlyOnceWith(fixture.db, token);
+  const html = await response.text();
+  expect(html).not.toContain("synthetic-private-storage-detail");
+  expectNoWrite();
+});
+
+it("still returns 413 when cancelling an oversized form stream rejects", async () => {
+  const cancelled = vi.fn().mockRejectedValue(new Error("cancel rejected"));
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("界".repeat(700)));
+    },
+    cancel: cancelled,
+  });
+  const init: RequestInit & { duplex: "half" } = {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: stream,
+    duplex: "half",
+  };
+  const response = await postSchoolHoursRecipientResponse(
+    new Request(`${origin}/reports/service-hours/${token}`, init),
+    token,
+  );
+  expect(response.status).toBe(413);
+  expect(cancelled).toHaveBeenCalledOnce();
+  expect(fixture.state).not.toHaveBeenCalled();
+  expectNoWrite();
+});
+
+it("returns 408 when a stalled form body stream exceeds the bounded read timeout", async () => {
+  vi.useFakeTimers();
+  try {
+    const cancelled = vi.fn().mockResolvedValue(undefined);
+    const stream = new ReadableStream<Uint8Array>({
+      start() {
+        // Stalled form stream.
+      },
+      cancel: cancelled,
+    });
+    const init: RequestInit & { duplex: "half" } = {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: stream,
+      duplex: "half",
+    };
+    const pending = postSchoolHoursRecipientResponse(
+      new Request(`${origin}/reports/service-hours/${token}?lang=zh`, init),
+      token,
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    const response = await pending;
+    expect(response.status).toBe(408);
+    expect(response.headers.get("content-language")).toBe("zh");
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(fixture.state).not.toHaveBeenCalled();
+    expectNoWrite();
+  } finally {
+    vi.useRealTimers();
+  }
 });

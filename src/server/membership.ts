@@ -1,5 +1,7 @@
 import { requireSchoolParticipation } from "./school-departure";
+import { assertFeatureEnabled } from "./program/features";
 import { lockAccountProfile } from "~/server/account-profile";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { requireAcademicConfirmation } from "~/server/academics";
 import { TRPCError } from "@trpc/server";
 import { notificationInAppEvent } from "~/lib/notification-details";
@@ -29,11 +31,78 @@ async function lockMember(tx: TransactionDb, member: Member) {
   if (member.kind === "tutor") {
     await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${member.id} FOR UPDATE`;
     const row = await tx.tutor.findUniqueOrThrow({ where: { id: member.id } });
-    return { status: row.status, name: row.englishName };
+    return {
+      status: row.status,
+      name: row.englishName,
+      role: null as string | null,
+      suspendedAt: null as Date | null,
+      mergedIntoId: null as string | null,
+      recoveryVoidedAt: null as Date | null,
+    };
   }
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${member.id} FOR UPDATE`;
   const row = await tx.user.findUniqueOrThrow({ where: { id: member.id } });
-  return { status: row.crewStatus, name: row.name ?? "Crew member" };
+  return {
+    status: row.crewStatus,
+    name: row.name ?? "Crew member",
+    role: row.role,
+    suspendedAt: row.suspendedAt,
+    mergedIntoId: row.mergedIntoId,
+    recoveryVoidedAt: row.recoveryVoidedAt,
+  };
+}
+
+/** Share decideMembership's canonical lock order (program:period -> lockAccountProfile ->
+ * lockMember) so self-service writes never deadlock with review or profile updates. */
+async function lockAndVerifySelfMember(tx: TransactionDb, member: Member) {
+  await lockEntity(tx, "program:period");
+  if (member.kind === "crew") await assertFeatureEnabled(tx, "CREW");
+  const initialOwner =
+    member.kind === "crew"
+      ? null
+      : await tx.user.findUnique({
+          where: { tutorId: member.id },
+          select: { id: true },
+        });
+  const ownerId = member.kind === "crew" ? member.id : initialOwner?.id;
+  if (ownerId) await lockAccountProfile(tx, ownerId);
+  const current = await lockMember(tx, member);
+  if (member.kind === "crew") {
+    if (
+      current.role === "VIEWER" ||
+      current.suspendedAt ||
+      current.mergedIntoId ||
+      current.recoveryVoidedAt
+    ) {
+      throw new TRPCError({ code: "FORBIDDEN" });
+    }
+    await requireSchoolParticipation(tx, member.id);
+    return current;
+  }
+  const owner = await tx.user.findUnique({
+    where: { tutorId: member.id },
+    select: {
+      id: true,
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      tutorAccessRevoked: true,
+    },
+  });
+  if (
+    !owner ||
+    owner.id !== ownerId ||
+    owner.role === "VIEWER" ||
+    owner.suspendedAt ||
+    owner.mergedIntoId ||
+    owner.recoveryVoidedAt ||
+    owner.tutorAccessRevoked
+  ) {
+    throw new TRPCError({ code: "FORBIDDEN" });
+  }
+  await requireSchoolParticipation(tx, owner.id);
+  return current;
 }
 
 /** Keep existing duplicate requests as evidence, but prevent any new duplicate through the API. */
@@ -44,7 +113,7 @@ export async function requestMembership(
   reason?: string,
 ) {
   return inTransaction(db, async (tx) => {
-    const current = await lockMember(tx, member);
+    const current = await lockAndVerifySelfMember(tx, member);
     if (current.status !== (kind === "OPT_OUT" ? "ACTIVE" : "OPTED_OUT")) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -131,7 +200,7 @@ export async function recallMembership(
   requestId?: string,
 ) {
   return inTransaction(db, async (tx) => {
-    await lockMember(tx, member);
+    await lockAndVerifySelfMember(tx, member);
     const request =
       member.kind === "tutor"
         ? await tx.tutorStatusRequest.findFirst({
@@ -198,17 +267,78 @@ export async function decideMembership(
     const work = async () => {
       // Reentry checks and the membership transition share rollover/account lock ordering.
       await lockEntity(tx, "program:period");
-      const ownerId =
+      await lockUsernameNamespace(tx);
+      if (kind === "crew") await assertFeatureEnabled(tx, "CREW");
+      const initialOwner =
         member.kind === "crew"
-          ? member.id
-          : (
-              await tx.user.findUnique({
-                where: { tutorId: member.id },
-                select: { id: true },
-              })
-            )?.id;
-      if (ownerId) await lockAccountProfile(tx, ownerId);
+          ? null
+          : await tx.user.findUnique({
+              where: { tutorId: member.id },
+              select: { id: true },
+            });
+      const ownerId = member.kind === "crew" ? member.id : initialOwner?.id;
+      if (ownerId) await lockEntity(tx, `account-profile:${ownerId}`);
+      const userLockIds = [
+        ...new Set([...(ownerId ? [ownerId] : []), actor.id]),
+      ].sort();
+      for (const id of userLockIds) {
+        if (id === ownerId) {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+        } else {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+        }
+      }
       const current = await lockMember(tx, member);
+      const liveActor = await tx.user.findUnique({
+        where: { id: actor.id },
+        select: {
+          name: true,
+          username: true,
+          role: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      if (
+        !liveActor ||
+        !["HEAD", "ADMIN"].includes(liveActor.role) ||
+        liveActor.suspendedAt ||
+        liveActor.mergedIntoId ||
+        liveActor.recoveryVoidedAt
+      ) {
+        throw new TRPCError({ code: "FORBIDDEN" });
+      }
+      const actorName =
+        liveActor.name !== undefined || liveActor.username !== undefined
+          ? (liveActor.name ?? liveActor.username ?? null)
+          : (actor.name ?? null);
+      const freshOwner =
+        member.kind === "crew"
+          ? null
+          : await tx.user.findUnique({
+              where: { tutorId: member.id },
+              select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+            });
+      if (member.kind === "tutor" && freshOwner?.id !== ownerId) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Tutor account ownership changed while waiting for lock. Refresh and try again.",
+        });
+      }
+      if (
+        current.mergedIntoId ||
+        current.recoveryVoidedAt ||
+        freshOwner?.mergedIntoId ||
+        freshOwner?.recoveryVoidedAt
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Cannot modify membership for a retired or recovery-voided account.",
+        });
+      }
       const request =
         kind === "tutor"
           ? await tx.tutorStatusRequest.findUniqueOrThrow({
@@ -253,12 +383,12 @@ export async function decideMembership(
                 state,
                 resolvedAt: new Date(),
                 resolvedById: actor.id,
-                resolvedByName: actor.name,
+                resolvedByName: actorName,
               },
             })
           : await tx.crewStatusRequest.updateMany({
               where: { id: request.id, state: "PENDING" },
-              data: { state, decidedAt: new Date(), decidedByName: actor.name },
+              data: { state, decidedAt: new Date(), decidedByName: actorName },
             });
       if (!changed.count)
         throw new TRPCError({
@@ -277,7 +407,7 @@ export async function decideMembership(
                   })
                 )?.id;
           if (owner) {
-            if (kind === "tutor") await requireSchoolParticipation(tx, owner);
+            await requireSchoolParticipation(tx, owner);
             await requireAcademicConfirmation(tx, owner);
           }
         }
@@ -287,7 +417,7 @@ export async function decideMembership(
         else
           await tx.user.update({
             where: { id: member.id },
-            data: { crewStatus: status },
+            data: { crewStatus: status, profileVersion: { increment: 1 } },
           });
       }
       const userId =
@@ -341,7 +471,7 @@ export async function decideMembership(
       await recordAudit(
         {
           userId: actor.id,
-          userName: actor.name,
+          userName: actorName,
           action: `${approve ? "Approved" : "Denied"} ${kind} ${request.kind} request for ${current.name}`,
           entity: kind === "tutor" ? "TutorStatusRequest" : "CrewStatusRequest",
           entityId: request.id,

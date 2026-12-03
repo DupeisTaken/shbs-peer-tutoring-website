@@ -52,11 +52,11 @@ beforeEach(async () => {
 
   await db.user.createMany({
     data: [
-      { id: ADMIN_ID, email: "admin-nav@example.test", role: "ADMIN", name: "Admin" },
-      { id: HEAD_ID, email: "head-nav@example.test", role: "HEAD", name: "Head" },
-      { id: COORD_ID, email: "coord-nav@example.test", role: "COORDINATOR", name: "Coord" },
-      { id: VIEWER_ID, email: "viewer-nav@example.test", role: "VIEWER", name: "Viewer" },
-      { id: DEPARTED_ID, email: "departed-nav@example.test", role: "STUDENT", name: "Departed" },
+      { id: ADMIN_ID, email: "admin-nav@example.test", emailVerifiedAt: new Date(), role: "ADMIN", name: "Admin" },
+      { id: HEAD_ID, email: "head-nav@example.test", emailVerifiedAt: new Date(), role: "HEAD", name: "Head" },
+      { id: COORD_ID, email: "coord-nav@example.test", emailVerifiedAt: new Date(), role: "COORDINATOR", name: "Coord" },
+      { id: VIEWER_ID, email: "viewer-nav@example.test", emailVerifiedAt: new Date(), role: "VIEWER", name: "Viewer" },
+      { id: DEPARTED_ID, email: "departed-nav@example.test", emailVerifiedAt: new Date(), role: "STUDENT", name: "Departed" },
     ],
   });
   await db.schoolDeparture.create({
