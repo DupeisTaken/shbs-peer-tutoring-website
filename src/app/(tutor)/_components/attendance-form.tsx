@@ -8,8 +8,13 @@ import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { api } from "~/trpc/react";
 import { hmToMin, minToHm } from "~/lib/time";
+import {
+  isOddSessionTime,
+  type AttendanceSubmissionWarning,
+} from "~/lib/session-planning";
 import { programDateTimeInput } from "~/lib/program-time";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
+import { Modal } from "~/app/_components/ui/modal";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import {
@@ -83,7 +88,42 @@ export function AttendanceForm({
   const disciplineQuery = api.tutor.myTuteeDiscipline.useQuery();
   const roomsQuery = api.tutor.rooms.useQuery();
   const [refreshFailed, setRefreshFailed] = useState(false);
-  const submissionState = useRef<"idle" | "pending" | "saved">("idle");
+  const [checkingWarnings, setCheckingWarnings] = useState(false);
+  const [warningPrompt, setWarningPrompt] = useState<{
+    payload: {
+      cohortId: string;
+      expectedCohortVersion: number;
+      pairingId: string;
+      date: Date;
+      tutorStatus: (typeof TUTOR_STATUS_VALUES)[number];
+      tutorAbsentReason: string | undefined;
+      tutees: {
+        tuteeId: string;
+        status: TuteeStatus;
+        absenceReason: string | undefined;
+      }[];
+      startMin: number;
+      endMin: number;
+      ratingPreparedness: number | undefined;
+      ratingParticipation: number | undefined;
+      ratingUnderstanding: number | undefined;
+      ratingBehavior: number | undefined;
+      ratingProgress: number | undefined;
+      comments: string;
+      actualRoomId: string | null;
+      online: boolean;
+      cards:
+        | { tuteeId: string; color: "YELLOW" | "RED"; reason: string }[]
+        | undefined;
+    };
+    warnings: { code: AttendanceSubmissionWarning; detail?: string }[];
+    oddEditedTime: boolean;
+    startLabel: string;
+    endLabel: string;
+  } | null>(null);
+  const submissionState = useRef<"idle" | "checking" | "pending" | "saved">(
+    "idle",
+  );
   const features = api.program.features.useQuery().data;
   const refreshSavedTotals = async () => {
     const results = await Promise.allSettled([
@@ -112,10 +152,11 @@ export function AttendanceForm({
         submissionState.current = "idle";
     },
   });
+  const busy = submit.isPending || checkingWarnings;
   useEffect(() => {
-    onBusyChange?.(submit.isPending);
+    onBusyChange?.(busy);
     return () => onBusyChange?.(false);
-  }, [submit.isPending, onBusyChange]);
+  }, [busy, onBusyChange]);
   const [tuteeState, setTuteeState] = useState<Record<string, TuteeEntry>>({});
   const [cards, setCards] = useState<Record<string, CardEntry>>({});
   const [online, setOnline] = useState(snapshot.online);
@@ -165,10 +206,16 @@ export function AttendanceForm({
   const standingByTutee = new Map(
     (disciplineQuery.data ?? []).map((item) => [item.tuteeId, item]),
   );
-  const onSubmit = (values: FormValues) => {
+  const executeSubmit = (
+    payload: NonNullable<typeof warningPrompt>["payload"],
+  ) => {
+    submissionState.current = "pending";
+    submit.mutate(payload);
+  };
+  const onSubmit = async (values: FormValues) => {
     if (
       submissionState.current !== "idle" ||
-      submit.isPending ||
+      busy ||
       submit.isSuccess ||
       readBlocked ||
       !snapshot.canRecordAttendance ||
@@ -226,8 +273,12 @@ export function AttendanceForm({
       return;
     }
     setFormError(null);
-    submissionState.current = "pending";
-    submit.mutate({
+    const startMin = hmToMin(values.startTime);
+    const endMin =
+      values.endTime === "00:00" && startMin > 0
+        ? 1440
+        : hmToMin(values.endTime);
+    const payload = {
       cohortId: snapshot.id,
       expectedCohortVersion: snapshot.version,
       pairingId: snapshot.primaryPairingId,
@@ -238,11 +289,8 @@ export function AttendanceForm({
           ? values.tutorAbsentReason?.trim()
           : undefined,
       tutees,
-      startMin: hmToMin(values.startTime),
-      endMin:
-        values.endTime === "00:00" && hmToMin(values.startTime) > 0
-          ? 1440
-          : hmToMin(values.endTime),
+      startMin,
+      endMin,
       ratingPreparedness: values.ratingPreparedness,
       ratingParticipation: values.ratingParticipation,
       ratingUnderstanding: values.ratingUnderstanding,
@@ -252,7 +300,67 @@ export function AttendanceForm({
       actualRoomId: online ? null : actualRoomId || null,
       online,
       cards: cardList.length ? cardList : undefined,
-    });
+    };
+    const oddEditedTime =
+      endMin > startMin &&
+      isOddSessionTime(startMin, endMin) &&
+      (startMin !== snapshot.startMin || endMin !== snapshot.endMin);
+    const checkWarningsUtil = utils.tutor?.checkAttendanceWarnings;
+    if (!checkWarningsUtil) {
+      if (oddEditedTime) {
+        setWarningPrompt({
+          payload,
+          warnings: [],
+          oddEditedTime: true,
+          startLabel: values.startTime,
+          endLabel: values.endTime,
+        });
+        return;
+      }
+      executeSubmit(payload);
+      return;
+    }
+    submissionState.current = "checking";
+    setCheckingWarnings(true);
+    let serverWarnings: {
+      code: AttendanceSubmissionWarning;
+      detail?: string;
+    }[] = [];
+    try {
+      if (tutees.length > 0 && endMin > startMin) {
+        const checked = await checkWarningsUtil.fetch(
+          {
+            cohortId: payload.cohortId,
+            expectedCohortVersion: payload.expectedCohortVersion,
+            pairingId: payload.pairingId,
+            date: payload.date,
+            startMin: payload.startMin,
+            endMin: payload.endMin,
+            tuteeIds: tutees.map((row) => row.tuteeId),
+            actualRoomId: payload.actualRoomId,
+            online: payload.online,
+          },
+          { staleTime: 0 },
+        );
+        serverWarnings = checked.warnings;
+      }
+    } catch {
+      serverWarnings = [];
+    } finally {
+      setCheckingWarnings(false);
+    }
+    if (serverWarnings.length > 0 || oddEditedTime) {
+      submissionState.current = "idle";
+      setWarningPrompt({
+        payload,
+        warnings: serverWarnings,
+        oddEditedTime,
+        startLabel: values.startTime,
+        endLabel: values.endTime,
+      });
+      return;
+    }
+    executeSubmit(payload);
   };
   if (!open) return null;
   return (
@@ -261,10 +369,9 @@ export function AttendanceForm({
       title={planning("attendanceTitle", {
         subjects: snapshot.subjects.join(" + "),
       })}
-      pending={submit.isPending}
+      pending={busy}
       onClose={() => {
-        if (submissionState.current !== "pending" && !submit.isPending)
-          onClose();
+        if (submissionState.current !== "pending" && !busy) onClose();
       }}
     >
       {readBlocked && (
@@ -313,8 +420,8 @@ export function AttendanceForm({
           </div>
         )}
         <fieldset
-          disabled={submit.isPending || submit.isSuccess || readBlocked}
-          aria-busy={submit.isPending}
+          disabled={busy || submit.isSuccess || readBlocked}
+          aria-busy={busy}
           className="min-w-0 space-y-6"
         >
           <label className="block space-y-1">
@@ -613,10 +720,10 @@ export function AttendanceForm({
           <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start">
             <button
               type="submit"
-              disabled={submit.isPending || incomplete || readBlocked}
+              disabled={busy || incomplete || readBlocked}
               className="btn-primary"
             >
-              {submit.isPending
+              {busy
                 ? t("tutor.attendance.submitting")
                 : t("tutor.attendance.submit")}
             </button>
@@ -648,13 +755,76 @@ export function AttendanceForm({
           <button
             type="button"
             className="btn-secondary mt-3"
-            disabled={submit.isPending}
+            disabled={busy}
             onClick={onReload}
           >
             {planning("reload")}
           </button>
         )}
       </form>
+      {warningPrompt && (
+        <Modal
+          tone="warning"
+          title={planning("warningPopupTitle")}
+          description={planning("warningPopupIntro", {
+            subjects: snapshot.subjects.join(" + "),
+            date: snapshot.date,
+            start: warningPrompt.startLabel,
+            end: warningPrompt.endLabel,
+          })}
+          onClose={() => setWarningPrompt(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setWarningPrompt(null)}
+              >
+                {planning("warningPopupEdit")}
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const next = warningPrompt;
+                  setWarningPrompt(null);
+                  executeSubmit(next.payload);
+                }}
+              >
+                {planning("warningPopupSubmit")}
+              </button>
+            </>
+          }
+        >
+          <div className="space-y-3 text-sm">
+            <ul className="list-disc space-y-1 pl-5">
+              {warningPrompt.warnings.map((warning) => (
+                <li key={warning.code}>
+                  {warning.code === "overlapping_attendance" && warning.detail
+                    ? planning("warningReason.overlapping_attendance_detail", {
+                        session: warning.detail,
+                      })
+                    : planning(`warningReason.${warning.code}`)}
+                </li>
+              ))}
+              {warningPrompt.oddEditedTime && (
+                <li>
+                  {planning("attendanceOddTimeWarning", {
+                    start: warningPrompt.startLabel,
+                    end: warningPrompt.endLabel,
+                  })}
+                </li>
+              )}
+            </ul>
+            {warningPrompt.warnings.length > 0 && (
+              <p className="text-amber-900">
+                {planning("warningPopupHoldNote")}
+              </p>
+            )}
+            <p className="font-medium">{planning("warningPopupQuestion")}</p>
+          </div>
+        </Modal>
+      )}
     </ProfileDialog>
   );
 }

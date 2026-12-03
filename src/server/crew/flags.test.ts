@@ -6,7 +6,7 @@ import { importedRecordKey } from "~/server/imported-records";
 type Origin = { entity: string; recordId: string };
 function fixture(
   origins: Origin[] = [],
-  existing: { id: string; state: string } | null = null,
+  existing: { id: string; state: string; expected?: number } | null = null,
   merged = false,
 ) {
   const session = {
@@ -149,7 +149,7 @@ it.each(["Session", "SessionTutee"])(
 );
 
 it("still reconsiders native reviewed penalties when actual evidence changes", async () => {
-  const f = fixture([], { id: "decision", state: "PENALIZED" });
+  const f = fixture([], { id: "decision", state: "PENALIZED", expected: 2 });
   await reconsiderSessionFlag(f.db, "primary");
   expect(f.tx.serviceHourAdjustment.deleteMany).toHaveBeenCalledWith({
     where: { id: "flag:decision" },
@@ -162,4 +162,19 @@ it("still reconsiders native reviewed penalties when actual evidence changes", a
       },
     ],
   ]);
+});
+
+it("preserves submission-warning flags during crew sync and clears them when an admin corrects attendance", async () => {
+  const f = fixture([], { id: "warn-flag", state: "PENDING", expected: -1 });
+  expect(await syncSessionFlag(f.db, "primary")).toEqual({ flagged: true });
+  expect(f.tx.sessionFlag.delete).not.toHaveBeenCalled();
+  expect(f.tx.sessionFlag.update).not.toHaveBeenCalled();
+
+  f.tx.sessionFlag.findUnique
+    .mockResolvedValueOnce({ id: "warn-flag", state: "PENDING", expected: -1 })
+    .mockResolvedValueOnce(null);
+  await reconsiderSessionFlag(f.db, "primary");
+  expect(f.tx.sessionFlag.delete).toHaveBeenCalledWith({
+    where: { id: "warn-flag" },
+  });
 });

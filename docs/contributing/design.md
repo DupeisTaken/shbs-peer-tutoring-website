@@ -268,7 +268,12 @@ so keyboard navigation, screen-reader announcements and OS mobile pickers stay i
   and cramped touch targets). Use `CheckboxListbox`
   (`src/app/_components/ui/checkbox-listbox.tsx`) for multi-select forms, `ChoiceButton`
   groups for small 2–6 option filter toggles, and `MultiFilter` when explicit
-  Include/Exclude filtering is needed. For long option sets (8+ items), `CheckboxListbox`
+  Include/Exclude filtering is needed. For operational queues, prefer a single compact
+  `ChoiceButton` row inside `FilterToolbar` over native `<select>` or raw checkboxes
+  for 2–6 mutually-exclusive status/visibility states, and avoid stacking a separate
+  validity toolbar underneath; see
+  [compact single-row queue filters](interaction-patterns.md#keep-settings-and-navigation-predictable).
+  For long option sets (8+ items), `CheckboxListbox`
   keeps a bounded scroll container (`max-h-60`) with sticky group headers, local search
   filtering that preserves hidden selections, a `Selected only` view, and a capped
   removable summary strip (`+N more`) so very long lists stay scannable and never expand
@@ -382,7 +387,12 @@ Keep visible interface copy brief, task-oriented and written for high-school par
 5. **Put prerequisite inputs before the gated actions they explain.** When a field unlocks or authorizes adjacent buttons (such as `Current password` gating `Make primary` and `Remove` in `AccountEmails`), place the prerequisite field above the controls it governs so disabled states explain themselves immediately.
 6. **Make recovery copy actionable.** State what happened and the next step (for example, `"Saved, but the page could not refresh. Try refreshing."`) instead of explaining how read-only retries avoid replaying writes.
 7. **Keep labels audience-appropriate and free of manual requirement markers.** Never reuse staff-prefixed titles on participant actions, keep shared participant copy role-neutral when both tutors and tutees read it, and never embed `*` or `(optional)` inside translation strings—render `FieldRequirement` beside the label.
-8. **Follow one English/Chinese glossary and register.** Use **tutor** / **tutee** (`辅导伙伴` / `学习伙伴`) per [implementation wording](implementation.md#english-peer-tutoring-wording), Title Case **Head** (`负责人`, never raw `HEAD` or `Admin` in Chinese prose), **巡查队** / **巡查成员** / **巡查** for Crew, **服务时数** for service hours, **账号** (not `账户`), **加载** (not `载入`), and peer-friendly **你** (not `您`) consistently across Chinese UI catalogs.
+8. **Follow one English/Chinese glossary and register.** Use **tutor** / **tutee** (`辅导伙伴` / `学习伙伴`) per [implementation wording](implementation.md#english-peer-tutoring-wording), Title Case **Head** (`负责人`, never raw `HEAD` or `Admin` in Chinese prose), **巡查队** / **巡查成员** / **巡查** for Crew, **服务时数** for service hours, **账号** (not `账户`), **加载** (not `载入`), and peer-friendly **你** (not `您`) consistently across Chinese UI catalogs. Keep one term per workflow concept and match every management sidebar link to its page `<h1>` across all catalogs (guarded in [`src/i18n/messages.test.ts`](../../src/i18n/messages.test.ts)):
+   - **Withdrawal** (`退出申请` / `退出`): voluntary tutee exit (self-submitted or tutor-relayed), managed under **Tutee Withdrawals** (`学习伙伴退出`).
+   - **Opt-Out** (`退出`): voluntary membership opt-out by a **tutor** or **Crew** member — do not use **Opt-Out** for tutees.
+   - **Removal** (`移除`): finalized voluntary or disciplinary tutee removal.
+   - **Attendance Submissions** (`考勤提交记录` / `最近考勤提交`): tutor attendance logs — do not call them **Attendance Surveys** (`出勤调查`).
+   - **Policy Documents** (`政策文件`): published policy documents — keep `政策文件` consistent across nav, headings and help.
 9. **Use standard English Title Case for titles and headings.** Apply Title Case to all English page titles, section headings (`h1`–`h4`), navigation links, workspace/tab/panel labels, modal/dialog titles, and disclosure headings (for example, **History & Hours**, **Interview Chair**, **Patrol Settings**, **Database Records**, **Add Access with an Invitation**). Capitalize the first and last words, words after colons/dashes/slashes, and all major words (including short verbs, pronouns, adverbs, and phrasal-verb particles such as **Sign In** and **Set Up**); keep minor articles, coordinating conjunctions, and short prepositions (`a`, `an`, `and`, `as`, `at`, `but`, `by`, `for`, `from`, `in`, `into`, `nor`, `of`, `on`, `or`, `over`, `the`, `to`, `via`, `with`) lowercase in the middle. Keep full prose sentences, loading/error status messages (`StatePanel`), and imperative walkthrough steps in sentence case. Guard new heading/tab/panel keys in [`src/i18n/messages.test.ts`](../../src/i18n/messages.test.ts).
 
 ## Evolving the conventions

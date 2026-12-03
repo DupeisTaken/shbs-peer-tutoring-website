@@ -128,6 +128,11 @@ describe("UI recovery and persistent field labels", () => {
     "crew.patrol.statusLabel",
     "crew.patrol.noteLabel",
     "crew.patrol.optOut.reasonLabel",
+    "workflow.requestFilterLabel",
+    "workflow.requestFilter.open",
+    "workflow.requestFilter.unverified",
+    "workflow.requestFilter.invalid",
+    "workflow.requestFilter.all",
   ];
   function messageAt(messages: unknown, path: string): unknown {
     let value = messages;
@@ -584,7 +589,20 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
       expect(m.tutor.attendance.tutorAbsentReason).not.toMatch(/\*$/);
       expect(m.signupAppeal.action.trim()).not.toBe("");
       expect(m.messaging.privacyDetails.trim()).not.toBe("");
-      expect(m.admin.nav.sections.dataRecovery.trim()).not.toBe("");
+      for (const section of [
+        m.admin.nav.sections.home,
+        m.admin.nav.sections.toDo,
+        m.admin.nav.sections.toDoReadOnly,
+        m.admin.nav.sections.people,
+        m.admin.nav.sections.sessions,
+        m.admin.nav.sections.setup,
+        m.admin.nav.sections.reportsData,
+      ]) {
+        expect(section.trim()).not.toBe("");
+      }
+      const t = createTranslator({ locale, messages: m });
+      expect(t("adminNavigation.pendingCount", { count: 3 })).toContain("3");
+      expect(m.admin.dashboard.needsAttention.viewActivity.trim()).not.toBe("");
     }
   });
 
@@ -650,5 +668,132 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       expect(m.account.password.deliveryFailed.trim()).not.toBe("");
     }
     expect(zh.account.password.deliveryFailed).not.toMatch(/[A-Za-z]/);
+  });
+
+  it("keeps every management sidebar label aligned with its page H1 and standardized glossary terms (#927)", () => {
+    const readKey = (obj: Record<string, unknown>, path: string): unknown =>
+      path
+        .split(".")
+        .reduce<unknown>(
+          (acc, key) =>
+            acc && typeof acc === "object"
+              ? (acc as Record<string, unknown>)[key]
+              : undefined,
+          obj,
+        );
+
+    const navToHeadingPairs: readonly [string, string][] = [
+      ["admin.nav.links.dashboard", "admin.dashboard.title"],
+      ["admin.nav.links.announcements", "admin.announcements.title"],
+      ["admin.nav.links.activity", "admin.activity.title"],
+      ["admin.nav.links.signupRequests", "admin.requests.title"],
+      ["admin.nav.links.tutorApplications", "admin.applications.title"],
+      ["admin.nav.links.tutorRequests", "admin.tutorRequests.title"],
+      ["admin.nav.links.tuteeRequests", "admin.tuteeRequests.title"],
+      ["admin.nav.links.sessionFlags", "admin.sessionFlags.title"],
+      ["admin.nav.links.tutorRoster", "admin.tutors.title"],
+      ["admin.nav.links.tuteeRoster", "admin.tutees.title"],
+      ["admin.nav.links.crew", "admin.crew.title"],
+      ["admin.nav.links.usersRoles", "admin.users.title"],
+      ["admin.nav.links.registrationCodes", "admin.registrationCodes.title"],
+      ["admin.nav.links.pairings", "admin.pairings.title"],
+      ["admin.nav.links.attendance", "admin.submissions.title"],
+      ["admin.nav.links.serviceHours", "admin.summary.title"],
+      ["admin.nav.links.hourAdjustments", "admin.adjustments.title"],
+      ["admin.nav.links.tutorMeetings", "admin.meetings.title"],
+      ["admin.nav.links.tuteeDiscipline", "admin.cards.title"],
+      ["admin.nav.links.program", "admin.program.title"],
+      ["admin.nav.links.timeSlots", "admin.timeslots.title"],
+      ["admin.nav.links.coursesLevels", "courseGroups.title"],
+      ["admin.nav.links.rooms", "admin.rooms.title"],
+      ["admin.nav.links.landing", "admin.landing.title"],
+      ["admin.nav.links.policyDocuments", "admin.policies.title"],
+      ["admin.nav.links.reports", "admin.reports.title"],
+      ["admin.nav.links.auditLog", "admin.audit.title"],
+      ["recordInspector.nav", "recordInspector.title"],
+    ];
+
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale] as unknown as Record<string, unknown>;
+      for (const [navKey, headingKey] of navToHeadingPairs) {
+        expect(readKey(m, navKey), `${locale}: ${navKey} === ${headingKey}`).toBe(
+          readKey(m, headingKey),
+        );
+      }
+      expect(readKey(m, "admin.nav.links.history")).toBeUndefined();
+    }
+
+    // Concept glossary & concise Needs Attention summary label guards.
+    expect(en.admin.activity.counters.unverifiedSignups).toBe(
+      "Unverified Signups",
+    );
+    expect(en.admin.activity.counters.unmatchedSignups).toBe(
+      "Unmatched Signups",
+    );
+    expect(en.admin.activity.counters.signupReviews).toBe("Signup Reviews");
+    expect(en.admin.activity.counters.openApplications).toBe(
+      "Tutor Applications",
+    );
+    expect(en.admin.nav.sections.home).toBe("Home");
+    expect(en.admin.nav.sections.toDo).toBe("Action Queue");
+    expect(en.admin.nav.sections.toDoReadOnly).toBe("Requests");
+    expect(en.admin.nav.sections.people).toBe("Members");
+    expect(en.admin.nav.sections.sessions).toBe("Sessions");
+    expect(en.admin.nav.sections.setup).toBe("Configuration");
+    expect(en.admin.nav.sections.reportsData).toBe("Reports & Data");
+    expect(en.admin.activity.counters.tutorRequests).toBe("Tutor Status");
+    expect(en.admin.activity.counters.tuteeRequests).toBe("Tutee Withdrawals");
+    expect(en.admin.activity.counters.cardsToReview).toBe("Discipline Cards");
+    expect(en.admin.activity.counters.crewRequests).toBe("Crew Status");
+    expect(en.admin.activity.counters.accountAppeals).toBe("Account Appeals");
+    expect(en.admin.activity.panels.tuteeRequests.title).toBe(
+      "Pending Tutee Withdrawals",
+    );
+    expect(en.admin.activity.counters.recentSurveys).toBe("Recent Submissions");
+    expect(en.admin.activity.panels.surveys.title).toBe(
+      "Recent Attendance Submissions",
+    );
+    expect(zh.admin.activity.counters.recentSurveys).toBe("最近提交");
+    expect(zh.admin.activity.panels.surveys.title).toBe("最近考勤提交");
+    for (const [key, value] of Object.entries(en.admin.activity.counters)) {
+      expect(value, `admin.activity.counters.${key} Title Case`).toMatch(
+        /^[A-Z][A-Za-z]*(?: (?:[A-Z][A-Za-z]*|of|to|and|or))*$/,
+      );
+    }
+  });
+
+  it("provides required profile completion copy and Title Case headings across all locales", () => {
+    expect(en.profileCompletion.title).toBe("Complete Required Information");
+    expect(en.profileCompletion.sections).toEqual({
+      username: "Username",
+      name: "Name",
+      academics: "Academic Details",
+      availability: "Time Availability",
+      preferredSessions: "Preferred Sessions",
+    });
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      const t = createTranslator({ locale, messages: m });
+      expect(m.profileCompletion.title.trim()).not.toBe("");
+      expect(m.profileCompletion.proceed.trim()).not.toBe("");
+      expect(m.profileCompletion.usernameHelp.trim()).not.toBe("");
+      expect(m.profileCompletion.selectPreferredSessions.trim()).not.toBe("");
+      expect(m.profileCompletion.refreshFailed.trim()).not.toBe("");
+      expect(m.profileCompletion.retryRefresh.trim()).not.toBe("");
+      expect(m.profileCompletion.loadError.trim()).not.toBe("");
+      expect(t("profileCompletion.progress", { ready: 1, total: 3 })).toContain(
+        "1",
+      );
+      expect(
+        t("profileCompletion.slotsSelected", { count: 2 }),
+      ).toContain("2");
+      expect(
+        t("profileCompletion.previousAcademics", {
+          grade: 10,
+          year: "25-26",
+          currentYear: "26-27",
+        }),
+      ).toContain("26-27");
+    }
   });
 });

@@ -431,6 +431,17 @@ it("filters invalid entries independently of the original application status", (
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Active entries" }));
   expect(screen.getByRole("button", { name: /Bea Lin/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
+  fireEvent.click(screen.getByRole("button", { name: "Invalid entries" }));
+  const reset = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Reset filters",
+  });
+  expect(reset.disabled).toBe(false);
+  fireEvent.click(reset);
+  expect(
+    screen.getByRole("button", { name: "Active entries", pressed: true }),
+  ).toBeTruthy();
+  expect(screen.getByText("2 of 3 applications")).toBeTruthy();
 });
 it("reveals the direct application link after a filter hid the destination", () => {
   show();

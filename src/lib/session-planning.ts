@@ -10,8 +10,29 @@ import {
 } from "./program-time";
 
 export const PLANNED_SESSION_MINUTES = 45;
+export const UNUSUAL_SESSION_DURATION_MAX_MIN = PLANNED_SESSION_MINUTES * 3;
+export const NORMAL_TUTORING_START_MIN = 6 * 60;
+export const NORMAL_TUTORING_END_MIN = 22 * 60;
 export const SESSION_REFRESH_BOUNDARY_ERROR = "SESSION_REFRESH_BOUNDARY";
 export const RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export type AttendanceSubmissionWarning =
+  | "stale_cohort_version"
+  | "source_changed"
+  | "session_date_mismatch"
+  | "group_needs_repair"
+  | "room_missing"
+  | "overlapping_attendance"
+  | "unusual_duration"
+  | "roster_mismatch";
+
+/** Flag unusual hours (outside 06:00–22:00, e.g. 01:00) so callers can prompt for intent without blocking. */
+export function isOddSessionTime(
+  startMin: number,
+  endMin = startMin + PLANNED_SESSION_MINUTES,
+): boolean {
+  return startMin < NORMAL_TUTORING_START_MIN || endMin > NORMAL_TUTORING_END_MIN;
+}
 export const planningTimeInput = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   startMin: z.number().int().min(0).max(1395),

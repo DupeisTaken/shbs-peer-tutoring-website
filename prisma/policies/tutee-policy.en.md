@@ -1,6 +1,6 @@
 # SHBS Peer Tutoring Tutee Policy
 
-**Revision:** 2026.10.14 | **Status:** Draft for school review
+**Revision:** 2026.12.03 | **Status:** Draft for school review
 
 This policy establishes expectations for tutees in the SHBS Peer Tutoring Program, respecting everyone's time and effort. It retains the structure of the April 2025 policy and incorporates the program website. “Tutee” means a student receiving peer tutoring.
 
@@ -44,7 +44,7 @@ Arriving 15 minutes or more late without notice is normally recorded as unexcuse
 
 ### 3. Rescheduling and record accuracy
 
-Arrange changes in advance and prioritize agreed rescheduling over simply missing a session. A message proposing a change does not confirm a new slot. Tutors record actual attendance, including reasons for excused absences. Management corrections require reasons and audit evidence and may affect cards and assignments.
+Arrange changes in advance and prioritize agreed rescheduling over simply missing a session. A message proposing a change does not confirm a new slot. Dated room assignments are non-binding—room occupancy does not block suggestions, offers or agreements, and if no classroom is free, the editor warns participants and lets them proceed using another available classroom or space. Multiple non-overlapping extra-session proposals may be queued concurrently for the same pairing, and scheduling outside 06:00–22:00 prompts for confirmation without blocking. Tutors record actual attendance, including reasons for excused absences. Management corrections require reasons and audit evidence and may affect cards and assignments.
 
 ### 4. Attendance penalties
 
@@ -102,4 +102,4 @@ Acceptance records the exact revision, text, signature and time without changing
 
 By explicitly accepting the school's published version, tutees agree to these responsibilities and procedures. Contact management with questions before accepting.
 
-**The Peer Tutoring Team** | **Revision:** 2026.10.14 | **Draft for school review**
+**The Peer Tutoring Team** | **Revision:** 2026.12.03 | **Draft for school review**

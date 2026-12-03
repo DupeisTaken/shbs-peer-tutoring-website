@@ -194,7 +194,7 @@ export function TutorWorkloadPreference({
               aria-label={t("preference")}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (blocked || admission.current) return;
+                if (blocked || admission.current || draft === null) return;
                 admission.current = true;
                 setSaved(false);
                 mutation.mutate({
@@ -212,7 +212,7 @@ export function TutorWorkloadPreference({
                     <Button
                       type="submit"
                       variant="primary"
-                      disabled={blocked || !dirty}
+                      disabled={blocked || !dirty || draft === null}
                     >
                       {t(mutation.isPending ? "saving" : "save")}
                     </Button>
