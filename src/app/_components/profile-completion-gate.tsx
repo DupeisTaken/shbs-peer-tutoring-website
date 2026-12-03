@@ -104,8 +104,8 @@ export function ProfileCompletionGate({
   deferred?: boolean;
 } = {}) {
   const t = useTranslations("profileCompletion");
-  const path = usePathname();
-  const search = useSearchParams().toString();
+  const path = usePathname() ?? "";
+  const search = useSearchParams()?.toString() ?? "";
   const skipGate = shouldSkipProfileCompletion(path);
 
   const status = api.account.profileCompletion.useQuery(undefined, {
