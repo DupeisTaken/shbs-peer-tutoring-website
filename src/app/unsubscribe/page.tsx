@@ -32,6 +32,7 @@ export default async function UnsubscribePage({
   });
   return (
     <PublicFormPage
+      wide
       title={t("unsubscribe.title")}
       description={t("unsubscribe.description")}
       backLabel={t("common.backToMain")}

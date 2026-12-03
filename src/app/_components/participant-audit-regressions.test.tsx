@@ -353,7 +353,10 @@ it("locks accepted preferences during failed synchronization and only retries th
   expect(state.save).toHaveBeenCalledOnce();
   expect(
     screen.getByRole<HTMLInputElement>("checkbox", {
-      name: "Other program updates: email",
+      name: en.notificationPreferences.emailFor.replace(
+        "{category}",
+        en.notificationPreferences.categories.program,
+      ),
     }).checked,
   ).toBe(true);
   expect(screen.queryByRole("alert")).toBeNull();

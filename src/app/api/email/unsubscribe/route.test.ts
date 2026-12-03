@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type * as UnsubscribeModule from "~/server/email/unsubscribe";
 import { createUnsubscribeToken } from "~/server/email/unsubscribe-token";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
 import {
@@ -6,10 +7,14 @@ import {
   resetShutdownStateForTest,
 } from "~/server/shutdown";
 const service = vi.hoisted(() => ({ status: vi.fn(), unsubscribe: vi.fn() }));
-vi.mock("~/server/email/unsubscribe", () => ({
-  getUnsubscribeStatus: service.status,
-  unsubscribeFromEmail: service.unsubscribe,
-}));
+vi.mock("~/server/email/unsubscribe", async (importOriginal) => {
+  const actual = await importOriginal<typeof UnsubscribeModule>();
+  return {
+    ...actual,
+    getUnsubscribeStatus: service.status,
+    unsubscribeFromEmail: service.unsubscribe,
+  };
+});
 import { GET, POST } from "./route";
 
 const origin = "https://school.example.test";
@@ -67,6 +72,22 @@ it.each(["category", "all"])(
   },
 );
 
+it("accepts explicit same-origin confirmation for selected categories", async () => {
+  const response = await POST(
+    post({
+      token: validToken,
+      scope: "selected",
+      categories: ["messages", "announcements"],
+    }),
+  );
+  expect(response.status).toBe(200);
+  expect(service.unsubscribe).toHaveBeenCalledWith(validToken, "selected", [
+    "messages",
+    "announcements",
+  ]);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+});
+
 it("rejects forged tokens before touching token rate-limit buckets", async () => {
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   for (let i = 0; i < 25; i++) {
@@ -104,6 +125,11 @@ it.each([
   {},
   { token: "x", scope: "security" },
   { token: "x".repeat(513), scope: "all" },
+  { token: "x", scope: "selected" },
+  { token: "x", scope: "selected", categories: [] },
+  { token: "x", scope: "selected", categories: ["security"] },
+  { token: "x", scope: "selected", categories: ["messages", "messages"] },
+  { token: "x", scope: "all", categories: ["messages"] },
 ])("rejects invalid input %#", async (body) => {
   expect((await POST(post(body))).status).toBe(400);
   expect(service.unsubscribe).not.toHaveBeenCalled();
