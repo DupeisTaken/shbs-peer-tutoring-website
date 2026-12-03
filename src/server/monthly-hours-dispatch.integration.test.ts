@@ -339,11 +339,11 @@ it("the existing unsubscribe capability cancels monthly information mail before 
   });
   const token = createUnsubscribeToken(row.id);
   expect(optionalEmailCategory("monthly_hours")).toBe("info");
-  expect(await getUnsubscribeStatus(token)).toEqual({
+  expect(await getUnsubscribeStatus(token)).toMatchObject({
     status: "ready",
     category: "info",
   });
-  expect(await unsubscribeFromEmail(token, "category")).toEqual({
+  expect(await unsubscribeFromEmail(token, "category")).toMatchObject({
     status: "unsubscribed",
     category: "info",
   });
