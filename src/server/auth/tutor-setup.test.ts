@@ -13,6 +13,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { issueTutorSetupLink, resetPassword } from "./password-reset";
 import { hashPassword, verifyPassword } from "./password";
 import { lockUsernameNamespace } from "./username";
@@ -31,6 +32,7 @@ const caller = (role: Session["role"]) =>
     },
   });
 beforeEach(async () => {
+  resetRateLimitsForTest();
   const url = new URL(process.env.DATABASE_URL!);
   if (
     !["localhost", "127.0.0.1"].includes(url.hostname) ||

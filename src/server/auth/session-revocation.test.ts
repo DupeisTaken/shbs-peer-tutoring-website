@@ -121,6 +121,7 @@ it("advances the generation on any password write and prevents restoring an old 
 });
 
 it("does not issue a fresh login grant from password evidence captured before rotation", async () => {
+  await db.user.update({ where: { id: userId }, data: { twoFactorEnabled: true } });
   await issueLoginCode(userId, 0);
   const oldCode = lastCode();
   await resetPassword(await resetLink(), newPassword);

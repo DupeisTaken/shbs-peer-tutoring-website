@@ -31,6 +31,7 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { databaseScope } from "~/server/db-scope";
 import { runAuditedMutation } from "~/server/audit/evidence";
+import { rateLimit, resetRateLimitsForTest } from "~/server/rate-limit";
 import { hashPassword } from "./password";
 import { issueTutorSetupLink } from "./password-reset";
 import { deliverAccountInvitation, inspectAccountInvitation, verifyAccountInvitation } from "./account-invitations";
@@ -91,6 +92,7 @@ beforeEach(async () => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  resetRateLimitsForTest();
   delete (globalThis as { mailTransports?: unknown }).mailTransports;
 });
 afterAll(() => db.$disconnect());
@@ -177,7 +179,9 @@ describe("real audited credential APIs with the production sender", () => {
   });
 
   it("does not infer email acceptance when existing-account recovery is a no-op", async () => {
-    vi.spyOn(db.user, "findFirst").mockResolvedValueOnce(null);
+    for (let i = 0; i < 3; i++) {
+      rateLimit(`pwreset:user:${userId}`, { max: 3, windowMs: 60 * 60_000 });
+    }
     await expect(issueTutorSetupLink(tutorId, headId)).resolves.toEqual({ ok: true, delivery: { emailed: false } });
     expect(smtp.send).not.toHaveBeenCalled();
     expect(await db.passwordResetToken.count()).toBe(0);

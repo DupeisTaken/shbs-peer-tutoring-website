@@ -1,6 +1,7 @@
 import "server-only";
 import PDFDocument from "pdfkit";
 import path from "node:path";
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import { handbookArticles, helpAudienceTitles } from "~/lib/help/catalogue";
 import {
   getHelpScreenshot,
@@ -66,11 +67,9 @@ const FONT_NAME: Record<FontWeight, string> = {
   mono: "Geist-Mono",
 };
 
-const DOWNLOAD_TIME_ZONE = "Asia/Shanghai";
-
-function shanghaiDateParts(date: Date) {
+function datePartsInTimeZone(date: Date, timeZone: string) {
   const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: DOWNLOAD_TIME_ZONE,
+    timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
@@ -93,15 +92,41 @@ function shanghaiDateParts(date: Date) {
   };
 }
 
+function formatTimeZoneOffsetLabel(date: Date, timeZone: string): string {
+  const part = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    timeZoneName: "shortOffset",
+  })
+    .formatToParts(date)
+    .find((entry) => entry.type === "timeZoneName")?.value;
+  if (!part) return timeZone;
+  return part === "GMT" || part === "GMT+0" || part === "GMT-0"
+    ? "UTC"
+    : part.replace(/^GMT/, "UTC");
+}
+
 /** Human-readable download timestamp stamped into PDF cover metadata and footers. */
-export function formatDownloadTimestamp(date: Date): string {
-  const { year, month, day, hour, minute } = shanghaiDateParts(date);
-  return `${year}-${month}-${day} ${hour}:${minute} UTC+8`;
+export function formatDownloadTimestamp(
+  date: Date,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): string {
+  const { year, month, day, hour, minute } = datePartsInTimeZone(
+    date,
+    timeZone,
+  );
+  const offsetLabel = formatTimeZoneOffsetLabel(date, timeZone);
+  return `${year}-${month}-${day} ${hour}:${minute} ${offsetLabel}`;
 }
 
 /** ASCII-safe download timestamp segment for Content-Disposition PDF filenames. */
-export function formatDownloadFilenameStamp(date: Date): string {
-  const { year, month, day, hour, minute } = shanghaiDateParts(date);
+export function formatDownloadFilenameStamp(
+  date: Date,
+  timeZone: string = DEFAULT_TIME_ZONE,
+): string {
+  const { year, month, day, hour, minute } = datePartsInTimeZone(
+    date,
+    timeZone,
+  );
   return `${year}-${month}-${day}-${hour}${minute}`;
 }
 
@@ -111,9 +136,10 @@ export async function renderHelpPdf(
   audience: HelpAudience,
   locale: HelpLocale,
   downloadedAt: Date = new Date(),
+  timeZone: string = DEFAULT_TIME_ZONE,
 ) {
   const articles = handbookArticles(audience);
-  const downloadedStamp = formatDownloadTimestamp(downloadedAt);
+  const downloadedStamp = formatDownloadTimestamp(downloadedAt, timeZone);
   const root = process.cwd();
   const notoPath = path.join(root, "public/fonts/help/noto-sans-sc.otf");
   const geistSans = (file: string) =>

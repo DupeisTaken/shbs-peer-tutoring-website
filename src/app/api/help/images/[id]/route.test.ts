@@ -1,9 +1,15 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HelpAudience } from "~/lib/help/types";
 import type * as HelpAssets from "~/server/help/assets";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  getInFlightRequestCount,
+  resetShutdownStateForTest,
+} from "~/server/shutdown";
 import { GET } from "./route";
 
 const mock = vi.hoisted(() => ({
+  auth: vi.fn(),
   access: vi.fn(),
   read: vi.fn(),
   captures: [
@@ -50,6 +56,7 @@ const mock = vi.hoisted(() => ({
   ],
 }));
 vi.mock("server-only", () => ({}));
+vi.mock("~/server/auth", () => ({ auth: mock.auth }));
 vi.mock("~/server/help/access", () => ({ getHelpAccess: mock.access }));
 vi.mock("~/lib/help/catalogue", () => ({
   helpArticles: [
@@ -79,10 +86,11 @@ vi.mock("~/server/help/assets", async (importOriginal) => ({
   readScreenshot: mock.read,
 }));
 
-const request = (id: string, query = "") =>
+const request = (id: string, query = "", headers?: HeadersInit) =>
   GET(
     new Request(
       `https://school.example/api/help/images/${encodeURIComponent(id)}${query}`,
+      headers ? { headers } : undefined,
     ),
     { params: Promise.resolve({ id }) },
   );
@@ -94,6 +102,10 @@ function expectPrivate(response: Response) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest("public-endpoints");
+  resetRateLimitsForTest("authenticated");
+  resetShutdownStateForTest();
+  mock.auth.mockResolvedValue(null);
   mock.access.mockResolvedValue({
     audiences: ["public"] as HelpAudience[],
     canDownload: false,
@@ -101,11 +113,21 @@ beforeEach(() => {
   mock.read.mockResolvedValue(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
 });
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest("public-endpoints");
+  resetRateLimitsForTest("authenticated");
+  resetShutdownStateForTest();
+});
+
 it("serves the exact permitted public image bytes without requiring a login", async () => {
   const response = await request("public-screen");
   expect(response.status).toBe(200);
   expectPrivate(response);
   expect(response.headers.get("Content-Type")).toBe("image/jpeg");
+  expect(response.headers.get("Content-Security-Policy")).toBe(
+    "default-src 'none'; sandbox",
+  );
   expect(Buffer.from(await response.arrayBuffer())).toEqual(
     Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
   );
@@ -204,4 +226,138 @@ it("fails closed with private 503 guidance when live access cannot be resolved",
   expectPrivate(response);
   expect(await response.text()).not.toContain("private-server");
   expect(mock.read).not.toHaveBeenCalled();
+});
+
+it("rate-limits help images per IP before access or file reads and preserves global budget for other IPs", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const floodHeaders = { "x-signup-client-ip": "198.51.100.10" };
+  for (let i = 0; i < 120; i++) {
+    expect((await request("public-screen", "", floodHeaders)).status).toBe(200);
+  }
+  mock.access.mockClear();
+  mock.read.mockClear();
+
+  const blocked = await request("public-screen", "", floodHeaders);
+  expect(blocked.status).toBe(429);
+  expectPrivate(blocked);
+  expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+  expect(mock.access).not.toHaveBeenCalled();
+  expect(mock.read).not.toHaveBeenCalled();
+
+  const otherIp = await request("public-screen", "", {
+    "x-signup-client-ip": "198.51.100.11",
+  });
+  expect(otherIp.status).toBe(200);
+});
+
+it("rate-limits help images globally across distinct IPs before access or file reads", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  for (let i = 0; i < 600; i++) {
+    const ip = `192.0.2.${(i % 200) + 1}`;
+    expect(
+      (await request("public-screen", "", { "x-signup-client-ip": ip })).status,
+    ).toBe(200);
+  }
+  mock.access.mockClear();
+  mock.read.mockClear();
+
+  const blocked = await request("public-screen", "", {
+    "x-signup-client-ip": "203.0.113.99",
+  });
+  expect(blocked.status).toBe(429);
+  expectPrivate(blocked);
+  expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+  expect(mock.access).not.toHaveBeenCalled();
+  expect(mock.read).not.toHaveBeenCalled();
+});
+
+it("rejects syntactically invalid IDs with 404 before charging global quota or calling auth/access", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const invalidIds = [
+    "../private",
+    "__proto__",
+    "UPPERCASE-ID",
+    "a".repeat(81),
+  ];
+  for (let i = 0; i < 650; i++) {
+    const id = invalidIds[i % invalidIds.length]!;
+    const ip = `192.0.2.${(i % 200) + 1}`;
+    const res = await request(id, "", { "x-signup-client-ip": ip });
+    expect(res.status).toBe(404);
+    expectPrivate(res);
+  }
+  expect(mock.auth).not.toHaveBeenCalled();
+  expect(mock.access).not.toHaveBeenCalled();
+  expect(mock.read).not.toHaveBeenCalled();
+
+  // Global unauthenticated quota remains intact for a valid public image ID.
+  const healthy = await request("public-screen", "", {
+    "x-signup-client-ip": "203.0.113.50",
+  });
+  expect(healthy.status).toBe(200);
+});
+
+it("isolates authenticated users into per-user authenticated buckets when public global quota is exhausted", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  for (let i = 0; i < 600; i++) {
+    const ip = `192.0.2.${(i % 200) + 1}`;
+    expect(
+      (await request("public-screen", "", { "x-signup-client-ip": ip })).status,
+    ).toBe(200);
+  }
+  const blockedPublic = await request("public-screen", "", {
+    "x-signup-client-ip": "203.0.113.60",
+  });
+  expect(blockedPublic.status).toBe(429);
+
+  // Authenticated user is isolated from help-images:public:global and uses help-images:user:<id>.
+  mock.auth.mockResolvedValue({ user: { id: "staff-user-1" } });
+  mock.access.mockResolvedValue({
+    audiences: ["public", "head"],
+    canDownload: true,
+  });
+  for (let i = 0; i < 120; i++) {
+    const ip = `198.51.100.${(i % 100) + 1}`;
+    const res = await request("head-screen", "", { "x-signup-client-ip": ip });
+    expect(res.status).toBe(200);
+  }
+  mock.access.mockClear();
+  mock.read.mockClear();
+  const userBlocked = await request("head-screen", "", {
+    "x-signup-client-ip": "203.0.113.61",
+  });
+  expect(userBlocked.status).toBe(429);
+  expectPrivate(userBlocked);
+  expect(mock.access).not.toHaveBeenCalled();
+  expect(mock.read).not.toHaveBeenCalled();
+
+  // Another authenticated user still succeeds.
+  mock.auth.mockResolvedValue({ user: { id: "staff-user-2" } });
+  const otherUser = await request("head-screen", "", {
+    "x-signup-client-ip": "203.0.113.62",
+  });
+  expect(otherUser.status).toBe(200);
+});
+
+it("tracks in-flight requests during help image GET and returns count to 0 after settlement", async () => {
+  let release: (() => void) | undefined;
+  mock.read.mockImplementationOnce(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        expect(getInFlightRequestCount()).toBe(1);
+        release = () => resolve(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+      }),
+  );
+  const pending = request("public-screen");
+  try {
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(getInFlightRequestCount()).toBe(1);
+    release!();
+    release = undefined;
+    expect((await pending).status).toBe(200);
+    expect(getInFlightRequestCount()).toBe(0);
+  } finally {
+    release?.();
+    await Promise.allSettled([pending]);
+  }
 });
