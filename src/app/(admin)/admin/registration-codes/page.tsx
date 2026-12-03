@@ -1,5 +1,9 @@
 "use client";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionPageScroll,
+  useSessionViewState,
+} from "~/app/_components/session-view-state";
+import { viewEnum } from "~/lib/session-view-state";
 import {
   REGISTRATION_KINDS,
   registrationKindLabel,
@@ -24,9 +28,13 @@ import { ShareCard } from "./share-card";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
-import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
+import {
+  FilterToolbar,
+  InlineNotice,
+  StatePanel,
+} from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { Button } from "~/app/_components/ui/button";
+import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
@@ -35,6 +43,16 @@ import { queuedApprovalId } from "~/lib/approval-outcome";
 const subscribeOrigin = () => () => undefined;
 const browserOrigin = () => window.location.origin;
 const serverOrigin = () => "";
+
+const CODE_FILTERS = ["active", "used", "inactive", "all"] as const;
+type CodeFilter = (typeof CODE_FILTERS)[number];
+
+function matchesCodeFilter(status: string, filter: CodeFilter) {
+  if (filter === "all") return true;
+  if (filter === "active") return status === "active";
+  if (filter === "used") return status === "used";
+  return status !== "active" && status !== "used";
+}
 
 /**
  * Registration codes: issue single-use five-character mixed security keys for new tutors and track their
@@ -100,8 +118,15 @@ export default function RegistrationCodesPage() {
     if (identity.error || !identity.data || denied) void identity.refetch();
   };
   const role = identity.data?.role;
+  const [filter, setFilter, reconcileFilter] = useSessionViewState<CodeFilter>({
+    id: "registration-codes.filter.v1",
+    initialState: "active",
+    parse: viewEnum(CODE_FILTERS),
+    enabled: !denied && !codesDenied && !identityDenied,
+  });
   useSessionPageScroll({
     id: "registration-codes-v1",
+    scope: filter,
     ready:
       codes.data !== undefined &&
       !!identity.data &&
@@ -144,6 +169,10 @@ export default function RegistrationCodesPage() {
         (row) => `#registration-code-${row.id}` === hash,
       );
       if (!code) return;
+      if (!matchesCodeFilter(code.status, filter)) {
+        reconcileFilter("all");
+        return;
+      }
       revealedCode.current = hash;
       setExpandedId(code.id);
       frame = requestAnimationFrame(() =>
@@ -158,7 +187,7 @@ export default function RegistrationCodesPage() {
       window.removeEventListener("hashchange", reveal);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [codes.data, denied, codesDenied, identityDenied, readBlocked]);
+  }, [codes.data, denied, codesDenied, identityDenied, readBlocked, filter, reconcileFilter]);
   // Site origin (client-only) for the full /register URL shown to tutors.
   const origin = useSyncExternalStore(
     subscribeOrigin,
@@ -364,8 +393,24 @@ export default function RegistrationCodesPage() {
         </div>
       )}
 
+      {codes.data !== undefined && (
+        <FilterToolbar label={t("admin.registrationCodes.filterLabel")}>
+          {CODE_FILTERS.map((choice) => (
+            <ChoiceButton
+              key={choice}
+              selected={filter === choice}
+              onClick={() => setFilter(choice)}
+            >
+              {t(`admin.registrationCodes.filter.${choice}`)}
+            </ChoiceButton>
+          ))}
+        </FilterToolbar>
+      )}
+
       <div className="space-y-2">
-        {(codes.data ?? []).map((c) => {
+        {(codes.data ?? [])
+          .filter((c) => matchesCodeFilter(c.status, filter))
+          .map((c) => {
           const open = expandedId === c.id;
           const sourceBadge =
             c.source === "interview"
@@ -534,6 +579,15 @@ export default function RegistrationCodesPage() {
             </div>
           );
         })}
+        {!codes.error &&
+          codes.data &&
+          codes.data.length > 0 &&
+          codes.data.filter((c) => matchesCodeFilter(c.status, filter))
+            .length === 0 && (
+            <p className="muted py-4 text-center">
+              {t("admin.registrationCodes.emptyFiltered")}
+            </p>
+          )}
         {!codes.error && codes.data?.length === 0 && (
           <p className="muted py-4 text-center">
             {t("admin.registrationCodes.empty")}

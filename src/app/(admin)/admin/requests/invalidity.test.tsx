@@ -406,7 +406,15 @@ const show = (legacy = false, viewer = false) => {
   const view = render(content(legacy, viewer));
   if (mocks.invalid) {
     if (!viewer) fireEvent.click(screen.getByRole("tab", { name: /Closed/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Invalid entries" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: en.workflow.requestFilter.invalid }),
+    );
+  } else if (!mocks.verified) {
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.workflow.requestFilter.unverified,
+      }),
+    );
   }
   return view;
 };
@@ -553,6 +561,11 @@ it.each(
     mocks.verified = verified;
     const messages = locale === "zh" ? zh : en;
     const view = render(content(false, viewer, locale));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.workflow.requestFilter.all,
+      }),
+    );
     const badge = screen.getByText(
       messages.survey[verified ? "requestConfirmed" : "requestIncomplete"],
     );
@@ -622,6 +635,14 @@ it.each(
           ? messages.admin.requests.emailUnverifiedShort
           : messages.admin.requests.emailUnknownShort;
     render(content(true, false, locale));
+    if (evidence === "unverified") {
+      expect(screen.queryByText(/Legacy public student/)).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: messages.workflow.requestFilter.unverified,
+        }),
+      );
+    }
     expect(
       screen.getByText(
         messages.workflow.emailStatus.replace("{status}", status),
@@ -652,6 +673,10 @@ it("uses retained ownership only without a current user and refreshes contact ev
   expect(screen.queryByText("Email: Verified")).toBeNull();
   mocks.legacyUser = { email: "learner@example.test", emailVerifiedAt: null };
   view.rerender(content(true));
+  expect(screen.queryByText("Email: Unverified")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflow.requestFilter.all }),
+  );
   expect(screen.getByText("Email: Unverified")).toBeTruthy();
   mocks.legacyUser.emailVerifiedAt = new Date("2026-10-02");
   view.rerender(content(true));
@@ -716,9 +741,13 @@ it("keeps a flagged public request visible in Closed without assignment controls
   ).toBeTruthy();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByText("Private staff reason")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Not flagged invalid" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflow.requestFilter.open }),
+  );
   expect(screen.queryByText("Public survey student")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Invalid entries" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflow.requestFilter.invalid }),
+  );
   expect(screen.getByText("Public survey student")).toBeTruthy();
 });
 
@@ -742,14 +771,18 @@ it("allows matching an unflagged request and excludes it from the invalid filter
   mocks.invalid = false;
   show();
   expect(screen.getByRole("combobox")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Invalid entries" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflow.requestFilter.invalid }),
+  );
   expect(screen.queryByText("Public survey student")).toBeNull();
 });
 
 it("includes legacy public signups in the invalid filter and blocks further assignment", () => {
   mocks.survey = false;
   show(true);
-  fireEvent.click(screen.getByRole("button", { name: "Invalid entries" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflow.requestFilter.invalid }),
+  );
   expect(screen.getByText(/Legacy public student/)).toBeTruthy();
   expect(
     screen.getByRole("button", { name: "Review invalid flag" }),
@@ -793,7 +826,7 @@ it.each([
     const mutation = legacy ? mocks.changeSignup : mocks.changeSurvey;
     const view = show(legacy);
     fireEvent.click(
-      screen.getByRole("button", { name: "Not flagged invalid" }),
+      screen.getByRole("button", { name: en.workflow.requestFilter.open }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Flag invalid" }));
     fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), {
@@ -848,7 +881,9 @@ it.each([
     const view = show(legacy);
     fireEvent.click(
       screen.getByRole("button", {
-        name: clearing ? "Invalid entries" : "Not flagged invalid",
+        name: clearing
+          ? en.workflow.requestFilter.invalid
+          : en.workflow.requestFilter.open,
       }),
     );
     fireEvent.click(
@@ -921,7 +956,7 @@ it.each(["en", "zh"] as const)(
     const messages = locale === "zh" ? zh : en;
     fireEvent.click(
       screen.getByRole("button", {
-        name: messages.requestInvalidity.filter.invalid,
+        name: messages.workflow.requestFilter.invalid,
       }),
     );
     const control = screen.getByRole<HTMLButtonElement>("button", {
@@ -1026,6 +1061,9 @@ it("renumbers the filtered mixed queue after sorting by original submission prio
     within(document.getElementById("request-survey-survey-1")!).getByText("#1"),
   ).toBeTruthy();
   expect(screen.getByText("#2 Later staff request")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflow.requestFilter.all }),
+  );
   fireEvent.click(screen.getByRole("tab", { name: /^Closed 1$/ }));
   expect(screen.getByText("#1 Earlier staff request")).toBeTruthy();
 });
@@ -1037,6 +1075,11 @@ it.each(["en", "zh"] as const)(
     mocks.verified = false;
     const view = render(content(false, false, locale));
     const messages = locale === "zh" ? zh : en;
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.workflow.requestFilter.unverified,
+      }),
+    );
     const control = screen.getByRole<HTMLButtonElement>("button", {
       name: messages.admin.requests.collapse,
     });
@@ -1123,7 +1166,7 @@ it("lets an observer choose the static invalidity filter while its period read l
   mocks.periodLoading = true;
   render(content(true, true));
   const invalid = screen.getByRole("button", {
-    name: en.requestInvalidity.filter.invalid,
+    name: en.workflow.requestFilter.invalid,
   });
   fireEvent.click(invalid);
   expect(invalid.getAttribute("aria-pressed")).toBe("true");
@@ -1138,6 +1181,11 @@ it.each(["en", "zh"] as const)(
     mocks.verified = false;
     render(content(false, false, locale));
     const messages = locale === "zh" ? zh : en;
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.workflow.requestFilter.unverified,
+      }),
+    );
     const card = screen
       .getByRole("heading", { name: "Public survey student" })
       .closest("article")!;
@@ -1344,6 +1392,9 @@ it.each(["RECALLED", "DISQUALIFIED", "ABORTED", "INVALID_REJECTED"])(
       },
     ];
     render(content());
+    fireEvent.click(
+      screen.getByRole("button", { name: en.workflow.requestFilter.all }),
+    );
     fireEvent.click(screen.getByRole("tab", { name: /Closed.*1/ }));
     const card = screen
       .getByRole("heading", { name: "Public survey student" })
@@ -1598,6 +1649,12 @@ it.each(["en", "zh"] as const)(
     mocks.extraSubjects = [{ id: "physics", name: "Physics" }];
     mocks.assign.mockResolvedValue({ ok: true, emailSent: false });
     const page = render(content(false, false, locale));
+    const messages = locale === "zh" ? zh : en;
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.workflow.requestFilter.unverified,
+      }),
+    );
     mocks.invalidateRequests.mockImplementation(async () => {
       mocks.pairings = [assignedMath];
       page.rerender(content(false, false, locale));
@@ -1607,7 +1664,6 @@ it.each(["en", "zh"] as const)(
         name: "Confirm assignment",
       }),
     );
-    const messages = locale === "zh" ? zh : en;
     const warning = await screen.findByText(messages.workflow.resendFailed);
     expect(warning.getAttribute("role")).toBe("status");
     expect(warning.closest("article")).toBe(
@@ -1875,9 +1931,12 @@ it.each([false, true])(
     const view = render(content(legacy));
     expect(
       screen
-        .getByRole("button", { name: "All entries" })
+        .getByRole("button", { name: en.workflow.requestFilter.open })
         .getAttribute("aria-pressed"),
     ).toBe("true");
+    fireEvent.click(
+      screen.getByRole("button", { name: en.workflow.requestFilter.all }),
+    );
     expect(screen.getByRole("tab", { name: /^Closed 1$/ })).toBeTruthy();
     expect(
       screen.getByRole("tab", { name: /^Needs matching 0$/ }),
@@ -1969,7 +2028,141 @@ it.each([
     mocks.assigned = true;
     mocks.appealState = "PENDING";
     render(content());
+    if (invalid) {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.workflow.requestFilter.all }),
+      );
+    }
     expect(screen.getByRole("tab", { name: /^Needs review 0$/ })).toBeTruthy();
     expect(screen.getByRole("tab", { name: expected })).toBeTruthy();
   },
 );
+
+it.each(["en", "zh"] as const)(
+  "hides unverified self-service requests under the default %s Open filter and reveals them under Unverified or All",
+  (locale) => {
+    mocks.invalid = false;
+    mocks.verified = false;
+    const messages = locale === "zh" ? zh : en;
+    const view = render(content(false, false, locale));
+    const openBtn = screen.getByRole("button", {
+      name: messages.workflow.requestFilter.open,
+    });
+    const unverifiedBtn = screen.getByRole("button", {
+      name: messages.workflow.requestFilter.unverified,
+    });
+    const invalidBtn = screen.getByRole("button", {
+      name: messages.workflow.requestFilter.invalid,
+    });
+    const allBtn = screen.getByRole("button", {
+      name: messages.workflow.requestFilter.all,
+    });
+    expect(openBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(invalidBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByText("Public survey student")).toBeNull();
+    expect(
+      screen.getByRole("tab", { name: `${messages.workflow.matching} 0` }),
+    ).toBeTruthy();
+
+    fireEvent.click(unverifiedBtn);
+    expect(unverifiedBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("Public survey student")).toBeTruthy();
+    expect(
+      screen.getByRole("tab", { name: `${messages.workflow.matching} 1` }),
+    ).toBeTruthy();
+
+    fireEvent.click(allBtn);
+    expect(allBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText("Public survey student")).toBeTruthy();
+
+    // Once verified, the request appears under Open and disappears under Unverified.
+    mocks.verified = true;
+    view.rerender(content(false, false, locale));
+    fireEvent.click(unverifiedBtn);
+    expect(screen.queryByText("Public survey student")).toBeNull();
+    fireEvent.click(openBtn);
+    expect(screen.getByText("Public survey student")).toBeTruthy();
+  },
+);
+
+it("hides unverified observer requests by null emailVerifiedAt without comparing masked emails", () => {
+  mocks.survey = false;
+  mocks.invalid = false;
+  mocks.legacyEmail = "Private";
+  mocks.legacyUser = {
+    email: "Private",
+    emailVerifiedAt: null,
+  };
+  render(content(true, true));
+  expect(
+    screen
+      .getByRole("button", { name: en.workflow.requestFilter.open })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  expect(screen.queryByText(/Legacy public student/)).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.workflow.requestFilter.unverified,
+    }),
+  );
+  expect(screen.getByText(/Legacy public student/)).toBeTruthy();
+  expect(screen.queryByText(/^Email:/)).toBeNull();
+});
+
+it("keeps pending appeals on unverified requests visible in Needs review under the default filter", () => {
+  mocks.verified = false;
+  mocks.invalid = true;
+  mocks.appealState = "PENDING";
+  render(content());
+  expect(screen.getByRole("tab", { name: /^Needs review 1$/ })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /^Closed 0$/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: /^Needs review 1$/ }));
+  expect(screen.getByText("Synthetic correction")).toBeTruthy();
+});
+
+it("reveals an unverified survey notification by reconciling the request filter to all", () => {
+  mocks.invalid = false;
+  mocks.verified = false;
+  window.history.replaceState(
+    null,
+    "",
+    "/admin/requests#request-survey-survey-1",
+  );
+  const view = render(
+    <SessionViewProvider identity="head" pathname="/admin/requests" verified>
+      {content()}
+    </SessionViewProvider>,
+  );
+  expect(screen.getByText("Public survey student")).toBeTruthy();
+  expect(
+    screen
+      .getByRole("button", { name: en.workflow.requestFilter.all })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+  view.unmount();
+  window.history.replaceState(null, "", "/");
+});
+
+it("retains an open invalidity draft when an unverified request confirms under the Unverified filter", () => {
+  mocks.invalid = false;
+  mocks.verified = false;
+  const view = render(content());
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.workflow.requestFilter.unverified,
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Flag invalid" }));
+  fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), {
+    target: { value: "Pending unverified flag draft" },
+  });
+  mocks.verified = true;
+  view.rerender(content());
+  expect(
+    within(screen.getByRole("tabpanel")).queryByText("Public survey student"),
+  ).toBeNull();
+  expect(
+    within(screen.getByRole("dialog")).getByRole<HTMLTextAreaElement>("textbox")
+      .value,
+  ).toBe("Pending unverified flag draft");
+});

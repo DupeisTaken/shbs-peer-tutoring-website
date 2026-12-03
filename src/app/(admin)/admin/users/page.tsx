@@ -784,7 +784,6 @@ export default function UsersPage() {
               >
                 <ChoiceButton
                   selected={filters.showUnverified}
-                  className="rounded-lg border-slate-200/90 tracking-[-0.01em] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50/80 hover:text-slate-900"
                   onClick={() =>
                     updateFilters({
                       ...filters,
@@ -800,7 +799,6 @@ export default function UsersPage() {
                 </ChoiceButton>
                 <ChoiceButton
                   selected={filters.showPastTutors}
-                  className="rounded-lg border-slate-200/90 tracking-[-0.01em] shadow-2xs transition-colors hover:border-slate-300 hover:bg-slate-50/80 hover:text-slate-900"
                   onClick={() =>
                     updateFilters({
                       ...filters,

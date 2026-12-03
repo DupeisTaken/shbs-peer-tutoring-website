@@ -170,19 +170,111 @@ it("records only the dated cohort, keeps actual duration and replays one immutab
   ).rejects.toMatchObject({ code: "CONFLICT" });
   expect(await db.session.count()).toBe(1);
 });
-it("rejects stale, early or fabricated attendance provenance without writes", async () => {
+it("blocks future dates and unscheduled cohorts, allows same-day before planned end without warning, holds flagged >=5 min sessions for review, and skips admin warnings for <5 min", async () => {
+  await db.user.create({
+    data: {
+      id: "bridge-admin",
+      role: "ADMIN",
+      email: "bridge-admin@example.test",
+      emailVerifiedAt: new Date(),
+    },
+  });
   const payload = await attendance();
-  await expect(
-    caller().tutor.submitAttendance({ ...payload, expectedCohortVersion: 99 }),
-  ).rejects.toMatchObject({ code: "CONFLICT" });
   await expect(
     caller().tutor.submitAttendance({ ...payload, tutorStatus: "EXTRA" }),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-  vi.setSystemTime(new Date("2026-10-26T06:00:00Z"));
-  await expect(caller().tutor.submitAttendance(payload)).rejects.toMatchObject({
-    code: "CONFLICT",
-  });
+
+  // Before the planned school date (2026-10-25 in Asia/Shanghai) is blocked.
+  vi.setSystemTime(new Date("2026-10-25T15:59:00Z"));
+  await expect(
+    caller().tutor.submitAttendance(payload),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   expect(await db.session.count()).toBe(0);
+
+  // Once the planned date begins (00:05 Asia/Shanghai), submitting before planned end succeeds without warning.
+  vi.setSystemTime(new Date("2026-10-25T16:05:00Z"));
+  const sameDayEarly = await caller().tutor.submitAttendance(payload);
+  expect(sameDayEarly.shCount).toBeGreaterThan(0);
+  expect(
+    await db.notification.count({ where: { event: "attendance_review_warning" } }),
+  ).toBe(0);
+  expect(await db.sessionFlag.count()).toBe(0);
+
+  // Reset recorded session to test warning hold (>=5 min) + admin DISMISS restoration.
+  await db.session.delete({ where: { id: sameDayEarly.id } });
+  await db.sessionPlanCohort.update({
+    where: { id: payload.cohortId },
+    data: { status: "SCHEDULED" },
+  });
+  const precheck = await caller().tutor.checkAttendanceWarnings({
+    cohortId: payload.cohortId,
+    expectedCohortVersion: 99,
+    pairingId: payload.pairingId,
+    date: payload.date,
+    startMin: payload.startMin,
+    endMin: payload.endMin,
+    tuteeIds: payload.tutees.map((t) => t.tuteeId),
+    online: true,
+  });
+  expect(precheck.warnings.map((w) => w.code)).toContain("stale_cohort_version");
+
+  const flagged = await caller().tutor.submitAttendance({
+    ...payload,
+    expectedCohortVersion: 99,
+  });
+  expect(flagged.shCount).toBe(0);
+  const flaggedSession = await db.session.findUniqueOrThrow({
+    where: { id: flagged.id },
+  });
+  expect(flaggedSession.shFactor).toBe(0);
+  expect(flaggedSession.shCount).toBe(0);
+  const flagRow = await db.sessionFlag.findUniqueOrThrow({
+    where: { sessionId: flagged.id },
+  });
+  expect(flagRow.state).toBe("PENDING");
+  expect(flagRow.expected).toBe(-1);
+  // Both admin and submitting tutor receive warnings.
+  expect(
+    await db.notification.count({
+      where: { userId: "bridge-admin", event: "attendance_review_warning" },
+    }),
+  ).toBe(1);
+  expect(
+    await db.notification.count({
+      where: { userId: "bridge-tutor", event: "attendance_review_warning" },
+    }),
+  ).toBe(1);
+
+  // Dismissing the submission-warning flag restores computed service hours.
+  await caller("bridge-admin", "ADMIN").admin.decideSessionFlag({
+    flagId: flagRow.id,
+    action: "DISMISS",
+  });
+  const restored = await db.session.findUniqueOrThrow({
+    where: { id: flagged.id },
+  });
+  expect(restored.shCount).toBeGreaterThan(0);
+
+  // Sessions <5 minutes do not warn admins or create a SessionFlag even with warnings.
+  await db.session.delete({ where: { id: flagged.id } });
+  await db.notification.deleteMany({
+    where: { event: "attendance_review_warning" },
+  });
+  await db.sessionPlanCohort.update({
+    where: { id: payload.cohortId },
+    data: { status: "SCHEDULED" },
+  });
+  const shortSession = await caller().tutor.submitAttendance({
+    ...payload,
+    expectedCohortVersion: 99,
+    startMin: 900,
+    endMin: 904,
+  });
+  expect(shortSession.shCount).toBe(0);
+  expect(await db.sessionFlag.count()).toBe(0);
+  expect(
+    await db.notification.count({ where: { event: "attendance_review_warning" } }),
+  ).toBe(0);
 });
 it("derives extra and rescheduled provenance from the plan", async () => {
   const row = await cohort();

@@ -3,25 +3,28 @@
 import { useId } from "react";
 import { useTranslations } from "next-intl";
 import { FieldRequirement } from "./field-requirement";
-import { Button, ChoiceButton } from "./ui/button";
+import { ChoiceButton } from "./ui/button";
 
-/** A staged preference control shared with the gallery. Null stays distinct from
- * an explicit zero; the owning form retains all save/version/authority rules. */
+/** A staged preference control shared with the gallery. A bounded 0–4 preference
+ * is required (zero means prefer no assignments); the owning form retains all
+ * save/version/authority rules. */
 export function WorkloadPreferenceChoices({
   value,
   disabled = false,
+  emptyLabel,
   onChange,
 }: {
   value: number | null;
   disabled?: boolean;
-  onChange: (value: number | null) => void;
+  emptyLabel?: string;
+  onChange: (value: number) => void;
 }) {
   const t = useTranslations("tutorWorkload");
   const helpId = useId();
   return (
     <div className="space-y-3">
       <p className="text-sm font-medium">
-        {t("preference")} <FieldRequirement state="optional" />
+        {t("preference")} <FieldRequirement state="required" />
       </p>
       <div
         role="group"
@@ -44,14 +47,10 @@ export function WorkloadPreferenceChoices({
         {t("zeroHelp")}
       </p>
       <p role="status" className="text-sm text-slate-700">
-        {value === null ? t("unset") : t("draftPreference", { count: value })}
+        {value === null
+          ? (emptyLabel ?? t("unset"))
+          : t("draftPreference", { count: value })}
       </p>
-      <Button
-        disabled={disabled || value === null}
-        onClick={() => onChange(null)}
-      >
-        {t("clear")}
-      </Button>
     </div>
   );
 }

@@ -107,6 +107,8 @@ function fixture(access: Access = "VIEWER") {
     },
     tutor: empty(),
     tutee: empty(),
+    studentSurvey: empty(),
+    studentRequestReview: empty(),
     tuteeRequestInvalidity: empty(),
     legacySignupDecline: empty(),
     historicalAcademicRecord: empty(),

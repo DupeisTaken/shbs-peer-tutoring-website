@@ -306,6 +306,7 @@ async function attendanceFixture() {
       tutorId,
       termId: currentTermId,
       subject: "Second subject",
+      scheduleConfirmed: true,
       dayOfWeek: 1,
       startMin: 900,
       endMin: 960,
@@ -332,40 +333,56 @@ async function attendanceFixture() {
 }
 
 it.each([true, false])(
-  "audit: combined/standalone overlap is rejected (combined first: %s)",
+  "audit: combined/standalone overlap is held at 0 hours pending review without double-crediting (combined first: %s)",
   async (combinedFirst) => {
     const { input, otherPairingId } = await attendanceFixture();
     const combined = { ...input, mergePairingIds: [otherPairingId] };
     await tutor().tutor.submitAttendance(combinedFirst ? combined : input);
     const before = await db.session.aggregate({
       _sum: { shCount: true },
-      _count: true,
     });
-    await expect(
-      tutor().tutor.submitAttendance(combinedFirst ? input : combined),
-    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const overlapped = await tutor().tutor.submitAttendance(
+      combinedFirst ? input : combined,
+    );
+    expect(overlapped.shCount).toBe(0);
     expect(
-      await db.session.aggregate({ _sum: { shCount: true }, _count: true }),
+      await db.session.aggregate({ _sum: { shCount: true } }),
     ).toEqual(before);
+    const flag = await db.sessionFlag.findUniqueOrThrow({
+      where: { sessionId: overlapped.id },
+    });
+    expect(flag.state).toBe("PENDING");
+    expect(flag.expected).toBe(-1);
   },
 );
 
-it("audit: overlapping attendance rejects time changes but accepts an adjacent extra session", async () => {
+it("audit: overlapping attendance holds time changes at 0 hours pending review while accepting an adjacent extra session", async () => {
   const { input } = await attendanceFixture();
   const first = await tutor().tutor.submitAttendance(input);
   expect(await tutor().tutor.submitAttendance(input)).toMatchObject({
     id: first.id,
   });
-  await expect(
-    tutor().tutor.submitAttendance({ ...input, startMin: 901 }),
-  ).rejects.toMatchObject({ code: "CONFLICT" });
-  await tutor().tutor.submitAttendance({
+  const overlapped = await tutor().tutor.submitAttendance({
+    ...input,
+    startMin: 901,
+  });
+  expect(overlapped.shCount).toBe(0);
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({
+      where: { sessionId: overlapped.id },
+    }),
+  ).toMatchObject({ state: "PENDING", expected: -1 });
+  const adjacent = await tutor().tutor.submitAttendance({
     ...input,
     tutorStatus: "EXTRA",
     startMin: 960,
     endMin: 1020,
   });
-  expect(await db.session.count()).toBe(2);
+  expect(adjacent.shCount).toBeGreaterThan(0);
+  expect(
+    await db.sessionFlag.findUnique({ where: { sessionId: adjacent.id } }),
+  ).toBeNull();
+  expect(await db.session.count()).toBe(3);
 });
 
 it("audit: concurrent changed pairing sets cannot double-credit or duplicate absence cards", async () => {
@@ -381,9 +398,13 @@ it("audit: concurrent changed pairing sets cannot double-credit or duplicate abs
       mergePairingIds: [otherPairingId],
     }),
   ]);
+  const fulfilled = results.flatMap((result) =>
+    result.status === "fulfilled" ? [result.value] : [],
+  );
+  expect(fulfilled.filter((row) => row.shCount > 0)).toHaveLength(1);
   expect(
-    results.filter((result) => result.status === "fulfilled"),
-  ).toHaveLength(1);
+    await db.session.aggregate({ _sum: { shCount: true } }),
+  ).toEqual({ _sum: { shCount: 1 } });
   expect(
     await db.disciplinaryCard.count({ where: { tuteeId, source: "AUTO" } }),
   ).toBe(1);
@@ -640,7 +661,7 @@ it("audit: notification list, unread counts and read updates stay within the cal
   ).toMatchObject({ readAt: null });
 });
 
-it("an unscheduled primary or merged assignment requires explicit actual times", async () => {
+it("blocks attendance for an unscheduled primary or merged assignment", async () => {
   const { input, otherPairingId } = await attendanceFixture();
   await db.pairing.updateMany({
     where: { id: { in: [pairingId, otherPairingId] } },
@@ -651,9 +672,10 @@ it("an unscheduled primary or merged assignment requires explicit actual times",
     withoutTimes,
     { ...withoutTimes, startMin: 900 },
     { ...withoutTimes, endMin: 960 },
+    input,
   ]) {
     await expect(tutor().tutor.submitAttendance(partial)).rejects.toThrow(
-      "Enter actual start and end times",
+      "Attendance cannot be submitted for an unscheduled session.",
     );
   }
   expect(await db.session.count()).toBe(0);
@@ -663,21 +685,19 @@ it("an unscheduled primary or merged assignment requires explicit actual times",
   });
   await expect(
     tutor().tutor.submitAttendance({
-      ...withoutTimes,
+      ...input,
       mergePairingIds: [otherPairingId],
     }),
-  ).rejects.toThrow("Enter actual start and end times");
-  await tutor().tutor.submitAttendance({
-    ...input,
-    pairingId: otherPairingId,
-    startMin: 800,
-    endMin: 840,
-  });
-  expect(await db.session.findFirstOrThrow()).toMatchObject({
-    startMin: 800,
-    endMin: 840,
-    durationMin: 40,
-  });
+  ).rejects.toThrow("Attendance cannot be submitted for an unscheduled session.");
+  await expect(
+    tutor().tutor.submitAttendance({
+      ...input,
+      pairingId: otherPairingId,
+      startMin: 800,
+      endMin: 840,
+    }),
+  ).rejects.toThrow("Attendance cannot be submitted for an unscheduled session.");
+  expect(await db.session.count()).toBe(0);
   expect(
     await db.pairing.findUniqueOrThrow({ where: { id: otherPairingId } }),
   ).toMatchObject({ scheduleConfirmed: false });

@@ -66,7 +66,7 @@ No credentials enter browser configuration or the management status response.
 This adapter uses explicit credentials; it does not automatically discover an ECS
 role or refresh STS credentials. Rotate secrets/restart through normal deployment.
 
-In **Administration → Program Settings → Deployment Configurations → CAPTCHA Verification**, Admin and Head apply enable/disable changes directly; Coordinators can inspect status and submit proposals for Admin/Head review. Enabling validates local configuration; readiness is **not** an external health check. Disabling never contacts Aliyun. Version comparisons reject stale concurrent updates, including off/on/off changes. Audit entries record actor, time, prior and new values. Period refresh preserves this setting.
+In **Program Setup → Program Settings → Deployment Configurations → CAPTCHA Verification**, Admin and Head apply enable/disable changes directly; Coordinators can inspect status and submit proposals for Admin/Head review. Enabling validates local configuration; readiness is **not** an external health check. Disabling never contacts Aliyun. Version comparisons reject stale concurrent updates, including off/on/off changes. Audit entries record actor, time, prior and new values. Period refresh preserves this setting.
 
 Each protected mutation reads current database state. Open forms poll every 15
 seconds and refresh before submission. Changes preserve entered values; enabling

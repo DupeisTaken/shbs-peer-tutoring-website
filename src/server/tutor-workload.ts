@@ -15,7 +15,7 @@ import { inTransaction, type DomainDb } from "~/server/transactions";
 
 export const workloadPreferenceInput = z
   .object({
-    preferredMaximum: z.number().int().min(0).max(4).nullable(),
+    preferredMaximum: z.number().int().min(0).max(4),
     expectedVersion: z.number().int().nonnegative().max(2147483647),
   })
   .strict();

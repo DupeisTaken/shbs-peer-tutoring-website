@@ -16,12 +16,16 @@ import {
   requestEmailStatus,
   type RequestEmailOwner,
 } from "./request-email-status";
+import {
+  RequestQueueFilter,
+  REQUEST_QUEUE_FILTER_VALUES,
+  matchesRequestQueueFilter,
+  type RequestQueueFilterValue,
+} from "./request-queue-filter";
 import { SignupInvalidityControls } from "~/app/_components/request-invalidity-controls";
 import {
   InvalidityBadge,
-  InvalidityFilter,
   InvalidityNotice,
-  type InvalidityFilterValue,
   type InvalidityRecord,
 } from "~/app/_components/request-invalidity";
 
@@ -79,6 +83,21 @@ type PendingTutee = InvalidityRecord & {
   /** Set when this pending signup matches a tutee punishment-removed this quarter (name/email/phone). */
   bannedMatch: { name: boolean; email: boolean; phone: boolean } | null;
 };
+
+function isUnverifiedSignupRequest(
+  tutee: PendingTutee,
+  readOnly: boolean,
+): boolean {
+  if (tutee.unverified) return true;
+  if (readOnly) {
+    // Observers receive masked email strings; never compare masked addresses.
+    const owner = tutee.user ?? tutee.owner;
+    return owner?.emailVerifiedAt === null;
+  }
+  return (
+    requestEmailStatus(tutee.email, tutee.user ?? tutee.owner) === "unverified"
+  );
+}
 
 function availability(av: { slot: SlotLite }[], locale: string): string {
   if (av.length === 0) return "—";
@@ -507,17 +526,17 @@ function RequestsPageContent() {
   // A pending read may be idle/paused during hydration, so isLoading alone is
   // not proof that this first period has resolved. Null is a known empty period.
   const periodLoading = currentPeriod.data === undefined;
-  const [observerInvalidity, setObserverInvalidity] =
-    useSessionViewState<InvalidityFilterValue>({
-      id: "requests.observer-invalidity.v1",
-      initialState: "valid",
-      parse: viewEnum(["valid", "invalid", "all"]),
+  const [observerFilter, setObserverFilter] =
+    useSessionViewState<RequestQueueFilterValue>({
+      id: "requests.observer-filter.v1",
+      initialState: "open",
+      parse: viewEnum(REQUEST_QUEUE_FILTER_VALUES),
       enabled: readOnly && !denied,
       scope: viewScope,
     });
   useSessionPageScroll({
     id: "requests-observer",
-    scope: JSON.stringify([viewScope, observerInvalidity]),
+    scope: JSON.stringify([viewScope, observerFilter]),
     ready: !!tutees.data && !!tutors.data && !!pairings.data && !periodLoading,
     enabled: readOnly && !denied,
   });
@@ -663,6 +682,9 @@ function RequestsPageContent() {
                       )
                     : (t2.signupSubmittedAt ?? t2.createdAt),
                   invalid: t2.signupDecline ? false : t2.isInvalid,
+                  unverified: t2.signupDecline
+                    ? false
+                    : isUnverifiedSignupRequest(t2, false),
                   group: t2.signupDecline
                     ? "processed"
                     : signupRequestGroup(
@@ -704,16 +726,20 @@ function RequestsPageContent() {
         />
       ) : (
         <div className="space-y-3">
-          <InvalidityFilter
-            value={observerInvalidity}
-            onChange={setObserverInvalidity}
+          <RequestQueueFilter
+            value={observerFilter}
+            onChange={setObserverFilter}
           />
           {hasPeriod &&
             display
-              .filter(
-                (row) =>
-                  observerInvalidity === "all" ||
-                  !!row.isInvalid === (observerInvalidity === "invalid"),
+              .filter((row) =>
+                matchesRequestQueueFilter(
+                  {
+                    invalid: !!row.isInvalid,
+                    unverified: isUnverifiedSignupRequest(row, true),
+                  },
+                  observerFilter,
+                ),
               )
               .map((t2, i) => (
                 <RequestCard

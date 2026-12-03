@@ -44,6 +44,11 @@ import {
   requestEmailChange,
   confirmEmailChange,
 } from "~/server/auth/email-change";
+import { completeRequiredProfileInput } from "~/lib/profile-completion";
+import {
+  completeRequiredAccountProfile,
+  getProfileCompletionStatus,
+} from "~/server/profile-completion";
 
 const expectedNotificationLocksSchema = z
   .array(
@@ -694,6 +699,18 @@ export const accountRouter = createTRPCRouter({
       { isolationLevel: "RepeatableRead" },
     ),
   ),
+
+  /** Check whether this account still has incomplete required profile/tutor fields. */
+  profileCompletion: protectedProcedure.query(({ ctx }) =>
+    getProfileCompletionStatus(ctx.db, ctx.session.user.id),
+  ),
+
+  /** Resolve all incomplete required profile/tutor fields atomically from the completion dialog. */
+  completeRequiredProfile: protectedProcedure
+    .input(completeRequiredProfileInput)
+    .mutation(({ ctx, input }) =>
+      completeRequiredAccountProfile(ctx.db, ctx.session.user.id, input),
+    ),
 
   /** The caller's suspension state + their latest appeal — drives the /suspended screen. */
   suspension: protectedProcedure.query(({ ctx }) =>

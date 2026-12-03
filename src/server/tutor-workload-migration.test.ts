@@ -49,15 +49,16 @@ it("migrates inactive tutors to zero and guards every status path, range and sta
       { preferredAssignedBlocks: 0 },
     ]);
     await client.query(`INSERT INTO "Tutor" (id,status) VALUES ('new-active','ACTIVE'), ('new-inactive','OPTED_OUT');
-      INSERT INTO "Tutor" (id,status,"preferredAssignedBlocks") VALUES ('explicit-unset','ACTIVE',NULL)`);
+      INSERT INTO "Tutor" (id,status,"preferredAssignedBlocks") VALUES ('explicit-unset','ACTIVE',NULL), ('explicit-zero','ACTIVE',0)`);
     expect(
       (
         await client.query(
-          `SELECT "preferredAssignedBlocks" FROM "Tutor" WHERE id IN ('new-active','new-inactive','explicit-unset') ORDER BY id`,
+          `SELECT "preferredAssignedBlocks" FROM "Tutor" WHERE id IN ('new-active','new-inactive','explicit-unset','explicit-zero') ORDER BY id`,
         )
       ).rows,
     ).toEqual([
       { preferredAssignedBlocks: null },
+      { preferredAssignedBlocks: 0 },
       { preferredAssignedBlocks: 1 },
       { preferredAssignedBlocks: 0 },
     ]);

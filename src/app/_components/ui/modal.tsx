@@ -128,6 +128,7 @@ export function NativeDialog({
   children,
   onClose,
   busy = false,
+  dismissible = true,
   labelledBy,
   describedBy,
   className,
@@ -138,6 +139,8 @@ export function NativeDialog({
   children: ReactNode | ((busy: boolean) => ReactNode);
   onClose: () => void;
   busy?: boolean;
+  /** Mandatory gates disable Escape/backdrop close while keeping controls interactive. */
+  dismissible?: boolean;
   labelledBy: string;
   describedBy?: string;
   className: string;
@@ -165,7 +168,7 @@ export function NativeDialog({
   // Propagate owned writes upward, never the inherited busy state (which would latch).
   const effectiveBusy = useDialogPending(busy || writes.size > 0);
   const checkingIdentity = useIdentityChecking();
-  const blockClose = effectiveBusy || checkingIdentity;
+  const blockClose = !dismissible || effectiveBusy || checkingIdentity;
   const context = useMemo(
     () => ({ busy: effectiveBusy, register }),
     [effectiveBusy, register],
@@ -276,6 +279,7 @@ export function Modal({
   footer,
   onClose,
   busy = false,
+  dismissible = true,
   wide = false,
   tone = "default",
   returnFocusFallback,
@@ -286,6 +290,7 @@ export function Modal({
   footer: ReactNode;
   onClose: () => void;
   busy?: boolean;
+  dismissible?: boolean;
   wide?: boolean;
   tone?: "default" | "warning";
   returnFocusFallback?: () => HTMLElement | null;
@@ -298,6 +303,7 @@ export function Modal({
       labelledBy={titleId}
       describedBy={description ? descriptionId : undefined}
       busy={busy}
+      dismissible={dismissible}
       tone={tone}
       onClose={onClose}
       returnFocusFallback={returnFocusFallback}

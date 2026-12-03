@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   mutate: vi.fn(),
   refresh: vi.fn(),
   invalidate: vi.fn(),
+  invalidateProfileCompletion: vi.fn(),
   onSuccess: async (): Promise<void> => undefined,
 }));
 vi.mock("next/navigation", () => ({
@@ -26,7 +27,12 @@ vi.mock("~/app/_components/confirm-dialog", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ tutor: { me: { invalidate: state.invalidate } } }),
+    useUtils: () => ({
+      tutor: { me: { invalidate: state.invalidate } },
+      account: {
+        profileCompletion: { invalidate: state.invalidateProfileCompletion },
+      },
+    }),
     tutor: {
       activateAccount: {
         useMutation: (options: { onSuccess: () => Promise<void> }) => {
@@ -75,5 +81,6 @@ it.each([true, false])(
     await act(async () => state.onSuccess());
     expect(state.refresh).toHaveBeenCalledOnce();
     expect(state.invalidate).toHaveBeenCalledOnce();
+    expect(state.invalidateProfileCompletion).toHaveBeenCalledOnce();
   },
 );

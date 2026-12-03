@@ -252,38 +252,46 @@ it.each(["attendance", "patrol"] as const)(
 );
 
 it.each(["attendance", "patrol"] as const)(
-  "rejects a deleted %s room with a useful error and no partial writes",
+  "handles a deleted %s room (rejects patrol; saves attendance without room and holds hours for review)",
   async (kind) => {
     await db.room.delete({ where: { id: legacyRoom } });
     const before = await writes();
-    const request =
-      kind === "attendance"
-        ? caller().tutor.submitAttendance(attendance())
-        : caller().crew.submitPatrol(patrol([generatedRoom, legacyRoom]));
-    await expect(request).rejects.toMatchObject({
-      code: "BAD_REQUEST",
-      message:
-        "A selected room no longer exists. Refresh the room list and select the room used.",
-    });
-    expect(await writes()).toEqual(before);
+    if (kind === "patrol") {
+      await expect(
+        caller().crew.submitPatrol(patrol([generatedRoom, legacyRoom])),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message:
+          "A selected room no longer exists. Refresh the room list and select the room used.",
+      });
+      expect(await writes()).toEqual(before);
+    } else {
+      const saved = await caller().tutor.submitAttendance(attendance());
+      expect(saved.shCount).toBe(0);
+      expect(
+        await db.session.findUniqueOrThrow({ where: { id: saved.id } }),
+      ).toMatchObject({ actualRoomId: null, shFactor: 0, shCount: 0 });
+      expect(
+        await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: saved.id } }),
+      ).toMatchObject({ state: "PENDING", expected: -1 });
+    }
   },
 );
 
-it("validates room existence for a tutor-absent record too", async () => {
-  const before = await writes();
-  await expect(
-    caller().tutor.submitAttendance({
-      ...attendance(),
-      tutorStatus: "TUTOR_ABSENT",
-      tutorAbsentReason: "Synthetic reason",
-      actualRoomId: "unknown-room",
-    }),
-  ).rejects.toMatchObject({
-    code: "BAD_REQUEST",
-    message:
-      "A selected room no longer exists. Refresh the room list and select the room used.",
+it("normalizes an unknown room to null and raises a review flag for a tutor-absent record too", async () => {
+  const saved = await caller().tutor.submitAttendance({
+    ...attendance(),
+    tutorStatus: "TUTOR_ABSENT",
+    tutorAbsentReason: "Synthetic reason",
+    actualRoomId: "unknown-room",
   });
-  expect(await writes()).toEqual(before);
+  expect(saved.shCount).toBe(0);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: saved.id } }),
+  ).toMatchObject({ actualRoomId: null, shFactor: 0, shCount: 0 });
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: saved.id } }),
+  ).toMatchObject({ state: "PENDING", expected: -1 });
 });
 
 it("merges legacy-room attendance, credits once, and replays without duplicate records", async () => {

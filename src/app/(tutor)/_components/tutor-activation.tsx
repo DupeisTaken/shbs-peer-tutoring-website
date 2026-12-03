@@ -24,7 +24,10 @@ export function TutorActivation() {
       // Membership controls and attendance eligibility come from the server page.
       // Refresh that payload as well as the client cache after the applied choice.
       router.refresh();
-      await utils.tutor.me.invalidate();
+      await Promise.all([
+        utils.tutor.me.invalidate(),
+        utils.account.profileCompletion.invalidate(),
+      ]);
     },
   });
 

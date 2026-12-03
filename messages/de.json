@@ -85,7 +85,7 @@
     "chooseLearner": "Lernende Person auswählen",
     "scopeHelp": "Einzeln ändert nur die Sitzung der ausgewählten Person. Alle müssen dem neuesten Gruppenangebot zustimmen.",
     "location": "Ort",
-    "locationUnavailable": "Raum nicht verfügbar. Lade die aktuellen Angaben neu, bevor du zustimmst.",
+    "locationUnavailable": "Raum nicht verfügbar oder nicht zugewiesen (unverbindlich — ein anderer freier Raum kann genutzt werden).",
     "sameRoom": "Geplanten Raum beibehalten",
     "online": "Online",
     "noRoom": "Kein physischer Raum",
@@ -157,7 +157,11 @@
     "automaticRoom": "Vor Ort — Raum automatisch zugewiesen",
     "checkingLocation": "Zeit und Ort werden geprüft…",
     "allocationFailed": "Zeit und Ort konnten nicht bestätigt werden. Prüfe die aktuelle Sitzung, wähle eine andere Zeit oder Online und prüfe den Vorschlag erneut.",
-    "roomReviewHelp": "Der Raum wird beim Senden erneut geprüft. Ist er nicht verfügbar, prüfe eine neue Zuweisung.",
+    "roomReviewHelp": "Raumzuweisungen sind unverbindliche Vorschläge. Falls der Raum belegt ist, kann ein anderer freier Raum oder Ort genutzt werden.",
+    "roomUnavailablePrompt": "Derzeit ist kein Klassenzimmer für diese Zeit frei. Du kannst trotzdem fortfahren—die Sitzung kann in einem anderen Bereich außerhalb der Klassenzimmer oder in einem freien Raum stattfinden.",
+    "oddTimeWarning": "Diese Zeit ({start}–{end}) liegt außerhalb der üblichen Tageszeiten (06:00–22:00). Bestätige, dass du diese Zeit wirklich planen möchtest.",
+    "oddTimeConfirm": "Ich möchte diese Sitzung wirklich für {start}–{end} planen.",
+    "attendanceOddTimeWarning": "Die eingegebene Zeit ({start}–{end}) liegt außerhalb der üblichen Tageszeiten (06:00–22:00). Bestätige, dass du diese Zeit übermitteln möchtest.",
     "tutoringPaused": "Reguläre Nachhilfe pausiert",
     "tutoringPausedHelp": "Dieser reguläre Termin pausiert. Es besteht keine Anwesenheitspflicht. Eine Ausnahme erfordert die ausdrückliche Zustimmung aller Teilnehmenden.",
     "arrangeException": "Ausnahme vereinbaren",
@@ -178,7 +182,24 @@
     "cancellationRequested": "Absage angefragt. Der Zusatztermin bleibt bis zur Einigung geplant.",
     "cancellationRequestedRefreshFailed": "Absage angefragt, aber die Details konnten nicht aktualisiert werden. Nur aktualisieren; die Anfrage nicht erneut senden.",
     "cancellationHelp": "Diese Anfrage betrifft nur den Zusatztermin der ausgewählten Lernpartner. Die wöchentliche Vereinbarung bleibt bestehen.",
-    "cancellationExplicitHelp": "Die Absage erfordert vor Beginn die ausdrückliche Zustimmung aller Beteiligten. Schweigen bedeutet keine Zustimmung zu dieser Absageanfrage."
+    "cancellationExplicitHelp": "Die Absage erfordert vor Beginn die ausdrückliche Zustimmung aller Beteiligten. Schweigen bedeutet keine Zustimmung zu dieser Absageanfrage.",
+    "warningPopupTitle": "Anwesenheitsmeldung bestätigen",
+    "warningPopupIntro": "Du reichst die Anwesenheit für {subjects} ({date} {start}–{end}) ein.",
+    "warningPopupHoldNote": "Wenn du einreichst, werden die Dienststunden dieser Sitzung bis zur Prüfung durch die Verwaltung auf 0 gesetzt, und sowohl du als auch die Verwaltung werden benachrichtigt.",
+    "warningPopupQuestion": "Bist du sicher, dass du einreichen möchtest?",
+    "warningPopupEdit": "Bearbeiten",
+    "warningPopupSubmit": "Einreichen",
+    "warningReason": {
+      "stale_cohort_version": "Der Terminplan dieser Sitzung hat sich während der Eingabe geändert.",
+      "source_changed": "Die zugrunde liegende Gruppenliste oder der Wochenplan hat sich geändert.",
+      "session_date_mismatch": "Das eingereichte Datum oder die Zuordnung weicht von der geplanten Sitzung ab.",
+      "group_needs_repair": "Diese kombinierte Zuordnungsgruppe muss repariert werden.",
+      "room_missing": "Der ausgewählte Raum existiert nicht mehr (wird ohne Raum gespeichert).",
+      "overlapping_attendance": "Diese Sitzung überschneidet sich mit einer anderen gespeicherten Anwesenheit am selben Tag.",
+      "overlapping_attendance_detail": "Diese Sitzung überschneidet sich mit {session}.",
+      "unusual_duration": "Die angegebene Dauer ist ungewöhnlich lang (über 135 Minuten, das 3-Fache einer regulären 45-Minuten-Sitzung).",
+      "roster_mismatch": "Die eingereichte Teilnehmerliste weicht von der aktuellen aktiven Liste ab."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "Öffnung für {name} gespeichert.",
@@ -827,7 +848,7 @@
       "removeSelected": "{name} entfernen"
     },
     "tutors": {
-      "title": "Tutoren",
+      "title": "Tutor-Liste",
       "help": "Die E-Mail eines Tutors verknüpft ihn beim ersten Anmelden mit seinem Login-Konto. Der Benutzername (Standard: Anfangsbuchstabe + Nachname) ist eine alternative Anmeldekennung.",
       "accountMovedNote": "Kontoeinrichtung (Einladungslinks und Anmeldestatus) befindet sich jetzt auf der Seite \"Benutzer & Rollen\".",
       "phFirstName": "Bevorzugter Vorname",
@@ -912,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "Anmeldeanträge (Lernende)",
+      "title": "Anmeldeanträge",
       "help": "Prüfen Sie neue Anfragen, ordnen Sie Fächer zu und verfolgen Sie zugewiesene Schüler.",
       "noTerm": "Zuerst ein Semester anlegen, bevor Anträge zugewiesen werden können.",
       "decline": "Ablehnen",
@@ -952,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "Übersicht",
-        "tutors": "Tutoren",
-        "tutees": "Lernende",
-        "schedulingRecords": "Planung & Aufzeichnungen",
-        "administration": "Verwaltung",
-        "dataRecovery": "Daten & Wiederherstellung"
+        "home": "Start",
+        "toDo": "Prüfliste",
+        "toDoReadOnly": "Anfragen",
+        "people": "Mitglieder",
+        "sessions": "Sitzungen",
+        "setup": "Konfiguration",
+        "reportsData": "Berichte & Daten"
       },
       "links": {
         "dashboard": "Dashboard",
-        "activity": "Aktivität & Anfragen",
-        "history": "Programmgeschichte",
+        "activity": "Aktivität",
         "announcements": "Ankündigungen",
         "program": "Programmeinstellungen",
         "tutorRoster": "Tutor-Liste",
         "tutorApplications": "Tutor-Bewerbungen",
-        "tutorRequests": "Tutor-Statusanträge",
+        "tutorRequests": "Tutor-Status",
         "tutorMeetings": "Tutor-Treffen",
         "serviceHours": "Servicestunden",
         "hourAdjustments": "Stundenanpassungen",
@@ -983,7 +1004,7 @@
         "auditLog": "Aktivitätsprotokoll",
         "usersRoles": "Benutzer & Rollen",
         "registrationCodes": "Registrierungscodes",
-        "tuteeRequests": "Tutee-Entfernungen",
+        "tuteeRequests": "Tutee-Abmeldungen",
         "reports": "Berichte",
         "sessionFlags": "Anwesenheitsmarkierungen",
         "crew": "Rundgang",
@@ -1058,22 +1079,32 @@
         "active": "Aktiv",
         "pending": "Ausstehend",
         "inactive": "Inaktiv"
+      },
+      "needsAttention": {
+        "viewActivity": "Aktivität ansehen →"
       }
     },
     "activity": {
       "title": "Aktivität",
-      "subtitle": "Aktueller Status aller Anfragen im Programm. Jeder Eintrag verlinkt zur zugehörigen Aktionsseite.",
+      "subtitle": "Offene Warteschlangen, die für deine Rolle im Programm verfügbar sind. Jeder Eintrag führt zur Seite, auf der du ihn ansehen oder bearbeiten kannst.",
       "manage": "Verwalten →",
       "counters": {
         "pendingSignups": "Ausstehende Anmeldungen",
-        "openApplications": "Offene Bewerbungen",
-        "cardsToReview": "Zu prüfende Karten",
-        "tutorRequests": "Statusanträge",
-        "recentSurveys": "Aktuelle Umfragen",
-        "tuteeRequests": "Ausstehende Abmeldungen",
-        "sessionFlags": "Anwesenheitsmarkierungen",
-        "crewApplications": "Rundgang-Bewerbungen",
-        "crewRequests": "Rundgang-Anträge"
+        "openApplications": "Tutor-Bewerbungen",
+        "cardsToReview": "Disziplinarkarten",
+        "tutorRequests": "Tutor-Status",
+        "recentSurveys": "Aktuelle Einträge",
+        "tuteeRequests": "Tutee-Abmeldungen",
+        "sessionFlags": "Anwesenheitsmeldungen",
+        "crewApplications": "Crew-Bewerbungen",
+        "crewRequests": "Crew-Status",
+        "unverifiedSignups": "Unbestätigte Anmeldungen",
+        "unmatchedSignups": "Offene Zuordnungen",
+        "signupReviews": "Anmeldeprüfungen",
+        "studentAppeals": "Lernenden-Einsprüche",
+        "accountAppeals": "Konto-Einsprüche",
+        "translationDrafts": "Übersetzungsentwürfe",
+        "approvals": "Verwaltungsaktionen"
       },
       "panels": {
         "tuteeSignups": {
@@ -1097,8 +1128,8 @@
           "tutor": "Tutor"
         },
         "surveys": {
-          "title": "Aktuelle Anwesenheitsumfragen",
-          "empty": "Noch keine Umfragen.",
+          "title": "Aktuelle Anwesenheitseinträge",
+          "empty": "Noch keine Einträge.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1156,7 +1187,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "Servicestunden der Tutoren",
+      "title": "Servicestunden",
       "subtitleMonthly": "Servicestunden pro Tutor.",
       "scope": "Aktuelles Semester · {label}",
       "viewHistory": "Verlauf anzeigen →",
@@ -1445,10 +1476,18 @@
       "empty": "Noch keine Registrierungscodes.",
       "kindField": "Kontotyp",
       "kindTutor": "Tutor",
-      "kindCrew": "Rundgang"
+      "kindCrew": "Rundgang",
+      "filterLabel": "Status der Registrierungscodes",
+      "filter": {
+        "active": "Aktiv",
+        "used": "Verwendet",
+        "inactive": "Inaktiv",
+        "all": "Alle"
+      },
+      "emptyFiltered": "Keine Registrierungscodes entsprechen diesem Filter."
     },
     "tutorRequests": {
-      "title": "Tutor-Statusanträge",
+      "title": "Tutor-Status",
       "help": "Von Tutoren initiierte Mitgliedschaftsänderungen. Austrittsanträge können erst nach einer einwöchigen Wartezeit genehmigt werden; Wiedereintrittsanträge können sofort geprüft werden und werden nach Genehmigung wirksam.",
       "kind": {
         "OPT_OUT": "Austritt",
@@ -1781,7 +1820,7 @@
       "tutorTitle": "Richtlinie für Tutoren"
     },
     "adjustments": {
-      "title": "Stundenanpassungen für Tutoren",
+      "title": "Stundenanpassungen",
       "subtitle": "Zusätzliche Stunden vergeben oder eine Kürzung (Abzug) für einen Tutor in einem bestimmten Monat vornehmen. (Gelbe/rote Karten für Lernende finden sich unter Disziplin der Lernenden.)",
       "form": {
         "tutorPlaceholder": "Tutor…",
@@ -1966,7 +2005,7 @@
       "tableEmpty": "Noch keine Karten."
     },
     "tuteeRequests": {
-      "title": "Abmeldungen & Entfernungen",
+      "title": "Tutee-Abmeldungen",
       "help": "Tutee-Abmeldungen (von einem Tutor übermittelt, mit 7-tägiger Widerrufsfrist) und derzeit entfernte Tutees (freiwillig oder disziplinarisch).",
       "kind": {
         "VOLUNTARY": "Abmeldung",
@@ -2183,7 +2222,8 @@
       },
       "resolved": "Geprüft von {name} · {date}",
       "queued": "Entscheidung zur Genehmigung eingereicht",
-      "refreshFailed": "Die Entscheidung wurde gespeichert. Aktualisieren Sie die Einträge, um den aktuellen Prüfstatus zu sehen."
+      "refreshFailed": "Die Entscheidung wurde gespeichert. Aktualisieren Sie die Einträge, um den aktuellen Prüfstatus zu sehen.",
+      "submissionWarningFallback": "Anwesenheit mit Prüfhinweisen eingereicht (Stunden bis zur Prüfung auf 0 gesetzt)."
     },
     "landing": {
       "pageAddress": "Seitenadresse",
@@ -3530,6 +3570,13 @@
     "current": "Current Request",
     "processed": "Geschlossen",
     "notFlaggedInvalid": "Nicht als ungültig markiert",
+    "requestFilterLabel": "Anfragenfilter",
+    "requestFilter": {
+      "open": "Offen",
+      "unverified": "Nicht verifiziert",
+      "invalid": "Ungültig",
+      "all": "Alle"
+    },
     "loading": "Loading requests…",
     "noActive": "You have no active confirmed request for this quarter. Check your email if you have just submitted.",
     "newRequest": "Submit a new request",
@@ -5168,7 +5215,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count} ausstehend"
   },
   "tuteePortal": {
     "weeklyArrangements": "Wöchentliche Vereinbarungen",
@@ -5494,7 +5542,7 @@
     "requirementsHelp": "Feldanforderungen und E-Mail-Einstellungen"
   },
   "courseGroups": {
-    "title": "Subjects & Levels",
+    "title": "Fächer & Niveaus",
     "intro": "Configure a subject group once, then choose the levels it offers.",
     "levels": "Level scale",
     "direction": "Beginner → Advanced",
@@ -5951,7 +5999,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "Unbestätigt",
+    "invalid": "Ungültig",
+    "emptyUnverified": "Keine unbestätigten Tutee-Einträge vorhanden.",
+    "emptyInvalid": "Keine ungültigen Tutee-Einträge vorhanden."
   },
   "schoolDeparture": {
     "reportTransfer": "Ich habe die Schule gewechselt",
@@ -7207,11 +7259,10 @@
     "savedPreference": "Preferred sessions: {count}",
     "draftPreference": "Gewählte Präferenz: {count}",
     "choices": "Auswahl der gewünschten Sitzungsanzahl",
-    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred; Clear preference leaves it unset.",
+    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred.",
     "save": "Save preference",
     "saving": "Saving…",
     "cancel": "Cancel",
-    "clear": "Clear preference",
     "saved": "Preference saved.",
     "reload": "Reload saved preference",
     "retry": "Retry refresh",
@@ -7715,7 +7766,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "Datenbankeinträge",
-    "title": "Datenbankinspektor",
+    "title": "Datenbankeinträge",
     "intro": "Gespeicherte Datensätze zur Wiederherstellung identifizieren. Dieser Bereich ist schreibgeschützt; sensible Felder und nicht unterstützte Tabellen bleiben gesperrt.",
     "rawHelp": "Dies sind zulässige gespeicherte Werte. Ausgelassene Felder werden nicht rekonstruiert.",
     "reference": "CLI-Datensatzreferenz",
@@ -8872,5 +8923,35 @@
     },
     "authorityRequired": "Prüfen Sie vor dem Wiederholen den Kontozugriff erneut oder stoppen Sie die Anfrage.",
     "noRequests": "Für dieses Konto sind keine Übersetzungsanfragen gespeichert."
+  },
+  "profileCompletion": {
+    "title": "Erforderliche Angaben vervollständigen",
+    "description": "In deinem Konto fehlen erforderliche Angaben. Fülle alle folgenden Abschnitte aus, bevor du fortfährst.",
+    "progress": "{ready} von {total} erforderlichen Angaben bereit",
+    "allReady": "Alle erforderlichen Angaben sind bereit",
+    "sectionRequired": "Erforderlich",
+    "sectionReady": "Bereit",
+    "usernameHelp": "Verwende 1–64 Buchstaben oder Ziffern. Du kannst dich mit diesem Benutzernamen oder deiner E-Mail-Adresse anmelden.",
+    "usernameInvalid": "Verwende nur Buchstaben und Ziffern ohne Leerzeichen.",
+    "previousAcademics": "Zuvor bestätigt: Klasse {grade} ({year}). Bestätige deinen Status für {currentYear}.",
+    "availabilityHelp": "Wähle die wöchentlichen Zeitfenster aus, in denen du Nachhilfe geben kannst.",
+    "slotsSelected": "{count, plural, one {# Zeitfenster ausgewählt} other {# Zeitfenster ausgewählt}}",
+    "selectAtLeastOneSlot": "Wähle mindestens ein Zeitfenster aus.",
+    "selectPreferredSessions": "Wähle deine bevorzugte Anzahl wöchentlicher Sitzungen aus.",
+    "proceed": "Weiter",
+    "saving": "Wird gespeichert…",
+    "reload": "Neu laden",
+    "reloadFailed": "Kontodaten konnten nicht neu geladen werden. Versuche es erneut.",
+    "refreshFailed": "Gespeichert, aber die Seite konnte nicht aktualisiert werden. Versuche es erneut.",
+    "retryRefresh": "Aktualisierung wiederholen",
+    "loadError": "Erforderliche Kontodaten konnten nicht geprüft werden. Versuche es erneut.",
+    "retry": "Erneut versuchen",
+    "sections": {
+      "username": "Benutzername",
+      "name": "Name",
+      "academics": "Schuldaten",
+      "availability": "Zeitliche Verfügbarkeit",
+      "preferredSessions": "Bevorzugte Sitzungen"
+    }
   }
 }

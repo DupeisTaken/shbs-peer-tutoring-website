@@ -4,14 +4,17 @@ import { TRPCError } from "@trpc/server";
 import type { Prisma } from "../../../generated/prisma";
 import {
   plannedWindow,
+  isOddSessionTime,
   SESSION_REFRESH_BOUNDARY_ERROR,
   planningWeeks,
   addPlanningDays,
   responseDeadline,
   oneNegotiationAction,
   resolvePlanningCalendarDay,
+  type AttendanceSubmissionWarning,
   type PlanningTime,
 } from "~/lib/session-planning";
+export type { AttendanceSubmissionWarning } from "~/lib/session-planning";
 import {
   participantKeys,
   participantsOverlap,
@@ -851,6 +854,7 @@ async function validateTarget(
   sharingSource = false,
   publication?: PublicationValidationSnapshot,
   previewKind?: "RESCHEDULE" | "EXTRA",
+  checkRoomOccupancy = false,
 ) {
   let window: ReturnType<typeof plannedWindow>;
   try {
@@ -875,8 +879,12 @@ async function validateTarget(
     !(publication
       ? publication.roomExists
       : await tx.room.findUnique({ where: { id: window.roomId } }))
-  )
-    fail("That room no longer exists.");
+  ) {
+    // Room assignments are non-binding: a removed room falls back to an unassigned space
+    // rather than blocking scheduling, while room-preference previews skip missing rooms.
+    if (checkRoomOccupancy) fail("That room no longer exists.", "CONFLICT");
+    window = { ...window, roomId: null };
+  }
   const currentRequest = excludeRequestId
     ? await tx.sessionPlanningRequest.findUnique({
         where: { id: excludeRequestId },
@@ -1007,7 +1015,7 @@ async function validateTarget(
     )
       continue;
     if (
-      (window.roomId && cohort.roomId === window.roomId) ||
+      (checkRoomOccupancy && window.roomId && cohort.roomId === window.roomId) ||
       participantsOverlap(
         cohort.plan.tutorId,
         cohort.participants.map((row) => row.tuteeId),
@@ -1047,7 +1055,7 @@ async function validateTarget(
       offer?.startsAt &&
       offer.startsAt < window.endsAt &&
       offer.endsAt > window.startsAt &&
-      ((window.roomId && offer.roomId === window.roomId) ||
+      ((checkRoomOccupancy && window.roomId && offer.roomId === window.roomId) ||
         participantsOverlap(
           hold.plan.tutorId,
           ids(hold.participantIds),
@@ -1059,7 +1067,7 @@ async function validateTarget(
       );
   }
   // Recurring room bans and allowed-slot restrictions govern weekly pairing
-  // scheduling only; one-off dated sessions and reschedules check physical occupancy.
+  // scheduling only; one-off dated sessions and reschedules treat room assignments as non-binding.
   const recurringCandidates = recurring.filter((pairing) => {
     if (pairing.startMin + 45 <= window.startMin) return false;
     const own =
@@ -1091,7 +1099,7 @@ async function validateTarget(
   for (const pairing of recurringCandidates) {
     if (materialized.has(pairing.id)) continue;
     if (
-      (window.roomId && pairing.roomId === window.roomId) ||
+      (checkRoomOccupancy && window.roomId && pairing.roomId === window.roomId) ||
       participantsOverlap(
         pairing.tutorId,
         pairing.tutees.map((row) => row.tuteeId),
@@ -2410,8 +2418,9 @@ async function finishAgreement(
     await closeRequest(tx, request, "ACCEPTED", "cancelled", now);
     return;
   }
+  let resolvedRoomId = offer.roomId;
   try {
-    await validateTarget(
+    const validated = await validateTarget(
       tx,
       request.plan,
       offer,
@@ -2421,6 +2430,7 @@ async function finishAgreement(
       request.id,
       now,
     );
+    resolvedRoomId = validated.roomId;
   } catch (error) {
     if (!(error instanceof TRPCError)) throw error;
     await closeRequest(tx, request, "STALE", "stale", now);
@@ -2480,7 +2490,7 @@ async function finishAgreement(
             date: offer.date,
             startMin: offer.startMin,
             endMin: offer.endMin,
-            roomId: offer.roomId,
+            roomId: resolvedRoomId,
             online: offer.online,
             status: "SCHEDULED",
             id: { not: source.id },
@@ -2493,7 +2503,7 @@ async function finishAgreement(
     endMin: offer.endMin,
     startsAt: offer.startsAt,
     endsAt: offer.endsAt,
-    roomId: offer.roomId,
+    roomId: resolvedRoomId,
     online: offer.online,
   };
   const cohort =
@@ -2914,24 +2924,29 @@ export async function previewSessionLocation(
           scope === "ALL" ? roster : requestedId ? [requestedId] : [];
         if (!people.length)
           return fail("Select a current learner in this dated session.");
-        const pending = await tx.sessionPlanningRequest.findMany({
-          where: {
-            planId: cohort.planId,
-            status: { in: ["PENDING", "SPLIT_REQUESTED"] },
-          },
-        });
-        if (
-          pending.some((row) =>
-            ids(row.participantIds).some((id) => people.includes(id)),
+        // Multiple EXTRA requests may be queued concurrently; time-overlap holds
+        // are enforced below by validateTarget. Only non-EXTRA requests block duplicates.
+        if (kind !== "EXTRA") {
+          const pending = await tx.sessionPlanningRequest.findMany({
+            where: {
+              planId: cohort.planId,
+              kind: { not: "EXTRA" },
+              status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+            },
+          });
+          if (
+            pending.some((row) =>
+              ids(row.participantIds).some((id) => people.includes(id)),
+            )
           )
-        )
-          return fail(
-            "A scheduling request is already open for these learners.",
-            "CONFLICT",
-          );
+            return fail(
+              "A scheduling request is already open for these learners.",
+              "CONFLICT",
+            );
+        }
       }
       await ensureWritable(tx, cohort, input.expectedVersion, now, true);
-      const validate = (roomId: string | null) =>
+      const validate = (roomId: string | null, checkRoomOccupancy: boolean) =>
         validateTarget(
           tx,
           cohort.plan,
@@ -2945,10 +2960,20 @@ export async function previewSessionLocation(
           false,
           undefined,
           kind,
+          checkRoomOccupancy,
         );
+      const oddTime = isOddSessionTime(input.startMin);
+      // Validate time, term, refresh boundary and participant overlaps first so
+      // participant conflicts surface directly rather than looking like a room shortage.
+      await validate(null, false);
       if (input.online) {
-        await validate(null);
-        return { roomId: null, roomName: null, online: true };
+        return {
+          roomId: null,
+          roomName: null,
+          online: true,
+          roomUnavailable: false,
+          oddTime,
+        };
       }
       const rooms = await tx.room.findMany({
         orderBy: [{ programOrder: "asc" }, { name: "asc" }, { id: "asc" }],
@@ -2962,17 +2987,28 @@ export async function previewSessionLocation(
       ];
       for (const room of candidates) {
         try {
-          await validate(room.id);
-          return { roomId: room.id, roomName: room.name, online: false };
+          await validate(room.id, true);
+          return {
+            roomId: room.id,
+            roomName: room.name,
+            online: false,
+            roomUnavailable: false,
+            oddTime,
+          };
         } catch (error) {
           if (!(error instanceof TRPCError) || error.code !== "CONFLICT")
             throw error;
         }
       }
-      return fail(
-        "No room is available for this session. Choose another time or Online.",
-        "CONFLICT",
-      );
+      // Room assignments are non-binding: allow proceeding without an assigned
+      // classroom and prompt the tutor/tutee to arrange another space if needed.
+      return {
+        roomId: null,
+        roomName: null,
+        online: false,
+        roomUnavailable: true,
+        oddTime,
+      };
     },
     { isolationLevel: "RepeatableRead" },
   );
@@ -3020,14 +3056,14 @@ export async function suggestSessionTime(
           sourceVersion: cohort.version,
           date: input.date,
           startMin: input.startMin,
-          roomId: input.online ? null : input.roomId,
+          roomId: input.online ? null : window.roomId,
           online: input.online,
         },
       });
       const audience = await recipients(tx, cohort.plan, [participant.tuteeId]);
-      const room = input.roomId
+      const room = window.roomId
         ? await tx.room.findUnique({
-            where: { id: input.roomId },
+            where: { id: window.roomId },
             select: { name: true },
           })
         : null;
@@ -3111,6 +3147,7 @@ export async function proposeSessionCancellation(
         const pending = await tx.sessionPlanningRequest.findMany({
           where: {
             planId: cohort.planId,
+            kind: { not: "EXTRA" },
             status: { in: ["PENDING", "SPLIT_REQUESTED"] },
           },
         });
@@ -3178,21 +3215,26 @@ export async function proposeSession(
             : [];
       if (!people.length)
         return fail("Select a current learner in this dated session.");
-      const pending = await tx.sessionPlanningRequest.findMany({
-        where: {
-          planId: cohort.planId,
-          status: { in: ["PENDING", "SPLIT_REQUESTED"] },
-        },
-      });
-      if (
-        pending.some((row) =>
-          ids(row.participantIds).some((id) => people.includes(id)),
+      // Multiple EXTRA requests may be queued concurrently; makeOffer/validateTarget
+      // enforces that none of their time windows overlap for the tutor or learners.
+      if (input.kind !== "EXTRA") {
+        const pending = await tx.sessionPlanningRequest.findMany({
+          where: {
+            planId: cohort.planId,
+            kind: { not: "EXTRA" },
+            status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+          },
+        });
+        if (
+          pending.some((row) =>
+            ids(row.participantIds).some((id) => people.includes(id)),
+          )
         )
-      )
-        return fail(
-          "A scheduling request is already open for these learners.",
-          "CONFLICT",
-        );
+          return fail(
+            "A scheduling request is already open for these learners.",
+            "CONFLICT",
+          );
+      }
       const request = await tx.sessionPlanningRequest.create({
         data: {
           planId: cohort.planId,
@@ -3730,6 +3772,8 @@ function projectAgendaCohort(
         roster.length > 0 &&
         row.status === "SCHEDULED" &&
         row.endsAt <= now,
+      // Attendance opens as soon as the planned session's school day begins (blocked on prior days)
+      // and is restricted to scheduled, unrecorded sessions.
       canRecordAttendance:
         !row.refreshSuppressed &&
         !history &&
@@ -3739,7 +3783,7 @@ function projectAgendaCohort(
         roster.length > 0 &&
         sorted.length > 0 &&
         row.status === "SCHEDULED" &&
-        row.endsAt <= now,
+        row.date <= programDateKey(now, row.plan.timeZone),
     },
   ];
 }
@@ -4228,31 +4272,37 @@ export function resolvePlanningTimetableDay(
   return resolvePlanningCalendarDay(date, overrides);
 }
 
-/** Attendance uses the effective dated roster, never the whole recurring assignment roster. */
+/** Attendance uses the effective dated roster, never the whole recurring assignment roster.
+ * Unscheduled sessions and dates before the planned session day are blocked; same-day
+ * submissions are allowed without time warnings, while factual/drift anomalies collect warnings. */
 export async function sessionAttendanceContext(
   tx: TransactionDb,
   actor: Actor,
   cohortId: string,
   expectedVersion?: number,
   now = new Date(),
+  lock = true,
 ) {
-  await lockSessionPlanning(tx);
+  if (lock) await lockSessionPlanning(tx);
   const cohort = await loadCohort(tx, cohortId);
   await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id);
-  if (expectedVersion !== undefined && cohort.version !== expectedVersion)
+  if (
+    cohort.status !== "SCHEDULED" ||
+    cohort.refreshSuppressed ||
+    sessionRefreshSuppressed(
+      cohort,
+      (await readSessionRefreshSchedules(tx)).get(cohort.plan.termId),
+      now,
+    )
+  )
     return fail(
-      "The dated session changed. Reload before recording attendance.",
+      "Attendance cannot be submitted for an unscheduled or cancelled session.",
       "CONFLICT",
     );
-  if (cohort.status !== "SCHEDULED" || cohort.refreshSuppressed ||
-    sessionRefreshSuppressed(cohort, (await readSessionRefreshSchedules(tx)).get(cohort.plan.termId), now) || cohort.endsAt > now)
+  const schoolToday = programDateKey(now, cohort.plan.timeZone);
+  if (cohort.date > schoolToday)
     return fail(
-      "Attendance is available after this scheduled session ends.",
-      "CONFLICT",
-    );
-  if (!(await sourceIsCurrent(tx, cohort.plan, true)))
-    return fail(
-      "The session roster or assignments changed. Ask management to review this dated record.",
+      "Attendance is available starting on the planned session date.",
       "CONFLICT",
     );
   if (await tx.session.count({ where: { planningCohortId: cohort.id } }))
@@ -4268,8 +4318,16 @@ export async function sessionAttendanceContext(
   if (await readRegularTutoringPausedAt(tx, cohort.date, cohort.startsAt)) {
     const retained = await retainedPauseParticipants(tx, cohort.plan, cohort);
     if (participants.some((person) => !retained.has(person.tuteeId)))
-      return fail("This tutoring date required explicit agreement before attendance could be recorded.", "CONFLICT");
+      return fail(
+        "This tutoring date required explicit agreement before attendance could be recorded.",
+        "CONFLICT",
+      );
   }
+  const warnings: AttendanceSubmissionWarning[] = [];
+  if (expectedVersion !== undefined && cohort.version !== expectedVersion)
+    warnings.push("stale_cohort_version");
+  if (!(await sourceIsCurrent(tx, cohort.plan, true)))
+    warnings.push("source_changed");
   const assignments = cohort.plan.assignments
     .map((row) => ({
       pairingId: row.pairingId,
@@ -4313,6 +4371,7 @@ export async function sessionAttendanceContext(
     primaryPairingId: assignments[0]!.pairingId,
     pairingIds: assignments.map((row) => row.pairingId),
     assignments,
+    warnings,
   };
 }
 

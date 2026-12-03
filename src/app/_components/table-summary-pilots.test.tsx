@@ -100,11 +100,15 @@ vi.mock("next-intl/server", () => ({
   }),
   getTranslations: async () => (key: string) => key,
 }));
+vi.mock("../(admin)/admin/dashboard-triage", () => ({
+  renderDashboardNeedsAttention: async () => null,
+}));
 vi.mock("~/trpc/server", () => ({
   api: {
     admin: {
       pairings: async () => mocks.pairings,
       tutees: async () => [],
+      pendingSignupCount: async () => ({ count: 0 }),
       sessions: async () => mocks.sessions,
       crewSummary: async () => ({}),
       periodSummary: async () => ({

@@ -612,15 +612,29 @@ it.each(["submit", "correct"] as const)(
     }
     await roomWriter;
     await editing;
-    expect(await attempted).toMatchObject({ code: "CONFLICT" });
-    expect(await db.session.count()).toBe(1);
+    if (kind === "correct") {
+      expect(await attempted).toMatchObject({ code: "CONFLICT" });
+      expect(await db.session.count()).toBe(1);
+    } else {
+      // Submitting attendance after waiting for catalogue propagation detects the
+      // new overlap and holds the submitted session at 0 hours pending admin review.
+      expect(await attempted).toBeNull();
+      expect(await db.session.count()).toBe(2);
+      const flagged = await db.sessionFlag.findFirstOrThrow({
+        where: { state: "PENDING" },
+        include: { session: true },
+      });
+      expect(flagged.expected).toBe(-1);
+      expect(flagged.session.shFactor).toBe(0);
+      expect(flagged.session.shCount).toBe(0);
+    }
     expect(
       await db.session.findUniqueOrThrow({ where: { id: "primary" } }),
     ).toMatchObject({ endMin: 1020, shCount: 4 });
   },
 );
 
-it("attendance cannot save stale catalogue defaults read before a waiting slot edit", async () => {
+it("attendance flags stale catalogue defaults read before a waiting slot edit and holds hours at 0", async () => {
   const entered = signal();
   const release = signal();
   const roomWriter = db.$transaction(async (tx) => {
@@ -656,8 +670,15 @@ it("attendance cannot save stale catalogue defaults read before a waiting slot e
   }
   await roomWriter;
   await editing;
-  expect(await attempted).toMatchObject({ code: "CONFLICT" });
-  expect(await db.session.count()).toBe(0);
+  expect(await attempted).toBeNull();
+  const saved = await db.session.findFirstOrThrow();
+  expect(saved.shFactor).toBe(0);
+  expect(saved.shCount).toBe(0);
+  const flag = await db.sessionFlag.findUniqueOrThrow({
+    where: { sessionId: saved.id },
+  });
+  expect(flag.state).toBe("PENDING");
+  expect(flag.expected).toBe(-1);
 });
 
 async function coordinatorCaller() {
