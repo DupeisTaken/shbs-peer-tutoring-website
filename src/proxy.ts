@@ -14,6 +14,8 @@ import {
   recoverInvalidSession,
   withoutSessionRefreshCookies,
 } from "~/server/auth/session-recovery";
+import { isHealthProbeRequest } from "~/server/health-probe";
+import { withInFlightRequest } from "~/server/shutdown";
 
 // Next 16 Proxy runs in Node: reject revoked credentials before page rendering and clear
 // stale cookies here, where response cookies are writable. The `authorized`
@@ -46,27 +48,35 @@ export default async function proxy(
     )
   )
     return NextResponse.next();
-  const recovery = await recoverInvalidSession(
-    request,
-    runtimeAuthConfig.secret,
-    (token) => isSessionCurrent(db, token),
-  );
-  if (recovery) return recovery;
-  if (request.nextUrl.pathname.startsWith("/api/")) return NextResponse.next();
-  const response = await authenticatePage(request, event);
-  if (
-    response &&
-    request.nextUrl.pathname === "/signin" &&
-    request.cookies.has(SESSION_RECOVERY_COOKIE)
-  ) {
-    // The sign-in render still reads the incoming marker, then the response
-    // consumes it so a later voluntary sign-out has no stale recovery notice.
-    response.headers.append(
-      "set-cookie",
-      `${SESSION_RECOVERY_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+  // Bodyless GET /api/trpc/health readiness probes bypass shutdown in-flight
+  // tracking and DB-backed session recovery, preserving probeHealth()'s
+  // bounded timeout, coalescing, caching, and immediate 503 during drain.
+  if (isHealthProbeRequest(request)) return NextResponse.next();
+  return withInFlightRequest(async () => {
+    const recovery = await recoverInvalidSession(
+      request,
+      runtimeAuthConfig.secret,
+      (token) => isSessionCurrent(db, token),
     );
-  }
-  return response ? withoutSessionRefreshCookies(response, request) : response;
+    if (recovery) return recovery;
+    if (request.nextUrl.pathname.startsWith("/api/")) return NextResponse.next();
+    const response = await authenticatePage(request, event);
+    if (
+      response &&
+      request.nextUrl.pathname === "/signin" &&
+      request.cookies.has(SESSION_RECOVERY_COOKIE)
+    ) {
+      // The sign-in render still reads the incoming marker, then the response
+      // consumes it so a later voluntary sign-out has no stale recovery notice.
+      const secureFlag =
+        request.nextUrl.protocol === "https:" ? "; Secure" : "";
+      response.headers.append(
+        "set-cookie",
+        `${SESSION_RECOVERY_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
+      );
+    }
+    return response ? withoutSessionRefreshCookies(response, request) : response;
+  });
 }
 
 export const config = {

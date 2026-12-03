@@ -58,6 +58,12 @@ function fixture(t, options = {}) {
   for (const command of ["bash", "dirname", "mkdir", "rm", "rmdir", "awk", "find"]) {
     stubs[command] = `#!/bin/bash\nexec /usr/bin/${command} "$@"\n`;
   }
+  stubs.timeout = `#!/bin/bash
+[[ $# -ge 3 && "$1" = -- && "$2" =~ ^[0-9]+$ ]] || exit 89
+printf '%s %s\\n' "$2" "$3" >> timeouts.log
+shift 2
+exec "$@"
+`;
   stubs.date = `#!/bin/bash
 [[ $# = 1 && "$1" = +%Y%m%d-%H%M%S ]] || exit 90
 printf '${timestamp}\\n'
@@ -124,8 +130,8 @@ if [[ "$SCENARIO" = current-old ]]; then /usr/bin/touch -t 200001010000 "$4"; fi
     const contract = tool === "rclone"
       ? '[[ $# = 3 && "$1" = copy && "$3" = fixture:daily ]]; file="$2"'
       : tool === "aws"
-        ? '[[ $# = 4 && "$1" = s3 && "$2" = cp && "$4" = s3://fixture/daily/ ]]; file="$3"'
-        : '[[ $# = 2 && "$2" = fixture@invalid.example:/daily/ ]]; file="$1"';
+        ? '[[ $# = 4 && "$1" = s3 && "$2" = cp && "$4" = "s3://fixture/daily/${3##*/}" ]]; file="$3"'
+        : '[[ $# = 7 && "$1" = -o && "$2" = BatchMode=yes && "$3" = -o && "$4" = ConnectTimeout=30 && "$5" = -- && "$7" = fixture@invalid.example:/daily/ ]]; file="$6"';
     stubs[tool] = `#!/bin/bash
 set -e
 ${contract}
@@ -444,4 +450,28 @@ test("abrupt interruption leaves a fail-closed lock and retry never sweeps its a
   assert.match(retry.stderr, /Inspect the owner before retrying/);
   assert.deepEqual(readdirSync(lock).map((name) => [name, readFileSync(path.join(lock, name))]), artifacts);
   assert.deepEqual(f.files(), [oldName]);
+});
+
+test("parses .env without executing shell commands, normalizes S3 URI without trailing slash, and wraps dump/uploads in timeout", (t) => {
+  const f = fixture(t, { uploads: ["rclone", "aws", "scp"] });
+  const envFile = path.join(f.directory, ".env");
+  const marker = path.join(f.directory, "injected-marker");
+  writeFileSync(
+    envFile,
+    readFileSync(envFile, "utf8")
+      .replace("s3://fixture/daily/", "s3://fixture/daily") +
+      `UNRELATED=$(/usr/bin/touch "${marker}")\n` +
+      `BACKUP_UNUSED='$(/usr/bin/touch "${marker}")'\n`,
+  );
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(marker), false, ".env must never be executed as shell code");
+  const timeouts = readFileSync(path.join(f.directory, "timeouts.log"), "utf8").trim().split(/\r?\n/);
+  assert.deepEqual(timeouts, [
+    "3600 docker",
+    "1800 rclone",
+    "1800 aws",
+    "1800 scp",
+  ]);
+  assertClean(f);
 });

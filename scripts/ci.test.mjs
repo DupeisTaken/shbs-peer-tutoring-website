@@ -669,7 +669,10 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
   assert.equal(publish.permissions.packages, "write");
   for (const job of [checks, tests, image, verify])
     assert.equal(job.permissions?.packages, undefined);
-  assert.equal(workflow.concurrency["cancel-in-progress"], true);
+  assert.equal(
+    workflow.concurrency["cancel-in-progress"],
+    "${{ github.ref != 'refs/heads/main' }}",
+  );
   assert.match(
     workflow.concurrency.group,
     /github\.workflow.*pull_request\.number.*github\.ref/,

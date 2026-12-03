@@ -379,38 +379,256 @@ test("production Compose publishes only the public web proxy", () => {
   assert.equal(services.app.ports, undefined);
   assert.equal(services.db.ports, undefined);
   assert.deepEqual(services.caddy.ports, ["80:80", "443:443", "443:443/udp"]);
+  assert.ok(services.app.healthcheck, "app service must declare a healthcheck");
+  assert.ok(
+    Array.isArray(services.app.healthcheck.test) &&
+      services.app.healthcheck.test.some((part) =>
+        String(part).includes("/api/trpc/health"),
+      ),
+    "app healthcheck must probe /api/trpc/health",
+  );
+  assert.equal(services.app.stop_grace_period, "20s");
+  assert.equal(services.app.environment?.NEXT_MANUAL_SIG_HANDLE, "1");
+  const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
+  assert.match(entrypoint, /^export NEXT_MANUAL_SIG_HANDLE=/m);
+  assert.equal(
+    services.caddy.depends_on?.app?.condition,
+    "service_healthy",
+  );
   for (const service of Object.values(services))
     assert.notEqual(service.network_mode, "host");
+});
+
+test("production Compose enforces bounded log rotation and least-privilege service hardening", () => {
+  const { services } = yaml.load(
+    readFileSync(path.join(root, "docker-compose.yml"), "utf8"),
+  );
+  for (const name of ["app", "db", "caddy"]) {
+    const logging = services[name]?.logging;
+    assert.equal(
+      logging?.driver,
+      "json-file",
+      `${name} service must configure json-file logging driver`,
+    );
+    assert.equal(
+      typeof logging?.options?.["max-size"],
+      "string",
+      `${name} service must set bounded logging max-size`,
+    );
+    assert.match(
+      logging.options["max-size"],
+      /^[1-9]\d*[kmg]$/i,
+      `${name} service logging max-size must be a positive size`,
+    );
+    assert.match(
+      String(logging?.options?.["max-file"] ?? ""),
+      /^[1-9]\d*$/,
+      `${name} service must set a positive logging max-file count`,
+    );
+    assert.ok(
+      Array.isArray(services[name]?.security_opt) &&
+        services[name].security_opt.includes("no-new-privileges:true"),
+      `${name} service must enforce security_opt no-new-privileges:true`,
+    );
+  }
+  assert.deepEqual(
+    services.app.cap_drop,
+    ["ALL"],
+    "app service must drop all Linux capabilities",
+  );
+  assert.deepEqual(
+    services.caddy.cap_drop,
+    ["ALL"],
+    "caddy service must drop all Linux capabilities",
+  );
+  assert.deepEqual(
+    services.caddy.cap_add,
+    ["NET_BIND_SERVICE"],
+    "caddy service must retain only NET_BIND_SERVICE to bind ports 80/443",
+  );
+});
+
+test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and exec server handoff", () => {
+  const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
+  assert.equal(entrypoint.includes("\r"), false, "entrypoint.sh must use LF line endings");
+  assert.match(entrypoint, /^#!\/bin\/sh\n/);
+  assert.match(entrypoint, /^set -e$/m);
+  assert.match(entrypoint, /^node node_modules\/prisma\/build\/index\.js migrate deploy$/m);
+  assert.match(entrypoint, /^exec node server\.js\s*$/m);
 });
 
 test("proxy policy preserves the single client-IP overwrite and separates enforced CSP from observation", () => {
   // These are config invariants, not a substitute for Caddy adaptation and live responses.
   const caddy = readFileSync(path.join(root, "Caddyfile"), "utf8");
+  assert.match(caddy, /request_body\s*\{\s*max_size\s+10MB\s*\}/);
   assert.equal(
     caddy.match(/header_up X-Signup-Client-IP \{remote_host\}/g)?.length,
     1,
   );
   assert.doesNotMatch(caddy, /header_up [+-]X-Signup-Client-IP/);
+  assert.equal(
+    caddy.match(/header_up X-Real-IP \{remote_host\}/g)?.length,
+    1,
+  );
+  assert.doesNotMatch(caddy, /header_up [+-]X-Real-IP/);
+  assert.equal(
+    caddy.match(/header_up X-Forwarded-For \{remote_host\}/g)?.length,
+    1,
+  );
+  assert.doesNotMatch(caddy, /header_up [+-]X-Forwarded-For/);
+  assert.match(caddy, /replace token REDACTED/);
+  assert.match(caddy, /path_regexp\s+\/reports\/service-hours\/\.\*/);
   assert.match(caddy, /header \{\s+defer/);
   assert.match(caddy, /Strict-Transport-Security "max-age=86400"/);
   assert.match(caddy, /X-Content-Type-Options "nosniff"/);
-  assert.match(caddy, /Referrer-Policy "strict-origin-when-cross-origin"/);
+  assert.match(caddy, /\?Referrer-Policy "strict-origin-when-cross-origin"/);
   assert.match(caddy, /X-Frame-Options "DENY"/);
   assert.match(
     caddy,
-    /Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"/,
+    /\?Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"/,
+  );
+  const securityHeadersProbe = readFileSync(
+    path.join(root, "scripts", "test-security-headers.mjs"),
+    "utf8",
+  );
+  const deploymentGuide = readFileSync(
+    path.join(root, "docs", "guides", "deployment.md"),
+    "utf8",
+  );
+  const policySectionMatch =
+    /### Browser response policy and rollout\r?\n([\s\S]*?)\r?\n## /.exec(
+      deploymentGuide,
+    );
+  assert.ok(
+    policySectionMatch,
+    "docs/guides/deployment.md must document the browser response policy section",
+  );
+  const policySection = policySectionMatch[1];
+  const enforcedHeaders = [
+    {
+      name: "Strict-Transport-Security",
+      caddyPattern: /Strict-Transport-Security "([^"]+)"/,
+      probePattern: /h\.get\("strict-transport-security"\),\s*"([^"]+)"/,
+      docPattern: /\| HTTPS\/HSTS \|[^|\n]*`(max-age=[^`]+)`/,
+    },
+    {
+      name: "X-Content-Type-Options",
+      caddyPattern: /X-Content-Type-Options "([^"]+)"/,
+      probePattern: /h\.get\("x-content-type-options"\),\s*"([^"]+)"/,
+      docPattern: /`X-Content-Type-Options:\s*([^`]+)`/,
+    },
+    {
+      name: "Referrer-Policy",
+      caddyPattern: /\?Referrer-Policy "([^"]+)"/,
+      probePattern: /h\.get\("referrer-policy"\),\s*"([^"]+)"/,
+      docPattern: /`Referrer-Policy:\s*([^`]+)`/,
+    },
+    {
+      name: "X-Frame-Options",
+      caddyPattern: /X-Frame-Options "([^"]+)"/,
+      probePattern: /h\.get\("x-frame-options"\),\s*"([^"]+)"/,
+      docPattern: /`X-Frame-Options:\s*([^`]+)`/,
+    },
+    {
+      name: "Content-Security-Policy",
+      caddyPattern: /\?Content-Security-Policy "([^"]+)"/,
+      probePattern: /h\.get\("content-security-policy"\),\s*"([^"]+)"/,
+      docPattern: /\| Framing\/context \|[^|\n]*Enforced `([^`]+)`/,
+    },
+  ];
+  for (const { name, caddyPattern, probePattern, docPattern } of enforcedHeaders) {
+    const caddyMatch = caddyPattern.exec(caddy);
+    assert.ok(caddyMatch, `Caddyfile must declare enforced ${name}`);
+    const probeMatch = probePattern.exec(securityHeadersProbe);
+    assert.ok(
+      probeMatch,
+      `scripts/test-security-headers.mjs must assert ${name}`,
+    );
+    const docMatch = docPattern.exec(policySection);
+    assert.ok(docMatch, `docs/guides/deployment.md must document ${name}`);
+    assert.equal(
+      probeMatch[1],
+      caddyMatch[1],
+      `scripts/test-security-headers.mjs must match Caddyfile for ${name}`,
+    );
+    assert.equal(
+      docMatch[1],
+      caddyMatch[1],
+      `docs/guides/deployment.md must match Caddyfile for ${name}`,
+    );
+  }
+  const expectedReportOnlyDirectives = [
+    "default-src 'self'",
+    "script-src 'self' https://o.alicdn.com",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "frame-src 'self'",
+    "form-action 'self'",
+  ];
+  const caddyReportOnlyMatch = /Content-Security-Policy-Report-Only "([^"]+)"/.exec(
+    caddy,
+  );
+  assert.ok(
+    caddyReportOnlyMatch,
+    "Caddyfile must declare Content-Security-Policy-Report-Only",
+  );
+  const caddyReportOnlyDirectives = caddyReportOnlyMatch[1]
+    .split(";")
+    .map((directive) => directive.trim())
+    .filter(Boolean);
+  assert.deepEqual(
+    caddyReportOnlyDirectives,
+    expectedReportOnlyDirectives,
+    "Caddyfile Content-Security-Policy-Report-Only must match all 8 expected directives without widening or drift",
+  );
+  assert.doesNotMatch(caddyReportOnlyMatch[1], /report-uri|report-to/);
+  const probeDirectivesBlock =
+    /const EXPECTED_REPORT_ONLY_CSP_DIRECTIVES = \[([\s\S]*?)\];/.exec(
+      securityHeadersProbe,
+    );
+  assert.ok(
+    probeDirectivesBlock,
+    "scripts/test-security-headers.mjs must declare EXPECTED_REPORT_ONLY_CSP_DIRECTIVES",
+  );
+  const probeReportOnlyDirectives = [
+    ...probeDirectivesBlock[1].matchAll(/"([^"]+)"/g),
+  ].map((match) => match[1]);
+  assert.equal(
+    probeReportOnlyDirectives.length,
+    expectedReportOnlyDirectives.length,
+    "scripts/test-security-headers.mjs must assert all 8 Content-Security-Policy-Report-Only directives",
+  );
+  assert.deepEqual(
+    probeReportOnlyDirectives,
+    caddyReportOnlyDirectives,
+    "scripts/test-security-headers.mjs Content-Security-Policy-Report-Only directives must match Caddyfile",
   );
   assert.match(
-    caddy,
-    /Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' https:\/\/o\.alicdn\.com;/,
+    securityHeadersProbe,
+    /assert\.deepEqual\(\s*observedDirectives,\s*EXPECTED_REPORT_ONLY_CSP_DIRECTIVES,?\s*\)/,
+    "scripts/test-security-headers.mjs must enforce exact directive parity",
   );
+  assert.match(
+    securityHeadersProbe,
+    /assert\.doesNotMatch\(observation,\s*\/report-uri\|report-to\/\)/,
+  );
+  const docResourceCspMatch = /\| Resource CSP \|([^\n]+)\|/.exec(policySection);
+  assert.ok(
+    docResourceCspMatch,
+    "docs/guides/deployment.md must document Resource CSP",
+  );
+  assert.match(docResourceCspMatch[1], /\*\*Report-only\*\*/);
+  assert.match(docResourceCspMatch[1], /no collector/);
+  assert.match(docResourceCspMatch[1], /first-party/);
+  assert.match(docResourceCspMatch[1], /Aliyun CAPTCHA script/);
   assert.match(caddy, /-X-Powered-By/);
   assert.equal(caddy.match(/import browser_security_headers/g)?.length, 2);
   assert.match(
     caddy,
     /handle_errors \{\s+import browser_security_headers\s+respond "" \{err.status_code\}/,
   );
-  assert.match(caddy, /^\tencode zstd gzip$/m);
   assert.doesNotMatch(
     caddy,
     /(?:header_up|header_down) (?:[+-]?Cookie|[+-]?Set-Cookie)|tls internal/,

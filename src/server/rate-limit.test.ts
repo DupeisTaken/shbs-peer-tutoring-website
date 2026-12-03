@@ -1,14 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { rateLimit } from "./rate-limit";
+import {
+  peekRateLimit,
+  rateLimit,
+  rateLimitEntryCountForTest,
+  resetRateLimitsForTest,
+  resolveRateLimitNamespace,
+} from "./rate-limit";
 
 describe("rateLimit", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
+    resetRateLimitsForTest();
   });
   afterEach(() => {
     vi.useRealTimers();
+    resetRateLimitsForTest();
   });
 
   it("allows up to max hits, then blocks", () => {
@@ -45,5 +53,125 @@ describe("rateLimit", () => {
     expect(rateLimit("k1", opts).ok).toBe(true);
     expect(rateLimit("k2", opts).ok).toBe(true);
     expect(rateLimit("k1", opts).ok).toBe(false);
+  });
+
+  it("isolates authenticated buckets from unauthenticated capacity floods", () => {
+    for (let i = 0; i < 10_000; i++) {
+      expect(rateLimit(`signin:ip:192.0.2.${i}`, { max: 5, windowMs: 60_000 }).ok).toBe(true);
+    }
+    // Sign-in namespace is full for rotating IPs...
+    expect(rateLimit("signin:ip:overflow", { max: 5, windowMs: 60_000 }).ok).toBe(false);
+    // ...but authenticated security buckets remain completely unaffected.
+    expect(rateLimit("password-confirmation:user-1", { max: 10, windowMs: 60_000 }).ok).toBe(true);
+    expect(rateLimit("account-emails:user-1", { max: 15, windowMs: 60_000 }).ok).toBe(true);
+    expect(rateLimit("email-change:password:user-1", { max: 5, windowMs: 60_000 }).ok).toBe(true);
+  });
+
+  it("sweeps expired entries eagerly at capacity instead of imposing a 1-hour global lockout", () => {
+    for (let i = 0; i < 10_000; i++) {
+      rateLimit(`signin:ip:burst-${i}`, { max: 5, windowMs: 10_000 });
+    }
+    expect(rateLimit("signin:ip:still-full", { max: 5, windowMs: 10_000 }).ok).toBe(false);
+    // Once the 10s window passes, expired keys are eagerly reclaimed immediately (not after 1 hour).
+    vi.setSystemTime(10_001);
+    expect(rateLimit("signin:ip:recovered", { max: 5, windowMs: 10_000 }).ok).toBe(true);
+  });
+
+  it("routes session-calendar and recovery prefixes to their isolated namespaces", () => {
+    expect(resolveRateLimitNamespace("session-calendar:global")).toBe(
+      "session-calendar",
+    );
+    expect(resolveRateLimitNamespace("session-calendar:ip:192.0.2.1")).toBe(
+      "session-calendar",
+    );
+    expect(resolveRateLimitNamespace("session-calendar:token:abc")).toBe(
+      "session-calendar",
+    );
+    expect(resolveRateLimitNamespace("unsubscribe:global")).toBe(
+      "public-endpoints",
+    );
+    expect(resolveRateLimitNamespace("pwreset:user:u-1")).toBe("recovery");
+  });
+
+  it("isolates session-calendar capacity floods from other public-endpoints", () => {
+    for (let i = 0; i < 10_000; i++) {
+      expect(
+        rateLimit(`session-calendar:token:probe-${i}`, {
+          max: 30,
+          windowMs: 60_000,
+        }).ok,
+      ).toBe(true);
+    }
+    expect(
+      rateLimit("session-calendar:token:overflow", {
+        max: 30,
+        windowMs: 60_000,
+      }).ok,
+    ).toBe(false);
+    // Other public endpoints stay completely unaffected.
+    for (const key of [
+      "public-qr:ip:192.0.2.1",
+      "signin-qr:ip:192.0.2.1",
+      "help-pdf:ip:192.0.2.1",
+      "unsubscribe:ip:192.0.2.1",
+      "request-appeal:ip:192.0.2.1",
+      "school-hours-recipient:ip:192.0.2.1",
+    ]) {
+      expect(rateLimit(key, { max: 10, windowMs: 60_000 }).ok).toBe(true);
+    }
+  });
+
+  it("peekRateLimit checks throttled keys without allocating or counting hits", () => {
+    const opts = { max: 2, windowMs: 1_000 };
+    expect(peekRateLimit("session-calendar:token:absent", opts)).toEqual({
+      ok: true,
+      remaining: 2,
+      retryAfterMs: 0,
+    });
+    expect(rateLimitEntryCountForTest("session-calendar")).toBe(0);
+
+    expect(rateLimit("session-calendar:token:hot", opts).ok).toBe(true);
+    expect(peekRateLimit("session-calendar:token:hot", opts)).toEqual({
+      ok: true,
+      remaining: 1,
+      retryAfterMs: 0,
+    });
+    expect(rateLimit("session-calendar:token:hot", opts).ok).toBe(true);
+
+    const blocked = peekRateLimit("session-calendar:token:hot", opts);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.remaining).toBe(0);
+    expect(blocked.retryAfterMs).toBe(1_000);
+
+    // Window expiry clears the throttled peek result.
+    vi.setSystemTime(1_001);
+    expect(peekRateLimit("session-calendar:token:hot", opts)).toEqual({
+      ok: true,
+      remaining: 2,
+      retryAfterMs: 0,
+    });
+  });
+
+  it("keeps globalThis.rateLimitStore delete/clear compatible with namespaced buckets", () => {
+    const opts = { max: 1, windowMs: 60_000 };
+    expect(rateLimit("password-confirmation:u-1", opts).ok).toBe(true);
+    expect(rateLimit("password-confirmation:u-1", opts).ok).toBe(false);
+    expect(rateLimit("dm:u-2", opts).ok).toBe(true);
+    expect(rateLimit("dm:u-2", opts).ok).toBe(false);
+
+    const legacy = (
+      globalThis as {
+        rateLimitStore?: {
+          delete(key: string): boolean;
+          clear(): void;
+        };
+      }
+    ).rateLimitStore;
+    expect(legacy?.delete("password-confirmation:u-1")).toBe(true);
+    expect(rateLimit("password-confirmation:u-1", opts).ok).toBe(true);
+    expect(rateLimit("dm:u-2", opts).ok).toBe(false);
+
+    legacy?.clear();
+    expect(rateLimit("dm:u-2", opts).ok).toBe(true);
   });
 });
