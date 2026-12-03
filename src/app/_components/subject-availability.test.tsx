@@ -188,7 +188,7 @@ it("retains cached content for transport recovery but latches denial until a suc
   expect(screen.getByRole("button", { name: /Tutor One/ })).toBeTruthy();
 });
 
-it("mounts exactly three mutually exclusive filters only while expanded and clears on a second click", () => {
+it("mounts mutually exclusive filters with explicit All only while expanded and clears via All or second click", () => {
   show();
   expect(screen.queryByRole("group")).toBeNull();
   const toggle = screen.getByRole("button", { name: /Tutor One/ });
@@ -196,7 +196,10 @@ it("mounts exactly three mutually exclusive filters only while expanded and clea
   const filters = within(
     screen.getByRole("group", { name: "Subject filters for Tutor One" }),
   );
-  expect(filters.getAllByRole("button")).toHaveLength(3);
+  expect(filters.getAllByRole("button")).toHaveLength(4);
+  expect(
+    filters.getByRole("button", { name: en.subjectAvailability.all, pressed: true }),
+  ).toBeTruthy();
   fireEvent.click(filters.getByRole("button", { name: "Qualified" }));
   expect(screen.getAllByRole("article")).toHaveLength(2);
   fireEvent.click(
@@ -213,7 +216,15 @@ it("mounts exactly three mutually exclusive filters only while expanded and clea
     filters.getByRole("button", { name: en.subjectAvailability.willing }),
   );
   expect(screen.getAllByRole("article")).toHaveLength(3);
-  expect(filters.queryAllByRole("button", { pressed: true })).toHaveLength(0);
+  expect(
+    filters.getByRole("button", { name: en.subjectAvailability.all, pressed: true }),
+  ).toBeTruthy();
+  fireEvent.click(filters.getByRole("button", { name: "Qualified" }));
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  fireEvent.click(
+    filters.getByRole("button", { name: en.subjectAvailability.all }),
+  );
+  expect(screen.getAllByRole("article")).toHaveLength(3);
   fireEvent.click(toggle);
   expect(screen.queryByRole("group")).toBeNull();
 });
@@ -253,7 +264,9 @@ it("includes pending direct approvals and open requests, retains an empty card, 
   const two = within(screen.getByRole("group", { name: /Tutor Two/ }));
   fireEvent.click(one.getByRole("button", { name: "Pending Review" }));
   expect(screen.getAllByRole("article")).toHaveLength(5);
-  expect(two.queryAllByRole("button", { pressed: true })).toHaveLength(0);
+  expect(
+    two.getByRole("button", { name: en.subjectAvailability.all, pressed: true }),
+  ).toBeTruthy();
   fireEvent.click(two.getByRole("button", { name: "Pending Review" }));
   expect(screen.getByText("No subjects match these filters.")).toBeTruthy();
   expect(screen.getAllByRole("article")).toHaveLength(2);

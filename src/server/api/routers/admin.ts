@@ -181,7 +181,7 @@ import {
   headProcedure,
   viewerProcedure,
 } from "~/server/api/trpc";
-import { monthKey } from "~/lib/service-hours";
+import { computeSessionHours, monthKey } from "~/lib/service-hours";
 import { serviceHoursSummary } from "~/server/service-hours-summary";
 import { lockAdjustmentDeletion } from "~/server/interview-adjustment-source";
 import {
@@ -263,7 +263,10 @@ import {
   lockPlannedRoomSchedule,
   roomBlockForWrite,
 } from "~/server/room-bookings";
-import { studentRequestRows } from "~/server/student-workflow";
+import {
+  getNavQueueCounts,
+  getPendingSignupSummary,
+} from "~/server/admin/queue-counts";
 
 /** Role writers acquire the namespace/leadership barriers first. Freeze the actor
  * afterwards so suspension, retirement or demotion cannot pass a waiting write. */
@@ -419,70 +422,14 @@ export const adminRouter = createTRPCRouter({
    * roster and therefore never presents one student twice.
    */
   activitySummary: adminProcedure.query(async ({ ctx }) => {
-    const activeTerm = await ctx.db.term.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: "desc" },
-      select: { id: true },
-    });
-    const requests = await studentRequestRows(
-      ctx.db,
-      undefined,
-      undefined,
-      true,
-    );
-    const invalidLegacy = await ctx.db.tuteeRequestInvalidity.findMany({
-      where: { invalidatedAt: { not: null } },
-      select: { tuteeId: true },
-    });
-    const linkedTuteeIds = requests.flatMap((row) =>
-      row.tuteeId ? [row.tuteeId] : [],
-    );
-    const unverified = requests.filter(
-      (row) =>
-        !row.isInvalid && row.state === "OPEN" && row.confirmedAt == null,
-    );
-    const matching = requests.filter(
-      (row) =>
-        !row.isInvalid &&
-        row.state === "OPEN" &&
-        row.confirmedAt != null &&
-        row.subjects.some(
-          (subject) =>
-            !row.pairings.some((pairing) => pairing.subject === subject.name),
-        ),
-    );
     const [
-      legacyPending,
-      legacyReviews,
+      signup,
       studentAppeals,
       accountAppeals,
       translationDrafts,
       approvalRequests,
     ] = await Promise.all([
-      ctx.db.tutee.count({
-        where: {
-          status: "PENDING",
-          ...(linkedTuteeIds.length > 0 || invalidLegacy.length > 0
-            ? {
-                id: {
-                  notIn: [
-                    ...linkedTuteeIds,
-                    ...invalidLegacy.map((row) => row.tuteeId),
-                  ],
-                },
-              }
-            : {}),
-        },
-      }),
-      activeTerm
-        ? ctx.db.studentRequestReview.count({
-            where: {
-              surveyId: null,
-              legacyIntakeTermId: activeTerm.id,
-              state: "PENDING",
-            },
-          })
-        : Promise.resolve(0),
+      getPendingSignupSummary(ctx.db),
       ctx.db.studentAppeal.count({ where: { state: "PENDING" } }),
       ctx.db.accountAppeal.count({ where: { state: "PENDING" } }),
       ctx.db.translationDraft.count({ where: { state: "PENDING" } }),
@@ -492,24 +439,17 @@ export const adminRouter = createTRPCRouter({
     ]);
 
     return {
-      linkedTuteeIds,
-      unverified: unverified.length,
-      matching: matching.length + legacyPending,
-      studentReviews:
-        legacyReviews +
-        requests.reduce(
-          (count, row) =>
-            count +
-            row.reviews.filter((review) => review.state === "PENDING").length,
-          0,
-        ),
+      linkedTuteeIds: signup.linkedTuteeIds,
+      unverified: signup.unverifiedCount,
+      matching: signup.matchingCount,
+      studentReviews: signup.studentReviewsCount,
       studentAppeals,
       accountAppeals,
       translationDrafts,
       // Coordinators can track their proposals on /admin/approvals but cannot review the
       // collective approval queue, so the board omits that management-only count for them.
       approvalRequests,
-      intakeRows: [...unverified, ...matching]
+      intakeRows: [...signup.unverified, ...signup.matching]
         .sort((a, b) => +a.submittedAt - +b.submittedAt)
         .map((row) => ({
           id: row.id,
@@ -524,6 +464,21 @@ export const adminRouter = createTRPCRouter({
         })),
     };
   }),
+
+  /** Pending-count badges for the management sidebar "To Do" group (staff only). */
+  navQueueCounts: adminProcedure.query(({ ctx }) =>
+    getNavQueueCounts(ctx.db, ctx.session.role),
+  ),
+
+  /**
+   * Aggregate pending-signup count using Activity's shared rule (excludes flagged-invalid
+   * records and survey-linked legacy tutees). Returns only the integer total so both staff
+   * and read-only observers see the same Pending Signups figure across Dashboard and Activity
+   * without exposing private intake details.
+   */
+  pendingSignupCount: viewerProcedure.query(async ({ ctx }) => ({
+    count: (await getPendingSignupSummary(ctx.db)).pendingSignupsCount,
+  })),
 
   // --------------------------------------------------------------------------
   // Reference lists
@@ -5442,12 +5397,19 @@ export const adminRouter = createTRPCRouter({
           select: {
             id: true,
             state: true,
+            expected: true,
+            decisionNote: true,
             tutorId: true,
             tutor: {
               select: { englishName: true, user: { select: { id: true } } },
             },
             session: {
               select: {
+                id: true,
+                mergeGroupId: true,
+                tutorStatus: true,
+                startMin: true,
+                endMin: true,
                 schoolYear: true,
                 quarter: true,
                 month: true,
@@ -5463,13 +5425,18 @@ export const adminRouter = createTRPCRouter({
             message: "This flag is already resolved.",
           });
         }
+        const isSubmissionWarning = flag.expected < 0;
         const stateByAction = {
           DISMISS: "DISMISSED",
           WARN: "WARNED",
           PENALIZE: "PENALIZED",
           ESCALATE: "ESCALATED",
         } as const;
-        const note = input.note?.trim() ? input.note.trim() : null;
+        const note = input.note?.trim()
+          ? input.note.trim()
+          : isSubmissionWarning
+            ? flag.decisionNote
+            : null;
 
         const changed = await tx.sessionFlag.updateMany({
           where: { id: flag.id, state: "PENDING" },
@@ -5484,6 +5451,39 @@ export const adminRouter = createTRPCRouter({
 
         if (changed.count !== 1) staleConflict();
 
+        // When an admin dismisses (approves) a submission-warning flag whose hours were
+        // auto-marked null, restore the session's computed service hours on the primary row.
+        let restoredHours: number | null = null;
+        if (isSubmissionWarning && input.action === "DISMISS") {
+          const primaryId = flag.session.mergeGroupId ?? flag.session.id;
+          const blockTutees = await tx.sessionTutee.findMany({
+            where: {
+              session: flag.session.mergeGroupId
+                ? { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] }
+                : { id: primaryId },
+            },
+            select: { tuteeId: true, status: true },
+          });
+          const statusByTutee = new Map(
+            blockTutees.map((row) => [row.tuteeId, row.status]),
+          );
+          const restored = computeSessionHours({
+            tutorStatus: flag.session.tutorStatus,
+            tuteeStatuses: [...statusByTutee.values()],
+            startMin: flag.session.startMin,
+            endMin: flag.session.endMin,
+            date: flag.session.date,
+          });
+          await tx.session.update({
+            where: { id: primaryId },
+            data: {
+              shFactor: restored.shFactor,
+              shCount: restored.shCount,
+            },
+          });
+          restoredHours = restored.shCount;
+        }
+
         if (input.action === "PENALIZE") {
           await tx.serviceHourAdjustment.create({
             data: {
@@ -5494,18 +5494,26 @@ export const adminRouter = createTRPCRouter({
               quarter: flag.session.quarter,
               type: "PUNISHMENT",
               amount: input.penaltyHours ?? 0.5,
-              reason: `Attendance discrepancy (crew check)${note ? ` — ${note}` : ""}.`,
+              reason: `${isSubmissionWarning ? "Attendance warning review" : "Attendance discrepancy (crew check)"}${note ? ` — ${note}` : ""}.`,
             },
           });
         }
 
-        if (input.action !== "DISMISS" && flag.tutor.user?.id) {
+        if (
+          (input.action !== "DISMISS" || isSubmissionWarning) &&
+          flag.tutor.user?.id
+        ) {
+          const sourceLabel = isSubmissionWarning
+            ? "an attendance submission warning"
+            : "a crew check";
           const body =
-            input.action === "WARN"
-              ? "An attendance entry was flagged after a crew check — a warning was recorded."
-              : input.action === "PENALIZE"
-                ? "An attendance entry was flagged after a crew check — a service-hour penalty was applied."
-                : "An attendance entry was flagged after a crew check and escalated for review.";
+            input.action === "DISMISS"
+              ? `Your flagged attendance entry was approved — ${restoredHours ?? 0} service hours were restored.`
+              : input.action === "WARN"
+                ? `An attendance entry was flagged after ${sourceLabel} — a warning was recorded.`
+                : input.action === "PENALIZE"
+                  ? `An attendance entry was flagged after ${sourceLabel} — a service-hour penalty was applied.`
+                  : `An attendance entry was flagged after ${sourceLabel} and escalated for review.`;
           await notifyUsers(
             [flag.tutor.user.id],
             {
@@ -5513,15 +5521,15 @@ export const adminRouter = createTRPCRouter({
               body,
               link: "/dashboard",
               ...notificationInAppEvent(
-                input.action === "WARN"
-                  ? "attendance_review_warning"
-                  : input.action === "PENALIZE"
-                    ? "attendance_review_penalty"
-                    : "attendance_review_escalated",
+                input.action === "PENALIZE"
+                  ? "attendance_review_penalty"
+                  : input.action === "ESCALATE"
+                    ? "attendance_review_escalated"
+                    : "attendance_review_warning",
                 undefined,
                 {
-                  en: `Your ${flag.session.pairing.subject} session on ${flag.session.date.toISOString().slice(0, 10)}: ${input.action === "WARN" ? "a warning was recorded" : input.action === "PENALIZE" ? `${input.penaltyHours ?? 0.5} service hours were deducted` : "flagged for further review"}.`,
-                  zh: `你 ${flag.session.date.toISOString().slice(0, 10)} 的 ${flag.session.pairing.subject} 辅导：${input.action === "WARN" ? "已记录警告" : input.action === "PENALIZE" ? `已扣减 ${input.penaltyHours ?? 0.5} 服务时数` : "已提交进一步审核"}。`,
+                  en: `Your ${flag.session.pairing.subject} session on ${flag.session.date.toISOString().slice(0, 10)}: ${input.action === "DISMISS" ? `approved after review (${restoredHours ?? 0} service hours restored)` : input.action === "WARN" ? "a warning was recorded" : input.action === "PENALIZE" ? `${input.penaltyHours ?? 0.5} service hours were deducted` : "flagged for further review"}.`,
+                  zh: `你 ${flag.session.date.toISOString().slice(0, 10)} 的 ${flag.session.pairing.subject} 辅导：${input.action === "DISMISS" ? `审核已通过（已恢复 ${restoredHours ?? 0} 服务时数）` : input.action === "WARN" ? "已记录警告" : input.action === "PENALIZE" ? `已扣减 ${input.penaltyHours ?? 0.5} 服务时数` : "已提交进一步审核"}。`,
                 },
               ),
             },

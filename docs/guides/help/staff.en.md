@@ -540,7 +540,7 @@ Open: `/admin/tutor-requests`
 
 ### Walkthrough
 
-1. **Find the pending request** In Tutor Status Requests, check the tutor, request type and reason. An opt-out may show the approval date and number of affected students. Check current membership in Tutor Roster and earlier decisions in the Audit Log if you have access.
+1. **Find the pending request** In Tutor Status, check the tutor, request type and reason. An opt-out may show the approval date and number of affected students. Check current membership in Tutor Roster and earlier decisions in the Audit Log if you have access.
 
    Look for: Find the pending tutor, request type, reason and available decision controls.
 
@@ -574,9 +574,9 @@ Open: `/admin/tutee-requests`
 
 ### Walkthrough
 
-1. **Choose the correct request section** Open Withdrawal Requests & Removals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.
+1. **Choose the correct request section** Open Tutee Withdrawals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.
 
-   Look for: Read source, scope and effective date in Withdrawal Requests & Removals.
+   Look for: Read source, scope and effective date in Tutee Withdrawals.
 
 2. **Review effective timing** Read the approval-dependent effective date for a self-request. Tutor relays retain their own seven-day recall window and exact scheduled effective time; staff can cancel a relay before it takes effect.
 
@@ -752,7 +752,7 @@ Open: `/admin/discipline`
 
 3. **Open card appeals** In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, then enter a Decision Reason and submit. Use the School calendar in Program Settings link to check which days count as school days.
 
-4. **Verify the resulting standing** In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Withdrawal Requests & Removals.
+4. **Verify the resulting standing** In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Tutee Withdrawals.
 
 ### What happens next
 
@@ -1152,7 +1152,7 @@ Open: `/admin/academic-corrections`
 
 ### Walkthrough
 
-1. **Find the historical source** Under Data & Recovery, open Academic Corrections, choose Tutor or Tutee and search the exact participant. Read original enrollment year, grade/reference year and any existing evidence gaps.
+1. **Find the historical source** Under Reports & Data, open Academic Corrections, choose Tutor or Tutee and search the exact participant. Read original enrollment year, grade/reference year and any existing evidence gaps.
 
    Look for: Choose Tutor/Tutee records and inspect before/after evidence in the correction preview.
 
@@ -1220,7 +1220,7 @@ Open: `/admin/audit`
 
 ### Walkthrough
 
-1. **Set the filters** Under Data & Recovery, open Audit Log and choose actor, event, operation, record or date filters. Date controls use the displayed program timezone. Actors with the same name remain separate stable accounts; removed users appear as Former account.
+1. **Set the filters** Under Reports & Data, open Audit Log and choose actor, event, operation, record or date filters. Date controls use the displayed program timezone. Actors with the same name remain separate stable accounts; removed users appear as Former account.
 
    Look for: Use the actor/event/operation/record/date filters, then Actions → Details.
 
@@ -1254,7 +1254,7 @@ Open: `/admin/recovery`
 
 ### Walkthrough
 
-1. **Identify the target** Under Data & Recovery, open Recovery and select the captured initial admission from recorded evidence. Use exact actor/record references from Audit Log or Database Records rather than a similar name.
+1. **Identify the target** Under Reports & Data, open Recovery and select the captured initial admission from recorded evidence. Use exact actor/record references from Audit Log or Database Records rather than a similar name.
 
    Look for: Choose the exact captured admission and inspect the complete recovery plan.
 
@@ -1394,7 +1394,7 @@ Open: `/admin/program`
 
 ### Walkthrough
 
-1. **Inspect delivery before changing policy** Open Program Settings → Deployment Configurations → Email Notifications. Read Email Delivery Status for security and program mail; when Aliyun Direct Mail quota keys are configured, Admin/Head also see the Email Quota card (daily 200-email free usage and remaining balance) here and on the Overview dashboard. Open School Report Email Preview and check Email HTML or Plain Text. A preview sends nothing. Operators configure SMTP on the host.
+1. **Inspect delivery before changing policy** Open Program Settings → Deployment Configurations → Email Notifications. Read Email Delivery Status for security and program mail; when Aliyun Direct Mail quota keys are configured, Admin/Head also see the Email Quota card (daily 200-email free usage and remaining balance) here and on the Home dashboard. Open School Report Email Preview and check Email HTML or Plain Text. A preview sends nothing. Operators configure SMTP on the host.
 
    Look for: Use Account Settings and Deployment Configurations; each control saves independently.
 

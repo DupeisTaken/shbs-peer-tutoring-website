@@ -9,12 +9,18 @@ import { translationAccess } from "~/lib/translation-access";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
-import { viewAccessDenied } from "~/lib/session-view-state";
+import { viewAccessDenied, viewEnum, viewPage } from "~/lib/session-view-state";
 import { Pager } from "./student-portal";
-import { useSessionAccessDenied } from "./session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionViewState,
+} from "./session-view-state";
+import { ChoiceButton } from "./ui/button";
+import { FilterToolbar } from "./ui/patterns";
 import { TranslationReviewError } from "./translation-review-error";
 
-type DraftState = "PENDING" | "APPROVED" | "REJECTED";
+const REVIEW_FILTERS = ["PENDING", "APPROVED", "REJECTED", "ALL"] as const;
+type ReviewFilter = (typeof REVIEW_FILTERS)[number];
 const operationLabels: Record<
   string,
   "strings" | "content" | "news" | "sections" | "pages"
@@ -34,8 +40,22 @@ export function TranslationReview({
   const t = useTranslations("translationEditor");
   const workflow = useTranslations("workflows");
   const format = useFormatter();
-  const [page, setPage] = useState(0);
-  const [state, setState] = useState<DraftState | "ALL">("PENDING");
+  const [accessDenied, setAccessDenied] = useState(false);
+  const me = api.account.me.useQuery();
+  const access = translationAccess(me.data);
+  const viewEnabled = !concealed && !accessDenied && access.enter;
+  const [page, setPage] = useSessionViewState({
+    id: "translation-review.page.v1",
+    initialState: 0,
+    parse: viewPage,
+    enabled: viewEnabled,
+  });
+  const [state, setState] = useSessionViewState<ReviewFilter>({
+    id: "translation-review.state.v1",
+    initialState: "PENDING",
+    parse: viewEnum(REVIEW_FILTERS),
+    enabled: viewEnabled,
+  });
   const [requested, setRequested] = useState<Record<string, string>>({});
   const [missingPages, setMissingPages] = useState<Record<string, boolean>>({});
   const acceptedIds = useRef(new Set<string>());
@@ -52,8 +72,6 @@ export function TranslationReview({
   const submittedRead = useRef<(() => Promise<unknown>) | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<Error | null>(null);
-  const me = api.account.me.useQuery();
-  const access = translationAccess(me.data);
   const reviewInput = { page, state: state === "ALL" ? undefined : state };
   const rows = api.translationReview.list.useQuery(reviewInput, {
     // Current page labels must revalidate on return after a title/slug edit.
@@ -74,6 +92,7 @@ export function TranslationReview({
       isSuccess: query.isSuccess && query.data != null,
     })),
   );
+  if (accessDenied !== denied) setAccessDenied(denied);
   useLayoutEffect(() => {
     synchronizationAllowed.current = !concealed && !denied && access.enter;
   });
@@ -219,26 +238,20 @@ export function TranslationReview({
             {t(access.request ? "coordinatorHelp" : "reviewHelp")}
           </p>
         </div>
-        <label className="space-y-1 text-sm">
-          <span className="label">{t("filter")}</span>
-          <select
-            className="select field-auto"
-            value={state}
-            aria-label={t("filter")}
-            onChange={(event) => {
-              setState(event.target.value as DraftState | "ALL");
-              setPage(0);
-            }}
-          >
-            {(["PENDING", "APPROVED", "REJECTED", "ALL"] as const).map(
-              (value) => (
-                <option key={value} value={value}>
-                  {t(value)}
-                </option>
-              ),
-            )}
-          </select>
-        </label>
+        <FilterToolbar label={t("filter")}>
+          {REVIEW_FILTERS.map((value) => (
+            <ChoiceButton
+              key={value}
+              selected={state === value}
+              onClick={() => {
+                setState(value);
+                setPage(0);
+              }}
+            >
+              {t(value)}
+            </ChoiceButton>
+          ))}
+        </FilterToolbar>
       </div>
       {rows.isLoading && <p role="status">{t("loading")}</p>}
       {!rows.isLoading && !rows.error && rows.data?.length === 0 && (

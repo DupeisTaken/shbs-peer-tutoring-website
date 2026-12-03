@@ -312,9 +312,21 @@ it.each(["supported cleanup", "retained legacy references"] as const)("records t
   await caller().tutor.submitAttendance({
     ...attendance("2026-01-12"), tutees: [{ tuteeId: "one", status: "PRESENT" }],
   });
-  await expect(caller().tutor.submitAttendance({
-    ...attendance("2026-01-19"), tutees: [{ tuteeId: "two", status: "PRESENT" }],
-  })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  if (mode === "supported cleanup") {
+    await expect(caller().tutor.submitAttendance({
+      ...attendance("2026-01-19"), tutees: [{ tuteeId: "two", status: "PRESENT" }],
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  } else {
+    // When legacy enrollment references remain, submitting an inactive tutee flags
+    // roster_mismatch and holds service hours at 0 pending admin review.
+    const mismatched = await caller().tutor.submitAttendance({
+      ...attendance("2026-01-19"), tutees: [{ tuteeId: "two", status: "PRESENT" }],
+    });
+    expect(mismatched.shCount).toBe(0);
+    expect(
+      await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: mismatched.id } }),
+    ).toMatchObject({ state: "PENDING", expected: -1 });
+  }
   const recorded = await db.session.findMany({
     where: { date: new Date("2026-01-12") }, include: { tutees: true },
   });
@@ -328,30 +340,42 @@ it.each(["supported cleanup", "retained legacy references"] as const)("records t
 
 it("applies complete coverage to a one-off attendance merge without creating a reusable group", async () => {
   await db.pairingTutee.delete({ where: { pairingId_tuteeId: { pairingId: "b", tuteeId: "two" } } });
-  await expect(caller().tutor.submitAttendance(attendance()))
-    .rejects.toMatchObject({ code: "BAD_REQUEST" });
-  expect(await db.session.count()).toBe(0);
+  const flagged = await caller().tutor.submitAttendance(attendance());
+  expect(flagged.shCount).toBe(0);
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: flagged.id } }),
+  ).toMatchObject({ state: "PENDING", expected: -1 });
   expect(await db.pairingGroup.count()).toBe(0);
   await db.pairing.update({ where: { id: "b" }, data: { subject: "Math" } });
-  await caller().tutor.submitAttendance(attendance());
-  expect(await db.session.count()).toBe(2);
+  const clean = await caller().tutor.submitAttendance(attendance("2026-01-12"));
+  expect(clean.shCount).toBeGreaterThan(0);
+  expect(await db.sessionFlag.findUnique({ where: { sessionId: clean.id } })).toBeNull();
   expect(await db.pairingGroup.count()).toBe(0);
 });
 
-it("blocks merged attendance for a broken saved group while preserving individual attendance, history and replay", async () => {
+it("flags merged attendance for a broken saved group at 0 hours while preserving individual attendance, history and replay", async () => {
   await save();
   const input = attendance();
   await caller().tutor.submitAttendance(input);
   const history = await db.session.findMany({ include: { tutees: true }, orderBy: { id: "asc" } });
   await db.pairingTutee.delete({ where: { pairingId_tuteeId: { pairingId: "b", tuteeId: "two" } } });
-  await expect(caller().tutor.submitAttendance(attendance("2026-01-12")))
-    .rejects.toMatchObject({ code: "BAD_REQUEST" });
+  const broken = await caller().tutor.submitAttendance(attendance("2026-01-12"));
+  expect(broken.shCount).toBe(0);
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: broken.id } }),
+  ).toMatchObject({ state: "PENDING", expected: -1 });
   await caller().tutor.submitAttendance(input);
-  expect(await db.session.findMany({ include: { tutees: true }, orderBy: { id: "asc" } })).toEqual(history);
+  expect(await db.session.findMany({
+    where: { id: { in: history.map((session) => session.id) } },
+    include: { tutees: true }, orderBy: { id: "asc" },
+  })).toEqual(history);
   // The invalid current plan cannot prohibit recording an actual lesson for one
   // original subject. Its full individual roster remains authoritative.
-  await caller().tutor.submitAttendance({ ...attendance("2026-01-12"), mergePairingIds: [] });
-  expect(await db.session.count()).toBe(history.length + 1);
+  const individual = await caller().tutor.submitAttendance({
+    ...attendance("2026-01-19"), mergePairingIds: [],
+  });
+  expect(individual.shCount).toBeGreaterThan(0);
+  expect(await db.sessionFlag.findUnique({ where: { sessionId: individual.id } })).toBeNull();
   expect(await db.session.findMany({
     where: { id: { in: history.map((session) => session.id) } },
     include: { tutees: true }, orderBy: { id: "asc" },
@@ -359,7 +383,7 @@ it("blocks merged attendance for a broken saved group while preserving individua
   expect((await mine()).groups[0]?.groupStatus).toBe("needsRepair");
 });
 
-it("rejects inferred attendance defaults if scheduling changes immediately before its planned fence", async () => {
+it("flags inferred attendance defaults at 0 hours if scheduling changes immediately before its planned fence", async () => {
   await db.timeSlot.create({
     data: { id: "slot-four", label: "Thursday", dayOfWeek: 4, startMin: 1020, endMin: 1080 },
   });
@@ -367,14 +391,9 @@ it("rejects inferred attendance defaults if scheduling changes immediately befor
   let moved = false;
   // Reproduce the ordering deterministically: attendance has read its original
   // defaults, then a legitimate schedule save wins the period/reservation fence.
-  // A fence acquired only after checking those defaults would admit stale times.
   const lock = vi.spyOn(transactions, "lockEntity").mockImplementation(async (tx, key) => {
     if (key === "program:period" && !moved) {
       moved = true;
-      // Scheduling now takes period before room. Inject before that earliest
-      // shared lock so the simulated competitor can actually commit.
-      // A concurrent request owns its transaction and audit queue. Leaving all
-      // three scopes prevents this save from joining attendance's rollback.
       await databaseScope.exit(() => auditCaptureScope.exit(() => afterCommitScope.exit(() =>
         caller().tutor.setPairingSlot({ pairingId: "a", slotId: "slot-four" }),
       )));
@@ -383,13 +402,14 @@ it("rejects inferred attendance defaults if scheduling changes immediately befor
   });
   const input = attendance();
   try {
-    const attempt = caller().tutor.submitAttendance({
+    const saved = await caller().tutor.submitAttendance({
       ...input, startMin: undefined, endMin: undefined,
     });
-    await expect(attempt).rejects.toMatchObject({ code: "CONFLICT" });
-    await expect(attempt).rejects.toThrow("schedule changed");
     expect(moved).toBe(true);
-    expect(await db.session.count()).toBe(0);
+    expect(saved.shCount).toBe(0);
+    expect(
+      await db.sessionFlag.findUniqueOrThrow({ where: { sessionId: saved.id } }),
+    ).toMatchObject({ state: "PENDING", expected: -1 });
     expect(await db.pairing.findUnique({ where: { id: "a" } })).toMatchObject({
       timeSlotId: "slot-four", startMin: 1020, endMin: 1080,
     });

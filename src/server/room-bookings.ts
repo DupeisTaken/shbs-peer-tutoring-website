@@ -2,7 +2,6 @@ import { supersededPairingIds } from "./participant-execution";
 import { TRPCError } from "@trpc/server";
 
 import { lockEntity, type TransactionDb } from "~/server/transactions";
-import { datedUnavailableRooms } from "~/server/session-planning/room-occupancy";
 
 type PlannedRoomBooking = {
   preservedPlanIds?: readonly string[];
@@ -164,16 +163,8 @@ export async function assertPlannedRoomAvailable(
       message: "That room is already booked during the selected time.",
     });
   }
-  if (
-    (await datedUnavailableRooms(db, booking, [booking.roomId])).has(
-      booking.roomId,
-    )
-  )
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "That room is reserved by an agreed dated session or pending offer.",
-    });
+  // Dated session room assignments are non-binding: automatic weekly allocation
+  // still avoids them when choosing an open room, but they do not block weekly bookings.
 }
 
 /** Validate creates and edits against other blocks and current planned bookings. */

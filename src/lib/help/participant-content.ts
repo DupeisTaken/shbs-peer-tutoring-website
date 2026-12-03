@@ -47,8 +47,8 @@ export const participantArticles: HelpArticle[] = [
           "下载离线 PDF 手册",
         ),
         body: t(
-          "Sign in to reveal current account, participation and assigned-role guides. Select PDF Handbooks in Help Center to download English or Chinese handbooks for every collection available to you, stamped with the download date and time. Staff can also open Administration → PDF Handbooks to distribute training editions. Old FAQ links continue to this catalogue.",
-          "登录后显示当前账号、参与资格及分工对应指南。在帮助中心选择PDF操作手册，可下载本人可用指南集的中英文PDF，并附带下载日期与时间。工作人员也可在系统管理→PDF操作手册分发培训版本。旧常见问题链接会继续进入本目录。",
+          "Sign in to reveal current account, participation and assigned-role guides. Select PDF Handbooks in Help Center to download English or Chinese handbooks for every collection available to you, stamped with the download date and time. Staff can also open /admin/help to distribute training editions. Old FAQ links continue to this catalogue.",
+          "登录后显示当前账号、参与资格及分工对应指南。在帮助中心选择PDF操作手册，可下载本人可用指南集的中英文PDF，并附带下载日期与时间。工作人员也可打开 /admin/help 分发培训版本。旧常见问题链接会继续进入本目录。",
         ),
       },
     ],
@@ -1459,7 +1459,7 @@ export const participantArticles: HelpArticle[] = [
         screenshot: "policy",
         focus: t(
           "Opened policy document, scroll area and agreement controls",
-          "已打开的政策文档、滚动区域及同意控件",
+          "已打开的政策文件、滚动区域及同意控件",
         ),
       },
       {
@@ -2606,8 +2606,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Save Preferred Sessions separately", "单独保存期望课次数"),
         body: t(
-          "In the same dialog under Preferred Sessions, choose 0–4 or clear the preference, then use its own Save. Zero means prefer no assignments; an unset preference is different. Saving availability does not save this separate draft.",
-          "在同一对话框的期望课次数下方选择零至四，或清空偏好，再使用该区域的保存。零表示希望不分配课程；未设置是另一种状态。保存时间不会保存此独立草稿。",
+          "In the same dialog under Preferred Sessions, choose a required count from 0–4, then use its own Save. New tutors start at 1, and zero means prefer no assignments. Saving availability does not save this separate draft.",
+          "在同一对话框的期望课次数下方选择零至四，再使用该区域的保存。新辅导伙伴默认为一，零表示希望不分配课程。保存时间不会保存此独立草稿。",
         ),
       },
       {
@@ -2647,7 +2647,6 @@ export const participantArticles: HelpArticle[] = [
       "save tutor availability",
       "cancel availability",
       "preferred sessions",
-      "clear workload preference",
       "workload count",
       "preference recovery",
     ],

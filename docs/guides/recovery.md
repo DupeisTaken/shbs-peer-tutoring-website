@@ -10,11 +10,11 @@ coverage and technical invariants.
 
 | Scope | Tool | When to use |
 | --- | --- | --- |
-| Supported single action (0–1 later causal events) | Website: **Data & Recovery → Admission Recovery** (`/admin/recovery`) | Routine reversal; Admin/Head apply directly (Head-only for program refresh), Coordinators submit proposals |
+| Supported single action (0–1 later causal events) | Website: **Reports & Data → Admission Recovery** (`/admin/recovery`) | Routine reversal; Admin/Head apply directly (Head-only for program refresh), Coordinators submit proposals |
 | Supported action with 2+ later causal events, or record inspection | Operator CLI (`npm run recovery -- ...`) inside `app` container or trusted checkout | Longer tracked causal chains, offline plan hashing/comparison, or `records` / `checkpoint` inspection |
 | Whole-site logical backup restore & cutover rehearsal | Operator CLI `site *` commands on a trusted host with `pg_dump`/`psql` | Staging a `.sql.gz` backup on an isolated PostgreSQL instance and rehearsing security reconciliation/cutover |
 
-**Data & Recovery → Database records** (`/admin/database`) inspects permitted
+**Reports & Data → Database records** (`/admin/database`) inspects permitted
 current records and safe IDs (read-only).
 
 ### Using Admission Recovery in the website

@@ -431,10 +431,56 @@ it("uses the server-composed display name without separately revealing hidden ad
   expect(within(row).queryByText(en.tuteeHistory.noAccount)).toBeNull();
 });
 
-it("reveals historical and unverified records independently without setup or current-grade demands", () => {
+it("reveals historical, unverified, and invalid records through one compact filter row", () => {
+  mocks.searchRows = [
+    {
+      id: "tutee-1",
+      historical: false,
+      isInvalid: false,
+      englishName: "Example Tutee",
+      status: "ACTIVE",
+      firstChoice: null,
+      secondChoice: null,
+      academic: { status: "UNKNOWN" },
+    },
+    {
+      id: "historical",
+      englishName: "Archive Learner",
+      historical: true,
+      isInvalid: false,
+      status: "INACTIVE",
+      firstChoice: null,
+      secondChoice: null,
+      gradeLevel: "9",
+      academic: { status: "REPORTED", gradeLevel: 12 },
+    },
+    {
+      id: "unverified",
+      englishName: "Unverified Learner",
+      historical: false,
+      isInvalid: false,
+      status: "ACTIVE",
+      firstChoice: null,
+      secondChoice: null,
+      user: { id: "login", emailVerifiedAt: null },
+      academic: { status: "UNKNOWN" },
+    },
+    {
+      id: "invalid-tutee",
+      englishName: "Flagged Learner",
+      historical: false,
+      isInvalid: true,
+      status: "PENDING",
+      firstChoice: null,
+      secondChoice: null,
+      academic: { status: "UNKNOWN" },
+    },
+  ];
   mount();
   expect(screen.queryByText("Archive Learner")).toBeNull();
   expect(screen.queryByText("Unverified Learner")).toBeNull();
+  expect(screen.queryByText("Flagged Learner")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "History" }));
   const row = screen.getByText("Archive Learner").closest("tr")!;
   expect(within(row).getByText("Grade 9")).toBeTruthy();
@@ -452,11 +498,17 @@ it("reveals historical and unverified records independently without setup or cur
     en.admin.tutees.deleteBtn,
   ]);
   expect(screen.queryByText("Example Tutee")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "All Records" }));
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "Show unverified accounts" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Unverified" }));
   expect(screen.getByText("Unverified Learner")).toBeTruthy();
+  expect(screen.queryByText("Example Tutee")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Invalid" }));
+  expect(screen.getByText("Flagged Learner")).toBeTruthy();
+  expect(screen.getByText(en.requestInvalidity.badge)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "All Records" }));
+  expect(screen.getByText("Example Tutee")).toBeTruthy();
+  expect(screen.getByText("Archive Learner")).toBeTruthy();
+  expect(screen.getByText("Unverified Learner")).toBeTruthy();
+  expect(screen.getByText("Flagged Learner")).toBeTruthy();
   fireEvent.change(
     screen.getByRole("searchbox", { name: "Search tutee records" }),
     { target: { value: "archive" } },

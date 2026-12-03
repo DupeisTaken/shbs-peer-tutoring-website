@@ -3,7 +3,11 @@ import {
   useNotificationRecordReveal,
   type NotificationRecordArrival,
 } from "~/app/_components/use-notification-record-reveal";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionPageScroll,
+  useSessionViewState,
+} from "~/app/_components/session-view-state";
+import { viewEnum } from "~/lib/session-view-state";
 import { participantNameLabel } from "~/app/_components/participant-name";
 import {
   pairingScheduleText,
@@ -54,6 +58,9 @@ import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+
+const PAIRING_FILTERS = ["active", "pending", "needsRoom", "all"] as const;
+type PairingFilter = (typeof PAIRING_FILTERS)[number];
 
 type PairingForm = {
   id: string | null;
@@ -182,8 +189,16 @@ export default function PairingsPage() {
   const hasData = reads.every(({ query }) => query.data !== undefined);
   const readErrors = reads.filter(({ query }) => query.error);
   const readBlocked = !hasData || readErrors.length > 0;
+  const [pairingFilter, setPairingFilter, reconcilePairingFilter] =
+    useSessionViewState<PairingFilter>({
+      id: "pairings.filter.v1",
+      initialState: "all",
+      parse: viewEnum(PAIRING_FILTERS),
+      enabled: !denied && !authorizationDenied,
+    });
   useSessionPageScroll({
     id: "pairings-v1",
+    scope: pairingFilter,
     ready: hasData,
     enabled: !denied && !authorizationDenied,
   });
@@ -247,9 +262,6 @@ export default function PairingsPage() {
     else setCreateDraft(next);
   };
   const [confirming, setConfirming] = useState(false);
-  const [pairingFilter, setPairingFilter] = useState<
-    "all" | "active" | "pending" | "needsRoom"
-  >("all");
   const arrivalSequence = useRef(0);
   const [arrival, setArrival] = useState<
     (NotificationRecordArrival & { selected?: boolean }) | null
@@ -285,7 +297,7 @@ export default function PairingsPage() {
     !reads.some(({ query }) => query.isFetching)
   ) {
     // Consume an arrival once; later reads must not undo deliberate filtering.
-    setPairingFilter("all");
+    reconcilePairingFilter("all");
     setArrival({ ...arrival, selected: true });
   }
   useNotificationRecordReveal(
@@ -1356,7 +1368,7 @@ export default function PairingsPage() {
           </>
         }
       >
-        {(["all", "active", "pending", "needsRoom"] as const).map((filter) => (
+        {PAIRING_FILTERS.map((filter) => (
           <ChoiceButton
             key={filter}
             selected={pairingFilter === filter}

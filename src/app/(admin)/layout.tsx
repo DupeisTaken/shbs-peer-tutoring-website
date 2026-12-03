@@ -120,13 +120,13 @@ export default async function AdminLayout({
             compactAtDesktop
           />
         }
-        navigation={<NavMobileRow role={session.role} embedded />}
+        navigation={<NavMobileRow role={session.role} readOnly={readOnly} embedded />}
       />
 
       {/* The flex remainder follows the actual header height, including wrapping and zoom.
           Each desktop pane owns its scroll; no fixed pixel header offset can hide links. */}
       <div className="admin-workspace mx-auto flex w-full max-w-7xl gap-6 px-4 py-5 sm:py-6 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:px-6">
-        <NavSidebar role={session.role} />
+        <NavSidebar role={session.role} readOnly={readOnly} />
 
         {/* Main content. `data-readonly` exposes the read-only VIEWER role to globals.css, which keeps
             only a thin destructive-control backstop; mutation panels are hidden per-page via

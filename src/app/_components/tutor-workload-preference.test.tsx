@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
   availabilitySave: vi.fn(),
   save: vi.fn<
     (input: {
-      preferredMaximum: number | null;
+      preferredMaximum: number;
       expectedVersion: number;
     }) => Promise<{ ok: boolean }>
   >(),
@@ -155,7 +155,7 @@ const defer = <T,>() => {
 };
 
 it.each(["en", "zh"] as const)(
-  "uses accessible optional bounded preference choices in %s and keeps a sibling draft",
+  "uses accessible required bounded preference choices in %s without a clear action and keeps a sibling draft",
   async (locale) => {
     mount(locale);
     await screen.findByRole("group", {
@@ -167,8 +167,13 @@ it.each(["en", "zh"] as const)(
       ),
     ).toEqual(["false", "false", "true", "false", "false"]);
     expect(
-      screen.getByText(locale === "en" ? "Optional" : "选填"),
+      screen.getByText(locale === "en" ? "Required" : "必填"),
     ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", {
+        name: locale === "en" ? "Clear preference" : "清除偏好",
+      }),
+    ).toBeNull();
     fireEvent.click(choice(0));
     expect(
       screen.getByRole<HTMLInputElement>("textbox", {
@@ -177,7 +182,7 @@ it.each(["en", "zh"] as const)(
     ).toBe("Retained name");
   },
 );
-it("retains a failed-save draft and original version on retry, clearing only through an explicit save", async () => {
+it("retains a failed-save draft and original version on retry, saving subsequent required changes explicitly", async () => {
   state.save.mockRejectedValueOnce(new Error("Synthetic write failure"));
   mount();
   await choose("4");
@@ -191,16 +196,16 @@ it("retains a failed-save draft and original version on retry, clearing only thr
     { preferredMaximum: 4, expectedVersion: 0 },
     { preferredMaximum: 4, expectedVersion: 0 },
   ]);
-  fireEvent.click(screen.getByRole("button", { name: "Clear preference" }));
-  expect(selectedValue()).toBe("");
+  await choose("0");
+  expect(selectedValue()).toBe("0");
   expect(state.save).toHaveBeenCalledTimes(2);
   state.read.mockResolvedValue(
-    snapshot({ preferredMaximum: null, version: 2 }),
+    snapshot({ preferredMaximum: 0, version: 2 }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Save preference" }));
   await waitFor(() =>
     expect(state.save.mock.calls[2]?.[0]).toEqual({
-      preferredMaximum: null,
+      preferredMaximum: 0,
       expectedVersion: 1,
     }),
   );
@@ -436,16 +441,22 @@ it.each([
   },
 );
 
-it.each([1, null])(
-  "hydrates saved %s without silently replacing an unset preference",
+it.each([null, 0, 1, 4])(
+  "hydrates saved %s without issuing a write and keeps save disabled while unset",
   async (preferredMaximum) => {
     state.read.mockResolvedValue(snapshot({ preferredMaximum }));
     mount();
     await screen.findByRole("group", { name: "Preferred session choices" });
     await waitFor(() =>
-      expect(selectedValue()).toBe(preferredMaximum === null ? "" : "1"),
+      expect(selectedValue()).toBe(
+        preferredMaximum === null ? "" : String(preferredMaximum),
+      ),
     );
     expect(state.save).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Save preference" })
+        .disabled,
+    ).toBe(true);
     expect([0, 1, 2, 3, 4].map((value) => choice(value).textContent)).toEqual([
       "0",
       "1",
