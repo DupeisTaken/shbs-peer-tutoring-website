@@ -8922,5 +8922,35 @@
     },
     "authorityRequired": "重试原请求前，请重新核实账号权限，或停止该请求。",
     "noRequests": "此账号没有保留的翻译请求。"
+  },
+  "profileCompletion": {
+    "title": "完善必填信息",
+    "description": "你的账号缺少必填信息。请填写以下所有项目后再继续。",
+    "progress": "已完成 {ready} / {total} 项必填内容",
+    "allReady": "所有必填项均已就绪",
+    "sectionRequired": "必填",
+    "sectionReady": "已就绪",
+    "usernameHelp": "可使用 1–64 位字母或数字。你可以使用此用户名或邮箱登录。",
+    "usernameInvalid": "只能使用字母和数字，不能包含空格。",
+    "previousAcademics": "此前确认：G{grade}（{year}）。请确认 {currentYear} 学年的状态。",
+    "availabilityHelp": "请选择你每周可以参与辅导的时间段。",
+    "slotsSelected": "已选择 {count} 个时间段",
+    "selectAtLeastOneSlot": "请至少选择一个时间段。",
+    "selectPreferredSessions": "请选择你期望每周辅导的次数。",
+    "proceed": "继续",
+    "saving": "正在保存…",
+    "reload": "重新加载",
+    "reloadFailed": "无法重新加载你的账号信息，请重试。",
+    "refreshFailed": "已保存，但页面未能刷新，请重试刷新。",
+    "retryRefresh": "重试刷新",
+    "loadError": "无法检查必填账号信息，请重试。",
+    "retry": "重试",
+    "sections": {
+      "username": "用户名",
+      "name": "姓名",
+      "academics": "学业信息",
+      "availability": "空闲时间",
+      "preferredSessions": "期望辅导次数"
+    }
   }
 }

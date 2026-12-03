@@ -10,7 +10,11 @@ import { policyActionTarget, type PolicySlug } from "~/lib/policy-evidence";
 
 /** The root layout persists across navigation. Refresh on visits and focus, and
  * prompt for published revisions only. Dismissal never grants participation. */
-export function StudentPolicyGate() {
+export function StudentPolicyGate({
+  onBlockingChange,
+}: {
+  onBlockingChange?: (blocking: boolean) => void;
+} = {}) {
   const t = useTranslations("workflow");
   const path = usePathname();
   const search = useSearchParams().toString();
@@ -81,6 +85,24 @@ export function StudentPolicyGate() {
     if (!skipPolicyGate && previous.path === path && previous.search !== search)
       void refetch({ cancelRefetch: false });
   }, [path, search, skipPolicyGate, refetch]);
+  const policy = status.data?.state === "review" ? status.data : null;
+  const isDismissed = Boolean(
+    policy &&
+      dismissed?.policy === `${policy.slug}:${policy.revision}` &&
+      dismissed.focusVersion === focusVersion &&
+      dismissed.gateVisit === gateVisit.version,
+  );
+  // While the policy check is in flight or actively showing its dialog, ask sibling gates
+  // to yield so two top-level dialogs never stack on top of each other.
+  const blocking =
+    !skipPolicyGate &&
+    !status.error &&
+    (status.isPending || (Boolean(policy) && !isDismissed));
+  useEffect(() => {
+    onBlockingChange?.(blocking);
+    return () => onBlockingChange?.(false);
+  }, [blocking, onBlockingChange]);
+
   // A disabled query can still expose cached data or an earlier error.
   if (skipPolicyGate) return null;
   // Setup is successful query data, so it needs neither retries nor a consent dialog.
@@ -108,14 +130,7 @@ export function StudentPolicyGate() {
         )}
       </aside>
     );
-  const policy = status.data?.state === "review" ? status.data : null;
-  if (
-    status.error ||
-    (policy &&
-      dismissed?.policy === `${policy.slug}:${policy.revision}` &&
-      dismissed.focusVersion === focusVersion &&
-      dismissed.gateVisit === gateVisit.version)
-  )
+  if (status.error || isDismissed)
     return (
       <aside
         className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl rounded-lg border border-amber-200 bg-amber-50 p-4"

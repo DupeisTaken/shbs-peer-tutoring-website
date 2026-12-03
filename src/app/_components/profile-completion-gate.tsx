@@ -1,0 +1,784 @@
+"use client";
+
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useLocale, useTranslations } from "next-intl";
+import { signOutAction } from "~/app/_actions/auth";
+import { FieldRequirement } from "~/app/_components/field-requirement";
+import { PersonNameFields } from "~/app/_components/person-name-fields";
+import {
+  OfferedGradeSelect,
+  ProfilePolicyError,
+} from "~/app/_components/profile-policy";
+import { Button, ChoiceButton } from "~/app/_components/ui/button";
+import { NativeDialog } from "~/app/_components/ui/modal";
+import { InlineNotice } from "~/app/_components/ui/patterns";
+import { WorkloadPreferenceChoices } from "~/app/_components/workload-preference-choices";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { graduationYear } from "~/lib/period";
+import {
+  isProfileCompletionDraftReady,
+  isProfileCompletionFieldReady,
+  type CompleteRequiredProfileInput,
+  type CompletionAcademicStatus,
+  type ProfileCompletionDraft,
+  type RequiredProfileField,
+} from "~/lib/profile-completion";
+import { settleRefreshes } from "~/lib/settle-refreshes";
+import { formatWeekday, minToHm } from "~/lib/time";
+import { accountUsernameSchema } from "~/lib/username";
+import { invalidateWorkloads } from "~/lib/workload-cache";
+import { api, type RouterOutputs } from "~/trpc/react";
+
+type CompletionSnapshot = NonNullable<
+  RouterOutputs["account"]["profileCompletion"]
+>;
+
+const SKIP_PROFILE_COMPLETION_ROUTES = new Set([
+  "/about",
+  "/privacy",
+  "/history",
+  "/history/claim",
+  "/signup",
+  "/signup/account",
+  "/register",
+  "/register-account",
+  "/tutee",
+  "/tutee/account",
+  "/tutee-signup",
+  "/tutee-signup/account",
+  "/tutor",
+  "/viewer",
+  "/signin",
+  "/onboarding/email",
+  "/forgot-password",
+  "/reset-password",
+  "/unsubscribe",
+  "/request-appeal",
+  "/suspended",
+  "/tutor-signup",
+  "/crew-signup",
+  "/crew",
+  "/viewer-signup",
+  "/ui-gallery",
+]);
+
+function shouldSkipProfileCompletion(path: string) {
+  return (
+    SKIP_PROFILE_COMPLETION_ROUTES.has(path) ||
+    path === "/help" ||
+    path.startsWith("/help/")
+  );
+}
+
+function initialAcademicStatus(
+  snapshot: CompletionSnapshot,
+): CompletionAcademicStatus {
+  if (
+    snapshot.academic.status === "GRADUATED" ||
+    snapshot.academic.status === "NOT_APPLICABLE"
+  ) {
+    return snapshot.academic.status;
+  }
+  return "REPORTED";
+}
+
+function initialGradeValue(snapshot: CompletionSnapshot): string {
+  // Require a deliberate grade choice when academics are unknown or carried over from an earlier year.
+  if (
+    snapshot.academic.status !== "REPORTED" ||
+    snapshot.academic.gradeLevel === null ||
+    snapshot.academic.schoolYear !== snapshot.currentSchoolYear
+  ) {
+    return "";
+  }
+  return String(snapshot.academic.gradeLevel);
+}
+
+/** Global gate mounted for signed-in accounts. Automatically opens a non-dismissible
+ * completion popup whenever required profile or active-tutor fields are missing. */
+export function ProfileCompletionGate({
+  deferred = false,
+}: {
+  /** Yield while another higher-priority gate (such as StudentPolicyGate) owns the modal layer. */
+  deferred?: boolean;
+} = {}) {
+  const t = useTranslations("profileCompletion");
+  const path = usePathname();
+  const search = useSearchParams().toString();
+  const skipGate = shouldSkipProfileCompletion(path);
+
+  const status = api.account.profileCompletion.useQuery(undefined, {
+    enabled: !skipGate,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
+  });
+  const { refetch } = status;
+
+  const previousVisit = useRef({ path, search });
+  useEffect(() => {
+    const previous = previousVisit.current;
+    previousVisit.current = { path, search };
+    if (!skipGate && previous.path === path && previous.search !== search) {
+      void refetch({ cancelRefetch: false });
+    }
+  }, [path, search, skipGate, refetch]);
+
+  if (skipGate || deferred) return null;
+
+  const authError =
+    status.error?.data?.code === "FORBIDDEN" ||
+    status.error?.data?.code === "UNAUTHORIZED";
+  if (status.error && !authError) {
+    return (
+      <aside
+        role="status"
+        className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl rounded-lg border border-amber-200 bg-amber-50 p-4 text-slate-900"
+      >
+        <p className="text-sm">{t("loadError")}</p>
+        <Button
+          className="mt-3"
+          disabled={status.isFetching}
+          onClick={() => void refetch()}
+        >
+          {t("retry")}
+        </Button>
+      </aside>
+    );
+  }
+
+  const data = status.data;
+  if (!data || data.complete || data.missing.length === 0) return null;
+
+  return <ProfileCompletionDialog key={data.userId} initial={data} />;
+}
+
+export function ProfileCompletionDialog({
+  initial,
+}: {
+  initial: CompletionSnapshot;
+}) {
+  const t = useTranslations("profileCompletion");
+  const academicsText = useTranslations("academics");
+  const accountProfileText = useTranslations("accountProfile");
+  const workflowText = useTranslations("workflow");
+  const locale = useLocale();
+  const router = useRouter();
+  const utils = api.useUtils();
+
+  const titleId = useId();
+  const descriptionId = useId();
+  const usernameId = useId();
+  const usernameHelpId = useId();
+  const usernameErrorId = useId();
+  const academicStatusId = useId();
+  const academicGradeId = useId();
+
+  // Retain the captured server snapshot so background refetches never clobber user input.
+  const [snapshot, setSnapshot] = useState<CompletionSnapshot>(initial);
+  const [username, setUsername] = useState(
+    initial.suggestedUsername ?? initial.username ?? "",
+  );
+  const [usernameTouched, setUsernameTouched] = useState(false);
+  const [names, setNames] = useState(() => ({ ...initial.names }));
+  const [academicStatus, setAcademicStatus] =
+    useState<CompletionAcademicStatus>(() => initialAcademicStatus(initial));
+  const [grade, setGrade] = useState(() => initialGradeValue(initial));
+  const [slotIds, setSlotIds] = useState<string[]>(
+    () => initial.tutor?.selectedSlotIds ?? [],
+  );
+  const [preferredSessions, setPreferredSessions] = useState<number | null>(
+    () =>
+      initial.missing.includes("preferredSessions")
+        ? null
+        : (initial.tutor?.preferredAssignedBlocks ?? null),
+  );
+
+  const [committed, setCommitted] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const submitting = useRef(false);
+  const releaseRefresh = useRef(false);
+
+  const adoptSnapshot = (next: CompletionSnapshot) => {
+    setSnapshot(next);
+    setUsername(next.suggestedUsername ?? next.username ?? "");
+    setUsernameTouched(false);
+    setNames({ ...next.names });
+    setAcademicStatus(initialAcademicStatus(next));
+    setGrade(initialGradeValue(next));
+    setSlotIds(next.tutor?.selectedSlotIds ?? []);
+    setPreferredSessions(
+      next.missing.includes("preferredSessions")
+        ? null
+        : (next.tutor?.preferredAssignedBlocks ?? null),
+    );
+    setReloadError(null);
+  };
+
+  const refreshAfterCommit = async () => {
+    setRefreshing(true);
+    setRefreshFailed(false);
+    try {
+      await settleRefreshes([
+        () => invalidateAndReport(utils.account.profileCompletion),
+        () => invalidateAndReport(utils.account.me),
+        ...(snapshot.tutor
+          ? [
+              () => invalidateAndReport(utils.tutor.me),
+              () => invalidateAndReport(utils.tutor.myProfile),
+              () => invalidateAndReport(utils.tutor.myAvailability),
+              () => invalidateAndReport(utils.tutor.workloadPreference),
+              () => invalidateWorkloads(utils, true),
+            ]
+          : []),
+        ...(releaseRefresh.current
+          ? [
+              () => invalidateAndReport(utils.tutor.myPairings),
+              () => invalidateAndReport(utils.tutor.schedule),
+              () => invalidateAndReport(utils.studentWorkflow.tutorRoster),
+              () => invalidateAndReport(utils.sessionPlanning.agenda),
+              () => invalidateAndReport(utils.pairingGroups.mine),
+            ]
+          : []),
+      ]);
+      releaseRefresh.current = false;
+      router.refresh();
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const reloadFreshSnapshot = async () => {
+    if (refreshing || submitting.current || committed) return;
+    setRefreshing(true);
+    setReloadError(null);
+    try {
+      const fresh = await utils.account.profileCompletion.fetch(undefined, {
+        staleTime: 0,
+      });
+      if (fresh) {
+        adoptSnapshot(fresh);
+        save.reset();
+      }
+      await utils.account.profileCompletion.invalidate();
+    } catch {
+      setReloadError(t("reloadFailed"));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const save = api.account.completeRequiredProfile.useMutation({
+    onSuccess: async (result) => {
+      // Once committed, never replay the write on a failed follow-up refresh.
+      setCommitted(true);
+      releaseRefresh.current = (result?.released ?? 0) > 0;
+      await refreshAfterCommit();
+    },
+    onSettled: () => {
+      submitting.current = false;
+    },
+  });
+
+  const draft: ProfileCompletionDraft = {
+    username,
+    names,
+    academicStatus,
+    gradeLevel: academicStatus === "REPORTED" && grade ? Number(grade) : null,
+    slotIds,
+    preferredSessions,
+  };
+
+  const draftContext = {
+    missing: snapshot.missing,
+    nameFieldPolicy: snapshot.nameFieldPolicy,
+    originalNames: snapshot.names,
+    currentSchoolYear: snapshot.currentSchoolYear,
+    offeredGrades: snapshot.offeredGrades,
+  };
+
+  const fieldReadiness = useMemo(() => {
+    const entries = snapshot.missing.map(
+      (field) =>
+        [
+          field,
+          isProfileCompletionFieldReady(field, draft, draftContext),
+        ] as const,
+    );
+    return new Map<RequiredProfileField, boolean>(entries);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    snapshot,
+    username,
+    names,
+    academicStatus,
+    grade,
+    slotIds,
+    preferredSessions,
+  ]);
+
+  const readyCount = [...fieldReadiness.values()].filter(Boolean).length;
+  const totalCount = snapshot.missing.length;
+  const allReady = isProfileCompletionDraftReady(draft, draftContext);
+
+  const slotsByDay = useMemo(() => {
+    const slots = snapshot.tutor?.slots ?? [];
+    const map = new Map<number, typeof slots>();
+    for (const slot of slots) {
+      const group = map.get(slot.dayOfWeek) ?? [];
+      group.push(slot);
+      map.set(slot.dayOfWeek, group);
+    }
+    return [...map.entries()].sort((a, b) => a[0] - b[0]);
+  }, [snapshot.tutor?.slots]);
+
+  const busy = save.isPending || refreshing;
+  const controlsLocked = busy || committed;
+
+  const usernameInvalid =
+    usernameTouched &&
+    username.trim().length > 0 &&
+    !accountUsernameSchema.safeParse(username).success;
+
+  const expectedGradYear =
+    academicStatus === "REPORTED" &&
+    snapshot.currentSchoolYear &&
+    grade &&
+    snapshot.offeredGrades.includes(Number(grade))
+      ? graduationYear(Number(grade), snapshot.currentSchoolYear)
+      : null;
+
+  const toggleSlot = (id: string) => {
+    if (controlsLocked) return;
+    setSlotIds((current) =>
+      current.includes(id)
+        ? current.filter((slotId) => slotId !== id)
+        : [...current, id],
+    );
+    save.reset();
+  };
+
+  const handleProceed = () => {
+    if (!allReady || controlsLocked || submitting.current) return;
+    submitting.current = true;
+    const payload: CompleteRequiredProfileInput = {
+      expectedProfileVersion: snapshot.profileVersion,
+    };
+    if (snapshot.missing.includes("username")) {
+      payload.username = username.trim().toLowerCase();
+    }
+    if (snapshot.missing.includes("name")) {
+      payload.name = {
+        firstName: names.firstName,
+        lastName: names.lastName,
+        preferredName: names.preferredName || null,
+        alternativeNames: names.alternativeNames || null,
+      };
+    }
+    if (snapshot.missing.includes("academics")) {
+      payload.academics = {
+        status: academicStatus,
+        gradeLevel:
+          academicStatus === "REPORTED" && grade ? Number(grade) : null,
+        expectedSchoolYear: snapshot.currentSchoolYear,
+      };
+    }
+    if (snapshot.missing.includes("availability")) {
+      payload.availability = { slotIds };
+    }
+    if (
+      snapshot.missing.includes("preferredSessions") &&
+      preferredSessions !== null &&
+      snapshot.tutor
+    ) {
+      payload.preferredSessions = preferredSessions;
+      payload.expectedWorkloadVersion =
+        snapshot.tutor.workloadPreferenceVersion;
+    }
+    save.mutate(payload);
+  };
+
+  const renderSection = (field: RequiredProfileField) => {
+    const ready = fieldReadiness.get(field) ?? false;
+    const cardClass = `rounded-xl border p-4 transition-colors sm:p-5 ${
+      ready
+        ? "border-emerald-200 bg-emerald-50/30"
+        : "border-slate-200 bg-slate-50/50"
+    }`;
+    const badge = (
+      <span className={ready ? "badge-green" : "badge-amber"}>
+        {t(ready ? "sectionReady" : "sectionRequired")}
+      </span>
+    );
+
+    switch (field) {
+      case "username":
+        return (
+          <section key={field} className={cardClass}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-slate-900">
+                {t("sections.username")}
+              </h3>
+              {badge}
+            </div>
+            <label className="label" htmlFor={usernameId}>
+              {accountProfileText("username")}
+              <FieldRequirement state="required" />
+            </label>
+            <input
+              id={usernameId}
+              className="input mt-1 min-h-11 w-full aria-invalid:border-red-400 lg:min-h-10"
+              value={username}
+              disabled={controlsLocked}
+              required
+              maxLength={64}
+              pattern="[A-Za-z0-9]+"
+              autoCapitalize="none"
+              autoCorrect="off"
+              aria-invalid={usernameInvalid ? true : undefined}
+              aria-describedby={
+                usernameInvalid
+                  ? `${usernameHelpId} ${usernameErrorId}`
+                  : usernameHelpId
+              }
+              onBlur={() => setUsernameTouched(true)}
+              onChange={(event) => {
+                setUsername(event.target.value);
+                save.reset();
+              }}
+            />
+            <p id={usernameHelpId} className="muted mt-1 text-xs">
+              {t("usernameHelp")}
+            </p>
+            {usernameInvalid && (
+              <p
+                id={usernameErrorId}
+                role="alert"
+                className="mt-1 text-sm text-red-700"
+              >
+                {t("usernameInvalid")}
+              </p>
+            )}
+          </section>
+        );
+
+      case "name":
+        return (
+          <section key={field} className={cardClass}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-slate-900">
+                {t("sections.name")}
+              </h3>
+              {badge}
+            </div>
+            <PersonNameFields
+              value={names}
+              originalValue={snapshot.names}
+              legacyName={snapshot.legacyName}
+              states={snapshot.nameFieldPolicy}
+              disabled={controlsLocked}
+              onChange={(next) => {
+                setNames(next);
+                save.reset();
+              }}
+            />
+          </section>
+        );
+
+      case "academics":
+        return (
+          <section key={field} className={cardClass}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-slate-900">
+                {t("sections.academics")}
+              </h3>
+              {badge}
+            </div>
+            <div className="space-y-4">
+              {snapshot.academic.status === "REPORTED" &&
+                snapshot.academic.gradeLevel !== null &&
+                snapshot.academic.schoolYear &&
+                snapshot.academic.schoolYear !== snapshot.currentSchoolYear && (
+                  <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+                    {t("previousAcademics", {
+                      grade: snapshot.academic.gradeLevel,
+                      year: snapshot.academic.schoolYear,
+                      currentYear: snapshot.currentSchoolYear ?? "",
+                    })}
+                  </p>
+                )}
+              <div
+                className={
+                  academicStatus === "REPORTED"
+                    ? "grid gap-4 sm:grid-cols-2"
+                    : "space-y-4"
+                }
+              >
+                <div className="min-w-0">
+                  <label className="label" htmlFor={academicStatusId}>
+                    {academicsText("status")}
+                    <FieldRequirement state="required" />
+                  </label>
+                  <select
+                    id={academicStatusId}
+                    className="select mt-1 min-h-11 w-full lg:min-h-10"
+                    value={academicStatus}
+                    disabled={controlsLocked}
+                    onChange={(event) => {
+                      setAcademicStatus(
+                        event.target.value as CompletionAcademicStatus,
+                      );
+                      save.reset();
+                    }}
+                  >
+                    <option value="REPORTED">
+                      {academicsText("reported")}
+                    </option>
+                    <option value="GRADUATED">
+                      {academicsText("graduated")}
+                    </option>
+                    <option value="NOT_APPLICABLE">
+                      {academicsText("notApplicable")}
+                    </option>
+                  </select>
+                </div>
+                {academicStatus === "REPORTED" && (
+                  <div className="min-w-0">
+                    <label className="label" htmlFor={academicGradeId}>
+                      {academicsText("grade")}
+                      <FieldRequirement state="required" />
+                    </label>
+                    <div className="mt-1">
+                      <OfferedGradeSelect
+                        id={academicGradeId}
+                        required
+                        value={grade}
+                        disabled={controlsLocked}
+                        offeredGrades={snapshot.offeredGrades}
+                        onChange={(nextGrade) => {
+                          setGrade(nextGrade);
+                          save.reset();
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+              {academicStatus === "REPORTED" && (
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 rounded-lg border border-slate-200/80 bg-white px-3.5 py-2.5 text-sm">
+                  <p className="text-slate-600">
+                    {snapshot.currentSchoolYear
+                      ? academicsText("autoYear", {
+                          year: snapshot.currentSchoolYear,
+                        })
+                      : academicsText("noCurrentYear")}
+                  </p>
+                  <p className="font-medium text-slate-800">
+                    {expectedGradYear
+                      ? academicsText("graduationValue", {
+                          year: String(expectedGradYear),
+                        })
+                      : academicsText("graduationUnknown")}
+                  </p>
+                </div>
+              )}
+            </div>
+          </section>
+        );
+
+      case "availability":
+        return (
+          <section key={field} className={cardClass}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-slate-900">
+                {t("sections.availability")}
+              </h3>
+              {badge}
+            </div>
+            <p className="muted mb-3 text-sm">
+              {t("availabilityHelp")}
+              <FieldRequirement state="required" />
+            </p>
+            <div className="space-y-3">
+              {slotsByDay.map(([day, daySlots]) => (
+                <div key={day}>
+                  <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                    {formatWeekday(day, locale)}
+                  </p>
+                  <div
+                    role="group"
+                    aria-label={formatWeekday(day, locale)}
+                    className="mt-1 flex flex-wrap gap-2"
+                  >
+                    {daySlots.map((slot) => (
+                      <ChoiceButton
+                        key={slot.id}
+                        selected={slotIds.includes(slot.id)}
+                        disabled={controlsLocked}
+                        onClick={() => toggleSlot(slot.id)}
+                      >
+                        {slot.label}{" "}
+                        <span className="text-slate-500">
+                          ({minToHm(slot.startMin)}–{minToHm(slot.endMin)})
+                        </span>
+                      </ChoiceButton>
+                    ))}
+                  </div>
+                </div>
+              ))}
+              <p role="status" className="text-sm text-slate-700">
+                {slotIds.length > 0
+                  ? t("slotsSelected", { count: slotIds.length })
+                  : t("selectAtLeastOneSlot")}
+              </p>
+            </div>
+          </section>
+        );
+
+      case "preferredSessions":
+        return (
+          <section key={field} className={cardClass}>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-slate-900">
+                {t("sections.preferredSessions")}
+              </h3>
+              {badge}
+            </div>
+            <WorkloadPreferenceChoices
+              value={preferredSessions}
+              disabled={controlsLocked}
+              emptyLabel={t("selectPreferredSessions")}
+              onChange={(next) => {
+                setPreferredSessions(next);
+                save.reset();
+              }}
+            />
+          </section>
+        );
+    }
+  };
+
+  const proceedDisabled = !allReady || controlsLocked;
+
+  return (
+    <NativeDialog
+      labelledBy={titleId}
+      describedBy={descriptionId}
+      dismissible={false}
+      busy={busy}
+      onClose={() => {
+        // Mandatory dialog stays open until all required fields are saved and refreshed.
+      }}
+      className="card fixed inset-0 m-auto flex max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-2xl flex-col overflow-hidden p-0 shadow-xl backdrop:bg-slate-900/50 focus:outline-hidden"
+    >
+      {(effectiveBusy) => (
+        <>
+          <div className="shrink-0 border-b border-slate-200 bg-white px-5 pt-5 pb-4">
+            <h2 id={titleId} className="section-title">
+              {t("title")}
+            </h2>
+            <p id={descriptionId} className="muted mt-1.5 text-sm">
+              {t("description")}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2">
+              <p role="status" className="text-sm font-medium text-slate-800">
+                {allReady
+                  ? t("allReady")
+                  : t("progress", { ready: readyCount, total: totalCount })}
+              </p>
+              <span className={allReady ? "badge-green" : "badge-slate"}>
+                {readyCount}/{totalCount}
+              </span>
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            <div className="space-y-4">
+              {snapshot.missing.map((field) => renderSection(field))}
+            </div>
+
+            {save.error && (
+              <InlineNotice
+                tone="error"
+                announcement="alert"
+                action={
+                  save.error.data?.code === "CONFLICT" && (
+                    <Button
+                      disabled={busy}
+                      onClick={() => void reloadFreshSnapshot()}
+                    >
+                      {t("reload")}
+                    </Button>
+                  )
+                }
+              >
+                <ProfilePolicyError message={save.error.message} />
+              </InlineNotice>
+            )}
+
+            {reloadError && (
+              <InlineNotice tone="error" announcement="alert">
+                {reloadError}
+              </InlineNotice>
+            )}
+
+            {refreshFailed && (
+              <InlineNotice
+                tone="error"
+                announcement="alert"
+                action={
+                  <Button
+                    disabled={refreshing}
+                    onClick={() => void refreshAfterCommit()}
+                  >
+                    {t("retryRefresh")}
+                  </Button>
+                }
+              >
+                {t("refreshFailed")}
+              </InlineNotice>
+            )}
+          </div>
+
+          <fieldset
+            disabled={effectiveBusy}
+            className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-4"
+          >
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => {
+                void signOutAction();
+              }}
+            >
+              {workflowText("signOut")}
+            </Button>
+            {proceedDisabled && !busy ? (
+              <button
+                type="button"
+                disabled
+                className="btn control-standard cursor-not-allowed border border-slate-200 bg-slate-200 text-slate-600 disabled:opacity-100"
+              >
+                {t("proceed")}
+              </button>
+            ) : (
+              <Button
+                type="button"
+                variant="primary"
+                disabled={proceedDisabled}
+                onClick={handleProceed}
+              >
+                {t(busy ? "saving" : "proceed")}
+              </Button>
+            )}
+          </fieldset>
+        </>
+      )}
+    </NativeDialog>
+  );
+}

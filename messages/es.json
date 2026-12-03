@@ -8922,5 +8922,35 @@
     },
     "authorityRequired": "Revise el acceso de la cuenta antes de reintentar la solicitud original, o deténgala.",
     "noRequests": "No hay solicitudes de traducción conservadas para esta cuenta."
+  },
+  "profileCompletion": {
+    "title": "Completa la información obligatoria",
+    "description": "A tu cuenta le faltan datos obligatorios. Completa todas las secciones siguientes antes de continuar.",
+    "progress": "{ready} de {total} elementos obligatorios listos",
+    "allReady": "Todos los elementos obligatorios están listos",
+    "sectionRequired": "Obligatorio",
+    "sectionReady": "Listo",
+    "usernameHelp": "Usa entre 1 y 64 letras o números. Podrás iniciar sesión con este nombre de usuario o tu correo.",
+    "usernameInvalid": "Usa solo letras y números, sin espacios.",
+    "previousAcademics": "Confirmado anteriormente: Grado {grade} ({year}). Confirma tu estado para {currentYear}.",
+    "availabilityHelp": "Selecciona las franjas semanales en las que puedes dar tutorías.",
+    "slotsSelected": "{count, plural, one {# franja horaria seleccionada} other {# franjas horarias seleccionadas}}",
+    "selectAtLeastOneSlot": "Selecciona al menos una franja horaria.",
+    "selectPreferredSessions": "Selecciona un número preferido de sesiones semanales.",
+    "proceed": "Continuar",
+    "saving": "Guardando…",
+    "reload": "Recargar",
+    "reloadFailed": "No se pudieron recargar los datos de tu cuenta. Inténtalo de nuevo.",
+    "refreshFailed": "Guardado, pero la página no pudo actualizarse. Intenta actualizar.",
+    "retryRefresh": "Reintentar actualización",
+    "loadError": "No se pudieron comprobar los datos obligatorios de la cuenta. Inténtalo de nuevo.",
+    "retry": "Reintentar",
+    "sections": {
+      "username": "Nombre de usuario",
+      "name": "Nombre",
+      "academics": "Datos académicos",
+      "availability": "Disponibilidad horaria",
+      "preferredSessions": "Sesiones preferidas"
+    }
   }
 }
