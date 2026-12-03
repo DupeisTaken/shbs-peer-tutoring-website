@@ -1,7 +1,13 @@
 "use client";
 
-import { InlineNotice } from "./ui/patterns";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useTranslations } from "next-intl";
 import type { FieldState } from "~/lib/signup-fields";
 
@@ -50,6 +56,44 @@ function containTab(event: KeyboardEvent<HTMLDialogElement>) {
   }
 }
 
+/** A return target may be offscreen: normal focus scrolling reveals it. */
+function isVisibleAndEnabled(element: HTMLElement): boolean {
+  if (
+    element.matches(':disabled, input[type="hidden"]') ||
+    element.closest("[hidden], [inert], dialog:not([open])")
+  )
+    return false;
+  for (
+    let node: HTMLElement | null = element;
+    node;
+    node = node.parentElement
+  ) {
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  for (
+    let closed = element.closest("details:not([open])");
+    closed;
+    closed = closed.parentElement?.closest("details:not([open])") ?? null
+  ) {
+    const directSummary = closed.querySelector(":scope > summary");
+    if (!directSummary?.contains(element)) return false;
+  }
+  return true;
+}
+
+function canReceiveReturnFocus(
+  element: HTMLElement | null | undefined,
+): element is HTMLElement {
+  return (
+    !!element?.isConnected &&
+    (element.tabIndex >= 0 ||
+      element.hasAttribute("tabindex") ||
+      element.isContentEditable) &&
+    isVisibleAndEnabled(element)
+  );
+}
+
 /** Native modal dialog makes the background inert and supports Escape.
 
  * Explicit focus restoration also covers React unmounting the dialog after a successful save. */
@@ -63,6 +107,7 @@ export function FieldDialog({
   onClose,
   onSave,
   onReload,
+  returnFocusFallback,
 }: {
   label: string;
   initial: FieldState;
@@ -71,21 +116,72 @@ export function FieldDialog({
   approvalId?: string;
   canApply?: boolean;
   onClose: () => void;
-  onSave: (state: FieldState) => void;
-  onReload: () => void;
+  onSave: (state: FieldState) => void | Promise<unknown>;
+  onReload: () => void | Promise<unknown>;
+  returnFocusFallback?: () => HTMLElement | null;
 }) {
   const t = useTranslations("signupFields");
   const approvals = useTranslations("approvals");
   const ref = useRef<HTMLDialogElement>(null);
+  const actionRef = useRef(false);
+  const returnFocusFallbackNow = useRef(returnFocusFallback);
+  useLayoutEffect(() => {
+    returnFocusFallbackNow.current = returnFocusFallback;
+  }, [returnFocusFallback]);
   const [state, setState] = useState(initial);
   useEffect(() => {
+    if (!pending) actionRef.current = false;
+  }, [pending, error, approvalId]);
+  const runAction = (fn: () => void | Promise<unknown>) => {
+    if (pending || actionRef.current) return;
+    actionRef.current = true;
+    try {
+      const result = fn();
+      if (
+        result &&
+        typeof result === "object" &&
+        "then" in result &&
+        typeof result.then === "function"
+      ) {
+        void Promise.resolve(result).finally(() => {
+          actionRef.current = false;
+        });
+      }
+    } catch (failure) {
+      actionRef.current = false;
+      throw failure;
+    }
+  };
+  useEffect(() => {
     const trigger = document.activeElement as HTMLElement | null;
+    const parentDialog = trigger?.closest<HTMLDialogElement>("dialog");
     const dialog = ref.current;
     dialog?.showModal();
     dialog?.querySelector<HTMLInputElement>("input:checked")?.focus();
     return () => {
+      const active = document.activeElement;
+      const ownsFocus =
+        active === document.body ||
+        !active?.isConnected ||
+        active === dialog ||
+        (active instanceof Element && active.closest("dialog") === dialog);
       dialog?.close();
-      trigger?.focus();
+      if (!ownsFocus) return;
+      if (canReceiveReturnFocus(trigger)) {
+        trigger.focus();
+      } else if (parentDialog?.isConnected && parentDialog.open) {
+        parentDialog.focus();
+      } else {
+        const fallback = returnFocusFallbackNow.current?.();
+        if (canReceiveReturnFocus(fallback)) {
+          fallback.focus();
+        } else {
+          const main =
+            document.getElementById("admin-content") ??
+            document.getElementById("main-content");
+          if (canReceiveReturnFocus(main)) main.focus();
+        }
+      }
     };
   }, []);
   useEffect(() => {
@@ -133,16 +229,16 @@ export function FieldDialog({
           </label>
         ))}
       </fieldset>
-      {approvalId && <InlineNotice tone="warning" announcement="status">{approvals("queuedBody")}</InlineNotice>}
+      {approvalId && <QueuedApprovalNotice approvalId={approvalId} />}
       {error && (
         <div className="mb-4 space-y-2">
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-700">
             {error}
           </p>
           <button
             type="button"
             className="btn-secondary min-h-11 lg:min-h-10"
-            onClick={onReload}
+            onClick={() => runAction(onReload)}
             disabled={pending}
           >
             {t("reload")}
@@ -162,7 +258,7 @@ export function FieldDialog({
           type="button"
           disabled={pending}
           className="btn-primary min-h-11 lg:min-h-10"
-          onClick={() => onSave(state)}
+          onClick={() => runAction(() => onSave(state))}
         >
           {pending ? t("saving") : canApply ? t("save") : approvals("requestAdmin")}
         </button>

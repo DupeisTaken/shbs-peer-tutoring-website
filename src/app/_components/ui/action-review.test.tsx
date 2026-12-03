@@ -150,12 +150,16 @@ it("makes an opted-in review deliberate, keeps Cancel immediate, and resets each
   expect(confirm.disabled).toBe(true);
   now = 6_099;
   fireEvent.focus(window);
-  expect(screen.getByRole("status").textContent).toBe("Confirm in 1s");
+  expect(screen.getByRole("timer").textContent).toBe("Confirm in 1s");
+  expect(screen.getByRole("timer").getAttribute("aria-live")).toBe("off");
+  expect(screen.getByRole("status").textContent).toBe("Confirm in 3s");
   expect(confirm.disabled).toBe(true);
   // Resume sampling elapsed monotonic time after a throttled background callback.
   now = 6_100;
   fireEvent(document, new Event("visibilitychange"));
   expect(confirm.disabled).toBe(false);
+  expect(screen.queryByRole("timer")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe(en.workflow.confirm);
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   await screen.findByText(en.actionReview.applied);
@@ -216,6 +220,7 @@ it("conceals an admitted write but keeps every new review blocked until it settl
     settle();
   });
   expect(commit).toHaveBeenCalledOnce();
+  expect(refresh).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
   // The revoked generation's successful refresh must not release a reversible key.
   expect(
@@ -374,9 +379,12 @@ it("reports approval as queued and never refreshes or replays it", async () => {
   expect(screen.getByRole("status").textContent).toContain(
     en.actionReview.queued,
   );
+  expect(screen.getByRole("status").className).toContain("amber");
   expect(refresh).not.toHaveBeenCalled();
   expect(
-    screen.getByRole("link", { name: "View request" }).getAttribute("href"),
+    screen
+      .getByRole("link", { name: en.approvals.viewRequest })
+      .getAttribute("href"),
   ).toBe("/admin/approvals?request=request-1");
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(
@@ -401,17 +409,19 @@ it("keeps accepted writes locked through refresh and provides read-only recovery
   await act(async () => {
     fail(new Error("Offline"));
   });
-  expect(screen.getByRole("status").textContent).toContain(
+  expect(screen.getByRole("alert").textContent).toContain(
     en.actionReview.refreshFailed,
   );
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
   await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe(
+    expect(screen.getByRole("status").textContent).toContain(
       en.actionReview.applied,
     ),
   );
+  fireEvent.click(screen.getByRole("button", { name: en.actionReview.close }));
+  expect(screen.queryByRole("status")).toBeNull();
   expect(commit).toHaveBeenCalledOnce();
   expect(refresh).toHaveBeenCalledTimes(2);
 });
@@ -499,4 +509,104 @@ it("wraps destructive reviews in the amber warning surface while keeping primary
   const primaryDialog = screen.getByRole("dialog");
   expect(primaryDialog.getAttribute("data-tone")).toBeNull();
   expect(primaryDialog.className).not.toContain("warning-surface");
+});
+
+it("localizes known server errors in the default fallback alert for non-English locales", async () => {
+  commit.mockRejectedValueOnce(
+    new Error(
+      "This interview has already been decided. Reload its current outcome.",
+    ),
+  );
+  show("zh");
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "Delete record" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("此面试已作出决定。请重新加载查看当前结果。");
+});
+
+it("falls back to localized actionReview.failed for unmapped Offline errors in zh", async () => {
+  commit.mockRejectedValueOnce(new Error("Offline"));
+  show("zh");
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "Delete record" }));
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe(zh.actionReview.failed);
+  expect(screen.queryByText("Offline")).toBeNull();
+});
+
+it("downgrades closed-modal refreshFailed notice and updates alertActive when suppressErrorAlert is true", async () => {
+  refresh.mockRejectedValueOnce(new Error("Offline"));
+  const alertStates: boolean[] = [];
+  function SuppressedExample({
+    suppressErrorAlert,
+  }: {
+    suppressErrorAlert: boolean;
+  }) {
+    const review = useActionReview({ suppressErrorAlert });
+    useEffect(() => {
+      alertStates.push(review.alertActive);
+    }, [review.alertActive]);
+    return (
+      <>
+        <button
+          onClick={() =>
+            review.open({
+              key: "record-1",
+              title: "Delete record?",
+              description: "The record will be permanently removed.",
+              confirmLabel: "Delete record",
+              commit,
+              refresh,
+            })
+          }
+        >
+          Review record
+        </button>
+        {review.dialog}
+      </>
+    );
+  }
+
+  const renderView = (suppressErrorAlert: boolean) => (
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <SuppressedExample suppressErrorAlert={suppressErrorAlert} />
+    </NextIntlClientProvider>
+  );
+
+  const view = render(renderView(true));
+  expect(alertStates.at(-1)).toBe(false);
+
+  // While open, modal still owns alertActive and emits role="alert" on refreshFailed even if suppressErrorAlert is true.
+  open();
+  expect(alertStates.at(-1)).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Delete record" }));
+  await screen.findByText(en.actionReview.refreshFailed);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(alertStates.at(-1)).toBe(true);
+
+  // Closing the modal while suppressErrorAlert=true downgrades to passive warning (no role="alert") and alertActive=false.
+  fireEvent.click(screen.getByRole("button", { name: en.actionReview.close }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  const closedNotice = screen.getByText(en.actionReview.refreshFailed);
+  expect(closedNotice.closest('[role="alert"]')).toBeNull();
+  expect(closedNotice.closest(".bg-amber-50")).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: en.actionReview.retry }),
+  ).toBeTruthy();
+  expect(alertStates.at(-1)).toBe(false);
+
+  // Clearing suppressErrorAlert promotes the closed-modal notice back to role="alert" and alertActive=true.
+  view.rerender(renderView(false));
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.actionReview.refreshFailed,
+  );
+  expect(alertStates.at(-1)).toBe(true);
+
+  // Retrying succeeds -> passive success status and alertActive=false.
+  fireEvent.click(screen.getByRole("button", { name: en.actionReview.retry }));
+  await screen.findByText(en.actionReview.applied);
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  expect(alertStates.at(-1)).toBe(false);
 });

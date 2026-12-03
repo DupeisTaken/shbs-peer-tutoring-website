@@ -16,6 +16,7 @@ import { env } from "~/env";
 import { APP_TITLE } from "~/lib/branding";
 import { renderEmail, type EmailPresentation } from "./template";
 import { deferUntilCommit } from "~/server/db-scope";
+import { safeErrorMeta } from "~/server/transactions";
 import { emailOrigin } from "./urls";
 
 export type EmailCategory = "SECURITY" | "PROGRAM";
@@ -116,14 +117,29 @@ function createTransport(
     // Long-lived Node server: pool connections instead of dialing Aliyun per message.
     maxConnections: 3,
     maxMessages: 50,
-    // Never let a stuck SMTP dialog hang the request that triggered the send.
+    // Never let a stuck SMTP dialog or DNS lookup hang the request or worker.
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
     socketTimeout: 20_000,
+    dnsTimeout: 10_000,
   };
   return pool
     ? nodemailer.createTransport({ ...options, pool: true })
     : nodemailer.createTransport(options);
+}
+
+/** Close all pooled SMTP transports during graceful process shutdown. */
+export function closeTransports(): void {
+  const transports = globalForEmail.mailTransports;
+  if (!transports) return;
+  for (const transport of transports.values()) {
+    try {
+      transport.close();
+    } catch {
+      /* Ignore close errors on shutdown. */
+    }
+  }
+  transports.clear();
 }
 
 function transporter(account: SenderAccount) {
@@ -167,26 +183,34 @@ async function sendSmtp(message: EmailMessage, account: SenderAccount) {
           iconUrl: `${emailOrigin()}/icon.png`,
         }),
     });
-    const result = message.signup
-      ? await Promise.race([
-          delivery,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              socket?.destroy();
-              transport?.close();
-              reject(new Error("Signup SMTP deadline"));
-            }, 30_000);
-          }),
-        ])
-      : await delivery;
+    void delivery.catch(() => undefined);
+    const timeoutMs = message.signup ? 30_000 : 35_000;
+    const result = await Promise.race([
+      delivery,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          socket?.destroy();
+          if (message.signup) transport?.close();
+          reject(
+            new Error(
+              message.signup ? "Signup SMTP deadline" : "SMTP delivery deadline",
+            ),
+          );
+        }, timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
     // Single-recipient mail must be accepted before a flow reports success.
     if (result.rejected?.length || !result.accepted?.length) {
       throw new Error("SMTP recipient rejected");
     }
     console.info(`[email] ${message.category} delivered`);
-  } catch {
-    // SMTP exceptions may include credentials or content; propagate only a safe failure.
-    console.error(`[email] ${message.category} delivery failed`);
+  } catch (error) {
+    // SMTP exceptions may include credentials or content; log only safe error codes.
+    console.error(
+      `[email] ${message.category} delivery failed`,
+      safeErrorMeta(error),
+    );
     throw new EmailDeliveryError();
   } finally {
     clearTimeout(timer);
@@ -220,11 +244,15 @@ export async function verifyEmailTransport(
           socket.destroy();
           reject(new Error("SMTP diagnostic deadline"));
         }, 15_000);
+        timer.unref?.();
       }),
     ]);
     return true;
-  } catch {
-    console.error(`[email] ${category} transport verify failed`);
+  } catch (error) {
+    console.error(
+      `[email] ${category} transport verify failed`,
+      safeErrorMeta(error),
+    );
     return false;
   } finally {
     clearTimeout(timer);

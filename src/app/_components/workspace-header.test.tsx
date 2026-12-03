@@ -46,7 +46,7 @@ function renderHeader(withNavigation = true, hideTitle = false) {
 }
 
 it.each([true, false])(
-  "renders the (Logo) Title switcher and unified Bell -> ? -> Theme -> Language -> Account order across desktop and mobile (navigation=%s)",
+  "renders the (Logo) Title switcher and unified ? -> Theme -> Language -> Bell -> Account order across desktop and mobile (navigation=%s)",
   (withNavigation) => {
     const { container } = renderHeader(withNavigation);
     expect(
@@ -67,29 +67,31 @@ it.each([true, false])(
         "header button, header a, header select",
       ),
     ];
-    const bellBtn = screen.getByRole("button", { name: "Notifications" });
     const helpLink = screen.getByRole("link", { name: "Help Center" });
     const themeBtn = screen.getByRole("button", { name: "Theme" });
     const languageSelect = screen.getByRole("combobox", { name: "Language" });
+    const bellBtn = screen.getByRole("button", { name: "Notifications" });
     const accountBtn = screen.getByRole("button", { name: "Account" });
 
-    const bellIndex = controls.indexOf(bellBtn);
     const helpIndex = controls.indexOf(helpLink);
     const themeIndex = controls.indexOf(themeBtn);
     const languageIndex = controls.indexOf(languageSelect);
+    const bellIndex = controls.indexOf(bellBtn);
     const accountIndex = controls.indexOf(accountBtn);
 
-    // Unified DOM & visual order puts Bell -> ? -> Theme -> Language -> Account on both desktop and mobile.
-    expect(bellIndex).toBeGreaterThan(-1);
-    expect(helpIndex).toBeGreaterThan(bellIndex);
+    // Unified DOM & visual order puts ? -> Theme -> Language -> Bell -> Account on both desktop and mobile.
+    expect(helpIndex).toBeGreaterThan(-1);
     expect(themeIndex).toBeGreaterThan(helpIndex);
     expect(languageIndex).toBeGreaterThan(themeIndex);
-    expect(accountIndex).toBeGreaterThan(languageIndex);
+    expect(bellIndex).toBeGreaterThan(languageIndex);
+    expect(accountIndex).toBeGreaterThan(bellIndex);
 
-    // Mobile Row 2 pushes Language + Account to the right without CSS order overrides.
-    expect(bellBtn.parentElement!.parentElement!.className).not.toContain("order-");
+    // Mobile Row 2 pushes Language + Bell + Account to the right without CSS order overrides.
+    expect(themeBtn.parentElement!.parentElement!.className).not.toContain("order-");
     expect(languageSelect.parentElement!.className).toContain("ml-auto");
     expect(languageSelect.parentElement!.className).toContain("lg:ml-2");
+    expect(bellBtn.parentElement!.className).toContain("lg:ml-2");
+    expect(bellBtn.parentElement!.className).not.toContain("order-");
     expect(accountBtn.parentElement!.parentElement!.className).toContain("lg:-mr-2");
 
     expect(themeBtn.dataset.compact).toBe("true");
@@ -165,8 +167,11 @@ it("compiles responsive flex, mobile centering, supervising Tier-1 chrome, and d
   const group = iconsGroup.parentElement!;
   const divider = group.querySelector("span[aria-hidden='true']")!;
   const languageWrap = screen.getByRole("combobox", { name: "Language" }).parentElement!;
+  const bellWrap = screen.getByRole("button", { name: "Notifications" }).parentElement!;
   const accountWrap = screen.getByRole("button", { name: "Account" }).parentElement!
     .parentElement!;
+  expect(bellWrap.nextElementSibling).toBe(divider);
+  expect(divider.nextElementSibling).toBe(accountWrap);
   const classes = [
     ...header.classList,
     ...row.classList,
@@ -179,6 +184,7 @@ it("compiles responsive flex, mobile centering, supervising Tier-1 chrome, and d
     ...divider.classList,
     ...iconsGroup.classList,
     ...languageWrap.classList,
+    ...bellWrap.classList,
     ...accountWrap.classList,
   ];
   const require = createRequire(import.meta.url);

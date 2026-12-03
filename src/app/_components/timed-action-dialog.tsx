@@ -1,13 +1,18 @@
 "use client";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useEffect, useEffectEvent, useId, useState } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import type { StudentAction } from "~/server/student-workflow";
-import { type AnchoredConfirmation } from "~/lib/confirmation-timing";
+import {
+  confirmationState,
+  type AnchoredConfirmation,
+} from "~/lib/confirmation-timing";
+import { NativeDialog } from "./ui/modal";
 import { useConfirmationClock } from "./use-confirmation-clock";
 import { useConfirmationSubmission } from "./use-confirmation-submission";
 
-/** Native modal supplies focus trapping/inert background; the one-use server ticket enforces delay. */
+/** Composes NativeDialog for modality, focus trapping and return-focus recovery; the one-use server ticket enforces delay. */
 function TimedActionInstance({
   action,
   target,
@@ -19,9 +24,15 @@ function TimedActionInstance({
   onCancel,
   busy = false,
   error,
+  errorLocalized = false,
+  errorId,
   canConfirm = true,
   mandatory = false,
   tone,
+  returnFocusFallback,
+  suppressErrorAlert = false,
+  onPrepareErrorChange,
+  onAlertStateChange,
 }: {
   action: StudentAction;
   target: string;
@@ -35,13 +46,24 @@ function TimedActionInstance({
   onCancel: () => void;
   busy?: boolean;
   error?: string;
+  /** Set when `error` is already localized by the caller (still localizes `prepare.error`). */
+  errorLocalized?: boolean;
+  errorId?: string;
   canConfirm?: boolean;
   mandatory?: boolean;
   /** Semantic warning surface override; destructive, assignment and review actions default to warning. */
   tone?: "default" | "warning";
+  /** Optional owner fallback when the opener and parent dialog are unavailable on close. */
+  returnFocusFallback?: () => HTMLElement | null;
+  /** Downgrade error alert announcement when another coordinated alert owns role="alert". */
+  suppressErrorAlert?: boolean;
+  /** Report whether ticket preparation currently holds an error so callers can downgrade overlapping read alerts. */
+  onPrepareErrorChange?: (hasError: boolean) => void;
+  /** Report whether the dialog currently displays an error alert (action error or preparation error). */
+  onAlertStateChange?: (active: boolean) => void;
 }) {
+  const locale = useLocale();
   const t = useTranslations("workflow");
-  const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const descriptionId = useId();
   const statusId = useId();
@@ -61,6 +83,22 @@ function TimedActionInstance({
   const releaseUnusedTicket = useEffectEvent((ticket: string) => {
     if (!submitted.current) cancelTicket({ ticket });
   });
+  const hasPrepareError = Boolean(prepare.error);
+  const reportPrepareError = useEffectEvent((hasError: boolean) => {
+    onPrepareErrorChange?.(hasError);
+  });
+  useEffect(() => {
+    reportPrepareError(hasPrepareError);
+  }, [hasPrepareError]);
+  useEffect(() => () => reportPrepareError(false), []);
+  const hasAlert = Boolean(error) || Boolean(prepare.error);
+  const reportAlertState = useEffectEvent((active: boolean) => {
+    onAlertStateChange?.(active);
+  });
+  useEffect(() => {
+    reportAlertState(hasAlert);
+  }, [hasAlert]);
+  useEffect(() => () => reportAlertState(false), []);
   useEffect(() => {
     let live = true;
     let ownedTicket: string | null = null;
@@ -95,148 +133,161 @@ function TimedActionInstance({
     window.addEventListener("approval-queued", queued);
     return () => window.removeEventListener("approval-queued", queued);
   }, [mandatory, onCancel]);
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    const parent = previous?.closest<HTMLDialogElement>("dialog");
-    const dialog = ref.current;
-    dialog?.showModal();
-    return () => {
-      // Release native inertness before restoring focus. This also makes the
-      // Strict Mode setup/cleanup rehearsal capture the real opener again.
-      dialog?.close();
-      const target =
-        previous?.isConnected &&
-        !previous.matches(':disabled, [aria-disabled="true"]') &&
-        !previous.closest("[hidden], [inert]")
-          ? previous
-          : parent?.isConnected
-            ? parent
-            : null;
-      target?.focus();
-    };
-  }, []);
   const { remaining, expired } = clock;
-  const pending = busy || submission.admitted;
-  const blocked = !clock.eligible || pending || !canConfirm;
-  const warning = (tone ?? (action === "POLICY" ? "default" : "warning")) === "warning";
-  const status = pending
-    ? t("working")
-    : expired
-      ? t("confirmationExpired")
-      : remaining === null
-        ? t("preparing")
-        : remaining
-          ? t("wait", { seconds: remaining })
-          : t("confirm");
+  const initialRemaining = anchor
+    ? confirmationState(anchor, anchor.receivedAt).remaining
+    : null;
+  const warning =
+    (tone ?? (action === "POLICY" ? "default" : "warning")) === "warning";
   return (
-    <dialog
-      ref={ref}
-      data-tone={warning ? "warning" : undefined}
-      aria-labelledby={titleId}
-      aria-describedby={descriptionId}
-      // Match NativeDialog's close-watcher guard. Repeated Escape can bypass a
-      // cancelled native close request; mandatory policy review also blocks it
-      // while idle, without treating the policy's Sign out action as pending.
-      closedby={pending || mandatory ? "none" : "closerequest"}
-      onKeyDown={(event) => {
-        if (
-          (pending || mandatory) &&
-          event.key === "Escape" &&
-          event.target instanceof Element &&
-          event.target.closest("dialog") === event.currentTarget
-        )
-          event.preventDefault();
-      }}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!mandatory && !pending) onCancel();
-      }}
+    <NativeDialog
+      labelledBy={titleId}
+      describedBy={descriptionId}
+      busy={busy}
+      localBusy={submission.admitted}
+      preventClose={mandatory}
+      tone={warning ? "warning" : "default"}
+      onClose={onCancel}
+      returnFocusFallback={returnFocusFallback}
       className={`m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border bg-white p-6 text-slate-900 backdrop:bg-slate-950/60 ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
     >
-      <p className="mb-2 text-xs font-semibold tracking-widest text-slate-500 uppercase">
-        {t("pleaseReview")}
-      </p>
-      <h2 id={titleId} className="text-xl font-bold">
-        {title}
-      </h2>
-      <p
-        id={descriptionId}
-        className="mt-3 text-sm leading-relaxed whitespace-pre-line text-slate-600"
-      >
-        {message}
-      </p>
-      <div className="my-5 space-y-4">{children}</div>
-      <p
-        id={statusId}
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="sr-only"
-      >
-        {status}
-      </p>
-      {expired && (
-        <p className="my-3 text-sm text-amber-800">
-          {t("confirmationExpired")}
-        </p>
-      )}
-      {(error ?? prepare.error?.message) && (
-        <p role="alert" className="my-3 text-sm text-red-700">
-          {error ?? prepare.error?.message}
-        </p>
-      )}
-      <footer className="flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
-        {footerActions}
-        {(expired || prepare.error) && !footerActions && (
-          <button
-            type="button"
-            className="btn-secondary"
-            disabled={pending}
-            onClick={() => {
-              prepare.reset();
-              setAnchor(null);
-              setAttempt((value) => value + 1);
-            }}
-          >
-            {t("retry")}
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={pending}
-          onClick={onCancel}
-        >
-          {t(mandatory ? "signOut" : "cancel")}
-        </button>
-        <button
-          type="button"
-          className={
-            ["RECALL", "ABORT", "SURVEY_ABORT", "APPROVE"].includes(action)
-              ? "btn-danger"
-              : "btn-primary"
-          }
-          disabled={blocked}
-          aria-describedby={statusId}
-          onClick={() => {
-            // Recheck elapsed time/expiry at admission, even after suspended timers.
-            if (busy || !canConfirm || !anchor || !clock.read().eligible)
-              return;
-            submission.run(() => onConfirm(anchor.ticket.id));
-          }}
-        >
-          {pending
-            ? t("working")
-            : expired
-              ? t("confirm")
-              : remaining === null
-                ? t("preparing")
-                : remaining
-                  ? t("wait", { seconds: remaining })
-                  : t("confirm")}
-        </button>
-      </footer>
-    </dialog>
+      {(effectiveBusy) => {
+        const pending = effectiveBusy || submission.admitted;
+        const blocked = !clock.eligible || pending || !canConfirm;
+        // Milestone-only status announcement: announce initial wait once and ready/expired/working once.
+        const status = pending
+          ? t("working")
+          : expired
+            ? t("confirmationExpired")
+            : remaining === null
+              ? t("preparing")
+              : remaining > 0
+                ? t("wait", {
+                    seconds:
+                      initialRemaining && initialRemaining > 0
+                        ? initialRemaining
+                        : remaining,
+                  })
+                : t("confirm");
+        return (
+          <>
+            <p className="mb-2 text-xs font-semibold tracking-widest text-slate-500 uppercase">
+              {t("pleaseReview")}
+            </p>
+            <h2 id={titleId} className="text-xl font-bold">
+              {title}
+            </h2>
+            <p
+              id={descriptionId}
+              className="mt-3 text-sm leading-relaxed whitespace-pre-line text-slate-600"
+            >
+              {message}
+            </p>
+            <div className="my-5 space-y-4">{children}</div>
+            <p
+              id={statusId}
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+              className="sr-only"
+            >
+              {status}
+            </p>
+            {expired && (
+              <p className="my-3 text-sm text-amber-800">
+                {t("confirmationExpired")}
+              </p>
+            )}
+            {(() => {
+              const alertMessage = error ?? prepare.error?.message;
+              if (!alertMessage) return null;
+              return (
+                <p
+                  id={errorId}
+                  role={suppressErrorAlert ? undefined : "alert"}
+                  className="my-3 text-sm text-red-700"
+                >
+                  {error && errorLocalized
+                    ? error
+                    : localizeAccountErrorOrFallback(
+                        alertMessage,
+                        locale,
+                        t("actionFailed"),
+                      )}
+                </p>
+              );
+            })()}
+            <div className="flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
+              {footerActions}
+              {(expired || prepare.error) && !footerActions && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={pending}
+                  onClick={() => {
+                    prepare.reset();
+                    setAnchor(null);
+                    setAttempt((value) => value + 1);
+                  }}
+                >
+                  {t("retry")}
+                </button>
+              )}
+              <button
+                type="button"
+                data-dialog-autofocus
+                className="btn-secondary"
+                disabled={pending}
+                onClick={onCancel}
+              >
+                {t(mandatory ? "signOut" : "cancel")}
+              </button>
+              <button
+                type="button"
+                className={
+                  [
+                    "RECALL",
+                    "ABORT",
+                    "SURVEY_ABORT",
+                    "APPROVE",
+                    "SIGNUP_UNASSIGN",
+                  ].includes(action)
+                    ? "btn-danger"
+                    : "btn-primary"
+                }
+                disabled={blocked}
+                aria-describedby={statusId}
+                onClick={() => {
+                  // Recheck elapsed time/expiry at admission, even after suspended timers.
+                  if (
+                    pending ||
+                    !canConfirm ||
+                    !anchor ||
+                    !clock.read().eligible
+                  )
+                    return;
+                  submission.run(() => onConfirm(anchor.ticket.id));
+                }}
+              >
+                {pending ? (
+                  t("working")
+                ) : expired ? (
+                  t("confirm")
+                ) : remaining === null ? (
+                  t("preparing")
+                ) : remaining > 0 ? (
+                  <span role="timer" aria-live="off">
+                    {t("wait", { seconds: remaining })}
+                  </span>
+                ) : (
+                  t("confirm")
+                )}
+              </button>
+            </div>
+          </>
+        );
+      }}
+    </NativeDialog>
   );
 }
 

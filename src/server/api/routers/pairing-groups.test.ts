@@ -71,19 +71,19 @@ beforeEach(async () => {
   });
   await db.user.createMany({
     data: [
-      {
+      { emailVerifiedAt: new Date(),
         id: "groups-user",
         email: "groups@example.test",
         role: "TUTOR",
         tutorId: "groups-tutor",
       },
-      {
+      { emailVerifiedAt: new Date(),
         id: "other-user",
         email: "other@example.test",
         role: "TUTOR",
         tutorId: "other-tutor",
       },
-      { id: "groups-head", email: "head@example.test", role: "HEAD" },
+      { emailVerifiedAt: new Date(), id: "groups-head", email: "head@example.test", role: "HEAD" },
     ],
   });
   await db.tutee.createMany({

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule";
 import { lockUsernameNamespace } from "~/server/auth/username";
+import { lockPatrolCreditOwner } from "~/server/crew/patrol-credit";
 import { lockCatalogue } from "~/server/qualifications";
 import { lockSessionPlanning } from "~/server/session-planning";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
@@ -13,6 +14,22 @@ export function isAttendanceApproval(operation: string) {
   ].includes(operation);
 }
 
+/** Pre-lock the patrol credit owner's account-profile:* retirement chain in canonical
+ * order (after username-namespace, before User FOR SHARE and approval:<id>). */
+export async function lockAttendanceApprovalPatrolOwner(
+  tx: TransactionDb,
+  value: unknown,
+): Promise<string | null> {
+  const parsed = z.object({ id: z.string() }).safeParse(value);
+  if (!parsed.success) return null;
+  const author = await tx.patrol.findUnique({
+    where: { id: parsed.data.id },
+    select: { crewUserId: true },
+  });
+  if (author) await lockPatrolCreditOwner(tx, author.crewUserId, true);
+  return parsed.data.id;
+}
+
 /** These approvals need READ COMMITTED: PostgreSQL establishes a serializable snapshot
  * before an advisory-lock wait, which would hide attendance committed during that wait.
  * Acquire the barrier first, then retain review evidence with the same domain locks as
@@ -21,19 +38,33 @@ export async function lockAttendanceApproval(
   tx: TransactionDb,
   operation: string,
   userIds: string[],
+  options?: {
+    value?: unknown;
+    deferDomainLocks?: boolean;
+  },
 ) {
   await lockAttendanceSchedule(tx, operation === "admin.updateTimeSlot");
   await lockEntity(tx, "program:period");
-  if (operation === "admin.updateTimeSlot") {
-    // Continuation reconciliation uses these fences too. Take them before actor
-    // rows so a profile writer cannot hold username while waiting on our share lock.
-    await lockUsernameNamespace(tx);
+  // Acquire the username namespace fence before account-profile:* and User FOR SHARE rows
+  // across every attendance approval operation: time-slot continuation reconciliation, patrol
+  // credit ownership, and attendance correction checkpoints (via captureCheckpoint)
+  // all acquire this fence, so taking it here prevents AB-BA deadlocks with
+  // account/profile/role writers.
+  await lockUsernameNamespace(tx);
+  if (
+    operation === "corrections.correctPatrol" &&
+    options?.value !== undefined
+  ) {
+    await lockAttendanceApprovalPatrolOwner(tx, options.value);
+  }
+  // FOR SHARE protects role/suspension checks too; KEY SHARE would permit those updates.
+  // Acquire User FOR SHARE BEFORE course-catalogue/session-planning to preserve canonical DAG.
+  for (const id of [...new Set(userIds)].sort())
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+  if (operation === "admin.updateTimeSlot" && !options?.deferDomainLocks) {
     await lockCatalogue(tx);
     await lockSessionPlanning(tx);
   }
-  // FOR SHARE protects role/suspension checks too; KEY SHARE would permit those updates.
-  for (const id of [...new Set(userIds)].sort())
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
 }
 
 /** Hold the affected record's writer lock before computing the immutable proposal's
@@ -42,9 +73,17 @@ export async function lockAttendanceApprovalTarget(
   tx: TransactionDb,
   operation: string,
   value: unknown,
+  options?: {
+    prelockedPatrolId?: string | null;
+    acquireDeferredDomainLocks?: boolean;
+  },
 ) {
   const { id } = z.object({ id: z.string() }).parse(value);
   if (operation === "admin.updateTimeSlot") {
+    if (options?.acquireDeferredDomainLocks) {
+      await lockCatalogue(tx);
+      await lockSessionPlanning(tx);
+    }
     await tx.$queryRaw`SELECT id FROM "TimeSlot" WHERE id = ${id} FOR UPDATE`;
   } else if (operation === "corrections.correctAttendance") {
     const session = await tx.session.findUnique({
@@ -56,6 +95,13 @@ export async function lockAttendanceApprovalTarget(
       `attendance-correction:${session?.mergeGroupId ?? id}`,
     );
   } else {
+    if (options?.prelockedPatrolId !== id) {
+      const author = await tx.patrol.findUnique({
+        where: { id },
+        select: { crewUserId: true },
+      });
+      if (author) await lockPatrolCreditOwner(tx, author.crewUserId, true);
+    }
     await lockEntity(tx, `patrol:${id}`);
   }
 }

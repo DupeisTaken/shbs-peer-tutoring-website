@@ -68,7 +68,7 @@ async function withFixture(run: (database: typeof db) => Promise<void>) {
     await db.$transaction(
       async (tx) => {
         await tx.user.createMany({
-          data: actors.map((role) => ({
+          data: actors.map((role) => ({ emailVerifiedAt: new Date(),
             id: `${prefix}-${role}`,
             name: `Synthetic ${role}`,
             role,

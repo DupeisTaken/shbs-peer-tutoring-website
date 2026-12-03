@@ -5,7 +5,6 @@
  * HMAC hash is stored, codes are single-use, and each new login code supersedes older unconsumed
  * login codes for the same user.
  */
-import { timingSafeEqual } from "crypto";
 import { emailText, normalizeEmailLocale } from "~/lib/email-locale";
 
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
@@ -13,6 +12,7 @@ import { db } from "~/server/db";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { normalizeEmailCode, EMAIL_CODE_LENGTH } from "./code";
 import { hashCode, freshEmailCode } from "./registration";
+import { hashesEqual } from "~/server/auth/timing-safe";
 
 /** Length of the emailed code. */
 export const CODE_LENGTH = EMAIL_CODE_LENGTH;
@@ -21,17 +21,27 @@ export const CODE_TTL_MINUTES = 10;
 /** Max verification attempts before a code is rejected. */
 export const MAX_CODE_ATTEMPTS = 5;
 
-function hashesEqual(a: string, b: string): boolean {
-  const ba = Buffer.from(a, "hex");
-  const bb = Buffer.from(b, "hex");
-  return ba.length === bb.length && timingSafeEqual(ba, bb);
+/** Thrown when a pending 2FA flow can no longer be continued and the user must sign in again. */
+export class LoginTwoFactorExpiredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LoginTwoFactorExpiredError";
+  }
 }
 
-/** Issue and email a fresh login code for a user. Returns the target email for masked UI hints. */
+export interface IssueLoginCodeOptions {
+  /** On resend, lock and require this exact unconsumed, unexpired LOGIN_2FA row before superseding. */
+  expectedCodeRowId?: string;
+  /** Optional absolute expiry ceiling (e.g., pending-2FA lifetime cap from `issuedAt`). */
+  maxExpiresAt?: Date;
+}
+
+/** Issue and email a fresh login code for a user. Returns the target email, code row id, and expiry. */
 export async function issueLoginCode(
   userId: string,
   verifiedSessionVersion: number,
-): Promise<{ email: string }> {
+  options?: IssueLoginCodeOptions,
+): Promise<{ email: string; codeRowId: string; expiresAt: Date }> {
   if (!isEmailDeliveryAvailable("SECURITY")) {
     throw new Error(
       "Email delivery is unavailable; refusing to issue a login code.",
@@ -39,9 +49,19 @@ export async function issueLoginCode(
   }
 
   let code = "";
-  const expiresAt = new Date(Date.now() + CODE_TTL_MINUTES * 60_000);
+  const now = new Date();
+  const rawExpiresAt = new Date(now.getTime() + CODE_TTL_MINUTES * 60_000);
+  const expiresAt =
+    options?.maxExpiresAt && options.maxExpiresAt < rawExpiresAt
+      ? options.maxExpiresAt
+      : rawExpiresAt;
+  if (expiresAt <= now) {
+    throw new LoginTwoFactorExpiredError(
+      "Pending sign-in challenge has expired; sign in again.",
+    );
+  }
 
-  const user = await db.$transaction(async (tx) => {
+  const issued = await db.$transaction(async (tx) => {
     // Serialize with password rotation before issuing a code. A request whose password was
     // verified before the rotation must not create a fresh login grant afterward.
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
@@ -51,18 +71,38 @@ export async function issueLoginCode(
         email: true,
         emailLocale: true,
         name: true,
+        twoFactorEnabled: true,
         sessionVersion: true,
         mergedIntoId: true,
+        recoveryVoidedAt: true,
       },
     });
     if (
       !current ||
+      !current.twoFactorEnabled ||
       current.mergedIntoId ||
+      current.recoveryVoidedAt ||
       current.sessionVersion !== verifiedSessionVersion
     )
-      throw new Error(
+      throw new LoginTwoFactorExpiredError(
         "Credentials changed; sign in again before requesting a login code.",
       );
+    if (options?.expectedCodeRowId) {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "EmailVerificationCode"
+        WHERE id = ${options.expectedCodeRowId}
+          AND "userId" = ${userId}
+          AND purpose = 'LOGIN_2FA'::"VerificationPurpose"
+          AND "consumedAt" IS NULL
+          AND "expiresAt" > ${now}
+        FOR UPDATE
+      `;
+      if (!locked[0]?.id) {
+        throw new LoginTwoFactorExpiredError(
+          "Pending sign-in challenge expired or was already consumed.",
+        );
+      }
+    }
     const previous = await tx.emailVerificationCode.findFirst({
       where: { userId, purpose: "LOGIN_2FA", consumedAt: null },
       orderBy: { createdAt: "desc" },
@@ -72,81 +112,113 @@ export async function issueLoginCode(
     await tx.emailVerificationCode.deleteMany({
       where: { userId, purpose: "LOGIN_2FA", consumedAt: null },
     });
-    await tx.emailVerificationCode.create({
+    const created = await tx.emailVerificationCode.create({
       data: {
         userId,
         purpose: "LOGIN_2FA",
         codeHash: hashCode(code),
         expiresAt,
       },
+      select: { id: true },
     });
-    return current;
+    return { user: current, codeRowId: created.id };
   });
 
-  const locale = normalizeEmailLocale(user.emailLocale);
-  await emailSender.send({
-    category: "SECURITY",
-    to: user.email,
-    ...codeEmailCopy({
-      locale,
-      preview: emailText(locale, {
-        en: `Enter this 4-digit code within ${CODE_TTL_MINUTES} minutes to finish signing in.`,
-        zh: `请在 ${CODE_TTL_MINUTES} 分钟内输入 4 位验证码以完成登录。`,
+  const locale = normalizeEmailLocale(issued.user.emailLocale);
+  try {
+    await emailSender.send({
+      category: "SECURITY",
+      to: issued.user.email,
+      ...codeEmailCopy({
+        locale,
+        preview: emailText(locale, {
+          en: `Enter this 4-digit code within ${CODE_TTL_MINUTES} minutes to finish signing in.`,
+          zh: `请在 ${CODE_TTL_MINUTES} 分钟内输入 4 位验证码以完成登录。`,
+        }),
+        subject: emailText(locale, {
+          en: "Your sign-in code",
+          zh: "你的登录验证码",
+        }),
+        code,
+        eyebrow: emailText(locale, {
+          en: "SIGN IN",
+          zh: "登录验证",
+        }),
+        body: emailText(locale, {
+          en: `Enter this 4-digit code on the website to finish signing in. It expires in ${CODE_TTL_MINUTES} minutes.\n\nDidn't just try to sign in? Change your password right away or contact the program team.`,
+          zh: `请在网站输入此 4 位验证码以完成登录，${CODE_TTL_MINUTES} 分钟内有效。\n\n如果刚才不是你在尝试登录，请立即修改密码或联系项目团队。`,
+        }),
       }),
-      subject: emailText(locale, {
-        en: "Your sign-in code",
-        zh: "你的登录验证码",
-      }),
-      code,
-      eyebrow: emailText(locale, {
-        en: "SIGN IN",
-        zh: "登录验证",
-      }),
-      body: emailText(locale, {
-        en: `Enter this 4-digit code on the website to finish signing in. It expires in ${CODE_TTL_MINUTES} minutes.\n\nDidn't just try to sign in? Change your password right away or contact the program team.`,
-        zh: `请在网站输入此 4 位验证码以完成登录，${CODE_TTL_MINUTES} 分钟内有效。\n\n如果刚才不是你在尝试登录，请立即修改密码或联系项目团队。`,
-      }),
-    }),
-  });
+    });
+  } catch (err) {
+    // Retire the undelivered code so an SMTP failure never leaves an unusable row or blocks retries.
+    try {
+      await db.emailVerificationCode.deleteMany({
+        where: { id: issued.codeRowId, consumedAt: null },
+      });
+    } catch {
+      // Preserve the original delivery failure.
+    }
+    throw err;
+  }
 
-  return { email: user.email };
+  return { email: issued.user.email, codeRowId: issued.codeRowId, expiresAt };
 }
 
-/** Verify and consume the latest unexpired login code for a user. */
+/**
+ * Verify and consume the active unexpired login code for a user inside a row-locked transaction.
+ * When `expectedCodeRowId` is supplied (from the signed pending 2FA cookie), verification is
+ * cryptographically pinned to that exact challenge row.
+ */
 export async function verifyLoginCode(
   userId: string,
   code: string,
+  expectedCodeRowId?: string,
 ): Promise<boolean> {
-  const row = await db.emailVerificationCode.findFirst({
-    where: { userId, purpose: "LOGIN_2FA", consumedAt: null },
-    orderBy: { createdAt: "desc" },
-  });
-  if (!row) return false;
-  if (row.expiresAt < new Date()) return false;
-  if (row.attempts >= MAX_CODE_ATTEMPTS) return false;
+  if (!code || code.length > 30) return false;
+  const candidateHash = hashCode(normalizeEmailCode(code));
+  return db.$transaction(async (tx) => {
+    const locked = expectedCodeRowId
+      ? await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "EmailVerificationCode"
+          WHERE id = ${expectedCodeRowId}
+            AND "userId" = ${userId}
+            AND purpose = 'LOGIN_2FA'::"VerificationPurpose"
+            AND "consumedAt" IS NULL
+          FOR UPDATE
+        `
+      : await tx.$queryRaw<{ id: string }[]>`
+          SELECT id FROM "EmailVerificationCode"
+          WHERE "userId" = ${userId}
+            AND purpose = 'LOGIN_2FA'::"VerificationPurpose"
+            AND "consumedAt" IS NULL
+          ORDER BY "createdAt" DESC
+          LIMIT 1
+          FOR UPDATE
+        `;
+    const lockedId = locked[0]?.id;
+    if (!lockedId) return false;
 
-  if (!hashesEqual(row.codeHash, hashCode(normalizeEmailCode(code)))) {
-    await db.emailVerificationCode.updateMany({
-      where: {
-        id: row.id,
-        consumedAt: null,
-        attempts: { lt: MAX_CODE_ATTEMPTS },
-      },
-      data: { attempts: { increment: 1 } },
+    const row = await tx.emailVerificationCode.findUnique({
+      where: { id: lockedId },
     });
-    return false;
-  }
+    const now = new Date();
+    if (!row || row.consumedAt || row.expiresAt < now || row.attempts >= MAX_CODE_ATTEMPTS) {
+      return false;
+    }
 
-  // The conditional write is the single-use boundary: concurrent correct submissions can both
-  // read the row, but only one is allowed to transition it from unconsumed to consumed.
-  const consumed = await db.emailVerificationCode.updateMany({
-    where: {
-      id: row.id,
-      consumedAt: null,
-      attempts: { lt: MAX_CODE_ATTEMPTS },
-      expiresAt: { gte: new Date() },
-    },
-    data: { consumedAt: new Date() },
+    if (!hashesEqual(row.codeHash, candidateHash)) {
+      await tx.emailVerificationCode.update({
+        where: { id: row.id },
+        data: { attempts: { increment: 1 } },
+      });
+      return false;
+    }
+
+    await tx.emailVerificationCode.update({
+      where: { id: row.id },
+      data: { consumedAt: now },
+    });
+    return true;
   });
-  return consumed.count === 1;
 }

@@ -39,3 +39,10 @@ export function trpcProcedureKey(
   }
   return [fallbackPath];
 }
+
+/** Match every cached tRPC v11 query under a top-level router (`[[router, ...], ...]`).
+ * Using a predicate guarantees eviction of every procedure in the router with zero drift. */
+export function trpcRouterPredicate(router: string) {
+  return (query: { queryKey: readonly unknown[] }) =>
+    Array.isArray(query.queryKey[0]) && query.queryKey[0][0] === router;
+}

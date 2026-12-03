@@ -3,6 +3,11 @@ import jsQR, { type QRCode } from "jsqr";
 import { PNG } from "pngjs";
 import { compositePng } from "~/test/composite-png";
 import * as publicQrRenderer from "~/server/public-qr/render";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  getInFlightRequestCount,
+  resetShutdownStateForTest,
+} from "~/server/shutdown";
 import { GET } from "./route";
 
 const origin = "https://tutoring.example.edu";
@@ -21,6 +26,8 @@ const targets = [
 ] as const;
 
 beforeEach(() => {
+  resetRateLimitsForTest("public-endpoints");
+  resetShutdownStateForTest();
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("AUTH_URL", origin);
   // next/og initializes its bundled WASM via a data URI. Permit those local
@@ -39,6 +46,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  resetRateLimitsForTest("public-endpoints");
+  resetShutdownStateForTest();
   for (const [input] of vi.mocked(fetch).mock.calls)
     expect(fetchUrl(input).startsWith("data:")).toBe(true);
 });
@@ -328,4 +337,122 @@ it("returns a generic failure before sending PNG headers when composition fails"
   expect(await response.json()).toEqual({
     error: "QR export is unavailable. Try again or contact the operator.",
   });
+});
+
+it("rate-limits repeated public QR requests per trusted IP", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  vi.spyOn(publicQrRenderer, "renderPublicQrPng").mockResolvedValue(
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+  );
+  const req = () =>
+    request("destination=site", { "x-signup-client-ip": "192.0.2.55" });
+  for (let i = 0; i < 120; i++) {
+    expect((await GET(req())).status).toBe(200);
+  }
+  const blocked = await GET(req());
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("Retry-After")).toBeTruthy();
+});
+
+it("enforces a global rate limit across distinct IPs without letting invalid params drain it", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  vi.spyOn(publicQrRenderer, "renderPublicQrPng").mockResolvedValue(
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+  );
+  // Invalid query parameters must not burn the global bucket.
+  for (let i = 0; i < 320; i++) {
+    const res = await GET(
+      request("destination=invalid", {
+        "x-signup-client-ip": `192.0.2.${(i % 200) + 1}`,
+      }),
+    );
+    expect(res.status).toBe(400);
+  }
+  for (let i = 0; i < 300; i++) {
+    const res = await GET(
+      request("destination=site", {
+        "x-signup-client-ip": `198.51.100.${(i % 200) + 1}`,
+      }),
+    );
+    expect(res.status).toBe(200);
+  }
+  const blocked = await GET(
+    request("destination=site", { "x-signup-client-ip": "203.0.113.250" }),
+  );
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("Cache-Control")).toBe("no-store");
+  expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
+});
+
+it("bounds concurrent in-flight renders and always releases slots in finally", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const resolvers: Array<() => void> = [];
+  const rejectors: Array<(err: Error) => void> = [];
+  vi.spyOn(publicQrRenderer, "renderPublicQrPng").mockImplementation(
+    () =>
+      new Promise<Buffer>((resolve, reject) => {
+        resolvers.push(() => resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
+        rejectors.push(reject);
+      }),
+  );
+
+  // Start 4 concurrent renders to saturate MAX_CONCURRENT_PUBLIC_QR_RENDERS.
+  const inflight = [1, 2, 3, 4].map((n) =>
+    GET(request("destination=site", { "x-signup-client-ip": `198.51.100.${n}` })),
+  );
+  let afterPromise: Promise<Response> | undefined;
+  try {
+    // 5th concurrent request is rejected with 503 + Retry-After before entering the renderer.
+    const busy = await GET(
+      request("destination=site", { "x-signup-client-ip": "198.51.100.5" }),
+    );
+    expect(busy.status).toBe(503);
+    expect(busy.headers.get("Retry-After")).toBe("5");
+    expect(busy.headers.get("Cache-Control")).toBe("no-store");
+
+    // Resolve 3 and reject 1 to confirm slots are released on both success and failure.
+    resolvers[0]!();
+    resolvers[1]!();
+    resolvers[2]!();
+    rejectors[3]!(new Error("boom"));
+    const results = await Promise.all(inflight);
+    expect(results.slice(0, 3).map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(results[3]?.status).toBe(503);
+
+    // After all slots are released, a new request succeeds.
+    afterPromise = GET(
+      request("destination=site", { "x-signup-client-ip": "198.51.100.6" }),
+    );
+    resolvers[4]!();
+    expect((await afterPromise).status).toBe(200);
+  } finally {
+    resolvers.forEach((resolve) => resolve());
+    await Promise.allSettled([
+      ...inflight,
+      ...(afterPromise ? [afterPromise] : []),
+    ]);
+  }
+});
+
+it("tracks in-flight requests during public QR GET and returns count to 0 after settlement", async () => {
+  let release: (() => void) | undefined;
+  vi.spyOn(publicQrRenderer, "renderPublicQrPng").mockImplementationOnce(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        expect(getInFlightRequestCount()).toBe(1);
+        release = () => resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      }),
+  );
+  const pending = GET(request("destination=site"));
+  try {
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(getInFlightRequestCount()).toBe(1);
+    release!();
+    release = undefined;
+    expect((await pending).status).toBe(200);
+    expect(getInFlightRequestCount()).toBe(0);
+  } finally {
+    release?.();
+    await Promise.allSettled([pending]);
+  }
 });

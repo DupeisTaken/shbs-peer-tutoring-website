@@ -1,7 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { lockAccountProfile } from "./account-profile-lock";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import {
   executionAssignments,
@@ -1156,19 +1155,161 @@ export type LockedQuarterWithdrawalScope = QuarterWithdrawalScope & {
   readonly [lockedQuarterScope]: true;
 };
 
+const withdrawalSnapshotOwnersSchema = z.object({
+  evidence: z
+    .object({
+      owner: z.object({ id: z.string() }).nullable().optional(),
+      profiles: z
+        .array(
+          z.object({
+            directOwnerIds: z.array(z.string()).default([]),
+            retainedOwner: z
+              .object({ userId: z.string() })
+              .nullable()
+              .optional(),
+          }),
+        )
+        .default([]),
+    })
+    .optional(),
+});
+
+/** Pre-resolve all withdrawal owner account IDs before course-catalogue/session-planning
+ * locks so checkpoint capture and scope locking share one canonical lock order. */
+export async function resolveQuarterWithdrawalProfileLockIds(
+  tx: TransactionDb,
+  reviewId: string,
+  raw?: unknown,
+): Promise<string[]> {
+  const resolvedProfileIds: string[] = [];
+  if (raw !== undefined) {
+    const parsed = withdrawalSnapshotOwnersSchema.safeParse(raw);
+    if (parsed.success && parsed.data.evidence) {
+      if (parsed.data.evidence.owner?.id) {
+        resolvedProfileIds.push(parsed.data.evidence.owner.id);
+      }
+      for (const profile of parsed.data.evidence.profiles) {
+        for (const id of profile.directOwnerIds) resolvedProfileIds.push(id);
+        if (profile.retainedOwner?.userId) {
+          resolvedProfileIds.push(profile.retainedOwner.userId);
+        }
+      }
+    }
+  }
+  if (typeof tx.studentRequestReview?.findUnique === "function") {
+    const review = await tx.studentRequestReview.findUnique({
+      where: { id: reviewId },
+      select: {
+        kind: true,
+        surveyId: true,
+        legacyTuteeId: true,
+        requestedByUserId: true,
+      },
+    });
+    if (review?.kind === "STUDENT_ABORT") {
+      if (review.requestedByUserId)
+        resolvedProfileIds.push(review.requestedByUserId);
+      const tuteeIds: string[] = [];
+      if (review.legacyTuteeId) tuteeIds.push(review.legacyTuteeId);
+      if (
+        review.surveyId &&
+        typeof tx.studentSurvey?.findUnique === "function"
+      ) {
+        const survey = await tx.studentSurvey.findUnique({
+          where: { id: review.surveyId },
+          select: { tuteeId: true },
+        });
+        if (survey?.tuteeId) tuteeIds.push(survey.tuteeId);
+      }
+      if (review.requestedByUserId) {
+        const [owner, retained] = await Promise.all([
+          typeof tx.user?.findUnique === "function"
+            ? tx.user.findUnique({
+                where: { id: review.requestedByUserId },
+                select: { studentId: true },
+              })
+            : Promise.resolve(null),
+          typeof tx.studentProfileOwnership?.findMany === "function"
+            ? tx.studentProfileOwnership.findMany({
+                where: { userId: review.requestedByUserId },
+                select: { tuteeId: true },
+              })
+            : Promise.resolve([]),
+        ]);
+        if (owner?.studentId) tuteeIds.push(owner.studentId);
+        for (const row of retained) tuteeIds.push(row.tuteeId);
+      }
+      const uniqueTuteeIds = [...new Set(tuteeIds)];
+      const resolvedTuteeIds = new Set<string>(uniqueTuteeIds);
+      for (const tuteeId of uniqueTuteeIds) {
+        if (typeof tx.participantConsolidation?.findUnique === "function") {
+          resolvedTuteeIds.add(
+            await executionParticipantId(tx, "TUTEE", tuteeId),
+          );
+        }
+      }
+      const allTuteeIds = [...resolvedTuteeIds];
+      if (allTuteeIds.length) {
+        const [directOwners, retainedOwners] = await Promise.all([
+          typeof tx.user?.findMany === "function"
+            ? tx.user.findMany({
+                where: { studentId: { in: allTuteeIds } },
+                select: { id: true },
+              })
+            : Promise.resolve([]),
+          typeof tx.studentProfileOwnership?.findMany === "function"
+            ? tx.studentProfileOwnership.findMany({
+                where: { tuteeId: { in: allTuteeIds } },
+                select: { userId: true },
+              })
+            : Promise.resolve([]),
+        ]);
+        for (const row of directOwners) resolvedProfileIds.push(row.id);
+        for (const row of retainedOwners) resolvedProfileIds.push(row.userId);
+      }
+    }
+  }
+  return [...new Set(resolvedProfileIds)].sort();
+}
+
 /** Match transfer/planning order before discovering exact source tuples. The
  * namespace's persistent fence rejects an old Serializable ownership snapshot.
  * A final reread also rejects changed scope under READ COMMITTED callers. */
 export async function lockQuarterWithdrawalScope(
   tx: TransactionDb,
   input: { reviewId: string },
+  options?: {
+    prelockedProfileIds?: readonly string[];
+    prelockedProfiles?: boolean;
+  },
 ): Promise<LockedQuarterWithdrawalScope> {
   await lockEntity(tx, "program:period");
   await lockUsernameNamespace(tx);
+  const prelocked = new Set(options?.prelockedProfileIds ?? []);
+  const discoveredOwnerIds = await resolveQuarterWithdrawalProfileLockIds(
+    tx,
+    input.reviewId,
+  );
+  const preCatalogueLockIds = discoveredOwnerIds.filter(
+    (id) => !prelocked.has(id),
+  );
+  if (!options?.prelockedProfiles) {
+    for (const id of preCatalogueLockIds) {
+      await lockEntity(tx, `account-profile:${id}`);
+    }
+    for (const id of preCatalogueLockIds) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+    }
+  } else if (preCatalogueLockIds.length > 0 && options.prelockedProfileIds) {
+    invalid(
+      "Tutoring participation changed while this withdrawal waited. Reload the current review.",
+    );
+  }
   await lockCatalogue(tx);
   await lockSessionPlanning(tx);
   const initial = await readQuarterWithdrawalScope(tx, input);
-  for (const id of [
+  const alreadyLocked = new Set([...prelocked, ...discoveredOwnerIds]);
+  const remainingOwnerIds = [
     ...new Set([
       initial.owner!.id,
       ...initial.evidence.profiles.flatMap((row) => row.directOwnerIds),
@@ -1176,8 +1317,14 @@ export async function lockQuarterWithdrawalScope(
         row.retainedOwner ? [row.retainedOwner.userId] : [],
       ),
     ]),
-  ].sort())
-    await lockAccountProfile(tx, id);
+  ]
+    .filter((id) => !alreadyLocked.has(id))
+    .sort();
+  if (remainingOwnerIds.length > 0) {
+    invalid(
+      "Tutoring participation changed while this withdrawal waited. Reload the current review.",
+    );
+  }
   const reviewSources = await tx.studentSurvey.findMany({
     where: { id: { in: initial.evidence.sources.map((row) => row.id) } },
     select: { id: true, email: true },
@@ -1231,6 +1378,7 @@ export async function applyQuarterWithdrawal(
       "Tutoring participation changed. Reload the current withdrawal review.",
     );
   const { actorId, now } = input;
+  await lockSessionPlanning(tx);
   const owner = scope.owner!;
   const term = scope.term!;
   // A pre-existing email block may belong to another account/source. Keep its

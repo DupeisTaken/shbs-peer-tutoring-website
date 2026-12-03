@@ -11,6 +11,7 @@ import {
 import { nextPeriod, periodLabel } from "~/lib/period";
 import { getProgramTimeZone } from "~/server/program/time-zone";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "~/server/transactions";
 import { DEFAULT_FEATURES, type FeatureKey } from "./features";
 
@@ -50,8 +51,8 @@ export async function assertNextRecruitmentActor(
     throw error;
   }
   const actor = await tx.user.findUnique({ where: { id: userId },
-    select: { id: true, name: true, username: true, role: true, suspendedAt: true, mergedIntoId: true, refreshAuthorityRevision: true } });
-  if (!actor || actor.suspendedAt || actor.mergedIntoId || !allowedRoles.includes(actor.role))
+    select: { id: true, name: true, username: true, role: true, suspendedAt: true, mergedIntoId: true, recoveryVoidedAt: true, refreshAuthorityRevision: true } });
+  if (!actor || actor.suspendedAt || actor.mergedIntoId || actor.recoveryVoidedAt || !allowedRoles.includes(actor.role))
     throw new TRPCError({ code: "FORBIDDEN", message: "Your current role cannot apply this change." });
   return actor;
 }
@@ -189,8 +190,12 @@ export async function saveNextRecruitment(
 ) {
   return inTransaction(db, async (tx) => {
     const before = await validateNextRecruitmentWrite(tx, input);
+    await lockUsernameNamespace(tx);
     const currentActor = await assertNextRecruitmentActor(tx, actor.id, ["ADMIN", "HEAD"]);
-    const actorName = currentActor.name ?? currentActor.username ?? actor.name ?? null;
+    const actorName =
+      currentActor.name !== undefined || currentActor.username !== undefined
+        ? (currentActor.name ?? currentActor.username ?? null)
+        : (actor.name ?? null);
     const target = before.target;
     const data = {
       sourceSchoolYear: target.sourceSchoolYear,

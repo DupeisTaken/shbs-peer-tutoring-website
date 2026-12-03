@@ -1,23 +1,104 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { courseName } from "~/lib/course-catalogue";
+import { staleConflict } from "~/server/concurrency";
 import { lockCatalogue } from "~/server/qualifications";
 import type { TransactionDb } from "~/server/transactions";
 
-export const courseGroupInput = z.object({
-  id: z.string().min(1).optional(),
-  name: z.string().trim().min(1).max(120),
-  offerings: z
-    .array(
-      z.object({
-        subjectId: z.string().min(1).optional(),
-        levelId: z.string().min(1).nullable(),
-        baseName: z.string().trim().min(1).max(160),
-      }),
-    )
-    .min(1)
-    .max(100),
+export const expectedCourseGroupSchema = z.object({
+  name: z.string(),
+  subjects: z.array(
+    z.object({
+      subjectId: z.string().min(1),
+      baseName: z.string(),
+      levelId: z.string().nullable(),
+      active: z.boolean(),
+    }),
+  ),
 });
+
+export const courseGroupInput = z
+  .object({
+    id: z.string().min(1).optional(),
+    name: z.string().trim().min(1).max(120),
+    offerings: z
+      .array(
+        z.object({
+          subjectId: z.string().min(1).optional(),
+          levelId: z.string().min(1).nullable(),
+          baseName: z.string().trim().min(1).max(160),
+        }),
+      )
+      .min(1)
+      .max(100),
+    expectedGroup: expectedCourseGroupSchema.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (!value.id) {
+      for (const [index, offering] of value.offerings.entries()) {
+        if (offering.subjectId) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["offerings", index, "subjectId"],
+            message:
+              "Cannot reference an existing subject when creating a new course group.",
+          });
+        }
+      }
+    }
+  });
+
+export async function assertCourseGroupCas(
+  tx: TransactionDb,
+  id: string,
+  expectedGroup: z.infer<typeof expectedCourseGroupSchema>,
+) {
+  const currentGroup = await tx.courseGroup.findUnique({
+    where: { id },
+    select: { id: true, name: true },
+  });
+  if (currentGroup?.name !== expectedGroup.name) {
+    staleConflict();
+  }
+  const currentSubjects = await tx.subject.findMany({
+    where: { groupId: id },
+    select: {
+      id: true,
+      name: true,
+      baseName: true,
+      levelId: true,
+      active: true,
+    },
+    orderBy: { id: "asc" },
+  });
+  const expectedById = new Map(
+    expectedGroup.subjects.map((subject) => [subject.subjectId, subject]),
+  );
+  if (
+    expectedById.size !== expectedGroup.subjects.length ||
+    currentSubjects.length !== expectedById.size
+  ) {
+    staleConflict();
+  }
+  for (const subject of currentSubjects) {
+    const expected = expectedById.get(subject.id);
+    if (
+      expected?.baseName !== (subject.baseName || subject.name) ||
+      expected.levelId !== subject.levelId ||
+      expected.active !== subject.active
+    ) {
+      staleConflict();
+    }
+  }
+  return currentSubjects;
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; cause?: unknown };
+  if (record.code === "P2002") return true;
+  return isUniqueConstraintError(record.cause);
+}
 
 /** Names in legacy pairings are synchronized in the same transaction as the variant. */
 export async function writeVariant(
@@ -59,9 +140,20 @@ export async function writeVariant(
     active: input.active,
     ...(input.groupId ? { groupId: input.groupId } : {}),
   };
-  return before
-    ? tx.subject.update({ where: { id: before.id }, data })
-    : tx.subject.create({ data });
+  try {
+    return before
+      ? await tx.subject.update({ where: { id: before.id }, data })
+      : await tx.subject.create({ data });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "A subject with that name already exists.",
+        cause: error,
+      });
+    }
+    throw error;
+  }
 }
 
 export async function saveCourseGroup(
@@ -69,6 +161,16 @@ export async function saveCourseGroup(
   input: z.infer<typeof courseGroupInput>,
 ) {
   await lockCatalogue(tx);
+  if (!input.id && input.offerings.some((o) => o.subjectId)) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message:
+        "Cannot reference an existing subject when creating a new course group.",
+    });
+  }
+  if (input.id && input.expectedGroup) {
+    await assertCourseGroupCas(tx, input.id, input.expectedGroup);
+  }
   if (
     new Set(input.offerings.map((o) => o.levelId)).size !==
       input.offerings.length ||
@@ -81,14 +183,26 @@ export async function saveCourseGroup(
     });
   const maxRank =
     (await tx.courseGroup.aggregate({ _max: { rank: true } }))._max.rank ?? -1;
-  const group = input.id
-    ? await tx.courseGroup.update({
-        where: { id: input.id },
-        data: { name: input.name },
-      })
-    : await tx.courseGroup.create({
-        data: { name: input.name, rank: maxRank + 1 },
+  let group;
+  try {
+    group = input.id
+      ? await tx.courseGroup.update({
+          where: { id: input.id },
+          data: { name: input.name },
+        })
+      : await tx.courseGroup.create({
+          data: { name: input.name, rank: maxRank + 1 },
+        });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "A course group with that name already exists.",
+        cause: error,
       });
+    }
+    throw error;
+  }
   const previous = await tx.subject.findMany({ where: { groupId: group.id } });
   const retained: string[] = [];
   for (const offering of input.offerings) {
@@ -116,12 +230,27 @@ export async function reorderCatalogue(
   tx: TransactionDb,
   kind: "levels" | "groups",
   ids: string[],
+  expectedIds?: string[],
 ) {
   await lockCatalogue(tx);
   const rows =
     kind === "levels"
-      ? await tx.subjectLevel.findMany()
-      : await tx.courseGroup.findMany();
+      ? await tx.subjectLevel.findMany({
+          orderBy: [{ rank: "asc" }, { id: "asc" }],
+        })
+      : await tx.courseGroup.findMany({
+          orderBy: [{ rank: "asc" }, { id: "asc" }],
+        });
+  const currentIds = rows.map((row) => row.id);
+  if (
+    expectedIds &&
+    (expectedIds.length !== currentIds.length ||
+      currentIds.some((id, index) => id !== expectedIds[index]))
+  )
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "The catalogue changed. Refresh before reordering.",
+    });
   if (
     ids.length !== rows.length ||
     new Set(ids).size !== rows.length ||

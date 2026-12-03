@@ -1,7 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { usePathname } from "next/navigation";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { formatNotificationInApp } from "~/lib/notification-details";
@@ -9,6 +11,7 @@ import {
   isNotificationRecordDestination,
   navigateNotificationFragment,
 } from "~/lib/notification-navigation";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 
 import { api } from "~/trpc/react";
 import { DetailsAutoClose } from "~/app/_components/details-auto-close";
@@ -24,22 +27,145 @@ import { formatClientError } from "~/lib/client-error-message";
  * Bell + dropdown of the signed-in user's in-app notifications, with an unread badge.
  * Available to all roles; a native <details> with DetailsAutoClose for outside-click close.
  */
-export function NotificationBell() {
+export function NotificationBell({
+  settingsHref,
+}: {
+  settingsHref?: string;
+} = {}) {
+  const pathname = usePathname();
   const programFormat = useFormatter();
   const t = useTranslations();
   const eventText = useTranslations("notificationEvents");
   const locale = useLocale();
   const [open, setOpen] = useState(false);
   const panelRef = useClampedPopover<HTMLDivElement>(open);
+  const isTutorWorkspace =
+    pathname === "/dashboard" ||
+    pathname === "/schedule" ||
+    pathname === "/settings" ||
+    pathname === "/handbook" ||
+    pathname?.startsWith("/dashboard/") ||
+    pathname?.startsWith("/schedule/") ||
+    pathname?.startsWith("/settings/") ||
+    pathname?.startsWith("/handbook/");
+  const resolvedSettingsHref =
+    settingsHref ??
+    (isTutorWorkspace
+      ? "/settings#notification-preferences"
+      : "/my-account#notification-preferences");
   const utils = api.useUtils();
-  const list = api.notification.list.useQuery();
-  const unread = api.notification.unreadCount.useQuery();
-  const totalUnread = api.notification.unreadCount.useQuery({ includeMuted: true });
-  const denied = useSessionAccessDenied(list, unread, totalUnread);
+  const queryClient = useContext(QueryClientContext);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const list = api.notification.list.useQuery(undefined, {
+    enabled: !accessDenied,
+  });
+  const unread = api.notification.unreadCount.useQuery(undefined, {
+    enabled: !accessDenied,
+  });
+  const totalUnreadInput = { includeMuted: true };
+  const totalUnread = api.notification.unreadCount.useQuery(totalUnreadInput, {
+    enabled: !accessDenied,
+  });
+  const denied = useSessionAccessDenied(
+    {
+      ...list,
+      queryKey: trpcQueryKey(api.notification.list, ["notification", "list"]),
+      denialKey: "notification-bell-list",
+    },
+    {
+      ...unread,
+      queryKey: trpcQueryKey(api.notification.unreadCount, [
+        "notification",
+        "unreadCount",
+      ]),
+      denialKey: "notification-bell-unread",
+    },
+    {
+      ...totalUnread,
+      queryKey: trpcQueryKey(
+        api.notification.unreadCount,
+        ["notification", "unreadCount"],
+        totalUnreadInput,
+      ),
+      denialKey: "notification-bell-total-unread",
+    },
+  );
+  // Reconcile authority before committing children so cache eviction does not
+  // trigger immediate auto-refetching and denial stays latched until explicit Retry.
+  if (accessDenied !== denied) setAccessDenied(denied);
+  const evictNotificationCaches = useCallback(() => {
+    if (!queryClient) return;
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.notification.list, [
+        "notification",
+        "list",
+      ]),
+      exact: false,
+    });
+    queryClient.removeQueries({
+      queryKey: trpcProcedureKey(api.notification.unreadCount, [
+        "notification",
+        "unreadCount",
+      ]),
+      exact: false,
+    });
+  }, [queryClient]);
+  useEffect(() => {
+    if (!denied) return;
+    evictNotificationCaches();
+  }, [denied, evictNotificationCaches]);
   const readFailed = !!list.error || !!unread.error || !!totalUnread.error;
+  const retryRef = useRef(false);
+  const [retrying, setRetrying] = useState(false);
   const retry = () => {
+    if (retryRef.current) return;
+    retryRef.current = true;
+    setRetrying(true);
+    const settleRefetch = <T,>(
+      fn: (() => T) | undefined,
+    ): Promise<Awaited<T> | undefined> => {
+      try {
+        return Promise.resolve(fn?.());
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error ? error : new Error(String(error)),
+        );
+      }
+    };
     // Retry reads only: marking a notice is never replayed to recover its display.
-    void Promise.allSettled([list.refetch(), unread.refetch(), totalUnread.refetch()]);
+    void Promise.allSettled([
+      settleRefetch(list.refetch),
+      settleRefetch(unread.refetch),
+      settleRefetch(totalUnread.refetch),
+    ])
+      .then((results) => {
+        const isAccessDenialCode = (error: unknown) => {
+          const code = (error as { data?: { code?: string } } | undefined)?.data
+            ?.code;
+          return code === "FORBIDDEN" || code === "UNAUTHORIZED";
+        };
+        const hasAccessDenial = results.some((settled) =>
+          settled.status === "rejected"
+            ? isAccessDenialCode(settled.reason)
+            : isAccessDenialCode(settled.value?.error),
+        );
+        if (
+          hasAccessDenial ||
+          (denied &&
+            results.some(
+              (settled) =>
+                settled.status === "rejected" ||
+                settled.value?.data === undefined ||
+                Boolean(settled.value?.error),
+            ))
+        ) {
+          evictNotificationCaches();
+        }
+      })
+      .finally(() => {
+        retryRef.current = false;
+        setRetrying(false);
+      });
   };
   const invalidate = async () => {
     await Promise.all([
@@ -54,6 +180,21 @@ export function NotificationBell() {
   const markOne = api.notification.markRead.useMutation({
     onSuccess: invalidate,
   });
+  const triggerMarkAll = () => {
+    markOne.reset?.();
+    markAll.mutate();
+  };
+  const triggerMarkOne = (id: string) => {
+    markAll.reset?.();
+    markOne.mutate({ id });
+  };
+  const mutationError = markOne.error ?? markAll.error;
+  const readErrorTitle = t(
+    list.data
+      ? "participantRecovery.refreshFailed"
+      : "participantRecovery.loadFailed",
+  );
+  const deferReadAlertToMutationError = readFailed && Boolean(mutationError);
 
   const items = denied ? [] : (list.data ?? []);
   const count = denied || unread.error ? 0 : (unread.data ?? 0);
@@ -83,7 +224,7 @@ export function NotificationBell() {
         {count > 0 && (
           <span
             aria-hidden="true"
-            className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-700 px-1 text-[10px] font-semibold text-white ring-2 ring-white lg:-top-1 lg:-right-1"
+            className="absolute top-0 end-0 flex h-4 min-w-4 items-center justify-center rounded-full border border-transparent bg-red-700 px-1 text-[10px] font-semibold text-white ring-2 ring-white forced-colors:border-[CanvasText] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] lg:-top-1 lg:-end-1"
           >
             {count > 9 ? "9+" : count}
           </span>
@@ -92,7 +233,7 @@ export function NotificationBell() {
 
       <div
         ref={panelRef}
-        className="popover-surface absolute right-0 z-20 mt-2 hidden w-[min(24rem,calc(100vw-2rem))] overflow-hidden group-open:block"
+        className="popover-surface absolute end-0 z-30 mt-2 hidden w-[min(24rem,calc(100vw-2rem))] overflow-hidden group-open:block"
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
           <span className="text-sm font-semibold text-slate-900">
@@ -100,9 +241,10 @@ export function NotificationBell() {
           </span>
           {(!denied && ((totalUnread.data ?? 0) > 0 || count > 0 || items.some((item) => !item.readAt))) && (
             <button
+              type="button"
               className="link min-h-11 text-xs lg:min-h-8"
               disabled={markAll.isPending || markOne.isPending || writeBlocked}
-              onClick={() => markAll.mutate()}
+              onClick={triggerMarkAll}
             >
               {t("components.notifications.markAllRead")}
             </button>
@@ -110,8 +252,8 @@ export function NotificationBell() {
         </div>
         <div className="border-b border-slate-100 px-3">
           <Link
-            href="/my-account#notification-preferences"
-            className="link inline-flex min-h-11 items-center text-xs"
+            href={resolvedSettingsHref}
+            className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
           >
             {t("notificationPreferences.manage")}
           </Link>
@@ -120,42 +262,71 @@ export function NotificationBell() {
           {denied ? (
             <StatePanel
               kind="denied"
+              as="p"
               title={t("participantRecovery.accessDenied")}
               action={
                 <Button
                   onClick={retry}
-                  disabled={list.isFetching || unread.isFetching || totalUnread.isFetching}
+                  disabled={
+                    retrying ||
+                    list.isFetching ||
+                    unread.isFetching ||
+                    totalUnread.isFetching
+                  }
                 >
                   {t("uiPatterns.retry")}
                 </Button>
               }
             />
+          ) : deferReadAlertToMutationError ? (
+            <InlineNotice
+              tone="warning"
+              action={
+                <Button
+                  size="compact"
+                  disabled={
+                    retrying ||
+                    list.isFetching ||
+                    unread.isFetching ||
+                    totalUnread.isFetching
+                  }
+                  onClick={retry}
+                >
+                  {t("uiPatterns.retry")}
+                </Button>
+              }
+            >
+              <p className="font-medium">{readErrorTitle}</p>
+            </InlineNotice>
           ) : (
             <QueryFeedback
               hasData={!!list.data}
               loading={!list.data && !list.error}
               error={readFailed}
-              retrying={list.isFetching || unread.isFetching || totalUnread.isFetching}
+              retrying={
+                retrying ||
+                list.isFetching ||
+                unread.isFetching ||
+                totalUnread.isFetching
+              }
               loadingTitle={t("participantRecovery.loading")}
-              errorTitle={t(
-                list.data
-                  ? "participantRecovery.refreshFailed"
-                  : "participantRecovery.loadFailed",
-              )}
+              errorTitle={readErrorTitle}
               retryLabel={t("uiPatterns.retry")}
+              headingAs="p"
               onRetry={retry}
             />
           )}
-          {!denied &&
-            [markOne.error, markAll.error]
-              .filter(Boolean)
-              .map((error, index) => (
-                <InlineNotice key={index} tone="error" announcement="alert">
-                  {formatClientError(error, t)}
-                </InlineNotice>
-              ))}
+          {!denied && mutationError && (
+            <InlineNotice tone="error" announcement="alert">
+              {formatClientError(mutationError, t)}
+            </InlineNotice>
+          )}
         </div>
-        <ul className="max-h-[min(24rem,calc(100dvh-16rem))] overflow-y-auto">
+        <ul
+          tabIndex={0}
+          aria-label={t("components.notifications.title")}
+          className="focus-visible:ring-accent-500 max-h-[min(24rem,calc(100dvh-16rem))] overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+        >
           {!denied && !readFailed && !!list.data && items.length === 0 && (
             <li className="px-3 py-4 text-center text-sm text-slate-600">
               {t("components.notifications.empty")}
@@ -179,7 +350,7 @@ export function NotificationBell() {
                   {!n.readAt && (
                     <span
                       aria-hidden="true"
-                      className="bg-accent-600 h-2 w-2 shrink-0 rounded-full"
+                      className="bg-accent-600 h-2 w-2 shrink-0 rounded-full forced-colors:bg-[Highlight]"
                     />
                   )}
                   <span className="min-w-0 break-words">{title}</span>
@@ -202,7 +373,7 @@ export function NotificationBell() {
                 </p>
               </>
             );
-            const cls = `block min-h-11 px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-600 ${
+            const cls = `block min-h-11 px-3 py-3 text-start focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-600 ${
               n.readAt ? "bg-white" : "bg-accent-50/40"
             }`;
             return (
@@ -220,18 +391,19 @@ export function NotificationBell() {
                     }
                     className={`${cls} hover:bg-slate-50`}
                     onClick={() => {
-                      if (!writeBlocked && !n.readAt) markOne.mutate({ id: n.id });
+                      if (!writeBlocked && !n.readAt) triggerMarkOne(n.id);
                     }}
                   >
                     {inner}
                   </Link>
                 ) : !n.readAt ? (
                   <button
+                    type="button"
                     className={`w-full ${cls} hover:bg-slate-50`}
                     disabled={
                       writeBlocked || markOne.isPending || markAll.isPending
                     }
-                    onClick={() => markOne.mutate({ id: n.id })}
+                    onClick={() => triggerMarkOne(n.id)}
                   >
                     {inner}
                   </button>

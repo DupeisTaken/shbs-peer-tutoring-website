@@ -1,13 +1,23 @@
 /** @vitest-environment jsdom */
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import type { Selection } from "~/lib/user-filters";
 import messages from "../../../messages/en.json";
 import { ActiveFilterChips, MultiFilter } from "./multi-filter";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it("treats Include and Exclude as a mutually exclusive mode over one selection", () => {
   const seen: Selection[] = [];
@@ -173,4 +183,183 @@ it("closes and blocks interaction when disabled", () => {
       .getByText("Role", { selector: "summary" })
       .getAttribute("aria-disabled"),
   ).toBe("true");
+});
+
+it("applies forced-colors HighlightText override to active mode-toggle SVGs", () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <MultiFilter
+        label="Role"
+        defaultOpen
+        options={[{ value: "ADMIN", label: "Admin" }]}
+        value={{ include: [], exclude: [] }}
+        onChange={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+
+  const includeBtn = screen.getByRole("button", { name: "Include" });
+  const excludeBtn = screen.getByRole("button", { name: "Exclude" });
+  const includeSvg = includeBtn.querySelector("svg")!;
+  const excludeSvg = excludeBtn.querySelector("svg")!;
+
+  expect(includeBtn.className).toContain(
+    "forced-colors:focus-visible:outline-[CanvasText]",
+  );
+  expect(excludeBtn.className).not.toContain(
+    "forced-colors:focus-visible:outline-[CanvasText]",
+  );
+  expect(includeSvg.getAttribute("class")).toContain(
+    "forced-colors:text-[HighlightText]",
+  );
+  expect(excludeSvg.getAttribute("class")).not.toContain(
+    "forced-colors:text-[HighlightText]",
+  );
+  expect(excludeSvg.getAttribute("class")).toContain("text-slate-500");
+  expect(
+    screen
+      .getByText("Role", { selector: "summary" })
+      .querySelector("svg")
+      ?.getAttribute("class"),
+  ).toContain("text-slate-500");
+
+  fireEvent.click(excludeBtn);
+  expect(excludeBtn.className).toContain(
+    "forced-colors:focus-visible:outline-[CanvasText]",
+  );
+  expect(includeBtn.className).not.toContain(
+    "forced-colors:focus-visible:outline-[CanvasText]",
+  );
+  expect(excludeSvg.getAttribute("class")).toContain(
+    "forced-colors:text-[HighlightText]",
+  );
+  expect(includeSvg.getAttribute("class")).not.toContain(
+    "forced-colors:text-[HighlightText]",
+  );
+});
+
+it("applies forced-colors CanvasText focus outline to checked Include and Exclude checkbox indicators", () => {
+  const options = [
+    { value: "ADMIN", label: "Admin" },
+    { value: "TUTOR", label: "Tutor" },
+  ];
+  const { rerender } = render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <MultiFilter
+        label="Role"
+        defaultOpen
+        options={options}
+        value={{ include: ["ADMIN"], exclude: [] }}
+        onChange={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+
+  const includeCheckedBox = screen.getByRole("checkbox", {
+    name: "Include Admin",
+  }).nextElementSibling;
+  const includeUncheckedBox = screen.getByRole("checkbox", {
+    name: "Include Tutor",
+  }).nextElementSibling;
+  expect(includeCheckedBox?.className).toContain(
+    "forced-colors:peer-focus-visible:outline-[CanvasText]",
+  );
+  expect(includeUncheckedBox?.className).not.toContain(
+    "forced-colors:peer-focus-visible:outline-[CanvasText]",
+  );
+
+  rerender(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <MultiFilter
+        label="Role"
+        defaultOpen
+        options={options}
+        value={{ include: [], exclude: ["TUTOR"] }}
+        onChange={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+
+  const excludeCheckedBox = screen.getByRole("checkbox", {
+    name: "Exclude Tutor",
+  }).nextElementSibling;
+  const excludeUncheckedBox = screen.getByRole("checkbox", {
+    name: "Exclude Admin",
+  }).nextElementSibling;
+  expect(excludeCheckedBox?.className).toContain(
+    "forced-colors:peer-focus-visible:outline-[CanvasText]",
+  );
+  expect(excludeUncheckedBox?.className).not.toContain(
+    "forced-colors:peer-focus-visible:outline-[CanvasText]",
+  );
+});
+
+it("clamps the popover to both viewport edges on open and resize and resets on close", () => {
+  vi.stubGlobal("innerWidth", 360);
+  const resizeCallbacks: (() => void)[] = [];
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: () => void) {
+        resizeCallbacks.push(callback);
+      }
+      observe() {
+        /* tracked via callback */
+      }
+      disconnect = disconnect;
+    },
+  );
+
+  let currentRect = new DOMRect(200, 40, 288, 180);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    () => currentRect,
+  );
+
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <MultiFilter
+        label="Role"
+        options={[{ value: "ADMIN", label: "Admin" }]}
+        value={{ include: [], exclude: [] }}
+        onChange={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+
+  const details = container.querySelector("details")!;
+  const popover = container.querySelector<HTMLDivElement>(".popover-surface")!;
+  expect(popover.className).toContain("sm:start-0");
+  expect(popover.style.transform).toBe("");
+
+  // Open the native <details> disclosure and trigger its toggle event.
+  act(() => {
+    details.open = true;
+    fireEvent(details, new Event("toggle"));
+  });
+  // right=488, rightEdge=344 => shift = -144px (left=56 >= 16).
+  expect(popover.style.transform).toBe("translateX(-144px)");
+
+  // Overflowing past the left edge (e.g. RTL or resized viewport) clamps to left gutter 16.
+  currentRect = new DOMRect(-20, 40, 288, 180);
+  act(() => {
+    window.dispatchEvent(new Event("resize"));
+  });
+  expect(popover.style.transform).toBe("translateX(36px)");
+
+  // ResizeObserver callback also re-clamps (e.g. 200% text scaling).
+  currentRect = new DOMRect(120, 40, 260, 180);
+  act(() => {
+    resizeCallbacks.forEach((cb) => cb());
+  });
+  // right=380, rightEdge=344 => shift = -36px.
+  expect(popover.style.transform).toBe("translateX(-36px)");
+
+  // Closing resets transform and disconnects ResizeObserver.
+  act(() => {
+    details.open = false;
+    fireEvent(details, new Event("toggle"));
+  });
+  expect(popover.style.transform).toBe("");
+  expect(disconnect).toHaveBeenCalledOnce();
 });

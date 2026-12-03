@@ -4,10 +4,12 @@ import { TRPCError } from "@trpc/server";
 import type { SessionNotice } from "../../generated/prisma";
 import { db } from "~/server/db";
 import { afterCommitDatabase, deferUntilCommit } from "~/server/db-scope";
-import { inTransaction, type DomainDb, type TransactionDb } from "~/server/transactions";
+import { inTransaction, safeErrorMeta, type DomainDb, type TransactionDb } from "~/server/transactions";
 import { emailSender, isEmailConfigured } from "~/server/email/sender";
 import { emailUrl } from "~/server/email/urls";
+import { rateLimit } from "~/server/rate-limit";
 import { ownedStudentIds } from "~/server/student-ownership";
+import { findAccountPolicy } from "~/server/policy-acceptance";
 import { portalAccess } from "~/lib/portal-access";
 import { ensureSessionPlanningWindow, lockSessionPlanning, markSessionResponseDelivered, sweepSessionPlanning } from "~/server/session-planning";
 import { sessionNoticeContext, sessionPlanningNoticeCopy } from "./session-planning-notice-copy";
@@ -52,7 +54,7 @@ async function recipientState(tx: TransactionDb, row: SessionNotice, actorKey?: 
     where: { id: row.recipientUserId },
     include: { emails: true, schoolDeparture: true, tutor: { select: { status: true } } },
   });
-  const owned = !!user && !user.mergedIntoId && user.emails.some(address =>
+  const owned = !!user && !user.mergedIntoId && !user.recoveryVoidedAt && user.emails.some(address =>
     address.email === row.recipientEmail && !!address.verifiedAt);
   if (!user || !owned) return null;
   if (actorKey) {
@@ -64,6 +66,7 @@ async function recipientState(tx: TransactionDb, row: SessionNotice, actorKey?: 
       if (!user.tuteeMember || !(await ownedStudentIds(tx, user.id)).includes(tuteeId)) return null;
       const tutee = await tx.tutee.findUnique({ where: { id: tuteeId }, select: { status: true } });
       if (tutee?.status !== "ACTIVE") return null;
+      if (user.tutorId && !(await findAccountPolicy(tx, user.id, "tutee-policy"))) return null;
     } else return null;
   }
   return user;
@@ -166,38 +169,95 @@ export async function deliverSessionNotices(limit = 10, database: DomainDb = db)
       FROM candidates WHERE notice.id = candidates.id
       RETURNING notice.id, notice."leaseUntil", notice."attemptId"
   `;
-  for (const row of rows) {
-    const admitted = await admitSessionNotice(database, row.id, row.leaseUntil, row.attemptId);
-    if (!admitted?.row.attemptId) continue;
-    let acceptedAt: Date | null = null;
-    try {
-      const copy = sessionPlanningNoticeCopy(admitted.row.event, admitted.row.context, admitted.obsolete, admitted.locale);
-      const link = emailUrl(admitted.destination);
-      await emailSender.send({
-        category: "PROGRAM", to: admitted.row.recipientEmail,
-        messageId: `<session-notice-${admitted.row.id}@shbs-notifications>`,
-        ...copy, text: `${copy.text}\n\n${link}`,
-        presentation: { ...copy.presentation, action: { ...copy.presentation.action, url: link } },
-      });
-      acceptedAt = new Date();
-    } catch { /* Keep only a fixed diagnostic; provider exceptions may contain private data. */ }
-    // A database completion failure leaves SENDING evidence for lease recovery.
-    await finishSessionNotice(database, admitted.row.id, admitted.row.attemptId, acceptedAt);
+  const processed = new Set<string>();
+  try {
+    for (const row of rows) {
+      if (state.sessionPlanningShutdown) break;
+      try {
+        const admitted = await admitSessionNotice(database, row.id, row.leaseUntil, row.attemptId);
+        if (!admitted?.row.attemptId) {
+          processed.add(row.id);
+          continue;
+        }
+        processed.add(row.id);
+        let acceptedAt: Date | null = null;
+        try {
+          const copy = sessionPlanningNoticeCopy(admitted.row.event, admitted.row.context, admitted.obsolete, admitted.locale);
+          const link = emailUrl(admitted.destination);
+          await emailSender.send({
+            category: "PROGRAM", to: admitted.row.recipientEmail,
+            messageId: `<session-notice-${admitted.row.id}@shbs-notifications>`,
+            ...copy, text: `${copy.text}\n\n${link}`,
+            presentation: { ...copy.presentation, action: { ...copy.presentation.action, url: link } },
+          });
+          acceptedAt = new Date();
+        } catch (error) {
+          /* Keep only a fixed diagnostic in DB; log only non-PII error metadata. */
+          console.error("[session-planning] Session notice SMTP send failed.", safeErrorMeta(error));
+        }
+        // A database completion failure leaves SENDING evidence for lease recovery.
+        await finishSessionNotice(database, admitted.row.id, admitted.row.attemptId, acceptedAt);
+      } catch (error) {
+        console.error(
+          "[session-planning] Failed processing claimed session notice; continuing batch.",
+          safeErrorMeta(error),
+        );
+      }
+    }
+  } finally {
+    const unprocessed = rows.filter((row) => !processed.has(row.id));
+    for (const row of unprocessed) {
+      try {
+        await database.sessionNotice.updateMany({
+          where: { id: row.id, leaseUntil: row.leaseUntil, attemptId: row.attemptId },
+          data: { leaseUntil: null },
+        });
+      } catch {
+        /* Best-effort lease release; the 5-minute lease remains the fallback bound. */
+      }
+    }
   }
 }
 
 /** Recovery requeues one retained receipt. It never replays the originating action,
  * clears an accepted deadline or lets a second caller reset an active attempt. */
 export async function retrySessionNotice(database: DomainDb, id: string, actorId: string) {
+  if (
+    !rateLimit(`session-notice-retry:${actorId}:${id}`, { max: 5, windowMs: 15 * 60_000 }).ok ||
+    !rateLimit(`session-notice-retry:${actorId}`, { max: 20, windowMs: 15 * 60_000 }).ok
+  ) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Please wait before retrying this notice again.",
+    });
+  }
   return inTransaction(database, async tx => {
     await lockSessionPlanning(tx);
     await tx.$queryRaw`SELECT id FROM "SessionNotice" WHERE id = ${id} FOR UPDATE`;
     const [row, actor] = await Promise.all([
       tx.sessionNotice.findUnique({ where: { id } }),
-      tx.user.findUnique({ where: { id: actorId }, select: { id: true, role: true, suspendedAt: true, mergedIntoId: true } }),
+      tx.user.findUnique({
+        where: { id: actorId },
+        select: {
+          id: true,
+          role: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          schoolDeparture: true,
+        },
+      }),
     ]);
-    if (!row || !actor || actor.suspendedAt || actor.mergedIntoId ||
-        (row.recipientUserId !== actorId && !["ADMIN", "HEAD"].includes(actor.role))) {
+    if (
+      !row ||
+      !actor ||
+      actor.role === "VIEWER" ||
+      actor.suspendedAt ||
+      actor.mergedIntoId ||
+      actor.recoveryVoidedAt ||
+      actor.schoolDeparture?.reason ||
+      (row.recipientUserId !== actorId && !["ADMIN", "HEAD"].includes(actor.role))
+    ) {
       throw new TRPCError({ code: "FORBIDDEN", message: "Only the recipient or an administrator can retry this notice." });
     }
     if (row.acceptedAt || !["PENDING", "FAILED", "BLOCKED"].includes(row.status) ||
@@ -205,12 +265,28 @@ export async function retrySessionNotice(database: DomainDb, id: string, actorId
         (row.status === "PENDING" && !row.lastError && row.attempts === 0)) {
       return { queued: false, status: row.status };
     }
+    const context = sessionNoticeContext(row.context);
+    const state = context.isActionable === true ? await actionableState(tx, row) : null;
+    if (context.isActionable === true && !state?.current) {
+      return { queued: false, status: row.status };
+    }
     const owner = await tx.user.findUnique({
-      where: { id: row.recipientUserId }, include: { emails: true },
+      where: { id: row.recipientUserId },
+      include: { emails: true, schoolDeparture: true },
     });
-    const destination = owner && !owner.mergedIntoId && owner.emails.find(address =>
-      address.email === owner.email && !!address.verifiedAt);
+    const destination =
+      !owner ||
+      owner.role === "VIEWER" ||
+      owner.mergedIntoId ||
+      owner.recoveryVoidedAt ||
+      owner.schoolDeparture?.reason
+        ? null
+        : owner.emails.find(address => address.email === owner.email && !!address.verifiedAt);
     if (!destination) {
+      await tx.sessionNotice.update({ where: { id }, data: { status: "BLOCKED", leaseUntil: null, lastError: missingOwner } });
+      return { queued: false, status: "BLOCKED" };
+    }
+    if (context.isActionable === true && !(await recipientState(tx, { ...row, recipientEmail: destination.email }, state?.response?.actorKey))) {
       await tx.sessionNotice.update({ where: { id }, data: { status: "BLOCKED", leaseUntil: null, lastError: missingOwner } });
       return { queued: false, status: "BLOCKED" };
     }
@@ -232,36 +308,72 @@ export async function retrySessionNotice(database: DomainDb, id: string, actorId
   });
 }
 
-const state = globalThis as typeof globalThis & { sessionPlanningWorker?: ReturnType<typeof setInterval> };
+const state = globalThis as typeof globalThis & {
+  sessionPlanningWorker?: ReturnType<typeof setInterval>;
+  sessionPlanningShutdown?: boolean;
+  sessionPlanningActiveTick?: Promise<void>;
+};
 export function startSessionPlanningWorker() {
   if (state.sessionPlanningWorker) return;
+  state.sessionPlanningShutdown = false;
   let running = false;
   let nextPreparationAt = 0;
   const run = async () => {
-    if (running) return;
+    if (running || state.sessionPlanningShutdown) return;
     running = true;
-    try {
-      // Sunday preparation also catches a server that was offline on Sunday. The
-      // idempotent publisher is bounded in frequency; response timers still sweep every 30s.
-      if (Date.now() >= nextPreparationAt) {
-        try {
-          await ensureSessionPlanningWindow(db);
-          nextPreparationAt = Date.now() + 15 * 60_000;
-        } catch {
-          nextPreparationAt = Date.now() + 60_000;
-          console.error("[session-planning] Publication catch-up failed; inspect database and source plans.");
+    const tick = (async () => {
+      try {
+        // Sunday preparation also catches a server that was offline on Sunday. The
+        // idempotent publisher is bounded in frequency; response timers still sweep every 30s.
+        if (Date.now() >= nextPreparationAt) {
+          try {
+            await ensureSessionPlanningWindow(db);
+            nextPreparationAt = Date.now() + 15 * 60_000;
+          } catch (error) {
+            nextPreparationAt = Date.now() + 60_000;
+            console.error(
+              "[session-planning] Publication catch-up failed; inspect database and source plans.",
+              safeErrorMeta(error),
+            );
+          }
         }
+        if (state.sessionPlanningShutdown) return;
+        // Deadline/cutoff catch-up precedes admission, so expired offers never solicit consent.
+        try {
+          await sweepSessionPlanning(db);
+        } catch (error) {
+          console.error(
+            "[session-planning] Deadline sweep failed; inspect database and request state.",
+            safeErrorMeta(error),
+          );
+        }
+        if (state.sessionPlanningShutdown) return;
+        try {
+          await deliverSessionNotices();
+        } catch (error) {
+          console.error(
+            "[session-planning] Delivery sweep failed; inspect session delivery and database status.",
+            safeErrorMeta(error),
+          );
+        }
+      } finally {
+        running = false;
+        state.sessionPlanningActiveTick = undefined;
       }
-      // Deadline/cutoff catch-up precedes admission, so expired offers never solicit consent.
-      try { await sweepSessionPlanning(db); } catch {
-        console.error("[session-planning] Deadline sweep failed; inspect database and request state.");
-      }
-      try { await deliverSessionNotices(); } catch {
-        console.error("[session-planning] Delivery sweep failed; inspect session delivery and database status.");
-      }
-    } finally { running = false; }
+    })();
+    state.sessionPlanningActiveTick = tick;
+    await tick;
   };
   state.sessionPlanningWorker = setInterval(() => void run(), 30_000);
   state.sessionPlanningWorker.unref();
   void run();
+}
+
+export function stopSessionPlanningWorker(): Promise<void> {
+  state.sessionPlanningShutdown = true;
+  if (state.sessionPlanningWorker) {
+    clearInterval(state.sessionPlanningWorker);
+    state.sessionPlanningWorker = undefined;
+  }
+  return state.sessionPlanningActiveTick ?? Promise.resolve();
 }

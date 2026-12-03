@@ -1,6 +1,5 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { lockAccountProfile } from "./account-profile-lock";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import { lockEntity, type TransactionDb } from "./transactions";
 
@@ -37,14 +36,28 @@ export function parseAccountAppealDecisionReview(value: unknown) {
 export async function lockAccountAppealDecisionReview(
   tx: TransactionDb,
   input: ReturnType<typeof parseAccountAppealDecisionReview>,
+  actorId?: string,
+  options?: { prelockedProfiles?: boolean },
 ) {
-  await lockUsernameNamespace(tx);
-  await lockEntity(tx, "program:leadership");
-  const target = await tx.accountAppeal.findUniqueOrThrow({
-    where: { id: input.appealId },
-    select: { userId: true },
-  });
-  await lockAccountProfile(tx, target.userId);
+  if (!options?.prelockedProfiles) {
+    await lockUsernameNamespace(tx);
+    await lockEntity(tx, "program:leadership");
+    const target = await tx.accountAppeal.findUniqueOrThrow({
+      where: { id: input.appealId },
+      select: { userId: true },
+    });
+    await lockEntity(tx, `account-profile:${target.userId}`);
+    const rowIds = [
+      ...new Set([target.userId, ...(actorId ? [actorId] : [])]),
+    ].sort();
+    for (const id of rowIds) {
+      if (id === target.userId) {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+      }
+    }
+  }
   await tx.$queryRaw`SELECT id FROM "AccountAppeal" WHERE id = ${input.appealId} FOR UPDATE`;
   const appeal = await tx.accountAppeal.findUniqueOrThrow({
     where: { id: input.appealId },
@@ -57,8 +70,18 @@ export async function lockAccountAppealDecisionReview(
     });
   const account = await tx.user.findUniqueOrThrow({
     where: { id: appeal.userId },
-    select: { suspendedAt: true, refreshAuthorityRevision: true },
+    select: {
+      suspendedAt: true,
+      refreshAuthorityRevision: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
   });
+  if (account.mergedIntoId || account.recoveryVoidedAt)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "Cannot decide an appeal for a retired or recovery-voided account.",
+    });
   // The existing epoch rejects newer restrictions and role/suspension A→B→A.
   if (account.refreshAuthorityRevision !== input.expectedAuthorityRevision)
     throw new TRPCError({

@@ -40,7 +40,7 @@ beforeEach(async () => {
     ["coordinator", "COORDINATOR"],
     ["viewer", "VIEWER"],
   ] as const)
-    await db.user.create({ data: { id, role, email: `${id}@example.test` } });
+    await db.user.create({ data: { emailVerifiedAt: new Date(), id, role, email: `${id}@example.test` } });
   await db.term.create({
     data: {
       id: "checkpoint-term",

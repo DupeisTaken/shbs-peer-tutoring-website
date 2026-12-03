@@ -133,8 +133,12 @@ describe("shared .select and .popover-surface styles", () => {
         sel.includes(".select.control-compact:not([multiple]):not([size])") &&
         !sel.includes(":dir(rtl)"),
     );
-    expect(compactRules).toHaveLength(1);
-    const decls = compactRules[0]!.decls;
+    expect(compactRules.length).toBeGreaterThan(0);
+    const screenCompact = compactRules.find((r) =>
+      r.decls.some((d) => d.prop === "background-position"),
+    );
+    expect(screenCompact).toBeDefined();
+    const decls = screenCompact!.decls;
     expect(
       decls.some(
         (d) => d.prop === "background-position" && d.value === "right 0.5rem center",

@@ -322,7 +322,7 @@ it("shows a queued management proposal without claiming a decline was applied", 
   expect(screen.queryByText(en.actionReview.applied)).toBeNull();
   expect(
     screen
-      .getByRole("link", { name: en.actionReview.viewRequest })
+      .getByRole("link", { name: en.approvals.viewRequest })
       .getAttribute("href"),
   ).toContain("proposal-1");
   expect(mocks.read).not.toHaveBeenCalled();

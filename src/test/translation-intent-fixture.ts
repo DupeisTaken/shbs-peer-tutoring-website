@@ -52,6 +52,7 @@ export async function resetTranslationIntentFixture() {
     data: Object.entries(intentAccounts).map(([actor, account]) => ({
       ...account,
       email: `intent-${actor}@example.test`,
+      emailVerifiedAt: new Date(),
       name: "Synthetic intent actor",
       canTranslate: true,
     })),

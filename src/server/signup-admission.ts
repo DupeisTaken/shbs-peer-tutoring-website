@@ -84,6 +84,11 @@ const bursts: Record<
   complete: new Map(),
   read: new Map(),
 };
+export function resetSignupBurstsForTest() {
+  bursts.mail.clear();
+  bursts.complete.clear();
+  bursts.read.clear();
+}
 export function signupBurst(
   lane: SignupLane,
   network: string,
@@ -91,15 +96,25 @@ export function signupBurst(
 ) {
   const store = bursts[lane];
   for (const [key, value] of store) if (value.until <= now) store.delete(key);
-  for (const [key, max] of [
-    ["global", 600],
+  // Check per-network before global and pre-validate capacity/counts for all keys
+  // before mutating either counter so a blocked IP never consumes global budget.
+  const checks = [
     [signupKey(network), 240],
-  ] as const) {
-    const entry = store.get(key) ?? { count: 0, until: now + 60_000 };
-    if ((!store.has(key) && store.size >= 2048) || entry.count >= max) {
+    ["global", 600],
+  ] as const;
+  const entries: Array<[string, { count: number; until: number }]> = [];
+  let newKeys = 0;
+  for (const [key, max] of checks) {
+    const existing = store.get(key);
+    const entry = existing ?? { count: 0, until: now + 60_000 };
+    if (!existing) newKeys++;
+    if ((!existing && store.size + newKeys > 2048) || entry.count >= max) {
       signupMetric("throttled");
       signupRejected(Math.max(1, Math.ceil((entry.until - now) / 1000)));
     }
+    entries.push([key, entry]);
+  }
+  for (const [key, entry] of entries) {
     entry.count++;
     store.set(key, entry);
   }

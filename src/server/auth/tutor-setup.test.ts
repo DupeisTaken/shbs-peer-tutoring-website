@@ -13,6 +13,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { issueTutorSetupLink, resetPassword } from "./password-reset";
 import { hashPassword, verifyPassword } from "./password";
 import { lockUsernameNamespace } from "./username";
@@ -31,6 +32,7 @@ const caller = (role: Session["role"]) =>
     },
   });
 beforeEach(async () => {
+  resetRateLimitsForTest();
   const url = new URL(process.env.DATABASE_URL!);
   if (
     !["localhost", "127.0.0.1"].includes(url.hostname) ||
@@ -64,7 +66,7 @@ it(
     });
     await db.user.createMany({
       data: [
-        { id: "actor", email: "head@example.test", role: "HEAD" },
+        { id: "actor", email: "head@example.test", role: "HEAD", emailVerifiedAt: new Date() },
         {
           id: "owner",
           email: "current@example.test",
@@ -122,7 +124,7 @@ it.each([
     });
     await db.user.createMany({
       data: [
-        { id: "actor", email: "actor@example.test", role: actorRole },
+        { id: "actor", email: "actor@example.test", role: actorRole, emailVerifiedAt: new Date() },
         {
           id: "target",
           email: "target@example.test",
@@ -168,7 +170,7 @@ it.each(["ADMIN", "HEAD"] as const)("allows %s provisioning and never returns a 
     data: { englishName: "New Tutor", email: "new-tutor@example.test" },
   });
   await db.user.create({
-    data: { id: "actor", email: "actor@example.test", role: "COORDINATOR" },
+    data: { id: "actor", email: "actor@example.test", role: "COORDINATOR", emailVerifiedAt: new Date() },
   });
   await expect(
     caller("COORDINATOR").admin.sendTutorSetup({ tutorId: tutor.id }),
@@ -198,7 +200,7 @@ it("fails before provisioning or issuing grants when email delivery is unavailab
     data: { englishName: "New Tutor", email: "new-tutor@example.test" },
   });
   await db.user.create({
-    data: { id: "actor", email: "actor@example.test", role: "HEAD" },
+    data: { id: "actor", email: "actor@example.test", role: "HEAD", emailVerifiedAt: new Date() },
   });
   mail.available = false;
   await expect(
@@ -219,7 +221,7 @@ it("rechecks retained ownership after setup waits behind a historical-link trans
   });
   await db.user.createMany({
     data: [
-      { id: "actor", email: "actor@example.test", role: "HEAD" },
+      { id: "actor", email: "actor@example.test", role: "HEAD", emailVerifiedAt: new Date() },
       {
         id: "history-owner",
         name: "Historical owner",
@@ -298,7 +300,7 @@ it.each([
       data: { englishName: "Setup target", email: "original@example.test" },
     });
     await db.user.create({
-      data: { id: "actor", email: "actor@example.test", role: "HEAD" },
+      data: { id: "actor", email: "actor@example.test", role: "HEAD", emailVerifiedAt: new Date() },
     });
     let releaseChange!: () => void;
     let changePrepared!: () => void;

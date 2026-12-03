@@ -32,14 +32,27 @@ export default async function OnboardingEmailPage() {
       emailVerifiedAt: true,
       mustChangePassword: true,
       passwordHash: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      historyAccessRevision: true,
     },
   });
+
+  if (
+    !user ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt ||
+    user.historyAccessRevision !== (session.historyAccessRevision ?? 0)
+  )
+    redirect("/signin");
+  if (user.suspendedAt) redirect("/suspended");
 
   const isElevated =
     session.role === "HEAD" ||
     session.role === "ADMIN" ||
     session.role === "COORDINATOR";
-  if (user && hasReadyCredentials(user))
+  if (hasReadyCredentials(user))
     redirect(
       isElevated || session.role === "VIEWER"
         ? "/admin"

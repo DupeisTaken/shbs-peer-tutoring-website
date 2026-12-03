@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   signedIn: true,
   exists: true,
   suspended: false,
+  mergedIntoId: null as string | null,
+  recoveryVoidedAt: null as Date | null,
+  emailVerifiedAt: null as Date | null,
+  mustChangePassword: false,
 }));
 vi.mock("~/server/auth", () => ({
   auth: async () => (state.signedIn ? { user: { id: "account" } } : null),
@@ -31,6 +35,10 @@ vi.mock("~/server/db", () => ({
               email: "person@example.test",
               role: state.role,
               suspendedAt: state.suspended ? new Date() : null,
+              mergedIntoId: state.mergedIntoId,
+              recoveryVoidedAt: state.recoveryVoidedAt,
+              emailVerifiedAt: state.emailVerifiedAt,
+              mustChangePassword: state.mustChangePassword,
               tutor: state.tutor,
               tutorAccessRevoked: state.revoked,
               schoolDeparture: state.departure,
@@ -74,6 +82,10 @@ beforeEach(() => {
   state.signedIn = true;
   state.exists = true;
   state.suspended = false;
+  state.mergedIntoId = null;
+  state.recoveryVoidedAt = null;
+  state.emailVerifiedAt = new Date("2026-01-01T00:00:00Z");
+  state.mustChangePassword = false;
 });
 it.each(["VIEWER", "HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW"])(
   "only offers reachable tutee onboarding from the %s workflow shell",
@@ -162,24 +174,37 @@ it("keeps Account Settings and Tutor Settings distinctly labeled in UserAvatar w
   ).toBe("/admin/student-support");
 });
 
-it.each(["signedOut", "absent", "suspended", "managementDenied"])(
-  "preserves the %s guard",
-  async (kind) => {
-    state.signedIn = kind !== "signedOut";
-    state.exists = kind !== "absent";
-    state.suspended = kind === "suspended";
-    await expect(
-      WorkflowShell({
-        title: "Account",
-        management: kind === "managementDenied",
-        children: null,
-      }),
-    ).rejects.toThrow(
-      kind === "suspended"
-        ? "/suspended"
+it.each([
+  "signedOut",
+  "absent",
+  "merged",
+  "recoveryVoided",
+  "suspended",
+  "unverifiedEmail",
+  "mustChangePassword",
+  "managementDenied",
+])("preserves the %s guard", async (kind) => {
+  state.signedIn = kind !== "signedOut";
+  state.exists = kind !== "absent";
+  state.mergedIntoId = kind === "merged" ? "survivor-1" : null;
+  state.recoveryVoidedAt = kind === "recoveryVoided" ? new Date() : null;
+  state.suspended = kind === "suspended";
+  state.emailVerifiedAt =
+    kind === "unverifiedEmail" ? null : new Date("2026-01-01T00:00:00Z");
+  state.mustChangePassword = kind === "mustChangePassword";
+  await expect(
+    WorkflowShell({
+      title: "Account",
+      management: kind === "managementDenied",
+      children: null,
+    }),
+  ).rejects.toThrow(
+    kind === "suspended"
+      ? "/suspended"
+      : kind === "unverifiedEmail" || kind === "mustChangePassword"
+        ? "/onboarding/email"
         : kind === "managementDenied"
           ? "/"
           : "/signin",
-    );
-  },
-);
+  );
+});

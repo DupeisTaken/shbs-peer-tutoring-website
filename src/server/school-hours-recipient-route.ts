@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { trustedClientIp } from "./auth/client-ip";
+import { readBoundedRequestBody } from "./bounded-request-body";
 import { db } from "./db";
 import { emailOrigin } from "./email/urls";
-import { rateLimit } from "./rate-limit";
+import { peekRateLimit, rateLimit } from "./rate-limit";
 import {
   schoolHoursHtmlResponse,
   schoolHoursResponseHeaders,
@@ -66,10 +68,10 @@ export async function getSchoolHoursRecipientResponse(
   token: string,
   head = false,
 ) {
+  const url = new URL(request.url);
   const locale =
-    parseSchoolHoursReportLocale(
-      new URL(request.url).searchParams.get("lang"),
-    ) ?? "en";
+    parseSchoolHoursReportLocale(url.searchParams.get("lang")) ?? "en";
+  const open = url.searchParams.get("reminder") === "edit";
   const reply = (response: Response) =>
     head
       ? new Response(null, {
@@ -77,6 +79,14 @@ export async function getSchoolHoursRecipientResponse(
           headers: response.headers,
         })
       : response;
+  const ip = trustedClientIp(request.headers);
+  if (
+    !rateLimit(`school-hours-recipient:ip:${ip}`, {
+      max: 60,
+      windowMs: 60_000,
+    }).ok
+  )
+    return reply(temporary(429, locale));
   if (!parseSchoolHoursRecipientToken(token))
     return reply(schoolHoursUnavailableResponse("unavailable", locale));
   if (
@@ -94,7 +104,10 @@ export async function getSchoolHoursRecipientResponse(
     );
     const response = schoolHoursHtmlResponse(state.report, token, {
       locale,
-      recipientPanel: schoolHoursReminderPanel(state, token, { locale }),
+      recipientPanel: schoolHoursReminderPanel(state, token, {
+        locale,
+        ...(open ? { open: true } : {}),
+      }),
     });
     return reply(response);
   } catch (error) {
@@ -105,27 +118,23 @@ export async function getSchoolHoursRecipientResponse(
 
 /** Bound actual bytes, not just the optional Content-Length. Only native form
  * fields are accepted; duplicate keys and destination overrides fail closed. */
-async function readForm(request: Request) {
-  const max = 2048;
-  if (Number(request.headers.get("content-length")) > max) return null;
-  const reader = request.body?.getReader();
-  if (!reader) return null;
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > max) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const fields = new URLSearchParams(Buffer.concat(chunks).toString("utf8"));
-  if (new Set(fields.keys()).size !== [...fields.keys()].length) return null;
+async function readForm(
+  request: Request,
+): Promise<
+  | { ok: true; data: z.infer<typeof inputSchema> }
+  | { ok: false; status: 400 | 408 | 413 }
+> {
+  const bodyResult = await readBoundedRequestBody(request, { maxBytes: 2048 });
+  if (bodyResult.status === "too_large") return { ok: false, status: 413 };
+  if (bodyResult.status === "timeout") return { ok: false, status: 408 };
+  if (bodyResult.status === "invalid") return { ok: false, status: 400 };
+  const fields = new URLSearchParams(bodyResult.body.toString("utf8"));
+  if (new Set(fields.keys()).size !== [...fields.keys()].length)
+    return { ok: false, status: 400 };
   const result = inputSchema.safeParse(Object.fromEntries(fields));
-  return result.success ? result.data : null;
+  return result.success
+    ? { ok: true, data: result.data }
+    : { ok: false, status: 400 };
 }
 
 export async function postSchoolHoursRecipientResponse(
@@ -136,40 +145,81 @@ export async function postSchoolHoursRecipientResponse(
     new URL(request.url).searchParams.get("lang"),
   );
   const locale = selectedLocale ?? "en";
-  let draft: { requestId: string; localTime: string } | undefined;
+  const ip = trustedClientIp(request.headers);
+  if (
+    !rateLimit(`school-hours-recipient:write:ip:${ip}`, {
+      max: 30,
+      windowMs: 60_000,
+    }).ok
+  )
+    return temporary(429, locale);
+  let configuredOrigin: string;
   try {
-    // These forms use a capability and configured public origin, never a site
-    // session or request Host. GET, HEAD, previews and cross-site POST cannot send.
-    if (request.headers.get("origin") !== emailOrigin())
-      return temporary(403, locale);
-    if (
-      request.headers
-        .get("content-type")
-        ?.split(";")[0]
-        ?.trim()
-        .toLowerCase() !== "application/x-www-form-urlencoded"
-    )
-      return temporary(415, locale);
-    if (!parseSchoolHoursRecipientToken(token))
-      return schoolHoursUnavailableResponse("unavailable", locale);
-    if (
-      !rateLimit("school-hours-recipient:write", { max: 120, windowMs: 60_000 })
-        .ok
-    )
-      return temporary(429, locale);
-    const input = await readForm(request);
-    if (!input) return temporary(400, locale);
-    const state = await getSchoolHoursRecipientState(db, token);
-    const parsed = parseSchoolHoursRecipientToken(token)!;
-    if (
-      !rateLimit(`school-hours-recipient:write:${parsed.deliveryId}`, {
-        max: 20,
-        windowMs: 60_000,
-      }).ok
-    )
-      return temporary(429, locale);
-    if (input.operation !== "cancel")
-      draft = { requestId: input.requestId, localTime: input.localTime };
+    configuredOrigin = emailOrigin();
+  } catch {
+    return temporary(503, locale);
+  }
+  // These forms use a capability and configured public origin, never a site
+  // session or request Host. GET, HEAD, previews and cross-site POST cannot send.
+  if (request.headers.get("origin") !== configuredOrigin)
+    return temporary(403, locale);
+  if (
+    request.headers
+      .get("content-type")
+      ?.split(";")[0]
+      ?.trim()
+      .toLowerCase() !== "application/x-www-form-urlencoded"
+  )
+    return temporary(415, locale);
+  const parsed = parseSchoolHoursRecipientToken(token);
+  if (!parsed) return schoolHoursUnavailableResponse("unavailable", locale);
+  const parsedForm = await readForm(request);
+  if (!parsedForm.ok) return temporary(parsedForm.status, locale);
+  const input = parsedForm.data;
+  // Short-circuit already-saturated write buckets without allocating new entries
+  // for forged tokens or touching PostgreSQL.
+  if (
+    !peekRateLimit(`school-hours-recipient:write:${parsed.deliveryId}`, {
+      max: 20,
+      windowMs: 60_000,
+    }).ok ||
+    !peekRateLimit("school-hours-recipient:write", {
+      max: 120,
+      windowMs: 60_000,
+    }).ok
+  )
+    return temporary(429, locale);
+  // Bound pre-DB token lookups globally across rotating IPs before HMAC/DB work.
+  if (
+    !rateLimit("school-hours-recipient:write:lookup", {
+      max: 600,
+      windowMs: 60_000,
+    }).ok
+  )
+    return temporary(429, locale);
+  let state: Awaited<ReturnType<typeof getSchoolHoursRecipientState>>;
+  try {
+    state = await getSchoolHoursRecipientState(db, token);
+  } catch (error) {
+    return refused(error, locale);
+  }
+  if (
+    !rateLimit(`school-hours-recipient:write:${parsed.deliveryId}`, {
+      max: 20,
+      windowMs: 60_000,
+    }).ok
+  )
+    return temporary(429, locale);
+  if (
+    !rateLimit("school-hours-recipient:write", { max: 120, windowMs: 60_000 })
+      .ok
+  )
+    return temporary(429, locale);
+  const draft =
+    input.operation !== "cancel"
+      ? { requestId: input.requestId, localTime: input.localTime }
+      : undefined;
+  try {
     if (input.operation === "review") {
       if (!state.eligible)
         throw new SchoolHoursRecipientFault("recipientRemoved");
@@ -200,7 +250,7 @@ export async function postSchoolHoursRecipientResponse(
       status: 303,
       headers: {
         ...schoolHoursResponseHeaders,
-        Location: `${emailOrigin()}/reports/service-hours/${encodeURIComponent(token)}${selectedLocale ? `?lang=${selectedLocale}` : ""}#reminder`,
+        Location: `${configuredOrigin}/reports/service-hours/${encodeURIComponent(token)}${selectedLocale ? `?lang=${selectedLocale}` : ""}#reminder`,
       },
     });
   } catch (error) {
@@ -210,12 +260,12 @@ export async function postSchoolHoursRecipientResponse(
     )
       return refused(error, locale);
     try {
-      const state = await getSchoolHoursRecipientState(db, token);
+      const currentState = await getSchoolHoursRecipientState(db, token);
       const code =
         error instanceof SchoolHoursRecipientFault ? error.code : "writeFailed";
-      return schoolHoursHtmlResponse(state.report, token, {
+      return schoolHoursHtmlResponse(currentState.report, token, {
         locale,
-        recipientPanel: schoolHoursReminderPanel(state, token, {
+        recipientPanel: schoolHoursReminderPanel(currentState, token, {
           error: code,
           draft,
           locale,

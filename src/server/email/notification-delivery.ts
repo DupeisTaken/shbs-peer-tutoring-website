@@ -1,4 +1,5 @@
 import { db } from "~/server/db";
+import { safeErrorMeta } from "~/server/transactions";
 import { normalizeEmailLocale } from "~/lib/email-locale";
 import { verifiedRecipientEmailLocale } from "./recipient-locale";
 import {
@@ -113,277 +114,362 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
     UPDATE "EmailDelivery" delivery SET "leaseUntil" = NOW() + INTERVAL '5 minutes'
     FROM candidates WHERE delivery.id = candidates.id
     RETURNING delivery.id, delivery."leaseUntil", delivery."attemptId"`;
-  for (const [index, { id, leaseUntil, attemptId }] of rows.entries()) {
-    if (deadline !== undefined && performance.now() >= deadline) {
-      // The budget stops before another SMTP attempt, never interrupts one in
-      // flight. Release only the exact unprocessed leases this batch acquired.
-      await db.emailDelivery.updateMany({
-        where: {
-          status: { in: ["PENDING", "SENDING"] },
-          OR: rows.slice(index).map((row) => ({
-            id: row.id,
-            leaseUntil: row.leaseUntil,
-            attemptId: row.attemptId,
-          })),
-        },
-        data: { leaseUntil: null },
-      });
-      return index;
-    }
-    const row = await db.emailDelivery.findUniqueOrThrow({
-      where: { id },
-      include: {
-        user: { include: { emails: true, notificationPreferences: true } },
-      },
-    });
-    if (!["PENDING", "SENDING"].includes(row.status)) continue;
-    // Account security notices are essential; other notifications are program mail.
-    const category = row.category === "security" ? "SECURITY" : "PROGRAM";
-    if (!isEmailDeliveryAvailable(category)) {
-      // Defer unavailable-category notices without consuming a delivery attempt.
-      await db.emailDelivery.updateMany({
-        where: {
-          id,
-          leaseUntil,
-          attemptId: attemptId ?? null,
-          status: { in: ["PENDING", "SENDING"] },
-        },
-        data: { leaseUntil: null, availableAt: new Date(Date.now() + 60_000) },
-      });
-      continue;
-    }
-    const current = await db.programSettings.findUnique({
-      where: { id: "program" },
-    });
-    if (row.category === schoolHoursCategory) {
-      const admitted = await admitSchoolHoursDelivery(
-        db,
-        id,
-        leaseUntil,
-        attemptId,
-      );
-      if (!admitted?.row.attemptId) continue;
-      let accepted = false;
-      try {
-        const locale = await verifiedRecipientEmailLocale(
-          db,
-          admitted.row.recipient,
-        );
-        await emailSender.send({
-          category: "PROGRAM",
-          to: admitted.row.recipient,
-          messageId: `<school-hours-${id}@shbs-notifications>`,
-          ...schoolHoursDeliveryCopy(admitted, locale),
-        });
-        accepted = true;
-      } catch {
-        /* Keep transport diagnostics free of report tokens and addresses. */
-      }
-      await finishSchoolHoursDelivery(db, id, admitted.row.attemptId, accepted);
-      continue;
-    }
-    if (row.category === monthlyHoursCategory) {
-      // Monthly overview emails have been retired; admitMonthlyHoursDelivery marks
-      // any leftover historical rows SKIPPED (WORKFLOW_REPLACED) without sending.
-      await admitMonthlyHoursDelivery(db, id, leaseUntil, attemptId);
-      continue;
-    }
-    if (row.category === requestServiceCategory) {
-      // Preserve the lease/fence from the UPDATE itself. A paused older candidate
-      // must not borrow a newer worker's lease from this later row read.
-      const admitted = await admitRequestDelivery(
-        db,
-        id,
-        leaseUntil,
-        attemptId,
-      );
-      if (!admitted?.row.attemptId) continue;
-      let accepted = false;
-      try {
-        await emailSender.send({
-          category: "PROGRAM",
-          to: admitted.row.recipient,
-          messageId: `<account-notice-${id}@shbs-notifications>`,
-          ...requestNoticeEmailCopy(
-            admitted.row,
-            admitted.verified,
-            admitted.appealUrl,
-            admitted.locale,
-          ),
-        });
-        accepted = true;
-      } catch {
-        // The provider outcome is recorded separately from a database-completion
-        // failure. If recording fails after acceptance, retain SENDING evidence.
-      }
-      await finishRequestDelivery(db, id, admitted.row.attemptId, accepted);
-      continue;
-    }
-    let transportAttempt: string | null = null;
-    try {
-      // Security notices are essential, including legacy emailSecurity=false. An
-      // ordinary row with no account fails closed rather than taking a request path.
-      const essential = row.category === "security";
-      const user = row.user;
-      const review = row.category === "review";
-      const reminder = row.category === "reminder";
-      const topic = isNotificationCategory(row.preferenceTopic)
-        ? row.preferenceTopic
-        : (legacyNotificationTopic(row.category) ??
-          notificationCategory(row.event, undefined, row.destination));
-      const preference = essential
-        ? true
-        : user && isNotificationCategory(row.preferenceTopic)
-          ? effectiveNotificationPreference(
-              user,
-              topic,
-              user.notificationPreferences,
-              current?.notificationLocks,
-            ).emailEnabled
-          : notificationLockFor(current?.notificationLocks, topic)
-              .emailLocked ||
-            (review
-              ? user?.emailReviewRequests
-              : reminder
-                ? user?.emailEventReminders
-                : row.category === "messages"
-                  ? user?.emailMessages
-                  : user?.emailInfo);
-      const owned = user?.emails.some(
-        (address) =>
-          address.email === row.recipient &&
-          address.verifiedAt &&
-          (address.email === user.email || user.emailSecondaryRecipients),
-      );
+  let nextIndex = 0;
+  let processed = 0;
+  let completionError: Error | null = null;
+  try {
+    for (const [index, { id, leaseUntil, attemptId }] of rows.entries()) {
       if (
-        !user ||
-        user.mergedIntoId ||
-        (!essential && !current?.emailNotificationsEnabled) ||
-        !preference ||
-        (review && !eligibleReviewRecipient(user, row.event)) ||
-        (reminder && !(await validateEventReminder(db, row))) ||
-        // Generic historical mail retains its safe home-link fallback. Newly
-        // detailed staff facts must not follow an account after staff access ends.
-        (!essential &&
-          notificationEmailDetail(row.event, row.context) &&
-          row.destination?.startsWith("/admin") &&
-          (user.suspendedAt ||
-            !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role))) ||
-        (!owned && !row.previousPrimary) ||
-        !(await schoolCalendarEmailEligible(db, row))
+        state.notificationWorkerShutdown ||
+        (deadline !== undefined && performance.now() >= deadline)
       ) {
-        await db.emailDelivery.updateMany({
-          where: {
+        break;
+      }
+      nextIndex = index + 1;
+      try {
+        const row = await db.emailDelivery.findUniqueOrThrow({
+          where: { id },
+          include: {
+            user: { include: { emails: true, notificationPreferences: true } },
+          },
+        });
+        if (!["PENDING", "SENDING"].includes(row.status)) continue;
+        // Account security notices are essential; other notifications are program mail.
+        const category = row.category === "security" ? "SECURITY" : "PROGRAM";
+        if (!isEmailDeliveryAvailable(category)) {
+          // Defer unavailable-category notices without consuming a delivery attempt.
+          await db.emailDelivery.updateMany({
+            where: {
+              id,
+              leaseUntil,
+              attemptId: attemptId ?? null,
+              status: { in: ["PENDING", "SENDING"] },
+            },
+            data: {
+              leaseUntil: null,
+              availableAt: new Date(Date.now() + 60_000),
+            },
+          });
+          continue;
+        }
+        const current = await db.programSettings.findUnique({
+          where: { id: "program" },
+        });
+        if (row.category === schoolHoursCategory) {
+          const admitted = await admitSchoolHoursDelivery(
+            db,
             id,
             leaseUntil,
             attemptId,
-            status: { in: ["PENDING", "SENDING"] },
-          },
-          data: {
-            status: "SKIPPED",
-            completedAt: new Date(),
-            leaseUntil: null,
-          },
-        });
-        continue;
-      }
-      // Build inside the retry boundary: bad origin configuration releases the lease.
-      const link = emailUrl(
-        notificationDestination(
-          row.category,
-          row.event,
-          row.destination,
-          user.role,
-        ),
-      );
-      const timeZone = current?.timeZone ?? "Asia/Shanghai";
-      const requiredEmail =
-        !essential &&
-        notificationLockFor(current?.notificationLocks, topic).emailLocked;
-      const locale = normalizeEmailLocale(user.emailLocale);
-      // Only account notification classes receive this scoped preference capability;
-      // the unsubscribe handler retains the administrator's category requirements.
-      const unsubscribeUrl = [
-        "messages",
-        "info",
-        "information",
-        "review",
-        "reminder",
-      ].includes(row.category)
-        ? notificationUnsubscribeUrl(id)
-        : undefined;
-      const content = notificationEmailContent({
-        event: row.event,
-        context: row.context,
-        createdAt: row.createdAt,
-        timeZone,
-        category: row.category,
-        link,
-        unsubscribeUrl,
-        locale,
-        requiredByProgram: requiredEmail,
-      });
-      if (!essential) {
-        transportAttempt = reminder
-          ? await admitReminderNotice(db, id, leaseUntil, attemptId, row)
-          : await admitIdentityNotice(db, id, leaseUntil, attemptId);
-        if (!transportAttempt) continue;
-      }
-      const send = () =>
-        emailSender.send({
-          category,
-          to: row.recipient,
-          messageId: `<account-notice-${id}@shbs-notifications>`,
-          ...content,
-        });
-      if (transportAttempt) {
-        // Record provider acceptance separately from completion failure. A failed
-        // database finish retains SENDING evidence and never becomes a false retry.
-        let accepted = false;
-        try {
-          await send();
-          accepted = true;
-        } catch {
-          /* Safe transport outcome only. */
+          );
+          if (!admitted?.row.attemptId) continue;
+          let accepted = false;
+          try {
+            const locale = await verifiedRecipientEmailLocale(
+              db,
+              admitted.row.recipient,
+            );
+            await emailSender.send({
+              category: "PROGRAM",
+              to: admitted.row.recipient,
+              messageId: `<school-hours-${id}@shbs-notifications>`,
+              ...schoolHoursDeliveryCopy(admitted, locale),
+            });
+            accepted = true;
+          } catch (error) {
+            /* Keep transport diagnostics free of report tokens and addresses. */
+            console.error(
+              "[email-notifications] school-hours SMTP send failed",
+              safeErrorMeta(error),
+            );
+          }
+          await finishSchoolHoursDelivery(
+            db,
+            id,
+            admitted.row.attemptId,
+            accepted,
+          );
+          processed++;
+          continue;
         }
-        await finishIdentityNotice(db, id, transportAttempt, accepted);
-        continue;
-      }
-      await send();
-      // Opt-out can cancel a leased row while SMTP is in flight. Do not resurrect
-      // that cancellation when this attempt eventually completes or fails.
-      await db.emailDelivery.updateMany({
-        where: { id, leaseUntil, attemptId, status: "PENDING" },
-        data: {
-          status: "SENT",
-          completedAt: new Date(),
-          leaseUntil: null,
-          attempts: { increment: 1 },
-          lastError: null,
-        },
-      });
-    } catch {
-      // Completion may fail after provider acceptance. Never finish that exact
-      // admitted attempt again as a transport failure or put it back in PENDING.
-      if (transportAttempt)
-        throw new Error(
-          "Email completion failed; retained admitted delivery evidence.",
+        if (row.category === monthlyHoursCategory) {
+          // Monthly overview emails have been retired; admitMonthlyHoursDelivery marks
+          // any leftover historical rows SKIPPED (WORKFLOW_REPLACED) without sending.
+          await admitMonthlyHoursDelivery(db, id, leaseUntil, attemptId);
+          processed++;
+          continue;
+        }
+        if (row.category === requestServiceCategory) {
+          // Preserve the lease/fence from the UPDATE itself. A paused older candidate
+          // must not borrow a newer worker's lease from this later row read.
+          const admitted = await admitRequestDelivery(
+            db,
+            id,
+            leaseUntil,
+            attemptId,
+          );
+          if (!admitted?.row.attemptId) continue;
+          let accepted = false;
+          try {
+            await emailSender.send({
+              category: "PROGRAM",
+              to: admitted.row.recipient,
+              messageId: `<account-notice-${id}@shbs-notifications>`,
+              ...requestNoticeEmailCopy(
+                admitted.row,
+                admitted.verified,
+                admitted.appealUrl,
+                admitted.locale,
+              ),
+            });
+            accepted = true;
+          } catch (error) {
+            // The provider outcome is recorded separately from a database-completion
+            // failure. If recording fails after acceptance, retain SENDING evidence.
+            console.error(
+              "[email-notifications] request-service SMTP send failed",
+              safeErrorMeta(error),
+            );
+          }
+          await finishRequestDelivery(db, id, admitted.row.attemptId, accepted);
+          processed++;
+          continue;
+        }
+        let transportAttempt: string | null = null;
+        try {
+          // Security notices are essential, including legacy emailSecurity=false. An
+          // ordinary row with no account fails closed rather than taking a request path.
+          const essential = row.category === "security";
+          const user = row.user;
+          const review = row.category === "review";
+          const reminder = row.category === "reminder";
+          const topic = isNotificationCategory(row.preferenceTopic)
+            ? row.preferenceTopic
+            : (legacyNotificationTopic(row.category) ??
+              notificationCategory(row.event, undefined, row.destination));
+          const preference = essential
+            ? true
+            : user && isNotificationCategory(row.preferenceTopic)
+              ? effectiveNotificationPreference(
+                  user,
+                  topic,
+                  user.notificationPreferences,
+                  current?.notificationLocks,
+                ).emailEnabled
+              : notificationLockFor(current?.notificationLocks, topic)
+                  .emailLocked ||
+                (review
+                  ? user?.emailReviewRequests
+                  : reminder
+                    ? user?.emailEventReminders
+                    : row.category === "messages"
+                      ? user?.emailMessages
+                      : user?.emailInfo);
+          const owned = user?.emails.some(
+            (address) =>
+              address.email === row.recipient &&
+              address.verifiedAt &&
+              (address.email === user.email || user.emailSecondaryRecipients),
+          );
+          if (
+            !user ||
+            user.mergedIntoId ||
+            user.recoveryVoidedAt ||
+            (!essential && !current?.emailNotificationsEnabled) ||
+            !preference ||
+            (review && !eligibleReviewRecipient(user, row.event)) ||
+            (reminder && !(await validateEventReminder(db, row))) ||
+            // Generic historical mail retains its safe home-link fallback. Newly
+            // detailed staff facts must not follow an account after staff access ends.
+            (!essential &&
+              notificationEmailDetail(row.event, row.context) &&
+              row.destination?.startsWith("/admin") &&
+              (user.suspendedAt ||
+                !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role))) ||
+            (!owned && !row.previousPrimary) ||
+            !(await schoolCalendarEmailEligible(db, row))
+          ) {
+            await db.emailDelivery.updateMany({
+              where: {
+                id,
+                leaseUntil,
+                attemptId,
+                status: { in: ["PENDING", "SENDING"] },
+              },
+              data: {
+                status: "SKIPPED",
+                completedAt: new Date(),
+                leaseUntil: null,
+              },
+            });
+            processed++;
+            continue;
+          }
+          // Build inside the retry boundary: bad origin configuration releases the lease.
+          const link = emailUrl(
+            notificationDestination(
+              row.category,
+              row.event,
+              row.destination,
+              user.role,
+            ),
+          );
+          const timeZone = current?.timeZone ?? "Asia/Shanghai";
+          const requiredEmail =
+            !essential &&
+            notificationLockFor(current?.notificationLocks, topic).emailLocked;
+          const locale = normalizeEmailLocale(user.emailLocale);
+          // Only account notification classes receive this scoped preference capability;
+          // the unsubscribe handler retains the administrator's category requirements.
+          const unsubscribeUrl = [
+            "messages",
+            "info",
+            "information",
+            "review",
+            "reminder",
+          ].includes(row.category)
+            ? notificationUnsubscribeUrl(id)
+            : undefined;
+          const content = notificationEmailContent({
+            event: row.event,
+            context: row.context,
+            createdAt: row.createdAt,
+            timeZone,
+            category: row.category,
+            link,
+            unsubscribeUrl,
+            locale,
+            requiredByProgram: requiredEmail,
+          });
+          if (!essential) {
+            transportAttempt = reminder
+              ? await admitReminderNotice(db, id, leaseUntil, attemptId, row)
+              : await admitIdentityNotice(db, id, leaseUntil, attemptId);
+            if (!transportAttempt) continue;
+          }
+          const send = () =>
+            emailSender.send({
+              category,
+              to: row.recipient,
+              messageId: `<account-notice-${id}@shbs-notifications>`,
+              ...content,
+            });
+          if (transportAttempt) {
+            // Record provider acceptance separately from completion failure. A failed
+            // database finish retains SENDING evidence and never becomes a false retry.
+            let accepted = false;
+            try {
+              await send();
+              accepted = true;
+            } catch (error) {
+              /* Safe transport outcome only. */
+              console.error(
+                "[email-notifications] optional SMTP send failed",
+                safeErrorMeta(error),
+              );
+            }
+            await finishIdentityNotice(db, id, transportAttempt, accepted);
+            processed++;
+            continue;
+          }
+          await send();
+          // Opt-out can cancel a leased row while SMTP is in flight. Do not resurrect
+          // that cancellation when this attempt eventually completes or fails.
+          await db.emailDelivery.updateMany({
+            where: { id, leaseUntil, attemptId, status: "PENDING" },
+            data: {
+              status: "SENT",
+              completedAt: new Date(),
+              leaseUntil: null,
+              attempts: { increment: 1 },
+              lastError: null,
+            },
+          });
+          processed++;
+        } catch (error) {
+          // Completion may fail after provider acceptance. Never finish that exact
+          // admitted attempt again as a transport failure or put it back in PENDING.
+          if (transportAttempt) {
+            console.error(
+              "[email-notifications] completion failed after SMTP admission",
+              safeErrorMeta(error),
+            );
+            throw new Error(
+              "Email completion failed; retained admitted delivery evidence.",
+            );
+          }
+          console.error(
+            "[email-notifications] security delivery attempt failed",
+            safeErrorMeta(error),
+          );
+          // Store a safe diagnostic, never provider exceptions containing addresses or credentials.
+          const attempts = row.attempts + 1;
+          await db.emailDelivery.updateMany({
+            where: { id, leaseUntil, attemptId, status: "PENDING" },
+            data: {
+              status: attempts >= 5 ? "FAILED" : "PENDING",
+              attempts,
+              leaseUntil: null,
+              availableAt: new Date(Date.now() + 60_000 * 2 ** attempts),
+              lastError: "Email delivery failed; check the configured transport.",
+            },
+          });
+        }
+      } catch (rowError) {
+        if (
+          rowError instanceof Error &&
+          rowError.message.startsWith("Email completion failed")
+        ) {
+          completionError ??= rowError;
+          continue;
+        }
+        console.error(
+          "[email-notifications] isolated row delivery error",
+          safeErrorMeta(rowError),
         );
-      // Store a safe diagnostic, never provider exceptions containing addresses or credentials.
-      const attempts = row.attempts + 1;
-      await db.emailDelivery.updateMany({
-        where: { id, leaseUntil, attemptId, status: "PENDING" },
-        data: {
-          status: attempts >= 5 ? "FAILED" : "PENDING",
-          attempts,
-          leaseUntil: null,
-          availableAt: new Date(Date.now() + 60_000 * 2 ** attempts),
-          lastError: "Email delivery failed; check the configured transport.",
-        },
-      });
+        // Release the lease on transient row errors for this exact unclaimed attempt
+        // and back off availability so drainNotificationQueue cannot hot-loop.
+        await db.emailDelivery
+          .updateMany({
+            where: {
+              id,
+              leaseUntil,
+              attemptId,
+              status: { in: ["PENDING", "SENDING"] },
+            },
+            data: {
+              leaseUntil: null,
+              availableAt: new Date(Date.now() + 60_000),
+            },
+          })
+          .catch(() => undefined);
+      }
+    }
+  } finally {
+    if (nextIndex < rows.length) {
+      // Release only the exact unprocessed leases this batch acquired.
+      await db.emailDelivery
+        .updateMany({
+          where: {
+            status: { in: ["PENDING", "SENDING"] },
+            OR: rows.slice(nextIndex).map((row) => ({
+              id: row.id,
+              leaseUntil: row.leaseUntil,
+              attemptId: row.attemptId,
+            })),
+          },
+          data: { leaseUntil: null },
+        })
+        .catch((releaseError) => {
+          console.error(
+            "[email-notifications] failed to release unprocessed leases",
+            safeErrorMeta(releaseError),
+          );
+        });
     }
   }
-  return rows.length;
+  if (completionError) throw completionError;
+  return processed;
 }
 
 const DRAIN_BUDGET_MS = 20_000;
@@ -404,7 +490,9 @@ export async function drainNotificationQueue(
   let processed = 0;
   for (
     let batch = 0;
-    batch < DRAIN_MAX_BATCHES && clock() < deadline;
+    batch < DRAIN_MAX_BATCHES &&
+    clock() < deadline &&
+    !state.notificationWorkerShutdown;
     batch++
   ) {
     const count = await sendBatch(DRAIN_BATCH_SIZE, deadline);
@@ -417,41 +505,63 @@ export async function drainNotificationQueue(
 
 const state = globalThis as typeof globalThis & {
   notificationWorker?: ReturnType<typeof setInterval>;
+  notificationWorkerShutdown?: boolean;
+  notificationWorkerActiveTick?: Promise<void>;
 };
 export function startNotificationWorker() {
   if (state.notificationWorker) return;
+  state.notificationWorkerShutdown = false;
   let running = false;
   const run = async () => {
-    if (running) return;
+    if (running || state.notificationWorkerShutdown) return;
     running = true;
-    try {
-      // Calendar receipts are durable and idempotent; the existing bounded worker
-      // owns this small sweep rather than creating a second process-local timer.
+    const tick = (async () => {
       try {
-        await remindUpcomingSchoolCalendar(db);
-      } catch {
+        // Calendar receipts are durable and idempotent; the existing bounded worker
+        // owns this small sweep rather than creating a second process-local timer.
+        try {
+          await remindUpcomingSchoolCalendar(db);
+        } catch (error) {
+          console.error(
+            "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
+            safeErrorMeta(error),
+          );
+        }
+        if (state.notificationWorkerShutdown) return;
+        try {
+          await queueEventReminders();
+        } catch (error) {
+          // A failed source scan must never stall security or already queued delivery.
+          console.error(
+            "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
+            safeErrorMeta(error),
+          );
+        }
+        if (state.notificationWorkerShutdown) return;
+        await drainNotificationQueue();
+      } catch (error) {
         console.error(
-          "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
+          "[email-notifications] Delivery sweep failed; check database and transport availability.",
+          safeErrorMeta(error),
         );
+      } finally {
+        running = false;
+        state.notificationWorkerActiveTick = undefined;
       }
-      try {
-        await queueEventReminders();
-      } catch {
-        // A failed source scan must never stall security or already queued delivery.
-        console.error(
-          "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
-        );
-      }
-      await drainNotificationQueue();
-    } catch {
-      console.error(
-        "[email-notifications] Delivery sweep failed; check database and transport availability.",
-      );
-    } finally {
-      running = false;
-    }
+    })();
+    state.notificationWorkerActiveTick = tick;
+    await tick;
   };
   state.notificationWorker = setInterval(() => void run(), 30_000);
   state.notificationWorker.unref();
   void run();
+}
+
+export function stopNotificationWorker(): Promise<void> {
+  state.notificationWorkerShutdown = true;
+  if (state.notificationWorker) {
+    clearInterval(state.notificationWorker);
+    state.notificationWorker = undefined;
+  }
+  return state.notificationWorkerActiveTick ?? Promise.resolve();
 }

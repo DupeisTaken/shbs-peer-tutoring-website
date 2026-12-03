@@ -1861,6 +1861,7 @@ it("activity summary includes modern queues without double-counting linked stude
     data: {
       id: "activity-coordinator",
       email: "activity-coordinator@example.test",
+      emailVerifiedAt: new Date(),
       role: "COORDINATOR",
     },
   });
@@ -2159,6 +2160,7 @@ it("PASS: another tutor cannot submit against this pairing", async () => {
     data: {
       id: "review-other-user",
       email: "other@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: "other-tutor",
     },
@@ -2647,12 +2649,14 @@ it("announcement recipients: snapshots restrict real reads, acknowledgements and
       {
         id: "announcement-other-user",
         email: "announcement-other@example.test",
+        emailVerifiedAt: new Date(),
         role: "TUTOR",
         tutorId: "announcement-other-tutor",
       },
       {
         id: "announcement-student",
         email: "announcement-student@example.test",
+        emailVerifiedAt: new Date(),
         role: "STUDENT",
       },
     ],
@@ -2754,6 +2758,7 @@ it("announcement recipients: coordinator publication waits for review and reject
     data: {
       id: "announcement-coordinator",
       email: "announcement-coordinator@example.test",
+      emailVerifiedAt: new Date(),
       role: "COORDINATOR",
       name: "Coordinator",
     },
@@ -3473,6 +3478,7 @@ async function interviewFixture() {
       data: {
         id: `panel-user-${i}`,
         email: `panel${i}@example.test`,
+        emailVerifiedAt: new Date(),
         role: i === 0 ? "ADMIN" : "TUTOR",
         tutorId: person.id,
       },
@@ -5366,6 +5372,7 @@ it("the selected Admin chair can break a tie while a Head panelist cannot take o
     data: {
       id: "panel-user-3",
       email: "fourth@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: fourth.id,
     },

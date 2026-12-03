@@ -248,3 +248,41 @@ it("transitions atomically and orders weekly schedules chronologically without s
     pairingScheduleSortValue({ ...monday, scheduleConfirmed: false }),
   ).toBe("");
 });
+
+it("preserves multi-row thead sections and sorts non-finite numeric values last", () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
+      <SummaryTable label="Scores" sortable>
+        <thead>
+          <tr>
+            <th>Score</th>
+          </tr>
+          <tr>
+            <th>Subheader note</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr key="nan" data-testid="nan">
+            <td data-sort-value={Number.NaN}>Invalid</td>
+          </tr>
+          <tr key="inf" data-testid="inf">
+            <td data-sort-value={Number.POSITIVE_INFINITY}>Overflow</td>
+          </tr>
+          <tr key="low" data-testid="low">
+            <td data-sort-value={1}>1</td>
+          </tr>
+          <tr key="high" data-testid="high">
+            <td data-sort-value={10}>10</td>
+          </tr>
+        </tbody>
+      </SummaryTable>
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByText("Subheader note")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Score" }));
+  expect(
+    screen
+      .getAllByTestId(/^(nan|inf|low|high)$/)
+      .map((row) => row.getAttribute("data-testid")),
+  ).toEqual(["low", "high", "nan", "inf"]);
+});

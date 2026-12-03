@@ -261,12 +261,14 @@ export async function transferredPlanIsCurrent(db: DomainDb, plan: {
   assignments: readonly { pairingId: string; subject: string; tuteeIds: unknown }[];
   participants: readonly { id: string; tuteeId: string }[];
   continuationMembers: readonly { pairingId: string; tuteeId: string; releasedAt: Date | null }[];
-}, allowEndedTerm: boolean, addition?: { pairingId: string; tuteeId: string }, snapshot?: { planId: string; tutorId: string; assignments: unknown } | null) {
+}, allowEndedTerm: boolean, addition?: { pairingId: string; tuteeId: string }, snapshot?: { planId: string; tutorId: string; assignments: unknown } | null, readOnly = false) {
   const execution = snapshot === undefined ? await db.sessionPlanExecution.findUnique({ where: { planId: plan.id } }) : snapshot;
   if (!execution) return null;
   if (!plan.term.active && !allowEndedTerm) return false;
-  await db.$queryRaw`SELECT id FROM "User" WHERE "tutorId"=${execution.tutorId} FOR SHARE`;
-  await db.$queryRaw`SELECT id FROM "Tutor" WHERE id=${execution.tutorId} FOR SHARE`;
+  if (!readOnly) {
+    await db.$queryRaw`SELECT id FROM "User" WHERE "tutorId"=${execution.tutorId} FOR SHARE`;
+    await db.$queryRaw`SELECT id FROM "Tutor" WHERE id=${execution.tutorId} FOR SHARE`;
+  }
   const tutor = await db.tutor.findUnique({ where: { id: execution.tutorId }, include: { user: { include: { schoolDeparture: true } } } });
   if (tutor?.status !== "ACTIVE" || !tutor.user || tutor.user.role === "VIEWER" || tutor.user.suspendedAt || tutor.user.mergedIntoId || tutor.user.recoveryVoidedAt || tutor.user.tutorAccessRevoked || tutor.user.schoolDeparture?.reason) return false;
   if ((await participantSourceRestrictions(db, "TUTOR", execution.tutorId)).blockers.length) return false;
@@ -278,9 +280,11 @@ export async function transferredPlanIsCurrent(db: DomainDb, plan: {
   const learnerIds = [...new Set(byOriginal.values())].sort();
   for (const id of learnerIds) if ((await participantSourceRestrictions(db, "TUTEE", id)).blockers.length) return false;
   const pairingIds = mappings.map((row) => row.targetPairingId).sort();
-  await db.$queryRaw`SELECT id FROM "Tutee" WHERE id=ANY(${learnerIds}::text[]) ORDER BY id FOR SHARE`;
-  await db.$queryRaw`SELECT id FROM "Pairing" WHERE id=ANY(${pairingIds}::text[]) ORDER BY id FOR UPDATE`;
-  await db.$queryRaw`SELECT "pairingId","tuteeId" FROM "PairingTutee" WHERE "pairingId"=ANY(${pairingIds}::text[]) ORDER BY "pairingId","tuteeId" FOR SHARE`;
+  if (!readOnly) {
+    await db.$queryRaw`SELECT id FROM "Tutee" WHERE id=ANY(${learnerIds}::text[]) ORDER BY id FOR SHARE`;
+    await db.$queryRaw`SELECT id FROM "Pairing" WHERE id=ANY(${pairingIds}::text[]) ORDER BY id FOR UPDATE`;
+    await db.$queryRaw`SELECT "pairingId","tuteeId" FROM "PairingTutee" WHERE "pairingId"=ANY(${pairingIds}::text[]) ORDER BY "pairingId","tuteeId" FOR SHARE`;
+  }
   const targets = await db.pairing.findMany({ where: { id: { in: mappings.map((row) => row.targetPairingId) } }, include: { tutees: { where: { tutee: { status: { not: "INACTIVE" } } }, select: { tuteeId: true } } } });
   if (!allowEndedTerm && plan.kind !== "EXTRA") {
     // Live recurring plans must match the current teaching unit: standalone

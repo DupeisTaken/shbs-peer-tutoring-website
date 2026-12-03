@@ -201,12 +201,12 @@ beforeEach(async () => {
   email = `delivery-${randomUUID()}@example.test`;
   await db.user.createMany({
     data: [
-      {
+      { emailVerifiedAt: new Date(),
         id: "delivery-admin",
         email: "delivery-admin@example.test",
         role: "ADMIN",
       },
-      {
+      { emailVerifiedAt: new Date(),
         id: "delivery-coordinator",
         email: "delivery-coordinator@example.test",
         role: "COORDINATOR",

@@ -36,7 +36,7 @@ beforeEach(async () => {
     '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
   await db.user.createMany({ data: ([
     [head, "HEAD"], [admin, "STUDENT"], [coordinator, "COORDINATOR"], [requester, "ADMIN"],
-  ] as const).map(([id, role]) => ({ id, role, email: `${id}@example.test`,
+  ] as const).map(([id, role]) => ({ emailVerifiedAt: new Date(), id, role, email: `${id}@example.test`,
     name: role, passwordHash: hashPassword(password) })) });
   await db.term.create({ data: { id: "notification-cutover-term", schoolYear: "26-27",
     quarter: "Q1", name: "Notification cutover", active: true } });
@@ -66,7 +66,7 @@ const requestNotices = (id: string) => db.notification.findMany({
 async function pendingDomainQueues() {
   await db.user.update({ where: { id: requester }, data: { role: "STUDENT" } });
   const tutor = await db.tutor.create({ data: { englishName: "Pending Tutor", status: "ACTIVE" } });
-  const owner = await db.user.create({ data: { email: "domain-owner@example.test", role: "TUTOR",
+  const owner = await db.user.create({ data: { emailVerifiedAt: new Date(), email: "domain-owner@example.test", role: "TUTOR",
     name: "Domain Owner", tutorId: tutor.id, crewStatus: "ACTIVE" } });
   const tutorRequest = await db.tutorStatusRequest.create({ data: { tutorId: tutor.id,
     kind: "OPT_OUT", reason: "Original tutor request evidence", eligibleAt: new Date("2099-01-01") } });
@@ -230,7 +230,7 @@ it("recognizes canonical notices from actual new membership submissions without 
   await db.user.update({ where: { id: requester }, data: { role: "STUDENT" } });
   await db.user.update({ where: { id: admin }, data: { role: "ADMIN" } });
   const tutor = await db.tutor.create({ data: { englishName: "New Request Tutor", status: "ACTIVE" } });
-  const owner = await db.user.create({ data: { email: "new-request-owner@example.test", role: "TUTOR",
+  const owner = await db.user.create({ data: { emailVerifiedAt: new Date(), email: "new-request-owner@example.test", role: "TUTOR",
     tutorId: tutor.id, crewStatus: "ACTIVE" } });
   const tutorRequest = await requestMembership(db, { kind: "tutor", id: tutor.id }, "OPT_OUT", "New tutor request");
   const crewRequest = await requestMembership(db, { kind: "crew", id: owner.id }, "OPT_OUT", "New crew request");

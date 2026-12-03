@@ -85,24 +85,28 @@ beforeEach(async () => {
         role: "ADMIN",
         name: "Admin",
         email: "admin@example.test",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "profile-coordinator",
         role: "COORDINATOR",
         name: "Coordinator",
         email: "coordinator@example.test",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "profile-viewer",
         role: "VIEWER",
         name: "Viewer",
         email: "viewer@example.test",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "profile-person",
         role: "TUTOR",
         name: "Original Person",
         email: "person@example.test",
+        emailVerifiedAt: new Date(),
         username: "profileperson",
         tutorId: "profile-tutor",
         studentId: "profile-tutee",
@@ -307,6 +311,10 @@ it("roster corrections propagate names while preserving verified account email o
 });
 
 it("sends verification only after a staff action to the resolved account, rate limits resend and refuses verified accounts", async () => {
+  await db.user.update({
+    where: { id: "profile-person" },
+    data: { emailVerifiedAt: null },
+  });
   expect(delivery.send).not.toHaveBeenCalled();
   await expect(
     caller("profile-viewer", "VIEWER").admin.sendAccountVerification({

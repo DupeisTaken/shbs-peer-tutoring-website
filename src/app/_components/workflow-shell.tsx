@@ -28,8 +28,10 @@ export async function WorkflowShell({
     where: { id: session.user.id },
     include: { tutor: { select: { status: true } }, schoolDeparture: true },
   });
-  if (!user) redirect("/signin");
+  if (!user || user.mergedIntoId || user.recoveryVoidedAt) redirect("/signin");
   if (user.suspendedAt) redirect("/suspended");
+  if (!user.emailVerifiedAt || user.mustChangePassword)
+    redirect("/onboarding/email");
   const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(user.role);
   if (management && !staff) redirect("/");
   const [rootT, features] = await Promise.all([
@@ -94,6 +96,7 @@ export async function WorkflowShell({
       />
       <main
         id="main-content"
+        tabIndex={-1}
         className="mx-auto max-w-5xl space-y-6 px-4 py-6 lg:px-6"
       >
         <div className="space-y-3">

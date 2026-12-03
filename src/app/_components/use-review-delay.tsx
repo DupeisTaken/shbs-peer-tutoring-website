@@ -45,13 +45,37 @@ export function ReviewCountdown({
   id: string;
 }) {
   const t = useTranslations("workflow");
+  const [initialRemaining] = useState(() => remaining);
+  const announcement =
+    remaining > 0
+      ? t("wait", {
+          seconds: initialRemaining > 0 ? initialRemaining : remaining,
+        })
+      : initialRemaining > 0
+        ? t("confirm")
+        : "";
   return (
-    <p
-      id={id}
-      role="status"
-      className="w-full text-sm font-medium text-red-800"
-    >
-      {t("wait", { seconds: remaining })}
-    </p>
+    <>
+      {remaining > 0 && (
+        <p
+          id={id}
+          role="timer"
+          aria-live="off"
+          className="w-full text-sm font-medium text-red-800"
+        >
+          {t("wait", { seconds: remaining })}
+        </p>
+      )}
+      {announcement && (
+        <p
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          className="sr-only"
+        >
+          {announcement}
+        </p>
+      )}
+    </>
   );
 }

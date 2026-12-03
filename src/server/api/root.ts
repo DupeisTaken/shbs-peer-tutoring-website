@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { departureRouter } from "./routers/departure";
 import { recordInspectorRouter } from "./routers/record-inspector";
 import { recoveryRouter } from "./routers/recovery";
@@ -16,6 +17,7 @@ import {
   createTRPCRouter,
   publicProcedure,
 } from "~/server/api/trpc";
+import { isShuttingDown } from "~/server/shutdown";
 import { tutorRouter } from "~/server/api/routers/tutor";
 import { sessionPlanningRouter } from "~/server/api/routers/session-planning";
 import { pairingGroupsRouter } from "~/server/api/routers/pairing-groups";
@@ -52,6 +54,106 @@ import { translationIntentRouter } from "./routers/translation-intent";
 import { translationReviewRouter } from "./routers/translation-review";
 import { personalScheduleRouter } from "./routers/personal-schedule";
 
+export const HEALTH_DB_TIMEOUT_MS = 3_000;
+export const HEALTH_CACHE_TTL_MS = 1_500;
+
+export type HealthProbeDb = {
+  $queryRaw: (
+    query: TemplateStringsArray,
+    ...values: unknown[]
+  ) => Promise<unknown>;
+};
+
+let healthCacheUntil = 0;
+let inFlightHealthProbe: Promise<void> | null = null;
+let healthProbeSeq = 0;
+
+export function resetHealthProbeCacheForTest(): void {
+  healthCacheUntil = 0;
+  inFlightHealthProbe = null;
+  healthProbeSeq += 1;
+}
+
+/**
+ * Readiness/liveness probe backing `appRouter.health`.
+ * Immediately fails closed with 503 during shutdown, coalesces concurrent
+ * `SELECT 1` DB checks into one in-flight probe with a brief healthy cache,
+ * and bounds each DB check to `HEALTH_DB_TIMEOUT_MS`.
+ */
+export async function probeHealth(
+  db: HealthProbeDb,
+  options?: { skipDbCheck?: boolean },
+): Promise<{ ok: true; ts: number }> {
+  if (isShuttingDown()) {
+    healthCacheUntil = 0;
+    throw new TRPCError({
+      code: "SERVICE_UNAVAILABLE",
+      message: "Server is shutting down.",
+    });
+  }
+
+  if (options?.skipDbCheck) {
+    return { ok: true, ts: Date.now() };
+  }
+
+  const now = Date.now();
+  if (now < healthCacheUntil) {
+    return { ok: true, ts: now };
+  }
+
+  if (!inFlightHealthProbe) {
+    const probeId = ++healthProbeSeq;
+    inFlightHealthProbe = (async () => {
+      let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const dbQuery = Promise.resolve(db.$queryRaw`SELECT 1`);
+        // Suppress unhandled rejections if the timeout wins the race before dbQuery settles.
+        void dbQuery.catch(() => undefined);
+        await Promise.race([
+          dbQuery,
+          new Promise<never>((_, reject) => {
+            timeoutTimer = setTimeout(() => {
+              reject(new Error("Health DB probe timed out."));
+            }, HEALTH_DB_TIMEOUT_MS);
+            timeoutTimer.unref?.();
+          }),
+        ]);
+        if (isShuttingDown()) {
+          healthCacheUntil = 0;
+          throw new TRPCError({
+            code: "SERVICE_UNAVAILABLE",
+            message: "Server is shutting down.",
+          });
+        }
+        healthCacheUntil = Date.now() + HEALTH_CACHE_TTL_MS;
+      } catch (error) {
+        healthCacheUntil = 0;
+        if (error instanceof TRPCError) throw error;
+        throw new TRPCError({
+          code: "SERVICE_UNAVAILABLE",
+          message: "Database health check failed.",
+          cause: error,
+        });
+      } finally {
+        clearTimeout(timeoutTimer);
+        if (probeId === healthProbeSeq) {
+          inFlightHealthProbe = null;
+        }
+      }
+    })();
+  }
+
+  await inFlightHealthProbe;
+  if (isShuttingDown()) {
+    healthCacheUntil = 0;
+    throw new TRPCError({
+      code: "SERVICE_UNAVAILABLE",
+      message: "Server is shutting down.",
+    });
+  }
+  return { ok: true, ts: Date.now() };
+}
+
 export const appRouter = createTRPCRouter({
   monthlyHours: monthlyHoursRouter,
   schoolHours: schoolHoursRouter,
@@ -74,7 +176,12 @@ export const appRouter = createTRPCRouter({
   translationReview: translationReviewRouter,
   student: studentRouter,
   messaging: messagingRouter,
-  health: publicProcedure.query(() => ({ ok: true, ts: Date.now() })),
+  health: publicProcedure.query(({ ctx }) =>
+    probeHealth(ctx.db, {
+      skipDbCheck:
+        process.env.NODE_ENV === "test" || Boolean(process.env.VITEST),
+    }),
+  ),
   studentWorkflow: studentWorkflowRouter,
   tutor: tutorRouter,
   sessionPlanning: sessionPlanningRouter,

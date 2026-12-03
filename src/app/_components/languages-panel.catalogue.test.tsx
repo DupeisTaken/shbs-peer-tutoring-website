@@ -94,9 +94,15 @@ for (const [locale, messages] of Object.entries({ en, zh })) {
             : "无法读取语言设置。",
         ),
       ).toBeTruthy();
-      expect(screen.getByRole("alert").textContent).toContain(
-        "Synthetic read failure",
-      );
+      if (locale === "en") {
+        expect(screen.getByRole("alert").textContent).toContain(
+          "Synthetic read failure",
+        );
+      } else {
+        expect(screen.getByRole("alert").textContent).not.toContain(
+          "Synthetic read failure",
+        );
+      }
       fireEvent.click(
         screen.getByRole("button", { name: messages.uiPatterns.retry }),
       );

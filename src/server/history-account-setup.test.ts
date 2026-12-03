@@ -540,6 +540,7 @@ it("reads retained tutor evidence with revoked participation while preserving de
       role: "STUDENT",
       tutorId: "tutor",
       tutorAccessRevoked: true,
+      emailVerifiedAt: new Date(),
     },
   });
   const departure = await db.schoolDeparture.create({

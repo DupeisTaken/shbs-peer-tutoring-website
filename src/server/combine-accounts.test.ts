@@ -770,7 +770,11 @@ it("retains academic evidence and exposes only the verified merge family's priva
     },
   });
   const outsider = await db.user.create({
-    data: { email: "outsider190@example.test", role: "STUDENT" },
+    data: {
+      email: "outsider190@example.test",
+      role: "STUDENT",
+      emailVerifiedAt: new Date(),
+    },
   });
   const privateMessage = await db.directMessage.create({
     data: {

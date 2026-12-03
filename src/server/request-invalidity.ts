@@ -2,7 +2,8 @@ import { TRPCError } from "@trpc/server";
 import type { z } from "zod";
 import { recordAudit } from "~/server/audit/log";
 import { staleConflict } from "~/server/concurrency";
-import { lockUsernameNamespace } from "~/server/auth/username";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { lockCatalogue } from "~/server/qualifications";
 import { queueRequestNotice } from "~/server/email/request-notice";
 import {
   enqueueSignupNotice,
@@ -22,10 +23,26 @@ export { requestInvalidityInput, emptyRequestInvalidity, requestInvalidity, asse
 type Input = z.infer<typeof requestInvalidityInput>;
 type Actor = { id: string; name?: string | null };
 async function canonicalActor(tx: TransactionDb, actor: Actor): Promise<Actor> {
-  const user = await tx.user.findUniqueOrThrow({
+  const user = await tx.user.findUnique({
     where: { id: actor.id },
-    select: { name: true, username: true },
+    select: {
+      name: true,
+      username: true,
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
   });
+  if (
+    !user ||
+    !["HEAD", "ADMIN"].includes(user.role) ||
+    user.suspendedAt ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt
+  ) {
+    throw new TRPCError({ code: "FORBIDDEN" });
+  }
   return { id: actor.id, name: user.name ?? user.username ?? actor.id };
 }
 function nextInvalidity(input: Input, actor: Actor): Invalidity {
@@ -74,7 +91,9 @@ export async function setApplicationInvalidity(
   return inTransaction(db, async (tx) => {
     // Invitations already own the credential namespace before inspecting their source.
     await lockUsernameNamespace(tx);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
     await lockApplicationReview(tx, input.id);
+    const author = await canonicalActor(tx, actor);
     const row = await tx.tutorApplication.findUnique({
       where: { id: input.id },
     });
@@ -90,7 +109,6 @@ export async function setApplicationInvalidity(
     // flag is not a new notification or a way to replace its immutable reason.
     if (!!row.invalidatedAt === input.invalid)
       return { ok: true, invalidityVersion: row.invalidityVersion };
-    const author = await canonicalActor(tx, actor);
     const after = nextInvalidity(input, author);
     await tx.tutorApplication.update({ where: { id: row.id }, data: after });
     await recordChange(
@@ -125,11 +143,17 @@ export async function setStudentRequestInvalidity(
   const result = await inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
     const initial = await tx.studentSurvey.findUnique({
       where: { id: input.id },
     });
-    if (!initial) throw new TRPCError({ code: "NOT_FOUND" });
+    if (!initial) {
+      await canonicalActor(tx, actor);
+      throw new TRPCError({ code: "NOT_FOUND" });
+    }
+    await lockCatalogue(tx);
     await lockStudentRequestReview(tx, initial);
+    const author = await canonicalActor(tx, actor);
     const row = await tx.studentSurvey.findUniqueOrThrow({
       where: { id: input.id },
     });
@@ -142,7 +166,6 @@ export async function setStudentRequestInvalidity(
       staleConflict();
     if (!!row.invalidatedAt === input.invalid)
       return { ok: true, invalidityVersion: row.invalidityVersion };
-    const author = await canonicalActor(tx, actor);
     const after = nextInvalidity(input, author);
     await tx.studentSurvey.update({ where: { id: row.id }, data: after });
     await recordChange(
@@ -186,7 +209,10 @@ export async function setSignupInvalidity(
   actor: Actor,
 ) {
   return inTransaction(db, async (tx) => {
+    await lockUsernameNamespace(tx);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
     await lockLegacySignupReview(tx, input.id);
+    const author = await canonicalActor(tx, actor);
     const row = await tx.tutee.findUnique({ where: { id: input.id } });
     if (!row) throw new TRPCError({ code: "NOT_FOUND" });
     if (
@@ -210,7 +236,6 @@ export async function setSignupInvalidity(
       staleConflict();
     if (!!before.invalidatedAt === input.invalid)
       return { ok: true, invalidityVersion: before.invalidityVersion };
-    const author = await canonicalActor(tx, actor);
     const after = nextInvalidity(input, author);
     await tx.tuteeRequestInvalidity.upsert({
       where: { tuteeId: row.id },

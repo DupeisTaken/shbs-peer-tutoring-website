@@ -168,8 +168,6 @@ const {
         // the DB here would incorrectly turn an old password checked before a reset into a login.
         if (!Number.isSafeInteger(user.sessionVersion)) return null;
         const userId = user.id;
-        const email =
-          (user.email ?? token.email ?? null)?.toLowerCase() ?? null;
 
         // Bootstrap roles. The FIRST email in AUTH_BOOTSTRAP_ADMIN_EMAILS is the designated HEAD
         // (singleton leader); the rest are ADMIN. Grants only ever ELEVATE — never demote — so a
@@ -177,8 +175,6 @@ const {
         // a transferred head isn't reset to ADMIN. The designated head reclaims HEAD only when no
         // HEAD exists at all (initial setup, or recovery if the head account was deleted).
         const emails = bootstrapAdminEmails();
-        const isBootstrapAdmin = email ? emails.includes(email) : false;
-        const isDesignatedHead = email ? emails[0] === email : false;
 
         // Fast path: verify credential generation under a per-user row lock (FOR SHARE) with
         // no global advisory locks and no writes. Only enter the serialized mutation path when
@@ -194,6 +190,7 @@ const {
               username: true,
               role: true,
               emailVerifiedAt: true,
+              suspendedAt: true,
               tutorId: true,
               tutorAccessRevoked: true,
               sessionVersion: true,
@@ -214,20 +211,34 @@ const {
         });
         if (!initial) return null;
 
+        const initialEmail =
+          (initial.email ?? user.email ?? token.email ?? null)?.toLowerCase() ??
+          null;
+        const initialIsBootstrapAdmin = initialEmail
+          ? emails.includes(initialEmail)
+          : false;
+        const initialIsDesignatedHead = initialEmail
+          ? emails[0] === initialEmail
+          : false;
+        const isSuspended = Boolean(initial.suspendedAt);
+
         const needsTutorLinkCheck =
+          !isSuspended &&
           initial.role === "TUTOR" &&
           !initial.tutorId &&
           !initial.tutorAccessRevoked &&
-          Boolean(email) &&
+          Boolean(initialEmail) &&
           Boolean(initial.emailVerifiedAt);
         const needsBootstrapCheck =
-          isBootstrapAdmin &&
+          !isSuspended &&
+          initialIsBootstrapAdmin &&
           Boolean(initial.emailVerifiedAt) &&
           initial.role !== "HEAD" &&
-          (isDesignatedHead || initial.role !== "ADMIN");
+          (initialIsDesignatedHead || initial.role !== "ADMIN");
         const usernameManagedAtSignIn =
-          Boolean(initial.tutor) ||
-          (initial.role !== "VIEWER" && initial.role !== "STUDENT");
+          !isSuspended &&
+          (Boolean(initial.tutor) ||
+            (initial.role !== "VIEWER" && initial.role !== "STUDENT"));
         const needsUsernameSync =
           usernameManagedAtSignIn &&
           (!initial.username ||
@@ -263,6 +274,7 @@ const {
                 email: true,
                 role: true,
                 emailVerifiedAt: true,
+                suspendedAt: true,
                 tutorId: true,
                 tutorAccessRevoked: true,
                 sessionVersion: true,
@@ -278,11 +290,24 @@ const {
               credentialState.sessionVersion !== user.sessionVersion
             )
               return null;
+            if (credentialState.suspendedAt) {
+              return { user: credentialState, mutated: false };
+            }
+            const lockedEmail = credentialState.email?.toLowerCase() ?? null;
+            const isBootstrapAdmin = lockedEmail
+              ? emails.includes(lockedEmail)
+              : false;
+            const isDesignatedHead = lockedEmail
+              ? emails[0] === lockedEmail
+              : false;
             // Resolve the optional legacy link under the same account locks as
             // issuance so a reviewed transfer cannot leave an obsolete email claim.
-            const tutorId = needsTutorLinkCheck
-              ? await resolveTutorLink(tx, userId, email)
-              : credentialState.tutorId;
+            const tutorId =
+              needsTutorLinkCheck &&
+              lockedEmail &&
+              credentialState.emailVerifiedAt
+                ? await resolveTutorLink(tx, userId, lockedEmail)
+                : credentialState.tutorId;
             const hasNewTutorLink = Boolean(
               tutorId && tutorId !== credentialState.tutorId,
             );
@@ -294,7 +319,13 @@ const {
             ) {
               const headCount =
                 isDesignatedHead && credentialState.role !== "HEAD"
-                  ? await tx.user.count({ where: { role: "HEAD" } })
+                  ? await tx.user.count({
+                      where: {
+                        role: "HEAD",
+                        mergedIntoId: null,
+                        recoveryVoidedAt: null,
+                      },
+                    })
                   : 1;
               if (
                 isDesignatedHead &&
@@ -320,7 +351,9 @@ const {
               where: { id: userId },
               data: {
                 ...(hasNewTutorLink && tutorId ? { tutorId } : {}),
-                ...(roleBump ? { role: roleBump } : {}),
+                ...(roleBump
+                  ? { role: roleBump, profileVersion: { increment: 1 } }
+                  : {}),
               },
               select: {
                 id: true,

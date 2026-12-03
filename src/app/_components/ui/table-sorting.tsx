@@ -49,9 +49,12 @@ function valueOf(
   const raw =
     cell?.props["data-sort-value"] ?? cellText(cell?.props.children).trim();
   if (raw === "" || raw === "—" || raw === "–") return null;
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
   // Signed decimal counts/hours must sort numerically (including negatives).
-  if (typeof raw === "string" && /^[+-]?\d+(?:\.\d+)?$/.test(raw))
-    return Number(raw);
+  if (typeof raw === "string" && /^[+-]?\d+(?:\.\d+)?$/.test(raw)) {
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
   return raw;
 }
 
@@ -65,7 +68,8 @@ export function sortTableChildren(
 ): ReactNode {
   const sections = elements(children);
   const head = sections.find((section) => section.type === "thead");
-  const headerRow = elements(head?.props.children)[0];
+  const headerRows = elements(head?.props.children);
+  const headerRow = headerRows[0];
   const columns = elements(headerRow?.props.children);
   // Include the label so removing a conditional column cannot sort its neighbour.
   const columnKey = (column: ReactElement<CellProps>, index: number) =>
@@ -83,24 +87,27 @@ export function sortTableChildren(
       return cloneElement(
         section,
         {},
-        cloneElement(
-          headerRow,
-          {},
-          columns.map((column, i) =>
-            sortable(column) ? (
-              <SortHeader
-                {...column.props}
-                key={column.key}
-                sort={sort}
-                sortKey={columnKey(column, i)}
-              >
-                {column.props.children}
-              </SortHeader>
-            ) : (
-              column
+        [
+          cloneElement(
+            headerRow,
+            {},
+            columns.map((column, i) =>
+              sortable(column) ? (
+                <SortHeader
+                  {...column.props}
+                  key={column.key}
+                  sort={sort}
+                  sortKey={columnKey(column, i)}
+                >
+                  {column.props.children}
+                </SortHeader>
+              ) : (
+                column
+              ),
             ),
           ),
-        ),
+          ...headerRows.slice(1),
+        ],
       );
     }
     if (section.type !== "tbody") return section;

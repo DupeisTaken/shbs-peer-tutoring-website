@@ -12,12 +12,13 @@ import type {
 } from "~/lib/recovery";
 import {
   inTransaction,
+  isSerializationOrSnapshotConflict,
   lockEntity,
+  serializationConflictError,
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { lockAccountProfile } from "~/server/account-profile-lock";
 import { databaseScope } from "~/server/db-scope";
 import { recoveryAccountSelect, recoveryHash, recoveryJson } from "./capture";
 import { preservedRecoveryEvent } from "./independent-changes";
@@ -695,6 +696,76 @@ export function inspectAdmissionRecovery(
   );
 }
 
+/** Resolve every account ID that admission recovery may update, so both direct
+ * execution and approval replay acquire account-profile:* and User FOR UPDATE
+ * locks in canonical sorted order before interview/application locks. */
+export async function resolveAdmissionRecoveryProfileLockIds(
+  tx: TransactionDb,
+  actionId: string,
+): Promise<string[]> {
+  const action = await tx.recoveryAction.findUnique({
+    where: { id: actionId },
+    select: { kind: true, before: true, after: true },
+  });
+  if (action?.kind !== "INITIAL_ADMISSION") return [];
+  const ids: string[] = [];
+  const lockRefSchema = z.object({
+    account: z.object({ id: z.string() }).nullable().optional(),
+    tutor: z.object({ id: z.string() }).nullable().optional(),
+    codeIds: z.array(z.string()).optional(),
+  });
+  const before = lockRefSchema.safeParse(action.before);
+  const after = lockRefSchema.safeParse(action.after);
+  if (before.success && before.data.account?.id)
+    ids.push(before.data.account.id);
+  if (after.success && after.data.account?.id) ids.push(after.data.account.id);
+  const tutorId = after.success ? (after.data.tutor?.id ?? null) : null;
+  if (tutorId) {
+    const linkedUsers = await tx.user.findMany({
+      where: { tutorId },
+      select: { id: true },
+    });
+    for (const user of linkedUsers) ids.push(user.id);
+  }
+  const codeIds = after.success ? (after.data.codeIds ?? []) : [];
+  if (codeIds.length) {
+    const codes = await tx.registrationCode.findMany({
+      where: { id: { in: codeIds } },
+      select: { usedByUserId: true },
+    });
+    for (const code of codes) {
+      if (code.usedByUserId) ids.push(code.usedByUserId);
+    }
+  }
+  const registrationEvents = await tx.recoveryEvent.findMany({
+    where: { actionId, kind: "REGISTRATION" },
+    select: { payload: true },
+  });
+  const regPayloadSchema = z.object({
+    beforeAccount: z.object({ id: z.string() }).nullable().optional(),
+  });
+  for (const event of registrationEvents) {
+    const parsed = regPayloadSchema.safeParse(event.payload);
+    if (parsed.success && parsed.data.beforeAccount?.id)
+      ids.push(parsed.data.beforeAccount.id);
+  }
+  const userChanges = await tx.recoveryChange.findMany({
+    where: { actionId, entity: "User" },
+    select: { recordKey: true },
+  });
+  for (const change of userChanges) {
+    if (
+      change.recordKey &&
+      typeof change.recordKey === "object" &&
+      "id" in change.recordKey &&
+      typeof (change.recordKey as { id?: unknown }).id === "string"
+    ) {
+      ids.push((change.recordKey as { id: string }).id);
+    }
+  }
+  return [...new Set(ids)].sort();
+}
+
 async function apply(
   db: DomainDb,
   raw: AdmissionRecoveryInput,
@@ -705,12 +776,10 @@ async function apply(
   return inTransaction(
     db,
     async (tx) => {
-      // Match assignment -> namespace -> application lock ordering. The shared
-      // journal fence closes the preview/apply race, including raw SQL descendants.
+      // Match assignment -> namespace -> sorted account-profile -> application lock ordering.
+      // The shared journal fence closes the preview/apply race, including raw SQL descendants.
       await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
-      await lockAccountProfile(tx, actor.id);
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${actor.id} FOR SHARE`;
       const source = await tx.recoveryAction.findUniqueOrThrow({
         where: { id: input.actionId },
       });
@@ -720,6 +789,19 @@ async function apply(
           message:
             "This recovery source is not an admission. Use its typed checkpoint route.",
         });
+      const targetAccountIds = await resolveAdmissionRecoveryProfileLockIds(
+        tx,
+        input.actionId,
+      );
+      const sortedAccountIds = [
+        ...new Set([actor.id, ...targetAccountIds]),
+      ].sort();
+      for (const id of sortedAccountIds) {
+        await lockEntity(tx, `account-profile:${id}`);
+      }
+      for (const id of sortedAccountIds) {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+      }
       await lockEntity(tx, `interview:${source.applicationId}`);
       await tx.$queryRaw`SELECT id FROM "TutorApplication" WHERE id = ${source.applicationId} FOR UPDATE`;
       await lockRecoveryDeliveryRoots(tx, input.actionId);
@@ -729,6 +811,8 @@ async function apply(
       const principal = await tx.user.findUnique({
         where: { id: actor.id },
         select: {
+          name: true,
+          username: true,
           role: true,
           suspendedAt: true,
           mergedIntoId: true,
@@ -843,6 +927,7 @@ async function apply(
                         tutorAccessRevoked: false,
                         suspendedAt: null,
                         mergedIntoId: null,
+                        recoveryVoidedAt: null,
                       },
                     },
                   ],
@@ -878,6 +963,7 @@ async function apply(
                           tutorAccessRevoked: false,
                           suspendedAt: null,
                           mergedIntoId: null,
+                          recoveryVoidedAt: null,
                         },
                       },
                     ],
@@ -938,6 +1024,7 @@ async function apply(
               data: {
                 tutorId: prior.tutorId,
                 tutorAccessRevoked: prior.tutorAccessRevoked,
+                profileVersion: { increment: 1 },
                 ...(prior.recoveryVoidedAt
                   ? {
                       recoveryVoidedAt: new Date(prior.recoveryVoidedAt),
@@ -962,6 +1049,7 @@ async function apply(
               where: { id: user.id },
               data: {
                 tutorAccessRevoked: true,
+                profileVersion: { increment: 1 },
                 ...(independentAccess
                   ? {}
                   : { passwordHash: null, recoveryVoidedAt: new Date() }),
@@ -1020,6 +1108,7 @@ async function apply(
       await tx.auditLog.create({
         data: {
           userId: actor.id,
+          userName: principal.name ?? principal.username ?? null,
           entity: "TutorApplication",
           entityId: source.applicationId,
           kind: "REVERSAL",
@@ -1042,7 +1131,14 @@ async function apply(
       };
     },
     { isolationLevel: "Serializable" },
-  );
+  ).catch((cause: unknown) => {
+    if (isSerializationOrSnapshotConflict(cause))
+      throw serializationConflictError(
+        cause,
+        "Admission consequences changed concurrently. Inspect and review them again.",
+      );
+    throw cause;
+  });
 }
 
 /** Website callers have no channel input and cannot request the operator override. */

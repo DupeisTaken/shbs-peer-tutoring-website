@@ -26,7 +26,7 @@ beforeEach(async () => {
     SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
     '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
-  await db.user.create({ data: { ...actor, role: "HEAD", username: "preparation-head",
+  await db.user.create({ data: { emailVerifiedAt: new Date(), ...actor, role: "HEAD", username: "preparation-head",
     email: "preparation-head@example.test" } });
   await db.term.create({ data: { id: "source", schoolYear: "26-27", quarter: "Q1",
     name: "26-27 Q1", active: true, signupEnabled: false, tutorSignupOpensAt: firstOpening } });
