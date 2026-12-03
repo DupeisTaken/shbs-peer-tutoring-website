@@ -52,7 +52,9 @@ export function QualifiedTutorSelect({
     const suffix =
       !workload || workloads.error || workloads.isFetching
         ? "(?)"
-        : `(${workload.count}/${workload.preferredMaximum})`;
+        : workload.preferredMaximum === null
+          ? `(${workload.count})`
+          : `(${workload.count}/${workload.preferredMaximum})`;
     return `${optionName(tutor)} ${suffix}`;
   };
   const grants = api.admin.subjectEligibility.useQuery();

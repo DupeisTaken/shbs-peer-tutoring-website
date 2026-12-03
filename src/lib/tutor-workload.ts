@@ -56,15 +56,16 @@ export function proposedAssignedCount(
 /** Inactivity is also enforced in PostgreSQL; this explicit read rule labels it correctly. */
 export function effectivePreferredMaximum(
   status: string,
-  saved: number,
-): number {
+  saved: number | null,
+): number | null {
   return status === "ACTIVE" ? saved : 0;
 }
 export function workloadWarning(
   current: number,
   proposed: number,
-  preferred: number,
+  preferred: number | null,
 ) {
+  if (preferred === null) return null;
   if (proposed > preferred && proposed > current)
     return "proposedOver" as const;
   if (current > preferred) return "over" as const;

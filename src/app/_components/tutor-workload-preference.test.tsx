@@ -441,16 +441,22 @@ it.each([
   },
 );
 
-it.each([0, 1, 4])(
-  "hydrates saved %s without issuing a write",
+it.each([null, 0, 1, 4])(
+  "hydrates saved %s without issuing a write and keeps save disabled while unset",
   async (preferredMaximum) => {
     state.read.mockResolvedValue(snapshot({ preferredMaximum }));
     mount();
     await screen.findByRole("group", { name: "Preferred session choices" });
     await waitFor(() =>
-      expect(selectedValue()).toBe(String(preferredMaximum)),
+      expect(selectedValue()).toBe(
+        preferredMaximum === null ? "" : String(preferredMaximum),
+      ),
     );
     expect(state.save).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Save preference" })
+        .disabled,
+    ).toBe(true);
     expect([0, 1, 2, 3, 4].map((value) => choice(value).textContent)).toEqual([
       "0",
       "1",
