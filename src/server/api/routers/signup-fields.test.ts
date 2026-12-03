@@ -97,7 +97,7 @@ beforeEach(async () => {
     "CREW",
   ] as const)
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         id: `fields-${role}`,
         name: role,
         email: `${role}@example.test`,

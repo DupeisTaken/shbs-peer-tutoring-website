@@ -195,7 +195,7 @@ beforeEach(async () => {
       " CASCADE",
   );
   await db.user.createMany({
-    data: roles.map((role) => ({
+    data: roles.map((role) => ({ emailVerifiedAt: new Date(),
       id: role,
       role,
       email: `${role}@example.test`,

@@ -107,7 +107,7 @@ export async function seedFixture(db: PrismaClient, anchor: Date) {
       startDate: new Date(`${addDays(monday, -14)}T00:00:00Z`), endDate: new Date(`${addDays(monday, 70)}T00:00:00Z`) },
     { id: fixtureId("prior-term"), name: "Synthetic profile prior", schoolYear: `${String((year + 99) % 100).padStart(2, "0")}-${String(year).padStart(2, "0")}`, quarter: "Q1" },
   ] });
-  await db.user.create({ data: { id: adminId, name: "Synthetic administrator", email: "profile-admin@example.test", role: "ADMIN" } });
+  await db.user.create({ data: { id: adminId, name: "Synthetic administrator", email: "profile-admin@example.test", role: "ADMIN", emailVerifiedAt: anchor } });
   await db.subject.createMany({ data: [
     { id: subjectId, name: "Profile Mathematics" },
     { id: fixtureId("subject", 1), name: "Profile Science" },

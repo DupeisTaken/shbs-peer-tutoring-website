@@ -91,6 +91,7 @@ it("detects every incomplete required field on an active tutor and resolves them
     data: {
       id: "user-tutor",
       email: "tutor@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: "tutor-incomplete",
       username: null,
@@ -155,6 +156,7 @@ it("rolls back the entire completion transaction on username collision or stale 
     data: {
       id: "existing-owner",
       email: "taken@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       username: "takenhandle",
       firstName: "Existing",
@@ -174,6 +176,7 @@ it("rolls back the entire completion transaction on username collision or stale 
     data: {
       id: "user-rollback",
       email: "rollback@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: "tutor-rollback",
       username: null,
@@ -234,6 +237,7 @@ it("refuses self-service username changes when the account already has a usernam
     data: {
       id: "user-has-handle",
       email: "handle@example.test",
+      emailVerifiedAt: new Date(),
       role: "STUDENT",
       username: "existinghandle",
       firstName: "Sam",
@@ -269,6 +273,7 @@ it("does not prompt inactive tutors for availability/preferred sessions, and ski
     data: {
       id: "user-pending",
       email: "pending@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: "tutor-pending",
       username: "pendingtutor",
@@ -297,6 +302,7 @@ it("does not prompt inactive tutors for availability/preferred sessions, and ski
     data: {
       id: "user-departed",
       email: "departed@example.test",
+      emailVerifiedAt: new Date(),
       role: "STUDENT",
       username: null,
       schoolDeparture: {
@@ -328,6 +334,7 @@ it("prompts active tutors with a legacy null preferred session count even when w
     data: {
       id: "user-legacy-null",
       email: "legacy@example.test",
+      emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: "tutor-legacy-null",
       username: "legacytutor",

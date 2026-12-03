@@ -988,7 +988,7 @@ it("preserves a hidden inactive assigned second choice in accepted intent answer
   } });
   await db.subject.update({ where: { id: "science" }, data: { active: false } });
   await db.programSettings.create({ data: { id: "program", signupFields: { tutee: { secondSubject: "hidden" } } } });
-  const accepted = await staged({ ...payload, preferredContact: "Edited other answer" });
+  const accepted = await staged({ ...payload, preferredContact: "Edited other answer" }, randomUUID(), user.id);
   expect(accepted.intent.payload).toMatchObject({ secondChoiceId: "science" });
   await complete(accepted.intent.id, user.id);
   expect((await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } })).currentPayload).toMatchObject({ secondChoiceId: "science" });

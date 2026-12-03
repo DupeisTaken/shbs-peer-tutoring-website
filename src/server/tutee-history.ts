@@ -64,6 +64,7 @@ export const historyAccountSelect = {
   academicProfile: true,
   profileVersion: true,
   mergedIntoId: true,
+  recoveryVoidedAt: true,
 } as const;
 
 /** Explicit retained ownership is separate from User.studentId (the current enrollment).
@@ -75,7 +76,11 @@ export async function historicalOwners(db: DomainDb, tuteeIds: string[]) {
     where: { tuteeId: { in: tuteeIds } },
   });
   const accounts = await db.user.findMany({
-    where: { id: { in: ownerships.map((r) => r.userId) }, mergedIntoId: null },
+    where: {
+      id: { in: ownerships.map((r) => r.userId) },
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    },
     select: historyAccountSelect,
   });
   const byId = new Map(accounts.map((account) => [account.id, account]));
@@ -91,7 +96,9 @@ async function snapshot(db: DomainDb, input: z.infer<typeof historyPairInput>) {
     db.tutee.findUniqueOrThrow({
       where: { id: input.tuteeId },
       include: {
-        user: { select: { id: true } },
+        user: {
+          select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+        },
         _count: { select: { sessions: true } },
       },
     }),
@@ -103,6 +110,7 @@ async function snapshot(db: DomainDb, input: z.infer<typeof historyPairInput>) {
   ]);
   if (
     user.mergedIntoId ||
+    user.recoveryVoidedAt ||
     user.suspendedAt ||
     !user.emailVerifiedAt ||
     !user.passwordHash ||
@@ -117,9 +125,13 @@ async function snapshot(db: DomainDb, input: z.infer<typeof historyPairInput>) {
       code: "PRECONDITION_FAILED",
       message: "HISTORY_NOT_HISTORICAL",
     });
+  const liveDirectUser =
+    record.user && !record.user.mergedIntoId && !record.user.recoveryVoidedAt
+      ? record.user
+      : null;
   const ownerIds = [
     ...new Set(
-      [record.user?.id, ownership?.userId].filter((v): v is string => !!v),
+      [liveDirectUser?.id, ownership?.userId].filter((v): v is string => !!v),
     ),
   ];
   const identity = await historyIdentitySnapshot(
@@ -130,7 +142,7 @@ async function snapshot(db: DomainDb, input: z.infer<typeof historyPairInput>) {
   const conflict =
     ownerIds.some((ownerId) => ownerId !== user.id) || identity.conflict;
   // Current enrollment is managed by signup/merging, never moved by history correction.
-  const currentConflict = !!record.user && record.user.id !== user.id;
+  const currentConflict = !!liveDirectUser && liveDirectUser.id !== user.id;
   // Ownership can return to the same person, and email changes do not advance the
   // name-profile version. Bind both to the exact identity the manager reviewed.
   const fingerprint = digest(
@@ -141,6 +153,7 @@ async function snapshot(db: DomainDb, input: z.infer<typeof historyPairInput>) {
       ownership?.userId,
       ownership?.revision,
       record.user?.id,
+      liveDirectUser?.id,
       user.id,
       user.profileVersion,
       user.email,
@@ -153,7 +166,7 @@ async function snapshot(db: DomainDb, input: z.infer<typeof historyPairInput>) {
   return { record, user, fingerprint, conflict, currentConflict, ownerIds };
 }
 
-export async function previewHistoryLink(
+async function formatHistoryLinkPreview(
   db: DomainDb,
   input: z.infer<typeof historyPairInput>,
 ) {
@@ -176,11 +189,30 @@ export async function previewHistoryLink(
   };
 }
 
+/** Locked writers reuse their enclosing transaction; standalone reads take a
+ * RepeatableRead snapshot so ownership, sessions and identity cannot skew. */
+export function previewHistoryLinkInTransaction(
+  tx: TransactionDb,
+  input: z.infer<typeof historyPairInput>,
+) {
+  return formatHistoryLinkPreview(tx, input);
+}
+
+export async function previewHistoryLink(
+  db: DomainDb,
+  input: z.infer<typeof historyPairInput>,
+) {
+  return inTransaction(db, (tx) => formatHistoryLinkPreview(tx, input), {
+    isolationLevel: "RepeatableRead",
+  });
+}
+
 export async function requireHistoryManager(tx: DomainDb, actorId: string) {
   const actor = await tx.user.findUniqueOrThrow({ where: { id: actorId } });
   if (
     actor.mergedIntoId ||
     actor.suspendedAt ||
+    actor.recoveryVoidedAt ||
     !["HEAD", "ADMIN"].includes(actor.role)
   )
     throw new TRPCError({
@@ -197,14 +229,20 @@ export async function linkTuteeHistory(
   db: DomainDb,
   actorId: string,
   input: z.infer<typeof historyLinkInput>,
+  options?: { skipLock?: boolean },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockUsernameNamespace(tx);
-    // Stable ordering also covers Head reauthentication during an ownership correction.
-    for (const accountId of [...new Set([actorId, input.userId])].sort())
-      await lockAccountProfile(tx, accountId);
-    await lockEntity(tx, `tutee:${input.tuteeId}`);
-    await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id = ${input.tuteeId} FOR UPDATE`;
+    if (!options?.skipLock) {
+      await lockUsernameNamespace(tx);
+      // Stable two-phase ordering also covers Head reauthentication during an ownership correction.
+      const accountIds = [...new Set([actorId, input.userId])].sort();
+      for (const accountId of accountIds)
+        await lockEntity(tx, `account-profile:${accountId}`);
+      for (const accountId of accountIds)
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${accountId} FOR UPDATE`;
+      await lockEntity(tx, `tutee:${input.tuteeId}`);
+      await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id = ${input.tuteeId} FOR UPDATE`;
+    }
     const actor = await requireManager(tx, actorId);
     const value = await snapshot(tx, input);
     if (value.fingerprint !== input.fingerprint)
@@ -217,13 +255,16 @@ export async function linkTuteeHistory(
           code: "FORBIDDEN",
           message: "HISTORY_HEAD_REQUIRED",
         });
-      await authenticateEmailAction(tx, actorId, input.confirmPassword ?? "");
+      await authenticateEmailAction(tx, actorId, input.confirmPassword ?? "", {
+        skipLock: true,
+      });
     }
     await writeOwnership(
       tx,
       input.tuteeId,
       input.userId,
       actorId,
+      actor.name ?? actor.username ?? null,
       input.reason,
       value.ownerIds,
       "STAFF",
@@ -238,6 +279,7 @@ async function writeOwnership(
   tuteeId: string,
   userId: string,
   actorId: string,
+  actorName: string | null,
   reason: string,
   previousOwners: string[],
   source: string,
@@ -261,6 +303,7 @@ async function writeOwnership(
   await tx.auditLog.create({
     data: {
       userId: actorId,
+      userName: actorName,
       entity: "Tutee",
       entityId: tuteeId,
       operation: "tuteeHistory.link",
@@ -344,14 +387,22 @@ async function invitationRecord(
   const [record, ownership, term] = await Promise.all([
     tx.tutee.findUniqueOrThrow({
       where: { id: input.tuteeId },
-      include: { user: { select: { id: true } } },
+      include: {
+        user: {
+          select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+        },
+      },
     }),
     tx.studentProfileOwnership.findUnique({
       where: { tuteeId: input.tuteeId },
     }),
     tx.term.findFirst({ where: { active: true }, select: { id: true } }),
   ]);
-  if (record.user || ownership)
+  const liveDirectUser =
+    record.user && !record.user.mergedIntoId && !record.user.recoveryVoidedAt
+      ? record.user
+      : null;
+  if (liveDirectUser || ownership)
     throw new TRPCError({ code: "CONFLICT", message: "HISTORY_ALREADY_OWNED" });
   if (!isHistoricalTutee(record, term?.id ?? null))
     throw new TRPCError({
@@ -652,22 +703,41 @@ export async function inspectHistoryClaim(
   token: string,
   tokenIsDigest = false,
 ) {
-  const { inspectExactHistoryClaim } = await import("./exact-history-invitations");
-  const exact = await inspectExactHistoryClaim(db, userId, tokenIsDigest ? token : digest(token));
-  if (exact) return exact;
-  const { invite, value } = await claimSnapshot(
+  return inTransaction(
     db,
-    userId,
-    token,
-    tokenIsDigest,
+    async (tx) => {
+      const { inspectExactHistoryClaim } = await import(
+        "./exact-history-invitations"
+      );
+      const exact = await inspectExactHistoryClaim(
+        tx,
+        userId,
+        tokenIsDigest ? token : digest(token),
+        { readOnly: true },
+      );
+      if (exact) return exact;
+      const { invite, value } = await claimSnapshot(
+        tx,
+        userId,
+        token,
+        tokenIsDigest,
+      );
+      return {
+        name: value.record.englishName,
+        sessions: value.record._count.sessions,
+        expiresAt: invite.expiresAt,
+        sources: [
+          {
+            kind: "TUTEE" as const,
+            id: value.record.id,
+            name: value.record.englishName,
+          },
+        ],
+        claimed: false,
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
   );
-  return {
-    name: value.record.englishName,
-    sessions: value.record._count.sessions,
-    expiresAt: invite.expiresAt,
-    sources: [{ kind: "TUTEE" as const, id: value.record.id, name: value.record.englishName }],
-    claimed: false,
-  };
 }
 export async function claimTuteeHistory(
   db: DomainDb,
@@ -698,6 +768,7 @@ export async function claimTuteeHistory(
       invite.tuteeId,
       userId,
       userId,
+      current.value.user.name ?? current.value.user.username ?? null,
       current.invite.reason,
       [],
       "INVITATION",
@@ -712,96 +783,114 @@ export async function tuteeHistoryDetails(
   tuteeId: string,
   page: number,
 ) {
-  const [record, ownership, active, count, sessions] = await Promise.all([
-    db.tutee.findUniqueOrThrow({
-      where: { id: tuteeId },
-      include: { user: { select: historyAccountSelect } },
-    }),
-    db.studentProfileOwnership.findUnique({ where: { tuteeId } }),
-    db.term.findFirst({
-      where: { active: true },
-      select: { schoolYear: true },
-    }),
-    db.sessionTutee.count({ where: { tuteeId } }),
-    db.sessionTutee.findMany({
-      where: { tuteeId },
-      orderBy: [{ session: { date: "desc" } }, { sessionId: "asc" }],
-      skip: page * 50,
-      take: 50,
-      select: {
-        status: true,
-        session: {
+  return inTransaction(
+    db,
+    async (tx) => {
+      const [record, ownership, active, count, sessions] = await Promise.all([
+        tx.tutee.findUniqueOrThrow({
+          where: { id: tuteeId },
+          include: { user: { select: historyAccountSelect } },
+        }),
+        tx.studentProfileOwnership.findUnique({ where: { tuteeId } }),
+        tx.term.findFirst({
+          where: { active: true },
+          select: { schoolYear: true },
+        }),
+        tx.sessionTutee.count({ where: { tuteeId } }),
+        tx.sessionTutee.findMany({
+          where: { tuteeId },
+          orderBy: [{ session: { date: "desc" } }, { sessionId: "asc" }],
+          skip: page * 50,
+          take: 50,
           select: {
-            id: true,
-            date: true,
-            schoolYear: true,
-            quarter: true,
-            startMin: true,
-            endMin: true,
-            pairing: { select: { subject: true } },
-            tutor: { select: { englishName: true } },
+            status: true,
+            session: {
+              select: {
+                id: true,
+                date: true,
+                schoolYear: true,
+                quarter: true,
+                startMin: true,
+                endMin: true,
+                pairing: { select: { subject: true } },
+                tutor: { select: { englishName: true } },
+              },
+            },
           },
+        }),
+      ]);
+      const liveDirectUser =
+        record.user && !record.user.mergedIntoId && !record.user.recoveryVoidedAt
+          ? record.user
+          : null;
+      const retainedOwner =
+        !liveDirectUser && ownership
+          ? await ownerAccount(tx, ownership.userId)
+          : null;
+      const owner =
+        liveDirectUser ??
+        (retainedOwner &&
+        !retainedOwner.mergedIntoId &&
+        !retainedOwner.recoveryVoidedAt
+          ? retainedOwner
+          : null);
+      const term = record.intakeTermId
+        ? await tx.term.findUnique({
+            where: { id: record.intakeTermId },
+            select: { name: true, schoolYear: true },
+          })
+        : null;
+      const academicRecords = await tx.historicalAcademicRecord.findMany({
+        where: { tuteeId },
+        select: { id: true },
+        orderBy: { id: "asc" },
+      });
+      const historicalAcademics = [];
+      for (const id of new Set([
+        legacyAcademicRecordId("TUTEE", tuteeId),
+        ...academicRecords.map((row) => row.id),
+      ])) {
+        const evidence = await historicalAcademicSnapshot(tx, id);
+        historicalAcademics.push({
+          recordId: evidence.recordId,
+          original: evidence.original,
+          current: evidence.current,
+          revision: evidence.revision,
+          correction: evidence.correction,
+        });
+      }
+      // The deterministic enrollment record is first. Its original remains authoritative
+      // after current-account mirrors advance; corrections are shown separately below it.
+      const originalEnrollment = historicalAcademics[0]!.original;
+      return {
+        historicalAcademics,
+        record: {
+          id: record.id,
+          name: record.englishName,
+          alternativeNames: record.alternativeNames,
+          gradeLevel: originalEnrollment.rawGrade,
+          academicallyGraduated: originalEnrollment.academicallyGraduated,
+          updatedAt: record.updatedAt,
         },
-      },
-    }),
-  ]);
-  const owner =
-    record.user ??
-    (ownership ? await ownerAccount(db, ownership.userId) : null);
-  const term = record.intakeTermId
-    ? await db.term.findUnique({
-        where: { id: record.intakeTermId },
-        select: { name: true, schoolYear: true },
-      })
-    : null;
-  const academicRecords = await db.historicalAcademicRecord.findMany({
-    where: { tuteeId },
-    select: { id: true },
-    orderBy: { id: "asc" },
-  });
-  const historicalAcademics = [];
-  for (const id of new Set([
-    legacyAcademicRecordId("TUTEE", tuteeId),
-    ...academicRecords.map((row) => row.id),
-  ])) {
-    const evidence = await historicalAcademicSnapshot(db, id);
-    historicalAcademics.push({
-      recordId: evidence.recordId,
-      original: evidence.original,
-      current: evidence.current,
-      revision: evidence.revision,
-      correction: evidence.correction,
-    });
-  }
-  // The deterministic enrollment record is first. Its original remains authoritative
-  // after current-account mirrors advance; corrections are shown separately below it.
-  const originalEnrollment = historicalAcademics[0]!.original;
-  return {
-    historicalAcademics,
-    record: {
-      id: record.id,
-      name: record.englishName,
-      alternativeNames: record.alternativeNames,
-      gradeLevel: originalEnrollment.rawGrade,
-      academicallyGraduated: originalEnrollment.academicallyGraduated,
-      updatedAt: record.updatedAt,
+        owner:
+          owner && !owner.mergedIntoId && !owner.recoveryVoidedAt
+            ? {
+                id: owner.id,
+                name: owner.name,
+                username: owner.username,
+                emailVerified: !!owner.emailVerifiedAt,
+                academic: academicSummary(
+                  owner.academicProfile,
+                  active?.schoolYear,
+                ),
+              }
+            : null,
+        term,
+        count,
+        sessions,
+        page,
+      };
     },
-    owner:
-      owner && !owner.mergedIntoId
-        ? {
-            id: owner.id,
-            name: owner.name,
-            username: owner.username,
-            emailVerified: !!owner.emailVerifiedAt,
-            academic: academicSummary(
-              owner.academicProfile,
-              active?.schoolYear,
-            ),
-          }
-        : null,
-    term,
-    count,
-    sessions,
-    page,
-  };
+    { isolationLevel: "RepeatableRead" },
+  );
 }

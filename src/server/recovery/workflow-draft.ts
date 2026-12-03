@@ -172,6 +172,7 @@ export async function consumeRecoveryWorkflowDraft(
     surveyId: string;
   },
   actor: CheckpointActor,
+  options?: { prelockedProfile?: boolean },
 ) {
   const parsed = z
     .object({
@@ -184,8 +185,10 @@ export async function consumeRecoveryWorkflowDraft(
   return inTransaction(
     db,
     async (tx) => {
-      await lockEntity(tx, "program:period");
-      await lockAccountProfile(tx, actor.id);
+      if (!options?.prelockedProfile) {
+        await lockEntity(tx, "program:period");
+        await lockAccountProfile(tx, actor.id);
+      }
       await lockEntity(tx, `recovery-workflow-draft:${parsed.draftId}`);
       const user = await owner(tx, actor.id);
       const draft = await tx.recoveryWorkflowDraft.findUnique({

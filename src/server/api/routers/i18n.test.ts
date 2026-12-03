@@ -47,7 +47,7 @@ beforeEach(async () => {
   await db.user.upsert({
     where: { id: adminSession.user.id },
     update: { role: "ADMIN", canTranslate: true },
-    create: {
+    create: { emailVerifiedAt: new Date(),
       id: adminSession.user.id,
       email: adminSession.user.email!,
       name: adminSession.user.name,
@@ -125,8 +125,9 @@ describe("language publishing", () => {
     await expect(admin().localization.setString({ locale: LANGUAGE, key: "common.save", value: "Unauthorized text" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(admin().i18n.addLanguage({ code: "zx", label: "Unauthorized language" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(await db.approvalRequest.count({ where: { requesterId: adminSession.user.id } })).toBe(0);
+    const coordinatorCodes = (await admin().i18n.managedLanguages()).map((item) => item.code);
     await expect(admin().i18n.setLanguageEnabled({ code: LANGUAGE, enabled: false })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-    await expect(admin().i18n.reorderLanguages({ codes: [LANGUAGE] })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(admin().i18n.reorderLanguages({ codes: [LANGUAGE, ...coordinatorCodes.filter((code) => code !== LANGUAGE)] })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(await db.language.findUniqueOrThrow({ where: { code: LANGUAGE } })).toEqual(language);
     const requests = await db.approvalRequest.findMany({ where: { requesterId: adminSession.user.id, state: "PENDING" } });
     expect(requests.map((request) => request.operation).sort()).toEqual(["i18n.reorderLanguages", "i18n.setLanguageEnabled"]);

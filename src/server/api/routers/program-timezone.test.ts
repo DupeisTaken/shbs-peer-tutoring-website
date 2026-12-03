@@ -39,7 +39,7 @@ beforeEach(async () => {
   );
   for (const role of ["ADMIN", "COORDINATOR", "STUDENT", "HEAD"] as const)
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         id: `timezone-${role}`,
         name: role,
         email: `${role}@example.test`,

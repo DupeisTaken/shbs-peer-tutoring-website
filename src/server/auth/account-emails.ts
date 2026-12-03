@@ -1,7 +1,13 @@
 import { TRPCError } from "@trpc/server";
 import { db } from "~/server/db";
 import { lockAccountProfile } from "~/server/account-profile";
-import { lockEntity, type TransactionDb } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import {
+  inTransaction,
+  lockEntity,
+  type DomainDb,
+  type TransactionDb,
+} from "~/server/transactions";
 import { rateLimit } from "~/server/rate-limit";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
@@ -9,6 +15,7 @@ import { DEFAULT_EMAIL_LOCALE, emailText, normalizeEmailLocale, type EmailLocale
 import { verifyPasswordConfirmation } from "./password-confirmation";
 import { hashCode, freshEmailCode } from "./registration";
 import { normalizeEmailCode } from "./code";
+import { hashesEqual } from "~/server/auth/timing-safe";
 
 export const MAX_SECONDARY_EMAILS = 5;
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
@@ -69,6 +76,7 @@ export async function authenticateEmailAction(
   tx: TransactionDb,
   userId: string,
   password: string,
+  options?: { skipLock?: boolean },
 ) {
   if (
     !rateLimit(`account-emails:${userId}`, { max: 15, windowMs: 15 * 60_000 })
@@ -78,10 +86,21 @@ export async function authenticateEmailAction(
       code: "TOO_MANY_REQUESTS",
       message: "Too many attempts. Try again later.",
     });
-  await lockAccountProfile(tx, userId);
+  if (!options?.skipLock) await lockAccountProfile(tx, userId);
   const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-  if (user.mergedIntoId)
-    throw new TRPCError({ code: "FORBIDDEN", message: "This login has been retired." });
+  if (user.mergedIntoId || user.recoveryVoidedAt || user.suspendedAt)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: user.suspendedAt
+        ? "Suspended accounts cannot manage email addresses."
+        : "This login has been retired.",
+    });
+  if (user.mustChangePassword === true || user.emailVerifiedAt === null)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Confirm your email address and password before making account changes.",
+    });
   if (!verifyPasswordConfirmation(userId, password, user.passwordHash))
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -97,8 +116,13 @@ export async function assertEmailAvailable(
   email: string,
 ) {
   const me = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-  if (me.mergedIntoId)
-    throw new TRPCError({ code: "FORBIDDEN", message: "This login has been retired." });
+  if (me.mergedIntoId || me.recoveryVoidedAt || me.suspendedAt)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: me.suspendedAt
+        ? "Suspended accounts cannot manage email addresses."
+        : "This login has been retired.",
+    });
   const [address, tutor, tutee] = await Promise.all([
     tx.accountEmail.findUnique({ where: { email } }),
     tx.tutor.findFirst({
@@ -129,6 +153,7 @@ export async function requestSecondaryEmail(
   userId: string,
   inputEmail: string,
   password: string,
+  database: DomainDb = db,
 ) {
   if (!isEmailDeliveryAvailable("SECURITY"))
     throw new TRPCError({
@@ -138,7 +163,8 @@ export async function requestSecondaryEmail(
   const email = normalizeEmail(inputEmail);
   let code = "";
   let emailLocale: EmailLocale = DEFAULT_EMAIL_LOCALE;
-  const challenge = await db.$transaction(async (tx) => {
+  const challenge = await inTransaction(database, async (tx) => {
+    await lockUsernameNamespace(tx);
     await requireSecondaryEmailBinding(tx);
     const user = await authenticateEmailAction(tx, userId, password);
     emailLocale = normalizeEmailLocale(user.emailLocale);
@@ -192,7 +218,7 @@ export async function requestSecondaryEmail(
       },
       data: { consumedAt: new Date() },
     });
-    return tx.emailVerificationCode.create({
+    const created = await tx.emailVerificationCode.create({
       data: {
         userId,
         purpose: "SECONDARY_EMAIL",
@@ -201,6 +227,17 @@ export async function requestSecondaryEmail(
         expiresAt: new Date(Date.now() + 600_000),
       },
     });
+    await tx.auditLog.create({
+      data: {
+        userId,
+        userName: user.name ?? user.username ?? null,
+        action: "Requested secondary email verification",
+        entity: "User",
+        entityId: userId,
+        operation: "account.requestSecondaryEmail",
+      },
+    });
+    return created;
   });
   try {
     await emailSender.send({
@@ -222,11 +259,15 @@ export async function requestSecondaryEmail(
       }),
     });
   } catch (error) {
-    // Retire only this failed delivery's challenge; never cancel a newer resend.
-    await db.emailVerificationCode.updateMany({
-      where: { id: challenge.id, consumedAt: null },
-      data: { consumedAt: new Date() },
-    });
+    // Delete only this failed delivery's unconsumed challenge so an SMTP error
+    // doesn't trigger the 60s resend cooldown or leave an unusable row.
+    try {
+      await database.emailVerificationCode.deleteMany({
+        where: { id: challenge.id, consumedAt: null },
+      });
+    } catch {
+      // Preserve the original delivery failure.
+    }
     throw error;
   }
 }
@@ -235,14 +276,23 @@ export async function confirmSecondaryEmail(
   userId: string,
   inputEmail: string,
   code: string,
+  database: DomainDb = db,
 ) {
   const email = normalizeEmail(inputEmail);
-  return db.$transaction(async (tx) => {
+  return inTransaction(database, async (tx) => {
+    await lockUsernameNamespace(tx);
     await requireSecondaryEmailBinding(tx);
     await lockAccountProfile(tx, userId);
     // Recheck after the same lock used by combine: admitted requests may have waited behind it.
     const owner = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-    if (owner.mergedIntoId) return false;
+    if (owner.mergedIntoId || owner.recoveryVoidedAt || owner.suspendedAt)
+      return false;
+    if (owner.mustChangePassword === true || owner.emailVerifiedAt === null)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Confirm your email address and password before making account changes.",
+      });
     const row = await tx.emailVerificationCode.findFirst({
       where: {
         userId,
@@ -253,7 +303,7 @@ export async function confirmSecondaryEmail(
       orderBy: { createdAt: "desc" },
     });
     if (!row || row.expiresAt <= new Date() || row.attempts >= 5) return false;
-    if (hashCode(normalizeEmailCode(code)) !== row.codeHash) {
+    if (!hashesEqual(hashCode(normalizeEmailCode(code)), row.codeHash)) {
       await tx.emailVerificationCode.update({
         where: { id: row.id },
         data: { attempts: { increment: 1 } },
@@ -286,6 +336,16 @@ export async function confirmSecondaryEmail(
       data: { consumedAt: new Date() },
     });
     await tx.$executeRaw`SELECT queue_account_email(${userId}, 'security', 'secondary_added')`;
+    await tx.auditLog.create({
+      data: {
+        userId,
+        userName: owner.name ?? owner.username ?? null,
+        action: "Verified secondary email",
+        entity: "User",
+        entityId: userId,
+        operation: "account.confirmSecondaryEmail",
+      },
+    });
     return true;
   });
 }
@@ -297,8 +357,19 @@ export async function promoteEmail(
   email: string,
 ) {
   const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-  if (user.mergedIntoId)
-    throw new TRPCError({ code: "FORBIDDEN", message: "This login has been retired." });
+  if (user.mergedIntoId || user.recoveryVoidedAt || user.suspendedAt)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: user.suspendedAt
+        ? "Suspended accounts cannot manage email addresses."
+        : "This login has been retired.",
+    });
+  if (user.mustChangePassword === true || user.emailVerifiedAt === null)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Confirm your email address and password before making account changes.",
+    });
   if (email === user.email) return;
   await assertEmailAvailable(tx, userId, email);
   const address = await tx.accountEmail.findUnique({ where: { email } });
@@ -315,6 +386,16 @@ export async function promoteEmail(
     await tx.tutor.update({ where: { id: user.tutorId }, data: { email } });
   if (user.studentId)
     await tx.tutee.update({ where: { id: user.studentId }, data: { email } });
+  await tx.auditLog.create({
+    data: {
+      userId,
+      userName: user.name ?? user.username ?? null,
+      action: "Promoted secondary email to primary",
+      entity: "User",
+      entityId: userId,
+      operation: "account.manageSecondaryEmail",
+    },
+  });
 }
 
 export async function manageSecondaryEmail(
@@ -322,9 +403,11 @@ export async function manageSecondaryEmail(
   inputEmail: string,
   password: string,
   action: "primary" | "remove",
+  database: DomainDb = db,
 ) {
   const email = normalizeEmail(inputEmail);
-  await db.$transaction(async (tx) => {
+  await inTransaction(database, async (tx) => {
+    await lockUsernameNamespace(tx);
     const user = await authenticateEmailAction(tx, userId, password);
     const address = await tx.accountEmail.findUnique({ where: { email } });
     const pending = await tx.emailVerificationCode.findFirst({
@@ -336,7 +419,10 @@ export async function manageSecondaryEmail(
       },
     });
     if (address?.userId !== userId && !pending)
-      throw new TRPCError({ code: "NOT_FOUND" });
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Email address not found.",
+      });
     if (action === "primary") return promoteEmail(tx, userId, email);
     if (email === user.email)
       throw new TRPCError({
@@ -365,5 +451,15 @@ export async function manageSecondaryEmail(
     });
     if (address?.userId === userId && address.verifiedAt)
       await tx.$executeRaw`SELECT queue_account_email(${userId}, 'security', 'secondary_removed')`;
+    await tx.auditLog.create({
+      data: {
+        userId,
+        userName: user.name ?? user.username ?? null,
+        action: "Removed secondary email",
+        entity: "User",
+        entityId: userId,
+        operation: "account.manageSecondaryEmail",
+      },
+    });
   });
 }

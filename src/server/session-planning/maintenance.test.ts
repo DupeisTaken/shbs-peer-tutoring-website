@@ -68,7 +68,7 @@ function fixture(current = state(), eventIds: bigint[] = []) {
 }
 
 describe("durable scheduling watermark", () => {
-  it("makes unchanged warm publication six bounded operations without source enumeration", async () => {
+  it("makes unchanged warm publication eight bounded operations without source enumeration", async () => {
     // No Pairing/Plan delegates are supplied: falling through to a global
     // publication pass would fail this test, independently of query text.
     const mock = fixture();
@@ -78,9 +78,10 @@ describe("durable scheduling watermark", () => {
       normalized: 3,
     });
     expect(mock.query).toHaveBeenCalledTimes(1);
-    expect(mock.execute).toHaveBeenCalledTimes(4);
+    expect(mock.execute).toHaveBeenCalledTimes(6);
     expect(mock.programSettings.findUnique).toHaveBeenCalledTimes(1);
-    expect(mock.execute.mock.calls.filter(([sql]) => sql.join("").includes("pg_advisory_xact_lock"))).toHaveLength(3);
+    expect(mock.execute.mock.calls.filter(([sql]) => sql.join("").includes("pg_advisory_xact_lock"))).toHaveLength(4);
+    expect(mock.execute.mock.calls.filter(([sql]) => sql.join("").includes("UsernameNamespaceGuard"))).toHaveLength(1);
     expect(mock.execute.mock.calls.filter(([sql]) => sql.join("").includes("IN ACCESS SHARE MODE"))).toHaveLength(1);
   });
 
@@ -93,11 +94,11 @@ describe("durable scheduling watermark", () => {
     ).rejects.toThrow();
   });
 
-  it("keeps an empty unchanged sweep to six bounded operations", async () => {
+  it("keeps an empty unchanged sweep to eight bounded operations", async () => {
     const mock = fixture();
     await expect(sweepSessionPlanning(mock.tx, now)).resolves.toBe(0);
     expect(mock.query).toHaveBeenCalledTimes(2);
-    expect(mock.execute).toHaveBeenCalledTimes(4);
+    expect(mock.execute).toHaveBeenCalledTimes(6);
   });
 
   it.each([

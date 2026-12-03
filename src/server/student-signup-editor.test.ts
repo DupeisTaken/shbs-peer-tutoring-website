@@ -250,7 +250,13 @@ it("preserves unsplit legacy name eligibility across consecutive contact-only sa
 it("rejects another account even when it knows the exact request id or shares submitted contact text", async () => {
   const { payload } = await fixture();
   await db.user.create({
-    data: { id: "other", email: "other@example.test", name: "Other Owner" },
+    data: {
+      id: "other",
+      email: "other@example.test",
+      name: "Other Owner",
+      tuteeMember: true,
+      emailVerifiedAt: new Date(),
+    },
   });
   await expect(
     inspectOwnedStudentSignup(db, "other", "request"),

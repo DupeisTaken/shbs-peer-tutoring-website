@@ -104,7 +104,7 @@ beforeEach(async () => {
     "STUDENT",
   ] as const)
     await db.user.create({
-      data: { id: role, name: role, email: `${role}@example.test`, role },
+      data: { emailVerifiedAt: new Date(), id: role, name: role, email: `${role}@example.test`, role },
     });
   for (const [key, value] of Object.entries({
     CAPTCHA_PROVIDER: "aliyun-v2",

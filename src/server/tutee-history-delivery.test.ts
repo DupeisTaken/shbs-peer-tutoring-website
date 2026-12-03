@@ -174,7 +174,7 @@ beforeEach(async () => {
   actorId = `history-admin-${randomUUID()}`;
   await db.user.createMany({
     data: [
-      { id: actorId, email: "admin@example.test", role: "ADMIN" },
+      { id: actorId, email: "admin@example.test", role: "ADMIN", emailVerifiedAt: new Date() },
       {
         id: "history-student",
         email: "old@example.test",

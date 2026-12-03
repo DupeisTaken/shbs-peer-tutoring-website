@@ -127,13 +127,13 @@ beforeEach(async () => {
   );
   await db.user.createMany({
     data: [
-      {
+      { emailVerifiedAt: new Date(),
         id: "translation-admin",
         canTranslate: true,
         email: "translation-admin@example.test",
         role: "ADMIN",
       },
-      {
+      { emailVerifiedAt: new Date(),
         id: "translation-author",
         email: "translation-author@example.test",
         role: "STUDENT",
@@ -319,7 +319,7 @@ it("distinguishes identically titled pages while retaining author-scoped target 
     },
   });
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "page-author",
       email: "translation-page-author@example.test",
       role: "STUDENT",
@@ -725,7 +725,7 @@ it("retains draft data and author scoping when filtering history", async () => {
   });
   await write("content", "Pending draft");
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "other-translator",
       email: "other-translator@example.test",
       role: "STUDENT",

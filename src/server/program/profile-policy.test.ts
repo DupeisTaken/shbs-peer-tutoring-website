@@ -33,7 +33,7 @@ beforeEach(async () => {
   const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
   for (const role of ["HEAD", "ADMIN", "COORDINATOR", "STUDENT", "VIEWER"] as const)
-    await db.user.create({ data: { id: `policy-${role}`, role, name: role, email: `${role}@example.test`, username: role.toLowerCase() } });
+    await db.user.create({ data: { emailVerifiedAt: new Date(), id: `policy-${role}`, role, name: role, email: `${role}@example.test`, username: role.toLowerCase() } });
   await db.term.create({ data: { id: "policy-term", active: true, schoolYear: "26-27", quarter: "Q1", name: "2026 Q1" } });
 });
 afterAll(() => db.$disconnect());

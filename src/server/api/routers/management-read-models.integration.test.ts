@@ -59,7 +59,7 @@ async function cleanup() {
 beforeAll(async () => {
   await cleanup();
   await db.user.createMany({
-    data: actors.map((actor) => ({
+    data: actors.map((actor) => ({ emailVerifiedAt: new Date(),
       id: prefix + actor,
       name: actor,
       role: role(actor),

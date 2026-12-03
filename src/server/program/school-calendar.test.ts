@@ -61,7 +61,7 @@ beforeEach(async () => {
     "STUDENT",
   ] as const)
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         id: `calendar-${role}`,
         role,
         name: role,

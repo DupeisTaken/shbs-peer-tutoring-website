@@ -38,7 +38,7 @@ it("imports a composite historical panel into a native terminal interview withou
             })),
           });
           await tx.user.createMany({
-            data: tutors.map((id, index) => ({
+            data: tutors.map((id, index) => ({ emailVerifiedAt: new Date(),
               id: `${id}-user`,
               email: `${id}@example.test`,
               role: index === 0 ? "HEAD" : "TUTOR",

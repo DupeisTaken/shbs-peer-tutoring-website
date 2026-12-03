@@ -97,7 +97,7 @@ async function fixture(options: { manualA?: boolean; pendingOriginalWithdrawal?:
   // post-transfer assignment below all use real appRouter procedures.
   await db.person.create({ data: { id: "person" } });
   await db.user.createMany({ data: ["head", "admin"].map((id) => ({
-    id, email: `${id}@example.test`, name: id, role: id === "head" ? "HEAD" as const : "ADMIN" as const, passwordHash,
+    id, email: `${id}@example.test`, name: id, role: id === "head" ? "HEAD" as const : "ADMIN" as const, emailVerifiedAt: submittedAt, passwordHash,
   })) });
   await db.term.create({ data: { id: termId, name: "Current synthetic period", schoolYear: "26-27", quarter: "Q1", active: true, signupClosesAt: new Date(0) } });
   await db.subject.createMany({ data: [

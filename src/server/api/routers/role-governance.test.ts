@@ -29,11 +29,11 @@ beforeEach(async () => {
   const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
   await db.user.createMany({ data: [
-    { id: "governance-head", email: "head@example.test", role: "HEAD", name: "Head" },
-    { id: "governance-admin", email: "admin@example.test", role: "ADMIN", name: "Admin" },
-    { id: "governance-other-admin", email: "other@example.test", role: "ADMIN", name: "Other Admin" },
-    { id: "governance-suspended", email: "suspended@example.test", role: "ADMIN", name: "Suspended", suspendedAt: new Date() },
-    { id: "governance-coordinator", email: "coordinator@example.test", role: "COORDINATOR", name: "Coordinator" },
+    { emailVerifiedAt: new Date(), id: "governance-head", email: "head@example.test", role: "HEAD", name: "Head" },
+    { emailVerifiedAt: new Date(), id: "governance-admin", email: "admin@example.test", role: "ADMIN", name: "Admin" },
+    { emailVerifiedAt: new Date(), id: "governance-other-admin", email: "other@example.test", role: "ADMIN", name: "Other Admin" },
+    { emailVerifiedAt: new Date(), id: "governance-suspended", email: "suspended@example.test", role: "ADMIN", name: "Suspended", suspendedAt: new Date() },
+    { emailVerifiedAt: new Date(), id: "governance-coordinator", email: "coordinator@example.test", role: "COORDINATOR", name: "Coordinator" },
   ] });
   await db.term.create({ data: { id: "governance-term", name: "Current period", schoolYear: "26-27", quarter: "Q1", active: true } });
 });
@@ -44,12 +44,34 @@ it.each(["subject", "batch", "level", "groupImplicit", "groupExplicit", "slot"] 
   const group = await db.courseGroup.create({ data: { name: "Science", rank: 0 } });
   const subject = await db.subject.create({ data: { name: "Science", baseName: "Science", groupId: group.id, levelId: level.id } });
   const slot = await db.timeSlot.create({ data: { label: "Morning", dayOfWeek: 1, startMin: 480, endMin: 540 } });
-  const edit = (by = admin()) => {
+  const edit = async (by = admin()) => {
     if (kind === "subject") return by.admin.updateSubject({ id: subject.id, name: "Science", active: true });
     if (kind === "batch") return by.admin.batchUpdateSubjects({ ids: [subject.id], active: true });
     if (kind === "level") return by.admin.updateSubjectLevel({ id: level.id, active: true });
     if (kind === "slot") return by.admin.updateTimeSlot({ id: slot.id, label: "Morning", dayOfWeek: 1, startMin: 480, endMin: 540, active: true });
-    return by.admin.saveCourseGroup({ id: group.id, name: "Science", offerings: [{ baseName: "Science", levelId: level.id, ...(kind === "groupExplicit" ? { subjectId: subject.id } : {}) }] });
+    const current = await db.courseGroup.findUniqueOrThrow({
+      where: { id: group.id },
+      include: {
+        subjects: {
+          orderBy: { id: "asc" },
+          select: { id: true, baseName: true, levelId: true, active: true },
+        },
+      },
+    });
+    return by.admin.saveCourseGroup({
+      id: group.id,
+      name: "Science",
+      offerings: [{ baseName: "Science", levelId: level.id, ...(kind === "groupExplicit" ? { subjectId: subject.id } : {}) }],
+      expectedGroup: {
+        name: current.name,
+        subjects: current.subjects.map((s) => ({
+          subjectId: s.id,
+          baseName: s.baseName,
+          levelId: s.levelId,
+          active: s.active,
+        })),
+      },
+    });
   };
   const read = () => kind === "level" ? db.subjectLevel.findUniqueOrThrow({ where: { id: level.id } }) : kind === "slot" ? db.timeSlot.findUniqueOrThrow({ where: { id: slot.id } }) : db.subject.findUniqueOrThrow({ where: { id: subject.id } });
   const archive = () => kind === "level" ? db.subjectLevel.update({ where: { id: level.id }, data: { active: false } }) : kind === "slot" ? db.timeSlot.update({ where: { id: slot.id }, data: { active: false } }) : db.subject.update({ where: { id: subject.id }, data: { active: false } });
@@ -103,7 +125,7 @@ it("keeps daily operations direct for Admin and notifies every eligible reviewer
 });
 
 it("reviews Coordinator profile edits with Admin while retaining self-service and stale-evidence protection", async () => {
-  const person = await db.user.create({ data: { email: "person@example.test", name: "Original Person", firstName: "Original", lastName: "Person", role: "STUDENT" } });
+  const person = await db.user.create({ data: { emailVerifiedAt: new Date(), email: "person@example.test", name: "Original Person", firstName: "Original", lastName: "Person", role: "STUDENT" } });
   const input = { userId: person.id, name: "Updated Person", firstName: "Updated", lastName: "Person",
     alternativeNames: null, expectedProfileVersion: 0 };
   const request = await queued(coordinator().admin.updateAccountProfile(input));

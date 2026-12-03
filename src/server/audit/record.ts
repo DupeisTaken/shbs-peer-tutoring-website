@@ -57,6 +57,7 @@ export const undoSchema = z.discriminatedUnion("kind", [
     payload: z.object({
       id: z.string(),
       status: z.enum(["PENDING", "ACTIVE", "INACTIVE"]),
+      expectedUpdatedAt: z.string().optional(),
     }),
   }),
 ]);
@@ -87,7 +88,9 @@ export async function recordAudit(
   await client.auditLog.create({
     data: {
       userId: args.userId ?? null,
-      userName: args.userName ?? null,
+      userName:
+        args.userName ??
+        (args.userId && actor?.id === args.userId ? (actor.name ?? null) : null),
       action: args.action,
       entity: args.entity,
       entityId: args.entityId ?? null,

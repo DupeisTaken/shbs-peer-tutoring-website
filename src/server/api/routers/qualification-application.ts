@@ -8,64 +8,74 @@ import {
   tutorProcedure,
 } from "~/server/api/trpc";
 import { inTransaction, lockEntity } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { lockCatalogue, eligibleSubjectIds } from "~/server/qualifications";
 import {
   qualificationOptions,
   decideQualificationApplication,
 } from "~/server/qualification-applications";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
+import { assertRequestProcessable } from "~/server/request-invalidity";
 import { notifyUsers } from "~/server/notifications/create";
 import { qualificationSnapshot } from "~/lib/qualification-applications";
 import { courseChoices } from "~/server/course-choices";
 import { interviewServiceInput } from "~/server/interview-hours";
 
 export const qualificationApplicationRouter = createTRPCRouter({
-  mine: tutorProcedure.query(async ({ ctx }) => {
-    const tutorId = ctx.session.tutorId;
-    const [requests, options, eligible] = await Promise.all([
-      ctx.db.tutorApplication.findMany({
-        where: { requestedTutorId: tutorId, type: { not: "INITIAL" } },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: {
-          id: true,
-          type: true,
-          status: true,
-          createdAt: true,
-          updatedAt: true,
-          recalledAt: true,
-          interviewAt: true,
-          decidedAt: true,
-          decisionComment: true,
-          qualificationReason: true,
-          qualificationSnapshot: true,
-          requestedSubject: { select: { id: true, name: true } },
-        },
-      }),
-      qualificationOptions(ctx.db, tutorId),
-      eligibleSubjectIds(ctx.db, tutorId),
-    ]);
-    const approved = (
-      await courseChoices(ctx.db, { id: { in: eligible } })
-    ).map(({ id, name }) => ({ id, name }));
-    const pending = new Set(
-      requests
-        .filter(
-          (request) =>
-            request.status === "PENDING" || request.status === "INTERVIEW",
-        )
-        .map((request) => request.requestedSubject?.id),
-    );
-    return {
-      approved,
-      options: options.filter((subject) => !pending.has(subject.id)),
-      requests: requests.map((request) => ({
-        ...request,
-        qualificationSnapshot: qualificationSnapshot(
-          request.qualificationSnapshot,
-        ),
-      })),
-    };
-  }),
+  mine: tutorProcedure.query(({ ctx }) =>
+    inTransaction(
+      ctx.db,
+      async (tx) => {
+        const tutorId = ctx.session.tutorId;
+        const [requests, options, eligible] = await Promise.all([
+          tx.tutorApplication.findMany({
+            where: { requestedTutorId: tutorId, type: { not: "INITIAL" } },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: {
+              id: true,
+              type: true,
+              status: true,
+              invalidatedAt: true,
+              createdAt: true,
+              updatedAt: true,
+              recalledAt: true,
+              interviewAt: true,
+              decidedAt: true,
+              decisionComment: true,
+              qualificationReason: true,
+              qualificationSnapshot: true,
+              requestedSubject: { select: { id: true, name: true } },
+            },
+          }),
+          qualificationOptions(tx, tutorId),
+          eligibleSubjectIds(tx, tutorId),
+        ]);
+        const approved = (
+          await courseChoices(tx, { id: { in: eligible } })
+        ).map(({ id, name }) => ({ id, name }));
+        const pending = new Set(
+          requests
+            .filter(
+              (request) =>
+                request.status === "PENDING" || request.status === "INTERVIEW",
+            )
+            .map((request) => request.requestedSubject?.id),
+        );
+        return {
+          approved,
+          options: options.filter((subject) => !pending.has(subject.id)),
+          requests: requests.map(({ invalidatedAt, ...request }) => ({
+            ...request,
+            isInvalid: Boolean(invalidatedAt),
+            qualificationSnapshot: qualificationSnapshot(
+              request.qualificationSnapshot,
+            ),
+          })),
+        };
+      },
+      { isolationLevel: "RepeatableRead" },
+    ),
+  ),
 
   submit: activeTutorProcedure
     .input(
@@ -79,22 +89,31 @@ export const qualificationApplicationRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         const tutorId = ctx.session.tutorId;
-        // Match catalogue/approval locking; one tutor cannot race two open requests for a variant.
-        await lockCatalogue(tx);
-        await lockEntity(tx, `qualification-request:${tutorId}`);
+        // Canonical lock order: username-namespace -> User FOR SHARE -> live actor check
+        // -> catalogue -> qualification-request.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         const user = await tx.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
-          include: { tutor: true },
+          include: { tutor: true, schoolDeparture: true },
         });
         if (
+          user.role === "VIEWER" ||
           user.tutorId !== tutorId ||
           user.tutorAccessRevoked ||
+          user.suspendedAt ||
+          user.mergedIntoId ||
+          user.recoveryVoidedAt ||
+          user.schoolDeparture?.reason ||
           user.tutor?.status !== "ACTIVE"
         )
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "An active tutor account is required.",
           });
+        // Match catalogue/approval locking; one tutor cannot race two open requests for a variant.
+        await lockCatalogue(tx);
+        await lockEntity(tx, `qualification-request:${tutorId}`);
         if (
           await tx.tutorApplication.count({
             where: {
@@ -157,12 +176,33 @@ export const qualificationApplicationRouter = createTRPCRouter({
     .input(z.object({ id: z.string().min(1), expectedUpdatedAt }).strict())
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: username-namespace -> User FOR SHARE -> live actor check -> interview.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const user = await tx.user.findUniqueOrThrow({
+          where: { id: ctx.session.user.id },
+          include: { tutor: true, schoolDeparture: true },
+        });
+        if (
+          user.role === "VIEWER" ||
+          user.tutorId !== ctx.session.tutorId ||
+          user.tutorAccessRevoked ||
+          user.suspendedAt ||
+          user.mergedIntoId ||
+          user.recoveryVoidedAt ||
+          user.schoolDeparture?.reason ||
+          user.tutor?.status !== "ACTIVE"
+        )
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "An active tutor account is required.",
+          });
         // Serialize against decisions, panel assignment, votes and scheduling.
         await lockEntity(tx, `interview:${input.id}`);
         const app = await tx.tutorApplication.findFirst({
           where: {
             id: input.id,
-            requestedTutorId: ctx.session.tutorId,
+            requestedTutorId: user.tutorId,
             type: { not: "INITIAL" },
           },
         });
@@ -171,20 +211,7 @@ export const qualificationApplicationRouter = createTRPCRouter({
             code: "NOT_FOUND",
             message: "Qualification request not found.",
           });
-        const user = await tx.user.findUniqueOrThrow({
-          where: { id: ctx.session.user.id },
-          include: { tutor: true },
-        });
-        if (
-          user.tutorId !== app.requestedTutorId ||
-          user.tutorAccessRevoked ||
-          user.suspendedAt ||
-          user.tutor?.status !== "ACTIVE"
-        )
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "An active tutor account is required.",
-          });
+        assertRequestProcessable(app);
         if (!["PENDING", "INTERVIEW"].includes(app.status))
           throw new TRPCError({
             code: "CONFLICT",

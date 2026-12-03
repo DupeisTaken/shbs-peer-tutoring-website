@@ -99,11 +99,11 @@ beforeEach(async () => {
   mail.send.mockReset().mockResolvedValue(undefined);
   for (const role of ["HEAD", "ADMIN", "COORDINATOR"] as const)
     await db.user.create({
-      data: { id: `intake-${role.toLowerCase()}`, name: role, email: `${role}@example.test`, role },
+      data: { emailVerifiedAt: new Date(), id: `intake-${role.toLowerCase()}`, name: role, email: `${role}@example.test`, role },
     });
   await db.user.createMany({ data: [
-    { id: "intake-suspended-admin", name: "Suspended Admin", email: "suspended-admin@example.test", role: "ADMIN", suspendedAt: new Date() },
-    { id: "intake-merged-admin", name: "Retired Admin", email: "merged-admin@example.test", role: "ADMIN", mergedIntoId: "intake-admin" },
+    { emailVerifiedAt: new Date(), id: "intake-suspended-admin", name: "Suspended Admin", email: "suspended-admin@example.test", role: "ADMIN", suspendedAt: new Date() },
+    { emailVerifiedAt: new Date(), id: "intake-merged-admin", name: "Retired Admin", email: "merged-admin@example.test", role: "ADMIN", mergedIntoId: "intake-admin" },
   ] });
   await db.policyDocument.create({
     data: {

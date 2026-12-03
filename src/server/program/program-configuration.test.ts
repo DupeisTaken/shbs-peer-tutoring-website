@@ -111,6 +111,7 @@ beforeEach(async () => {
         name: role,
         username: `review${role.toLowerCase()}`,
         email: `${role}@example.test`,
+        emailVerifiedAt: new Date(),
       },
     });
   await db.term.create({
@@ -595,6 +596,7 @@ it("retains original hidden names, enforces the current role and reserves neutra
       id: "mixed-role",
       role: "STUDENT",
       email: "mixed@example.test",
+      emailVerifiedAt: new Date(),
       firstName: "Original",
       lastName: "Person",
       preferredName: "Alias",

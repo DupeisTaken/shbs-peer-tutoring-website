@@ -40,7 +40,7 @@ beforeEach(async () => {
     ["head", "HEAD"], ["admin", "ADMIN"], ["other-admin", "ADMIN"],
     ["coordinator", "COORDINATOR"], ["other-coordinator", "COORDINATOR"], ["viewer", "VIEWER"], ["tutor", "TUTOR"],
   ] as const).map(([id, role]) => ({ id, role, username: id,
-    name: `Current ${id}`, email: `${id}@example.test` })) });
+    name: `Current ${id}`, email: `${id}@example.test`, emailVerifiedAt: new Date() })) });
   await db.term.create({ data: {
     name: "Identity review", schoolYear: "26-27", quarter: "Q1", active: true,
   } });
@@ -215,7 +215,11 @@ it("preserves untouched decision fingerprints but stales a queued decision after
   expect(JSON.stringify(before)).not.toContain("identityRevision");
   const request = await queued(() => caller("coordinator").admin.setApplicationStatus(decision));
   await caller("head").admin.correctApplicationIdentity(input);
-  const after = await proposalTargets(db, "admin.setApplicationStatus", superjson.serialize(decision));
+  const after = await proposalTargets(
+    db,
+    "admin.setApplicationStatus",
+    superjson.serialize({ id: app.id, status: "REJECTED" as const }),
+  );
   expect(JSON.stringify(after)).toContain('"identityRevision":1');
   expect(fingerprint(after)).not.toBe(fingerprint(before));
   await expect(caller("head").approval.decide({ id: request.id, approve: true, note: "Recheck corrected identity" }))
