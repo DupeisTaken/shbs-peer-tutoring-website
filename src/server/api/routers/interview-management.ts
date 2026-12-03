@@ -19,6 +19,7 @@ import {
   reviewInterviewCompletion,
   writeInterviewCompletion,
 } from "~/server/interview-hours";
+import { safeAuditSnapshot } from "~/server/audit/evidence";
 
 export const interviewManagementRouter = createTRPCRouter({
   // Counts/legacy history stay readable without fabricating service evidence.
@@ -217,206 +218,216 @@ export const interviewManagementRouter = createTRPCRouter({
                 { createdAt: input.sort === "CREATED_ASC" ? "asc" : "desc" },
                 { id: "desc" },
               ];
-      const [applications, total] = await Promise.all([
-        ctx.db.tutorApplication.findMany({
-          where,
-          // Imported/batched applications may share timestamps; offset pages need a total order.
-          orderBy,
-          take: pageSize,
-          skip: input.page * pageSize,
-          select: {
-            id: true,
-            name: true,
-            type: true,
-            updatedAt: true,
-            decisionComment: true,
-            promotedTutorId: true,
-            status: true,
-            invalidatedAt: true,
-            interviewAt: true,
-            subjectIntents: {
-              select: { subject: { select: { name: true } } },
-            },
-            interviewCompletedAt: true,
-            interviewDurationMin: true,
-            interviewers: {
+      return inTransaction(
+        ctx.db,
+        async (tx) => {
+          const [applications, total] = await Promise.all([
+            tx.tutorApplication.findMany({
+              where,
+              // Imported/batched applications may share timestamps; offset pages need a total order.
+              orderBy,
+              take: pageSize,
+              skip: input.page * pageSize,
               select: {
+                id: true,
+                name: true,
+                type: true,
+                updatedAt: true,
+                decisionComment: true,
+                promotedTutorId: true,
+                status: true,
+                invalidatedAt: true,
+                interviewAt: true,
+                subjectIntents: {
+                  select: { subject: { select: { name: true } } },
+                },
+                interviewCompletedAt: true,
+                interviewDurationMin: true,
+                interviewers: {
+                  select: {
+                    tutorId: true,
+                    attended: true,
+                    isHead: true,
+                    tutor: { select: { englishName: true } },
+                  },
+                },
+              },
+            }),
+            tx.tutorApplication.count({ where }),
+          ]);
+          const ids = applications.map((application) => application.id);
+          // Only metadata is selected here: account credentials and invitation/code secrets
+          // stay in their existing authorized management workflows.
+          const [codes, linkedTutors, pendingReviews] = await Promise.all([
+            tx.registrationCode.findMany({
+              where: { applicationId: { in: ids }, kind: "TUTOR" },
+              select: {
+                id: true,
+                code: true,
+                attempts: true,
+                applicationId: true,
                 tutorId: true,
-                attended: true,
-                isHead: true,
-                tutor: { select: { englishName: true } },
+                usedAt: true,
+                expiresAt: true,
+                createdAt: true,
               },
-            },
-          },
-        }),
-        ctx.db.tutorApplication.count({ where }),
-      ]);
-      const ids = applications.map((application) => application.id);
-      // Only metadata is selected here: account credentials and invitation/code secrets
-      // stay in their existing authorized management workflows.
-      const [codes, linkedTutors, pendingReviews] = await Promise.all([
-        ctx.db.registrationCode.findMany({
-          where: { applicationId: { in: ids }, kind: "TUTOR" },
-          select: {
-            id: true,
-            code: true,
-            attempts: true,
-            applicationId: true,
-            tutorId: true,
-            usedAt: true,
-            expiresAt: true,
-            createdAt: true,
-          },
-          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        }),
-        ctx.db.tutor.findMany({
-          where: {
-            OR: [
-              {
-                id: {
-                  in: applications.flatMap((a) =>
-                    a.promotedTutorId ? [a.promotedTutorId] : [],
-                  ),
-                },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            }),
+            tx.tutor.findMany({
+              where: {
+                OR: [
+                  {
+                    id: {
+                      in: applications.flatMap((a) =>
+                        a.promotedTutorId ? [a.promotedTutorId] : [],
+                      ),
+                    },
+                  },
+                  {
+                    registrationCodes: {
+                      some: { applicationId: { in: ids }, kind: "TUTOR" },
+                    },
+                  },
+                ],
               },
-              {
-                registrationCodes: {
-                  some: { applicationId: { in: ids }, kind: "TUTOR" },
-                },
-              },
-            ],
-          },
-          select: {
-            id: true,
-            status: true,
-            user: {
               select: {
-                emailVerifiedAt: true,
-                tutorAccessRevoked: true,
-                suspendedAt: true,
-                mergedIntoId: true,
+                id: true,
+                status: true,
+                user: {
+                  select: {
+                    emailVerifiedAt: true,
+                    tutorAccessRevoked: true,
+                    suspendedAt: true,
+                    mergedIntoId: true,
+                    recoveryVoidedAt: true,
+                  },
+                },
               },
-            },
-          },
-        }),
-        ctx.db.approvalRequest.findMany({
-          where: {
-            state: "PENDING",
-            operation: {
-              in: ["tutor.decideInterview", "interviewManagement.complete"],
-            },
-            OR: ids.map((id) => ({
-              payload: { path: ["json", "applicationId"], equals: id },
-            })),
-          },
-          select: { operation: true, payload: true },
-        }),
-      ]);
-      return {
-        applications: {
-          rows: applications.map(
-            ({ invalidatedAt, promotedTutorId, ...application }) => {
-              const pending = (operation: string) =>
-                pendingReviews.some(
-                  (review) =>
-                    review.operation === operation &&
-                    review.payload &&
-                    typeof review.payload === "object" &&
-                    !Array.isArray(review.payload) &&
-                    review.payload.json &&
-                    typeof review.payload.json === "object" &&
-                    !Array.isArray(review.payload.json) &&
-                    review.payload.json.applicationId === application.id,
-                );
-              const ownCodes = codes.filter(
-                (code) => code.applicationId === application.id,
-              );
-              // A stale explicit link must not silently select another person.
-              // Legacy codes recover identity only when all bindings agree.
-              const codeTutorIds = new Set(
-                ownCodes.flatMap((code) =>
-                  code.tutorId ? [code.tutorId] : [],
-                ),
-              );
-              const setupTutorId =
-                promotedTutorId ??
-                (codeTutorIds.size === 1 ? [...codeTutorIds][0] : null);
-              const tutor = linkedTutors.find((row) => row.id === setupTutorId);
-              const now = new Date();
-              const activeCode = ownCodes.find(
-                (code) =>
-                  !code.usedAt &&
-                  code.expiresAt > now &&
-                  (code.attempts ?? 0) < MAX_CODE_ATTEMPTS &&
-                  !!code.code?.trim(),
-              );
-              const usedCode = ownCodes.find((row) => !!row.usedAt);
-              const allExpired =
-                ownCodes.length > 0 &&
-                ownCodes.every((row) => row.expiresAt <= now);
-              const code = activeCode ?? usedCode ?? ownCodes[0];
-              const registered =
-                tutor?.status === "ACTIVE" &&
-                tutor.user?.emailVerifiedAt &&
-                !tutor.user.tutorAccessRevoked &&
-                !tutor.user.suspendedAt &&
-                !tutor.user.mergedIntoId;
-              const registration =
-                application.type !== "INITIAL"
-                  ? { state: "qualification" as const, href: null }
-                  : invalidatedAt ||
-                      application.status === "RECALLED" ||
-                      application.status === "REJECTED"
-                    ? { state: "notEligible" as const, href: null }
-                    : application.status !== "ACCEPTED"
-                      ? { state: "pendingDecision" as const, href: null }
-                      : registered
-                        ? {
-                            state: "setupAvailable" as const,
-                            href: tutorDirectoryHref(tutor.id),
-                          }
-                        : activeCode
-                          ? {
-                              state: "codeActive" as const,
-                              href: `/admin/registration-codes#registration-code-${activeCode.id}`,
-                            }
-                          : usedCode
+            }),
+            tx.approvalRequest.findMany({
+              where: {
+                state: "PENDING",
+                operation: {
+                  in: ["tutor.decideInterview", "interviewManagement.complete"],
+                },
+                OR: ids.map((id) => ({
+                  payload: { path: ["json", "applicationId"], equals: id },
+                })),
+              },
+              select: { operation: true, payload: true },
+            }),
+          ]);
+          return {
+            applications: {
+              rows: applications.map(
+                ({ invalidatedAt, promotedTutorId, ...application }) => {
+                  const pending = (operation: string) =>
+                    pendingReviews.some(
+                      (review) =>
+                        review.operation === operation &&
+                        review.payload &&
+                        typeof review.payload === "object" &&
+                        !Array.isArray(review.payload) &&
+                        review.payload.json &&
+                        typeof review.payload.json === "object" &&
+                        !Array.isArray(review.payload.json) &&
+                        review.payload.json.applicationId === application.id,
+                    );
+                  const ownCodes = codes.filter(
+                    (code) => code.applicationId === application.id,
+                  );
+                  // A stale explicit link must not silently select another person.
+                  // Legacy codes recover identity only when all bindings agree.
+                  const codeTutorIds = new Set(
+                    ownCodes.flatMap((code) =>
+                      code.tutorId ? [code.tutorId] : [],
+                    ),
+                  );
+                  const setupTutorId =
+                    promotedTutorId ??
+                    (codeTutorIds.size === 1 ? [...codeTutorIds][0] : null);
+                  const tutor = linkedTutors.find(
+                    (row) => row.id === setupTutorId,
+                  );
+                  const now = new Date();
+                  const activeCode = ownCodes.find(
+                    (code) =>
+                      !code.usedAt &&
+                      code.expiresAt > now &&
+                      (code.attempts ?? 0) < MAX_CODE_ATTEMPTS &&
+                      !!code.code?.trim(),
+                  );
+                  const usedCode = ownCodes.find((row) => !!row.usedAt);
+                  const allExpired =
+                    ownCodes.length > 0 &&
+                    ownCodes.every((row) => row.expiresAt <= now);
+                  const code = activeCode ?? usedCode ?? ownCodes[0];
+                  const registered =
+                    tutor?.status === "ACTIVE" &&
+                    tutor.user?.emailVerifiedAt &&
+                    !tutor.user.tutorAccessRevoked &&
+                    !tutor.user.suspendedAt &&
+                    !tutor.user.mergedIntoId &&
+                    !tutor.user.recoveryVoidedAt;
+                  const registration =
+                    application.type !== "INITIAL"
+                      ? { state: "qualification" as const, href: null }
+                      : invalidatedAt ||
+                          application.status === "RECALLED" ||
+                          application.status === "REJECTED"
+                        ? { state: "notEligible" as const, href: null }
+                        : application.status !== "ACCEPTED"
+                          ? { state: "pendingDecision" as const, href: null }
+                          : registered
                             ? {
-                                state: "codeUsed" as const,
-                                href: tutor
-                                  ? tutorDirectoryHref(tutor.id)
-                                  : `/admin/registration-codes#registration-code-${usedCode.id}`,
+                                state: "setupAvailable" as const,
+                                href: tutorDirectoryHref(tutor.id),
                               }
-                            : allExpired && code
+                            : activeCode
                               ? {
-                                  state: "codeExpired" as const,
-                                  href: tutor
-                                    ? tutorDirectoryHref(tutor.id)
-                                    : `/admin/registration-codes#registration-code-${code.id}`,
+                                  state: "codeActive" as const,
+                                  href: `/admin/registration-codes#registration-code-${activeCode.id}`,
                                 }
-                              : {
-                                  state: "followUp" as const,
-                                  href: tutor
-                                    ? tutorDirectoryHref(tutor.id)
-                                    : null,
-                                };
-              return {
-                ...application,
-                isInvalid: !!invalidatedAt,
-                registration,
-                // An old proposal remains review history after a direct decision;
-                // it cannot make the committed outcome look pending again.
-                pendingDecision:
-                  ["PENDING", "INTERVIEW"].includes(application.status) &&
-                  pending("tutor.decideInterview"),
-                pendingCompletion: pending("interviewManagement.complete"),
-              };
+                              : usedCode
+                                ? {
+                                    state: "codeUsed" as const,
+                                    href: tutor
+                                      ? tutorDirectoryHref(tutor.id)
+                                      : `/admin/registration-codes#registration-code-${usedCode.id}`,
+                                  }
+                                : allExpired && code
+                                  ? {
+                                      state: "codeExpired" as const,
+                                      href: tutor
+                                        ? tutorDirectoryHref(tutor.id)
+                                        : `/admin/registration-codes#registration-code-${code.id}`,
+                                    }
+                                  : {
+                                      state: "followUp" as const,
+                                      href: tutor
+                                        ? tutorDirectoryHref(tutor.id)
+                                        : null,
+                                    };
+                  return {
+                    ...application,
+                    isInvalid: !!invalidatedAt,
+                    registration,
+                    // An old proposal remains review history after a direct decision;
+                    // it cannot make the committed outcome look pending again.
+                    pendingDecision:
+                      ["PENDING", "INTERVIEW"].includes(application.status) &&
+                      pending("tutor.decideInterview"),
+                    pendingCompletion: pending("interviewManagement.complete"),
+                  };
+                },
+              ),
+              total,
+              pageSize,
             },
-          ),
-          total,
-          pageSize,
+          };
         },
-      };
+        { isolationLevel: "RepeatableRead" },
+      );
     }),
   qualify: adminProcedure
     .input(
@@ -428,9 +439,34 @@ export const interviewManagementRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const actor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            name: true,
+            username: true,
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (
+          !actor ||
+          actor.suspendedAt ||
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt ||
+          !["HEAD", "ADMIN"].includes(actor.role)
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Administrator access required.",
+          });
+        }
+        await lockCatalogue(tx);
         await tx.tutor.findUniqueOrThrow({ where: { id: input.tutorId } });
         await tx.subject.findUniqueOrThrow({ where: { id: input.subjectId } });
-        await lockCatalogue(tx);
         if (input.qualified)
           await approveQualification(
             tx,
@@ -442,9 +478,15 @@ export const interviewManagementRouter = createTRPCRouter({
           await tx.tutorQualification.deleteMany({
             where: { tutorId: input.tutorId, subjectId: input.subjectId },
           });
+        const actorName =
+          actor.name !== undefined || actor.username !== undefined
+            ? (actor.name ?? actor.username ?? null)
+            : (ctx.session.user.name ?? null);
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
+            userName: actorName,
+            operation: "interviewManagement.qualify",
             entity: "TutorQualification",
             entityId: input.tutorId,
             action: `${input.qualified ? "Confirmed" : "Removed"} subject qualification: ${input.subjectId}`,
@@ -460,11 +502,12 @@ export const interviewManagementRouter = createTRPCRouter({
         await assertFeatureEnabled(tx, "INTERVIEWS");
         await assertFeatureEnabled(tx, "SERVICE_HOURS");
         await lockUsernameNamespace(tx);
-        await lockApplicationReview(tx, input.applicationId);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         const actor = await tx.user.findUnique({
           where: { id: ctx.session.user.id },
           select: {
+            name: true,
+            username: true,
             role: true,
             suspendedAt: true,
             mergedIntoId: true,
@@ -484,6 +527,12 @@ export const interviewManagementRouter = createTRPCRouter({
             message:
               "Your current management authority changed. Reload before correcting interview service.",
           });
+        await lockCatalogue(tx);
+        await lockApplicationReview(tx, input.applicationId);
+        const actorName =
+          actor.name !== undefined || actor.username !== undefined
+            ? (actor.name ?? actor.username ?? null)
+            : (ctx.session.user.name ?? null);
         if (input.completedAt > new Date())
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -554,12 +603,26 @@ export const interviewManagementRouter = createTRPCRouter({
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
+            userName: actorName,
+            operation: "interviewManagement.complete",
             entity: "TutorApplication",
             entityId: input.applicationId,
             action: `Recorded interview hours: ${input.reason}`,
-            details: JSON.parse(
-              JSON.stringify({ before, after: input }),
-            ) as Prisma.InputJsonValue,
+            details: {
+              before: {
+                ...safeAuditSnapshot(before, "TutorApplication"),
+                interviewerTutorIds: before.interviewers
+                  .map((p) => p.tutorId)
+                  .sort(),
+              },
+              after: {
+                ...safeAuditSnapshot(input, "TutorApplication"),
+                attendedTutorIds: [...input.attendedTutorIds].sort(),
+                completedAt: input.completedAt.toISOString(),
+                durationMin: input.durationMin,
+              },
+              reason: input.reason,
+            },
           },
         });
         return { ok: true };

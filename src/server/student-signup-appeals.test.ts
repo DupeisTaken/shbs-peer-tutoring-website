@@ -100,6 +100,7 @@ beforeEach(async () => {
         email: role.toLowerCase() + "@example.test",
         username: role.toLowerCase(),
         name: role,
+        emailVerifiedAt: new Date(),
       },
     });
 });

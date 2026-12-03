@@ -116,12 +116,12 @@ beforeEach(async () => {
   });
   await db.user.createMany({
     data: [
-      {
+      { emailVerifiedAt: new Date(),
         id: "integrity-head",
         email: "integrity-head@example.test",
         role: "HEAD",
       },
-      {
+      { emailVerifiedAt: new Date(),
         id: "integrity-user",
         email: "integrity-user@example.test",
         role: "TUTOR",
@@ -683,7 +683,7 @@ it("attendance flags stale catalogue defaults read before a waiting slot edit an
 
 async function coordinatorCaller() {
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "integrity-coordinator",
       email: "integrity-coordinator@example.test",
       role: "COORDINATOR",

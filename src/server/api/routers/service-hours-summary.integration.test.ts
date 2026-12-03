@@ -93,7 +93,7 @@ async function session(
 beforeAll(async () => {
   await cleanup();
   await db.user.createMany({
-    data: ["HEAD", "VIEWER"].map((role) => ({
+    data: ["HEAD", "VIEWER"].map((role) => ({ emailVerifiedAt: new Date(),
       id: id(role),
       email: `${prefix}${role.toLowerCase()}@example.test`,
       role: role as "HEAD" | "VIEWER",

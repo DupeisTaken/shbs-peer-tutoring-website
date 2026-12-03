@@ -1,5 +1,6 @@
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { createHash } from "node:crypto";
+import { Prisma } from "../../../../generated/prisma";
 import { accountHistoryIds, accountHistoryReaderId } from "~/server/account-history";
 import { withHistoryReadMutation } from "~/server/history-access-generation";
 import { z } from "zod";
@@ -9,7 +10,13 @@ import {
   protectedProcedure,
   adminOnlyProcedure,
 } from "~/server/api/trpc";
-import { inTransaction, lockEntity } from "~/server/transactions";
+import {
+  inTransaction,
+  lockEntity,
+  type DomainDb,
+  type TransactionDb,
+} from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { notifyUsers } from "~/server/notifications/create";
 import { rateLimit } from "~/server/rate-limit";
 import {
@@ -23,6 +30,9 @@ import {
   eligibleMessageRecipients,
   eligibleSessionMessageRecipients,
 } from "~/server/messaging-permissions";
+import { staleConflict } from "~/server/concurrency";
+import { lockSessionPlanning } from "~/server/session-planning";
+import { lockActivePlanningUsers } from "~/server/session-planning/source-locks";
 
 import { MESSAGING_ADMIN_OPERATIONS } from "~/lib/approval-policy";
 
@@ -32,6 +42,121 @@ const supervisorProcedure = adminOnlyProcedure.use(({ path, type, next }) => {
     throw new TRPCError({ code: "FORBIDDEN" });
   return next();
 });
+
+async function assertLiveSupervisor(tx: TransactionDb, actorId: string) {
+  const actor = await tx.user.findUnique({
+    where: { id: actorId },
+    select: {
+      name: true,
+      username: true,
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
+  });
+  if (
+    !actor ||
+    !["HEAD", "ADMIN"].includes(actor.role) ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt
+  ) {
+    throw new TRPCError({ code: "FORBIDDEN" });
+  }
+  return actor;
+}
+
+async function checkMessageSendIdempotency(
+  tx: TransactionDb,
+  senderId: string,
+  clientKey: string,
+  recipients: string[],
+  body: string,
+  hash: string,
+  supervisable: boolean,
+) {
+  await lockEntity(tx, `dm:${senderId}`);
+  const old = await tx.messageBatch.findUnique({
+    where: {
+      senderId_clientKey: {
+        senderId,
+        clientKey,
+      },
+    },
+  });
+  if (old) {
+    if (old.payloadHash !== hash)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This send was already used for a different message.",
+      });
+    return { ok: true as const, count: old.count };
+  }
+  const legacy = await tx.directMessage.findUnique({
+    where: {
+      senderId_clientKey: {
+        senderId,
+        clientKey,
+      },
+    },
+  });
+  if (legacy) {
+    if (
+      recipients.length !== 1 ||
+      legacy.recipientId !== recipients[0] ||
+      legacy.body !== body
+    )
+      throw new TRPCError({ code: "CONFLICT" });
+    return { ok: true as const, count: 1 };
+  }
+  if (!supervisable)
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Refresh Messages and review the supervision notice before sending a new message.",
+    });
+  return null;
+}
+
+async function lockMessageSendParticipants(
+  tx: TransactionDb,
+  senderId: string,
+  recipients: string[],
+) {
+  // Row-level FOR SHARE locks in deterministic sorted order serialize against
+  // concurrent role/permission/restriction edits without global table locks.
+  const involvedUserIds = [...new Set([senderId, ...recipients])].sort();
+  const lockedUsers = await tx.$queryRaw<{ id: string; role: string }[]>`
+    SELECT id, role FROM "User"
+    WHERE id = ANY(${involvedUserIds}::text[])
+    ORDER BY id FOR SHARE
+  `;
+  const senderRow = lockedUsers.find((u) => u.id === senderId);
+  const permissionScopes = [
+    `USER:${senderId}`,
+    ...(senderRow ? [`ROLE:${senderRow.role}`] : []),
+  ].sort();
+  // Shared advisory locks fence phantom-row inserts on MessagePermission
+  // and MessageRestriction in deterministic sorted order matching writers.
+  const advisoryLockKeys = [
+    ...permissionScopes.map((scope) => `message-permission:${scope}`),
+    ...involvedUserIds.map((uid) => `message-restriction:${uid}`),
+  ].sort();
+  for (const key of advisoryLockKeys) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${key}, 0))`;
+  }
+  await tx.$queryRaw`
+    SELECT scope FROM "MessagePermission"
+    WHERE scope = ANY(${permissionScopes}::text[])
+    ORDER BY scope FOR SHARE
+  `;
+  await tx.$queryRaw`
+    SELECT "userId" FROM "MessageRestriction"
+    WHERE "userId" = ANY(${involvedUserIds}::text[])
+    ORDER BY "userId" FOR SHARE
+  `;
+}
 const pageInput = z
   .object({
     page: z.number().int().min(0).max(10000).default(0),
@@ -63,94 +188,183 @@ const personSearch = (search: string) =>
     : {};
 const reasonInput = z.string().trim().min(5).max(1000);
 
+async function fetchInboxPage(
+  db: DomainDb,
+  userId: string,
+  input: z.infer<typeof pageInput>,
+) {
+  return inTransaction(
+    db,
+    async (tx) => {
+      const [ownIds, eligible] = await Promise.all([
+        accountHistoryIds(tx, userId),
+        input.sessionCohortId
+          ? eligibleSessionMessageRecipients(tx, userId, input.sessionCohortId, {
+              readOnly: true,
+            })
+          : eligibleMessageRecipients(tx, userId),
+      ]);
+      let messageWhere: Prisma.DirectMessageWhereInput = {
+        OR: [{ senderId: { in: ownIds } }, { recipientId: { in: ownIds } }],
+      };
+      if (input.sessionCohortId) {
+        const cohortUsers = await tx.user.findMany({
+          where: eligible,
+          select: { id: true },
+        });
+        const peerIds = [
+          ...new Set(
+            (
+              await Promise.all(
+                cohortUsers.map((person) => accountHistoryIds(tx, person.id)),
+              )
+            ).flat(),
+          ),
+        ];
+        if (!peerIds.length) {
+          return { rows: [], more: false };
+        }
+        messageWhere = {
+          OR: [
+            { senderId: { in: ownIds }, recipientId: { in: peerIds } },
+            { senderId: { in: peerIds }, recipientId: { in: ownIds } },
+          ],
+        };
+      }
+      const rawRows = await tx.directMessage.findMany({
+        where: messageWhere,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 31,
+        skip: input.page * 30,
+      });
+      const more = rawRows.length > 30;
+      const rows = rawRows.slice(0, 30);
+      const ids = [...new Set(rows.flatMap((r) => [r.senderId, r.recipientId]))];
+      const people = ids.length
+        ? await tx.user.findMany({
+            where: { id: { in: ids } },
+            select: peopleSelect,
+          })
+        : [];
+      const replyDestinations = new Map(
+        await Promise.all(
+          people.map(
+            async (person) =>
+              [person.id, await accountHistoryReaderId(tx, person.id)] as const,
+          ),
+        ),
+      );
+      const replyIds = [
+        ...new Set(
+          [...replyDestinations.values()].filter(
+            (id): id is string => id !== null,
+          ),
+        ),
+      ];
+      const replyable = replyIds.length
+        ? await tx.user.findMany({
+            where: { AND: [eligible, { id: { in: replyIds } }] },
+            select: { id: true, name: true, username: true, role: true },
+          })
+        : [];
+      const canReply = new Set(replyable.map((p) => p.id));
+      const replyPeople = new Map(replyable.map((person) => [person.id, person]));
+      const names = new Map(people.map((p) => [p.id, p]));
+      const accountIdentity = (id: string) => {
+        if (!names.has(id)) {
+          return { label: null, status: "deleted" as const };
+        }
+        const person = names.get(id)!;
+        const displayName = person.name?.trim();
+        if (displayName) {
+          return { label: displayName, status: "active" as const };
+        }
+        const username = person.username?.trim();
+        if (username) {
+          return { label: username, status: "active" as const };
+        }
+        return { label: null, status: "unnamed" as const };
+      };
+      // Never serialize the batch key or original hidden content into a participant response.
+      return {
+        more,
+        rows: rows.map((r) => {
+          const sender = accountIdentity(r.senderId);
+          const recipient = accountIdentity(r.recipientId);
+          return {
+            id: r.id,
+            senderId: r.senderId,
+            replyRecipientId: replyDestinations.get(r.senderId) ?? null,
+            replyRecipient:
+              replyPeople.get(replyDestinations.get(r.senderId) ?? "") ?? null,
+            recipientId: r.recipientId,
+            body: r.hiddenAt ? null : r.body,
+            hiddenAt: r.hiddenAt,
+            supervisable: r.supervisable,
+            createdAt: r.createdAt,
+            readAt: r.readAt,
+            incoming: ownIds.includes(r.recipientId),
+            sender: sender.label,
+            senderStatus: sender.status,
+            senderUsername: names.get(r.senderId)?.username ?? null,
+            senderRole: names.get(r.senderId)?.role ?? null,
+            recipient: recipient.label,
+            recipientStatus: recipient.status,
+            canReply: canReply.has(replyDestinations.get(r.senderId) ?? ""),
+          };
+        }),
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
+
 export const messagingRouter = createTRPCRouter({
-  permission: protectedProcedure.query(async ({ ctx }) => {
-    const { groups, source, restricted } = await effectiveMessagePermission(
+  permission: protectedProcedure.query(async ({ ctx }) =>
+    inTransaction(
       ctx.db,
-      ctx.session.user.id,
-    );
-    return { groups, source, restricted };
-  }),
+      async (tx) => {
+        const { groups, source, restricted } = await effectiveMessagePermission(
+          tx,
+          ctx.session.user.id,
+        );
+        return { groups, source, restricted };
+      },
+      { isolationLevel: "RepeatableRead" },
+    ),
+  ),
   recipients: protectedProcedure
     .input(searchInput)
-    .query(async ({ ctx, input }) => {
-      const allowed = input.sessionCohortId
-        ? await eligibleSessionMessageRecipients(
-            ctx.db,
-            ctx.session.user.id,
-            input.sessionCohortId,
-          )
-        : await eligibleMessageRecipients(ctx.db, ctx.session.user.id);
-      const rows = await ctx.db.user.findMany({
-        where: { AND: [allowed, personSearch(input.search)] },
-        select: peopleSelect,
-        orderBy: [{ name: "asc" }, { id: "asc" }],
-        take: 51,
-        skip: input.page * 50,
-      });
-      return { people: rows.slice(0, 50), more: rows.length > 50 };
-    }),
-  inbox: protectedProcedure.input(pageInput).query(async ({ ctx, input }) => {
-    const ownIds = await accountHistoryIds(ctx.db, ctx.session.user.id);
-    const rows = await ctx.db.directMessage.findMany({
-      where: {
-        OR: [{ senderId: { in: ownIds } }, { recipientId: { in: ownIds } }],
-      },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: 30,
-      skip: input.page * 30,
-    });
-    const ids = [...new Set(rows.flatMap((r) => [r.senderId, r.recipientId]))];
-    const [people, eligible] = await Promise.all([
-      ctx.db.user.findMany({
-        where: { id: { in: ids } },
-        select: peopleSelect,
-      }),
-      input.sessionCohortId
-        ? eligibleSessionMessageRecipients(
-            ctx.db,
-            ctx.session.user.id,
-            input.sessionCohortId,
-          )
-        : eligibleMessageRecipients(ctx.db, ctx.session.user.id),
-    ]);
-    const replyDestinations = new Map(await Promise.all(people.map(async (person) =>
-      [person.id, await accountHistoryReaderId(ctx.db, person.id)] as const,
-    )));
-    const replyIds = [...new Set([...replyDestinations.values()].filter((id): id is string => id !== null))];
-    const replyable = await ctx.db.user.findMany({
-      where: { AND: [eligible, { id: { in: replyIds } }] },
-      select: { id: true, name: true, username: true, role: true },
-    });
-    const canReply = new Set(replyable.map((p) => p.id));
-    const replyPeople = new Map(replyable.map((person) => [person.id, person]));
-    const names = new Map(people.map((p) => [p.id, p]));
-    // Never serialize the batch key or original hidden content into a participant response.
-    return rows.map((r) => ({
-      id: r.id,
-      senderId: r.senderId,
-      replyRecipientId: replyDestinations.get(r.senderId) ?? null,
-      replyRecipient: replyPeople.get(replyDestinations.get(r.senderId) ?? "") ?? null,
-      recipientId: r.recipientId,
-      body: r.hiddenAt ? null : r.body,
-      hiddenAt: r.hiddenAt,
-      supervisable: r.supervisable,
-      createdAt: r.createdAt,
-      readAt: r.readAt,
-      incoming: ownIds.includes(r.recipientId),
-      sender:
-        names.get(r.senderId)?.name ??
-        names.get(r.senderId)?.username ??
-        "Deleted account",
-      senderUsername: names.get(r.senderId)?.username ?? null,
-      senderRole: names.get(r.senderId)?.role ?? null,
-      recipient:
-        names.get(r.recipientId)?.name ??
-        names.get(r.recipientId)?.username ??
-        "Deleted account",
-      canReply: canReply.has(replyDestinations.get(r.senderId) ?? ""),
-    }));
-  }),
+    .query(async ({ ctx, input }) =>
+      inTransaction(
+        ctx.db,
+        async (tx) => {
+          const allowed = input.sessionCohortId
+            ? await eligibleSessionMessageRecipients(
+                tx,
+                ctx.session.user.id,
+                input.sessionCohortId,
+                { readOnly: true },
+              )
+            : await eligibleMessageRecipients(tx, ctx.session.user.id);
+          const rows = await tx.user.findMany({
+            where: { AND: [allowed, personSearch(input.search)] },
+            select: peopleSelect,
+            orderBy: [{ name: "asc" }, { id: "asc" }],
+            take: 51,
+            skip: input.page * 50,
+          });
+          return { people: rows.slice(0, 50), more: rows.length > 50 };
+        },
+        { isolationLevel: "RepeatableRead" },
+      ),
+    ),
+  inbox: protectedProcedure
+    .input(pageInput)
+    .query(async ({ ctx, input }) => (await fetchInboxPage(ctx.db, ctx.session.user.id, input)).rows),
+  inboxPage: protectedProcedure
+    .input(pageInput)
+    .query(({ ctx, input }) => fetchInboxPage(ctx.db, ctx.session.user.id, input)),
   send: protectedProcedure
     .input(
       z
@@ -193,6 +407,41 @@ export const messagingRouter = createTRPCRouter({
           }),
         )
         .digest("hex");
+      // Check committed idempotency receipts before deducting from the rate limit
+      // so lost-response retries never consume send quota.
+      const existingBatch = await ctx.db.messageBatch.findUnique({
+        where: {
+          senderId_clientKey: {
+            senderId: ctx.session.user.id,
+            clientKey: input.clientKey,
+          },
+        },
+      });
+      if (existingBatch) {
+        if (existingBatch.payloadHash !== hash)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This send was already used for a different message.",
+          });
+        return { ok: true, count: existingBatch.count };
+      }
+      const existingLegacy = await ctx.db.directMessage.findUnique({
+        where: {
+          senderId_clientKey: {
+            senderId: ctx.session.user.id,
+            clientKey: input.clientKey,
+          },
+        },
+      });
+      if (existingLegacy) {
+        if (
+          recipients.length !== 1 ||
+          existingLegacy.recipientId !== recipients[0] ||
+          existingLegacy.body !== input.body
+        )
+          throw new TRPCError({ code: "CONFLICT" });
+        return { ok: true, count: 1 };
+      }
       if (
         !rateLimit(`dm:${ctx.session.user.id}`, { max: 30, windowMs: 60000 }).ok
       )
@@ -201,58 +450,48 @@ export const messagingRouter = createTRPCRouter({
           message: "Please wait before sending more messages.",
         });
       return inTransaction(ctx.db, async (tx) => {
-        await lockEntity(tx, `dm:${ctx.session.user.id}`);
-        const old = await tx.messageBatch.findUnique({
-          where: {
-            senderId_clientKey: {
-              senderId: ctx.session.user.id,
-              clientKey: input.clientKey,
-            },
-          },
-        });
-        if (old) {
-          if (old.payloadHash !== hash)
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "This send was already used for a different message.",
-            });
-          return { ok: true, count: old.count };
+        let allowed: Prisma.UserWhereInput;
+        if (input.sessionCohortId) {
+          // Match canonical scheduling lock order (program:period -> username-namespace
+          // -> User rows -> planned-room-schedule -> session-planning) when cohort-scoped.
+          await lockEntity(tx, "program:period");
+          await lockUsernameNamespace(tx);
+          const replay = await checkMessageSendIdempotency(
+            tx,
+            ctx.session.user.id,
+            input.clientKey,
+            recipients,
+            input.body,
+            hash,
+            supervisable,
+          );
+          if (replay) return replay;
+          await lockActivePlanningUsers(tx, [
+            ctx.session.user.id,
+            ...recipients,
+          ]);
+          await lockMessageSendParticipants(tx, ctx.session.user.id, recipients);
+          await lockSessionPlanning(tx);
+          allowed = await eligibleSessionMessageRecipients(
+            tx,
+            ctx.session.user.id,
+            input.sessionCohortId,
+            { prelockedUsers: true },
+          );
+        } else {
+          const replay = await checkMessageSendIdempotency(
+            tx,
+            ctx.session.user.id,
+            input.clientKey,
+            recipients,
+            input.body,
+            hash,
+            supervisable,
+          );
+          if (replay) return replay;
+          await lockMessageSendParticipants(tx, ctx.session.user.id, recipients);
+          allowed = await eligibleMessageRecipients(tx, ctx.session.user.id);
         }
-        const legacy = await tx.directMessage.findUnique({
-          where: {
-            senderId_clientKey: {
-              senderId: ctx.session.user.id,
-              clientKey: input.clientKey,
-            },
-          },
-        });
-        if (legacy) {
-          if (
-            recipients.length !== 1 ||
-            legacy.recipientId !== recipients[0] ||
-            legacy.body !== input.body
-          )
-            throw new TRPCError({ code: "CONFLICT" });
-          return { ok: true, count: 1 };
-        }
-        if (!supervisable)
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message:
-              "Refresh Messages and review the supervision notice before sending a new message.",
-          });
-        // Short shared locks prevent a concurrent role/assignment/policy change from committing
-        // between eligibility validation and delivery. No external I/O occurs under these locks.
-        await tx.$executeRaw`LOCK TABLE "User", "MessagePermission", "MessageRestriction", "Pairing", "PairingTutee", "Term", "StudentProfileOwnership", "MessageTutorAssignment" IN SHARE MODE`;
-        if (input.sessionCohortId)
-          await tx.$executeRaw`LOCK TABLE "SessionPlan", "SessionPlanCohort", "SessionPlanParticipant", "Tutor", "Tutee", "SchoolDeparture" IN SHARE MODE`;
-        const allowed = input.sessionCohortId
-          ? await eligibleSessionMessageRecipients(
-              tx,
-              ctx.session.user.id,
-              input.sessionCohortId,
-            )
-          : await eligibleMessageRecipients(tx, ctx.session.user.id);
         const people = await tx.user.findMany({
           where: { AND: [allowed, { id: { in: recipients } }] },
           select: peopleSelect,
@@ -328,18 +567,25 @@ export const messagingRouter = createTRPCRouter({
     const rows = await ctx.db.messagePermission.findMany({
       where: { scope: { startsWith: "ROLE:" } },
     });
-    return MESSAGE_ROLES.map((role) => ({
-      role,
-      groups:
-        rows.find((r) => r.scope === `ROLE:${role}`)?.groups ??
-        defaultMessageGroups(role),
-    }));
+    return MESSAGE_ROLES.map((role) => {
+      const row = rows.find((r) => r.scope === `ROLE:${role}`);
+      return {
+        role,
+        groups: row?.groups ?? defaultMessageGroups(role),
+        updatedAt: row?.updatedAt ?? null,
+      };
+    });
   }),
   permissionUsers: supervisorProcedure
     .input(searchInput)
     .query(async ({ ctx, input }) => {
       const rows = await ctx.db.user.findMany({
-        where: personSearch(input.search),
+        where: {
+          AND: [
+            { mergedIntoId: null, recoveryVoidedAt: null },
+            personSearch(input.search),
+          ],
+        },
         select: peopleSelect,
         orderBy: [{ name: "asc" }, { id: "asc" }],
         take: 51,
@@ -349,16 +595,29 @@ export const messagingRouter = createTRPCRouter({
     }),
   userPermission: supervisorProcedure
     .input(z.object({ userId: z.string() }))
-    .query(async ({ ctx, input }) => {
-      const p = await effectiveMessagePermission(ctx.db, input.userId);
-      return {
-        groups: p.groups,
-        source: p.source,
-        restricted: p.restricted,
-        suspended: Boolean(p.user.suspendedAt),
-        role: p.user.role,
-      };
-    }),
+    .query(async ({ ctx, input }) =>
+      inTransaction(
+        ctx.db,
+        async (tx) => {
+          const [p, override] = await Promise.all([
+            effectiveMessagePermission(tx, input.userId),
+            tx.messagePermission.findUnique({
+              where: { scope: `USER:${input.userId}` },
+              select: { updatedAt: true },
+            }),
+          ]);
+          return {
+            groups: p.groups,
+            source: p.source,
+            restricted: p.restricted,
+            suspended: Boolean(p.user.suspendedAt),
+            role: p.user.role,
+            updatedAt: override?.updatedAt ?? null,
+          };
+        },
+        { isolationLevel: "RepeatableRead" },
+      ),
+    ),
   setPermission: supervisorProcedure
     .input(
       z.object({
@@ -371,6 +630,7 @@ export const messagingRouter = createTRPCRouter({
           .max(MESSAGE_GROUPS.length)
           .nullable(),
         reason: reasonInput,
+        expectedUpdatedAt: z.coerce.date().nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -379,7 +639,14 @@ export const messagingRouter = createTRPCRouter({
           input.target.type === "ROLE"
             ? `ROLE:${input.target.role}`
             : `USER:${input.target.userId}`;
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockEntity(tx, `message-permission:${scope}`);
+        const supervisor = await assertLiveSupervisor(tx, ctx.session.user.id);
+        const actorName =
+          supervisor.name !== undefined || supervisor.username !== undefined
+            ? (supervisor.name ?? supervisor.username ?? null)
+            : (ctx.session.user.name ?? null);
         if (
           input.target.type === "USER" &&
           !(await tx.user.findUnique({ where: { id: input.target.userId } }))
@@ -388,6 +655,11 @@ export const messagingRouter = createTRPCRouter({
         const before = await tx.messagePermission.findUnique({
           where: { scope },
         });
+        if (input.expectedUpdatedAt !== undefined) {
+          const actualMs = before?.updatedAt?.getTime() ?? null;
+          const expectedMs = input.expectedUpdatedAt?.getTime() ?? null;
+          if (actualMs !== expectedMs) staleConflict();
+        }
         const groups =
           input.groups === null ? null : [...new Set(input.groups)];
         if (groups === null)
@@ -401,7 +673,7 @@ export const messagingRouter = createTRPCRouter({
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
+            userName: actorName,
             action: "Changed messaging permissions",
             entity: "MessagePermission",
             entityId: scope,
@@ -428,99 +700,88 @@ export const messagingRouter = createTRPCRouter({
           .optional(),
       }),
     )
-    .query(async ({ ctx, input }) => {
-      const people = input.search
-        ? await ctx.db.user.findMany({
-            where: personSearch(input.search),
-            select: { id: true },
-          })
-        : [];
-      const rows = await ctx.db.directMessage.findMany({
-        where: {
-          supervisable: true,
-          ...(input.visibility === "ALL"
-            ? {}
-            : {
-                hiddenAt: input.visibility === "HIDDEN" ? { not: null } : null,
-              }),
-          AND: [
-            ...(input.search
-              ? [
-                  {
-                    OR: [
-                      {
-                        body: {
-                          contains: input.search,
-                          mode: "insensitive" as const,
-                        },
-                      },
-                      { senderId: { in: people.map((p) => p.id) } },
-                      { recipientId: { in: people.map((p) => p.id) } },
-                    ],
-                  },
-                ]
-              : []),
-            ...(input.participantId
-              ? [
-                  {
-                    OR: [
-                      { senderId: input.participantId },
-                      { recipientId: input.participantId },
-                    ],
-                  },
-                ]
-              : []),
-            ...(input.conversation
-              ? [
-                  {
-                    OR: [
-                      {
-                        senderId: input.conversation.first,
-                        recipientId: input.conversation.second,
-                      },
-                      {
-                        senderId: input.conversation.second,
-                        recipientId: input.conversation.first,
-                      },
-                    ],
-                  },
-                ]
-              : []),
-          ],
+    .query(async ({ ctx, input }) =>
+      inTransaction(
+        ctx.db,
+        async (tx) => {
+          const conditions: Prisma.Sql[] = [Prisma.sql`m.supervisable = true`];
+          if (input.visibility === "HIDDEN") {
+            conditions.push(Prisma.sql`m."hiddenAt" IS NOT NULL`);
+          } else if (input.visibility === "VISIBLE") {
+            conditions.push(Prisma.sql`m."hiddenAt" IS NULL`);
+          }
+          if (input.search) {
+            const pattern = `%${input.search.replace(/[!%_]/g, "!$&")}%`;
+            conditions.push(
+              Prisma.sql`(
+                m.body ILIKE ${pattern} ESCAPE '!'
+                OR EXISTS (
+                  SELECT 1 FROM "User" u
+                  WHERE (u.id = m."senderId" OR u.id = m."recipientId")
+                    AND (u.name ILIKE ${pattern} ESCAPE '!' OR u.username ILIKE ${pattern} ESCAPE '!')
+                )
+              )`,
+            );
+          }
+          if (input.participantId) {
+            conditions.push(
+              Prisma.sql`(m."senderId" = ${input.participantId} OR m."recipientId" = ${input.participantId})`,
+            );
+          }
+          if (input.conversation) {
+            const { first, second } = input.conversation;
+            conditions.push(
+              Prisma.sql`(
+                (m."senderId" = ${first} AND m."recipientId" = ${second})
+                OR (m."senderId" = ${second} AND m."recipientId" = ${first})
+              )`,
+            );
+          }
+          const rows = await tx.$queryRaw<
+            {
+              id: string;
+              senderId: string;
+              recipientId: string;
+              createdAt: Date;
+              hiddenAt: Date | null;
+            }[]
+          >`
+            SELECT m.id, m."senderId", m."recipientId", m."createdAt", m."hiddenAt"
+            FROM "DirectMessage" m
+            WHERE ${Prisma.join(conditions, " AND ")}
+            ORDER BY m."createdAt" DESC, m.id DESC
+            LIMIT 31 OFFSET ${input.page * 30}
+          `;
+          const pageRows = rows.slice(0, 30);
+          const participantIds = [
+            ...new Set(pageRows.flatMap((r) => [r.senderId, r.recipientId])),
+          ];
+          const names = participantIds.length
+            ? await tx.user.findMany({
+                where: { id: { in: participantIds } },
+                select: peopleSelect,
+              })
+            : [];
+          return {
+            more: rows.length > 30,
+            rows: pageRows.map((r) => ({
+              ...r,
+              sender: names.find((n) => n.id === r.senderId),
+              recipient: names.find((n) => n.id === r.recipientId),
+            })),
+          };
         },
-        select: {
-          id: true,
-          senderId: true,
-          recipientId: true,
-          createdAt: true,
-          hiddenAt: true,
-        },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 31,
-        skip: input.page * 30,
-      });
-      const names = await ctx.db.user.findMany({
-        where: {
-          id: {
-            in: [...new Set(rows.flatMap((r) => [r.senderId, r.recipientId]))],
-          },
-        },
-        select: peopleSelect,
-      });
-      return {
-        more: rows.length > 30,
-        rows: rows.slice(0, 30).map((r) => ({
-          ...r,
-          sender: names.find((n) => n.id === r.senderId),
-          recipient: names.find((n) => n.id === r.recipientId),
-        })),
-      };
-    }),
+        { isolationLevel: "RepeatableRead" },
+      ),
+    ),
   // Opening content is an explicit audited review. It never updates participant readAt.
   review: supervisorProcedure
     .input(z.object({ id: z.string(), reason: reasonInput }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        await assertLiveSupervisor(tx, ctx.session.user.id);
         const message = await tx.directMessage.findFirst({
           where: { id: input.id, supervisable: true },
           select: {
@@ -567,7 +828,14 @@ export const messagingRouter = createTRPCRouter({
     .input(z.object({ id: z.string(), hide: z.boolean(), reason: reasonInput }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockEntity(tx, `message-moderation:${input.id}`);
+        const supervisor = await assertLiveSupervisor(tx, ctx.session.user.id);
+        const actorName =
+          supervisor.name !== undefined || supervisor.username !== undefined
+            ? (supervisor.name ?? supervisor.username ?? null)
+            : (ctx.session.user.name ?? null);
         const message = await tx.directMessage.findFirst({
           where: { id: input.id, supervisable: true },
         });
@@ -589,7 +857,7 @@ export const messagingRouter = createTRPCRouter({
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
+            userName: actorName,
             action,
             entity: "DirectMessage",
             entityId: message.id,
@@ -610,7 +878,14 @@ export const messagingRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockEntity(tx, `message-restriction:${input.userId}`);
+        const supervisor = await assertLiveSupervisor(tx, ctx.session.user.id);
+        const actorName =
+          supervisor.name !== undefined || supervisor.username !== undefined
+            ? (supervisor.name ?? supervisor.username ?? null)
+            : (ctx.session.user.name ?? null);
         if (!(await tx.user.findUnique({ where: { id: input.userId } })))
           throw new TRPCError({ code: "NOT_FOUND" });
         const old = await tx.messageRestriction.findUnique({
@@ -635,7 +910,7 @@ export const messagingRouter = createTRPCRouter({
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
+            userName: actorName,
             action,
             entity: "MessageRestriction",
             entityId: input.userId,

@@ -51,7 +51,7 @@ beforeEach(async () => {
       " CASCADE",
   );
   await db.user.createMany({
-    data: Object.entries(accounts).map(([actor, account]) => ({
+    data: Object.entries(accounts).map(([actor, account]) => ({ emailVerifiedAt: new Date(),
       ...account,
       email: `audit-icu-${actor}@example.test`,
       name: "Synthetic ICU audit",

@@ -15,7 +15,7 @@ afterAll(() => db.$disconnect());
 
 it.each(["HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW", "VIEWER"] as const)(
   "limits suspended %s sessions to their identity, suspension and appeal", async (role) => {
-    await db.user.create({ data: { id: "suspended", email: "suspended@example.test", name: "Suspended", role, suspendedAt: new Date(), suspendedReason: "Review pending" } });
+    await db.user.create({ data: { emailVerifiedAt: new Date(), id: "suspended", email: "suspended@example.test", name: "Suspended", role, suspendedAt: new Date(), suspendedReason: "Review pending" } });
     const session: Session = { user: { id: "suspended" }, role, tutorId: null, expires: "2099-01-01" };
     const caller = createCaller({ db, session, headers: new Headers() });
     expect(await caller.account.me()).toMatchObject({ id: "suspended" });

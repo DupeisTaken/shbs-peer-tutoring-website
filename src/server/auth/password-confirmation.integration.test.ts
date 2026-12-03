@@ -29,7 +29,7 @@ const caller = (id = userId) => createCaller({
 beforeEach(async () => {
   guardDatabase();
   userId = `${prefix}${++serial}`;
-  await db.user.create({ data: {
+  await db.user.create({ data: { emailVerifiedAt: new Date(),
     id: userId, email: `${userId}@example.test`, username: userId,
     role: "VIEWER", passwordHash: passwords.hashPassword(password), twoFactorEnabled: true,
   } });
@@ -104,7 +104,7 @@ it("keeps the same account budget after handle changes while preserving sign-in 
   await expect(verifySigninPassword(renamed, password, "school-ip"))
     .resolves.toMatchObject({ ok: true, user: { id: userId } });
   const peer = `${userId}-peer`;
-  await db.user.create({ data: {
+  await db.user.create({ data: { emailVerifiedAt: new Date(),
     id: peer, email: `${peer}@example.test`, role: "VIEWER", passwordHash: passwords.hashPassword(password),
   } });
   await expect(caller(peer).account.setTwoFactorEnabled({ enabled: false, currentPassword: password }))

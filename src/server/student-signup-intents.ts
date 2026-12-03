@@ -277,10 +277,11 @@ export async function stageStudentSignupIntent(
         tx,
         { ...recoveryDraft, surveyId: row.id },
         { id: submittedByUserId },
+        { prelockedProfile: true },
       );
     }
     return { intent, prior: null };
-  });
+  }, recoveryDraft ? { isolationLevel: "Serializable" } : undefined);
   if (result.prior) return result.prior;
   const intent = result.intent;
   const sent = await sendStudentSignupIntent(db, intent);

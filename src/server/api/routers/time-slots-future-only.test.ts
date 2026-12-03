@@ -51,7 +51,7 @@ beforeEach(async () => {
       " CASCADE",
   );
   await db.user.create({
-    data: { id: "future-head", email: "future-head@example.test", role: "HEAD" },
+    data: { id: "future-head", email: "future-head@example.test", role: "HEAD", emailVerifiedAt: new Date() },
   });
   await db.term.createMany({
     data: [

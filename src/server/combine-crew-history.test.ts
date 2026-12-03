@@ -40,6 +40,7 @@ it("shows one crew member with both patrol histories and refuses merge-family de
       email: "crew-head190@example.test",
       role: "HEAD",
       passwordHash: hashPassword(password),
+      emailVerifiedAt: new Date(),
     },
   });
   const tutor = await db.tutor.create({

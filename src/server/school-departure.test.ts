@@ -58,7 +58,7 @@ beforeEach(async () => {
   });
   await db.user.createMany({
     data: [
-      { id: head, role: "HEAD", email: "head194@example.test" },
+      { id: head, role: "HEAD", email: "head194@example.test", emailVerifiedAt: new Date() },
       {
         id: person,
         role: "TUTOR",
@@ -68,8 +68,8 @@ beforeEach(async () => {
         email: "participant194@example.test",
         emailVerifiedAt: new Date(),
       },
-      { id: viewer, role: "VIEWER", email: "viewer194@example.test" },
-      { id: admin, role: "ADMIN", email: "admin194@example.test" },
+      { id: viewer, role: "VIEWER", email: "viewer194@example.test", emailVerifiedAt: new Date() },
+      { id: admin, role: "ADMIN", email: "admin194@example.test", emailVerifiedAt: new Date() },
     ],
   });
   await db.term.create({

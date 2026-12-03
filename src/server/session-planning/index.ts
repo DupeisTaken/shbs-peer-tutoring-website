@@ -23,7 +23,7 @@ import {
 import { notificationTuteeRecipients } from "./notification-recipients";
 import { insertSessionNotices } from "./notice-inserts";
 import { readContinuationPairingIds } from "./publication-continuations";
-import { lockPlanningSources } from "./source-locks";
+import { lockActivePlanningUsers, lockPlanningSources } from "./source-locks";
 import { readOverlappingCohorts, readOverlappingHolds } from "./conflict-reads";
 import { evaluateOrdinaryCohorts } from "./room-occupancy";
 import {
@@ -62,6 +62,7 @@ import {
   type TransactionDb,
 } from "~/server/transactions";
 import { lockPlannedRoomSchedule } from "~/server/room-bookings";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { ownedStudentIds } from "~/server/student-ownership";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { requireSchoolParticipation } from "~/server/school-departure";
@@ -203,45 +204,52 @@ export async function lockSessionPlanning(tx: TransactionDb) {
   await lockEntity(tx, "session-planning");
 }
 
-/** Public planning writes follow period → room, then account/profile row guards.
- * Nested allocation/attendance helpers retain their existing caller-owned order. */
-async function lockPlanningEntry(tx: TransactionDb) {
+/** Public planning prerequisites: period → username namespace → active planning Users. */
+async function lockPlanningPrerequisites(
+  tx: TransactionDb,
+  actorIds: readonly string[] = [],
+) {
   await lockEntity(tx, "program:period");
+  await lockUsernameNamespace(tx);
+  await lockActivePlanningUsers(tx, actorIds);
+}
+
+/** Public planning writes follow period → username namespace → active planning Users → room → session-planning,
+ * matching canonical lock order before any planned-room-schedule / session-planning advisory lock
+ * (eliminating AB-BA deadlocks with User row locks). */
+export async function lockPlanningEntry(
+  tx: TransactionDb,
+  actorIds: readonly string[] = [],
+) {
+  await lockPlanningPrerequisites(tx, actorIds);
   await lockSessionPlanning(tx);
 }
 
-/** Agenda bookkeeping may defer behind another publication; request decisions
- * still take the blocking source fence below. Try the exact same period → room
- * → planning set in order, releasing any acquired prefix with this short tx.
- */
-async function tryLockPlanningMaintenance(tx: TransactionDb) {
-  for (const key of ["program:period", "planned-room-schedule", "session-planning"]) {
-    const [result] = await tx.$queryRaw<{ locked: boolean }[]>`
-      SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS locked`;
-    if (typeof result?.locked !== "boolean")
-      throw new Error("Scheduling maintenance lock acquisition is unavailable.");
-    if (!result.locked) return false;
-  }
-  return true;
-}
-
-async function actorAccount(tx: TransactionDb, actor: Actor) {
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id=${actor.id} FOR SHARE`;
+async function actorAccount(tx: TransactionDb, actor: Actor, _readOnly = false) {
+  // Actor User row lock is acquired before lockSessionPlanning via lockPlanningEntry
+  // (or caller-owned pre-locks for sessionAttendanceContext).
   const account = await tx.user.findUnique({ where: { id: actor.id } });
   if (
     !account ||
     account.role === "VIEWER" ||
     account.suspendedAt ||
-    account.mergedIntoId
+    account.mergedIntoId ||
+    account.recoveryVoidedAt
   )
     fail("This account cannot change sessions.", "FORBIDDEN");
   await requireSchoolParticipation(tx, actor.id);
   return account;
 }
 
-async function requireTutor(tx: TransactionDb, actor: Actor, tutorId: string, planId?: string) {
+async function requireTutor(
+  tx: TransactionDb,
+  actor: Actor,
+  tutorId: string,
+  planId?: string,
+  readOnly = false,
+) {
   tutorId = planId ? await executionPlanTutorId(tx, planId, tutorId) : await executionParticipantId(tx, "TUTOR", tutorId);
-  const account = await actorAccount(tx, actor);
+  const account = await actorAccount(tx, actor, readOnly);
   const tutor = await tx.tutor.findUnique({ where: { id: tutorId } });
   if (
     account.tutorId !== tutorId ||
@@ -271,6 +279,7 @@ async function studentOwner(tx: TransactionDb, tuteeId: string) {
     !account.tuteeMember ||
     account.suspendedAt ||
     account.mergedIntoId ||
+    account.recoveryVoidedAt ||
     profile?.status !== "ACTIVE"
   )
     fail(
@@ -341,48 +350,55 @@ async function loadCohort(tx: TransactionDb, id: string) {
 export async function readCurrentSessionReminderCohort(
   db: DomainDb,
   id: string,
+  options?: { readOnly?: boolean; prelockedUsers?: boolean },
 ) {
-  return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
-    const cohort = await tx.sessionPlanCohort.findUnique({
-      where: { id },
-      include: { plan: { include: planInclude } },
-    });
-    if (
-      cohort?.status !== "SCHEDULED" ||
-      cohort.sourceInvalidated ||
-      cohort.refreshSuppressed ||
-      sessionRefreshSuppressed(cohort, (await readSessionRefreshSchedules(tx)).get(cohort.plan.termId), new Date()) ||
-      !(await sourceIsCurrent(tx, cohort.plan))
-    )
-      return null;
-    const calendarDay = resolvePlanningTimetableDay(cohort.date, await tx.schoolCalendarDay.findMany());
-    const scheduled = cohort.plan.participants.filter((person) => person.cohortId === cohort.id && person.status === "SCHEDULED");
-    if (isRegularTutoringPaused(cohort.date, await pauseRanges(tx))) {
-      const retained = await retainedPauseParticipants(tx, cohort.plan, cohort);
-      if (!scheduled.length || scheduled.some((person) => !retained.has(person.tuteeId))) return null;
-    }
-    if (!calendarDay.isSchoolDay) {
-      const affirmative = await affirmativePauseParticipants(tx, cohort.plan, cohort);
-      if (!scheduled.length || scheduled.some((person) => !affirmative.has(person.tuteeId))) return null;
-    }
-    // Delivery uses the reviewed executor while original assignment identifiers
-    // continue to identify publication and legacy reminder receipts.
-    const execution = await tx.sessionPlanExecution.findUnique({ where: { planId: cohort.planId } });
-    const evidence = { tutorId: cohort.plan.tutorId, tuteeIds: cohort.plan.participants.map((row) => row.tuteeId) };
-    if (!execution) return { ...cohort, evidence };
-    const mappings = await tx.sessionParticipantExecution.findMany({ where: { participantId: { in: cohort.plan.participants.map((row) => row.id) } } });
-    const studentIds = new Map(cohort.plan.participants.map((row) => [row.tuteeId, mappings.find((mapping) => mapping.participantId === row.id)?.tuteeId ?? row.tuteeId]));
-    const [tutor, students] = await Promise.all([
-      tx.tutor.findUniqueOrThrow({ where: { id: execution.tutorId }, include: { user: true } }),
-      tx.tutee.findMany({ where: { id: { in: [...studentIds.values()] } } }),
-    ]);
-    return { ...cohort, evidence, plan: { ...cohort.plan, tutorId: tutor.id, tutor,
-      participants: cohort.plan.participants.map((row) => ({ ...row, tuteeId: studentIds.get(row.tuteeId)!, tutee: students.find((student) => student.id === studentIds.get(row.tuteeId)) ?? row.tutee })),
-      assignments: cohort.plan.assignments.map((row) => ({ ...row, tuteeIds: ids(row.tuteeIds).map((id) => studentIds.get(id) ?? id) })),
-      continuationMembers: cohort.plan.continuationMembers.map((row) => ({ ...row, tuteeId: studentIds.get(row.tuteeId) ?? row.tuteeId })),
-    } };
-  });
+  const readOnly = options?.readOnly === true;
+  return inTransaction(
+    db,
+    async (tx) => {
+      if (!options?.readOnly && !options?.prelockedUsers)
+        await lockPlanningEntry(tx);
+      const cohort = await tx.sessionPlanCohort.findUnique({
+        where: { id },
+        include: { plan: { include: planInclude } },
+      });
+      if (
+        cohort?.status !== "SCHEDULED" ||
+        cohort.sourceInvalidated ||
+        cohort.refreshSuppressed ||
+        sessionRefreshSuppressed(cohort, (await readSessionRefreshSchedules(tx)).get(cohort.plan.termId), new Date()) ||
+        !(await sourceIsCurrent(tx, cohort.plan, false, undefined, readOnly))
+      )
+        return null;
+      const calendarDay = resolvePlanningTimetableDay(cohort.date, await tx.schoolCalendarDay.findMany());
+      const scheduled = cohort.plan.participants.filter((person) => person.cohortId === cohort.id && person.status === "SCHEDULED");
+      if (isRegularTutoringPaused(cohort.date, await pauseRanges(tx))) {
+        const retained = await retainedPauseParticipants(tx, cohort.plan, cohort);
+        if (!scheduled.length || scheduled.some((person) => !retained.has(person.tuteeId))) return null;
+      }
+      if (!calendarDay.isSchoolDay) {
+        const affirmative = await affirmativePauseParticipants(tx, cohort.plan, cohort);
+        if (!scheduled.length || scheduled.some((person) => !affirmative.has(person.tuteeId))) return null;
+      }
+      // Delivery uses the reviewed executor while original assignment identifiers
+      // continue to identify publication and legacy reminder receipts.
+      const execution = await tx.sessionPlanExecution.findUnique({ where: { planId: cohort.planId } });
+      const evidence = { tutorId: cohort.plan.tutorId, tuteeIds: cohort.plan.participants.map((row) => row.tuteeId) };
+      if (!execution) return { ...cohort, evidence };
+      const mappings = await tx.sessionParticipantExecution.findMany({ where: { participantId: { in: cohort.plan.participants.map((row) => row.id) } } });
+      const studentIds = new Map(cohort.plan.participants.map((row) => [row.tuteeId, mappings.find((mapping) => mapping.participantId === row.id)?.tuteeId ?? row.tuteeId]));
+      const [tutor, students] = await Promise.all([
+        tx.tutor.findUniqueOrThrow({ where: { id: execution.tutorId }, include: { user: true } }),
+        tx.tutee.findMany({ where: { id: { in: [...studentIds.values()] } } }),
+      ]);
+      return { ...cohort, evidence, plan: { ...cohort.plan, tutorId: tutor.id, tutor,
+        participants: cohort.plan.participants.map((row) => ({ ...row, tuteeId: studentIds.get(row.tuteeId)!, tutee: students.find((student) => student.id === studentIds.get(row.tuteeId)) ?? row.tutee })),
+        assignments: cohort.plan.assignments.map((row) => ({ ...row, tuteeIds: ids(row.tuteeIds).map((id) => studentIds.get(id) ?? id) })),
+        continuationMembers: cohort.plan.continuationMembers.map((row) => ({ ...row, tuteeId: studentIds.get(row.tuteeId) ?? row.tuteeId })),
+      } };
+    },
+    readOnly ? { isolationLevel: "RepeatableRead" } : undefined,
+  );
 }
 
 /** One source snapshot per invalidation pass, read only after every source fence.
@@ -397,6 +413,7 @@ async function loadSourceEvidence(tx: TransactionDb, plans: Plan[]) {
       tuteeIds: plan.participants.map((person) => person.tuteeId),
       pairingIds: plan.assignments.map((row) => row.pairingId),
     })),
+    { skipUserLock: true },
   );
   const freshPlans: Plan[] = [];
   for (let offset = 0; offset < plans.length; offset += 500) {
@@ -512,6 +529,7 @@ async function sourceIsCurrent(
   plan: Plan,
   allowEndedTerm = false,
   evidence?: SourceEvidence,
+  readOnly = false,
 ) {
   if (evidence) {
     const fresh = evidence.plans.get(plan.id);
@@ -520,28 +538,13 @@ async function sourceIsCurrent(
   }
   // A reviewed execution successor has its own exact roster/ownership check.
   // Batch absence is authoritative within this fenced snapshot: no per-plan query.
-  const transferred = await transferredPlanIsCurrent(tx, plan, allowEndedTerm, undefined, evidence ? evidence.executions.get(plan.id) ?? null : undefined);
+  const transferred = await transferredPlanIsCurrent(tx, plan, allowEndedTerm, undefined, evidence ? evidence.executions.get(plan.id) ?? null : undefined, readOnly);
   if (transferred !== null) return transferred;
-  if (!evidence) {
+  if (!evidence && !readOnly) {
     const tuteeIds = plan.participants.map((person) => person.tuteeId).sort();
     const pairingIds = plan.assignments.map((row) => row.pairingId).sort();
-    const owners = await tx.studentProfileOwnership.findMany({
-      where: { tuteeId: { in: tuteeIds } },
-      select: { userId: true },
-    });
-    const linked = await tx.user.findMany({
-      where: {
-        OR: [{ tutorId: plan.tutorId }, { studentId: { in: tuteeIds } }],
-      },
-      select: { id: true },
-    });
-    const userIds = [
-      ...new Set([
-        ...owners.map((row) => row.userId),
-        ...linked.map((row) => row.id),
-      ]),
-    ].sort();
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id=ANY(${userIds}::text[]) ORDER BY id FOR SHARE`;
+    // Active planning participants' User rows are locked before lockSessionPlanning
+    // via lockPlanningEntry / lockActivePlanningUsers.
     await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${plan.tutorId} FOR SHARE`;
     await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=ANY(${tuteeIds}::text[]) ORDER BY id FOR SHARE`;
     // Parent UPDATE locks also fence insertion of new roster joins through their FK;
@@ -560,7 +563,8 @@ async function sourceIsCurrent(
     plan.tutor.user.role === "VIEWER" ||
     plan.tutor.user.suspendedAt ||
     plan.tutor.user.tutorAccessRevoked ||
-    plan.tutor.user.mergedIntoId
+    plan.tutor.user.mergedIntoId ||
+    plan.tutor.user.recoveryVoidedAt
   )
     return false;
   if (
@@ -577,7 +581,7 @@ async function sourceIsCurrent(
     return false;
   // Ended, published lessons retain their captured roster instead of using today's enrollment.
   if (!plan.term.active && allowEndedTerm) return true;
-  return assignmentSourceMatches(tx, plan, undefined, evidence, allowEndedTerm);
+  return assignmentSourceMatches(tx, plan, undefined, evidence, allowEndedTerm, readOnly);
 }
 
 /** Consent deltas preserve a publication; an unrelated roster edit starts a new
@@ -588,8 +592,9 @@ async function assignmentSourceMatches(
   addition?: { pairingId: string; tuteeId: string },
   evidence?: SourceEvidence,
   allowEndedTerm = false,
+  readOnly = false,
 ) {
-  const transferred = await transferredPlanIsCurrent(tx, plan, allowEndedTerm, addition, evidence ? evidence.executions.get(plan.id) ?? null : undefined);
+  const transferred = await transferredPlanIsCurrent(tx, plan, allowEndedTerm, addition, evidence ? evidence.executions.get(plan.id) ?? null : undefined, readOnly);
   if (transferred !== null) return transferred;
   const pairingIds = plan.assignments.map((row) => row.pairingId);
   const rows = evidence
@@ -681,6 +686,7 @@ async function ensureWritable(
   cohort: Awaited<ReturnType<typeof loadCohort>>,
   version: number,
   now: Date,
+  readOnly = false,
 ) {
   if (cohort.version !== version)
     fail("The session changed. Reload before continuing.", "CONFLICT");
@@ -695,7 +701,7 @@ async function ensureWritable(
       "This session has started or is no longer available for scheduling.",
       "CONFLICT",
     );
-  if (!(await sourceIsCurrent(tx, cohort.plan)))
+  if (!(await sourceIsCurrent(tx, cohort.plan, false, undefined, readOnly)))
     fail("The assignment or roster changed. Reload the session.", "CONFLICT");
 }
 
@@ -1421,7 +1427,7 @@ export async function previewProgramCalendarImpact(
       parseDateTime: createProgramDateTimeParser(), tutoringPauses: next,
     };
     for (const cohort of cohorts) {
-      if (!(await sourceIsCurrent(tx, cohort.plan))) continue;
+      if (!(await sourceIsCurrent(tx, cohort.plan, false, undefined, true))) continue;
       const retained = await retainedPauseParticipants(tx, cohort.plan, cohort);
       for (const person of cohort.plan.participants.filter((row) => row.cohortId === cohort.id && (row.status === "SCHEDULED" || row.tutoringPauseSuppressed || row.calendarSuppressed))) {
         if (isRegularTutoringPaused(cohort.date, next)) {
@@ -1447,7 +1453,7 @@ export async function previewProgramCalendarImpact(
       }
     }
     return counts;
-  });
+  }, { isolationLevel: "RepeatableRead" });
 }
 
 async function reconcileOrdinaryPlans(
@@ -1458,6 +1464,7 @@ async function reconcileOrdinaryPlans(
   computation: PlanningComputation,
   now: Date,
 ) {
+  await lockSessionPlanning(tx);
   const { calendar, parseDateTime } = computation;
   const semanticPauses = tutoringPauseSemanticRanges(computation.tutoringPauses ?? []);
   const scheduleHash = fingerprint([
@@ -1506,6 +1513,7 @@ async function reconcileOrdinaryPlans(
         tx,
         plan.assignments.map((row) => row.pairingId),
         now,
+        { prelockedUsers: true },
       );
       continue;
     }
@@ -1771,10 +1779,12 @@ async function reconcileOrdinaryPlans(
 export async function ensureSessionPlanningWindow(
   db: DomainDb,
   now = new Date(),
-  options: { force?: boolean } = {},
+  options: { force?: boolean; prelockedUsers?: boolean } = {},
 ) {
   return inSchedulingMaintenanceTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    if (!options.prelockedUsers) {
+      await lockPlanningPrerequisites(tx);
+    }
     return runSessionPlanningWindow(tx, now, options.force === true);
   });
 }
@@ -1789,7 +1799,7 @@ export async function refreshTutorSessionPlanning(
   if (!actor.tutorId)
     fail("An active tutor account is required.", "FORBIDDEN");
   return inSchedulingMaintenanceTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    await lockPlanningPrerequisites(tx, [actor.id]);
     await requireTutor(tx, actor, actor.tutorId!);
     const publication = await runSessionPlanningWindow(tx, now, true);
     return {
@@ -1806,6 +1816,7 @@ async function runSessionPlanningWindow(
   now: Date,
   force: boolean,
 ) {
+  await lockSessionPlanning(tx);
   const timeZone = await getProgramTimeZone(tx);
   const weeks = planningWeeks(now, timeZone);
   const maintenance = await readSchedulingMaintenance(tx, {
@@ -1841,6 +1852,7 @@ async function runSessionPlanningWindow(
       tx,
       affected.map((row) => row.pairingId),
       now,
+      { prelockedUsers: true },
     );
   const rows = await tx.pairing.findMany({
     where: {
@@ -2716,21 +2728,15 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
 }
 
 export async function sweepSessionPlanning(db: DomainDb, now = new Date()) {
-  return runSessionPlanningSweep(db, now, false);
+  return runSessionPlanningSweep(db, now);
 }
 
 async function runSessionPlanningSweep(
   db: DomainDb,
   now: Date,
-  opportunisticMetadata: boolean,
 ) {
   const maintainRequestMetadata = await inSchedulingMaintenanceTransaction(db, async (tx) => {
-    if (opportunisticMetadata) {
-      // Publication has already committed. Do not queue this reader behind a
-      // second expensive publication merely to maintain the derived work list.
-      // A later uncontended read or blocking standalone sweep resumes it.
-      if (!(await tryLockPlanningMaintenance(tx))) return false;
-    } else await lockPlanningEntry(tx);
+    await lockPlanningEntry(tx);
     return prepareSchedulingInvalidationBatch(tx);
   });
   // Due work wins over undelivered future offers. Each request has its own atomic
@@ -2824,146 +2830,188 @@ export async function previewSessionLocation(
   actor: Actor,
   input: SessionLocationPreview,
 ) {
-  return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
-    await actorAccount(tx, actor);
-    const now = new Date();
-    const cohort = await loadCohort(tx, input.cohortId);
-    let scope = input.scope;
-    let kind = input.kind;
-    let requestId: string | undefined;
-    let people: string[];
-    const roster = cohort.plan.participants
-      .filter((row) => row.cohortId === cohort.id &&
-        (input.pausedOnly ? row.tutoringPauseSuppressed : row.status === "SCHEDULED" || row.tutoringPauseSuppressed))
-      .map((row) => row.tuteeId);
-    if (input.mode === "alternative") {
-      if (!input.requestId)
-        return fail("Select the current scheduling request.");
-      const request = await reloadRequest(tx, input.requestId);
-      const key = await respondingActor(tx, actor, request);
-      const offer = request.offers.find(
-        (row) => row.id === request.currentOfferId,
-      );
-      if (
-        request.cohortId !== cohort.id ||
-        request.status !== "PENDING" ||
-        request.version !== input.requestVersion ||
-        offer?.id !== input.offerId ||
-        !offer ||
-        offer.cutoffAt <= now ||
-        !offer.responses.some(
+  return inTransaction(
+    db,
+    async (tx) => {
+      await actorAccount(tx, actor, true);
+      const now = new Date();
+      const cohort = await loadCohort(tx, input.cohortId);
+      let scope = input.scope;
+      let kind = input.kind;
+      let requestId: string | undefined;
+      let people: string[];
+      const roster = cohort.plan.participants
+        .filter(
           (row) =>
-            row.actorKey === key &&
-            row.actorUserId === actor.id &&
-            row.state === "PENDING",
-        ) ||
-        (request.scope === "ONE" && request.stage >= 3) ||
-        (request.scope === "ALL" && ids(request.rejectionKeys).includes(key))
-      )
-        return fail(
-          "This offer is no longer available for a counteroffer.",
-          "CONFLICT",
+            row.cohortId === cohort.id &&
+            (input.pausedOnly
+              ? row.tutoringPauseSuppressed
+              : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
+        )
+        .map((row) => row.tuteeId)
+        .sort();
+      if (input.mode === "alternative") {
+        if (!input.requestId)
+          return fail("Select the current scheduling request.");
+        const request = await reloadRequest(tx, input.requestId);
+        const key = await respondingActor(tx, actor, request, true);
+        const offer = request.offers.find(
+          (row) => row.id === request.currentOfferId,
         );
-      people = ids(request.participantIds);
-      scope = request.scope === "ONE" ? "ONE" : "ALL";
-      kind = request.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE";
-      requestId = request.id;
-    } else if (input.mode === "suggest") {
-      const owned = await ownedStudentIds(tx, actor.id);
-      const person = roster.find((id) => owned.includes(id));
-      if (!person)
-        return fail(
-          "Only this session's tutee can suggest a change.",
-          "FORBIDDEN",
-        );
-      people = [person];
-      scope = "ONE";
-      kind = "RESCHEDULE";
-    } else {
-      await requireTutor(tx, actor, cohort.plan.tutorId);
-      people =
-        scope === "ALL"
-          ? roster
-          : input.tuteeId && roster.includes(input.tuteeId)
-            ? [input.tuteeId]
-            : [];
-      if (!people.length)
-        return fail("Select a current learner in this dated session.");
-      // Multiple EXTRA requests may be queued concurrently; time-overlap holds
-      // are enforced below by validateTarget. Only non-EXTRA requests block duplicates.
-      if (kind !== "EXTRA") {
-        const pending = await tx.sessionPlanningRequest.findMany({
-          where: {
-            planId: cohort.planId,
-            kind: { not: "EXTRA" },
-            status: { in: ["PENDING", "SPLIT_REQUESTED"] },
-          },
-        });
+        const responseOwners = offer
+          ? await executionResponseOwnerIds(
+              tx,
+              offer.responses.map((row) => row.id),
+            )
+          : new Map<string, string>();
         if (
-          pending.some((row) =>
-            ids(row.participantIds).some((id) => people.includes(id)),
-          )
+          request.cohortId !== cohort.id ||
+          request.status !== "PENDING" ||
+          request.version !== input.requestVersion ||
+          offer?.id !== input.offerId ||
+          !offer ||
+          offer.cutoffAt <= now ||
+          !offer.responses.some(
+            (row) =>
+              row.actorKey === key &&
+              (responseOwners.get(row.id) ?? row.actorUserId) === actor.id &&
+              row.state === "PENDING",
+          ) ||
+          (request.scope === "ONE" && request.stage >= 3) ||
+          (request.scope === "ALL" && ids(request.rejectionKeys).includes(key))
         )
           return fail(
-            "A scheduling request is already open for these learners.",
+            "This offer is no longer available for a counteroffer.",
             "CONFLICT",
           );
+        people = ids(request.participantIds);
+        scope = request.scope === "ONE" ? "ONE" : "ALL";
+        kind = request.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE";
+        requestId = request.id;
+      } else if (input.mode === "suggest") {
+        const owned = await operationalStudentSources(
+          tx,
+          cohort.plan,
+          await ownedStudentIds(tx, actor.id),
+        );
+        const person = roster.find((id) => owned.includes(id));
+        if (!person)
+          return fail(
+            "Only this session's tutee can suggest a change.",
+            "FORBIDDEN",
+          );
+        if ((await studentOwner(tx, person)).id !== actor.id)
+          return fail("This profile's owner changed.", "FORBIDDEN");
+        people = [person];
+        scope = "ONE";
+        kind = "RESCHEDULE";
+      } else {
+        await requireTutor(
+          tx,
+          actor,
+          cohort.plan.tutorId,
+          cohort.plan.id,
+          true,
+        );
+        const requestedSources = input.tuteeId
+          ? await operationalStudentSources(tx, cohort.plan, [input.tuteeId])
+          : [];
+        const requestedId =
+          input.tuteeId && roster.includes(input.tuteeId)
+            ? input.tuteeId
+            : requestedSources.find((id) => roster.includes(id));
+        people =
+          scope === "ALL" ? roster : requestedId ? [requestedId] : [];
+        if (!people.length)
+          return fail("Select a current learner in this dated session.");
+        // Multiple EXTRA requests may be queued concurrently; time-overlap holds
+        // are enforced below by validateTarget. Only non-EXTRA requests block duplicates.
+        if (kind !== "EXTRA") {
+          const pending = await tx.sessionPlanningRequest.findMany({
+            where: {
+              planId: cohort.planId,
+              kind: { not: "EXTRA" },
+              status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+            },
+          });
+          if (
+            pending.some((row) =>
+              ids(row.participantIds).some((id) => people.includes(id)),
+            )
+          )
+            return fail(
+              "A scheduling request is already open for these learners.",
+              "CONFLICT",
+            );
+        }
       }
-    }
-    await ensureWritable(tx, cohort, input.expectedVersion, now);
-    const validate = (roomId: string | null, checkRoomOccupancy: boolean) =>
-      validateTarget(
-        tx,
-        cohort.plan,
-        { ...input, roomId },
-        people,
-        cohort,
-        scope,
-        requestId,
-        now,
-        undefined,
-        false,
-        undefined,
-        kind,
-        checkRoomOccupancy,
-      );
-    const oddTime = isOddSessionTime(input.startMin);
-    // Validate time, term, refresh boundary and participant overlaps first so
-    // participant conflicts surface directly rather than looking like a room shortage.
-    await validate(null, false);
-    if (input.online) {
-      return { roomId: null, roomName: null, online: true, roomUnavailable: false, oddTime };
-    }
-    const rooms = await tx.room.findMany({
-      orderBy: [{ programOrder: "asc" }, { name: "asc" }, { id: "asc" }],
-      select: { id: true, name: true },
-    });
-    // Retaining a usable source/suggestion room avoids needless location changes.
-    const preferred = input.roomId ?? cohort.roomId;
-    const candidates = [
-      ...rooms.filter((room) => room.id === preferred),
-      ...rooms.filter((room) => room.id !== preferred),
-    ];
-    for (const room of candidates) {
-      try {
-        await validate(room.id, true);
-        return { roomId: room.id, roomName: room.name, online: false, roomUnavailable: false, oddTime };
-      } catch (error) {
-        if (!(error instanceof TRPCError) || error.code !== "CONFLICT")
-          throw error;
+      await ensureWritable(tx, cohort, input.expectedVersion, now, true);
+      const validate = (roomId: string | null, checkRoomOccupancy: boolean) =>
+        validateTarget(
+          tx,
+          cohort.plan,
+          { ...input, roomId },
+          people,
+          cohort,
+          scope,
+          requestId,
+          now,
+          undefined,
+          false,
+          undefined,
+          kind,
+          checkRoomOccupancy,
+        );
+      const oddTime = isOddSessionTime(input.startMin);
+      // Validate time, term, refresh boundary and participant overlaps first so
+      // participant conflicts surface directly rather than looking like a room shortage.
+      await validate(null, false);
+      if (input.online) {
+        return {
+          roomId: null,
+          roomName: null,
+          online: true,
+          roomUnavailable: false,
+          oddTime,
+        };
       }
-    }
-    // Room assignments are non-binding: allow proceeding without an assigned
-    // classroom and prompt the tutor/tutee to arrange another space if needed.
-    return {
-      roomId: null,
-      roomName: null,
-      online: false,
-      roomUnavailable: true,
-      oddTime,
-    };
-  });
+      const rooms = await tx.room.findMany({
+        orderBy: [{ programOrder: "asc" }, { name: "asc" }, { id: "asc" }],
+        select: { id: true, name: true },
+      });
+      // Retaining a usable source/suggestion room avoids needless location changes.
+      const preferred = input.roomId ?? cohort.roomId;
+      const candidates = [
+        ...rooms.filter((room) => room.id === preferred),
+        ...rooms.filter((room) => room.id !== preferred),
+      ];
+      for (const room of candidates) {
+        try {
+          await validate(room.id, true);
+          return {
+            roomId: room.id,
+            roomName: room.name,
+            online: false,
+            roomUnavailable: false,
+            oddTime,
+          };
+        } catch (error) {
+          if (!(error instanceof TRPCError) || error.code !== "CONFLICT")
+            throw error;
+        }
+      }
+      // Room assignments are non-binding: allow proceeding without an assigned
+      // classroom and prompt the tutor/tutee to arrange another space if needed.
+      return {
+        roomId: null,
+        roomName: null,
+        online: false,
+        roomUnavailable: true,
+        oddTime,
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 export async function suggestSessionTime(
@@ -2972,7 +3020,7 @@ export async function suggestSessionTime(
   input: PlanningTime & Versioned & { cohortId: string },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    await lockPlanningEntry(tx, [actor.id]);
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["suggest", input], async () => {
       const cohort = await loadCohort(tx, input.cohortId);
@@ -2989,6 +3037,8 @@ export async function suggestSessionTime(
           "Only this session's tutee can suggest a change.",
           "FORBIDDEN",
         );
+      if ((await studentOwner(tx, participant.tuteeId)).id !== actor.id)
+        return fail("This profile's owner changed.", "FORBIDDEN");
       const window = await validateTarget(
         tx,
         cohort.plan,
@@ -3056,7 +3106,7 @@ export async function proposeSessionCancellation(
   },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    await lockPlanningEntry(tx, [actor.id]);
     await actorAccount(tx, actor);
     return receipt(
       tx,
@@ -3139,7 +3189,7 @@ export async function proposeSession(
   input: Proposed,
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    await lockPlanningEntry(tx, [actor.id]);
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["propose", input], async () => {
       const now = new Date(),
@@ -3248,18 +3298,20 @@ async function respondingActor(
   tx: TransactionDb,
   actor: Actor,
   request: Request,
+  readOnly = false,
 ) {
-  const account = await actorAccount(tx, actor);
+  const account = await actorAccount(tx, actor, readOnly);
   const currentOffer = request.offers.find((row) => row.id === request.currentOfferId);
   for (const response of currentOffer?.responses ?? []) {
     const execution = await executionResponseActor(tx, response);
     if (execution.userId !== actor.id || response.state !== "PENDING") continue;
-    if (execution.actorKey.startsWith("tutor:")) await requireTutor(tx, actor, request.plan.tutorId, request.plan.id);
+    if (execution.actorKey.startsWith("tutor:"))
+      await requireTutor(tx, actor, request.plan.tutorId, request.plan.id, readOnly);
     else if ((await studentOwner(tx, execution.actorKey.slice(6))).id !== actor.id) return fail("This profile's owner changed.", "FORBIDDEN");
     return response.actorKey;
   }
   if (account.tutorId === await executionPlanTutorId(tx, request.plan.id, request.plan.tutorId)) {
-    await requireTutor(tx, actor, request.plan.tutorId, request.plan.id);
+    await requireTutor(tx, actor, request.plan.tutorId, request.plan.id, readOnly);
     return `tutor:${request.plan.tutorId}`;
   }
   const owned = await ownedStudentIds(tx, actor.id);
@@ -3293,7 +3345,8 @@ export async function respondSession(
   },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    await lockPlanningEntry(tx, [actor.id]);
+    await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["respond", input], async () => {
       const now = new Date();
       let request = await reloadRequest(tx, input.requestId);
@@ -3428,7 +3481,8 @@ export async function requestSeparateSession(
   input: Versioned & { requestId: string },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    await lockPlanningEntry(tx, [actor.id]);
+    await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["split", input], async () => {
       let request = await reloadRequest(tx, input.requestId);
       const key = await respondingActor(tx, actor, request);
@@ -3464,7 +3518,8 @@ export async function formalizeSeparateSessions(
   input: Versioned & { requestId: string },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
+    await lockPlanningEntry(tx, [actor.id]);
+    await actorAccount(tx, actor);
     return receipt(
       tx,
       actor,
@@ -3545,12 +3600,18 @@ async function agendaActorContext(
 ) {
   // Historical evidence follows exact private ownership, independently of a
   // current participation capability or a transferred execution identity.
-  const account = history ? await tx.user.findUnique({ where: { id: actor.id } }) : await actorAccount(tx, actor);
+  const account = history ? await tx.user.findUnique({ where: { id: actor.id } }) : await actorAccount(tx, actor, true);
   if (!account || account.mergedIntoId || account.recoveryVoidedAt || account.suspendedAt)
     return fail("History access is unavailable.", "FORBIDDEN");
   let owned = await ownedStudentIds(tx, actor.id);
   const currentStudentIds = history ? owned : (await tx.tutee.findMany({ where: { id: { in: owned }, status: "ACTIVE" }, select: { id: true } })).map((row) => row.id);
-  if (!history && role === "tutee" && !account.tuteeMember)
+  if (
+    !history &&
+    role === "tutee" &&
+    (!account.tuteeMember ||
+      (account.tutorId &&
+        !(await findAccountPolicy(tx, account.id, "tutee-policy"))))
+  )
     return fail(
       "Accept the tutee policy before entering the tutee area.",
       "FORBIDDEN",
@@ -3742,91 +3803,95 @@ export async function readSessionAgendaHistory(
   input: SessionAgendaHistoryInput,
   now = new Date(),
 ) {
-  return inTransaction(db, async (tx) => {
-    const context = await agendaActorContext(tx, actor, input.role, true);
-    const limit = Math.min(50, Math.max(1, input.limit ?? 50));
-    const rows = await tx.sessionPlanCohort.findMany({
-      where: {
-        plan: context.visibility,
-        ...(input.view === "all" ? {} : { endsAt: { lte: now } }),
-        ...(input.role === "tutee"
-          ? {
-              AND: [
-                {
-                  OR: [
-                    {
-                      participants: {
-                        some: { tuteeId: { in: context.owned } },
+  return inTransaction(
+    db,
+    async (tx) => {
+      const context = await agendaActorContext(tx, actor, input.role, true);
+      const limit = Math.min(50, Math.max(1, input.limit ?? 50));
+      const rows = await tx.sessionPlanCohort.findMany({
+        where: {
+          plan: context.visibility,
+          ...(input.view === "all" ? {} : { endsAt: { lte: now } }),
+          ...(input.role === "tutee"
+            ? {
+                AND: [
+                  {
+                    OR: [
+                      {
+                        participants: {
+                          some: { tuteeId: { in: context.owned } },
+                        },
                       },
-                    },
-                    {
-                      participants: { none: {} },
-                      plan: {
-                        OR: [
-                          {
-                            assignments: {
-                              some: {
-                                OR: context.owned.map((id) => ({
-                                  tuteeIds: { array_contains: [id] },
-                                })),
+                      {
+                        participants: { none: {} },
+                        plan: {
+                          OR: [
+                            {
+                              assignments: {
+                                some: {
+                                  OR: context.owned.map((id) => ({
+                                    tuteeIds: { array_contains: [id] },
+                                  })),
+                                },
                               },
                             },
-                          },
-                          {
-                            continuationMembers: {
-                              some: { tuteeId: { in: context.owned } },
+                            {
+                              continuationMembers: {
+                                some: { tuteeId: { in: context.owned } },
+                              },
                             },
-                          },
-                        ],
+                          ],
+                        },
                       },
-                    },
-                  ],
-                },
-              ],
-            }
-          : {}),
-        ...(input.cursor
-          ? {
-              OR: [
-                { startsAt: { lt: input.cursor.startsAt } },
-                {
-                  startsAt: input.cursor.startsAt,
-                  id: { lt: input.cursor.id },
-                },
-              ],
-            }
-          : {}),
-      },
-      include: agendaCohortInclude,
-      orderBy: [{ startsAt: "desc" }, { id: "desc" }],
-      take: limit + 1,
-    });
-    const [rooms, calendar, refreshSchedules] = await Promise.all([
-      tx.room.findMany({ select: { id: true, name: true } }),
-      tx.schoolCalendarDay.findMany(),
-      readSessionRefreshSchedules(tx),
-    ]);
-    const page = rows.slice(0, limit);
-    const last = page.at(-1);
-    return {
-      cohorts: page.flatMap((row) =>
-        projectAgendaCohort(
-          { ...row, refreshSuppressed: row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now)) },
-          input.role,
-          context,
-          rooms,
-          calendar,
-          now,
-          true,
+                    ],
+                  },
+                ],
+              }
+            : {}),
+          ...(input.cursor
+            ? {
+                OR: [
+                  { startsAt: { lt: input.cursor.startsAt } },
+                  {
+                    startsAt: input.cursor.startsAt,
+                    id: { lt: input.cursor.id },
+                  },
+                ],
+              }
+            : {}),
+        },
+        include: agendaCohortInclude,
+        orderBy: [{ startsAt: "desc" }, { id: "desc" }],
+        take: limit + 1,
+      });
+      const [rooms, calendar, refreshSchedules] = await Promise.all([
+        tx.room.findMany({ select: { id: true, name: true } }),
+        tx.schoolCalendarDay.findMany(),
+        readSessionRefreshSchedules(tx),
+      ]);
+      const page = rows.slice(0, limit);
+      const last = page.at(-1);
+      return {
+        cohorts: page.flatMap((row) =>
+          projectAgendaCohort(
+            { ...row, refreshSuppressed: row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now)) },
+            input.role,
+            context,
+            rooms,
+            calendar,
+            now,
+            true,
+          ),
         ),
-      ),
-      // The cursor belongs to the last source row, not a mutable count or offset.
-      nextCursor:
-        rows.length > limit && last
-          ? { startsAt: last.startsAt, id: last.id }
-          : null,
-    };
-  });
+        // The cursor belongs to the last source row, not a mutable count or offset.
+        nextCursor:
+          rows.length > limit && last
+            ? { startsAt: last.startsAt, id: last.id }
+            : null,
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 export async function readSessionAgenda(
@@ -3836,11 +3901,17 @@ export async function readSessionAgenda(
   now = new Date(),
   options: { includeRecurringSchedule?: boolean } = {},
 ) {
-  const publication = await ensureSessionPlanningWindow(db, now);
-  await runSessionPlanningSweep(db, now, true);
-  return inTransaction(db, async (tx) => {
-    const context = await agendaActorContext(tx, actor, role);
-    const { owned, account, tutor, visibility } = context;
+  return inTransaction(
+    db,
+    async (tx) => {
+      const context = await agendaActorContext(tx, actor, role);
+      const { owned, account, tutor, visibility } = context;
+      const timeZone = await getProgramTimeZone(tx);
+      const publication = {
+        ...planningWeeks(now, timeZone),
+        timeZone,
+        normalized: 0,
+      };
     const requests = await tx.sessionPlanningRequest.findMany({
       where: {
         plan: visibility,
@@ -3984,7 +4055,7 @@ export async function readSessionAgenda(
       const rowContext = role === "tutee" ? { ...context, owned: ownedSources(row.plan) } : context;
       const projectedRows = projectAgendaCohort(row, role, rowContext, roomRows, calendar, now, false, tutoringPauses,
         options.includeRecurringSchedule ? null : undefined);
-      if (projectedRows.some((projected) => projected.canArrangeException) && !(await sourceIsCurrent(tx, row.plan))) {
+      if (projectedRows.some((projected) => projected.canArrangeException) && !(await sourceIsCurrent(tx, row.plan, false, undefined, true))) {
         for (const projected of projectedRows) { projected.canArrangeException = false; projected.unavailable = true; }
       }
       const execution = executionByPlan.get(row.planId);
@@ -4188,7 +4259,9 @@ export async function readSessionAgenda(
         actionRequired: row.event === "deadline_missed",
       })),
     };
-  });
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 /** Adapter accepts the extended calendar shape without changing its owning writer/schema. */
@@ -4653,7 +4726,11 @@ export async function invalidateSessionPlansForPairings(
   tx: TransactionDb,
   pairingIds: string[],
   now = new Date(),
+  options: { prelockedUsers?: boolean } = {},
 ) {
+  if (!options.prelockedUsers) {
+    await lockActivePlanningUsers(tx, [], { pairingIds });
+  }
   await lockSessionPlanning(tx);
   const plans = await tx.sessionPlan.findMany({
     where: {

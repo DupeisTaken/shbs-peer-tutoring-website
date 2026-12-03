@@ -36,9 +36,9 @@ beforeEach(async () => {
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
     '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
   await db.user.createMany({ data: [
-    { id: "head", email: "head@example.test", name: "Head", role: "HEAD" },
-    { id: "admin", email: "admin@example.test", name: "Admin", role: "ADMIN" },
-    { id: "coordinator", email: "coordinator@example.test", name: "Coordinator", role: "COORDINATOR" },
+    { id: "head", email: "head@example.test", name: "Head", role: "HEAD", emailVerifiedAt: new Date() },
+    { id: "admin", email: "admin@example.test", name: "Admin", role: "ADMIN", emailVerifiedAt: new Date() },
+    { id: "coordinator", email: "coordinator@example.test", name: "Coordinator", role: "COORDINATOR", emailVerifiedAt: new Date() },
   ] });
   await db.term.createMany({ data: [
     { id: termId, name: "Current", schoolYear: "26-27", quarter: "Q1", active: true, signupClosesAt: new Date(0) },

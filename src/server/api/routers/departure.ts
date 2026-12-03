@@ -24,7 +24,7 @@ export const departureRouter = createTRPCRouter({
         },
       });
       return {
-        retired: !!user.mergedIntoId,
+        retired: !!user.mergedIntoId || !!user.recoveryVoidedAt,
         departure: user.schoolDeparture,
         events: user.departureEvents,
         access: portalAccess(user),

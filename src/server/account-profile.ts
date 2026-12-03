@@ -30,12 +30,21 @@ export async function updateAccountProfile(
     expectedTutorId?: string;
     expectedStudentId?: string;
   } = {},
-  options: { management?: boolean } = {},
+  options: {
+    management?: boolean;
+    requireExpectedVersion?: boolean;
+    skipLock?: boolean;
+  } = {},
 ) {
   return inTransaction(db, async (tx) => {
     await lockUsernameNamespace(tx);
-    await lockAccountProfile(tx, userId);
+    if (!options.skipLock) await lockAccountProfile(tx, userId);
     const current = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    if (current.mergedIntoId || current.recoveryVoidedAt)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Cannot edit a retired or recovery-voided account.",
+      });
     const nameStates = (await getNameFieldPolicy(tx)).policies[current.role];
     const shouldWriteName = (
       key: "firstName" | "lastName" | "preferredName" | "alternativeNames",
@@ -47,8 +56,10 @@ export async function updateAccountProfile(
       ["firstName", "lastName", "preferredName"] as const
     ).some(shouldWriteName);
     if (
-      input.expectedProfileVersion !== undefined &&
-      current.profileVersion !== input.expectedProfileVersion
+      (options.requireExpectedVersion === true &&
+        input.expectedProfileVersion === undefined) ||
+      (input.expectedProfileVersion !== undefined &&
+        current.profileVersion !== input.expectedProfileVersion)
     )
       staleConflict();
     if (
@@ -79,7 +90,10 @@ export async function updateAccountProfile(
         ? fullPersonName(explicit)
         : (input.name?.trim() ?? current.legacyName ?? current.name);
     if (!name?.trim() && !current.username) {
-      name = await ensureUserUsername(userId, tx, { namelessIdentity: true });
+      name = await ensureUserUsername(userId, tx, {
+        namelessIdentity: true,
+        skipLock: true,
+      });
     }
     // A full display string cannot safely replace structured fields (it may include
     // a preferred name or another script). Require the current editor for that change.

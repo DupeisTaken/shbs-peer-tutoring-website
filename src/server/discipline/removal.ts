@@ -33,6 +33,8 @@ import {
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 
 export const TUTEE_OPT_OUT_COOLDOWN_DAYS = 7;
 
@@ -144,7 +146,7 @@ async function restorationPairings(
 }
 
 /** Preserve current membership before removing it; historical pairings remain evidence. */
-async function finalizeRemoval(
+export async function finalizeRemoval(
   tx: TransactionDb,
   tuteeId: string,
   requestId: string,
@@ -161,7 +163,21 @@ async function finalizeRemoval(
     },
     include: {
       pairing: {
-        include: { tutor: { select: { user: { select: { id: true } } } } },
+        include: {
+          tutor: {
+            select: {
+              user: {
+                select: {
+                  id: true,
+                  suspendedAt: true,
+                  mergedIntoId: true,
+                  recoveryVoidedAt: true,
+                  tutorAccessRevoked: true,
+                },
+              },
+            },
+          },
+        },
       },
     },
   });
@@ -193,8 +209,16 @@ async function finalizeRemoval(
   });
   const recipients = new Map<string, string>();
   for (const link of links) {
-    const userId = link.pairing.tutor.user?.id;
-    if (userId) recipients.set(userId, "/dashboard");
+    const user = link.pairing.tutor.user;
+    if (
+      user &&
+      !user.suspendedAt &&
+      !user.mergedIntoId &&
+      !user.recoveryVoidedAt &&
+      !user.tutorAccessRevoked
+    ) {
+      recipients.set(user.id, "/dashboard");
+    }
   }
   // One account gets one notice even across several pairings or both roles.
   // Only the existing eligible management audience receives the management link.
@@ -250,6 +274,7 @@ async function finalizeRemoval(
 export async function syncPunishmentRemoval(
   db: DomainDb,
   tuteeId: string,
+  options?: { prelockedProfiles?: boolean },
 ): Promise<{ removed: boolean }> {
   return inTransaction(db, async (tx) => {
     // Serialize preflight even for a no-op: two concurrent card writers must
@@ -302,6 +327,7 @@ export async function syncPunishmentRemoval(
       { adapter: "PARTICIPANT_TUTEE", sourceId: tuteeId },
       actor ? { id: actor.id, name: actor.name } : null,
       async () => {
+        await lockSessionPlanning(tx);
         await lockEntity(tx, `tutee:${tuteeId}`);
         await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=${tuteeId} FOR UPDATE`;
         const tutee = await tx.tutee.findUniqueOrThrow({
@@ -431,89 +457,150 @@ export async function syncPunishmentRemoval(
         await finalizeRemoval(tx, tuteeId, request.id);
         return { removed: true };
       },
+      options,
     );
   });
 }
 
-/** Due voluntary removals are idempotent, even when several readers trigger processing. */
+async function finalizeSingleDueOptOut(
+  tx: TransactionDb,
+  request: { id: string; tuteeId: string },
+  options?: { prelockedProfiles?: boolean },
+): Promise<boolean> {
+  const pending = await tx.tuteeRemovalRequest.findUnique({
+    where: { id: request.id },
+    select: { state: true },
+  });
+  if (pending?.state !== "PENDING") return false;
+  const { withAutomaticRecoveryCheckpoint } =
+    await import("~/server/recovery/checkpoint");
+  let finalized = false;
+  await withAutomaticRecoveryCheckpoint(
+    tx,
+    { adapter: "PARTICIPANT_TUTEE", sourceId: request.tuteeId },
+    null,
+    async () => {
+      await lockEntity(tx, `tutee:${request.tuteeId}`);
+      const current = await tx.tuteeRemovalRequest.findUnique({
+        where: { id: request.id },
+      });
+      if (current?.state !== "PENDING") return;
+      const participation =
+        current.pairingId && current.requestedByTutorId
+          ? await tx.pairingTutee.findFirst({
+              where: {
+                pairingId: current.pairingId,
+                tuteeId: current.tuteeId,
+                pairing: {
+                  tutorId: current.requestedByTutorId,
+                  term: { active: true },
+                },
+                tutee: { status: "ACTIVE" },
+              },
+              select: { tuteeId: true },
+            })
+          : null;
+      if (!participation) {
+        const cancelled = await tx.tuteeRemovalRequest.updateMany({
+          where: {
+            id: current.id,
+            tuteeId: request.tuteeId,
+            state: "PENDING",
+          },
+          data: {
+            state: "DENIED",
+            resolvedAt: new Date(),
+            resolvedByName: "Participation changed; stale withdrawal cancelled",
+          },
+        });
+        if (cancelled.count !== 1) return;
+        await recordDomainAudit(tx, {
+          operation: "system.cancelStaleOptOut",
+          entity: "TuteeRemovalRequest",
+          entityId: current.id,
+          action: "Cancelled stale voluntary removal",
+          system: true,
+          before: current,
+          after: { id: current.id, state: "DENIED" },
+          reason: "Participation changed before withdrawal became due",
+          outcome: "CANCELLED_STALE",
+          effects: { rosterChanged: false },
+        });
+        return;
+      }
+      if (await finalizeRemoval(tx, request.tuteeId, request.id)) {
+        finalized = true;
+      }
+    },
+    options,
+  );
+  return finalized;
+}
+
+/** Due voluntary removals are idempotent, even when several readers trigger processing.
+ * Each due opt-out runs in its own bounded transaction (when given a root client) so
+ * iteration 2+ never re-enters account-profile/User locks after course-catalogue/tutee:*. */
 export async function finalizeDueOptOuts(db: DomainDb): Promise<number> {
+  if ("$transaction" in db) {
+    const due = await inTransaction(db, (tx) =>
+      tx.tuteeRemovalRequest.findMany({
+        where: {
+          kind: "VOLUNTARY",
+          state: "PENDING",
+          eligibleAt: { lte: new Date() },
+        },
+        select: { id: true, tuteeId: true },
+        orderBy: [{ tuteeId: "asc" }, { id: "asc" }],
+      }),
+    );
+    let count = 0;
+    for (const request of due) {
+      const finalized = await inTransaction(db, async (tx) => {
+        // A relay from an earlier period must never remove newly enrolled participation.
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        return finalizeSingleDueOptOut(tx, request);
+      });
+      if (finalized) count++;
+    }
+    return count;
+  }
   return inTransaction(db, async (tx) => {
-    // A relay from an earlier period must never remove newly enrolled participation.
     await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
     const due = await tx.tuteeRemovalRequest.findMany({
       where: {
         kind: "VOLUNTARY",
         state: "PENDING",
         eligibleAt: { lte: new Date() },
       },
-      orderBy: { tuteeId: "asc" },
+      orderBy: [{ tuteeId: "asc" }, { id: "asc" }],
     });
+    const ownerIds = new Set<string>();
+    if (typeof tx.tutee?.findUnique === "function") {
+      for (const request of due) {
+        for (const ownerId of await participantOwnerIds(
+          tx,
+          "TUTEE",
+          request.tuteeId,
+        )) {
+          ownerIds.add(ownerId);
+        }
+      }
+    }
+    const sortedOwnerIds = [...ownerIds].sort();
+    for (const ownerId of sortedOwnerIds) {
+      await lockEntity(tx, `account-profile:${ownerId}`);
+    }
+    for (const ownerId of sortedOwnerIds) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ownerId} FOR UPDATE`;
+    }
     let count = 0;
     for (const request of due) {
-      const pending = await tx.tuteeRemovalRequest.findUnique({
-        where: { id: request.id },
-        select: { state: true },
-      });
-      if (pending?.state !== "PENDING") continue;
-      const { withAutomaticRecoveryCheckpoint } =
-        await import("~/server/recovery/checkpoint");
-      await withAutomaticRecoveryCheckpoint(
-        tx,
-        { adapter: "PARTICIPANT_TUTEE", sourceId: request.tuteeId },
-        null,
-        async () => {
-          await lockEntity(tx, `tutee:${request.tuteeId}`);
-          const current = await tx.tuteeRemovalRequest.findUnique({
-            where: { id: request.id },
-          });
-          if (current?.state !== "PENDING") return;
-          const participation =
-            current.pairingId && current.requestedByTutorId
-              ? await tx.pairingTutee.findFirst({
-                  where: {
-                    pairingId: current.pairingId,
-                    tuteeId: current.tuteeId,
-                    pairing: {
-                      tutorId: current.requestedByTutorId,
-                      term: { active: true },
-                    },
-                    tutee: { status: "ACTIVE" },
-                  },
-                  select: { tuteeId: true },
-                })
-              : null;
-          if (!participation) {
-            const cancelled = await tx.tuteeRemovalRequest.updateMany({
-              where: {
-                id: current.id,
-                tuteeId: request.tuteeId,
-                state: "PENDING",
-              },
-              data: {
-                state: "DENIED",
-                resolvedAt: new Date(),
-                resolvedByName:
-                  "Participation changed; stale withdrawal cancelled",
-              },
-            });
-            if (cancelled.count !== 1) return;
-            await recordDomainAudit(tx, {
-              operation: "system.cancelStaleOptOut",
-              entity: "TuteeRemovalRequest",
-              entityId: current.id,
-              action: "Cancelled stale voluntary removal",
-              system: true,
-              before: current,
-              after: { id: current.id, state: "DENIED" },
-              reason: "Participation changed before withdrawal became due",
-              outcome: "CANCELLED_STALE",
-              effects: { rosterChanged: false },
-            });
-            return;
-          }
-          if (await finalizeRemoval(tx, request.tuteeId, request.id)) count++;
-        },
-      );
+      if (
+        await finalizeSingleDueOptOut(tx, request, { prelockedProfiles: true })
+      )
+        count++;
     }
     return count;
   });

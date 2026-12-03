@@ -1,6 +1,7 @@
 import { requireStudentSchoolParticipation } from "./school-departure";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
+import { lockSessionPlanning } from "./session-planning";
 import { notificationSchedule } from "~/lib/notification-facts";
 import {
   notificationData,
@@ -19,13 +20,21 @@ import { withRecoveryDeliverySource, type RecoveryDeliverySource } from "./recov
 import { TRPCError } from "@trpc/server";
 import type { StudentSurvey } from "../../generated/prisma";
 import {
+  afterCommitDatabase,
+  approvalScope,
+  auditCaptureScope,
+  databaseScope,
+} from "./db-scope";
+import {
   inTransaction,
   lockEntity,
+  safeErrorMeta,
   type DomainDb,
   type TransactionDb,
 } from "./transactions";
 
 export const VERIFICATION_WEEK_MS = 7 * 24 * 60 * 60_000;
+const EXPIRE_STUDENT_REQUESTS_BATCH_LIMIT = 100;
 
 export async function notifyRequest(
   tx: TransactionDb,
@@ -55,6 +64,7 @@ export async function notifyRequest(
     where: {
       suspendedAt: null,
       mergedIntoId: null,
+      recoveryVoidedAt: null,
       OR: [
         { id: { in: managers.map((manager) => manager.id) } },
         ...(owner
@@ -62,7 +72,10 @@ export async function notifyRequest(
           : row.tuteeId
             ? [{ studentId: row.tuteeId }]
             : []),
-        { tutorId: { in: links.map((l) => l.pairing.tutorId) } },
+        {
+          tutorId: { in: links.map((l) => l.pairing.tutorId) },
+          tutorAccessRevoked: false,
+        },
       ],
     },
     select: { id: true, role: true, email: true },
@@ -177,68 +190,112 @@ export async function closeStudentRequest(
   return released;
 }
 
-/** Run both periodically and before workflow reads/writes; downtime never extends a deadline. */
-export async function expireStudentRequests(db: DomainDb, now = new Date()) {
-  const due = await db.studentSurvey.findMany({
-    where: {
-      state: "OPEN",
-      confirmedAt: null,
-      verificationDueAt: { lte: now },
-    },
-    select: { id: true, email: true },
-  });
-  let count = 0;
-  for (const item of due) {
-    count += await inTransaction(db, async (tx) => {
-      const { withAutomaticRecoveryCheckpoint } =
-        await import("~/server/recovery/checkpoint");
-      return withAutomaticRecoveryCheckpoint(
-        tx,
-        { adapter: "STUDENT_WORKFLOW", sourceId: item.id },
-        null,
-        async () => {
-          await lockEntity(tx, `student-survey:${item.email}`);
-          const row = await tx.studentSurvey.findUniqueOrThrow({
-            where: { id: item.id },
-          });
-          if (
-            row.state !== "OPEN" ||
-            row.confirmedAt ||
-            !row.verificationDueAt ||
-            row.verificationDueAt > now
-          )
-            return 0;
-          const tutee = row.tuteeId
-            ? await tx.tutee.findUnique({
-                where: { id: row.tuteeId },
-                select: { status: true },
-              })
-            : null;
-          const released = await closeStudentRequest(tx, row, "DISQUALIFIED", now);
-          await recordDomainAudit(tx, {
-            operation: "system.expireStudentRequest",
-            entity: "StudentSurvey",
-            entityId: row.id,
-            action: "Expired unverified student request",
-            system: true,
-            before: row,
-            after: { id: row.id, state: "DISQUALIFIED", resolvedAt: now },
-            reason: "Verification deadline passed without confirmation",
-            effects: {
-              tuteeId: row.tuteeId,
-              beforeStatus: tutee?.status ?? null,
-              executionStatuses: released.statuses,
-              removedPairingIds: released.removedPairingIds,
-              retainedPairingIds: released.retainedPairingIds,
-              pendingReviews: "DENIED",
-            },
-          });
-          return 1;
-        },
+/** Run both periodically and before workflow writes; downtime never extends a deadline. */
+export async function expireStudentRequests(
+  db: DomainDb,
+  now = new Date(),
+  limit = EXPIRE_STUDENT_REQUESTS_BATCH_LIMIT,
+) {
+  // Never open a separate transaction while an approval replay transaction already
+  // holds locks; individual workflow mutations enforce verificationDueAt inline.
+  if (approvalScope.getStore()) return 0;
+  const rootDb = afterCommitDatabase(db);
+  // Exit caller databaseScope and auditCaptureScope so system expiry runs in its
+  // own short transactions without lock-order inversion or audit diff contamination.
+  // auditActorScope stays intact so system audits preserve initiatingActor attribution.
+  return databaseScope.exit(() =>
+    auditCaptureScope.exit(async () => {
+      const bounded = Math.max(
+        1,
+        Math.min(500, Math.floor(limit) || EXPIRE_STUDENT_REQUESTS_BATCH_LIMIT),
       );
-    });
-  }
-  return count;
+      const due = await rootDb.studentSurvey.findMany({
+        where: {
+          state: "OPEN",
+          confirmedAt: null,
+          verificationDueAt: { lte: now },
+        },
+        orderBy: [{ email: "asc" }, { id: "asc" }],
+        take: bounded,
+        select: { id: true, email: true },
+      });
+      let count = 0;
+      let firstError: Error | undefined;
+      for (const item of due) {
+        try {
+          count += await inTransaction(rootDb, async (tx) => {
+            const { withAutomaticRecoveryCheckpoint } =
+              await import("~/server/recovery/checkpoint");
+            return withAutomaticRecoveryCheckpoint(
+              tx,
+              { adapter: "STUDENT_WORKFLOW", sourceId: item.id },
+              null,
+              async () => {
+                // Match canonical period -> room -> session-planning order before
+                // acquiring the per-email survey lock to prevent deadlocks with
+                // availability/continuation writers.
+                await lockEntity(tx, "program:period");
+                await lockSessionPlanning(tx);
+                await lockEntity(tx, `student-survey:${item.email}`);
+                const row = await tx.studentSurvey.findUniqueOrThrow({
+                  where: { id: item.id },
+                });
+                if (
+                  row.state !== "OPEN" ||
+                  row.confirmedAt ||
+                  !row.verificationDueAt ||
+                  row.verificationDueAt > now
+                )
+                  return 0;
+                const tutee = row.tuteeId
+                  ? await tx.tutee.findUnique({
+                      where: { id: row.tuteeId },
+                      select: { status: true },
+                    })
+                  : null;
+                const released = await closeStudentRequest(
+                  tx,
+                  row,
+                  "DISQUALIFIED",
+                  now,
+                );
+                await recordDomainAudit(tx, {
+                  operation: "system.expireStudentRequest",
+                  entity: "StudentSurvey",
+                  entityId: row.id,
+                  action: "Expired unverified student request",
+                  system: true,
+                  before: row,
+                  after: { id: row.id, state: "DISQUALIFIED", resolvedAt: now },
+                  reason: "Verification deadline passed without confirmation",
+                  effects: {
+                    tuteeId: row.tuteeId,
+                    beforeStatus: tutee?.status ?? null,
+                    executionStatuses: released.statuses,
+                    removedPairingIds: released.removedPairingIds,
+                    retainedPairingIds: released.retainedPairingIds,
+                    pendingReviews: "DENIED",
+                  },
+                });
+                return 1;
+              },
+            );
+          });
+        } catch (error) {
+          firstError ??=
+            error instanceof Error
+              ? error
+              : new Error("Failed to expire overdue student request");
+          console.error(
+            "[student-requests] failed to expire overdue student request",
+            safeErrorMeta(error),
+          );
+        }
+      }
+      if (count === 0 && firstError) throw firstError;
+      return count;
+    }),
+  );
 }
 
 /** All legacy assignment/status entrypoints must honor terminal survey state too. */

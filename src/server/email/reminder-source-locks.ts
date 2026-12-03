@@ -1,6 +1,10 @@
 import type { EmailDelivery } from "../../../generated/prisma";
 import type { TransactionDb } from "~/server/transactions";
-import { lockPlanningSources } from "~/server/session-planning/source-locks";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import {
+  lockActivePlanningUsers,
+  lockPlanningSources,
+} from "~/server/session-planning/source-locks";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
 import { eventReminderSource } from "./event-reminders";
 
@@ -32,11 +36,11 @@ export async function lockEventReminderSource(
   const source = eventReminderSource(row.context);
   if (!source || !row.userId) return false;
   await tryProtocol(tx, "program:period");
+  // Acquire the username namespace via non-blocking try-lock before locking
+  // User rows so readCurrentSessionReminderCohort never inverts User -> namespace.
+  await tryProtocol(tx, "identity:username-namespace");
+  await lockUsernameNamespace(tx);
   await tryProtocol(tx, "email-notifications-setting");
-  if (source.kind.startsWith("tutoring")) {
-    await tryProtocol(tx, "planned-room-schedule");
-    await tryProtocol(tx, "session-planning");
-  }
   await tx.$queryRaw`SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT`;
   await tx.$queryRaw`SELECT key FROM "ProgramFeature" WHERE key IN ('MEETINGS','INTERVIEWS') ORDER BY key FOR SHARE NOWAIT`;
   await tx.$queryRaw`SELECT id FROM "User" WHERE id=${row.userId} FOR UPDATE NOWAIT`;
@@ -66,6 +70,13 @@ export async function lockEventReminderSource(
     return true;
   }
 
+  // Remaining kinds are tutoring_cohort / tutoring_group / tutoring.
+  // Acquire active planning User SHARE NOWAIT locks BEFORE planned-room-schedule
+  // and session-planning to preserve canonical User -> room -> session-planning order.
+  await lockActivePlanningUsers(tx, [], { nowait: true });
+  await tryProtocol(tx, "planned-room-schedule");
+  await tryProtocol(tx, "session-planning");
+
   if (source.kind === "tutoring_cohort") {
     const parents = await tx.$queryRaw<Array<{ id: string; planId: string }>>`
       SELECT id, "planId" FROM "SessionPlanCohort" WHERE id=${source.sourceId} FOR UPDATE NOWAIT`;
@@ -75,7 +86,9 @@ export async function lockEventReminderSource(
     if (!plans.length) return false;
     // This existing reader owns planning and its complete current-source row
     // fences. Calling it before outbox locking avoids source→outbox inversion.
-    const cohort = await readCurrentSessionReminderCohort(tx, source.sourceId);
+    const cohort = await readCurrentSessionReminderCohort(tx, source.sourceId, {
+      prelockedUsers: true,
+    });
     if (!cohort) return false;
     await tx.$queryRaw`SELECT id FROM "Term" WHERE id=${cohort.plan.termId} FOR SHARE NOWAIT`;
     if (cohort.roomId)
@@ -111,6 +124,7 @@ export async function lockEventReminderSource(
       tuteeIds: pairing.tutees.map((person) => person.tuteeId),
       pairingIds: [pairing.id],
     })),
+    { skipUserLock: true },
   );
   // A deletion can win between discovery and the ordered source locks. Absence
   // is not a lock: do not let a later same-ID replacement authorize this attempt.

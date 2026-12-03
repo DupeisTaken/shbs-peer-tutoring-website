@@ -32,6 +32,16 @@ export async function findStudentQuarterBlock(
   });
 }
 
+export type StudentSignupRestriction = {
+  blocked: boolean;
+  canOpenWorkspace: boolean;
+};
+
+export type ReadStudentSignupRestrictionOptions = {
+  publicCaller?: boolean;
+  expectedHistoryRevision?: number;
+};
+
 /** The caller supplies the actual active intake from a consistent read snapshot
  * or the existing public transition's period barrier,
  * never a staged setting or a future opening advertised on the public page.
@@ -40,25 +50,56 @@ export async function readStudentSignupRestriction(
   tx: TransactionDb,
   intakeTermId: string | null,
   userId: string,
-) {
+): Promise<StudentSignupRestriction>;
+export async function readStudentSignupRestriction(
+  tx: TransactionDb,
+  intakeTermId: string | null,
+  userId: string,
+  options: { publicCaller: true; expectedHistoryRevision?: number },
+): Promise<StudentSignupRestriction | null>;
+export async function readStudentSignupRestriction(
+  tx: TransactionDb,
+  intakeTermId: string | null,
+  userId: string,
+  options?: ReadStudentSignupRestrictionOptions,
+): Promise<StudentSignupRestriction | null> {
   const account = await tx.user.findUnique({
     where: { id: userId },
     select: {
       id: true,
       email: true,
       role: true,
+      emailVerifiedAt: true,
+      mustChangePassword: true,
+      historyAccessRevision: true,
       suspendedAt: true,
       mergedIntoId: true,
       recoveryVoidedAt: true,
     },
   });
-  if (!account) throw new TRPCError({ code: "UNAUTHORIZED" });
+  if (options?.publicCaller) {
+    if (
+      !account?.emailVerifiedAt ||
+      account.mustChangePassword ||
+      account.suspendedAt ||
+      account.mergedIntoId ||
+      account.recoveryVoidedAt ||
+      (options.expectedHistoryRevision !== undefined &&
+        account.historyAccessRevision !== options.expectedHistoryRevision)
+    ) {
+      return null;
+    }
+  } else if (!account) {
+    throw new TRPCError({ code: "UNAUTHORIZED" });
+  }
   return {
     blocked: !!(
       intakeTermId && (await findStudentQuarterBlock(tx, intakeTermId, account))
     ),
     canOpenWorkspace:
       account.role !== "VIEWER" &&
+      Boolean(account.emailVerifiedAt) &&
+      !account.mustChangePassword &&
       !account.suspendedAt &&
       !account.mergedIntoId &&
       !account.recoveryVoidedAt,

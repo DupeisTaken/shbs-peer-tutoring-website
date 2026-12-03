@@ -185,7 +185,7 @@ it.each(["direct", "approved"] as const)(
   "%s refresh records the actual source and immediate first opening",
   async (mode) => {
     await db.user.createMany({
-      data: (["HEAD", "ADMIN"] as const).map((role) => ({
+      data: (["HEAD", "ADMIN"] as const).map((role) => ({ emailVerifiedAt: new Date(),
         id: `opening-${role}`,
         name: role,
         role,

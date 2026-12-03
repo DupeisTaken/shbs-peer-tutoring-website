@@ -1,6 +1,5 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import type { Prisma } from "../../../generated/prisma";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import {
   notificationAttendanceStatus,
@@ -18,14 +17,17 @@ import {
 } from "~/server/transactions";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { lockPlannedRoomSchedule } from "~/server/room-bookings";
+import { lockSessionPlanning } from "~/server/session-planning";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
 import { getFeatures } from "~/server/program/features";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
+import { auditActorScope } from "~/server/db-scope";
+import { safeAuditSnapshot } from "~/server/audit/evidence";
 
 const reason = z.string().trim().min(1, "Explain the correction.").max(1000);
 const rating = z.number().int().min(1).max(5).nullable();
-const json = (value: unknown) =>
-  JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
 
 export const attendanceCorrectionInput = z
   .object({
@@ -95,6 +97,32 @@ export async function correctAttendance(
       actor,
       async () => {
         await lockAttendanceSchedule(tx);
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+        const liveActor = await tx.user.findUnique({
+          where: { id: actor.id },
+          select: {
+            name: true,
+            username: true,
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (
+          !liveActor ||
+          !["ADMIN", "HEAD"].includes(liveActor.role) ||
+          liveActor.suspendedAt ||
+          liveActor.mergedIntoId ||
+          liveActor.recoveryVoidedAt
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Administrator access required.",
+          });
+        }
         const requested = await tx.session.findUniqueOrThrow({
           where: { id: input.id },
         });
@@ -194,7 +222,10 @@ export async function correctAttendance(
             });
         }
         // Acquire every consequence lock before journaled attendance writes. This
-        // keeps ordinary corrections and checkpoint compensation in the same order.
+        // keeps ordinary corrections and checkpoint compensation in the same order
+        // (planned-room-schedule -> session-planning -> tutee:* before syncPunishmentRemoval).
+        await lockPlannedRoomSchedule(tx);
+        await lockSessionPlanning(tx);
         for (const tuteeId of [...roster].sort())
           await lockEntity(tx, `tutee:${tuteeId}`);
         await lockEntity(tx, `session-flag:${primaryId}`);
@@ -271,17 +302,41 @@ export async function correctAttendance(
                 issuedByTutorId: primary.tutorId,
               },
             });
-          await syncPunishmentRemoval(tx, tt.tuteeId);
+          await syncPunishmentRemoval(tx, tt.tuteeId, {
+            prelockedProfiles: true,
+          });
         }
         if (evidenceChanged) await reconsiderSessionFlag(tx, primaryId);
+        const scopedActor = auditActorScope.getStore();
+        const actorName =
+          liveActor.name !== undefined || liveActor.username !== undefined
+            ? (liveActor.name ?? liveActor.username ?? null)
+            : scopedActor?.id === actor.id
+              ? (scopedActor.name ?? null)
+              : (actor.name ?? null);
         await tx.auditLog.create({
           data: {
             userId: actor.id,
-            userName: actor.name,
+            userName: actorName,
+            operation: "corrections.correctAttendance",
             entity: "Session",
             entityId: primaryId,
             action: `Corrected attendance: ${explanation}`,
-            details: json({ before, after: input }),
+            details: {
+              before: before.map((session) => ({
+                ...safeAuditSnapshot(session, "Session"),
+                tutees: session.tutees.map((tt) =>
+                  safeAuditSnapshot(tt, "SessionTutee"),
+                ),
+              })),
+              after: {
+                ...safeAuditSnapshot(input, "Session"),
+                tutees: input.tutees.map((tt) =>
+                  safeAuditSnapshot(tt, "SessionTutee"),
+                ),
+              },
+              reason: explanation,
+            },
           },
         });
         const heads = await managementNotificationRecipients(
@@ -356,7 +411,7 @@ export async function correctAttendance(
                   zh: `管理人员已更正 ${tutor?.englishName ?? "辅导伙伴"} 的出勤记录（${slotSummary}）。${zhChanges}`,
                 }),
                 title: "Management corrected a record",
-                body: `${actor.name ?? "Management"}: ${input.reason}`,
+                body: `${actorName ?? "Management"}: ${input.reason}`,
                 link: "/admin/audit",
               },
               tx,
