@@ -12,6 +12,7 @@ import {
   TableActions,
   TableDetails,
 } from "~/app/_components/ui/summary-table";
+import { renderDashboardNeedsAttention } from "./dashboard-triage";
 import { renderEmailQuotaCard } from "./email-quota-card";
 
 const STATUS_TONE: Record<string, string> = {
@@ -28,20 +29,31 @@ export async function generateMetadata() {
 export default async function AdminHome() {
   const programFormat = await getFormatter();
   const t = await getTranslations();
-  const [pairings, summary, tutees, sessions, crew, features, emailQuota] =
-    await Promise.all([
-      api.admin.pairings(),
-      api.admin.periodSummary(),
-      api.admin.tutees(),
-      api.admin.sessions(),
-      api.admin.crewSummary(),
-      getFeatures(db),
-      renderEmailQuotaCard(),
-    ]);
+  const [
+    pairings,
+    summary,
+    tutees,
+    pendingSignup,
+    sessions,
+    crew,
+    features,
+    needsAttention,
+    emailQuota,
+  ] = await Promise.all([
+    api.admin.pairings(),
+    api.admin.periodSummary(),
+    api.admin.tutees(),
+    api.admin.pendingSignupCount(),
+    api.admin.sessions(),
+    api.admin.crewSummary(),
+    getFeatures(db),
+    renderDashboardNeedsAttention(),
+    renderEmailQuotaCard(),
+  ]);
 
   const sh = features.SERVICE_HOURS;
   const activeTutors = summary.rows.filter((r) => r.active).length;
-  const pendingTutees = tutees.filter((x) => x.status === "PENDING").length;
+  const pendingTutees = pendingSignup.count;
   const activeTutees = tutees.filter((x) => x.status === "ACTIVE").length;
   const inactiveTutees = tutees.filter((x) => x.status === "INACTIVE").length;
   const recent = sessions.slice(0, 8);
@@ -76,6 +88,9 @@ export default async function AdminHome() {
       <h1 className="page-title text-center sm:text-left">
         {t("admin.dashboard.title")}
       </h1>
+
+      {/* Staff triage summary (omitted for read-only observers, who keep the hero first). */}
+      {needsAttention}
 
       {/* Hero — the program's headline output, alongside who logged it. */}
       <section className="border-accent-100 bg-accent-50/45 grid gap-6 rounded-xl border p-4 shadow-sm sm:p-6 lg:grid-cols-5 lg:p-7">
@@ -123,7 +138,7 @@ export default async function AdminHome() {
         </div>
       </section>
 
-      {pendingTutees > 0 && (
+      {!needsAttention && pendingTutees > 0 && (
         <Link
           href="/admin/requests"
           className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-center text-sm text-amber-800 transition hover:bg-amber-100 sm:justify-start sm:text-left"

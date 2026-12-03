@@ -8,7 +8,10 @@ import {
   sessionAttendanceContext,
   markSessionCohortRecorded,
   lockSessionPlanning,
+  type AttendanceSubmissionWarning,
 } from "~/server/session-planning";
+import { UNUSUAL_SESSION_DURATION_MAX_MIN } from "~/lib/session-planning";
+import { minToHm } from "~/lib/time";
 import {
   lockTutorContinuationRequests,
   reconcileTutorContinuations,
@@ -78,7 +81,6 @@ import { parseProgramDateTime, programDateKey } from "~/lib/program-time";
 import { readRegularTutoringPausedAt } from "~/server/program/calendar-policy-history";
 import { z } from "zod";
 import { roomReference } from "~/lib/room-reference";
-import { requireExistingRooms } from "~/server/room-references";
 import { announcementVisibility } from "~/lib/announcement-recipients";
 import { createHash } from "node:crypto";
 import { inTransaction, lockEntity } from "~/server/transactions";
@@ -101,7 +103,11 @@ import {
   beginAdmissionRecoveryCapture,
   finishAdmissionRecoveryCapture,
 } from "~/server/recovery/capture";
-import { notifyAdmins, notifyTutors } from "~/server/notifications/create";
+import {
+  notifyAdmins,
+  notifyTutors,
+  notifyUsers,
+} from "~/server/notifications/create";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
 import { verifyPasswordConfirmation } from "~/server/auth/password-confirmation";
 import { changeVerifiedPassword } from "~/server/auth/session-version";
@@ -140,6 +146,44 @@ const TUTOR_STATUS = [
 const TUTEE_STATUS = ["PRESENT", "EXCUSED_ABSENT", "UNEXCUSED_ABSENT"] as const;
 
 const rating = z.number().int().min(1).max(5).optional();
+const ATTENDANCE_WARNING_LABELS: Record<
+  AttendanceSubmissionWarning,
+  { en: string; zh: string }
+> = {
+  stale_cohort_version: {
+    en: "dated session schedule changed while recording",
+    zh: "记录期间该次辅导安排发生了变化",
+  },
+  source_changed: {
+    en: "underlying pairing roster or schedule changed",
+    zh: "对应的配对名单或每周安排已变更",
+  },
+  session_date_mismatch: {
+    en: "submitted date or pairing differed from the dated session",
+    zh: "提交的日期或配对与计划辅导不一致",
+  },
+  group_needs_repair: {
+    en: "combined pairing group needed repair",
+    zh: "组合配对存在待修复问题",
+  },
+  room_missing: {
+    en: "selected room no longer existed (saved without a room)",
+    zh: "所选教室已不存在（已按未填教室保存）",
+  },
+  overlapping_attendance: {
+    en: "overlaps another saved attendance block for this tutor",
+    zh: "与该辅导伙伴同日另一条已保存的出勤时段重叠",
+  },
+  unusual_duration: {
+    en: "unusually long session duration (>135 minutes / 3× regular time)",
+    zh: "辅导时长异常偏长（超过 135 分钟，即常规时长的 3 倍）",
+  },
+  roster_mismatch: {
+    en: "submitted tutee list differed from the current active roster",
+    zh: "提交的学习伙伴名单与当前在册名单不一致",
+  },
+};
+
 const RATING_KEYS = [
   "ratingPreparedness",
   "ratingParticipation",
@@ -416,6 +460,171 @@ export const tutorRouter = createTRPCRouter({
   }),
 
   /**
+   * Read-only pre-check run before submitting attendance so the tutor sees a confirmation
+   * popup for any review warnings (e.g. overlapping session, unusually long duration,
+   * roster/schedule drift, missing room) and can choose Edit or Submit.
+   * Sessions shorter than 5 minutes do not trigger review warnings.
+   */
+  checkAttendanceWarnings: activeTutorProcedure
+    .input(
+      z.object({
+        cohortId: z.string().min(1).optional(),
+        expectedCohortVersion: z.number().int().positive().optional(),
+        pairingId: z.string().min(1),
+        mergePairingIds: z.array(z.string().min(1)).max(5).optional(),
+        date: z.coerce.date(),
+        startMin: z.number().int().min(0).max(1439).optional(),
+        endMin: z.number().int().min(1).max(1440).optional(),
+        tuteeIds: z.array(z.string().min(1)).min(1),
+        actualRoomId: roomReference.nullable().optional(),
+        online: z.boolean().optional(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const tutorId = ctx.session.tutorId;
+      const dateKey = input.date.toISOString().slice(0, 10);
+      const result: { code: AttendanceSubmissionWarning; detail?: string }[] =
+        [];
+      const seen = new Set<AttendanceSubmissionWarning>();
+      const addWarning = (
+        code: AttendanceSubmissionWarning,
+        detail?: string,
+      ) => {
+        if (seen.has(code)) return;
+        seen.add(code);
+        result.push(detail ? { code, detail } : { code });
+      };
+
+      let plannedContext: Awaited<
+        ReturnType<typeof sessionAttendanceContext>
+      > | null = null;
+      if (input.cohortId) {
+        try {
+          plannedContext = await sessionAttendanceContext(
+            ctx.db,
+            { id: ctx.session.user.id, tutorId },
+            input.cohortId,
+            input.expectedCohortVersion,
+            new Date(),
+            false,
+          );
+        } catch {
+          return { warnings: [] as typeof result };
+        }
+      }
+
+      const mergeIds = [
+        ...new Set(
+          plannedContext?.pairingIds ?? input.mergePairingIds ?? [],
+        ),
+      ].filter((id) => id !== input.pairingId);
+      const allPairingIds = [input.pairingId, ...mergeIds];
+      const currentMembers = await ctx.db.pairing.findMany({
+        where: { id: { in: allPairingIds }, tutorId },
+        include: {
+          tutees: {
+            select: { tuteeId: true, tutee: { select: { status: true } } },
+          },
+        },
+      });
+      const primary = currentMembers.find((p) => p.id === input.pairingId);
+      if (!primary || currentMembers.length !== allPairingIds.length) {
+        return { warnings: [] as typeof result };
+      }
+
+      const startMin =
+        input.startMin ?? plannedContext?.startMin ?? primary.startMin;
+      const endMin = input.endMin ?? plannedContext?.endMin ?? primary.endMin;
+      if (endMin <= startMin || endMin - startMin < 5) {
+        return { warnings: [] as typeof result };
+      }
+
+      if (plannedContext) {
+        for (const code of plannedContext.warnings) addWarning(code);
+        if (
+          plannedContext.date !== dateKey ||
+          plannedContext.primaryPairingId !== input.pairingId ||
+          [...plannedContext.pairingIds].sort().join(":") !==
+            [...allPairingIds].sort().join(":")
+        ) {
+          addWarning("session_date_mismatch");
+        }
+      }
+
+      if (endMin - startMin > UNUSUAL_SESSION_DURATION_MAX_MIN) {
+        addWarning("unusual_duration");
+      }
+
+      const activeMembersTutees = (member: (typeof currentMembers)[number]) =>
+        member.tutees.filter((row) => row.tutee.status !== "INACTIVE");
+      const unionRoster = new Set(
+        plannedContext?.tuteeIds ??
+          currentMembers.flatMap((member) =>
+            activeMembersTutees(member).map((row) => row.tuteeId),
+          ),
+      );
+      const submittedIdSet = new Set(input.tuteeIds);
+      if (
+        submittedIdSet.size !== unionRoster.size ||
+        [...unionRoster].some((id) => !submittedIdSet.has(id)) ||
+        input.tuteeIds.some((id) => !unionRoster.has(id))
+      ) {
+        addWarning("roster_mismatch");
+      }
+
+      if (
+        !plannedContext &&
+        mergeIds.length &&
+        (currentMembers.some((member) => member.termId !== primary.termId) ||
+          !pairingGroupEligibility(
+            currentMembers.map((member) => ({
+              ...member,
+              tutees: activeMembersTutees(member),
+            })),
+          ).eligible)
+      ) {
+        addWarning("group_needs_repair");
+      }
+
+      const online = input.online ?? false;
+      const actualRoomId = online
+        ? null
+        : (input.actualRoomId ?? primary.roomId ?? null);
+      if (actualRoomId) {
+        const exists = await ctx.db.room.findUnique({
+          where: { id: actualRoomId },
+          select: { id: true },
+        });
+        if (!exists) addWarning("room_missing");
+      }
+
+      const dayStart = new Date(`${dateKey}T00:00:00Z`);
+      const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      const overlapping = await ctx.db.session.findFirst({
+        where: {
+          tutorId,
+          date: { gte: dayStart, lt: dayEnd },
+          startMin: { lt: endMin },
+          endMin: { gt: startMin },
+        },
+        select: {
+          id: true,
+          startMin: true,
+          endMin: true,
+          pairing: { select: { subject: true } },
+        },
+      });
+      if (overlapping) {
+        addWarning(
+          "overlapping_attendance",
+          `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`,
+        );
+      }
+
+      return { warnings: result };
+    }),
+
+  /**
    * Submit one attendance record. Service hours are computed server-side and stored on the row.
    * Row-scoped: the pairing must belong to the caller, and every selected tutee must be on
    * that pairing's roster.
@@ -532,8 +741,9 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       const tutorId = ctx.session.tutorId;
-      // Attendance dates are school calendar dates stored at UTC midnight. Compare their date key
-      // with today's configured school date so a server in another timezone cannot admit tomorrow.
+      const warnings = new Set<AttendanceSubmissionWarning>();
+      // Attendance dates are school calendar dates stored at UTC midnight. Block dates
+      // before the planned session date; allow from 00:00 once the session's day begins.
       const schoolToday = programDateKey(
         new Date(),
         await getProgramTimeZone(ctx.db),
@@ -566,6 +776,9 @@ export const tutorRouter = createTRPCRouter({
           code: "NOT_FOUND",
           message: "Dated session not found for this tutor.",
         });
+      const plannedActiveParticipants = planned
+        ? planned.participants.filter((person) => person.status === "SCHEDULED")
+        : [];
       const plannedAssignments = planned?.plan.assignments.filter((row) =>
         [
           ...(Array.isArray(row.tuteeIds) ? row.tuteeIds : []),
@@ -573,9 +786,7 @@ export const tutorRouter = createTRPCRouter({
             .filter((member) => member.pairingId === row.pairingId)
             .map((member) => member.tuteeId),
         ].some((id) =>
-          planned.participants.some(
-            (person) => person.tuteeId === id && person.status === "SCHEDULED",
-          ),
+          plannedActiveParticipants.some((person) => person.tuteeId === id),
         ),
       );
       const execution = planned ? await ctx.db.sessionPlanExecution.findUnique({ where: { planId: planned.planId } }) : null;
@@ -589,12 +800,9 @@ export const tutorRouter = createTRPCRouter({
           (row) => row.pairingId === input.pairingId,
         ) ||
           planned.date !== input.date.toISOString().slice(0, 10))
-      )
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "The attendance date or pairing does not match this dated session.",
-        });
+      ) {
+        warnings.add("session_date_mismatch");
+      }
       // The block can cover several subjects (pairings). Primary first, then the merged ones.
       const mergeIds = [
         ...new Set(
@@ -633,16 +841,12 @@ export const tutorRouter = createTRPCRouter({
       const tuteeRows = input.tutees;
       const cardRequests = input.cards ?? [];
 
-      // Placeholder assignment times are never evidence of when a session actually ran.
-      if (
-        !planned &&
-        found.some((pairing) => !pairing.scheduleConfirmed) &&
-        (input.startMin === undefined || input.endMin === undefined)
-      ) {
+      // Block attendance for unscheduled sessions (legacy non-cohort pairings must have a
+      // confirmed schedule; dated cohorts are verified as SCHEDULED in sessionAttendanceContext).
+      if (!planned && found.some((pairing) => !pairing.scheduleConfirmed)) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message:
-            "Enter actual start and end times for an assignment awaiting scheduling.",
+          message: "Attendance cannot be submitted for an unscheduled session.",
         });
       }
       const startMin = input.startMin ?? planned?.startMin ?? primary.startMin;
@@ -652,6 +856,9 @@ export const tutorRouter = createTRPCRouter({
           code: "BAD_REQUEST",
           message: "End time must be after start time.",
         });
+      }
+      if (endMin - startMin > UNUSUAL_SESSION_DURATION_MAX_MIN) {
+        warnings.add("unusual_duration");
       }
 
       // Service hours for the block are computed once from the shared window.
@@ -740,11 +947,14 @@ export const tutorRouter = createTRPCRouter({
               `${dateKey}T${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}`,
               await getProgramTimeZone(tx),
             );
-            // Receipt replay above preserves accepted history. New legacy
-            // writes cannot bypass a pause that governed the actual lesson;
-            // later policy edits never retroactively impose consent on history.
-            if (await readRegularTutoringPausedAt(tx, dateKey, startsAt))
-              throw new TRPCError({ code: "CONFLICT", message: "This tutoring date required explicit agreement. Record the agreed dated session from the schedule." });
+            // Paused tutoring dates have no regular session unless explicitly scheduled as a dated cohort.
+            if (await readRegularTutoringPausedAt(tx, dateKey, startsAt)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This tutoring date required explicit agreement. Record the agreed dated session from the schedule.",
+              });
+            }
           }
           const plannedContext = input.cohortId
             ? await sessionAttendanceContext(
@@ -754,30 +964,27 @@ export const tutorRouter = createTRPCRouter({
                 input.expectedCohortVersion,
               )
             : null;
-          if (
-            plannedContext &&
-            (plannedContext.date !== dateKey ||
+          if (plannedContext) {
+            for (const code of plannedContext.warnings) warnings.add(code);
+            if (
+              plannedContext.date !== dateKey ||
               plannedContext.primaryPairingId !== input.pairingId ||
               [...plannedContext.pairingIds].sort().join(":") !==
-                [...allPairingIds].sort().join(":"))
-          )
-            throw new TRPCError({
-              code: "CONFLICT",
-              message:
-                "The dated session changed. Reload before recording attendance.",
-            });
+                [...allPairingIds].sort().join(":")
+            ) {
+              warnings.add("session_date_mismatch");
+            }
+          }
           const currentMembers = await tx.pairing.findMany({
             where: { id: { in: allPairingIds }, tutorId },
             include: {
               tutees: {
-                where: { tutee: { status: { not: "INACTIVE" } } },
-                select: { tuteeId: true },
+                select: { tuteeId: true, tutee: { select: { status: true } } },
               },
             },
           });
-          // A tutor schedule may change while the initial attendance read waits
-          // for this fence. Recheck defaults here; explicit actual clocks remain
-          // independent, while linkage still identifies their catalog evidence.
+          const activeMembersTutees = (member: (typeof currentMembers)[number]) =>
+            member.tutees.filter((row) => row.tutee.status !== "INACTIVE");
           const currentPairing = currentMembers.find(
             (member) => member.id === primary.id,
           );
@@ -790,12 +997,9 @@ export const tutorRouter = createTRPCRouter({
               (input.endMin === undefined &&
                 (currentPairing?.endMin !== endMin ||
                   !currentPairing?.scheduleConfirmed)))
-          )
-            throw new TRPCError({
-              code: "CONFLICT",
-              message:
-                "The pairing schedule changed. Reload before recording attendance.",
-            });
+          ) {
+            warnings.add("source_changed");
+          }
           const rosterKey = (rows: readonly { tuteeId: string }[]) =>
             rows
               .map((row) => row.tuteeId)
@@ -808,34 +1012,38 @@ export const tutorRouter = createTRPCRouter({
               return (
                 earlier?.termId !== member.termId ||
                 earlier.subject !== member.subject ||
-                rosterKey(earlier.tutees) !== rosterKey(member.tutees)
+                rosterKey(earlier.tutees) !==
+                  rosterKey(activeMembersTutees(member))
               );
             })
-          )
-            throw new TRPCError({
-              code: "CONFLICT",
-              message:
-                "The assignment roster or subjects changed. Reload before recording attendance.",
-            });
-          // New attendance uses the same active roster as the tutor reader.
-          // Admission checks follow receipt replay so later roster changes cannot
-          // invalidate immutable accepted evidence or turn a retry into a write.
+          ) {
+            warnings.add("source_changed");
+          }
+          // New attendance uses the active/planned roster as baseline, while admitting
+          // any tutee linked to these pairings/plan with an admin warning if the roster drifted.
           const rosterByPairing = new Map(
             currentMembers.map((member) => [
               member.id,
               new Set(
                 plannedContext?.assignments.find(
                   (row) => row.pairingId === member.id,
-                )?.tuteeIds ?? member.tutees.map((row) => row.tuteeId),
+                )?.tuteeIds ??
+                  activeMembersTutees(member).map((row) => row.tuteeId),
               ),
             ]),
           );
           const unionRoster = new Set(
             plannedContext?.tuteeIds ??
               currentMembers.flatMap((member) =>
-                member.tutees.map((row) => row.tuteeId),
+                activeMembersTutees(member).map((row) => row.tuteeId),
               ),
           );
+          const knownRoster = new Set([
+            ...unionRoster,
+            ...currentMembers.flatMap((member) =>
+              member.tutees.map((row) => row.tuteeId),
+            ),
+          ]);
           const submittedIds = tuteeRows.map((row) => row.tuteeId);
           const submittedIdSet = new Set(submittedIds);
           if (submittedIdSet.size !== submittedIds.length)
@@ -843,21 +1051,19 @@ export const tutorRouter = createTRPCRouter({
               code: "BAD_REQUEST",
               message: "Record each tutee exactly once.",
             });
-          if (tuteeRows.some((row) => !unionRoster.has(row.tuteeId)))
+          if (tuteeRows.some((row) => !knownRoster.has(row.tuteeId)))
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Selected tutee is not on any of these pairings.",
             });
           if (
             submittedIdSet.size !== unionRoster.size ||
-            [...unionRoster].some((id) => !submittedIdSet.has(id))
-          )
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message:
-                "Record attendance for every tutee in the selected block.",
-            });
-          if (cardRequests.some((row) => !unionRoster.has(row.tuteeId)))
+            [...unionRoster].some((id) => !submittedIdSet.has(id)) ||
+            tuteeRows.some((row) => !unionRoster.has(row.tuteeId))
+          ) {
+            warnings.add("roster_mismatch");
+          }
+          if (cardRequests.some((row) => !knownRoster.has(row.tuteeId)))
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Cannot card a tutee who is not on these pairings.",
@@ -868,13 +1074,15 @@ export const tutorRouter = createTRPCRouter({
             (currentMembers.some(
               (member) => member.termId !== primary.termId,
             ) ||
-              !pairingGroupEligibility(currentMembers).eligible)
-          )
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message:
-                "Combined attendance requires every selected student to have the same complete set of subjects.",
-            });
+              !pairingGroupEligibility(
+                currentMembers.map((member) => ({
+                  ...member,
+                  tutees: activeMembersTutees(member),
+                })),
+              ).eligible)
+          ) {
+            warnings.add("group_needs_repair");
+          }
           const explicitGroups = [
             ...new Set(
               currentMembers.flatMap((member) =>
@@ -897,14 +1105,21 @@ export const tutorRouter = createTRPCRouter({
               pairingEntries(groupMembers).some(
                 (entry) => entry.groupStatus === "needsRepair",
               )
-            )
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message:
-                  "This combined group needs repair. Repair or split it before recording attendance.",
-              });
+            ) {
+              warnings.add("group_needs_repair");
+            }
           }
-          await requireExistingRooms(tx, actualRoomId ? [actualRoomId] : []);
+          let resolvedActualRoomId = actualRoomId;
+          if (actualRoomId) {
+            const exists = await tx.room.findUnique({
+              where: { id: actualRoomId },
+              select: { id: true },
+            });
+            if (!exists) {
+              resolvedActualRoomId = null;
+              warnings.add("room_missing");
+            }
+          }
           const dayStart = new Date(`${dateKey}T00:00:00Z`);
           const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
           const overlapping = await tx.session.findFirst({
@@ -914,21 +1129,31 @@ export const tutorRouter = createTRPCRouter({
               startMin: { lt: endMin },
               endMin: { gt: startMin },
             },
-            select: { id: true },
+            select: {
+              id: true,
+              startMin: true,
+              endMin: true,
+              pairing: { select: { subject: true } },
+            },
           });
-          if (overlapping)
-            throw new TRPCError({
-              code: "CONFLICT",
-              message:
-                "Attendance already covers part of this time. Ask management to correct the saved block, including any combined subjects.",
-            });
+          let overlapDetail: string | null = null;
+          if (overlapping) {
+            warnings.add("overlapping_attendance");
+            overlapDetail = `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`;
+          }
+          // For sessions >= 5 minutes with submission warnings, auto-null service hours and
+          // pend admin review; sessions < 5 minutes do not warn admins (and already earn 0 hours).
+          const triggerReview = warnings.size > 0 && computed.durationMin >= 5;
           const sessionIds: string[] = [];
           let primaryId = "";
           for (const [i, p] of ordered.entries()) {
             const isPrimary = i === 0;
-            const roster = rosterByPairing.get(p.id)!;
-            const rows = tuteeRows.filter((t) => roster.has(t.tuteeId));
+            const roster = rosterByPairing.get(p.id) ?? new Set<string>();
+            const rows = tuteeRows.filter(
+              (t) => roster.has(t.tuteeId) || (isPrimary && !unionRoster.has(t.tuteeId)),
+            );
             // The block's clock time counts once — on the primary session. Siblings carry 0 hours.
+            // Sessions submitted with review warnings are auto-marked null pending admin review.
             const created = await tx.session.create({
               data: {
                 pairingId: p.id,
@@ -963,9 +1188,9 @@ export const tutorRouter = createTRPCRouter({
                 schoolYear: p.term.schoolYear,
                 quarter: p.term.quarter,
                 durationMin: computed.durationMin,
-                shFactor: isPrimary ? computed.shFactor : 0,
-                shCount: isPrimary ? computed.shCount : 0,
-                actualRoomId,
+                shFactor: isPrimary && !triggerReview ? computed.shFactor : 0,
+                shCount: isPrimary && !triggerReview ? computed.shCount : 0,
+                actualRoomId: resolvedActualRoomId,
                 online,
                 tutees: {
                   create: rows.map((t) => ({
@@ -998,10 +1223,14 @@ export const tutorRouter = createTRPCRouter({
           // de-duplicated by tutee (so a merged block can't double-card the same person):
           //  - tutor-requested -> PENDING (team rechecks), with the required reason;
           //  - auto-issued: each UNEXCUSED_ABSENT tutee -> RED (created VALID per policy).
+          // Skip auto-issued absence cards when an overlapping submission is held for
+          // review so a duplicate/overlapping entry cannot double-card a tutee.
           const autoRed = new Set(
-            tuteeRows
-              .filter((t) => t.status === "UNEXCUSED_ABSENT")
-              .map((t) => t.tuteeId),
+            triggerReview && warnings.has("overlapping_attendance")
+              ? []
+              : tuteeRows
+                  .filter((t) => t.status === "UNEXCUSED_ABSENT")
+                  .map((t) => t.tuteeId),
           );
           const cardRows: {
             tuteeId: string;
@@ -1038,7 +1267,7 @@ export const tutorRouter = createTRPCRouter({
           const result = {
             id: primaryId,
             month: computed.month,
-            shCount: computed.shCount,
+            shCount: triggerReview ? 0 : computed.shCount,
           };
 
           // Tutor-requested cards need a team review — surface them for admins.
@@ -1085,10 +1314,70 @@ export const tutorRouter = createTRPCRouter({
             }
           }
 
+          // When review warnings triggered (>= 5 min), create a PENDING SessionFlag
+          // (expected: -1, observed: -1) with hours held at 0 and notify both admins
+          // and the submitting tutor.
+          if (triggerReview) {
+            const codes = [...warnings];
+            const formatReason = (
+              code: AttendanceSubmissionWarning,
+              lang: "en" | "zh",
+            ) => {
+              if (code === "overlapping_attendance" && overlapDetail) {
+                return lang === "en"
+                  ? `overlaps ${overlapDetail}`
+                  : `与 ${overlapDetail} 时段重叠`;
+              }
+              return ATTENDANCE_WARNING_LABELS[code][lang];
+            };
+            const enReasons = notificationList(
+              codes.map((code) => formatReason(code, "en")),
+            );
+            const zhReasons = notificationList(
+              codes.map((code) => formatReason(code, "zh")),
+            );
+            const slotText = `${dateKey} ${minToHm(startMin)}–${minToHm(endMin)}`;
+            await tx.sessionFlag.create({
+              data: {
+                sessionId: primaryId,
+                tutorId,
+                expected: -1,
+                observed: -1,
+                decisionNote: `Attendance review warnings: ${enReasons}.`,
+              },
+            });
+            await notifyAdmins(
+              {
+                ...notificationInAppEvent("attendance_review_warning", undefined, {
+                  en: `${ctx.session.user.name ?? "Tutor"} submitted attendance for ${primary.subject} (${slotText}) with review warnings (${enReasons}). Service hours were set to 0 pending admin review.`,
+                  zh: `${ctx.session.user.name ?? "辅导伙伴"} 提交了 ${slotText} 的 ${primary.subject} 出勤记录，存在需核对情况（${zhReasons}）。该次辅导服务时长已暂记为 0，等待管理员审核。`,
+                }),
+                title: "Attendance pending review",
+                body: `${ctx.session.user.name ?? "Tutor"} (${primary.subject}, ${slotText}): ${enReasons}. Hours held at 0 pending review.`,
+                link: "/admin/session-flags",
+              },
+              undefined,
+              tx,
+            );
+            await notifyUsers(
+              [ctx.session.user.id],
+              {
+                ...notificationInAppEvent("attendance_review_warning", undefined, {
+                  en: `Your attendance for ${primary.subject} (${slotText}) was submitted with warnings (${enReasons}). Its service hours are currently 0 pending admin review.`,
+                  zh: `你提交的 ${slotText} ${primary.subject} 出勤记录存在需核对情况（${zhReasons}）。该次辅导服务时长目前暂记为 0，等待管理员审核。`,
+                }),
+                title: "Attendance pending admin review",
+                body: `${primary.subject} (${slotText}): ${enReasons}. Hours are held at 0 pending review.`,
+                link: "/dashboard#tutor-history",
+              },
+              tx,
+            );
+          }
+
           // Attendance surveys allow multiple sessions in the same room at the same time
           // and are unrestricted by recurring room bans or slot allowlists.
           // Validate this entry against any crew patrol of the same room/time (raises a flag if the
-          // crew saw fewer students than were marked present).
+          // crew saw fewer students than were marked present). Preserves submission-warning flags.
           await syncSessionFlag(tx, result.id);
 
           return result;

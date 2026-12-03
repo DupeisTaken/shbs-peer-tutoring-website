@@ -73,6 +73,7 @@ export function OfferedGradeSelect({
   onChange,
   offeredGrades,
   required = false,
+  disabled = false,
 }: {
   id?: string;
   name?: string;
@@ -82,6 +83,7 @@ export function OfferedGradeSelect({
   onChange: (value: string) => void;
   offeredGrades: number[];
   required?: boolean;
+  disabled?: boolean;
 }) {
   const t = useTranslations();
   const unavailable =
@@ -95,6 +97,7 @@ export function OfferedGradeSelect({
       className="select min-h-11 w-full lg:min-h-10"
       value={value}
       required={required}
+      disabled={disabled}
       onChange={(event) => onChange(event.target.value)}
     >
       <option value="">

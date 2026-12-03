@@ -11,7 +11,7 @@ import { BRANDING } from "~/lib/branding";
 import { BrandingProvider } from "~/app/_components/branding-provider";
 import { brandingMetadata } from "~/server/branding-metadata";
 import { DEFAULT_THEME, THEME_COOKIE, isTheme } from "~/lib/theme";
-import { StudentPolicyGate } from "~/app/_components/student-policy-gate";
+import { SignedInGates } from "~/app/_components/signed-in-gates";
 import { NavigationHistoryTracker } from "~/app/_components/back-button";
 import { auth } from "~/server/auth";
 import { sessionIdentity } from "~/lib/session-identity";
@@ -59,7 +59,7 @@ export default async function RootLayout({
                 <>
                   <TranslationIntentRecoveryLink actorId={session.user.id} />
                   <Suspense fallback={null}>
-                    <StudentPolicyGate />
+                    <SignedInGates />
                   </Suspense>
                 </>
               )}

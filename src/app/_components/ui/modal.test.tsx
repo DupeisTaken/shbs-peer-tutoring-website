@@ -788,3 +788,32 @@ it("applies localBusy to aria-busy, close guard, focus recovery, and render prop
   expect(parentDialog.getAttribute("closedby")).toBe("closerequest");
   expect(parentClose.disabled).toBe(false);
 });
+
+it("blocks Escape and cancel while idle when dismissible is false without disabling controls", () => {
+  const onClose = vi.fn();
+  render(
+    <Modal
+      title="Mandatory gate"
+      dismissible={false}
+      onClose={onClose}
+      footer={<button type="button">Sign Out</button>}
+    >
+      <input aria-label="Username" />
+    </Modal>,
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.getAttribute("closedby")).toBe("none");
+  expect(dialog.getAttribute("aria-busy")).toBe("false");
+  expect(screen.getByLabelText<HTMLInputElement>("Username").disabled).toBe(
+    false,
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Sign Out" })
+      .disabled,
+  ).toBe(false);
+  expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(false);
+  const cancel = new Event("cancel", { cancelable: true });
+  fireEvent(dialog, cancel);
+  expect(cancel.defaultPrevented).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+});

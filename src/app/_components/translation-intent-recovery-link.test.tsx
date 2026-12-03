@@ -61,6 +61,9 @@ vi.mock("~/trpc/react", () => ({
 vi.mock("~/app/_components/student-policy-gate", () => ({
   StudentPolicyGate: () => null,
 }));
+vi.mock("~/app/_components/signed-in-gates", () => ({
+  SignedInGates: () => null,
+}));
 
 const metadata: TranslationIntentMetadata = {
   id: "123e4567-e89b-42d3-a456-426614174000",

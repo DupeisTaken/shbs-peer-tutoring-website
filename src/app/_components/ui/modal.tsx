@@ -197,6 +197,7 @@ export function NativeDialog({
   busy = false,
   localBusy = false,
   preventClose = false,
+  dismissible = true,
   labelledBy,
   describedBy,
   className,
@@ -210,6 +211,8 @@ export function NativeDialog({
   /** Locks this dialog's own aria-busy, close guard, focus recovery, and render prop without propagating to ancestor DialogWork. */
   localBusy?: boolean;
   preventClose?: boolean;
+  /** Mandatory gates disable Escape/backdrop close while keeping controls interactive. */
+  dismissible?: boolean;
   labelledBy: string;
   describedBy?: string;
   className: string;
@@ -238,7 +241,8 @@ export function NativeDialog({
   const effectiveBusy = useDialogPending(busy || writes.size > 0);
   const dialogBusy = effectiveBusy || localBusy;
   const checkingIdentity = useIdentityChecking();
-  const blockClose = dialogBusy || preventClose || checkingIdentity;
+  const blockClose =
+    !dismissible || dialogBusy || preventClose || checkingIdentity;
   const context = useMemo(
     () => ({ busy: effectiveBusy, register }),
     [effectiveBusy, register],
@@ -355,6 +359,7 @@ export function Modal({
   onClose,
   busy = false,
   preventClose = false,
+  dismissible = true,
   wide = false,
   tone = "default",
   returnFocusFallback,
@@ -368,6 +373,7 @@ export function Modal({
   onClose: () => void;
   busy?: boolean;
   preventClose?: boolean;
+  dismissible?: boolean;
   wide?: boolean;
   tone?: "default" | "warning";
   returnFocusFallback?: () => HTMLElement | null;
@@ -382,6 +388,7 @@ export function Modal({
       describedBy={description ? descriptionId : undefined}
       busy={busy}
       preventClose={preventClose}
+      dismissible={dismissible}
       tone={tone}
       onClose={onClose}
       returnFocusFallback={returnFocusFallback}

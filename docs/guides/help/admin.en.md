@@ -343,7 +343,7 @@ Open: `/admin/database`
 
 ### Walkthrough
 
-1. **Select an approved table** Under Data & Recovery, open Database Records and choose Database table. Read its primary-key fields and Field Access Policy. Metadata only means rows are not queried under the current policy.
+1. **Select an approved table** Under Reports & Data, open Database Records and choose Database table. Read its primary-key fields and Field Access Policy. Metadata only means rows are not queried under the current policy.
 
    Look for: Choose Database table and optionally apply an exact JSON primary key.
 
@@ -377,7 +377,7 @@ Open: `/admin/records`
 
 ### Walkthrough
 
-1. **Download an archive or templates** Under Data & Recovery, open Program Records and choose Export CSV archive or Download CSV templates. Read the listed export scope. Preserve the ZIP/CSV headers and stable source IDs. A full backup is a separate operator workflow.
+1. **Download an archive or templates** Under Reports & Data, open Program Records and choose Export CSV archive or Download CSV templates. Read the listed export scope. Preserve the ZIP/CSV headers and stable source IDs. A full backup is a separate operator workflow.
 
    Look for: Use Export, Templates and the selected-file import preview.
 

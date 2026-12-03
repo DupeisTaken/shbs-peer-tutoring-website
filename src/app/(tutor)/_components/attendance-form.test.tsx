@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -19,6 +20,10 @@ const mocks = vi.hoisted(() => ({
   success: false,
   error: "",
   reset: vi.fn(),
+  mutate: vi.fn(),
+  checkWarnings: vi.fn(async () => ({
+    warnings: [] as { code: string; detail?: string }[],
+  })),
   setAttendanceLocked: vi.fn(),
   fetchMonthlyTotal: vi.fn(async () => undefined),
   invalidateSessions: vi.fn(async () => undefined),
@@ -58,6 +63,7 @@ vi.mock("~/trpc/react", () => ({
       tutor: {
         myMonthlyTotal: { fetch: mocks.fetchMonthlyTotal },
         mySessions: { invalidate: mocks.invalidateSessions },
+        checkAttendanceWarnings: { fetch: mocks.checkWarnings },
       },
     }),
     tutor: {
@@ -99,7 +105,7 @@ vi.mock("~/trpc/react", () => ({
         useMutation: (options: { onSuccess?: () => Promise<void> }) => {
           mocks.submitOnSuccess = options.onSuccess;
           return {
-            mutate: vi.fn(),
+            mutate: mocks.mutate,
             isPending: mocks.pending,
             isSuccess: mocks.success,
             error: mocks.error ? new Error(mocks.error) : null,
@@ -148,6 +154,8 @@ afterEach(() => {
   mocks.success = false;
   mocks.error = "";
   mocks.reset.mockClear();
+  mocks.mutate.mockReset();
+  mocks.checkWarnings.mockReset().mockResolvedValue({ warnings: [] });
   mocks.setAttendanceLocked.mockClear();
 });
 
@@ -299,4 +307,100 @@ it("allows selecting any room in an attendance survey without a room-occupied co
   expect(select.disabled).toBe(false);
   fireEvent.change(select, { target: { value: "room-1" } });
   expect(select.value).toBe("room-1");
+});
+it("shows no time warning before planned end and opens an Edit/Submit confirmation popup for submission warnings", async () => {
+  mocks.checkWarnings.mockResolvedValue({
+    warnings: [
+      { code: "overlapping_attendance", detail: "Physics (15:00–15:45)" },
+    ],
+  });
+  render(
+    tree(true, {
+      ...attendanceOccurrence,
+      endsAt: new Date("2099-01-01T08:00:00Z"),
+    }),
+  );
+  // No early-time warning banner on the planned day.
+  expect(screen.queryByText("attendanceEarlyNotice")).toBeNull();
+  for (const name of [
+    "Preparedness",
+    "Participation",
+    "Understanding",
+    "Behavior",
+    "Progress",
+  ]) {
+    fireEvent.click(
+      screen.getByRole("radio", {
+        name: new RegExp(`rating${name}: 4`),
+      }),
+    );
+  }
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Overlapping tutoring session" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText("warningPopupTitle")).toBeTruthy(),
+  );
+  expect(
+    screen.getByText("warningReason.overlapping_attendance_detail"),
+  ).toBeTruthy();
+  expect(screen.getByText("warningPopupHoldNote")).toBeTruthy();
+  expect(mocks.mutate).not.toHaveBeenCalled();
+
+  // Clicking Edit closes the popup without submitting.
+  fireEvent.click(screen.getByRole("button", { name: "warningPopupEdit" }));
+  await waitFor(() =>
+    expect(screen.queryByText("warningPopupTitle")).toBeNull(),
+  );
+  expect(mocks.mutate).not.toHaveBeenCalled();
+
+  // Re-submitting and clicking Submit in the popup commits the mutation.
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText("warningPopupTitle")).toBeTruthy(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "warningPopupSubmit" }));
+  expect(mocks.mutate).toHaveBeenCalledTimes(1);
+});
+
+it("prompts via Edit/Submit popup when the tutor edits the time to an odd hour", async () => {
+  render(tree());
+  for (const name of [
+    "Preparedness",
+    "Participation",
+    "Understanding",
+    "Behavior",
+    "Progress",
+  ]) {
+    fireEvent.click(
+      screen.getByRole("radio", {
+        name: new RegExp(`rating${name}: 4`),
+      }),
+    );
+  }
+  fireEvent.change(screen.getByLabelText("tutor.attendance.start"), {
+    target: { value: "01:00" },
+  });
+  fireEvent.change(screen.getByLabelText("tutor.attendance.end"), {
+    target: { value: "01:45" },
+  });
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Late night session" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText("warningPopupTitle")).toBeTruthy(),
+  );
+  expect(screen.getByText("attendanceOddTimeWarning")).toBeTruthy();
+  expect(screen.queryByText("warningPopupHoldNote")).toBeNull();
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "warningPopupSubmit" }));
+  expect(mocks.mutate).toHaveBeenCalledTimes(1);
 });
