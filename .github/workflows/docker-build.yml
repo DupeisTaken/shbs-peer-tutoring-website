@@ -309,8 +309,16 @@ jobs:
             }
 
   publish:
+    # verify depends on conditional recovery-rehearsal (skipped on main) and runs with always().
+    # GitHub Actions propagates skipped transitive ancestors into implicit success(), so gate
+    # explicitly on always(), !cancelled(), and direct verify/image success instead.
     needs: [verify, image]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: >-
+      ${{ always() && !cancelled() &&
+      needs.verify.result == 'success' &&
+      needs.image.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

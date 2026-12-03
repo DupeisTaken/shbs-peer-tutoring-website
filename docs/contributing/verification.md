@@ -118,6 +118,10 @@ main-branch runs, manual campaigns and other repos share the same pool.
   without exporting cache, because unbounded BuildKit cache export previously
   stalled jobs before smoke checks. `main` runs save the smoke-tested image as a
   one-day artifact and promote it by verified image ID without rebuilding.
+  Because `verify` depends on conditional `recovery-rehearsal` (skipped on `main`),
+  `publish` gates explicitly with `always() && !cancelled()` plus `verify` and
+  `image` success (and `main` `push`/`workflow_dispatch`) instead of relying on
+  GitHub Actions' implicit transitive `success()` check.
 - **Runtime packaging & CLI smoke:** [Dockerfile](../../Dockerfile) prunes
   production dependencies after build and [assemble-runtime.mjs](../../scripts/assemble-runtime.mjs)
   stages disjoint dependency and application trees. Keep explicit operator CLI
