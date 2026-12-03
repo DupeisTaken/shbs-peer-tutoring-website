@@ -2113,12 +2113,17 @@ it("attendance requires the complete merged roster exactly once", async () => {
       { tuteeId: "second-tutee", status: "PRESENT" as const },
     ],
   };
-  await expect(
-    tutor().tutor.submitAttendance({
-      ...complete,
-      tutees: complete.tutees.slice(0, 1),
+  const incomplete = await tutor().tutor.submitAttendance({
+    ...complete,
+    date: new Date("2026-01-12T00:00:00Z"),
+    tutees: complete.tutees.slice(0, 1),
+  });
+  expect(incomplete.shCount).toBe(0);
+  expect(
+    await db.sessionFlag.findUniqueOrThrow({
+      where: { sessionId: incomplete.id },
     }),
-  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  ).toMatchObject({ state: "PENDING", expected: -1 });
   await expect(
     tutor().tutor.submitAttendance({
       ...complete,
@@ -2128,6 +2133,7 @@ it("attendance requires the complete merged roster exactly once", async () => {
 
   await tutor().tutor.submitAttendance(complete);
   const sessions = await db.session.findMany({
+    where: { date: complete.date },
     orderBy: { pairingId: "asc" },
     include: { tutees: true },
   });

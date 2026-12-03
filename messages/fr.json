@@ -85,7 +85,7 @@
     "chooseLearner": "Choisir un élève",
     "scopeHelp": "Le mode individuel ne change que cette séance de l’élève choisi. Le mode collectif exige l’accord de tous sur le dernier horaire.",
     "location": "Lieu",
-    "locationUnavailable": "Salle indisponible. Actualisez les détails avant de donner votre accord.",
+    "locationUnavailable": "Salle indisponible ou non attribuée (non contraignant — un autre espace disponible peut être utilisé).",
     "sameRoom": "Conserver la salle prévue",
     "online": "En ligne",
     "noRoom": "Sans salle physique",
@@ -129,6 +129,7 @@
     "offer": "Dernière proposition",
     "responses": "Réponses",
     "status": {
+      "STALE": "Données modifiées",
       "PENDING": "En attente de réponse",
       "ACCEPTED": "Acceptée",
       "AUTO_ACCEPTED": "Acceptée automatiquement",
@@ -142,8 +143,7 @@
       "OPEN": "Ouverte",
       "WAITING_DELIVERY": "E-mail essentiel en attente",
       "SCHEDULED": "Programmée",
-      "RECORDED": "Présences enregistrées",
-      "STALE": "Données modifiées"
+      "RECORDED": "Présences enregistrées"
     },
     "stage": {
       "A": "Première proposition",
@@ -157,7 +157,11 @@
     "automaticRoom": "En présentiel — salle attribuée automatiquement",
     "checkingLocation": "Vérification de l’heure et du lieu…",
     "allocationFailed": "Impossible de confirmer l’heure et le lieu. Vérifiez la séance, essayez un autre horaire ou En ligne, puis vérifiez à nouveau.",
-    "roomReviewHelp": "La salle est revérifiée à l’envoi. Si elle est indisponible, vérifiez une nouvelle attribution.",
+    "roomReviewHelp": "L’attribution de salle est indicative et non contraignante. Si la salle est occupée, un autre espace ou une autre salle disponible peut être utilisé.",
+    "roomUnavailablePrompt": "Aucune salle n’est libre à cet horaire. Vous pouvez tout de même continuer—la séance peut avoir lieu dans un autre espace hors salle de classe ou dans une salle disponible.",
+    "oddTimeWarning": "Cet horaire ({start}–{end}) est en dehors des heures habituelles (06:00–22:00). Confirmez que vous souhaitez vraiment planifier à cette heure.",
+    "oddTimeConfirm": "Je confirme vouloir planifier cette séance de {start}–{end}.",
+    "attendanceOddTimeWarning": "L’horaire saisi ({start}–{end}) est en dehors des heures habituelles (06:00–22:00). Confirmez que vous souhaitez l’envoyer.",
     "tutoringPaused": "Tutorat régulier suspendu",
     "tutoringPausedHelp": "Cette séance régulière est suspendue. Aucune présence n’est requise. Une exception nécessite l’accord explicite de chaque participant.",
     "arrangeException": "Prévoir une exception",
@@ -178,7 +182,24 @@
     "cancellationRequested": "Annulation demandée. La séance supplémentaire reste prévue jusqu’à l’accord.",
     "cancellationRequestedRefreshFailed": "Annulation demandée, mais les détails n’ont pas pu être actualisés. Actualisez uniquement ; ne renvoyez pas la demande.",
     "cancellationHelp": "Cette demande concerne uniquement la séance supplémentaire des élèves sélectionnés. L’organisation hebdomadaire reste identique.",
-    "cancellationExplicitHelp": "L’annulation exige l’accord explicite de tous les participants avant le début. Le silence ne vaut pas acceptation de cette demande d’annulation."
+    "cancellationExplicitHelp": "L’annulation exige l’accord explicite de tous les participants avant le début. Le silence ne vaut pas acceptation de cette demande d’annulation.",
+    "warningPopupTitle": "Confirmer l’envoi de la présence",
+    "warningPopupIntro": "Vous soumettez la présence pour {subjects} ({date} {start}–{end}).",
+    "warningPopupHoldNote": "Si vous soumettez, les heures de service de cette séance seront fixées à 0 en attente de vérification par l’administration, et vous ainsi que l’administration serez avertis.",
+    "warningPopupQuestion": "Voulez-vous vraiment soumettre ?",
+    "warningPopupEdit": "Modifier",
+    "warningPopupSubmit": "Soumettre",
+    "warningReason": {
+      "stale_cohort_version": "L’horaire de cette séance datée a changé pendant la saisie.",
+      "source_changed": "La liste des élèves ou l’horaire hebdomadaire du jumelage a changé.",
+      "session_date_mismatch": "La date ou le jumelage soumis diffère de la séance prévue.",
+      "group_needs_repair": "Ce groupe de jumelages combinés doit être réparé.",
+      "room_missing": "La salle sélectionnée n’existe plus (enregistrement sans salle).",
+      "overlapping_attendance": "Cette séance chevauche une autre présence enregistrée le même jour.",
+      "overlapping_attendance_detail": "Cette séance chevauche {session}.",
+      "unusual_duration": "La durée saisie est inhabituellement longue (plus de 135 minutes, soit 3× une séance régulière de 45 minutes).",
+      "roster_mismatch": "La liste d’élèves soumise diffère de la liste active actuelle."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "Ouverture enregistrée pour {name}.",
@@ -316,39 +337,39 @@
       "academic-corrections": "Ouvrir Corrections scolaires"
     }
   },
-  "uiPatterns": {
-    "meetingDate": "Date de la réunion",
-    "profile": "Profil",
-    "saveProfile": "Enregistrer le profil",
-    "cancel": "Annuler",
-    "retry": "Réessayer",
-    "loadFailed": "Impossible de charger cette section",
-    "editorDenied": "Accès à l’éditeur de la page d’accueil indisponible",
-    "editorDeniedHelp": "Pour modifier ou prévisualiser le contenu de la page d’accueil, vous devez avoir un rôle de gestion et être explicitement désigné comme traducteur. Demandez au responsable du programme de vérifier vos droits d’accès.",
-    "returnManagement": "Retour à la gestion",
-    "scrollTable": "Faites défiler horizontalement pour comparer toutes les colonnes.",
-    "deleteMeeting": "Supprimer la réunion ?",
-    "deleteMeetingHelp": "Supprimer « {title} » et ses relevés de présence ? Cette action est irréversible.",
-    "attendanceFor": "Présences de {name}"
-  },
-  "tablePatterns": {
-    "actions": "Actions",
-    "details": "Voir les détails",
-    "edit": "Modifier",
-    "close": "Fermer",
-    "summary": "Résumé",
-    "records": "{count, plural, one {# enregistrement} other {# enregistrements}}",
-    "schedule": "Voir le planning",
-    "occupied": "Occupé",
-    "available": "Disponible",
-    "unavailable": "Indisponible",
+  "requestInvalidity": {
+    "badge": "Entrée invalide",
+    "filterLabel": "Validité des demandes",
+    "filter": {
+      "all": "Toutes les entrées",
+      "valid": "Entrées actives",
+      "invalid": "Entrées non valides"
+    },
+    "flag": "Signaler comme invalide",
+    "review": "Examiner le signalement",
+    "clear": "Retirer le signalement",
+    "proposeFlag": "Demander le signalement comme invalide",
+    "proposeClear": "Demander le retrait du signalement",
+    "flagTitle": "Signaler {name} comme invalide ?",
+    "reviewTitle": "Signalement d’invalidité · {name}",
+    "flagHelp": "Cette action suspend le traitement de cette entrée. Son statut d’origine, les informations soumises et son historique sont conservés. Vous pourrez retirer le signalement ultérieurement.",
+    "clearHelp": "Le retrait du signalement permet de reprendre le traitement normal si la demande d’origine est toujours ouverte. Il ne rouvre pas une demande clôturée et ne modifie ni les affectations ni les décisions existantes.",
     "reason": "Motif",
-    "slot": "Créneau horaire",
-    "room": "Salle",
-    "select": "Sélectionner",
-    "selected": "Sélectionné",
-    "noRooms": "Aucune salle pour le moment.",
-    "noSlots": "Aucun créneau publié pour le moment."
+    "clearReason": "Motif du retrait du signalement",
+    "reasonHelp": "Expliquez pourquoi cette entrée est invalide ou pourquoi son signalement doit être retiré. Le motif est conservé dans l’historique d’audit du personnel.",
+    "coordinatorHelp": "Un Administrateur ou le Responsable doit approuver cette modification. Le signalement reste inchangé jusqu’à l’approbation. Votre motif est conservé avec la proposition.",
+    "recorded": "Signalement par {name} · {when}",
+    "unknownActor": "Membre du personnel",
+    "processingPaused": "Le traitement est suspendu tant que cette entrée est signalée comme invalide.",
+    "failed": "La demande n’a pas pu être mise à jour. Votre brouillon est conservé.",
+    "missing": "Cette demande est introuvable. Votre brouillon est conservé.",
+    "saved": "La modification du signalement d’invalidité a été enregistrée.",
+    "queued": "La modification a été soumise pour approbation. La demande n’a pas encore été modifiée.",
+    "viewProposal": "Voir la demande d’approbation",
+    "refreshFailed": "La modification a été enregistrée, mais la dernière version de la demande n’a pas pu être chargée. Réessayez l’actualisation sans soumettre à nouveau.",
+    "retryRefresh": "Réessayer l’actualisation",
+    "reload": "Recharger la demande",
+    "reloadHelp": "Votre motif et la version d’origine sont conservés. Rechargez explicitement la demande pour remplacer ce brouillon par sa dernière version."
   },
   "scheduling": {
     "awaiting": "Horaire en attente",
@@ -672,19 +693,19 @@
         "signIn": "Aller à la connexion"
       }
     },
-    "staleSession": {
-      "title": "Session obsolète",
-      "body": "Le lien de votre compte de tuteur n'est plus valide. Déconnectez-vous puis reconnectez-vous pour l'actualiser."
-    },
-    "sessionExpired": "Votre session a expiré ou n’a pas pu être vérifiée. Veuillez vous reconnecter.",
-    "passwordChangedSignIn": "Votre mot de passe a été modifié. Toutes les sessions ont été déconnectées, y compris celle de ce navigateur. Reconnectez-vous avec votre nouveau mot de passe.",
     "signupRoutes": {
       "viewerHelp": "Aperçu en lecture seule pour le corps enseignant, les parents, le personnel universitaire et les invités.",
       "viewerLink": "S’inscrire comme observateur",
       "invitationHelp": "Vous avez une invitation par e-mail ou un code d’autorisation de l’équipe ?",
       "invitationLink": "S’inscrire avec un code d’invitation",
       "tuteeHelp": "Besoin de tutorat ? Envoyez une demande. La confirmation de votre e-mail déclenche une invitation pour configurer le compte et vérifier la participation."
-    }
+    },
+    "staleSession": {
+      "title": "Session obsolète",
+      "body": "Le lien de votre compte de tuteur n'est plus valide. Déconnectez-vous puis reconnectez-vous pour l'actualiser."
+    },
+    "sessionExpired": "Votre session a expiré ou n’a pas pu être vérifiée. Veuillez vous reconnecter.",
+    "passwordChangedSignIn": "Votre mot de passe a été modifié. Toutes les sessions ont été déconnectées, y compris celle de ce navigateur. Reconnectez-vous avec votre nouveau mot de passe."
   },
   "landing": {
     "nav": {
@@ -827,7 +848,7 @@
       "removeSelected": "Retirer {name}"
     },
     "tutors": {
-      "title": "Tuteurs",
+      "title": "Liste des tuteurs",
       "help": "L'e-mail d'un tuteur le lie à son compte de connexion lors de la première connexion. Le nom d'utilisateur (par défaut : initiale du prénom + nom de famille) est un identifiant de connexion alternatif.",
       "accountMovedNote": "La configuration du compte (liens d'invitation et statut de connexion) se trouve désormais sur la page Utilisateurs & rôles.",
       "phFirstName": "Prénom d’usage",
@@ -912,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "Demandes d'inscription (élèves)",
+      "title": "Demandes d'inscription",
       "help": "Examinez les nouvelles demandes, associez les matières et suivez les élèves affectés.",
       "noTerm": "Créez d'abord une période pour pouvoir attribuer les demandes.",
       "decline": "Refuser",
@@ -952,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "Vue d'ensemble",
-        "tutors": "Tuteurs",
-        "tutees": "Élèves",
-        "schedulingRecords": "Planification & dossiers",
-        "administration": "Administration",
-        "dataRecovery": "Données et récupération"
+        "home": "Accueil",
+        "toDo": "File d'actions",
+        "toDoReadOnly": "Demandes",
+        "people": "Membres",
+        "sessions": "Séances",
+        "setup": "Configuration",
+        "reportsData": "Rapports et données"
       },
       "links": {
         "dashboard": "Tableau de bord",
-        "activity": "Activité & demandes",
-        "history": "Historique du programme",
+        "activity": "Activité",
         "announcements": "Annonces",
         "program": "Paramètres du programme",
         "tutorRoster": "Liste des tuteurs",
         "tutorApplications": "Candidatures tuteurs",
-        "tutorRequests": "Demandes de statut de tuteur",
+        "tutorRequests": "Statut des tuteurs",
         "tutorMeetings": "Réunions tuteurs",
         "serviceHours": "Heures de service",
         "hourAdjustments": "Ajustements d'heures",
@@ -983,7 +1004,7 @@
         "auditLog": "Journal d'audit",
         "usersRoles": "Utilisateurs & rôles",
         "registrationCodes": "Codes d'inscription",
-        "tuteeRequests": "Retraits d'élèves",
+        "tuteeRequests": "Départs d'élèves",
         "reports": "Rapports",
         "sessionFlags": "Signalements de présence",
         "crew": "Ronde",
@@ -1058,22 +1079,32 @@
         "active": "Actifs",
         "pending": "En attente",
         "inactive": "Inactifs"
+      },
+      "needsAttention": {
+        "viewActivity": "Voir l’activité →"
       }
     },
     "activity": {
       "title": "Activité",
-      "subtitle": "État actuel de toutes les demandes du programme. Chaque élément renvoie à la page où vous pouvez agir.",
+      "subtitle": "Files en attente accessibles à ton rôle dans le programme. Chaque élément renvoie vers la page où le consulter ou le traiter.",
       "manage": "Gérer →",
       "counters": {
         "pendingSignups": "Inscriptions en attente",
-        "openApplications": "Candidatures ouvertes",
-        "cardsToReview": "Cartes à examiner",
-        "tutorRequests": "Demandes de statut",
-        "recentSurveys": "Sondages récents",
-        "tuteeRequests": "Départs en attente",
+        "openApplications": "Candidatures de tuteurs",
+        "cardsToReview": "Cartes de discipline",
+        "tutorRequests": "Statut des tuteurs",
+        "recentSurveys": "Déclarations récentes",
+        "tuteeRequests": "Départs d'élèves",
         "sessionFlags": "Signalements de présence",
-        "crewApplications": "Candidatures Ronde",
-        "crewRequests": "Demandes Ronde"
+        "crewApplications": "Candidatures Crew",
+        "crewRequests": "Statut Crew",
+        "unverifiedSignups": "Inscriptions à vérifier",
+        "unmatchedSignups": "Inscriptions à associer",
+        "signupReviews": "Révisions d'inscription",
+        "studentAppeals": "Recours d'élèves",
+        "accountAppeals": "Recours de compte",
+        "translationDrafts": "Brouillons de traduction",
+        "approvals": "Actions de gestion"
       },
       "panels": {
         "tuteeSignups": {
@@ -1097,8 +1128,8 @@
           "tutor": "tuteur"
         },
         "surveys": {
-          "title": "Sondages de présence récents",
-          "empty": "Aucun sondage pour l'instant.",
+          "title": "Déclarations de présence récentes",
+          "empty": "Aucune déclaration pour l'instant.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1156,7 +1187,7 @@
       "compareTitle": "Comparer les détails d'heures ({count} tuteurs)",
       "compareLabel": "Comparaison des détails d'heures de service",
       "compareHelp": "Comparez les heures acquises, supplémentaires et pénalités de chaque tuteur. Sur petit écran, faites défiler le tableau ; au clavier, sélectionnez le tableau et utilisez les flèches gauche et droite.",
-      "title": "Heures de service des tuteurs",
+      "title": "Heures de service",
       "subtitleMonthly": "Heures de service par tuteur.",
       "scope": "Semestre en cours · {label}",
       "viewHistory": "Voir l'historique →",
@@ -1445,10 +1476,18 @@
       "empty": "Aucun code d'inscription pour l'instant.",
       "kindField": "Type de compte",
       "kindTutor": "Tuteur",
-      "kindCrew": "Ronde"
+      "kindCrew": "Ronde",
+      "filterLabel": "Statut des codes d’inscription",
+      "filter": {
+        "active": "Actifs",
+        "used": "Utilisés",
+        "inactive": "Inactifs",
+        "all": "Tous"
+      },
+      "emptyFiltered": "Aucun code d’inscription ne correspond à ce filtre."
     },
     "tutorRequests": {
-      "title": "Demandes de statut de tuteur",
+      "title": "Statut des tuteurs",
       "help": "Demandes de changement d'adhésion initiées par les tuteurs. Les demandes de retrait ne peuvent être approuvées qu'après une semaine de délai de réflexion ; les demandes de réintégration peuvent être examinées immédiatement et prennent effet après approbation.",
       "kind": {
         "OPT_OUT": "Retrait",
@@ -1781,7 +1820,7 @@
       "tutorTitle": "Politique des tuteurs"
     },
     "adjustments": {
-      "title": "Ajustements d'heures des tuteurs",
+      "title": "Ajustements d'heures",
       "subtitle": "Ajoutez des heures supplémentaires ou appliquez une pénalité (déduction) à un tuteur pour un mois donné. (Les cartes jaunes/rouges des élèves se trouvent sous Discipline des élèves.)",
       "form": {
         "tutorPlaceholder": "Tuteur…",
@@ -1966,7 +2005,7 @@
       "tableEmpty": "Aucune carte pour l'instant."
     },
     "tuteeRequests": {
-      "title": "Départs & retraits",
+      "title": "Départs d'élèves",
       "help": "Examinez les demandes de départ soumises par les élèves, suivez les retraits relayés par les tuteurs et gérez les radiations. Chaque voie conserve sa propre politique d’approbation.",
       "kind": {
         "VOLUNTARY": "Départ",
@@ -2183,7 +2222,8 @@
       },
       "resolved": "Vérifié par {name} · {date}",
       "queued": "Décision soumise pour approbation",
-      "refreshFailed": "La décision a été enregistrée. Actualisez les dossiers pour voir le dernier état de vérification."
+      "refreshFailed": "La décision a été enregistrée. Actualisez les dossiers pour voir le dernier état de vérification.",
+      "submissionWarningFallback": "Présence soumise avec des avertissements de vérification (heures fixées à 0 en attente de vérification)."
     },
     "landing": {
       "pageAddress": "Adresse de la page",
@@ -3530,6 +3570,13 @@
     "current": "Demande en cours",
     "processed": "Clôturées",
     "notFlaggedInvalid": "Non signalée comme invalide",
+    "requestFilterLabel": "Filtre des demandes",
+    "requestFilter": {
+      "open": "Ouvertes",
+      "unverified": "Non vérifiées",
+      "invalid": "Invalides",
+      "all": "Toutes"
+    },
     "loading": "Chargement des demandes…",
     "noActive": "Vous n'avez aucune demande confirmée active pour ce trimestre. Vérifiez vos e-mails si vous venez de la soumettre.",
     "newRequest": "Soumettre une nouvelle demande",
@@ -3807,6 +3854,11 @@
         "schoolYear": "Année scolaire de référence du niveau",
         "quarter": "Période du programme",
         "accept": "Décision d’entretien demandée",
+        "invalid": "Signaler comme invalide",
+        "isInvalid": "Entrée invalide",
+        "invalidReason": "Motif du signalement d’invalidité",
+        "invalidatedAt": "Date du signalement d’invalidité",
+        "invalidatedByName": "Signalement enregistré par",
         "originalReason": "Motif de la demande d’origine",
         "withdrawalEnrollmentCount": "Inscriptions qui prennent fin",
         "requestReason": "Motif de cette correction",
@@ -3830,11 +3882,6 @@
         "groups": "Groupes de messagerie autorisés",
         "hide": "Masquer le message",
         "restricted": "Messagerie restreinte",
-        "invalid": "Signaler comme invalide",
-        "isInvalid": "Entrée invalide",
-        "invalidReason": "Motif du signalement d’invalidité",
-        "invalidatedAt": "Date du signalement d’invalidité",
-        "invalidatedByName": "Signalement enregistré par",
         "feature": "Fonctionnalité du programme",
         "effective": "État effectif lors de l’envoi",
         "pending": "État en attente lors de l’envoi",
@@ -3987,6 +4034,9 @@
         "TimeSlot": "Créneaux horaires",
         "Pairing": "Affectations de tutorat",
         "StudentSurvey": "Demandes d’inscription",
+        "TutorApplication": "Candidatures au tutorat",
+        "TuteeRequestInvalidity": "Examen d’une ancienne inscription publique",
+        "LegacySignupDecline": "Refus d’une ancienne inscription",
         "StudentRequestReview": "Demandes de modification des élèves",
         "RoomUnavailability": "Périodes d’indisponibilité des salles",
         "period": "Période du programme",
@@ -3998,10 +4048,7 @@
         "programFeature": "Fonctionnalités du programme",
         "term": "Période du programme",
         "languages": "Langues",
-        "messagePermissions": "Autorisations de messagerie",
-        "TutorApplication": "Candidatures au tutorat",
-        "TuteeRequestInvalidity": "Examen d’une ancienne inscription publique",
-        "LegacySignupDecline": "Refus d’une ancienne inscription"
+        "messagePermissions": "Autorisations de messagerie"
       },
       "operations": {
         "corrections_correctAttendance": "Corriger la présence à une séance",
@@ -4064,6 +4111,9 @@
         "admin_deleteAdjustment": "Supprimer un ajustement des heures de service",
         "admin_assignInterviewers": "Affecter un jury d’entretien",
         "admin_setApplicationStatus": "Modifier le résultat d’une candidature",
+        "admin_setApplicationInvalidity": "Modifier le signalement d’invalidité d’une candidature de tuteur",
+        "studentWorkflow_setRequestInvalidity": "Modifier le signalement d’invalidité d’une inscription d’élève",
+        "admin_setSignupInvalidity": "Modifier le signalement d’invalidité d’une ancienne inscription publique",
         "admin_deleteApplication": "Supprimer une candidature",
         "admin_decideTutorRequest": "Statuer sur une demande d’adhésion d’un tuteur",
         "admin_requeueTutorTutees": "Remettre les élèves d’un tuteur en attente de réaffectation",
@@ -4122,9 +4172,6 @@
         "admin_revokeRegistrationCode": "Révoquer un code d’inscription",
         "messaging_moderate": "Masquer ou rétablir un message",
         "messaging_restrict": "Modifier la restriction de messagerie d’un compte",
-        "admin_setApplicationInvalidity": "Modifier le signalement d’invalidité d’une candidature de tuteur",
-        "studentWorkflow_setRequestInvalidity": "Modifier le signalement d’invalidité d’une inscription d’élève",
-        "admin_setSignupInvalidity": "Modifier le signalement d’invalidité d’une ancienne inscription publique",
         "program_setCalendarDay": "Enregistrer un avis de journée sans tutorat",
         "program_removeCalendarDay": "Supprimer un avis de journée sans tutorat",
         "program_setNameFields": "Modifier les exigences des champs de nom",
@@ -5168,7 +5215,8 @@
   },
   "adminNavigation": {
     "title": "Navigation d'administration",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count} en attente"
   },
   "tuteePortal": {
     "weeklyArrangements": "Dispositions hebdomadaires",
@@ -5300,7 +5348,6 @@
     "emailEventRemindersHelp": "Rappels 24 heures et 1 heure avant vos entretiens, réunions et séances de tutorat confirmées. Aucun rappel pour les événements non planifiés ou annulés."
   },
   "programEmail": {
-    "uncertain": "Résultats d'envoi d'e-mails nécessitant examen : {count}. Ces e-mails ont peut-être déjà été envoyés et ne seront pas relancés automatiquement.",
     "title": "Notifications e-mail",
     "help": "Gérez l’envoi des e-mails et les options de notification obligatoires pour tous. Les préférences personnelles s’appliquent aux options non verrouillées.",
     "on": "Activées",
@@ -5324,6 +5371,7 @@
     "statusStale": "L’actualisation de l’état a échoué. Les résultats ci-dessous proviennent de la dernière vérification ; l’état actuel de l’envoi est inconnu.",
     "checkedAt": "Dernière vérification : {time}",
     "retrying": "E-mails en attente d’une nouvelle tentative après une erreur d’envoi : {count}. Vérifiez le service de messagerie même si la vérification de connexion réussit.",
+    "uncertain": "Résultats d'envoi d'e-mails nécessitant examen : {count}. Ces e-mails ont peut-être déjà été envoyés et ne seront pas relancés automatiquement.",
     "channel": {
       "SECURITY": "E-mails de sécurité",
       "PROGRAM": "E-mails du programme"
@@ -5494,7 +5542,7 @@
     "requirementsHelp": "Exigences des champs et paramètres e-mail"
   },
   "courseGroups": {
-    "title": "Matières et niveaux",
+    "title": "Matières & niveaux",
     "intro": "Configurez un groupe de matières une fois, puis choisissez les niveaux proposés.",
     "levels": "Échelle de niveaux",
     "direction": "Débutant → Avancé",
@@ -5602,6 +5650,40 @@
     "noMatches": "Aucune matière ne correspond à ces filtres.",
     "empty": "Aucune matière pour le moment.",
     "emptyHelp": "Essayez une autre recherche ou effacez les filtres pour voir tout le catalogue."
+  },
+  "uiPatterns": {
+    "meetingDate": "Date de la réunion",
+    "profile": "Profil",
+    "saveProfile": "Enregistrer le profil",
+    "cancel": "Annuler",
+    "retry": "Réessayer",
+    "loadFailed": "Impossible de charger cette section",
+    "editorDenied": "Accès à l’éditeur de la page d’accueil indisponible",
+    "editorDeniedHelp": "Pour modifier ou prévisualiser le contenu de la page d’accueil, vous devez avoir un rôle de gestion et être explicitement désigné comme traducteur. Demandez au responsable du programme de vérifier vos droits d’accès.",
+    "returnManagement": "Retour à la gestion",
+    "scrollTable": "Faites défiler horizontalement pour comparer toutes les colonnes.",
+    "deleteMeeting": "Supprimer la réunion ?",
+    "deleteMeetingHelp": "Supprimer « {title} » et ses relevés de présence ? Cette action est irréversible.",
+    "attendanceFor": "Présences de {name}"
+  },
+  "tablePatterns": {
+    "actions": "Actions",
+    "details": "Voir les détails",
+    "edit": "Modifier",
+    "close": "Fermer",
+    "summary": "Résumé",
+    "records": "{count, plural, one {# enregistrement} other {# enregistrements}}",
+    "schedule": "Voir le planning",
+    "occupied": "Occupé",
+    "available": "Disponible",
+    "unavailable": "Indisponible",
+    "reason": "Motif",
+    "slot": "Créneau horaire",
+    "room": "Salle",
+    "select": "Sélectionner",
+    "selected": "Sélectionné",
+    "noRooms": "Aucune salle pour le moment.",
+    "noSlots": "Aucun créneau publié pour le moment."
   },
   "identityUsername": {
     "preferredLatinName": "Orthographe latine",
@@ -5951,7 +6033,11 @@
     "historyAccessLost": "Cet historique n'est plus disponible. Actualisez pour vérifier votre accès actuel.",
     "recordDetailsLabel": "Voir l'historique : {name} · Dossier {id}",
     "recordedDateRange": "Dates des séances : {first} – {last}",
-    "recordedDatesUnknown": "Dates des séances non enregistrées"
+    "recordedDatesUnknown": "Dates des séances non enregistrées",
+    "unverified": "Non vérifiés",
+    "invalid": "Invalides",
+    "emptyUnverified": "Aucun dossier d’élève non vérifié à afficher.",
+    "emptyInvalid": "Aucun dossier d’élève invalide à afficher."
   },
   "schoolDeparture": {
     "reportTransfer": "J'ai changé d'établissement",
@@ -6389,40 +6475,6 @@
     "refreshFailed": "Impossible d’actualiser {section}. Le contenu précédemment chargé reste affiché.",
     "retry": "Recharger {section}",
     "denied": "Vous n’avez plus accès à {section}."
-  },
-  "requestInvalidity": {
-    "badge": "Entrée invalide",
-    "filterLabel": "Validité des demandes",
-    "filter": {
-      "all": "Toutes les entrées",
-      "valid": "Entrées actives",
-      "invalid": "Entrées non valides"
-    },
-    "flag": "Signaler comme invalide",
-    "review": "Examiner le signalement",
-    "clear": "Retirer le signalement",
-    "proposeFlag": "Demander le signalement comme invalide",
-    "proposeClear": "Demander le retrait du signalement",
-    "flagTitle": "Signaler {name} comme invalide ?",
-    "reviewTitle": "Signalement d’invalidité · {name}",
-    "flagHelp": "Cette action suspend le traitement de cette entrée. Son statut d’origine, les informations soumises et son historique sont conservés. Vous pourrez retirer le signalement ultérieurement.",
-    "clearHelp": "Le retrait du signalement permet de reprendre le traitement normal si la demande d’origine est toujours ouverte. Il ne rouvre pas une demande clôturée et ne modifie ni les affectations ni les décisions existantes.",
-    "reason": "Motif",
-    "clearReason": "Motif du retrait du signalement",
-    "reasonHelp": "Expliquez pourquoi cette entrée est invalide ou pourquoi son signalement doit être retiré. Le motif est conservé dans l’historique d’audit du personnel.",
-    "coordinatorHelp": "Un Administrateur ou le Responsable doit approuver cette modification. Le signalement reste inchangé jusqu’à l’approbation. Votre motif est conservé avec la proposition.",
-    "recorded": "Signalement par {name} · {when}",
-    "unknownActor": "Membre du personnel",
-    "processingPaused": "Le traitement est suspendu tant que cette entrée est signalée comme invalide.",
-    "failed": "La demande n’a pas pu être mise à jour. Votre brouillon est conservé.",
-    "missing": "Cette demande est introuvable. Votre brouillon est conservé.",
-    "saved": "La modification du signalement d’invalidité a été enregistrée.",
-    "queued": "La modification a été soumise pour approbation. La demande n’a pas encore été modifiée.",
-    "viewProposal": "Voir la demande d’approbation",
-    "refreshFailed": "La modification a été enregistrée, mais la dernière version de la demande n’a pas pu être chargée. Réessayez l’actualisation sans soumettre à nouveau.",
-    "retryRefresh": "Réessayer l’actualisation",
-    "reload": "Recharger la demande",
-    "reloadHelp": "Votre motif et la version d’origine sont conservés. Rechargez explicitement la demande pour remplacer ce brouillon par sa dernière version."
   },
   "rosterSearch": {
     "label": "Rechercher des personnes",
@@ -7207,11 +7259,10 @@
     "savedPreference": "Séances souhaitées : {count}",
     "draftPreference": "Préférence sélectionnée : {count}",
     "choices": "Choix du nombre de séances souhaité",
-    "zeroHelp": "Choisissez 0 à 4 séances. Les nouveaux tuteurs commencent à 1. Zéro signifie aucune séance souhaitée ; Effacer la préférence laisse le champ non défini.",
+    "zeroHelp": "Choisissez 0 à 4 séances. Les nouveaux tuteurs commencent à 1. Zéro signifie aucune séance souhaitée.",
     "save": "Enregistrer la préférence",
     "saving": "Enregistrement…",
     "cancel": "Annuler",
-    "clear": "Effacer la préférence",
     "saved": "Préférence enregistrée.",
     "reload": "Recharger la préférence enregistrée",
     "retry": "Réessayer l'actualisation",
@@ -7580,6 +7631,15 @@
     "reloadBusy": "Attendez la fin de l’enregistrement et de l’actualisation."
   },
   "applicationIdentity": {
+    "errors": {
+      "APPLICATION_IDENTITY_EMAIL_REQUIRED": "La candidature d’origine ne contient pas d’adresse e-mail. Vérifiez le contact dans le parcours approprié ; ce formulaire ne modifie que les noms.",
+      "APPLICATION_IDENTITY_NOT_FOUND": "Cette candidature n’est plus disponible.",
+      "APPLICATION_IDENTITY_ORIGINAL_MISSING": "Les preuves d’identité d’origine sont indisponibles. Actualisez les données avant de continuer.",
+      "APPLICATION_IDENTITY_AUTHORITY_REQUIRED": "L’Administrateur et le Responsable appliquent directement les changements. Les coordinateurs demandent l’approbation de l’Administrateur.",
+      "APPLICATION_IDENTITY_NO_CHANGE": "Modifiez au moins un champ de nom avant de soumettre une correction.",
+      "APPLICATION_IDENTITY_RETRY_CHANGED": "Ce reçu correspond à une autre correction. Rechargez les noms actuels.",
+      "APPLICATION_IDENTITY_PROPOSAL_DECIDED": "Cette proposition a déjà été examinée. Consultez la décision et rechargez les noms actuels avant une nouvelle correction."
+    },
     "title": "Noms de la candidature",
     "edit": "Corriger les noms",
     "dialogTitle": "Corriger les noms de la candidature",
@@ -7632,16 +7692,7 @@
     "propose": "Demander l’approbation d’un administrateur",
     "saveFailed": "Impossible d’enregistrer la correction.",
     "reload": "Recharger les noms actuels",
-    "cancel": "Annuler",
-    "errors": {
-      "APPLICATION_IDENTITY_EMAIL_REQUIRED": "La candidature d’origine ne contient pas d’adresse e-mail. Vérifiez le contact dans le parcours approprié ; ce formulaire ne modifie que les noms.",
-      "APPLICATION_IDENTITY_NOT_FOUND": "Cette candidature n’est plus disponible.",
-      "APPLICATION_IDENTITY_ORIGINAL_MISSING": "Les preuves d’identité d’origine sont indisponibles. Actualisez les données avant de continuer.",
-      "APPLICATION_IDENTITY_AUTHORITY_REQUIRED": "L’Administrateur et le Responsable appliquent directement les changements. Les coordinateurs demandent l’approbation de l’Administrateur.",
-      "APPLICATION_IDENTITY_NO_CHANGE": "Modifiez au moins un champ de nom avant de soumettre une correction.",
-      "APPLICATION_IDENTITY_RETRY_CHANGED": "Ce reçu correspond à une autre correction. Rechargez les noms actuels.",
-      "APPLICATION_IDENTITY_PROPOSAL_DECIDED": "Cette proposition a déjà été examinée. Consultez la décision et rechargez les noms actuels avant une nouvelle correction."
-    }
+    "cancel": "Annuler"
   },
   "schoolCalendar": {
     "title": "Calendrier scolaire",
@@ -7715,7 +7766,7 @@
     "recordedEvidenceHelp": "Ces entrées montrent des références enregistrées, pas une chaîne causale complète. Chaque lecture liée applique le même masquage et les permissions actuelles.",
     "noRecordedEvidence": "Aucune relation enregistrée n'a été trouvée. Cela n'établit pas que le dossier n'a aucun autre effet.",
     "nav": "Enregistrements de base",
-    "title": "Inspecteur de base de données",
+    "title": "Enregistrements de base",
     "intro": "Consultez les valeurs enregistrées pour identifier une cible de récupération. Cet espace est en lecture seule ; les champs sensibles et tables non pris en charge restent restreints.",
     "rawHelp": "Valeurs enregistrées autorisées. Les champs omis ne sont pas reconstitués.",
     "reference": "Référence CLI du dossier",
@@ -8463,12 +8514,6 @@
     "emailHtml": "E-mail HTML",
     "plainText": "Texte Brut",
     "settings": "Planification des rapports",
-    "details": "Voir les détails",
-    "earned": "Acquises",
-    "extras": "Extras",
-    "deductions": "Pénalités",
-    "crew": "Ronde",
-    "reload": "Recharger les données actuelles",
     "title": "Rapports mensuels scolaires",
     "help": "Signalez une seule fois le changement non rapporté de chaque personne. Tutorat et Ronde sont inclus. La publication ne confirme pas la saisie scolaire.",
     "baselineTitle": "Vérifier les soldes initiaux",
@@ -8581,6 +8626,12 @@
     "deliveryHelp": "La livraison de l'email ne confirme pas le crédit du compte scolaire.",
     "deliveryFailed": "La livraison demande attention. Actualisez avant de réessayer.",
     "retryHelp": "Réessayez la même édition et le même lien. Ne créez pas de rapport ni de crédit supplémentaire.",
+    "details": "Voir les détails",
+    "reload": "Recharger les données actuelles",
+    "earned": "Acquises",
+    "extras": "Extras",
+    "deductions": "Pénalités",
+    "crew": "Ronde",
     "blockers": {
       "BASELINE_REQUIRED": "Vérifiez les valeurs initiales déjà signalées avant publication.",
       "OPENING_NOT_REVIEWED": "Cette personne nécessite un solde initial explicitement vérifié.",
@@ -8872,5 +8923,35 @@
     },
     "authorityRequired": "Revérifiez les autorisations du compte avant de réessayer la demande originale, ou arrêtez-la.",
     "noRequests": "Aucune demande de traduction conservée pour ce compte."
+  },
+  "profileCompletion": {
+    "title": "Compléter les informations requises",
+    "description": "Des informations obligatoires manquent sur votre compte. Remplissez toutes les sections ci-dessous avant de continuer.",
+    "progress": "{ready} sur {total} éléments requis prêts",
+    "allReady": "Tous les éléments requis sont prêts",
+    "sectionRequired": "Obligatoire",
+    "sectionReady": "Prêt",
+    "usernameHelp": "Utilisez de 1 à 64 lettres ou chiffres. Vous pourrez vous connecter avec ce nom d’utilisateur ou votre adresse e-mail.",
+    "usernameInvalid": "Utilisez uniquement des lettres et des chiffres, sans espaces.",
+    "previousAcademics": "Confirmé précédemment : Niveau {grade} ({year}). Confirmez votre statut pour {currentYear}.",
+    "availabilityHelp": "Sélectionnez les créneaux hebdomadaires pendant lesquels vous pouvez donner du tutorat.",
+    "slotsSelected": "{count, plural, one {# créneau sélectionné} other {# créneaux sélectionnés}}",
+    "selectAtLeastOneSlot": "Sélectionnez au moins un créneau horaire.",
+    "selectPreferredSessions": "Sélectionnez le nombre souhaité de séances hebdomadaires.",
+    "proceed": "Continuer",
+    "saving": "Enregistrement…",
+    "reload": "Recharger",
+    "reloadFailed": "Impossible de recharger les détails de votre compte. Réessayez.",
+    "refreshFailed": "Enregistré, mais la page n’a pas pu être actualisée. Essayez de réactualiser.",
+    "retryRefresh": "Réessayer l’actualisation",
+    "loadError": "Impossible de vérifier les informations requises du compte. Réessayez.",
+    "retry": "Réessayer",
+    "sections": {
+      "username": "Nom d’utilisateur",
+      "name": "Nom",
+      "academics": "Informations scolaires",
+      "availability": "Disponibilités horaires",
+      "preferredSessions": "Séances souhaitées"
+    }
   }
 }

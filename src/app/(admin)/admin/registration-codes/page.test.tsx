@@ -181,6 +181,13 @@ it.each([
       "Avery Stone — 很长的邀请姓名 " + "LongUnbrokenName".repeat(5);
     const { container } = show(false, locale);
     const text = locale === "zh" ? chinese : messages;
+    if (status !== "active") {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: text.admin.registrationCodes.filter.all,
+        }),
+      );
+    }
     const toggle = screen.getByRole("button", {
       name: `${text.admin.registrationCodes.expand}: ${state.label}`,
     });
@@ -297,6 +304,11 @@ describe("registration code export availability", () => {
       state.status = status;
       show(false, locale);
       const text = locale === "zh" ? chinese : messages;
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: text.admin.registrationCodes.filter.all,
+        }),
+      );
       fireEvent.click(
         screen.getByRole("button", {
           name: `${text.admin.registrationCodes.expand}: Test invitation`,
@@ -521,6 +533,15 @@ it("renders unavailable invitations as inactive with their reason and without sh
   state.status = "unavailable";
   state.statusReason = "applicationInvalid";
   show(false, "en");
+  // Default Active filter hides unavailable codes until Inactive/All is selected.
+  expect(
+    screen.getByText(messages.admin.registrationCodes.emptyFiltered),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.registrationCodes.filter.inactive,
+    }),
+  );
   expect(
     screen.getByText(messages.admin.registrationCodes.status.unavailable),
   ).toBeTruthy();
@@ -549,4 +570,20 @@ it("renders unavailable invitations as inactive with their reason and without sh
       name: messages.admin.registrationCodes.exportImage,
     }),
   ).toBeNull();
+});
+
+it("reconciles direct hash links to All when the linked code is hidden by the Active filter", async () => {
+  state.status = "used";
+  window.history.replaceState(null, "", "/admin/registration-codes#registration-code-invite");
+  show(false, "en");
+  await waitFor(() =>
+    expect(
+      screen.getByRole("button", {
+        name: messages.admin.registrationCodes.filter.all,
+        pressed: true,
+      }),
+    ).toBeTruthy(),
+  );
+  expect(screen.getByText("TEST5")).toBeTruthy();
+  window.history.replaceState(null, "", "/admin/registration-codes");
 });

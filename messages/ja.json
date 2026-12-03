@@ -85,7 +85,7 @@
     "chooseLearner": "生徒を選択",
     "scopeHelp": "1人の場合はその生徒の今回の予定だけを変更します。全員の場合は最新の時間への全員の同意が必要です。",
     "location": "場所",
-    "locationUnavailable": "教室の情報を確認できません。同意する前に最新の詳細を再読み込みしてください。",
+    "locationUnavailable": "教室が利用できないか未割り当てです（非拘束 — 別の空きスペースを利用できます）。",
     "sameRoom": "予定の教室を維持",
     "online": "オンライン",
     "noRoom": "教室を使用しない",
@@ -129,6 +129,7 @@
     "offer": "最新の提案",
     "responses": "返答",
     "status": {
+      "STALE": "情報が変更されました",
       "PENDING": "返答待ち",
       "ACCEPTED": "同意済み",
       "AUTO_ACCEPTED": "自動的に同意",
@@ -142,8 +143,7 @@
       "OPEN": "進行中",
       "WAITING_DELIVERY": "重要なメールの送信待ち",
       "SCHEDULED": "予定あり",
-      "RECORDED": "出欠記録済み",
-      "STALE": "情報が変更されました"
+      "RECORDED": "出欠記録済み"
     },
     "stage": {
       "A": "最初の提案",
@@ -157,7 +157,11 @@
     "automaticRoom": "対面 — 教室を自動割り当て",
     "checkingLocation": "日時と場所を確認中…",
     "allocationFailed": "日時と場所を確認できませんでした。現在のセッションを確認し、別の時間またはオンラインを選んで再確認してください。",
-    "roomReviewHelp": "送信時に教室を再確認します。利用できない場合は、新しい割り当てを確認してください。",
+    "roomReviewHelp": "教室の割り当ては目安であり、拘束力はありません。使用中の場合は別の空き教室やスペースを利用できます。",
+    "roomUnavailablePrompt": "この時間帯に空いている教室はありません。このまま続行できます—教室以外の場所で開催するか、空いている教室を見つけて実施してください。",
+    "oddTimeWarning": "この時間（{start}–{end}）は通常の日中時間帯（06:00–22:00）外です。この時間帯で予定してよいか確認してください。",
+    "oddTimeConfirm": "{start}–{end} でこのセッションを予定することを確認します。",
+    "attendanceOddTimeWarning": "入力された時間（{start}–{end}）は通常の日中時間帯（06:00–22:00）外です。このまま提出してよいか確認してください。",
     "tutoringPaused": "通常の指導は休止中",
     "tutoringPausedHelp": "この通常予定は休止中です。出席は不要です。例外の実施には参加者全員の明示的な同意が必要です。",
     "arrangeException": "例外の指導を調整",
@@ -178,7 +182,24 @@
     "cancellationRequested": "キャンセルを依頼しました。合意が成立するまで追加セッションの予定は維持されます。",
     "cancellationRequestedRefreshFailed": "キャンセルを依頼しましたが、詳細を更新できませんでした。再送信せず、更新のみ行ってください。",
     "cancellationHelp": "この依頼は選択した参加者の追加セッションのみが対象です。毎週の予定は変わりません。",
-    "cancellationExplicitHelp": "このセッションのキャンセルには、開始前に参加者全員の明示的な同意が必要です。未回答はキャンセルへの同意とみなされません。"
+    "cancellationExplicitHelp": "このセッションのキャンセルには、開始前に参加者全員の明示的な同意が必要です。未回答はキャンセルへの同意とみなされません。",
+    "warningPopupTitle": "出席提出の確認",
+    "warningPopupIntro": "{subjects}（{date} {start}–{end}）の出席を提出しようとしています。",
+    "warningPopupHoldNote": "提出すると、管理者の確認が完了するまでこのセッションの奉仕時間は 0 に設定され、あなたと管理者の双方に通知されます。",
+    "warningPopupQuestion": "本当に提出しますか？",
+    "warningPopupEdit": "編集",
+    "warningPopupSubmit": "提出",
+    "warningReason": {
+      "stale_cohort_version": "出席を記録している間にこのセッションの日程予定が変更されました。",
+      "source_changed": "元のペアリング名簿または週間スケジュールが変更されました。",
+      "session_date_mismatch": "提出された日付またはペアリングが予定されたセッションと一致しません。",
+      "group_needs_repair": "この統合ペアリンググループには修復が必要です。",
+      "room_missing": "選択した教室は既に存在しません（教室未設定で保存されます）。",
+      "overlapping_attendance": "このセッションは同日に保存済みの別の出席時間帯と重複しています。",
+      "overlapping_attendance_detail": "このセッションは {session} と重複しています。",
+      "unusual_duration": "入力されたセッション時間が異常に長くなっています（135分超、通常の45分セッションの3倍）。",
+      "roster_mismatch": "提出された受講生リストが現在の在籍名簿と異なります。"
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -316,39 +337,39 @@
       "academic-corrections": "学籍修正を開く"
     }
   },
-  "uiPatterns": {
-    "meetingDate": "会議日",
-    "profile": "プロフィール",
-    "saveProfile": "プロフィールを保存",
-    "cancel": "キャンセル",
-    "retry": "再試行",
-    "loadFailed": "このセクションを読み込めませんでした",
-    "editorDenied": "トップページの編集画面にアクセスできません",
-    "editorDeniedHelp": "トップページの内容を編集・プレビューするには、管理ロールと明示的な翻訳担当者の権限付与の両方が必要です。プログラム代表にアクセス権の確認を依頼してください。",
-    "returnManagement": "管理画面に戻る",
-    "scrollTable": "すべての列を比較するには横にスクロールしてください。",
-    "deleteMeeting": "会議を削除しますか？",
-    "deleteMeetingHelp": "「{title}」とその出席記録を削除しますか？この操作は取り消せません。",
-    "attendanceFor": "{name}の出席状況"
-  },
-  "tablePatterns": {
-    "actions": "操作",
-    "details": "詳細を見る",
-    "edit": "編集",
-    "close": "閉じる",
-    "summary": "概要",
-    "records": "{count, plural, other {#件}}",
-    "schedule": "予定を見る",
-    "occupied": "使用中",
-    "available": "利用可能",
-    "unavailable": "利用不可",
+  "requestInvalidity": {
+    "badge": "無効な申請",
+    "filterLabel": "申請の有効性",
+    "filter": {
+      "all": "すべての記録",
+      "valid": "有効な記録",
+      "invalid": "無効な記録"
+    },
+    "flag": "無効としてマーク",
+    "review": "無効マークを確認",
+    "clear": "無効マークを解除",
+    "proposeFlag": "無効マークの設定を申請",
+    "proposeClear": "無効マークの解除を申請",
+    "flagTitle": "{name}を無効としてマークしますか？",
+    "reviewTitle": "無効マーク · {name}",
+    "flagHelp": "この申請の以後の処理を一時停止します。元のステータス、提出内容、履歴は保持されます。マークは後で解除できます。",
+    "clearHelp": "マークを解除すると、元の申請がまだ受付中であれば通常の処理を再開できます。終了した申請を再開したり、既存の割り当てや決定を変更したりすることはありません。",
     "reason": "理由",
-    "slot": "時間枠",
-    "room": "教室",
-    "select": "選択",
-    "selected": "選択済み",
-    "noRooms": "教室はまだありません。",
-    "noSlots": "時間帯はまだ公開されていません。"
+    "clearReason": "マークを解除する理由",
+    "reasonHelp": "この申請が無効である理由、またはマークを解除すべき理由を説明してください。理由はスタッフ向けの監査履歴に保存されます。",
+    "coordinatorHelp": "この変更には管理者または代表の承認が必要です。承認されるまでマークは変更されません。理由は変更申請とともに保存されます。",
+    "recorded": "設定者：{name} · {when}",
+    "unknownActor": "スタッフ",
+    "processingPaused": "この申請は無効としてマークされているため、処理を一時停止しています。",
+    "failed": "申請を更新できませんでした。入力内容は保持されています。",
+    "missing": "この申請が見つかりませんでした。入力内容は保持されています。",
+    "saved": "無効マークの変更を保存しました。",
+    "queued": "変更を承認申請として提出しました。申請の内容はまだ変更されていません。",
+    "viewProposal": "承認申請を表示",
+    "refreshFailed": "変更は保存されましたが、最新の申請を読み込めませんでした。再送信せずに、再読み込みを試してください。",
+    "retryRefresh": "再読み込みを再試行",
+    "reload": "申請を再読み込み",
+    "reloadHelp": "入力した理由と元のバージョンは保持されています。この下書きを最新の申請に置き換えるには、明示的に再読み込みしてください。"
   },
   "scheduling": {
     "awaiting": "日程調整待ち",
@@ -672,19 +693,19 @@
         "signIn": "サインインへ"
       }
     },
-    "staleSession": {
-      "title": "セッションが古くなっています",
-      "body": "チューターアカウントの連携が無効になりました。サインアウトして再度サインインし直してください。"
-    },
-    "sessionExpired": "セッションの有効期限が切れたか確認できませんでした。もう一度サインインしてください。",
-    "passwordChangedSignIn": "パスワードを変更しました。このブラウザーを含むすべてのセッションからログアウトしました。新しいパスワードでもう一度ログインしてください。",
     "signupRoutes": {
       "viewerHelp": "学校教職員、保護者、大学関係者、地域の方など向けの閲覧専用概要です。",
       "viewerLink": "閲覧者として登録",
       "invitationHelp": "メールで届いた招待、または運営チームの認可コードをお持ちですか？",
       "invitationLink": "招待コードで登録",
       "tuteeHelp": "学習支援をご希望ですか？申請を送信してください。メール確認後、アカウント設定と参加内容の確認に使う招待が発行されます。"
-    }
+    },
+    "staleSession": {
+      "title": "セッションが古くなっています",
+      "body": "チューターアカウントの連携が無効になりました。サインアウトして再度サインインし直してください。"
+    },
+    "sessionExpired": "セッションの有効期限が切れたか確認できませんでした。もう一度サインインしてください。",
+    "passwordChangedSignIn": "パスワードを変更しました。このブラウザーを含むすべてのセッションからログアウトしました。新しいパスワードでもう一度ログインしてください。"
   },
   "landing": {
     "nav": {
@@ -827,7 +848,7 @@
       "removeSelected": "{name}を選択から外す"
     },
     "tutors": {
-      "title": "チューター",
+      "title": "チューター名簿",
       "help": "チューターのメールアドレスは初回サインイン時にログインアカウントと紐付けられます。ユーザー名（デフォルト：名の頭文字＋姓）は代替サインイン識別子として使用できます。",
       "accountMovedNote": "アカウントセットアップ（招待リンクとログイン状態）はユーザーと権限ページに移動しました。",
       "phFirstName": "希望する名",
@@ -912,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "申請一覧（生徒）",
+      "title": "申請一覧",
       "help": "新しい申請を確認し、科目をマッチングして割り当て済みの生徒を確認します。",
       "noTerm": "申請を割り当てるには、最初に学期を作成してください。",
       "decline": "却下",
@@ -952,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "概要",
-        "tutors": "チューター",
-        "tutees": "生徒",
-        "schedulingRecords": "スケジュールと記録",
-        "administration": "管理",
-        "dataRecovery": "データと復元"
+        "home": "ホーム",
+        "toDo": "対応キュー",
+        "toDoReadOnly": "申請",
+        "people": "メンバー",
+        "sessions": "セッション",
+        "setup": "プログラム設定",
+        "reportsData": "レポートとデータ"
       },
       "links": {
         "dashboard": "ダッシュボード",
-        "activity": "活動と申請",
-        "history": "プログラム履歴",
+        "activity": "活動",
         "announcements": "お知らせ",
         "program": "プログラム設定",
         "tutorRoster": "チューター名簿",
         "tutorApplications": "チューター応募",
-        "tutorRequests": "チューター状態申請",
+        "tutorRequests": "チューター状態",
         "tutorMeetings": "チューターミーティング",
         "serviceHours": "奉仕時間",
         "hourAdjustments": "時間調整",
@@ -983,7 +1004,7 @@
         "auditLog": "監査ログ",
         "usersRoles": "ユーザーと権限",
         "registrationCodes": "登録コード",
-        "tuteeRequests": "生徒の削除",
+        "tuteeRequests": "生徒の離脱",
         "reports": "レポート",
         "sessionFlags": "出席フラグ",
         "crew": "巡回班",
@@ -1058,22 +1079,32 @@
         "active": "アクティブ",
         "pending": "保留中",
         "inactive": "非アクティブ"
+      },
+      "needsAttention": {
+        "viewActivity": "活動を見る →"
       }
     },
     "activity": {
       "title": "活動",
-      "subtitle": "プログラム全体の各申請の現在の状況です。各項目から対応ページに移動できます。",
+      "subtitle": "現在の役割で確認できるプログラム内の未処理キュー一覧です。各項目から確認・対応ページへ移動できます。",
       "manage": "管理 →",
       "counters": {
         "pendingSignups": "保留中の申請",
-        "openApplications": "審査中の応募",
-        "cardsToReview": "確認待ちのカード",
-        "tutorRequests": "状態申請",
-        "recentSurveys": "最近のアンケート",
-        "tuteeRequests": "保留中の離脱",
+        "openApplications": "チューター応募",
+        "cardsToReview": "規律カード",
+        "tutorRequests": "チューター状態",
+        "recentSurveys": "最近の提出",
+        "tuteeRequests": "生徒の離脱",
         "sessionFlags": "出席フラグ",
-        "crewApplications": "巡回班の申請",
-        "crewRequests": "巡回班の申請対応"
+        "crewApplications": "クルー応募",
+        "crewRequests": "クルー状態",
+        "unverifiedSignups": "未確認の申請",
+        "unmatchedSignups": "未割り当ての申請",
+        "signupReviews": "申請の確認",
+        "studentAppeals": "生徒の異議申し立て",
+        "accountAppeals": "アカウント異議申し立て",
+        "translationDrafts": "翻訳下書き",
+        "approvals": "管理操作"
       },
       "panels": {
         "tuteeSignups": {
@@ -1097,8 +1128,8 @@
           "tutor": "チューター"
         },
         "surveys": {
-          "title": "最近の出席アンケート",
-          "empty": "まだアンケートはありません。",
+          "title": "最近の出席提出",
+          "empty": "まだ提出はありません。",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1156,7 +1187,7 @@
       "compareTitle": "時間の内訳を比較（{count}名のチューター）",
       "compareLabel": "奉仕時間の内訳比較",
       "compareHelp": "各チューターの獲得時間、加算、減算を比較します。狭い画面では表内を横スクロールしてください。キーボードでは表にフォーカスし左右の矢印キーを使用できます。",
-      "title": "チューター奉仕時間",
+      "title": "奉仕時間",
       "subtitleMonthly": "チューター別奉仕時間。",
       "scope": "現在の学期・{label}",
       "viewHistory": "履歴を表示 →",
@@ -1445,10 +1476,18 @@
       "empty": "登録コードはまだありません。",
       "kindField": "アカウント種別",
       "kindTutor": "チューター",
-      "kindCrew": "巡回班"
+      "kindCrew": "巡回班",
+      "filterLabel": "登録コードの状態",
+      "filter": {
+        "active": "有効",
+        "used": "使用済み",
+        "inactive": "失効・無効",
+        "all": "すべて"
+      },
+      "emptyFiltered": "この条件に一致する登録コードはありません。"
     },
     "tutorRequests": {
-      "title": "チューター状態申請",
+      "title": "チューター状態",
       "help": "チューターからの会員変更申請です。離脱申請は1週間のクールダウン後にのみ承認できます。復帰申請はすぐに審査でき、承認後に有効になります。",
       "kind": {
         "OPT_OUT": "離脱",
@@ -1781,7 +1820,7 @@
       "tutorTitle": "チューター向けポリシー"
     },
     "adjustments": {
-      "title": "チューター時間調整",
+      "title": "時間調整",
       "subtitle": "特定の月のチューターに追加時間を付与するか、減算（罰則）を適用します。（生徒のイエロー・レッドカードは生徒指導ページにあります。）",
       "form": {
         "tutorPlaceholder": "チューター…",
@@ -1966,7 +2005,7 @@
       "tableEmpty": "カードはまだありません。"
     },
     "tuteeRequests": {
-      "title": "離脱と削除",
+      "title": "生徒の離脱",
       "help": "生徒本人からの辞退申請を審査し、チューター代理提出の辞退を追跡し、削除記録を管理します。各経路には独自の承認ポリシーが適用されます。",
       "kind": {
         "VOLUNTARY": "離脱",
@@ -2183,7 +2222,8 @@
       },
       "resolved": "確認者：{name} · {date}",
       "queued": "決定を承認申請しました",
-      "refreshFailed": "決定を保存しました。記録を更新して最新の審査状況を確認してください。"
+      "refreshFailed": "決定を保存しました。記録を更新して最新の審査状況を確認してください。",
+      "submissionWarningFallback": "確認が必要な警告付きで出席が提出されました（確認完了まで奉仕時間は 0 になります）。"
     },
     "landing": {
       "pageAddress": "ページアドレス",
@@ -3530,6 +3570,13 @@
     "current": "現在の申請",
     "processed": "終了済み",
     "notFlaggedInvalid": "無効フラグなし",
+    "requestFilterLabel": "申請フィルター",
+    "requestFilter": {
+      "open": "有効",
+      "unverified": "未確認",
+      "invalid": "無効",
+      "all": "すべて"
+    },
     "loading": "申請を読み込み中…",
     "noActive": "今クォーターで有効な確認済み申請はありません。送信直後の場合はメールをご確認ください。",
     "newRequest": "新しい申請を送信",
@@ -3807,6 +3854,11 @@
         "schoolYear": "学年の基準となる学年度",
         "quarter": "プログラム期間",
         "accept": "申請された面接結果",
+        "invalid": "無効としてマーク",
+        "isInvalid": "無効な申請",
+        "invalidReason": "無効としてマークした理由",
+        "invalidatedAt": "マークの記録日時",
+        "invalidatedByName": "マークの記録者",
         "originalReason": "元の申請の理由",
         "withdrawalEnrollmentCount": "終了する登録件数",
         "requestReason": "今回の訂正理由",
@@ -3830,11 +3882,6 @@
         "groups": "メッセージ送信を許可するグループ",
         "hide": "メッセージを非表示にする",
         "restricted": "メッセージ送信を制限",
-        "invalid": "無効としてマーク",
-        "isInvalid": "無効な申請",
-        "invalidReason": "無効としてマークした理由",
-        "invalidatedAt": "マークの記録日時",
-        "invalidatedByName": "マークの記録者",
         "feature": "プログラム機能",
         "effective": "提出時の有効値",
         "pending": "提出時の保留値",
@@ -3987,6 +4034,9 @@
         "TimeSlot": "時間帯",
         "Pairing": "指導割当て",
         "StudentSurvey": "申込み申請",
+        "TutorApplication": "チューター応募",
+        "TuteeRequestInvalidity": "旧方式の公開申込の審査",
+        "LegacySignupDecline": "旧形式の申込の却下",
         "StudentRequestReview": "生徒の変更申請",
         "RoomUnavailability": "教室の利用不可時間帯",
         "period": "プログラム期間",
@@ -3998,10 +4048,7 @@
         "programFeature": "プログラム機能",
         "term": "プログラム期間",
         "languages": "言語",
-        "messagePermissions": "メッセージ送信権限",
-        "TutorApplication": "チューター応募",
-        "TuteeRequestInvalidity": "旧方式の公開申込の審査",
-        "LegacySignupDecline": "旧形式の申込の却下"
+        "messagePermissions": "メッセージ送信権限"
       },
       "operations": {
         "corrections_correctAttendance": "指導回の出欠記録を訂正",
@@ -4064,6 +4111,9 @@
         "admin_deleteAdjustment": "活動時間の調整を削除",
         "admin_assignInterviewers": "面接担当者を割り当てる",
         "admin_setApplicationStatus": "申請結果を変更",
+        "admin_setApplicationInvalidity": "チューター応募の無効マークを変更",
+        "studentWorkflow_setRequestInvalidity": "生徒の申込の無効マークを変更",
+        "admin_setSignupInvalidity": "旧方式の公開申込の無効マークを変更",
         "admin_deleteApplication": "申請を削除",
         "admin_decideTutorRequest": "チューターの参加資格申請を審査",
         "admin_requeueTutorTutees": "チューターの担当生徒を再割当て待ちに戻す",
@@ -4122,9 +4172,6 @@
         "admin_revokeRegistrationCode": "登録コードを無効化",
         "messaging_moderate": "メッセージを非表示または再表示",
         "messaging_restrict": "アカウントのメッセージ送信制限を変更",
-        "admin_setApplicationInvalidity": "チューター応募の無効マークを変更",
-        "studentWorkflow_setRequestInvalidity": "生徒の申込の無効マークを変更",
-        "admin_setSignupInvalidity": "旧方式の公開申込の無効マークを変更",
         "program_setCalendarDay": "指導休止日のお知らせを保存",
         "program_removeCalendarDay": "指導休止日のお知らせを削除",
         "program_setNameFields": "氏名欄の入力要件を変更",
@@ -5168,7 +5215,8 @@
   },
   "adminNavigation": {
     "title": "管理ナビゲーション",
-    "open": "メニュー"
+    "open": "メニュー",
+    "pendingCount": "{count} 件保留中"
   },
   "tuteePortal": {
     "weeklyArrangements": "定期予定",
@@ -5300,7 +5348,6 @@
     "emailEventRemindersHelp": "参加する面接、会議、確定済みの指導セッションの24時間前と1時間前に通知します。未定またはキャンセル済みの予定には通知しません。"
   },
   "programEmail": {
-    "uncertain": "確認が必要なメール配信結果：{count}件。これらのメールはすでに送信済みの可能性があり、自動再送されません。",
     "title": "メール通知",
     "help": "メール配信と全員に必須の通知設定を管理します。ロックされていない項目には個人の設定が適用されます。",
     "on": "有効",
@@ -5324,6 +5371,7 @@
     "statusStale": "状況を更新できませんでした。以下は前回の確認結果です。現在の配信状況は不明です。",
     "checkedAt": "最終確認：{time}",
     "retrying": "配信エラー後に再試行を待っているメール：{count} 件。接続確認に成功していても、メールサービスを確認してください。",
+    "uncertain": "確認が必要なメール配信結果：{count}件。これらのメールはすでに送信済みの可能性があり、自動再送されません。",
     "channel": {
       "SECURITY": "セキュリティ関連メール",
       "PROGRAM": "プログラム関連メール"
@@ -5602,6 +5650,40 @@
     "noMatches": "条件に一致する科目はありません。",
     "empty": "科目はまだありません。",
     "emptyHelp": "検索条件を変更するか、絞り込みを解除して全科目を表示してください。"
+  },
+  "uiPatterns": {
+    "meetingDate": "会議日",
+    "profile": "プロフィール",
+    "saveProfile": "プロフィールを保存",
+    "cancel": "キャンセル",
+    "retry": "再試行",
+    "loadFailed": "このセクションを読み込めませんでした",
+    "editorDenied": "トップページの編集画面にアクセスできません",
+    "editorDeniedHelp": "トップページの内容を編集・プレビューするには、管理ロールと明示的な翻訳担当者の権限付与の両方が必要です。プログラム代表にアクセス権の確認を依頼してください。",
+    "returnManagement": "管理画面に戻る",
+    "scrollTable": "すべての列を比較するには横にスクロールしてください。",
+    "deleteMeeting": "会議を削除しますか？",
+    "deleteMeetingHelp": "「{title}」とその出席記録を削除しますか？この操作は取り消せません。",
+    "attendanceFor": "{name}の出席状況"
+  },
+  "tablePatterns": {
+    "actions": "操作",
+    "details": "詳細を見る",
+    "edit": "編集",
+    "close": "閉じる",
+    "summary": "概要",
+    "records": "{count, plural, other {#件}}",
+    "schedule": "予定を見る",
+    "occupied": "使用中",
+    "available": "利用可能",
+    "unavailable": "利用不可",
+    "reason": "理由",
+    "slot": "時間枠",
+    "room": "教室",
+    "select": "選択",
+    "selected": "選択済み",
+    "noRooms": "教室はまだありません。",
+    "noSlots": "時間帯はまだ公開されていません。"
   },
   "identityUsername": {
     "preferredLatinName": "ローマ字表記",
@@ -5951,7 +6033,11 @@
     "historyAccessLost": "この履歴は利用できなくなりました。更新して現在のアクセス権を確認してください。",
     "recordDetailsLabel": "履歴を見る：{name} · 記録 {id}",
     "recordedDateRange": "セッション日付：{first} – {last}",
-    "recordedDatesUnknown": "セッション日付未記録"
+    "recordedDatesUnknown": "セッション日付未記録",
+    "unverified": "未確認",
+    "invalid": "無効",
+    "emptyUnverified": "未確認の学習パートナー記録はありません。",
+    "emptyInvalid": "無効な学習パートナー記録はありません。"
   },
   "schoolDeparture": {
     "reportTransfer": "他校へ転校しました",
@@ -6389,40 +6475,6 @@
     "refreshFailed": "{section}を更新できませんでした。前回読み込んだ内容を表示しています。",
     "retry": "{section}を再読み込み",
     "denied": "{section}へのアクセス権がなくなりました。"
-  },
-  "requestInvalidity": {
-    "badge": "無効な申請",
-    "filterLabel": "申請の有効性",
-    "filter": {
-      "all": "すべての記録",
-      "valid": "有効な記録",
-      "invalid": "無効な記録"
-    },
-    "flag": "無効としてマーク",
-    "review": "無効マークを確認",
-    "clear": "無効マークを解除",
-    "proposeFlag": "無効マークの設定を申請",
-    "proposeClear": "無効マークの解除を申請",
-    "flagTitle": "{name}を無効としてマークしますか？",
-    "reviewTitle": "無効マーク · {name}",
-    "flagHelp": "この申請の以後の処理を一時停止します。元のステータス、提出内容、履歴は保持されます。マークは後で解除できます。",
-    "clearHelp": "マークを解除すると、元の申請がまだ受付中であれば通常の処理を再開できます。終了した申請を再開したり、既存の割り当てや決定を変更したりすることはありません。",
-    "reason": "理由",
-    "clearReason": "マークを解除する理由",
-    "reasonHelp": "この申請が無効である理由、またはマークを解除すべき理由を説明してください。理由はスタッフ向けの監査履歴に保存されます。",
-    "coordinatorHelp": "この変更には管理者または代表の承認が必要です。承認されるまでマークは変更されません。理由は変更申請とともに保存されます。",
-    "recorded": "設定者：{name} · {when}",
-    "unknownActor": "スタッフ",
-    "processingPaused": "この申請は無効としてマークされているため、処理を一時停止しています。",
-    "failed": "申請を更新できませんでした。入力内容は保持されています。",
-    "missing": "この申請が見つかりませんでした。入力内容は保持されています。",
-    "saved": "無効マークの変更を保存しました。",
-    "queued": "変更を承認申請として提出しました。申請の内容はまだ変更されていません。",
-    "viewProposal": "承認申請を表示",
-    "refreshFailed": "変更は保存されましたが、最新の申請を読み込めませんでした。再送信せずに、再読み込みを試してください。",
-    "retryRefresh": "再読み込みを再試行",
-    "reload": "申請を再読み込み",
-    "reloadHelp": "入力した理由と元のバージョンは保持されています。この下書きを最新の申請に置き換えるには、明示的に再読み込みしてください。"
   },
   "rosterSearch": {
     "label": "利用者を検索",
@@ -7207,11 +7259,10 @@
     "savedPreference": "希望セッション数：{count}",
     "draftPreference": "選択した希望回数：{count}",
     "choices": "希望するセッション回数の選択肢",
-    "zeroHelp": "0～4セッションから選択してください。新規チューターの初期値は1です。0は希望なし（担当希望ゼロ）、希望をクリアで未設定になります。",
+    "zeroHelp": "0～4セッションから選択してください。新規チューターの初期値は1です。0は希望なし（担当希望ゼロ）を意味します。",
     "save": "希望を保存",
     "saving": "保存中…",
     "cancel": "キャンセル",
-    "clear": "希望をクリア",
     "saved": "希望を保存しました。",
     "reload": "保存済みの希望を再読み込み",
     "retry": "更新を再試行",
@@ -7580,6 +7631,15 @@
     "reloadBusy": "保存と更新が完了するまでお待ちください。"
   },
   "applicationIdentity": {
+    "errors": {
+      "APPLICATION_IDENTITY_EMAIL_REQUIRED": "元の申請にメールアドレスがありません。適切な申請手順で連絡先の所有者を確認してください。このフォームでは氏名のみを変更します。",
+      "APPLICATION_IDENTITY_NOT_FOUND": "この申請は利用できなくなりました。",
+      "APPLICATION_IDENTITY_ORIGINAL_MISSING": "元の本人情報を取得できません。記録を更新してください。",
+      "APPLICATION_IDENTITY_AUTHORITY_REQUIRED": "管理者と代表は変更を直接適用できます。コーディネーターは管理者の承認を申請します。",
+      "APPLICATION_IDENTITY_NO_CHANGE": "訂正を送信する前に、少なくとも1つの氏名欄を変更してください。",
+      "APPLICATION_IDENTITY_RETRY_CHANGED": "この受付記録は別の訂正のものです。現在の氏名を再読み込みしてください。",
+      "APPLICATION_IDENTITY_PROPOSAL_DECIDED": "この提案は審査済みです。決定を確認し、現在の氏名を再読み込みしてから新しい訂正を準備してください。"
+    },
     "title": "申請の氏名",
     "edit": "氏名を訂正",
     "dialogTitle": "申請の氏名を訂正",
@@ -7632,16 +7692,7 @@
     "propose": "管理者の承認を申請",
     "saveFailed": "訂正を保存できませんでした。",
     "reload": "現在の氏名を再読み込み",
-    "cancel": "キャンセル",
-    "errors": {
-      "APPLICATION_IDENTITY_EMAIL_REQUIRED": "元の申請にメールアドレスがありません。適切な申請手順で連絡先の所有者を確認してください。このフォームでは氏名のみを変更します。",
-      "APPLICATION_IDENTITY_NOT_FOUND": "この申請は利用できなくなりました。",
-      "APPLICATION_IDENTITY_ORIGINAL_MISSING": "元の本人情報を取得できません。記録を更新してください。",
-      "APPLICATION_IDENTITY_AUTHORITY_REQUIRED": "管理者と代表は変更を直接適用できます。コーディネーターは管理者の承認を申請します。",
-      "APPLICATION_IDENTITY_NO_CHANGE": "訂正を送信する前に、少なくとも1つの氏名欄を変更してください。",
-      "APPLICATION_IDENTITY_RETRY_CHANGED": "この受付記録は別の訂正のものです。現在の氏名を再読み込みしてください。",
-      "APPLICATION_IDENTITY_PROPOSAL_DECIDED": "この提案は審査済みです。決定を確認し、現在の氏名を再読み込みしてから新しい訂正を準備してください。"
-    }
+    "cancel": "キャンセル"
   },
   "schoolCalendar": {
     "title": "学校カレンダー",
@@ -7715,7 +7766,7 @@
     "recordedEvidenceHelp": "これらの項目は記録済みの参照を示しており、完全な因果連鎖ではありません。リンク先の読み取りもすべて同じマスク処理と現在の権限に従います。",
     "noRecordedEvidence": "記録された関連は見つかりませんでした。他の影響がないことを保証するものではありません。",
     "nav": "データベース記録",
-    "title": "データベース記録の確認",
+    "title": "データベース記録",
     "intro": "保存済み記録から復元対象を特定します。この画面は読み取り専用です。機密フィールドと未対応のテーブルは制限されます。",
     "rawHelp": "表示するのは許可された保存値です。省略した値を推測して補完しません。",
     "reference": "CLI 記録参照",
@@ -8463,12 +8514,6 @@
     "emailHtml": "メール HTML",
     "plainText": "プレーンテキスト",
     "settings": "レポートのスケジュール",
-    "details": "詳細を見る",
-    "earned": "獲得",
-    "extras": "追加",
-    "deductions": "減算",
-    "crew": "巡回班",
-    "reload": "現在のデータを再読み込み",
     "title": "学校向け月次報告",
     "help": "各個人の未報告変動を一度だけ報告します。学習支援・巡回班はその内訳です。発行は学校への反映を保証しません。",
     "baselineTitle": "報告済み開始残高の確認",
@@ -8581,6 +8626,12 @@
     "deliveryHelp": "メール配信は学校アカウントへの加算確認ではありません。",
     "deliveryFailed": "配信の確認が必要です。再試行前に状況を更新してください。",
     "retryHelp": "同じ版・リンクを再配信します。新報告の作成・時間の再加算は不要です。",
+    "details": "詳細を見る",
+    "reload": "現在のデータを再読み込み",
+    "earned": "獲得",
+    "extras": "追加",
+    "deductions": "減算",
+    "crew": "巡回班",
     "blockers": {
       "BASELINE_REQUIRED": "発行前に報告済み開始値を確認してください。",
       "OPENING_NOT_REVIEWED": "この人の開始残高の明示的な確認が必要です。",
@@ -8872,5 +8923,35 @@
     },
     "authorityRequired": "元のリクエストを再試行する前にアカウント権限を再確認するか、リクエストを停止してください。",
     "noRequests": "このアカウントには保持された翻訳リクエストがありません。"
+  },
+  "profileCompletion": {
+    "title": "必須情報の入力",
+    "description": "アカウントの必須情報が不足しています。続行する前に以下のすべての項目を入力してください。",
+    "progress": "必須項目 {ready} / {total} 完了",
+    "allReady": "すべての必須項目が入力済みです",
+    "sectionRequired": "必須",
+    "sectionReady": "準備完了",
+    "usernameHelp": "1〜64文字の英数字を使用してください。このユーザー名またはメールアドレスでサインインできます。",
+    "usernameInvalid": "スペースを含めず、英数字のみを使用してください。",
+    "previousAcademics": "前回の確認：第{grade}学年（{year}）。{currentYear}年度の状況を確認してください。",
+    "availabilityHelp": "毎週チュータリングを担当できる時間帯を選択してください。",
+    "slotsSelected": "{count}件の時間帯を選択中",
+    "selectAtLeastOneSlot": "時間帯を1つ以上選択してください。",
+    "selectPreferredSessions": "毎週の希望セッション数を選択してください。",
+    "proceed": "続行",
+    "saving": "保存中…",
+    "reload": "再読み込み",
+    "reloadFailed": "アカウント情報を再読み込みできませんでした。もう一度お試しください。",
+    "refreshFailed": "保存しましたが、ページを更新できませんでした。更新を再試行してください。",
+    "retryRefresh": "更新を再試行",
+    "loadError": "必須のアカウント情報を確認できませんでした。もう一度お試しください。",
+    "retry": "再試行",
+    "sections": {
+      "username": "ユーザー名",
+      "name": "氏名",
+      "academics": "学年情報",
+      "availability": "対応可能な時間帯",
+      "preferredSessions": "希望セッション数"
+    }
   }
 }

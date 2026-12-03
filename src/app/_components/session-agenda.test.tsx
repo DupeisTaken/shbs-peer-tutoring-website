@@ -1166,7 +1166,7 @@ function pendingPhysicalConsent(roomAvailable: boolean) {
   }];
 }
 
-it.each(["en", "zh"] as const)("does not offer acceptance for an unknown physical room or relabel it Online/roomless (%s)", (locale) => {
+it.each(["en", "zh"] as const)("keeps unknown physical room visible without relabelling it Online and still permits non-binding acceptance (%s)", (locale) => {
   const text = locale === "en" ? en.sessionPlanning : zh.sessionPlanning;
   pendingPhysicalConsent(false);
   show("tutee", locale);
@@ -1176,18 +1176,12 @@ it.each(["en", "zh"] as const)("does not offer acceptance for an unknown physica
   expect(within(card).queryByText(`${text.location}: ${text.online}`)).toBeNull();
   expect(within(card).queryByText(`${text.location}: ${text.noRoom}`)).toBeNull();
   expect(within(card).queryByText(`${text.location}: A101`)).toBeNull();
-  expect(accept.disabled).toBe(true);
+  expect(accept.disabled).toBe(false);
   fireEvent.click(accept);
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(state.respond).not.toHaveBeenCalled();
-  const reject = within(card).getByRole<HTMLButtonElement>("button", { name: text.finalReject });
-  expect(reject.disabled).toBe(false);
-  fireEvent.click(reject);
-  expect(within(screen.getByRole("dialog")).getByRole<HTMLButtonElement>("button", { name: text.finalReject }).disabled).toBe(false);
-  expect(state.respond).not.toHaveBeenCalled();
+  expect(within(screen.getByRole("dialog", { name: text.accept })).getByText(`${text.location}: ${text.locationUnavailable}`)).toBeTruthy();
 });
 
-it.each(["en", "zh"] as const)("blocks confirmation if the captured physical room disappears during acceptance review (%s)", (locale) => {
+it.each(["en", "zh"] as const)("permits non-binding confirmation if the captured physical room disappears during acceptance review (%s)", async (locale) => {
   const text = locale === "en" ? en.sessionPlanning : zh.sessionPlanning;
   pendingPhysicalConsent(true);
   const view = show("tutee", locale);
@@ -1203,9 +1197,75 @@ it.each(["en", "zh"] as const)("blocks confirmation if the captured physical roo
   expect(within(dialog).queryByText(`${text.location}: ${text.online}`)).toBeNull();
   expect(within(dialog).queryByText(`${text.location}: ${text.noRoom}`)).toBeNull();
   const confirm = within(dialog).getByRole<HTMLButtonElement>("button", { name: text.accept });
-  expect(confirm.disabled).toBe(true);
-  fireEvent.click(confirm);
-  expect(state.respond).not.toHaveBeenCalled();
+  expect(confirm.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(confirm);
+  });
+  expect(state.respond).toHaveBeenCalledWith(
+    expect.objectContaining({
+      requestId: "physical-request",
+      offerId: "physical-offer",
+      decision: "ACCEPT",
+    }),
+  );
+});
+
+it("prompts when no physical classroom is free and still allows submitting without a bound room", async () => {
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.previewLocation.mockResolvedValueOnce({
+    roomId: null,
+    roomName: null,
+    online: false,
+    roomUnavailable: true,
+    oddTime: false,
+  });
+  show();
+  fireEvent.click(screen.getByRole("button", { name: messages.reschedule }));
+  const dialog = within(screen.getByRole("dialog"));
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name: messages.review }));
+  });
+  expect(dialog.getByText(messages.roomUnavailablePrompt)).toBeTruthy();
+  expect(dialog.getByText(`${messages.location}: ${messages.noRoom}`)).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name: messages.sendProposal }));
+  });
+  expect(state.propose).toHaveBeenCalledWith(
+    expect.objectContaining({ roomId: null, online: false }),
+  );
+});
+
+it("prompts for explicit intent confirmation when scheduling at an odd time such as 01:00", async () => {
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.previewLocation.mockResolvedValueOnce({
+    roomId: "allocated",
+    roomName: "B202",
+    online: false,
+    roomUnavailable: false,
+    oddTime: true,
+  });
+  show();
+  fireEvent.click(screen.getByRole("button", { name: messages.reschedule }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText(messages.start), {
+    target: { value: "01:00" },
+  });
+  expect(dialog.getByText(/01:00–01:45/)).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name: messages.review }));
+  });
+  const send = dialog.getByRole<HTMLButtonElement>("button", {
+    name: messages.sendProposal,
+  });
+  expect(send.disabled).toBe(true);
+  fireEvent.click(dialog.getByRole("checkbox", { name: /01:00–01:45/ }));
+  expect(send.disabled).toBe(false);
+  await act(async () => {
+    fireEvent.click(send);
+  });
+  expect(state.propose).toHaveBeenCalledWith(
+    expect.objectContaining({ startMin: 60 }),
+  );
 });
 
 it.each(["en", "zh"] as const)(

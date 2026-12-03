@@ -178,7 +178,7 @@ beforeEach(async () => {
 afterAll(() => db.$disconnect());
 
 it.each(
-  [null, 0, 4].flatMap((preferredMaximum) =>
+  [0, 1, 4].flatMap((preferredMaximum) =>
     [null, "combined-slot"].map((slotId) => ({ preferredMaximum, slotId })),
   ),
 )(

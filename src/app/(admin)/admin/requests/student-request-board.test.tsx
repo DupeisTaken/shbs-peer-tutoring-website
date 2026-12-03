@@ -426,8 +426,8 @@ it("defers an explicit notice reveal until the delayed authorized legacy read co
   );
   writeViewState(
     window.sessionStorage,
-    viewStateKey(identity, pathname, "requests.invalidity.v1", ""),
-    "valid",
+    viewStateKey(identity, pathname, "requests.filter.v1", ""),
+    "open",
   );
   window.history.replaceState(
     null,
@@ -609,7 +609,7 @@ it("lets an explicit filter choice replace a notification view and persist the r
   ).toBe(JSON.stringify("assigned"));
   expect(
     sessionStorage.getItem(
-      viewStateKey("head", "/admin/requests", "requests.invalidity.v1", ""),
+      viewStateKey("head", "/admin/requests", "requests.filter.v1", ""),
     ),
   ).toBe(JSON.stringify("all"));
 });
@@ -622,11 +622,11 @@ it("restores a delayed notification's committed view on a bare return without a 
   const filterKey = viewStateKey(
     identity,
     pathname,
-    "requests.invalidity.v1",
+    "requests.filter.v1",
     scope,
   );
   writeViewState(sessionStorage, tabKey, "processed");
-  writeViewState(sessionStorage, filterKey, "valid");
+  writeViewState(sessionStorage, filterKey, "open");
   window.history.replaceState(null, "", `${pathname}#request-signup-source`);
   mocks.legacy.mockReturnValue({ data: undefined });
   const page = () => (
@@ -723,4 +723,131 @@ it("routes a legacy workflow review to its source anchor without duplicating ass
   expect(screen.getByText("Assigned legacy intake")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "processed 1" }));
   expect(screen.getByText("reviewState.DENIED")).toBeTruthy();
+});
+
+it("excludes unverified and invalid entries from the default Open filter and persists filter choices", () => {
+  mocks.legacy.mockReturnValue({
+    data: [
+      {
+        id: "legacy-done",
+        legacyTuteeId: "done-source",
+        name: "Completed legacy review",
+        kind: "STUDENT_ABORT",
+        state: "DENIED",
+        reason: "Resolved earlier",
+      },
+    ],
+  });
+  const entries = [
+    {
+      id: "verified-entry",
+      group: "matching" as const,
+      submittedAt: new Date("2026-10-01"),
+      content: (order: number) => <p>#{order} Verified manual request</p>,
+    },
+    {
+      id: "unverified-entry",
+      group: "matching" as const,
+      unverified: true,
+      submittedAt: new Date("2026-09-30"),
+      content: (order: number) => <p>#{order} Unverified request</p>,
+    },
+    {
+      id: "invalid-unverified-entry",
+      group: "matching" as const,
+      invalid: true,
+      unverified: true,
+      submittedAt: new Date("2026-09-29"),
+      content: (order: number) => <p>#{order} Invalid unverified request</p>,
+    },
+  ];
+  const view = render(
+    <SessionViewProvider identity="head" pathname="/admin/requests" verified>
+      <StudentRequestBoard viewScope="term-1" additionalEntries={entries} />
+    </SessionViewProvider>,
+  );
+  expect(screen.getByRole("tab", { name: "matching 1" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "processed 1" })).toBeTruthy();
+  expect(screen.getByText("#1 Verified manual request")).toBeTruthy();
+  expect(screen.queryByText(/Unverified request/)).toBeNull();
+  expect(screen.queryByText(/Invalid unverified request/)).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "requestFilter.unverified" }),
+  );
+  expect(screen.getByRole("tab", { name: "matching 1" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "processed 0" })).toBeTruthy();
+  expect(screen.getByText("#1 Unverified request")).toBeTruthy();
+  expect(screen.queryByText(/Verified manual request/)).toBeNull();
+  expect(
+    sessionStorage.getItem(
+      viewStateKey("head", "/admin/requests", "requests.filter.v1", "term-1"),
+    ),
+  ).toBe(JSON.stringify("unverified"));
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "requestFilter.invalid" }),
+  );
+  expect(screen.getByRole("tab", { name: "matching 0" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "processed 1" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "processed 1" }));
+  expect(screen.getByText("#1 Invalid unverified request")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("tab", { name: "matching 0" }));
+  fireEvent.click(screen.getByRole("button", { name: "requestFilter.all" }));
+  expect(screen.getByRole("tab", { name: "matching 2" })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "processed 2" })).toBeTruthy();
+  expect(screen.getByText("#1 Unverified request")).toBeTruthy();
+  expect(screen.getByText("#2 Verified manual request")).toBeTruthy();
+
+  // Changing scope resets the filter to default Open.
+  view.rerender(
+    <SessionViewProvider identity="head" pathname="/admin/requests" verified>
+      <StudentRequestBoard viewScope="term-2" additionalEntries={entries} />
+    </SessionViewProvider>,
+  );
+  expect(screen.getByText("#1 Verified manual request")).toBeTruthy();
+  expect(screen.queryByText(/Unverified request/)).toBeNull();
+});
+
+it("reveals an unverified notification target and persists the reconciled request filter", () => {
+  const key = viewStateKey(
+    "head",
+    "/admin/requests",
+    "requests.filter.v1",
+    "term-1",
+  );
+  window.history.replaceState(
+    null,
+    "",
+    "/admin/requests#request-signup-unverified_target",
+  );
+  const page = () => (
+    <SessionViewProvider identity="head" pathname="/admin/requests" verified>
+      <StudentRequestBoard
+        viewScope="term-1"
+        additionalEntries={[
+          {
+            id: "manual-unverified_target",
+            sourceId: "unverified_target",
+            group: "matching",
+            unverified: true,
+            submittedAt: new Date(),
+            content: (
+              <article id="request-signup-unverified_target">
+                Unverified notification target
+              </article>
+            ),
+          },
+        ]}
+      />
+    </SessionViewProvider>
+  );
+  const view = render(page());
+  expect(screen.getByText("Unverified notification target")).toBeTruthy();
+  expect(sessionStorage.getItem(key)).toBe(JSON.stringify("all"));
+  fireEvent.click(screen.getByRole("button", { name: "requestFilter.open" }));
+  expect(screen.queryByText("Unverified notification target")).toBeNull();
+  expect(sessionStorage.getItem(key)).toBe(JSON.stringify("open"));
+  view.unmount();
 });

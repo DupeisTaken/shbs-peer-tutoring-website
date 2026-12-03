@@ -85,7 +85,7 @@
     "chooseLearner": "학생 선택",
     "scopeHelp": "한 명을 선택하면 해당 학생의 이번 일정만 변경합니다. 전체 변경은 최신 시간에 대한 모든 사람의 동의가 필요합니다.",
     "location": "장소",
-    "locationUnavailable": "교실 정보를 확인할 수 없습니다. 동의하기 전에 최신 정보를 새로 고침하세요.",
+    "locationUnavailable": "강의실을 사용할 수 없거나 미배정 상태입니다(비구속 — 다른 빈 공간을 이용할 수 있습니다).",
     "sameRoom": "계획된 교실 유지",
     "online": "온라인",
     "noRoom": "실제 교실 없음",
@@ -129,6 +129,7 @@
     "offer": "최신 제안",
     "responses": "응답",
     "status": {
+      "STALE": "내용 변경됨",
       "PENDING": "응답 대기 중",
       "ACCEPTED": "수락됨",
       "AUTO_ACCEPTED": "자동 수락됨",
@@ -142,8 +143,7 @@
       "OPEN": "진행 중",
       "WAITING_DELIVERY": "중요 이메일 전송 대기",
       "SCHEDULED": "예정됨",
-      "RECORDED": "출석 기록됨",
-      "STALE": "내용 변경됨"
+      "RECORDED": "출석 기록됨"
     },
     "stage": {
       "A": "첫 제안",
@@ -157,7 +157,11 @@
     "automaticRoom": "대면 — 교실 자동 배정",
     "checkingLocation": "시간과 장소 확인 중…",
     "allocationFailed": "시간과 장소를 확인할 수 없습니다. 현재 수업을 확인하고 다른 시간이나 온라인을 선택한 후 다시 검토하세요.",
-    "roomReviewHelp": "전송할 때 교실을 다시 확인합니다. 사용할 수 없으면 새 배정을 검토하세요.",
+    "roomReviewHelp": "강의실 배정은 참고용이며 구속력이 없습니다. 사용 중인 경우 다른 빈 강의실이나 공간을 이용할 수 있습니다.",
+    "roomUnavailablePrompt": "이 시간대에 비어 있는 강의실이 없습니다. 계속 진행할 수 있으며, 강의실 외 다른 공간에서 진행하거나 빈 강의실을 찾아 진행할 수 있습니다.",
+    "oddTimeWarning": "이 시간({start}–{end})은 일반 주간 시간대(06:00–22:00) 밖입니다. 이 시간으로 예약하려는 것이 맞는지 확인하세요.",
+    "oddTimeConfirm": "{start}–{end} 시간으로 이 세션을 예약하려는 것이 맞습니다.",
+    "attendanceOddTimeWarning": "입력한 시간({start}–{end})은 일반 주간 시간대(06:00–22:00) 밖입니다. 이대로 제출하려는 것이 맞는지 확인하세요.",
     "tutoringPaused": "정규 튜터링 일시 중단",
     "tutoringPausedHelp": "이 정규 일정은 일시 중단되었습니다. 출석 의무가 없습니다. 예외 일정에는 모든 참여자의 명시적인 동의가 필요합니다.",
     "arrangeException": "예외 일정 조정",
@@ -178,7 +182,24 @@
     "cancellationRequested": "취소를 요청했습니다. 합의할 때까지 추가 세션은 예정대로 유지됩니다.",
     "cancellationRequestedRefreshFailed": "취소를 요청했지만 세부 정보를 새로 고치지 못했습니다. 다시 보내지 말고 새로 고침만 하세요.",
     "cancellationHelp": "이 요청은 선택한 참여자의 추가 세션에만 해당합니다. 정기 주간 일정은 그대로 유지됩니다.",
-    "cancellationExplicitHelp": "이 세션을 취소하려면 시작 전에 모든 참여자의 명시적 동의가 필요합니다. 무응답은 취소 요청에 대한 동의로 간주되지 않습니다."
+    "cancellationExplicitHelp": "이 세션을 취소하려면 시작 전에 모든 참여자의 명시적 동의가 필요합니다. 무응답은 취소 요청에 대한 동의로 간주되지 않습니다.",
+    "warningPopupTitle": "출석 제출 확인",
+    "warningPopupIntro": "{subjects}({date} {start}–{end}) 출석을 제출하려고 합니다.",
+    "warningPopupHoldNote": "제출하면 관리자 검토가 완료될 때까지 이 세션의 봉사 시간이 0으로 설정되며, 본인과 관리자 모두에게 알림이 전송됩니다.",
+    "warningPopupQuestion": "정말 제출하시겠습니까?",
+    "warningPopupEdit": "수정",
+    "warningPopupSubmit": "제출",
+    "warningReason": {
+      "stale_cohort_version": "출석을 기록하는 동안 이 세션의 날짜 일정이 변경되었습니다.",
+      "source_changed": "연결된 페어링 명단 또는 주간 일정이 변경되었습니다.",
+      "session_date_mismatch": "제출한 날짜 또는 페어링이 예정된 세션과 다릅니다.",
+      "group_needs_repair": "이 통합 페어링 그룹은 정비가 필요합니다.",
+      "room_missing": "선택한 교실이 더 이상 존재하지 않습니다(교실 미지정으로 저장됩니다).",
+      "overlapping_attendance": "이 세션은 같은 날 저장된 다른 출석 시간과 겹칩니다.",
+      "overlapping_attendance_detail": "이 세션은 {session}과(와) 겹칩니다.",
+      "unusual_duration": "입력한 세션 시간이 비정상적으로 깁니다(135분 초과, 정규 45분 세션의 3배).",
+      "roster_mismatch": "제출한 학생 명단이 현재 활성 명단과 다릅니다."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "{name}의 시작 시간을 저장했습니다.",
@@ -316,39 +337,39 @@
       "academic-corrections": "학적 정정 열기"
     }
   },
-  "uiPatterns": {
-    "meetingDate": "회의 날짜",
-    "profile": "프로필",
-    "saveProfile": "프로필 저장",
-    "cancel": "취소",
-    "retry": "다시 시도",
-    "loadFailed": "이 섹션을 불러올 수 없습니다",
-    "editorDenied": "홈페이지 편집기에 접근할 수 없습니다",
-    "editorDeniedHelp": "홈페이지 콘텐츠를 편집하고 미리 보려면 관리 역할과 명시적으로 부여된 번역 담당자 권한이 모두 필요합니다. 프로그램 대표에게 접근 권한 확인을 요청하세요.",
-    "returnManagement": "관리 화면으로 돌아가기",
-    "scrollTable": "모든 열을 비교하려면 가로로 스크롤하세요.",
-    "deleteMeeting": "회의를 삭제할까요?",
-    "deleteMeetingHelp": "‘{title}’ 회의와 출석 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
-    "attendanceFor": "{name}의 출석"
-  },
-  "tablePatterns": {
-    "actions": "작업",
-    "details": "상세 보기",
-    "edit": "수정",
-    "close": "닫기",
-    "summary": "요약",
-    "records": "{count, plural, other {#개 기록}}",
-    "schedule": "일정 보기",
-    "occupied": "사용 중",
-    "available": "사용 가능",
-    "unavailable": "사용 불가",
+  "requestInvalidity": {
+    "badge": "무효 항목",
+    "filterLabel": "요청 유효성",
+    "filter": {
+      "all": "모든 항목",
+      "valid": "유효한 항목",
+      "invalid": "무효한 항목"
+    },
+    "flag": "무효로 표시",
+    "review": "무효 표시 검토",
+    "clear": "무효 표시 해제",
+    "proposeFlag": "무효 표시 요청",
+    "proposeClear": "무효 표시 해제 요청",
+    "flagTitle": "{name} 항목을 무효로 표시하시겠습니까?",
+    "reviewTitle": "무효 표시 · {name}",
+    "flagHelp": "이 항목의 추가 처리를 일시 중지합니다. 원래 상태, 제출 내용 및 이력은 유지됩니다. 나중에 표시를 해제할 수 있습니다.",
+    "clearHelp": "표시를 해제하면 원래 요청이 아직 진행 중인 경우 정상적인 처리를 재개할 수 있습니다. 종료된 요청을 다시 열거나 기존 배정 또는 결정을 변경하지는 않습니다.",
     "reason": "사유",
-    "slot": "시간대",
-    "room": "교실",
-    "select": "선택",
-    "selected": "선택됨",
-    "noRooms": "아직 교실이 없습니다.",
-    "noSlots": "아직 공개된 시간대가 없습니다."
+    "clearReason": "표시 해제 사유",
+    "reasonHelp": "이 항목이 무효인 이유 또는 표시를 해제해야 하는 이유를 설명하세요. 사유는 담당자용 감사 이력에 보관됩니다.",
+    "coordinatorHelp": "이 변경에는 관리자 또는 대표의 승인이 필요합니다. 승인 전까지 표시는 변경되지 않습니다. 사유는 변경 요청과 함께 보관됩니다.",
+    "recorded": "표시한 담당자: {name} · {when}",
+    "unknownActor": "담당자",
+    "processingPaused": "이 항목이 무효로 표시되어 있는 동안 처리가 일시 중지됩니다.",
+    "failed": "요청을 업데이트하지 못했습니다. 작성 중인 내용은 유지됩니다.",
+    "missing": "이 요청을 찾을 수 없습니다. 작성 중인 내용은 유지됩니다.",
+    "saved": "무효 표시 변경을 저장했습니다.",
+    "queued": "변경 내용을 승인 요청으로 제출했습니다. 아직 요청 내용은 변경되지 않았습니다.",
+    "viewProposal": "승인 요청 보기",
+    "refreshFailed": "변경 내용은 저장했지만 최신 요청을 불러오지 못했습니다. 다시 제출하지 말고 새로고침을 다시 시도하세요.",
+    "retryRefresh": "새로고침 재시도",
+    "reload": "요청 다시 불러오기",
+    "reloadHelp": "작성한 사유와 원래 버전은 유지됩니다. 이 초안을 최신 요청으로 바꾸려면 직접 다시 불러오세요."
   },
   "scheduling": {
     "awaiting": "일정 확정 대기",
@@ -672,19 +693,19 @@
         "signIn": "로그인으로 이동"
       }
     },
-    "staleSession": {
-      "title": "세션이 만료됨",
-      "body": "튜터 계정 연결이 더 이상 유효하지 않습니다. 로그아웃 후 다시 로그인하여 갱신하세요."
-    },
-    "sessionExpired": "세션이 만료되었거나 확인할 수 없습니다. 다시 로그인해 주세요.",
-    "passwordChangedSignIn": "비밀번호가 변경되었습니다. 현재 브라우저를 포함한 모든 세션에서 로그아웃되었습니다. 새 비밀번호로 다시 로그인하세요.",
     "signupRoutes": {
       "viewerHelp": "학교 교직원, 학부모, 대학 관계자 및 방문객을 위한 읽기 전용 개요입니다.",
       "viewerLink": "뷰어로 등록",
       "invitationHelp": "이메일 초대 또는 운영팀의 승인 코드가 있나요?",
       "invitationLink": "초대 코드로 등록",
       "tuteeHelp": "학습 지원이 필요한가요? 신청서를 제출하세요. 이메일 확인 후 계정 설정과 참여 내용 검토를 위한 초대가 발급됩니다."
-    }
+    },
+    "staleSession": {
+      "title": "세션이 만료됨",
+      "body": "튜터 계정 연결이 더 이상 유효하지 않습니다. 로그아웃 후 다시 로그인하여 갱신하세요."
+    },
+    "sessionExpired": "세션이 만료되었거나 확인할 수 없습니다. 다시 로그인해 주세요.",
+    "passwordChangedSignIn": "비밀번호가 변경되었습니다. 현재 브라우저를 포함한 모든 세션에서 로그아웃되었습니다. 새 비밀번호로 다시 로그인하세요."
   },
   "landing": {
     "nav": {
@@ -827,7 +848,7 @@
       "removeSelected": "{name} 선택 해제"
     },
     "tutors": {
-      "title": "튜터",
+      "title": "튜터 명단",
       "help": "튜터의 이메일은 첫 로그인 시 로그인 계정과 연결됩니다. 사용자명(기본값: 이름 첫 글자 + 성)은 대체 로그인 식별자입니다.",
       "accountMovedNote": "계정 설정(초대 링크 및 로그인 상태)은 이제 사용자 및 역할 페이지에 있습니다.",
       "phFirstName": "선호하는 이름",
@@ -912,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "신청 요청 (학생)",
+      "title": "신청 요청",
       "help": "새 신청을 검토하고 과목을 매칭하며 배정된 학생을 확인하세요.",
       "noTerm": "요청을 배정하려면 먼저 학기를 생성하세요.",
       "decline": "거절",
@@ -952,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "개요",
-        "tutors": "튜터",
-        "tutees": "학생",
-        "schedulingRecords": "일정 및 기록",
-        "administration": "관리",
-        "dataRecovery": "데이터 및 복구"
+        "home": "홈",
+        "toDo": "처리 대기열",
+        "toDoReadOnly": "요청",
+        "people": "구성원",
+        "sessions": "세션",
+        "setup": "프로그램 구성",
+        "reportsData": "보고서 및 데이터"
       },
       "links": {
         "dashboard": "대시보드",
-        "activity": "활동 및 요청",
-        "history": "프로그램 이력",
+        "activity": "활동",
         "announcements": "공지사항",
         "program": "프로그램 설정",
         "tutorRoster": "튜터 명단",
         "tutorApplications": "튜터 지원",
-        "tutorRequests": "튜터 상태 요청",
+        "tutorRequests": "튜터 상태",
         "tutorMeetings": "튜터 회의",
         "serviceHours": "봉사 시간",
         "hourAdjustments": "시간 조정",
@@ -983,7 +1004,7 @@
         "auditLog": "감사 로그",
         "usersRoles": "사용자 및 역할",
         "registrationCodes": "등록 코드",
-        "tuteeRequests": "학생 삭제",
+        "tuteeRequests": "학생 탈퇴",
         "reports": "보고서",
         "sessionFlags": "출석 플래그",
         "crew": "순찰조",
@@ -1058,22 +1079,32 @@
         "active": "활성",
         "pending": "대기",
         "inactive": "비활성"
+      },
+      "needsAttention": {
+        "viewActivity": "활동 보기 →"
       }
     },
     "activity": {
       "title": "활동",
-      "subtitle": "프로그램 전체 요청의 현재 상태입니다. 각 항목을 클릭하면 처리 페이지로 이동합니다.",
+      "subtitle": "현재 역할로 확인할 수 있는 프로그램 내 대기 목록입니다. 각 항목은 확인하거나 처리할 수 있는 페이지로 연결됩니다.",
       "manage": "관리 →",
       "counters": {
         "pendingSignups": "대기 중인 신청",
-        "openApplications": "진행 중인 지원",
-        "cardsToReview": "검토할 카드",
-        "tutorRequests": "상태 요청",
-        "recentSurveys": "최근 설문",
-        "tuteeRequests": "대기 중인 탈퇴",
+        "openApplications": "튜터 지원",
+        "cardsToReview": "징계 카드",
+        "tutorRequests": "튜터 상태",
+        "recentSurveys": "최근 제출",
+        "tuteeRequests": "학생 탈퇴",
         "sessionFlags": "출석 플래그",
-        "crewApplications": "순찰조 지원",
-        "crewRequests": "순찰조 신청"
+        "crewApplications": "크루 지원",
+        "crewRequests": "크루 상태",
+        "unverifiedSignups": "미확인 신청",
+        "unmatchedSignups": "미배정 신청",
+        "signupReviews": "신청 검토",
+        "studentAppeals": "학생 이의 제기",
+        "accountAppeals": "계정 이의 제기",
+        "translationDrafts": "번역 초안",
+        "approvals": "관리 작업"
       },
       "panels": {
         "tuteeSignups": {
@@ -1097,8 +1128,8 @@
           "tutor": "튜터"
         },
         "surveys": {
-          "title": "최근 출석 설문",
-          "empty": "아직 설문이 없습니다.",
+          "title": "최근 출석 제출",
+          "empty": "아직 제출이 없습니다.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
@@ -1156,7 +1187,7 @@
       "compareTitle": "시간 내역 비교 (튜터 {count}명)",
       "compareLabel": "봉사 시간 내역 비교",
       "compareHelp": "각 튜터의 획득 시간, 추가 시간 및 감점을 비교합니다. 좁은 화면에서는 표 안에서 스크롤하고, 키보드 사용자는 표에 포커스한 뒤 좌우 화살표 키를 사용하세요.",
-      "title": "튜터 봉사 시간",
+      "title": "봉사 시간",
       "subtitleMonthly": "튜터별 봉사 시간.",
       "scope": "현재 학기 · {label}",
       "viewHistory": "이력 보기 →",
@@ -1445,10 +1476,18 @@
       "empty": "아직 등록 코드가 없습니다.",
       "kindField": "계정 유형",
       "kindTutor": "튜터",
-      "kindCrew": "순찰조"
+      "kindCrew": "순찰조",
+      "filterLabel": "등록 코드 상태",
+      "filter": {
+        "active": "활성",
+        "used": "사용됨",
+        "inactive": "비활성",
+        "all": "전체"
+      },
+      "emptyFiltered": "이 필터와 일치하는 등록 코드가 없습니다."
     },
     "tutorRequests": {
-      "title": "튜터 상태 요청",
+      "title": "튜터 상태",
       "help": "튜터가 요청한 멤버십 변경입니다. 탈퇴 요청은 1주일 대기 기간 후에만 승인할 수 있으며, 재가입 요청은 즉시 검토할 수 있고 승인 후 적용됩니다.",
       "kind": {
         "OPT_OUT": "탈퇴",
@@ -1781,7 +1820,7 @@
       "tutorTitle": "튜터 정책"
     },
     "adjustments": {
-      "title": "튜터 시간 조정",
+      "title": "시간 조정",
       "subtitle": "특정 월의 튜터에게 추가 시간을 부여하거나 차감 처벌을 적용합니다. (학생 옐로/레드 카드는 학생 규정 준수에 있습니다.)",
       "form": {
         "tutorPlaceholder": "튜터…",
@@ -1966,7 +2005,7 @@
       "tableEmpty": "아직 카드가 없습니다."
     },
     "tuteeRequests": {
-      "title": "탈퇴 및 삭제",
+      "title": "학생 탈퇴",
       "help": "학생이 직접 제출한 탈퇴 신청을 검토하고, 튜터가 대신 제출한 탈퇴를 확인하며, 제거 기록을 관리합니다. 각 경로에는 고유한 승인 정책이 적용됩니다.",
       "kind": {
         "VOLUNTARY": "탈퇴",
@@ -2183,7 +2222,8 @@
       },
       "resolved": "검토자: {name} · {date}",
       "queued": "승인을 위해 결정을 제출했습니다",
-      "refreshFailed": "결정이 저장되었습니다. 최신 검토 상태를 보려면 기록을 새로 고침하세요."
+      "refreshFailed": "결정이 저장되었습니다. 최신 검토 상태를 보려면 기록을 새로 고침하세요.",
+      "submissionWarningFallback": "검토 경고가 포함된 출석이 제출되었습니다(검토 완료 전까지 봉사 시간은 0으로 설정됩니다)."
     },
     "landing": {
       "pageAddress": "페이지 주소",
@@ -3530,6 +3570,13 @@
     "current": "현재 신청",
     "processed": "종료됨",
     "notFlaggedInvalid": "무효 표시 없음",
+    "requestFilterLabel": "신청 필터",
+    "requestFilter": {
+      "open": "유효",
+      "unverified": "미인증",
+      "invalid": "무효",
+      "all": "전체"
+    },
     "loading": "신청서 불러오는 중…",
     "noActive": "이번 분기에 활성화된 확인 완료 신청서가 없습니다. 방금 제출했다면 이메일을 확인하세요.",
     "newRequest": "새 신청서 제출",
@@ -3807,6 +3854,11 @@
         "schoolYear": "학년 기준 학년도",
         "quarter": "프로그램 기간",
         "accept": "요청된 면접 결정",
+        "invalid": "무효로 표시",
+        "isInvalid": "무효 항목",
+        "invalidReason": "무효 표시 사유",
+        "invalidatedAt": "표시 기록 일시",
+        "invalidatedByName": "표시 기록자",
         "originalReason": "원래 신청의 사유",
         "withdrawalEnrollmentCount": "종료되는 등록 건수",
         "requestReason": "이번 정정 사유",
@@ -3830,11 +3882,6 @@
         "groups": "메시지 전송이 허용된 그룹",
         "hide": "메시지 숨기기",
         "restricted": "메시지 전송 제한됨",
-        "invalid": "무효로 표시",
-        "isInvalid": "무효 항목",
-        "invalidReason": "무효 표시 사유",
-        "invalidatedAt": "표시 기록 일시",
-        "invalidatedByName": "표시 기록자",
         "feature": "프로그램 기능",
         "effective": "제출 시 유효 값",
         "pending": "제출 시 대기 값",
@@ -3987,6 +4034,9 @@
         "TimeSlot": "시간대",
         "Pairing": "지도 배정",
         "StudentSurvey": "등록 신청",
+        "TutorApplication": "튜터 지원",
+        "TuteeRequestInvalidity": "이전 방식의 공개 신청 검토",
+        "LegacySignupDecline": "이전 가입 신청 거절",
         "StudentRequestReview": "학생 변경 신청",
         "RoomUnavailability": "교실 사용 불가 시간대",
         "period": "프로그램 기간",
@@ -3998,10 +4048,7 @@
         "programFeature": "프로그램 기능",
         "term": "프로그램 기간",
         "languages": "언어",
-        "messagePermissions": "메시지 전송 권한",
-        "TutorApplication": "튜터 지원",
-        "TuteeRequestInvalidity": "이전 방식의 공개 신청 검토",
-        "LegacySignupDecline": "이전 가입 신청 거절"
+        "messagePermissions": "메시지 전송 권한"
       },
       "operations": {
         "corrections_correctAttendance": "수업 출석 기록 정정",
@@ -4064,6 +4111,9 @@
         "admin_deleteAdjustment": "봉사 시간 조정 삭제",
         "admin_assignInterviewers": "면접 담당자 배정",
         "admin_setApplicationStatus": "신청 결과 변경",
+        "admin_setApplicationInvalidity": "튜터 지원서의 무효 표시 변경",
+        "studentWorkflow_setRequestInvalidity": "학생 신청의 무효 표시 변경",
+        "admin_setSignupInvalidity": "이전 방식의 공개 신청의 무효 표시 변경",
         "admin_deleteApplication": "신청 삭제",
         "admin_decideTutorRequest": "튜터 자격 신청 심사",
         "admin_requeueTutorTutees": "튜터 담당 학생을 재배정 대기 상태로 전환",
@@ -4122,9 +4172,6 @@
         "admin_revokeRegistrationCode": "등록 코드 철회",
         "messaging_moderate": "메시지 숨기기 또는 복원",
         "messaging_restrict": "계정 메시지 전송 제한 변경",
-        "admin_setApplicationInvalidity": "튜터 지원서의 무효 표시 변경",
-        "studentWorkflow_setRequestInvalidity": "학생 신청의 무효 표시 변경",
-        "admin_setSignupInvalidity": "이전 방식의 공개 신청의 무효 표시 변경",
         "program_setCalendarDay": "튜터링 휴무일 안내 저장",
         "program_removeCalendarDay": "튜터링 휴무일 안내 삭제",
         "program_setNameFields": "이름 필드 입력 요건 변경",
@@ -5168,7 +5215,8 @@
   },
   "adminNavigation": {
     "title": "관리 탐색",
-    "open": "메뉴"
+    "open": "메뉴",
+    "pendingCount": "{count}건 대기 중"
   },
   "tuteePortal": {
     "weeklyArrangements": "정기 지도 일정",
@@ -5300,7 +5348,6 @@
     "emailEventRemindersHelp": "참여할 면접, 회의 및 확정된 튜터링 수업의 24시간 전과 1시간 전에 알립니다. 일정이 미정이거나 취소된 경우에는 알리지 않습니다."
   },
   "programEmail": {
-    "uncertain": "검토가 필요한 이메일 전송 결과: {count}건. 이 이메일은 이미 전송되었을 수 있으며 자동으로 재시도되지 않습니다.",
     "title": "이메일 알림",
     "help": "이메일 발송과 모든 사용자에게 필수인 알림 옵션을 관리합니다. 잠기지 않은 옵션에는 개인 환경설정이 적용됩니다.",
     "on": "켜짐",
@@ -5324,6 +5371,7 @@
     "statusStale": "상태를 새로고침하지 못했습니다. 아래는 마지막 확인 결과이며, 현재 전송 상태는 알 수 없습니다.",
     "checkedAt": "마지막 확인: {time}",
     "retrying": "전송 오류 후 재시도를 기다리는 이메일: {count}개. 연결 확인에 성공하더라도 이메일 서비스를 점검하세요.",
+    "uncertain": "검토가 필요한 이메일 전송 결과: {count}건. 이 이메일은 이미 전송되었을 수 있으며 자동으로 재시도되지 않습니다.",
     "channel": {
       "SECURITY": "보안 이메일",
       "PROGRAM": "프로그램 이메일"
@@ -5494,7 +5542,7 @@
     "requirementsHelp": "필드 요구 사항 및 이메일 설정"
   },
   "courseGroups": {
-    "title": "과목 및 레벨",
+    "title": "과목 및 수준",
     "intro": "과목 그룹을 한 번 설정한 다음 제공하는 레벨을 선택하세요.",
     "levels": "레벨 척도",
     "direction": "초급 → 고급",
@@ -5602,6 +5650,40 @@
     "noMatches": "필터와 일치하는 과목이 없습니다.",
     "empty": "아직 과목이 없습니다.",
     "emptyHelp": "검색어를 변경하거나 필터를 초기화하여 전체 목록을 확인하세요."
+  },
+  "uiPatterns": {
+    "meetingDate": "회의 날짜",
+    "profile": "프로필",
+    "saveProfile": "프로필 저장",
+    "cancel": "취소",
+    "retry": "다시 시도",
+    "loadFailed": "이 섹션을 불러올 수 없습니다",
+    "editorDenied": "홈페이지 편집기에 접근할 수 없습니다",
+    "editorDeniedHelp": "홈페이지 콘텐츠를 편집하고 미리 보려면 관리 역할과 명시적으로 부여된 번역 담당자 권한이 모두 필요합니다. 프로그램 대표에게 접근 권한 확인을 요청하세요.",
+    "returnManagement": "관리 화면으로 돌아가기",
+    "scrollTable": "모든 열을 비교하려면 가로로 스크롤하세요.",
+    "deleteMeeting": "회의를 삭제할까요?",
+    "deleteMeetingHelp": "‘{title}’ 회의와 출석 기록을 삭제할까요? 이 작업은 되돌릴 수 없습니다.",
+    "attendanceFor": "{name}의 출석"
+  },
+  "tablePatterns": {
+    "actions": "작업",
+    "details": "상세 보기",
+    "edit": "수정",
+    "close": "닫기",
+    "summary": "요약",
+    "records": "{count, plural, other {#개 기록}}",
+    "schedule": "일정 보기",
+    "occupied": "사용 중",
+    "available": "사용 가능",
+    "unavailable": "사용 불가",
+    "reason": "사유",
+    "slot": "시간대",
+    "room": "교실",
+    "select": "선택",
+    "selected": "선택됨",
+    "noRooms": "아직 교실이 없습니다.",
+    "noSlots": "아직 공개된 시간대가 없습니다."
   },
   "identityUsername": {
     "preferredLatinName": "영문 표기",
@@ -5951,7 +6033,11 @@
     "historyAccessLost": "이 기록은 더 이상 사용할 수 없습니다. 새로고침하여 현재 접근 권한을 확인하세요.",
     "recordDetailsLabel": "기록 보기: {name} · 기록 {id}",
     "recordedDateRange": "세션 날짜: {first} – {last}",
-    "recordedDatesUnknown": "세션 날짜 미기록"
+    "recordedDatesUnknown": "세션 날짜 미기록",
+    "unverified": "미인증",
+    "invalid": "무효",
+    "emptyUnverified": "표시할 미인증 튜티 기록이 없습니다.",
+    "emptyInvalid": "표시할 무효 튜티 기록이 없습니다."
   },
   "schoolDeparture": {
     "reportTransfer": "다른 학교로 전학했습니다",
@@ -6389,40 +6475,6 @@
     "refreshFailed": "{section} 새로 고침에 실패했습니다. 이전에 불러온 내용을 계속 표시합니다.",
     "retry": "{section} 다시 불러오기",
     "denied": "더 이상 {section}에 접근할 수 없습니다."
-  },
-  "requestInvalidity": {
-    "badge": "무효 항목",
-    "filterLabel": "요청 유효성",
-    "filter": {
-      "all": "모든 항목",
-      "valid": "유효한 항목",
-      "invalid": "무효한 항목"
-    },
-    "flag": "무효로 표시",
-    "review": "무효 표시 검토",
-    "clear": "무효 표시 해제",
-    "proposeFlag": "무효 표시 요청",
-    "proposeClear": "무효 표시 해제 요청",
-    "flagTitle": "{name} 항목을 무효로 표시하시겠습니까?",
-    "reviewTitle": "무효 표시 · {name}",
-    "flagHelp": "이 항목의 추가 처리를 일시 중지합니다. 원래 상태, 제출 내용 및 이력은 유지됩니다. 나중에 표시를 해제할 수 있습니다.",
-    "clearHelp": "표시를 해제하면 원래 요청이 아직 진행 중인 경우 정상적인 처리를 재개할 수 있습니다. 종료된 요청을 다시 열거나 기존 배정 또는 결정을 변경하지는 않습니다.",
-    "reason": "사유",
-    "clearReason": "표시 해제 사유",
-    "reasonHelp": "이 항목이 무효인 이유 또는 표시를 해제해야 하는 이유를 설명하세요. 사유는 담당자용 감사 이력에 보관됩니다.",
-    "coordinatorHelp": "이 변경에는 관리자 또는 대표의 승인이 필요합니다. 승인 전까지 표시는 변경되지 않습니다. 사유는 변경 요청과 함께 보관됩니다.",
-    "recorded": "표시한 담당자: {name} · {when}",
-    "unknownActor": "담당자",
-    "processingPaused": "이 항목이 무효로 표시되어 있는 동안 처리가 일시 중지됩니다.",
-    "failed": "요청을 업데이트하지 못했습니다. 작성 중인 내용은 유지됩니다.",
-    "missing": "이 요청을 찾을 수 없습니다. 작성 중인 내용은 유지됩니다.",
-    "saved": "무효 표시 변경을 저장했습니다.",
-    "queued": "변경 내용을 승인 요청으로 제출했습니다. 아직 요청 내용은 변경되지 않았습니다.",
-    "viewProposal": "승인 요청 보기",
-    "refreshFailed": "변경 내용은 저장했지만 최신 요청을 불러오지 못했습니다. 다시 제출하지 말고 새로고침을 다시 시도하세요.",
-    "retryRefresh": "새로고침 재시도",
-    "reload": "요청 다시 불러오기",
-    "reloadHelp": "작성한 사유와 원래 버전은 유지됩니다. 이 초안을 최신 요청으로 바꾸려면 직접 다시 불러오세요."
   },
   "rosterSearch": {
     "label": "사용자 검색",
@@ -7207,11 +7259,10 @@
     "savedPreference": "희망 수업 수: {count}",
     "draftPreference": "선택한 희망 횟수: {count}회",
     "choices": "희망 수업 횟수 선택",
-    "zeroHelp": "0~4개 수업을 선택하세요. 신규 튜터는 1에서 시작합니다. 0은 희망 수업 없음을 뜻하며, 희망 지우기를 누르면 미설정 상태가 됩니다.",
+    "zeroHelp": "0~4개 수업을 선택하세요. 신규 튜터는 1에서 시작합니다. 0은 희망 수업 없음을 뜻합니다.",
     "save": "희망 저장",
     "saving": "저장 중…",
     "cancel": "취소",
-    "clear": "희망 지우기",
     "saved": "희망이 저장되었습니다.",
     "reload": "저장된 희망 다시 불러오기",
     "retry": "새로고침 다시 시도",
@@ -7580,6 +7631,15 @@
     "reloadBusy": "저장과 갱신이 끝날 때까지 기다려 주세요."
   },
   "applicationIdentity": {
+    "errors": {
+      "APPLICATION_IDENTITY_EMAIL_REQUIRED": "원본 신청에 이메일 주소가 없습니다. 적절한 신청 절차에서 연락처 소유권을 확인하세요. 이 양식은 이름만 변경합니다.",
+      "APPLICATION_IDENTITY_NOT_FOUND": "이 신청을 더 이상 사용할 수 없습니다.",
+      "APPLICATION_IDENTITY_ORIGINAL_MISSING": "원본 신원 증빙을 사용할 수 없습니다. 기록을 새로고침하세요.",
+      "APPLICATION_IDENTITY_AUTHORITY_REQUIRED": "관리자와 대표는 변경 사항을 직접 적용합니다. 코디네이터는 관리자 승인을 요청합니다.",
+      "APPLICATION_IDENTITY_NO_CHANGE": "정정을 제출하기 전에 이름 필드를 하나 이상 변경하세요.",
+      "APPLICATION_IDENTITY_RETRY_CHANGED": "이 접수 기록은 다른 정정에 해당합니다. 현재 이름을 다시 불러오세요.",
+      "APPLICATION_IDENTITY_PROPOSAL_DECIDED": "이미 심사된 제안입니다. 결정을 확인하고 현재 이름을 다시 불러온 후 새로운 정정을 준비하세요."
+    },
     "title": "신청서 이름",
     "edit": "이름 정정",
     "dialogTitle": "신청서 이름 정정",
@@ -7632,16 +7692,7 @@
     "propose": "관리자 승인 요청",
     "saveFailed": "정정을 저장하지 못했습니다.",
     "reload": "현재 이름 다시 불러오기",
-    "cancel": "취소",
-    "errors": {
-      "APPLICATION_IDENTITY_EMAIL_REQUIRED": "원본 신청에 이메일 주소가 없습니다. 적절한 신청 절차에서 연락처 소유권을 확인하세요. 이 양식은 이름만 변경합니다.",
-      "APPLICATION_IDENTITY_NOT_FOUND": "이 신청을 더 이상 사용할 수 없습니다.",
-      "APPLICATION_IDENTITY_ORIGINAL_MISSING": "원본 신원 증빙을 사용할 수 없습니다. 기록을 새로고침하세요.",
-      "APPLICATION_IDENTITY_AUTHORITY_REQUIRED": "관리자와 대표는 변경 사항을 직접 적용합니다. 코디네이터는 관리자 승인을 요청합니다.",
-      "APPLICATION_IDENTITY_NO_CHANGE": "정정을 제출하기 전에 이름 필드를 하나 이상 변경하세요.",
-      "APPLICATION_IDENTITY_RETRY_CHANGED": "이 접수 기록은 다른 정정에 해당합니다. 현재 이름을 다시 불러오세요.",
-      "APPLICATION_IDENTITY_PROPOSAL_DECIDED": "이미 심사된 제안입니다. 결정을 확인하고 현재 이름을 다시 불러온 후 새로운 정정을 준비하세요."
-    }
+    "cancel": "취소"
   },
   "schoolCalendar": {
     "title": "학교 일정",
@@ -7715,7 +7766,7 @@
     "recordedEvidenceHelp": "이 항목은 완전한 인과 관계가 아니라 기록된 참조를 보여줍니다. 연결된 모든 읽기에는 동일한 마스킹과 현재 권한이 적용됩니다.",
     "noRecordedEvidence": "기록된 관계를 찾을 수 없습니다. 이는 해당 기록에 다른 영향이 없음을 보장하지는 않습니다.",
     "nav": "데이터베이스 기록",
-    "title": "데이터베이스 기록 검사",
+    "title": "데이터베이스 기록",
     "intro": "저장된 기록에서 복구 대상을 확인합니다. 읽기 전용 화면이며 민감한 필드와 지원되지 않는 테이블은 제한됩니다.",
     "rawHelp": "허용된 저장 값입니다. 생략된 필드를 추정하여 복원하지 않습니다.",
     "reference": "CLI 기록 참조",
@@ -8463,12 +8514,6 @@
     "emailHtml": "이메일 HTML",
     "plainText": "일반 텍스트",
     "settings": "보고서 일정",
-    "details": "상세 보기",
-    "earned": "획득",
-    "extras": "추가",
-    "deductions": "차감",
-    "crew": "순찰조",
-    "reload": "현재 데이터 다시 불러오기",
     "title": "학교 월간 보고서",
     "help": "각 개인의 미보고 변동을 한 번만 보고합니다. 학습 지원과 순찰조는 그 내역입니다. 발행은 학교 반영을 보장하지 않습니다.",
     "baselineTitle": "보고된 시작 잔액 검토",
@@ -8581,6 +8626,12 @@
     "deliveryHelp": "이메일 배달은 학교 계정에 시간이 반영되었다는 확인이 아닙니다.",
     "deliveryFailed": "배달 확인이 필요합니다. 재시도 전에 상태를 새로 고치세요.",
     "retryHelp": "같은 판과 링크를 재발송합니다. 새 보고서를 만들거나 시간을 다시 반영하지 마세요.",
+    "details": "상세 보기",
+    "reload": "현재 데이터 다시 불러오기",
+    "earned": "획득",
+    "extras": "추가",
+    "deductions": "차감",
+    "crew": "순찰조",
     "blockers": {
       "BASELINE_REQUIRED": "발행 전에 이미 보고된 시작값을 검토하세요.",
       "OPENING_NOT_REVIEWED": "이 개인의 시작 잔액을 명시적으로 검토해야 합니다.",
@@ -8872,5 +8923,35 @@
     },
     "authorityRequired": "원래 요청을 다시 시도하기 전에 계정 접근 권한을 재확인하거나 요청을 중지하세요.",
     "noRequests": "이 계정에 보관된 번역 요청이 없습니다."
+  },
+  "profileCompletion": {
+    "title": "필수 정보 입력",
+    "description": "계정에 필수 정보가 누락되었습니다. 계속하기 전에 아래의 모든 항목을 입력해 주세요.",
+    "progress": "필수 항목 {ready}/{total} 준비 완료",
+    "allReady": "모든 필수 항목이 준비되었습니다",
+    "sectionRequired": "필수",
+    "sectionReady": "준비됨",
+    "usernameHelp": "1~64자의 영문자 또는 숫자를 입력하세요. 이 사용자 이름이나 이메일로 로그인할 수 있습니다.",
+    "usernameInvalid": "공백 없이 영문자와 숫자만 입력하세요.",
+    "previousAcademics": "이전 확인: {grade}학년 ({year}). {currentYear}학년도 상태를 확인해 주세요.",
+    "availabilityHelp": "매주 튜터링이 가능한 시간대를 선택하세요.",
+    "slotsSelected": "시간대 {count}개 선택됨",
+    "selectAtLeastOneSlot": "시간대를 하나 이상 선택해 주세요.",
+    "selectPreferredSessions": "매주 희망하는 세션 수를 선택해 주세요.",
+    "proceed": "계속하기",
+    "saving": "저장 중…",
+    "reload": "다시 불러오기",
+    "reloadFailed": "계정 정보를 다시 불러오지 못했습니다. 다시 시도해 주세요.",
+    "refreshFailed": "저장되었지만 페이지를 새로 고치지 못했습니다. 다시 새로 고쳐 주세요.",
+    "retryRefresh": "새로 고침 다시 시도",
+    "loadError": "필수 계정 정보를 확인하지 못했습니다. 다시 시도해 주세요.",
+    "retry": "다시 시도",
+    "sections": {
+      "username": "사용자 이름",
+      "name": "이름",
+      "academics": "학적 정보",
+      "availability": "가능한 시간대",
+      "preferredSessions": "희망 세션 수"
+    }
   }
 }

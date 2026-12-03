@@ -12,7 +12,7 @@ import Link from "next/link";
 import { navigateNotificationFragment } from "~/lib/notification-navigation";
 import { useTranslations, useFormatter } from "next-intl";
 import { FilterToolbar, InlineNotice } from "./ui/patterns";
-import { Button } from "./ui/button";
+import { Button, ChoiceButton } from "./ui/button";
 import {
   InterviewCompletionReview,
   InterviewWorkflowStatus,
@@ -474,7 +474,34 @@ export function InterviewManagement({
         <h2 id="interview-heading" tabIndex={-1} className="section-title">
           {t("interviewRecords")}
         </h2>
-        <div className="card p-4">
+        <div className="card space-y-3 p-4">
+          <div
+            role="group"
+            aria-label={t("interviewFilter")}
+            className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-3"
+          >
+            {(
+              [
+                ["OPEN", "interviewOpen"],
+                ["COMPLETED", "interviewCompleted"],
+                ["ALL", "interviewAll"],
+              ] as const
+            ).map(([value, labelKey]) => (
+              <ChoiceButton
+                key={value}
+                selected={completion === value}
+                onClick={() => {
+                  setPage(0);
+                  setCompletion(value);
+                  // The completed view opens on recent interviews instead of application age.
+                  if (value === "COMPLETED" && sort === "CREATED_DESC")
+                    setSort("COMPLETED_DESC");
+                }}
+              >
+                {t(labelKey)}
+              </ChoiceButton>
+            ))}
+          </div>
           <form
             onSubmit={(event) => {
               event.preventDefault();
@@ -530,27 +557,6 @@ export function InterviewManagement({
                   value={searchDraft}
                   onChange={(event) => setSearchDraft(event.target.value)}
                 />
-              </label>
-              <label className="min-w-0 flex-[1_1_12rem]">
-                <span className="label">{t("interviewFilter")}</span>
-                <select
-                  className="select control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
-                  value={completion}
-                  onChange={(event) => {
-                    setPage(0);
-                    setCompletion(event.target.value as typeof completion);
-                    // The completed view opens on recent interviews instead of application age.
-                    if (
-                      event.target.value === "COMPLETED" &&
-                      sort === "CREATED_DESC"
-                    )
-                      setSort("COMPLETED_DESC");
-                  }}
-                >
-                  <option value="OPEN">{t("interviewOpen")}</option>
-                  <option value="COMPLETED">{t("interviewCompleted")}</option>
-                  <option value="ALL">{t("interviewAll")}</option>
-                </select>
               </label>
               <label className="min-w-0 flex-[1_1_12rem]">
                 <span className="label">

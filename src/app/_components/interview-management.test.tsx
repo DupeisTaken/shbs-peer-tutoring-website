@@ -248,11 +248,8 @@ it("preserves an explicit completion date sort when changing completion scope", 
       target: { value: "COMPLETED_ASC" },
     },
   );
-  fireEvent.change(
-    screen.getByRole("combobox", { name: en.workflows.interviewFilter }),
-    {
-      target: { value: "COMPLETED" },
-    },
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflows.interviewCompleted }),
   );
   expect(mocks.options).toHaveBeenLastCalledWith({
     page: 0,
@@ -380,9 +377,8 @@ it("submits interview search and completed filters to the paginated API", () => 
   fireEvent.submit(
     screen.getByRole("button", { name: "Search" }).closest("form")!,
   );
-  fireEvent.change(
-    screen.getByRole("combobox", { name: "Interview records" }),
-    { target: { value: "COMPLETED" } },
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflows.interviewCompleted }),
   );
   expect(mocks.options).toHaveBeenLastCalledWith({
     page: 0,
@@ -405,9 +401,8 @@ it("applies completion immediately while retaining an unsubmitted search draft",
     status: "",
     sort: "CREATED_DESC",
   });
-  fireEvent.change(
-    screen.getByRole("combobox", { name: en.workflows.interviewFilter }),
-    { target: { value: "COMPLETED" } },
+  fireEvent.click(
+    screen.getByRole("button", { name: en.workflows.interviewCompleted }),
   );
   expect(search.value).toBe(" Math ");
   expect(mocks.options).toHaveBeenLastCalledWith({
@@ -493,8 +488,8 @@ it.each(["en", "zh"] as const)(
     const search = screen.getByRole<HTMLInputElement>("searchbox", {
       name: messages.workflows.interviewSearch,
     });
-    const completion = screen.getByRole<HTMLSelectElement>("combobox", {
-      name: messages.workflows.interviewFilter,
+    const allButton = screen.getByRole("button", {
+      name: messages.workflows.interviewAll,
     });
     const reset = screen.getByRole<HTMLButtonElement>("button", {
       name: messages.admin.applications.filters.reset,
@@ -504,7 +499,7 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(record);
     fireEvent.change(search, { target: { value: " Math " } });
     fireEvent.submit(search.closest("form")!);
-    fireEvent.change(completion, { target: { value: "ALL" } });
+    fireEvent.click(allButton);
     fireEvent.click(
       screen.getByRole("button", { name: messages.workflows.next }),
     );
@@ -525,7 +520,12 @@ it.each(["en", "zh"] as const)(
       sort: "CREATED_DESC",
     });
     expect(search.value).toBe("");
-    expect(completion.value).toBe("OPEN");
+    expect(
+      screen.getByRole("button", {
+        name: messages.workflows.interviewOpen,
+        pressed: true,
+      }),
+    ).toBeTruthy();
     expect(reset.disabled).toBe(true);
     expect(record.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("status").textContent).toBe(

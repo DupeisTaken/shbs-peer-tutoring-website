@@ -85,7 +85,7 @@
     "chooseLearner": "Choose a tutee",
     "scopeHelp": "One changes only the selected tutee’s dated session. All requires agreement to the latest time from everyone.",
     "location": "Location",
-    "locationUnavailable": "Room unavailable. Refresh the current details before agreeing.",
+    "locationUnavailable": "Room unavailable or unassigned (non-binding — the tutor can use another available space).",
     "sameRoom": "Keep the planned room",
     "online": "Online",
     "noRoom": "No physical room",
@@ -157,7 +157,11 @@
     "automaticRoom": "In person — room assigned automatically",
     "checkingLocation": "Checking time and location…",
     "allocationFailed": "Could not confirm this time and location. Check the current session, try another time or Online, then review again.",
-    "roomReviewHelp": "This room is checked again when you send. If unavailable, review a new assignment.",
+    "roomReviewHelp": "Room assignments are suggested and non-binding. If the room is occupied, the tutor can use another available classroom or space.",
+    "roomUnavailablePrompt": "No classroom is currently available at this time. You can still proceed—the tutor may need to host the session in another space outside of classrooms or find an available classroom.",
+    "oddTimeWarning": "This time ({start}–{end}) is outside typical daytime hours (06:00–22:00). Confirm that you intend to schedule at this time.",
+    "oddTimeConfirm": "I intend to schedule this session at {start}–{end}.",
+    "attendanceOddTimeWarning": "The entered time ({start}–{end}) is outside typical daytime hours (06:00–22:00). Confirm that this is the time you intend to submit.",
     "tutoringPaused": "Regular tutoring paused",
     "tutoringPausedHelp": "This regular session is paused. Attendance is not required. Arrange an exception only with affirmative agreement from every participant.",
     "arrangeException": "Arrange Exception",
@@ -178,7 +182,24 @@
     "cancellationRequested": "Cancellation requested. The extra session stays scheduled until agreement.",
     "cancellationRequestedRefreshFailed": "Cancellation requested, but details could not be refreshed. Refresh only; do not send the request again.",
     "cancellationHelp": "This request concerns only the selected tutees’ extra session. The weekly arrangement stays the same.",
-    "cancellationExplicitHelp": "Cancelling this session requires explicit agreement from every participant before it starts. Silence does not accept this cancellation request."
+    "cancellationExplicitHelp": "Cancelling this session requires explicit agreement from every participant before it starts. Silence does not accept this cancellation request.",
+    "warningPopupTitle": "Confirm Attendance Submission",
+    "warningPopupIntro": "You are submitting attendance for {subjects} ({date} {start}–{end}).",
+    "warningPopupHoldNote": "If you submit, this session’s service hours will be set to 0 pending admin review, and both you and management will be notified.",
+    "warningPopupQuestion": "Are you sure you want to submit?",
+    "warningPopupEdit": "Edit",
+    "warningPopupSubmit": "Submit",
+    "warningReason": {
+      "stale_cohort_version": "The dated session schedule changed while you were recording attendance.",
+      "source_changed": "The underlying pairing roster or weekly schedule changed.",
+      "session_date_mismatch": "The submitted date or pairing differs from the planned session.",
+      "group_needs_repair": "This combined pairing group needs repair.",
+      "room_missing": "The selected room no longer exists (it will be saved without a room).",
+      "overlapping_attendance": "This session overlaps with another saved attendance block on the same date.",
+      "overlapping_attendance_detail": "This session overlaps with {session}.",
+      "unusual_duration": "The entered session duration is unusually long (over 135 minutes, 3× a regular 45-minute session).",
+      "roster_mismatch": "The submitted tutee list differs from the current active roster."
+    }
   },
   "nextRecruitment": {
     "savedForTarget": "Opening saved for {name}.",
@@ -827,7 +848,7 @@
       "removeSelected": "Remove {name}"
     },
     "tutors": {
-      "title": "Tutors",
+      "title": "Tutor Roster",
       "help": "A tutor's email links them to their login account at first sign-in. The username (default: first initial + last name) is an alternate sign-in identifier.",
       "accountMovedNote": "Account setup (invite links and login status) now lives on the Users & Roles page.",
       "phFirstName": "Preferred first name",
@@ -912,7 +933,7 @@
       }
     },
     "requests": {
-      "title": "Signup Requests (Tutees)",
+      "title": "Signup Requests",
       "help": "Review new requests, match subjects and track assigned students.",
       "noTerm": "Create a term first so requests can be assigned.",
       "decline": "Decline",
@@ -952,22 +973,22 @@
     },
     "nav": {
       "sections": {
-        "overview": "Overview",
-        "tutors": "Tutors",
-        "tutees": "Tutees",
-        "schedulingRecords": "Scheduling & Records",
-        "administration": "Administration",
-        "dataRecovery": "Data & Recovery"
+        "home": "Home",
+        "toDo": "Action Queue",
+        "toDoReadOnly": "Requests",
+        "people": "Members",
+        "sessions": "Sessions",
+        "setup": "Configuration",
+        "reportsData": "Reports & Data"
       },
       "links": {
         "dashboard": "Dashboard",
-        "activity": "Activity & Requests",
-        "history": "Program History",
+        "activity": "Activity",
         "announcements": "Announcements",
         "program": "Program Settings",
         "tutorRoster": "Tutor Roster",
         "tutorApplications": "Tutor Applications",
-        "tutorRequests": "Tutor Status Requests",
+        "tutorRequests": "Tutor Status",
         "tutorMeetings": "Tutor Meetings",
         "serviceHours": "Service Hours",
         "hourAdjustments": "Hour Adjustments",
@@ -983,7 +1004,7 @@
         "auditLog": "Audit Log",
         "usersRoles": "Users & Roles",
         "registrationCodes": "Registration Codes",
-        "tuteeRequests": "Withdrawals & Removals",
+        "tuteeRequests": "Tutee Withdrawals",
         "reports": "Reports",
         "sessionFlags": "Attendance Flags",
         "crew": "Crew",
@@ -1058,22 +1079,32 @@
         "active": "Active",
         "pending": "Pending",
         "inactive": "Inactive"
+      },
+      "needsAttention": {
+        "viewActivity": "View Activity →"
       }
     },
     "activity": {
       "title": "Activity",
-      "subtitle": "Current status of every request across the program. Each item links to where you can act on it.",
+      "subtitle": "Open queues available to your role across the program. Each item links to the page where you can view or handle it.",
       "manage": "Manage →",
       "counters": {
         "pendingSignups": "Pending Signups",
-        "openApplications": "Open Applications",
-        "cardsToReview": "Cards to Review",
-        "tutorRequests": "Status Requests",
-        "recentSurveys": "Recent Surveys",
-        "tuteeRequests": "Pending Opt-Outs",
+        "openApplications": "Tutor Applications",
+        "cardsToReview": "Discipline Cards",
+        "tutorRequests": "Tutor Status",
+        "recentSurveys": "Recent Submissions",
+        "tuteeRequests": "Tutee Withdrawals",
         "sessionFlags": "Attendance Flags",
         "crewApplications": "Crew Applications",
-        "crewRequests": "Crew Requests"
+        "crewRequests": "Crew Status",
+        "unverifiedSignups": "Unverified Signups",
+        "unmatchedSignups": "Unmatched Signups",
+        "signupReviews": "Signup Reviews",
+        "studentAppeals": "Tutee Appeals",
+        "accountAppeals": "Account Appeals",
+        "translationDrafts": "Translation Drafts",
+        "approvals": "Management Actions"
       },
       "panels": {
         "tuteeSignups": {
@@ -1097,13 +1128,13 @@
           "tutor": "tutor"
         },
         "surveys": {
-          "title": "Recent Attendance Surveys",
-          "empty": "No surveys yet.",
+          "title": "Recent Attendance Submissions",
+          "empty": "No submissions yet.",
           "hours": "{hours} h"
         },
         "tuteeRequests": {
-          "title": "Pending Tutee Opt-Outs",
-          "empty": "No pending opt-outs."
+          "title": "Pending Tutee Withdrawals",
+          "empty": "No pending withdrawals."
         },
         "sessionFlags": {
           "title": "Attendance Flags",
@@ -1156,7 +1187,7 @@
       "compareTitle": "Compare Hour Breakdowns ({count} Tutors)",
       "compareLabel": "Service hour breakdown comparison",
       "compareHelp": "Compare each tutor's earned hours, extras and penalties. On narrow screens, scroll within the table; keyboard users can focus the table and use the left and right arrow keys.",
-      "title": "Tutor Service Hours",
+      "title": "Service Hours",
       "subtitleMonthly": "Per-tutor service hours.",
       "scope": "Current semester · {label}",
       "viewHistory": "View history →",
@@ -1445,10 +1476,18 @@
       "empty": "No registration codes yet.",
       "kindField": "Account type",
       "kindTutor": "Tutor",
-      "kindCrew": "Crew"
+      "kindCrew": "Crew",
+      "filterLabel": "Registration Code Status",
+      "filter": {
+        "active": "Active",
+        "used": "Used",
+        "inactive": "Inactive",
+        "all": "All"
+      },
+      "emptyFiltered": "No registration codes match this filter."
     },
     "tutorRequests": {
-      "title": "Tutor Status Requests",
+      "title": "Tutor Status",
       "help": "Tutor-initiated membership changes. Opt-out requests can only be approved after a one-week cooldown; staff can review reentry requests immediately, and reentry takes effect after approval.",
       "kind": {
         "OPT_OUT": "Opt-Out",
@@ -1781,7 +1820,7 @@
       "tutorTitle": "Tutor Policy"
     },
     "adjustments": {
-      "title": "Tutor Hour Adjustments",
+      "title": "Hour Adjustments",
       "subtitle": "Add extra hours or apply a punishment (deduction) to a tutor for a given month. (Tutee yellow/red cards live under Tutee discipline.)",
       "form": {
         "tutorPlaceholder": "Tutor…",
@@ -1966,7 +2005,7 @@
       "tableEmpty": "No cards yet."
     },
     "tuteeRequests": {
-      "title": "Withdrawal Requests & Removals",
+      "title": "Tutee Withdrawals",
       "help": "Review tutee requests to leave tutoring, monitor tutor-relayed withdrawals, and manage removals. Each route keeps its own approval policy.",
       "kind": {
         "VOLUNTARY": "Opt-Out",
@@ -2183,7 +2222,8 @@
       },
       "resolved": "Reviewed by {name} · {date}",
       "queued": "Decision submitted for approval",
-      "refreshFailed": "The decision was saved. Refresh the records to see the latest review state."
+      "refreshFailed": "The decision was saved. Refresh the records to see the latest review state.",
+      "submissionWarningFallback": "Attendance submitted with review warnings (service hours set to 0 pending review)."
     },
     "landing": {
       "pageAddress": "Page address",
@@ -3530,6 +3570,13 @@
     "current": "Current Request",
     "processed": "Closed",
     "notFlaggedInvalid": "Not flagged invalid",
+    "requestFilterLabel": "Request filter",
+    "requestFilter": {
+      "open": "Open",
+      "unverified": "Unverified",
+      "invalid": "Invalid",
+      "all": "All"
+    },
     "loading": "Loading requests…",
     "noActive": "You have no active confirmed request for this quarter. Check your email if you have just submitted.",
     "newRequest": "Submit a new request",
@@ -5168,7 +5215,8 @@
   },
   "adminNavigation": {
     "title": "Admin Navigation",
-    "open": "Menu"
+    "open": "Menu",
+    "pendingCount": "{count} pending"
   },
   "tuteePortal": {
     "weeklyArrangements": "Weekly Arrangements",
@@ -5985,7 +6033,11 @@
     "historyAccessLost": "This history is no longer available. Refresh to check your current access.",
     "recordDetailsLabel": "View History: {name} · Record {id}",
     "recordedDateRange": "Session dates: {first} – {last}",
-    "recordedDatesUnknown": "Session dates not recorded"
+    "recordedDatesUnknown": "Session dates not recorded",
+    "unverified": "Unverified",
+    "invalid": "Invalid",
+    "emptyUnverified": "No unverified tutee records to show.",
+    "emptyInvalid": "No invalid tutee records to show."
   },
   "schoolDeparture": {
     "reportTransfer": "I have transferred away",
@@ -7207,11 +7259,10 @@
     "savedPreference": "Preferred sessions: {count}",
     "draftPreference": "Selected preference: {count}",
     "choices": "Preferred session choices",
-    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred; Clear preference leaves it unset.",
+    "zeroHelp": "Choose 0–4 sessions. New tutors start at 1. Zero means no sessions preferred.",
     "save": "Save preference",
     "saving": "Saving…",
     "cancel": "Cancel",
-    "clear": "Clear preference",
     "saved": "Preference saved.",
     "reload": "Reload saved preference",
     "retry": "Retry refresh",
@@ -7715,7 +7766,7 @@
     "recordedEvidenceHelp": "These entries show recorded references, not a complete causal chain. Every linked read uses the same masking and current permissions.",
     "noRecordedEvidence": "No recorded relationships were found. This does not establish that the record has no other effects.",
     "nav": "Database Records",
-    "title": "Database Record Inspector",
+    "title": "Database Records",
     "intro": "Read-only viewer for locating records during recovery. Sensitive fields and restricted tables stay hidden.",
     "rawHelp": "These are permitted persisted values. Omitted fields are not reconstructed.",
     "reference": "CLI Record Reference",
@@ -8872,5 +8923,35 @@
     },
     "authorityRequired": "Recheck account access before retrying the original request, or stop it.",
     "noRequests": "No retained translation requests for this account."
+  },
+  "profileCompletion": {
+    "title": "Complete Required Information",
+    "description": "Your account is missing required details. Fill in every section below before continuing.",
+    "progress": "{ready} of {total} required items ready",
+    "allReady": "All required items ready",
+    "sectionRequired": "Required",
+    "sectionReady": "Ready",
+    "usernameHelp": "Use 1–64 letters or numbers. You can sign in with this username or your email.",
+    "usernameInvalid": "Use letters and numbers only, without spaces.",
+    "previousAcademics": "Previously confirmed: Grade {grade} ({year}). Confirm your status for {currentYear}.",
+    "availabilityHelp": "Select the weekly time slots when you can tutor.",
+    "slotsSelected": "{count, plural, one {# time slot selected} other {# time slots selected}}",
+    "selectAtLeastOneSlot": "Select at least one time slot.",
+    "selectPreferredSessions": "Select a preferred number of weekly sessions.",
+    "proceed": "Proceed",
+    "saving": "Saving…",
+    "reload": "Reload",
+    "reloadFailed": "Could not reload your account details. Try again.",
+    "refreshFailed": "Saved, but the page could not refresh. Try refreshing.",
+    "retryRefresh": "Retry refresh",
+    "loadError": "Could not check required account details. Try again.",
+    "retry": "Retry",
+    "sections": {
+      "username": "Username",
+      "name": "Name",
+      "academics": "Academic Details",
+      "availability": "Time Availability",
+      "preferredSessions": "Preferred Sessions"
+    }
   }
 }
