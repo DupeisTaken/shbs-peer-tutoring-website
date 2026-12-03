@@ -674,7 +674,7 @@ it("presents queued bulk approval without claiming an allocation outcome or repl
   expect(review.queryByText(/^Checked \d+ reservations:/)).toBeNull();
   expect(
     review
-      .getByRole("link", { name: en.actionReview.viewRequest })
+      .getByRole("link", { name: en.approvals.viewRequest })
       .getAttribute("href"),
   ).toBe("/admin/approvals?request=bulk-approval");
   expect(

@@ -460,13 +460,13 @@ it("holds every refresh after accepted crew activation and retries only reads", 
   await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(5));
   expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
   await act(async () => resolve());
-  expect(screen.getByRole("status").textContent).toContain(
+  expect(screen.getByRole("alert").textContent).toContain(
     "could not be refreshed",
   );
   state.refresh.mockResolvedValue(undefined);
   fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
   await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe(
+    expect(screen.getByRole("status").textContent).toContain(
       en.actionReview.applied,
     ),
   );

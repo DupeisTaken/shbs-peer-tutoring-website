@@ -9,6 +9,7 @@ import { DepartureBanner } from "~/app/_components/school-departure";
 import { TRPCError } from "@trpc/server";
 import { currentPolicy, findAccountPolicy } from "~/server/policy-acceptance";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getMessages, getTranslations } from "next-intl/server";
 import { NextIntlClientProvider } from "next-intl";
@@ -41,6 +42,9 @@ export default async function TuteeLayout({
         canTranslate: true,
         suspendedAt: true,
         mergedIntoId: true,
+        recoveryVoidedAt: true,
+        emailVerifiedAt: true,
+        mustChangePassword: true,
         schoolDeparture: true,
         tutor: { select: { status: true } },
       },
@@ -49,8 +53,10 @@ export default async function TuteeLayout({
     getMessages(),
     getFeatures(db),
   ]);
-  if (!me) redirect("/signin");
+  if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
   if (me.suspendedAt) redirect("/suspended");
+  if (me.mustChangePassword === true || me.emailVerifiedAt === null)
+    redirect("/onboarding/email");
   if (me.role === "VIEWER") redirect("/admin/account");
   // Visiting offers onboarding, never silently grants participation. The root policy gate
   // records an exact revision and refreshes this server boundary after acceptance.
@@ -96,11 +102,16 @@ export default async function TuteeLayout({
     },
   ];
   const participationNotice = (
-    <section className="card space-y-3 p-5">
+    <section className="card space-y-3 p-4 sm:p-5">
       <h1 className="page-title">{t("workflow.policyTitle")}</h1>
       <p className="muted">
-        {t(policy ? "workflow.policyConsequences" : "workflow.policyLoadError")}
+        {t(policy ? "workflow.policyHistoryAccess" : "workflow.policyLoadError")}
       </p>
+      <div>
+        <Link href="/student" className="btn-secondary">
+          {t("workflow.policyRefresh")}
+        </Link>
+      </div>
     </section>
   );
   const content = (
@@ -122,7 +133,7 @@ export default async function TuteeLayout({
           />
         }
       />
-      <main id="main-content" className="min-w-0">
+      <main id="main-content" tabIndex={-1} className="min-w-0">
         {hasAccess ? (
           children
         ) : (

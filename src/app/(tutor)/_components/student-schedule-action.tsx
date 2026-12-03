@@ -97,7 +97,7 @@ export function StudentScheduleAction({
           target={`${row.pairingId}:${row.tuteeId}${selectedSource ? `:${selectedSource.surveyId}` : ""}`}
           title={`${t("scheduleReject")}${name ? `: ${name}` : ""}`}
           message={sourcesText("consequences")}
-          busy={busy}
+          busy={request.isPending}
           error={request.error?.message}
           canConfirm={eligible && sourceReady && !busy && !!reason.trim()}
           onCancel={() => setOpen(false)}

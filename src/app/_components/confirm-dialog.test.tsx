@@ -102,6 +102,8 @@ it("waits only for an opted-in confirmation and still allows immediate cancellat
   expect(screen.getByRole("dialog")).toBeTruthy();
   now = 6_000;
   fireEvent.focus(window);
+  expect(screen.queryByRole("timer")).toBeNull();
+  expect(screen.getByRole("status").textContent).toBe(en.workflow.confirm);
   fireEvent.click(confirm);
   await expect(accepted).resolves.toBe(true);
 });
@@ -270,4 +272,29 @@ it("wraps danger confirmations in the amber warning surface and keeps neutral co
   expect(neutralDialog.className).not.toContain("warning-surface");
   fireEvent.click(screen.getByRole("button", { name: "Keep meeting" }));
   await expect(neutral).resolves.toBe(false);
+});
+
+it("dismisses an active confirm or prompt dialog when cancel() is called programmatically", async () => {
+  const { handle } = setup();
+  let pendingConfirm!: Promise<boolean>;
+  act(() => {
+    pendingConfirm = handle.current!.confirm(confirmation);
+  });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  act(() => {
+    handle.current!.cancel();
+  });
+  await expect(pendingConfirm).resolves.toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  let pendingPrompt!: Promise<string | null>;
+  act(() => {
+    pendingPrompt = handle.current!.promptText(reason);
+  });
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  act(() => {
+    handle.current!.cancel();
+  });
+  await expect(pendingPrompt).resolves.toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

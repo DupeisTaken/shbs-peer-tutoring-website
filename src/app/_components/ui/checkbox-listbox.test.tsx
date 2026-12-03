@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { NextIntlClientProvider } from "next-intl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CheckboxListbox,
@@ -83,7 +84,13 @@ describe("CheckboxListbox", () => {
 
     // Clearing search and activating "Selected only" narrows to chosen items.
     fireEvent.change(search, { target: { value: "" } });
-    fireEvent.click(screen.getByRole("button", { name: "Selected only" }));
+    const selectedOnlyBtn = screen.getByRole("button", {
+      name: "Selected only",
+    });
+    fireEvent.click(selectedOnlyBtn);
+    expect(selectedOnlyBtn.className).toContain(
+      "forced-colors:focus-visible:outline-[CanvasText]",
+    );
     expect(screen.getByRole("checkbox", { name: "AP Calculus BC" })).toBeTruthy();
     expect(screen.queryByRole("checkbox", { name: "AP Biology" })).toBeNull();
 
@@ -92,5 +99,108 @@ describe("CheckboxListbox", () => {
       screen.getByRole("button", { name: "Remove AP Calculus BC" }),
     );
     expect(onChange).toHaveBeenLastCalledWith(["alg2", "eng10"]);
+  });
+
+  it("preserves disabled selected options on clear and counts only matching options", () => {
+    const onChange = vi.fn();
+    render(
+      <CheckboxListbox
+        label="Courses"
+        searchable
+        options={[
+          { value: "locked", label: "Locked Course", disabled: true },
+          { value: "open", label: "Open Course" },
+        ]}
+        value={["locked", "open", "stale-id"]}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByRole("status").textContent).toBe("2 selected");
+    const lockedPill = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Remove Locked Course",
+    });
+    expect(lockedPill.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(onChange).toHaveBeenLastCalledWith(["locked"]);
+  });
+
+  it("exposes a keyboard-focusable scrollable region with visible focus ring styling", () => {
+    render(
+      <CheckboxListbox
+        label="Available days"
+        options={shortOptions}
+        value={[]}
+        onChange={vi.fn()}
+      />,
+    );
+    const scrollRegion = screen.getByRole("region", { name: "Available days" });
+    expect(scrollRegion.getAttribute("tabindex")).toBe("0");
+    expect(scrollRegion.className).toContain("focus-visible:ring-accent-500");
+    expect(scrollRegion.className).toContain("focus-visible:ring-2");
+    expect(scrollRegion.className).toContain("focus-visible:ring-inset");
+    expect(scrollRegion.className).toContain("focus-visible:outline-hidden");
+    expect(scrollRegion.className).toContain(
+      "forced-colors:focus-visible:-outline-offset-2",
+    );
+  });
+
+  it.each([
+    ["zh", "仅看已选", "另有 1 项"],
+    ["zh_CN", "仅看已选", "另有 1 项"],
+    ["es", "Solo seleccionados", "+1 más"],
+    ["fr", "Sélection uniquement", "+1 autres"],
+    ["de", "Nur ausgewählte", "+1 weitere"],
+    ["ja", "選択済みのみ", "他1件"],
+    ["ko", "선택 항목만", "외 1개"],
+    ["el", "Μόνο επιλεγμένα", "+1 ακόμη"],
+  ])(
+    "localizes default selectedOnly and moreSelected labels in %s",
+    (locale, expectedSelectedOnly, expectedMore) => {
+      render(
+        <NextIntlClientProvider locale={locale} messages={{}}>
+          <CheckboxListbox
+            label="Courses"
+            options={longOptions}
+            value={["calc-bc", "alg2", "eng10"]}
+            onChange={vi.fn()}
+            maxVisibleSummary={2}
+          />
+        </NextIntlClientProvider>,
+      );
+      expect(
+        screen.getByRole("button", { name: expectedSelectedOnly }),
+      ).toBeTruthy();
+      expect(screen.getByText(expectedMore)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Selected only" })).toBeNull();
+      expect(screen.queryByText("+1 more")).toBeNull();
+    },
+  );
+
+  it("exposes aria-invalid on rendered checkboxes only when invalid is true", () => {
+    const view = render(
+      <CheckboxListbox
+        label="Available days"
+        options={shortOptions}
+        value={[]}
+        onChange={vi.fn()}
+        invalid
+      />,
+    );
+    for (const checkbox of screen.getAllByRole("checkbox")) {
+      expect(checkbox.getAttribute("aria-invalid")).toBe("true");
+    }
+
+    view.rerender(
+      <CheckboxListbox
+        label="Available days"
+        options={shortOptions}
+        value={[]}
+        onChange={vi.fn()}
+        invalid={false}
+      />,
+    );
+    for (const checkbox of screen.getAllByRole("checkbox")) {
+      expect(checkbox.getAttribute("aria-invalid")).toBeNull();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 
 /** A field group declares the scope of the Save/Cancel row immediately following its fields. */
 export function FormSection({
@@ -42,12 +42,14 @@ export function FormActions({ children }: { children: ReactNode }) {
 /** Keep usable content and its draft mounted during background failures. Choose
  * announcements explicitly; domain errors that already own an alert need none here. */
 export function InlineNotice({
+  id,
   tone = "info",
   title,
   announcement,
   children,
   action,
 }: {
+  id?: string;
   tone?: "info" | "warning" | "success" | "error" | "accent";
   title?: string;
   announcement?: "alert" | "status";
@@ -64,6 +66,7 @@ export function InlineNotice({
   };
   return (
     <div
+      id={id}
       role={announcement}
       className={`min-w-0 rounded-lg border p-3 text-sm ${colors[tone]}`}
     >
@@ -127,6 +130,7 @@ export function SettingRow({
   /** Multiple controls need the full narrow row without squeezing its description. */
   stackOnMobile?: boolean;
 }) {
+  const descriptionId = useId();
   return (
     <div className="min-w-0 space-y-3">
       <div
@@ -139,12 +143,15 @@ export function SettingRow({
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">{label}</p>
           {description && (
-            <div className="mt-1 text-sm text-slate-600">{description}</div>
+            <div id={descriptionId} className="mt-1 text-sm text-slate-600">
+              {description}
+            </div>
           )}
         </div>
         <div
           role="group"
           aria-label={label}
+          aria-describedby={description ? descriptionId : undefined}
           className="flex flex-wrap items-center gap-2"
         >
           {control}
@@ -185,21 +192,24 @@ export function ChangeReview({
 export function StatePanel({
   kind,
   title,
+  as = "h2",
   children,
   action,
 }: {
   kind: "loading" | "empty" | "error" | "denied";
   title: string;
+  as?: "h1" | "h2" | "h3" | "h4" | "p";
   children?: ReactNode;
   action?: ReactNode;
 }) {
+  const Heading = as;
   return (
     <section
       role={kind === "error" ? "alert" : "status"}
       aria-busy={kind === "loading"}
       className={`rounded-lg border p-4 ${kind === "error" ? "border-red-200 bg-red-50" : "border-slate-200 bg-slate-50"}`}
     >
-      <h2 className="text-sm font-semibold">{title}</h2>
+      <Heading className="text-sm font-semibold">{title}</Heading>
       {children && (
         <div className="mt-2 text-sm text-slate-600">{children}</div>
       )}
@@ -225,7 +235,7 @@ export function ScrollTable({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="focus-visible:ring-accent-500 max-w-full overflow-x-auto rounded-lg focus-visible:ring-2 focus-visible:outline-hidden"
+        className="focus-visible:ring-accent-500 max-w-full overflow-x-auto rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
       >
         {children}
       </div>

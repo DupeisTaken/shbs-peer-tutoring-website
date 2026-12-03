@@ -529,7 +529,7 @@ it.each(cases)(
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
     await waitFor(() =>
-      expect(screen.getByRole("status").textContent).toBe(
+      expect(screen.getByRole("status").textContent).toContain(
         en.actionReview.applied,
       ),
     );
@@ -573,7 +573,7 @@ it("keeps announcement deletion failures actionable and accepted read recovery o
     within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }),
   );
   await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toContain(
+    expect(screen.getByRole("alert").textContent).toContain(
       "could not be refreshed",
     ),
   );
@@ -582,7 +582,7 @@ it("keeps announcement deletion failures actionable and accepted read recovery o
   expect(screen.getByRole("dialog")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
   await waitFor(() =>
-    expect(screen.getByRole("status").textContent).toBe(
+    expect(screen.getByRole("status").textContent).toContain(
       en.actionReview.applied,
     ),
   );

@@ -1,6 +1,31 @@
+"use client";
+
 import type { ReactNode, Ref } from "react";
+import * as nextIntl from "next-intl";
+import {
+  localizeAccountError,
+  localizeAccountErrorOrFallback,
+} from "~/lib/account-error-message";
 import { Button } from "./button";
 import { InlineNotice, StatePanel } from "./patterns";
+
+const readLocale: () => string = (() => {
+  try {
+    return typeof nextIntl.useLocale === "function"
+      ? nextIntl.useLocale
+      : () => "en";
+  } catch {
+    return () => "en";
+  }
+})();
+
+function useSafeLocale(): string {
+  try {
+    return readLocale();
+  } catch {
+    return "en";
+  }
+}
 
 export type QueryFeedbackProps = {
   /** Presence, not record count. An empty array is a completed read. */
@@ -16,6 +41,8 @@ export type QueryFeedbackProps = {
   onRetry: () => void;
   /** Expose only the existing read-only control to its feature owner. */
   retryRef?: Ref<HTMLButtonElement>;
+  /** Heading or text element for the initial loading/error StatePanel (defaults to h3 for section cards). */
+  headingAs?: "h2" | "h3" | "p";
 };
 
 /** Read feedback only. The feature owns query execution, empty/denied states,
@@ -31,8 +58,20 @@ export function QueryFeedback({
   errorDetail,
   onRetry,
   retryRef,
+  headingAs = "h3",
 }: QueryFeedbackProps) {
+  const locale = useSafeLocale();
   if (error) {
+    const localizedTitle = localizeAccountError(errorTitle, locale);
+    const resolvedDetail =
+      typeof errorDetail === "string"
+        ? localizeAccountErrorOrFallback(errorDetail, locale, "") || undefined
+        : errorDetail;
+    const localizedDetail =
+      typeof resolvedDetail === "string" &&
+      resolvedDetail.trim() === localizedTitle.trim()
+        ? undefined
+        : resolvedDetail;
     const retry = (
       <Button
         ref={retryRef}
@@ -45,16 +84,21 @@ export function QueryFeedback({
     );
     return hasData ? (
       <InlineNotice tone="error" announcement="alert" action={retry}>
-        <p className="font-medium">{errorTitle}</p>
-        {errorDetail && <div className="mt-1">{errorDetail}</div>}
+        <p className="font-medium">{localizedTitle}</p>
+        {localizedDetail && <div className="mt-1">{localizedDetail}</div>}
       </InlineNotice>
     ) : (
-      <StatePanel kind="error" title={errorTitle} action={retry}>
-        {errorDetail}
+      <StatePanel
+        kind="error"
+        as={headingAs}
+        title={localizedTitle}
+        action={retry}
+      >
+        {localizedDetail}
       </StatePanel>
     );
   }
   if (!hasData && loading)
-    return <StatePanel kind="loading" title={loadingTitle} />;
+    return <StatePanel kind="loading" as={headingAs} title={loadingTitle} />;
   return null;
 }
