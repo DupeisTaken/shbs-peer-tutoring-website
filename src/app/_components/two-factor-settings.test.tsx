@@ -11,6 +11,7 @@ import {
 import { QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { createQueryClient } from "~/trpc/query-client";
+import { localizeAccountError } from "~/lib/account-error-message";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 
@@ -48,6 +49,12 @@ const mocks = vi.hoisted(() => {
     pending: boolean;
     recover: boolean;
     realQueries: boolean;
+    meOptions: ReturnType<typeof vi.fn<(options?: unknown) => void>>;
+    featuresOptions: ReturnType<typeof vi.fn<(options?: unknown) => void>>;
+    meFetches: ReturnType<typeof vi.fn<() => void>>;
+    featuresFetches: ReturnType<typeof vi.fn<() => void>>;
+    customMeRefetch: null | (() => unknown);
+    customFeaturesRefetch: null | (() => unknown);
     error: QueryError;
     onSuccess: null | (() => Promise<void>);
     onSettled: null | (() => void);
@@ -65,6 +72,12 @@ const mocks = vi.hoisted(() => {
     pending: false,
     recover: false,
     realQueries: false,
+    meOptions: vi.fn(),
+    featuresOptions: vi.fn(),
+    meFetches: vi.fn(),
+    featuresFetches: vi.fn(),
+    customMeRefetch: null,
+    customFeaturesRefetch: null,
     error: null,
     onSuccess: null,
     onSettled: null,
@@ -78,10 +91,12 @@ vi.mock("~/trpc/react", async () => {
     api: {
       program: {
         features: {
-          useQuery: () => {
+          useQuery: (_input?: unknown, options?: { enabled?: boolean }) => {
+            mocks.featuresOptions(options);
             const live = useQuery({
               queryKey: [["program", "features"], { type: "query" }],
               queryFn: async () => {
+                mocks.featuresFetches();
                 if (mocks.featuresError)
                   throw Object.assign(
                     new Error(mocks.featuresError.message),
@@ -89,9 +104,17 @@ vi.mock("~/trpc/react", async () => {
                   );
                 return mocks.featuresData;
               },
-              enabled: mocks.realQueries,
+              enabled: mocks.realQueries && options?.enabled !== false,
             });
-            if (mocks.realQueries) return live;
+            if (mocks.realQueries) {
+              return {
+                ...live,
+                refetch: (...args: Parameters<typeof live.refetch>) =>
+                  mocks.customFeaturesRefetch
+                    ? mocks.customFeaturesRefetch()
+                    : live.refetch(...args),
+              };
+            }
             return {
               data: mocks.featuresData,
               error: mocks.featuresError,
@@ -104,10 +127,12 @@ vi.mock("~/trpc/react", async () => {
       },
       account: {
         me: {
-          useQuery: () => {
+          useQuery: (_input?: unknown, options?: { enabled?: boolean }) => {
+            mocks.meOptions(options);
             const live = useQuery({
               queryKey: [["account", "me"], { type: "query" }],
               queryFn: async () => {
+                mocks.meFetches();
                 if (mocks.meError)
                   throw Object.assign(
                     new Error(mocks.meError.message),
@@ -115,9 +140,17 @@ vi.mock("~/trpc/react", async () => {
                   );
                 return mocks.meData;
               },
-              enabled: mocks.realQueries,
+              enabled: mocks.realQueries && options?.enabled !== false,
             });
-            if (mocks.realQueries) return live;
+            if (mocks.realQueries) {
+              return {
+                ...live,
+                refetch: (...args: Parameters<typeof live.refetch>) =>
+                  mocks.customMeRefetch
+                    ? mocks.customMeRefetch()
+                    : live.refetch(...args),
+              };
+            }
             return {
               data: mocks.meData,
               error: mocks.meError,
@@ -157,13 +190,20 @@ vi.mock("~/trpc/react", async () => {
 import { TwoFactorSettings } from "./two-factor-settings";
 
 let queryClient: ReturnType<typeof createQueryClient>;
-const wrap = (locale: "en" | "zh" = "en") => (
+const wrap = (
+  locale: "en" | "zh" = "en",
+  suppressReadAlert = false,
+  suppressAllAlerts = false,
+) => (
   <QueryClientProvider client={queryClient}>
     <NextIntlClientProvider
       locale={locale}
       messages={locale === "zh" ? zh : en}
     >
-      <TwoFactorSettings />
+      <TwoFactorSettings
+        suppressReadAlert={suppressReadAlert}
+        suppressAllAlerts={suppressAllAlerts}
+      />
     </NextIntlClientProvider>
   </QueryClientProvider>
 );
@@ -182,6 +222,8 @@ beforeEach(() => {
     pending: false,
     recover: false,
     realQueries: false,
+    customMeRefetch: null,
+    customFeaturesRefetch: null,
     error: null,
   });
   mocks.meRefetch.mockImplementation(async () => ({
@@ -193,7 +235,10 @@ beforeEach(() => {
     data: mocks.featuresData,
   }));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  queryClient.clear();
+});
 
 it.each([
   { locale: "en" as const, messages: en },
@@ -229,7 +274,9 @@ it.each([
     };
     mocks.onSettled?.();
     view.rerender(wrap(locale));
-    expect(screen.getByText(mocks.error.message)).toBeTruthy();
+    expect(
+      screen.getByText(localizeAccountError(mocks.error.message, locale)),
+    ).toBeTruthy();
     expect(input.value).toBe("SyntheticPassword239!");
     expect(mocks.meRefetch).not.toHaveBeenCalled();
 
@@ -310,11 +357,22 @@ it("retains password draft during cached refresh failure while blocking writes",
   expect(mocks.mutate).not.toHaveBeenCalled();
 });
 
-it("conceals cached settings on authoritative denial until fresh reads succeed", async () => {
+it("conceals cached settings on authoritative denial, gates both queries, evicts both caches, re-evicts on failed/rejected Retry, and recovers", async () => {
   mocks.realQueries = true;
   const labels = en.auth.twoFactor.settings;
   render(wrap("en"));
   expect(await screen.findByText(labels.enabled)).toBeTruthy();
+  const cachedCount = () =>
+    queryClient
+      .getQueryCache()
+      .findAll({ queryKey: [["account", "me"]], exact: false })
+      .concat(
+        queryClient
+          .getQueryCache()
+          .findAll({ queryKey: [["program", "features"]], exact: false }),
+      )
+      .filter((entry) => entry.state.data !== undefined).length;
+  expect(cachedCount()).toBe(2);
 
   mocks.meError = { message: "Forbidden", data: { code: "FORBIDDEN" } };
   await act(async () => {
@@ -323,22 +381,70 @@ it("conceals cached settings on authoritative denial until fresh reads succeed",
     });
   });
   expect(await screen.findByText(labels.accessDenied)).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { level: 2, name: labels.title }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("heading", { level: 3, name: labels.accessDenied }),
+  ).toBeTruthy();
   expect(screen.queryByText(labels.enabled)).toBeNull();
   expect(screen.queryByLabelText(labels.currentPassword)).toBeNull();
+  expect(mocks.meOptions).toHaveBeenLastCalledWith({ enabled: false });
+  expect(mocks.featuresOptions).toHaveBeenLastCalledWith({ enabled: false });
+  expect(cachedCount()).toBe(0);
 
-  // Transport failure after denial keeps settings concealed.
+  // Invalidation while denied must not trigger background refetches.
+  const meFetchesBefore = mocks.meFetches.mock.calls.length;
+  const featuresFetchesBefore = mocks.featuresFetches.mock.calls.length;
+  await act(async () => {
+    await queryClient.invalidateQueries();
+  });
+  expect(mocks.meFetches.mock.calls.length).toBe(meFetchesBefore);
+  expect(mocks.featuresFetches.mock.calls.length).toBe(featuresFetchesBefore);
+
+  // Transport failure after denial keeps settings concealed and re-evicts caches even if features succeeds.
   mocks.meError = { message: "Network error" };
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
   });
   expect(screen.getByText(labels.accessDenied)).toBeTruthy();
+  expect(cachedCount()).toBe(0);
 
-  // Fresh authorized reads restore controls.
+  // Same-turn double-click Retry is deduplicated, and a rejected refetch re-evicts caches.
   mocks.meError = null;
+  let rejectMe!: (err: Error) => void;
+  const customMeSpy = vi.fn(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectMe = reject;
+      }),
+  );
+  mocks.customMeRefetch = customMeSpy;
+  const retryBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.uiPatterns.retry,
+  });
+  act(() => {
+    retryBtn.click();
+    retryBtn.click();
+  });
+  expect(customMeSpy).toHaveBeenCalledTimes(1);
+  expect(retryBtn.disabled).toBe(true);
   await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
+    rejectMe(new Error("Rejected refetch"));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(retryBtn.disabled).toBe(false));
+  expect(screen.getByText(labels.accessDenied)).toBeTruthy();
+  expect(cachedCount()).toBe(0);
+
+  // Fresh authorized reads restore controls and re-enable both queries.
+  mocks.customMeRefetch = null;
+  await act(async () => {
+    fireEvent.click(retryBtn);
   });
   expect(await screen.findByText(labels.enabled)).toBeTruthy();
+  expect(mocks.meOptions).toHaveBeenLastCalledWith({ enabled: true });
+  expect(mocks.featuresOptions).toHaveBeenLastCalledWith({ enabled: true });
 });
 
 it("still allows disabling when enabled even if program flag or delivery is off", () => {
@@ -384,4 +490,94 @@ it("offers read-only retry after an accepted toggle whose post-write refresh fai
   expect(mocks.mutate).toHaveBeenCalledOnce();
   expect(mocks.meRefetch).toHaveBeenCalledTimes(2);
   expect(screen.queryByText(labels.savedRefreshFailed)).toBeNull();
+});
+
+it("clears a stale mutation error as soon as the user edits the password input", () => {
+  const labels = en.auth.twoFactor.settings;
+  mocks.error = { message: "Current password is incorrect." };
+  render(wrap("en"));
+  const input = screen.getByLabelText<HTMLInputElement>(labels.currentPassword);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Current password is incorrect.",
+  );
+  fireEvent.change(input, { target: { value: "UpdatedPass123!" } });
+  expect(mocks.reset).toHaveBeenCalledOnce();
+});
+
+it("falls back to localized actionReview.failed for unmapped Offline update errors in zh", () => {
+  mocks.error = { message: "Offline" };
+  render(wrap("zh"));
+  expect(screen.getByRole("alert").textContent).toBe(zh.actionReview.failed);
+  expect(screen.queryByText("Offline")).toBeNull();
+});
+
+it("elects a single alert (update.error > features.error), supports suppressReadAlert, and reflects aria-busy on the form", async () => {
+  mocks.featuresError = { message: "Features read failed" };
+  mocks.error = { message: "Current password is incorrect." };
+  const view = render(wrap("en"));
+
+  const form = view.container.querySelector("form")!;
+  expect(form.getAttribute("aria-busy")).toBe("false");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Current password is incorrect.",
+  );
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
+  });
+  expect(mocks.featuresRefetch).toHaveBeenCalledTimes(1);
+
+  mocks.pending = true;
+  view.rerender(wrap("en"));
+  expect(form.getAttribute("aria-busy")).toBe("true");
+
+  mocks.pending = false;
+  mocks.error = null;
+  view.rerender(wrap("en", true));
+  expect(form.getAttribute("aria-busy")).toBe("false");
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  expect(screen.getByText(en.auth.twoFactor.settings.refreshFailed)).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
+  });
+  expect(mocks.featuresRefetch).toHaveBeenCalledTimes(2);
+});
+
+it("downgrades read, update, and syncFailed alerts to passive warning notices when suppressAllAlerts is true", async () => {
+  const labels = en.auth.twoFactor.settings;
+  mocks.featuresError = { message: "Features read failed" };
+  mocks.error = { message: "Current password is incorrect." };
+  const view = render(wrap("en", false, true));
+
+  // Suppressed read + update errors emit 0 alerts and no red error notice boxes.
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  expect(screen.getByText("Current password is incorrect.")).toBeTruthy();
+  expect(view.container.querySelectorAll(".border-red-200")).toHaveLength(0);
+  const readNotice = screen
+    .getByText(labels.refreshFailed)
+    .closest(".rounded-lg")!;
+  expect(readNotice.className).toContain("border-amber-200");
+
+  // Post-write syncFailed also downgrades to passive warning when suppressAllAlerts is true, then restores alert when lifted.
+  mocks.featuresError = null;
+  mocks.error = null;
+  view.rerender(wrap("en", false, true));
+  mocks.meRefetch.mockRejectedValueOnce(new Error("Sync failed"));
+  await act(async () => {
+    await mocks.onSuccess?.();
+    mocks.onSettled?.();
+  });
+  expect(screen.queryAllByRole("alert")).toHaveLength(0);
+  const syncNotice = screen
+    .getByText(labels.savedRefreshFailed)
+    .closest(".rounded-lg")!;
+  expect(syncNotice.className).toContain("border-amber-200");
+  expect(syncNotice.className).not.toContain("border-red-200");
+
+  view.rerender(wrap("en", false, false));
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain(
+    labels.savedRefreshFailed,
+  );
 });

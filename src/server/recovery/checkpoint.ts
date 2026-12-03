@@ -2,11 +2,12 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { lockAccountProfile } from "~/server/account-profile-lock";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
+import { recordAudit } from "~/server/audit/record";
 import { auditActorScope, databaseScope } from "~/server/db-scope";
 import {
   inTransaction,
+  isSerializationOrSnapshotConflict,
   lockEntity,
   type DomainDb,
   type TransactionDb,
@@ -26,13 +27,21 @@ import {
 import { attendanceCheckpointAdapter } from "./adapters/attendance";
 import { cardCheckpointAdapter } from "./adapters/card";
 import {
+  participantOwnerIds,
   tutorCheckpointAdapter,
   tuteeCheckpointAdapter,
 } from "./adapters/participant";
-import { studentWorkflowCheckpointAdapter } from "./adapters/student-workflow";
+import {
+  studentWorkflowCheckpointAdapter,
+  studentWorkflowOwnerIds,
+} from "./adapters/student-workflow";
 import { studentQuarterWithdrawalCheckpointAdapter } from "./adapters/student-quarter-withdrawal";
+import { resolveQuarterWithdrawalProfileLockIds } from "~/server/student-quarter-withdrawal";
 import { programRefreshCheckpointAdapter } from "./adapters/program-refresh";
-import { preservedCheckpointChange } from "./adapters/shared";
+import {
+  participantIdentity,
+  preservedCheckpointChange,
+} from "./adapters/shared";
 import {
   cancelRecoveryDeliveryEffects,
   inspectRecoveryDeliveryEffects,
@@ -71,6 +80,145 @@ const scopeSchema = z
   )
   .max(1000);
 
+const programRefreshOwnerSnapshotSchema = z.object({
+  tutors: z.array(z.object({ id: z.string() })).default([]),
+  tutees: z.array(z.object({ id: z.string() })).default([]),
+  departures: z.array(z.object({ userId: z.string() })).default([]),
+});
+
+export async function resolveCheckpointProfileLockIds(
+  tx: TransactionDb,
+  adapterId: CheckpointAdapterId,
+  sourceId: string,
+  raw: unknown,
+  actorId: string | null,
+): Promise<string[]> {
+  if (adapterId === "PARTICIPANT_TUTOR") {
+    if (
+      typeof tx.term?.findFirst !== "function" ||
+      typeof tx.tutorProfileOwnership?.findUnique !== "function"
+    )
+      return [];
+    return participantOwnerIds(tx, "TUTOR", sourceId, raw);
+  }
+  if (adapterId === "PARTICIPANT_TUTEE") {
+    if (
+      typeof tx.term?.findFirst !== "function" ||
+      typeof tx.studentProfileOwnership?.findUnique !== "function"
+    )
+      return [];
+    return participantOwnerIds(tx, "TUTEE", sourceId, raw);
+  }
+  if (adapterId === "STUDENT_WORKFLOW") {
+    const owners = await studentWorkflowOwnerIds(tx, sourceId, raw);
+    // Both restoreStudentSignupAnswers and automatic checkpoint wrappers
+    // (editStudentSignupAnswers, unassignStudentSignup -> lockedOwnedSignup) lock
+    // actor's account profile FOR UPDATE. Always pre-lock actorId upfront so
+    // checkpoint capture never upgrades FOR SHARE -> FOR UPDATE.
+    return [...new Set([...owners, ...(actorId ? [actorId] : [])])].sort();
+  }
+  if (adapterId === "STUDENT_QUARTER_WITHDRAWAL") {
+    // Pre-lock withdrawal owner account profiles and User FOR UPDATE rows BEFORE
+    // adapter.lock -> lockQuarterWithdrawalScope acquires course-catalogue/session-planning
+    // so capture never inverts catalogue -> account-profile or self-upgrades actor.id.
+    return resolveQuarterWithdrawalProfileLockIds(tx, sourceId, raw);
+  }
+  if (adapterId === "PROGRAM_REFRESH") {
+    const [tutors, links] = await Promise.all([
+      tx.tutor.findMany({
+        where: { status: { in: ["ACTIVE", "PENDING"] } },
+        select: { id: true },
+        orderBy: { id: "asc" },
+        take: 1001,
+      }),
+      tx.pairingTutee.findMany({
+        where: { pairing: { termId: sourceId } },
+        select: { tuteeId: true },
+        orderBy: [{ pairingId: "asc" }, { tuteeId: "asc" }],
+        take: 401,
+      }),
+    ]);
+    const tutees = await tx.tutee.findMany({
+      where: {
+        OR: [
+          { status: { in: ["ACTIVE", "PENDING"] } },
+          { id: { in: links.map((link) => link.tuteeId) } },
+        ],
+      },
+      select: { id: true },
+      orderBy: { id: "asc" },
+      take: 1001,
+    });
+    const parsed =
+      raw !== undefined
+        ? programRefreshOwnerSnapshotSchema.safeParse(raw)
+        : null;
+    const saved = parsed?.success ? parsed.data : null;
+    const tutorIds = [
+      ...new Set([
+        ...tutors.map((row) => row.id),
+        ...(saved?.tutors.map((row) => row.id) ?? []),
+      ]),
+    ].sort();
+    const tuteeIds = [
+      ...new Set([
+        ...tutees.map((row) => row.id),
+        ...(saved?.tutees.map((row) => row.id) ?? []),
+      ]),
+    ].sort();
+    const ownerIds = new Set<string>(
+      saved?.departures.map((row) => row.userId) ?? [],
+    );
+    for (const tutorId of tutorIds) {
+      const exists = await tx.tutor.findUnique({
+        where: { id: tutorId },
+        select: { id: true },
+      });
+      if (!exists) continue;
+      for (const ownerId of (await participantIdentity(tx, "TUTOR", tutorId))
+        .ownerIds)
+        ownerIds.add(ownerId);
+    }
+    for (const tuteeId of tuteeIds) {
+      const exists = await tx.tutee.findUnique({
+        where: { id: tuteeId },
+        select: { id: true },
+      });
+      if (!exists) continue;
+      for (const ownerId of (await participantIdentity(tx, "TUTEE", tuteeId))
+        .ownerIds)
+        ownerIds.add(ownerId);
+    }
+    return [...ownerIds].sort();
+  }
+  return [];
+}
+
+/** Pre-lock target account-profile:* advisory locks in sorted order, then lock
+ * [actorId, ...targetIds] User rows in ascending ID order (FOR UPDATE for targets,
+ * FOR SHARE only if actorId is not a target) so adapters never upgrade FOR SHARE -> FOR UPDATE. */
+export async function lockCheckpointActorAndProfiles(
+  tx: TransactionDb,
+  actorId: string | null,
+  targetOwnerIds: readonly string[],
+) {
+  const sortedTargets = [...new Set(targetOwnerIds)].sort();
+  for (const targetId of sortedTargets) {
+    await lockEntity(tx, `account-profile:${targetId}`);
+  }
+  const targetSet = new Set(sortedTargets);
+  const rowLockIds = [
+    ...new Set([...(actorId ? [actorId] : []), ...sortedTargets]),
+  ].sort();
+  for (const userId of rowLockIds) {
+    if (targetSet.has(userId)) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR SHARE`;
+    }
+  }
+}
+
 async function currentActor(
   tx: TransactionDb,
   actorId: string,
@@ -84,6 +232,7 @@ async function currentActor(
     select: {
       id: true,
       name: true,
+      username: true,
       role: true,
       suspendedAt: true,
       mergedIntoId: true,
@@ -137,6 +286,8 @@ async function captureCheckpoint(
   raw: z.input<typeof captureCheckpointInput>,
   actor: CheckpointActor | null,
   automatic: boolean,
+  allowedRoles?: readonly string[],
+  options?: { prelockedProfiles?: boolean },
 ) {
   const input = captureCheckpointInput.parse(raw);
   const adapter = adapters[input.adapter];
@@ -146,25 +297,40 @@ async function captureCheckpoint(
       if (input.adapter === "ATTENDANCE") await lockAttendanceSchedule(tx);
       await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
+      if (!options?.prelockedProfiles) {
+        const targetOwnerIds = await resolveCheckpointProfileLockIds(
+          tx,
+          input.adapter,
+          input.sourceId,
+          undefined,
+          actor?.id ?? null,
+        );
+        await lockCheckpointActorAndProfiles(
+          tx,
+          actor?.id ?? null,
+          targetOwnerIds,
+        );
+      }
+      let principal: Awaited<ReturnType<typeof currentActor>> | null = null;
       if (actor) {
-        await lockAccountProfile(tx, actor.id);
-        await currentActor(
+        principal = await currentActor(
           tx,
           actor.id,
-          automatic
-            ? [
-                "STUDENT",
-                "VIEWER",
-                "CREW",
-                "TUTOR",
-                "COORDINATOR",
-                "ADMIN",
-                "HEAD",
-              ]
-            : input.adapter === "PROGRAM_REFRESH"
-              ? ["ADMIN", "HEAD"]
-              : ["COORDINATOR", "ADMIN", "HEAD"],
-          true,
+          allowedRoles ??
+            (automatic
+              ? [
+                  "STUDENT",
+                  "VIEWER",
+                  "CREW",
+                  "TUTOR",
+                  "COORDINATOR",
+                  "ADMIN",
+                  "HEAD",
+                ]
+              : input.adapter === "PROGRAM_REFRESH"
+                ? ["ADMIN", "HEAD"]
+                : ["COORDINATOR", "ADMIN", "HEAD"]),
+          false,
         );
       } else if (!automatic) throw new TRPCError({ code: "FORBIDDEN" });
       let captured: CheckpointCapture;
@@ -235,10 +401,40 @@ async function captureCheckpoint(
         where: { id: action.id },
         data: { after: { checkpointId: checkpoint.id } },
       });
+      if (!automatic && principal) {
+        await recordAudit(
+          {
+            userId: principal.id,
+            userName: principal.name ?? principal.username ?? null,
+            role: principal.role,
+            action: `Captured ${adapter.id} recovery checkpoint`,
+            operation: "recovery.captureCheckpoint",
+            entity: adapter.sourceEntity,
+            entityId: input.sourceId,
+            effects: {
+              checkpointId: checkpoint.id,
+              actionId: action.id,
+              adapter: adapter.id,
+            },
+          },
+          tx,
+        );
+      }
       return { checkpointId: checkpoint.id, actionId: action.id };
     },
-    { isolationLevel: "Serializable" },
-  );
+    automatic
+      ? undefined
+      : { isolationLevel: "Serializable", retrySerialization: true },
+  ).catch((cause: unknown) => {
+    if (!automatic && isSerializationOrSnapshotConflict(cause))
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Records changed while capturing this checkpoint. Reload and try again.",
+        cause,
+      });
+    throw cause;
+  });
 }
 
 /** The ordinary writer owns authorization. One logical outer action captures
@@ -249,6 +445,7 @@ export async function withAutomaticRecoveryCheckpoint<T>(
   input: z.input<typeof captureCheckpointInput>,
   actor: CheckpointActor | null,
   work: () => Promise<T>,
+  options?: { allowedRoles?: readonly string[]; prelockedProfiles?: boolean },
 ): Promise<T> {
   const parsed = captureCheckpointInput.parse(input);
   const [previous] = await tx.$queryRaw<
@@ -285,7 +482,14 @@ export async function withAutomaticRecoveryCheckpoint<T>(
         "Unknown outer recovery source cannot authorize nested checkpoint capture.",
     });
   }
-  const checkpoint = await captureCheckpoint(tx, parsed, actor, true);
+  const checkpoint = await captureCheckpoint(
+    tx,
+    parsed,
+    actor,
+    true,
+    options?.allowedRoles,
+    options,
+  );
   await tx.$queryRaw`SELECT set_config('shbs.recovery_action',${checkpoint.actionId},true),set_config('shbs.recovery_kind',${parsed.adapter},true)`;
   const restoreSource = () =>
     tx.$queryRaw`SELECT set_config('shbs.recovery_action',${previous?.action ?? ""},true),set_config('shbs.recovery_kind',${previous?.kind ?? ""},true)`;
@@ -317,19 +521,42 @@ export async function withParticipantLifecycleCheckpoint<T>(
   },
   actor: CheckpointActor,
   work: () => Promise<T>,
+  options?: { prelockedProfiles?: boolean },
 ): Promise<T> {
   await lockEntity(tx, "program:period");
   await lockUsernameNamespace(tx);
+  if (!options?.prelockedProfiles) {
+    const targetOwnerIds = await resolveCheckpointProfileLockIds(
+      tx,
+      input.adapter,
+      input.sourceId,
+      undefined,
+      actor.id,
+    );
+    await lockCheckpointActorAndProfiles(tx, actor.id, targetOwnerIds);
+  }
+  // Verify live management authority under lock BEFORE checking target existence
+  // so unauthorized/suspended/retired callers never get a NOT_FOUND existence oracle.
+  await currentActor(tx, actor.id, ["COORDINATOR", "ADMIN", "HEAD"], false);
   const current =
     input.adapter === "PARTICIPANT_TUTOR"
-      ? await tx.tutor.findUniqueOrThrow({
+      ? await tx.tutor.findUnique({
           where: { id: input.sourceId },
           select: { status: true },
         })
-      : await tx.tutee.findUniqueOrThrow({
+      : await tx.tutee.findUnique({
           where: { id: input.sourceId },
           select: { status: true },
         });
+  if (!current) {
+    throw new TRPCError({
+      code: "NOT_FOUND",
+      message:
+        input.adapter === "PARTICIPANT_TUTOR"
+          ? "Tutor not found."
+          : "Tutee not found.",
+    });
+  }
   return current.status === input.status
     ? work()
     : withAutomaticRecoveryCheckpoint(
@@ -337,6 +564,7 @@ export async function withParticipantLifecycleCheckpoint<T>(
         { adapter: input.adapter, sourceId: input.sourceId },
         actor,
         work,
+        { prelockedProfiles: true },
       );
 }
 
@@ -515,21 +743,51 @@ async function apply(
   return inTransaction(
     db,
     async (tx) => {
-      const checkpoint = await tx.recoveryCheckpoint.findUniqueOrThrow({
-        where: { id: input.checkpointId },
-        include: { action: true },
-      });
-      if (checkpoint.adapter === "ATTENDANCE") await lockAttendanceSchedule(tx);
+      const checkpoint =
+        typeof tx.recoveryCheckpoint?.findUnique === "function"
+          ? await tx.recoveryCheckpoint.findUnique({
+              where: { id: input.checkpointId },
+              include: { action: true },
+            })
+          : await tx.recoveryCheckpoint.findUniqueOrThrow({
+              where: { id: input.checkpointId },
+              include: { action: true },
+            });
+      if (checkpoint?.adapter === "ATTENDANCE") await lockAttendanceSchedule(tx);
       await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
-      await lockAccountProfile(tx, actor.id);
-      const adapter = adapterFor(checkpoint.adapter);
+      const parsedAdapter = checkpoint
+        ? z.enum(checkpointAdapterIds).safeParse(checkpoint.adapter)
+        : null;
+      const initialAdapter = parsedAdapter?.success
+        ? adapters[parsedAdapter.data]
+        : null;
+      const targetOwnerIds =
+        checkpoint && initialAdapter
+          ? await resolveCheckpointProfileLockIds(
+              tx,
+              initialAdapter.id,
+              checkpoint.sourceId,
+              checkpoint.action.before,
+              actor.id,
+            )
+          : [];
+      await lockCheckpointActorAndProfiles(tx, actor.id, targetOwnerIds);
+      // Lock and verify live actor BEFORE throwing NOT_FOUND or unsupported-adapter errors
+      // so unauthorized/suspended/retired callers cannot probe checkpoint IDs.
       const principal = await currentActor(
         tx,
         actor.id,
-        adapter.directRoles,
-        true,
+        initialAdapter ? initialAdapter.directRoles : ["ADMIN", "HEAD"],
+        false,
       );
+      if (!checkpoint) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Recovery checkpoint not found.",
+        });
+      }
+      const adapter = initialAdapter ?? adapterFor(checkpoint.adapter);
       if (
         checkpoint.schemaVersion !== 1 ||
         checkpoint.adapterVersion !== adapter.version
@@ -633,14 +891,15 @@ async function apply(
         reviewed.deliveryScope,
         input.clientKey,
       );
+      const principalName = principal.name ?? principal.username ?? null;
       const result = await auditActorScope.run(
-        { id: principal.id, name: principal.name, role: principal.role },
+        { id: principal.id, name: principalName, role: principal.role },
         () =>
           adapter.apply(
             tx,
             checkpoint.sourceId,
             checkpoint.action.before,
-            { id: principal.id, name: principal.name },
+            { id: principal.id, name: principalName },
             input.reason,
             reviewed.context,
           ),
@@ -670,7 +929,7 @@ async function apply(
       await tx.auditLog.create({
         data: {
           userId: principal.id,
-          userName: principal.name,
+          userName: principalName,
           kind: "REVERSAL",
           operation: "recovery.restoreCheckpoint",
           entity: adapter.sourceEntity,
@@ -687,7 +946,16 @@ async function apply(
       };
     },
     { isolationLevel: "Serializable" },
-  );
+  ).catch((cause: unknown) => {
+    if (isSerializationOrSnapshotConflict(cause))
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Checkpoint consequences changed concurrently. Inspect and review them again.",
+        cause,
+      });
+    throw cause;
+  });
 }
 export const applyRecoveryCheckpoint = (
   db: DomainDb,

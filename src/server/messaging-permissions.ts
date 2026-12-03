@@ -6,13 +6,17 @@ import {
   type MessageGroup,
 } from "~/lib/messaging";
 import { ownedStudentIds } from "./student-ownership";
+import { findAccountPolicy } from "./policy-acceptance";
 import type { DomainDb } from "./transactions";
 import { executionAssignments, supersededPairingIds } from "./participant-execution";
 import { readCurrentSessionReminderCohort } from "./session-planning";
 import { portalAccess } from "~/lib/portal-access";
 
 export async function effectiveMessagePermission(db: DomainDb, userId: string) {
-  const user = await db.user.findUnique({ where: { id: userId } });
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    include: { schoolDeparture: true },
+  });
   if (!user) throw new TRPCError({ code: "NOT_FOUND" });
   const [override, role, restriction] = await Promise.all([
     db.messagePermission.findUnique({ where: { scope: `USER:${userId}` } }),
@@ -43,6 +47,7 @@ export async function eligibleSessionMessageRecipients(
   db: DomainDb,
   senderId: string,
   cohortId: string,
+  options?: { readOnly?: boolean; prelockedUsers?: boolean },
 ): Promise<Prisma.UserWhereInput> {
   const denied = { id: { in: [] as string[] } };
   const permission = await effectiveMessagePermission(db, senderId);
@@ -50,9 +55,14 @@ export async function eligibleSessionMessageRecipients(
     where: { id: senderId },
     include: { schoolDeparture: true, tutor: true },
   });
-  if (!sender || !portalAccess(sender).canParticipate || permission.restricted)
+  if (
+    !sender ||
+    sender.recoveryVoidedAt ||
+    !portalAccess(sender).canParticipate ||
+    permission.restricted
+  )
     return denied;
-  const cohort = await readCurrentSessionReminderCohort(db, cohortId);
+  const cohort = await readCurrentSessionReminderCohort(db, cohortId, options);
   if (!cohort) return denied;
   const execution = await db.sessionPlanExecution.findUnique({ where: { planId: cohort.planId } });
   const pairingIds = execution ? executionAssignments.parse(execution.assignments).map((row) => row.targetPairingId) : cohort.plan.assignments.map((row) => row.pairingId);
@@ -86,6 +96,8 @@ export async function eligibleSessionMessageRecipients(
     };
   } else if (
     sender.tuteeMember &&
+    (!sender.tutorId ||
+      Boolean(await findAccountPolicy(db, senderId, "tutee-policy"))) &&
     (await ownedStudentIds(db, senderId)).some((id) => students.includes(id))
   ) {
     edge = { tutorId: cohort.plan.tutorId, tutorAccessRevoked: false };
@@ -99,6 +111,7 @@ export async function eligibleSessionMessageRecipients(
       edge,
       {
         mergedIntoId: null,
+        recoveryVoidedAt: null,
         suspendedAt: null,
         role: { not: "VIEWER" },
         id: { not: senderId, notIn: restricted.map((r) => r.userId) },
@@ -123,7 +136,8 @@ export async function eligibleMessageRecipients(
   if (
     permission.restricted ||
     permission.user.suspendedAt ||
-    permission.user.mergedIntoId
+    permission.user.mergedIntoId ||
+    permission.user.recoveryVoidedAt
   )
     return { id: { in: [] } };
   const groups = new Set(permission.groups);
@@ -149,15 +163,24 @@ export async function eligibleMessageRecipients(
       },
     });
     const currentTutors = [...new Set(current.map((p) => p.tutorId))];
-    if (groups.has("CURRENT_TUTORS"))
-      union.push({ tutorId: { in: currentTutors } });
+    const departed = Boolean(permission.user.schoolDeparture?.reason);
+    const activeTuteeParticipationAllowed =
+      !(groups.has("CURRENT_TUTORS") || groups.has("SAME_GROUP")) ||
+      !permission.user.tutorId ||
+      departed ||
+      Boolean(await findAccountPolicy(db, senderId, "tutee-policy"));
+    if (activeTuteeParticipationAllowed && groups.has("CURRENT_TUTORS"))
+      union.push({ tutorId: { in: currentTutors }, tutorAccessRevoked: false });
     if (groups.has("PAST_TUTORS")) {
       const history = await db.messageTutorAssignment.findMany({
         where: { tuteeId: { in: students }, tutorId: { notIn: currentTutors } },
       });
-      union.push({ tutorId: { in: history.map((h) => h.tutorId) } });
+      union.push({
+        tutorId: { in: history.map((h) => h.tutorId) },
+        tutorAccessRevoked: false,
+      });
     }
-    if (groups.has("SAME_GROUP")) {
+    if (activeTuteeParticipationAllowed && groups.has("SAME_GROUP")) {
       // Membership in the exact scheduled pairing, never merely the same slot or quarter.
       const peers = [
         ...new Set(current.flatMap((p) => p.tutees.map((t) => t.tuteeId))),
@@ -180,6 +203,7 @@ export async function eligibleMessageRecipients(
   });
   const available: Prisma.UserWhereInput = {
     mergedIntoId: null,
+    recoveryVoidedAt: null,
     id: { not: senderId, notIn: restricted.map((r) => r.userId) },
     suspendedAt: null,
   };

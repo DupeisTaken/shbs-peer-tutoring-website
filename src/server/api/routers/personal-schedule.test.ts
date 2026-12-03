@@ -44,19 +44,19 @@ beforeEach(async () => {
   });
   await db.user.createMany({
     data: [
-      {
+      { emailVerifiedAt: new Date(),
         id: "owner",
         email: "owner@example.test",
         role: "ADMIN",
         tutorId: "mine",
       },
-      {
+      { emailVerifiedAt: new Date(),
         id: "other",
         email: "other@example.test",
         role: "TUTOR",
         tutorId: "other",
       },
-      { id: "unlinked", email: "unlinked@example.test", role: "VIEWER" },
+      { emailVerifiedAt: new Date(), id: "unlinked", email: "unlinked@example.test", role: "VIEWER" },
     ],
   });
   await db.term.createMany({
@@ -622,7 +622,7 @@ it("only offers decision/completion review with live source permissions, panel e
     data: { id: "third", englishName: "Third panelist" },
   });
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "third",
       email: "third@example.test",
       role: "TUTOR",

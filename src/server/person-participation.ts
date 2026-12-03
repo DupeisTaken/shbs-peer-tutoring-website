@@ -187,7 +187,14 @@ async function plan(db: DomainDb, raw: Selection) {
   } };
 }
 
-export async function previewPersonParticipationTransfer(db: DomainDb, input: Selection) { return (await plan(db, input)).preview; }
+export async function previewPersonParticipationTransfer(
+  db: DomainDb,
+  input: Selection,
+) {
+  return inTransaction(db, async (tx) => (await plan(tx, input)).preview, {
+    isolationLevel: "RepeatableRead",
+  });
+}
 
 export async function personParticipationTransferReceipt(db: DomainDb, actorId: string, operationId: string) {
   await reviewer(db, actorId);
@@ -205,8 +212,6 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await lockEntity(tx, "program:leadership");
-    await lockCatalogue(tx);
-    await lockSessionPlanning(tx);
     const saved = await tx.personParticipationTransferReceipt.findUnique({ where: { id: input.operationId } });
     if (saved) {
       await reviewer(tx, actorId);
@@ -214,7 +219,11 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
       return resultSchema.parse(saved.result);
     }
     const initial = await plan(tx, input);
-    for (const userId of [...new Set([actorId, ...initial.users.map((row) => row.id), ...initial.previousReaders.map((row) => row.id), ...initial.sourceRestrictions.flatMap((row) => row.sourceUserIds)])].sort()) await lockEntity(tx, `account-profile:${userId}`);
+    const profileLockIds = [...new Set([actorId, ...initial.users.map((row) => row.id), ...initial.previousReaders.map((row) => row.id), ...initial.sourceRestrictions.flatMap((row) => row.sourceUserIds)])].sort();
+    for (const userId of profileLockIds) await lockEntity(tx, `account-profile:${userId}`);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ANY(${profileLockIds}::text[]) ORDER BY id FOR UPDATE`;
+    await lockCatalogue(tx);
+    await lockSessionPlanning(tx);
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "StudentProfileOwnership", "TutorProfileOwnership", "Pairing", "PairingTutee", "PairingGroup", "TutorQualification", "QualificationGrant", "StudentSurvey", "TutorStatusRequest", "TuteeRemovalRequest", "StudentQuarterBlock", "ParticipantConsolidation", "PairingExecutionSuccessor", "SessionPlanExecution", "SessionParticipantExecution", "SessionResponseExecution", "HistoryRowOwnership", "StudentRequestExecutionAssignment" IN SHARE ROW EXCLUSIVE MODE`;
     const actor = await reviewer(tx, actorId);
     // A failed confirmation rejects this input; it does not revoke reviewer access.
@@ -337,8 +346,8 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     // History-owner writes revoke reader sessions through a User update, whose
     // guard validates both direct pointers. Detach every selected kind before
     // the first overlay changes, including a canonical-only login handover.
-    if (input.activeTutorId) await tx.user.updateMany({ where: { tutorId: { in: input.tutorIds } }, data: { tutorId: null } });
-    if (input.activeTuteeId) await tx.user.updateMany({ where: { studentId: { in: input.tuteeIds } }, data: { studentId: null } });
+    if (input.activeTutorId) await tx.user.updateMany({ where: { tutorId: { in: input.tutorIds } }, data: { tutorId: null, profileVersion: { increment: 1 } } });
+    if (input.activeTuteeId) await tx.user.updateMany({ where: { studentId: { in: input.tuteeIds } }, data: { studentId: null, profileVersion: { increment: 1 } } });
     for (const source of current.sourceRestrictions) {
       const entity = source.kind === "TUTOR" ? "Tutor" as const : "Tutee" as const;
       const existing = current.historyAccess.find((row) => row.entity === entity && row.recordId === source.sourceId);
@@ -349,16 +358,18 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     }
     if (input.activeTutorId) {
       for (const tutorId of input.tutorIds) await tx.tutorProfileOwnership.upsert({ where: { tutorId }, create: { tutorId, userId: retained.id }, update: { userId: retained.id, revision: { increment: 1 } } });
-      await tx.user.update({ where: { id: retained.id }, data: { tutorId: input.activeTutorId } });
+      await tx.user.update({ where: { id: retained.id }, data: { tutorId: input.activeTutorId, profileVersion: { increment: 1 } } });
       await tx.tutor.update({ where: { id: input.activeTutorId }, data: { status: "ACTIVE" } });
       await tx.tutor.updateMany({ where: { id: { in: sourceTutors } }, data: { status: "ARCHIVED", preferredAssignedBlocks: 0 } });
     }
     if (input.activeTuteeId) {
       for (const tuteeId of input.tuteeIds) await tx.studentProfileOwnership.upsert({ where: { tuteeId }, create: { tuteeId, userId: retained.id }, update: { userId: retained.id, revision: { increment: 1 } } });
-      await tx.user.update({ where: { id: retained.id }, data: { studentId: input.activeTuteeId } });
+      await tx.user.update({ where: { id: retained.id }, data: { studentId: input.activeTuteeId, profileVersion: { increment: 1 } } });
       await tx.tutee.update({ where: { id: input.activeTuteeId }, data: { status: "ACTIVE" } });
       await tx.tutee.updateMany({ where: { id: { in: sourceTutees } }, data: { status: "INACTIVE" } });
-      await syncPunishmentRemoval(tx, input.activeTuteeId);
+      await syncPunishmentRemoval(tx, input.activeTuteeId, {
+        prelockedProfiles: true,
+      });
     }
     const affectedUsers = [...new Set([...current.users.map((row) => row.id), ...current.previousReaders.map((row) => row.id)])];
     await tx.user.updateMany({ where: { id: { in: affectedUsers }, mergedIntoId: null }, data: { historyAccessRevision: { increment: 1 } } });

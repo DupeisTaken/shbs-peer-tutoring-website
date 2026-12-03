@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** Native keyboard behavior with an explicit child lifetime. Use retained for
  * drafts, lazy for query-only details, and mounted for existing creation forms. */
@@ -20,19 +20,37 @@ export function DisclosureSection({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const detailsRef = useRef<HTMLDetailsElement>(null);
   const [localOpen, setOpen] = useState(defaultOpen);
+  const [, bumpSync] = useState(0);
   const open = controlledOpen ?? localOpen;
   const [opened, setOpened] = useState(open);
   // Retention also applies to programmatic opening, before a native toggle fires.
   if (open && !opened) setOpened(true);
+
+  useLayoutEffect(() => {
+    if (detailsRef.current && detailsRef.current.open !== open) {
+      detailsRef.current.open = open;
+    }
+  });
+
   const mounted =
     lifetime === "mounted" || open || (lifetime === "retained" && opened);
   return (
     <details
+      ref={detailsRef}
       open={open}
       className="min-w-0 rounded-lg border border-slate-200"
       onToggle={(event) => {
         const next = event.currentTarget.open;
+        if (controlledOpen !== undefined) {
+          if (next === controlledOpen) return;
+          onOpenChange?.(next);
+          // Re-render so useLayoutEffect reconciles the native attribute after
+          // React commit if a controlled owner rejects the toggle.
+          bumpSync((n) => n + 1);
+          return;
+        }
         setOpen(next);
         onOpenChange?.(next);
         if (next) setOpened(true);

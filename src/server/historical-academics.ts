@@ -13,8 +13,7 @@ import {
   type TransactionDb,
 } from "./transactions";
 import { lockUsernameNamespace } from "./auth/username-namespace";
-import { lockAccountProfile } from "./account-profile-lock";
-import { approvalScope } from "./db-scope";
+import { approvalScope, databaseScope } from "./db-scope";
 import { Prisma } from "../../generated/prisma";
 
 import { historicalAcademicSnapshot } from "./historical-academic-snapshot";
@@ -29,16 +28,19 @@ export async function listHistoricalAcademics(
   db: DomainDb,
   input: z.infer<typeof historicalListInput>,
 ) {
-  // Page academic records, not people: one participant can have many reference years.
-  // SQL identifiers are a fixed server allowlist; search text is always parameterized.
-  const participantTable = Prisma.raw(
-    input.kind === "TUTEE" ? '"Tutee"' : '"Tutor"',
-  );
-  const participantKey = Prisma.raw(
-    input.kind === "TUTEE" ? '"tuteeId"' : '"tutorId"',
-  );
-  const prefix = input.kind === "TUTEE" ? "legacy-tutee:" : "legacy-tutor:";
-  const keys = await db.$queryRaw<{ recordId: string }[]>(Prisma.sql`
+  return inTransaction(
+    db,
+    async (tx) => {
+      // Page academic records, not people: one participant can have many reference years.
+      // SQL identifiers are a fixed server allowlist; search text is always parameterized.
+      const participantTable = Prisma.raw(
+        input.kind === "TUTEE" ? '"Tutee"' : '"Tutor"',
+      );
+      const participantKey = Prisma.raw(
+        input.kind === "TUTEE" ? '"tuteeId"' : '"tutorId"',
+      );
+      const prefix = input.kind === "TUTEE" ? "legacy-tutee:" : "legacy-tutor:";
+      const keys = await tx.$queryRaw<{ recordId: string }[]>(Prisma.sql`
     SELECT "recordId" FROM (
       SELECT ${prefix} || p.id AS "recordId", p.id AS "participantId", p."englishName" AS name FROM ${participantTable} p
       UNION
@@ -47,21 +49,26 @@ export async function listHistoricalAcademics(
     ) records WHERE position(lower(${input.search}) in lower(name)) > 0
       OR "participantId"=${input.search} OR "recordId"=${input.search}
     ORDER BY "recordId" LIMIT 21 OFFSET ${input.page * 20}`);
-  const records = [];
-  // Bounded serial reads keep historical bulk tools inexpensive on school-hosted instances.
-  for (const key of keys.slice(0, 20))
-    records.push(await historicalAcademicSnapshot(db, key.recordId));
-  return { records, hasNext: keys.length > 20 };
+      const records = [];
+      // Bounded serial reads keep historical bulk tools inexpensive on school-hosted instances.
+      for (const key of keys.slice(0, 20))
+        records.push(await historicalAcademicSnapshot(tx, key.recordId));
+      return { records, hasNext: keys.length > 20 };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
-export async function previewHistoricalCorrections(
-  db: DomainDb,
+/** Locked writers and approval snapshots reuse their enclosing transaction;
+ * standalone previews take a RepeatableRead snapshot so fingerprints cannot skew. */
+export async function previewHistoricalCorrectionsInTransaction(
+  tx: TransactionDb,
   input: HistoricalCorrectionInput,
 ) {
   const parsed = historicalCorrectionInput.parse(input);
   const records = [];
   for (const row of parsed.rows) {
-    const record = await historicalAcademicSnapshot(db, row.recordId);
+    const record = await historicalAcademicSnapshot(tx, row.recordId);
     if (record.fingerprint !== row.expectedFingerprint)
       throw new TRPCError({ code: "CONFLICT", message: "HISTORICAL_STALE" });
     if (record.ownershipConflict)
@@ -77,6 +84,20 @@ export async function previewHistoricalCorrections(
     });
   }
   return records;
+}
+
+export async function previewHistoricalCorrections(
+  db: DomainDb,
+  input: HistoricalCorrectionInput,
+) {
+  if (!("$transaction" in db) || databaseScope.getStore()) {
+    return previewHistoricalCorrectionsInTransaction(db, input);
+  }
+  return inTransaction(
+    db,
+    (tx) => previewHistoricalCorrectionsInTransaction(tx, input),
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 /** A preview signature attests to the exact validated proposal, not permission to write.
@@ -117,28 +138,47 @@ export async function lockHistoricalCorrections(
   tx: TransactionDb,
   input: HistoricalCorrectionInput,
   actorId?: string,
+  options?: { prelockedProfiles?: boolean },
 ) {
-  await lockUsernameNamespace(tx);
+  if (!options?.prelockedProfiles) {
+    await lockUsernameNamespace(tx);
+  }
   const initial = [];
   for (const row of [...input.rows].sort((a, b) =>
     a.recordId.localeCompare(b.recordId),
   ))
     initial.push(await historicalAcademicSnapshot(tx, row.recordId));
-  const ownerIds = [
-    ...new Set([
-      ...initial.flatMap((row) => row.owners.map((owner) => owner.id)),
-      ...(actorId ? [actorId] : []),
-    ]),
+  if (!options?.prelockedProfiles) {
+    const ownerIds = [
+      ...new Set([
+        ...initial.flatMap((row) => row.owners.map((owner) => owner.id)),
+        ...(actorId ? [actorId] : []),
+      ]),
+    ].sort();
+    for (const id of ownerIds) await lockEntity(tx, `account-profile:${id}`);
+    for (const id of ownerIds)
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+  }
+  // Lock all Tutor records before Tutee records (each sorted) to prevent cross-batch deadlock.
+  const tutorIds = [
+    ...new Set(
+      initial.flatMap((record) => (record.tutorId ? [record.tutorId] : [])),
+    ),
   ].sort();
-  for (const id of ownerIds) await lockAccountProfile(tx, id);
+  const tuteeIds = [
+    ...new Set(
+      initial.flatMap((record) => (record.tuteeId ? [record.tuteeId] : [])),
+    ),
+  ].sort();
+  for (const tutorId of tutorIds) {
+    await lockEntity(tx, `tutor:${tutorId}`);
+    await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${tutorId} FOR UPDATE`;
+  }
+  for (const tuteeId of tuteeIds) {
+    await lockEntity(tx, `tutee:${tuteeId}`);
+    await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=${tuteeId} FOR UPDATE`;
+  }
   for (const record of initial) {
-    if (record.tuteeId) {
-      await lockEntity(tx, `tutee:${record.tuteeId}`);
-      await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=${record.tuteeId} FOR UPDATE`;
-    } else {
-      await lockEntity(tx, `tutor:${record.tutorId}`);
-      await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${record.tutorId} FOR UPDATE`;
-    }
     await lockEntity(tx, `historical-academic:${record.recordId}`);
   }
 }
@@ -158,13 +198,14 @@ export async function applyHistoricalCorrections(
     if (
       actor.suspendedAt ||
       actor.mergedIntoId ||
+      actor.recoveryVoidedAt ||
       !["ADMIN", "HEAD"].includes(actor.role)
     )
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "HISTORICAL_MANAGER_REQUIRED",
       });
-    const records = await previewHistoricalCorrections(tx, input);
+    const records = await previewHistoricalCorrectionsInTransaction(tx, input);
     // Validate the entire batch before writing its first row. Transaction rollback also
     // covers late constraints/audit failures, including execution inside an approval.
     for (const record of records) {

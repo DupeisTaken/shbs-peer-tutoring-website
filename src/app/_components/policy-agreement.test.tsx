@@ -67,7 +67,7 @@ it("keeps agreement disabled after a short policy is closed without pressing Don
   opener.focus();
   fireEvent.click(opener);
   expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Close" }),
+    screen.getByRole("region", { name: "Program policy" }),
   );
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "Done" }).disabled,

@@ -19,8 +19,9 @@ import { TRPCError } from "@trpc/server";
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { verifyPasswordConfirmation } from "~/server/auth/password-confirmation";
 import { changeVerifiedPassword } from "~/server/auth/session-version";
-import { ensureUserUsername, lockUsernameNamespace } from "~/server/auth/username";
-import { lockEntity } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { databaseScope } from "~/server/db-scope";
+import { inTransaction, lockEntity } from "~/server/transactions";
 import { issueStepUpCode, verifyStepUpCode } from "~/server/auth/step-up";
 import { getFeatures } from "~/server/program/features";
 import { maskEmail } from "~/server/auth/mask";
@@ -50,49 +51,71 @@ import {
   getProfileCompletionStatus,
 } from "~/server/profile-completion";
 
+const expectedNotificationLocksSchema = z
+  .array(
+    z.object({
+      category: z.enum(notificationCategories),
+      badgeLocked: z.boolean(),
+      emailLocked: z.boolean(),
+    }),
+  )
+  .length(notificationCategories.length)
+  .refine(
+    (rows) =>
+      new Set(rows.map((row) => row.category)).size ===
+      notificationCategories.length,
+    "Include each notification category exactly once.",
+  );
+
 /**
  * Self-service account router — the signed-in user's own login (any role). Used by the admin/
  * coordinator account page (and available to viewers, who may still manage their own password).
  * Kept separate from the tutor router so an account without a linked tutor can use it.
  */
 export const accountRouter = createTRPCRouter({
-  notificationPreferences: protectedProcedure.query(async ({ ctx }) => {
-    const [user, program] = await Promise.all([
-      ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-        include: { notificationPreferences: true },
-      }),
-      ctx.db.programSettings.findUnique({
-        where: { id: "program" },
-        select: { emailNotificationsEnabled: true, notificationLocks: true },
-      }),
-    ]);
-    const emailEnabled = program?.emailNotificationsEnabled ?? false;
-    const canReceiveReviewRequests = eligibleReviewRecipient(user);
-    return {
-      categories: notificationCategories.map((category) => ({
-        ...effectiveNotificationPreference(
-          user,
-          category,
-          user.notificationPreferences,
-          program?.notificationLocks,
-        ),
-        ...notificationLockFor(program?.notificationLocks, category),
-        permitted: isCategoryPermittedForUser(user, category),
-        badgeAvailable: category !== "reminders",
-        emailEditable:
-          emailEnabled &&
-          !notificationLockFor(program?.notificationLocks, category)
-            .emailLocked &&
-          (category !== "reviews" || canReceiveReviewRequests),
-      })),
-      emailEnabled,
-      canReceiveReviewRequests,
-      emailSecondaryRecipients: user.emailSecondaryRecipients,
-      emailLocale: normalizeEmailLocale(user.emailLocale),
-      deliveryAvailable: isEmailDeliveryAvailable("PROGRAM"),
-    };
-  }),
+  notificationPreferences: protectedProcedure.query(({ ctx }) =>
+    inTransaction(
+      ctx.db,
+      async (tx) => {
+        const [user, program] = await Promise.all([
+          tx.user.findUniqueOrThrow({
+            where: { id: ctx.session.user.id },
+            include: { notificationPreferences: true },
+          }),
+          tx.programSettings.findUnique({
+            where: { id: "program" },
+            select: { emailNotificationsEnabled: true, notificationLocks: true },
+          }),
+        ]);
+        const emailEnabled = program?.emailNotificationsEnabled ?? false;
+        const canReceiveReviewRequests = eligibleReviewRecipient(user);
+        return {
+          categories: notificationCategories.map((category) => ({
+            ...effectiveNotificationPreference(
+              user,
+              category,
+              user.notificationPreferences,
+              program?.notificationLocks,
+            ),
+            ...notificationLockFor(program?.notificationLocks, category),
+            permitted: isCategoryPermittedForUser(user, category),
+            badgeAvailable: category !== "reminders",
+            emailEditable:
+              emailEnabled &&
+              !notificationLockFor(program?.notificationLocks, category)
+                .emailLocked &&
+              (category !== "reviews" || canReceiveReviewRequests),
+          })),
+          emailEnabled,
+          canReceiveReviewRequests,
+          emailSecondaryRecipients: user.emailSecondaryRecipients,
+          emailLocale: normalizeEmailLocale(user.emailLocale),
+          deliveryAvailable: isEmailDeliveryAvailable("PROGRAM"),
+        };
+      },
+      { isolationLevel: "RepeatableRead" },
+    ),
+  ),
   setNotificationPreferences: protectedProcedure
     .input(
       z.object({
@@ -112,31 +135,20 @@ export const accountRouter = createTRPCRouter({
           ),
         emailSecondaryRecipients: z.boolean().optional(),
         emailLocale: z.enum(["en", "zh"]).optional(),
-        expectedLocks: z
-          .array(
-            z.object({
-              category: z.enum(notificationCategories),
-              badgeLocked: z.boolean(),
-              emailLocked: z.boolean(),
-            }),
-          )
-          .length(notificationCategories.length)
-          .refine(
-            (rows) =>
-              new Set(rows.map((row) => row.category)).size ===
-              notificationCategories.length,
-            "Include each notification category exactly once.",
-          )
-          .optional(),
+        expectedLocks: expectedNotificationLocksSchema.optional(),
       }),
     )
     .mutation(async ({ ctx, input }) =>
-      ctx.db.$transaction(async (tx) => {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('email-notifications-setting', 0))`;
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "email-notifications-setting");
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR UPDATE`;
         const user = await tx.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
           include: { notificationPreferences: true },
         });
+        if (user.suspendedAt || user.mergedIntoId || user.recoveryVoidedAt)
+          throw new TRPCError({ code: "FORBIDDEN" });
         const settings = await tx.programSettings.findUnique({
           where: { id: "program" },
         });
@@ -272,24 +284,29 @@ export const accountRouter = createTRPCRouter({
         source: "SELF_SERVICE",
       }),
     ),
-  academicHistory: protectedProcedure.query(async ({ ctx }) =>
-    ctx.db.academicConfirmation.findMany({
-      where: {
-        userId: { in: await accountHistoryIds(ctx.db, ctx.session.user.id) },
-      },
-      orderBy: { confirmedAt: "desc" },
-      take: 50,
-      select: {
-        id: true,
-        status: true,
-        gradeLevel: true,
-        rawGrade: true,
-        schoolYear: true,
-        confirmedAt: true,
-        source: true,
-        reason: true,
-      },
-    }),
+  academicHistory: protectedProcedure.query(({ ctx }) =>
+    inTransaction(
+      ctx.db,
+      async (tx) =>
+        tx.academicConfirmation.findMany({
+          where: {
+            userId: { in: await accountHistoryIds(tx, ctx.session.user.id) },
+          },
+          orderBy: { confirmedAt: "desc" },
+          take: 50,
+          select: {
+            id: true,
+            status: true,
+            gradeLevel: true,
+            rawGrade: true,
+            schoolYear: true,
+            confirmedAt: true,
+            source: true,
+            reason: true,
+          },
+        }),
+      { isolationLevel: "RepeatableRead" },
+    ),
   ),
   // Self-service participation requests never grant management rank. The trusted origin is
   // server-owned so a direct management mutation cannot impersonate this narrower workflow.
@@ -304,43 +321,50 @@ export const accountRouter = createTRPCRouter({
       );
       return { id: request.id, state: request.state };
     }),
-  emailSettings: protectedProcedure.query(async ({ ctx }) => {
-    const [user, program, emails] = await Promise.all([
-      ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-        select: {
-          email: true,
-          emailSecurity: true,
-          emailMessages: true,
-          emailInfo: true,
-          emailReviewRequests: true,
-          emailEventReminders: true,
-          role: true,
-          suspendedAt: true,
-          mergedIntoId: true,
-          emailSecondaryRecipients: true,
-          emailLocale: true,
-        },
-      }),
-      ctx.db.programSettings.findUnique({
-        where: { id: "program" },
-        select: {
-          emailNotificationsEnabled: true,
-          secondaryEmailBindingEnabled: true,
-        },
-      }),
-      associatedAccountEmails(ctx.db, ctx.session.user.id),
-    ]);
-    return {
-      ...user,
-      canReceiveReviewRequests: eligibleReviewRecipient(user),
-      emails,
-      enabled: program?.emailNotificationsEnabled ?? false,
-      secondaryEmailBindingEnabled:
-        program?.secondaryEmailBindingEnabled ?? true,
-      deliveryAvailable: isEmailDeliveryAvailable("SECURITY"),
-    };
-  }),
+  emailSettings: protectedProcedure.query(({ ctx }) =>
+    inTransaction(
+      ctx.db,
+      async (tx) => {
+        const [user, program, emails] = await Promise.all([
+          tx.user.findUniqueOrThrow({
+            where: { id: ctx.session.user.id },
+            select: {
+              email: true,
+              emailSecurity: true,
+              emailMessages: true,
+              emailInfo: true,
+              emailReviewRequests: true,
+              emailEventReminders: true,
+              role: true,
+              suspendedAt: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+              emailSecondaryRecipients: true,
+              emailLocale: true,
+            },
+          }),
+          tx.programSettings.findUnique({
+            where: { id: "program" },
+            select: {
+              emailNotificationsEnabled: true,
+              secondaryEmailBindingEnabled: true,
+            },
+          }),
+          associatedAccountEmails(tx, ctx.session.user.id),
+        ]);
+        return {
+          ...user,
+          canReceiveReviewRequests: eligibleReviewRecipient(user),
+          emails,
+          enabled: program?.emailNotificationsEnabled ?? false,
+          secondaryEmailBindingEnabled:
+            program?.secondaryEmailBindingEnabled ?? true,
+          deliveryAvailable: isEmailDeliveryAvailable("SECURITY"),
+        };
+      },
+      { isolationLevel: "RepeatableRead" },
+    ),
+  ),
   setEmailPreferences: protectedProcedure
     .input(
       z.object({
@@ -351,26 +375,53 @@ export const accountRouter = createTRPCRouter({
         emailReviewRequests: z.boolean().optional(),
         emailEventReminders: z.boolean().optional(),
         emailSecondaryRecipients: z.boolean(),
+        expectedLocks: expectedNotificationLocksSchema.optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      return ctx.db.$transaction(async (tx) => {
-        // Serialize with the administrator's gate so a concurrent disable cannot accept preferences.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('email-notifications-setting', 0))`;
+      return inTransaction(ctx.db, async (tx) => {
+        // Canonical order shared with program email/lock writers:
+        // username-namespace -> email-notifications-setting -> User row.
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "email-notifications-setting");
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR UPDATE`;
+        const current = await tx.user.findUniqueOrThrow({
+          where: { id: ctx.session.user.id },
+          include: { notificationPreferences: true },
+        });
+        if (
+          current.suspendedAt ||
+          current.mergedIntoId ||
+          current.recoveryVoidedAt
+        )
+          throw new TRPCError({ code: "FORBIDDEN" });
         const program = await tx.programSettings.findUnique({
           where: { id: "program" },
         });
+        const required = notificationLockCategories(program?.notificationLocks);
+        if (
+          input.expectedLocks &&
+          required.some((row) => {
+            const expected = input.expectedLocks!.find(
+              (item) => item.category === row.category,
+            )!;
+            return (
+              expected.badgeLocked !== row.badgeLocked ||
+              expected.emailLocked !== row.emailLocked
+            );
+          })
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Notification requirements changed. Reload your settings before saving.",
+          });
         if (!program?.emailNotificationsEnabled)
           throw new TRPCError({
             code: "FORBIDDEN",
             message:
               "Email notifications are disabled by the program administrator.",
           });
-        const current = await tx.user.findUniqueOrThrow({
-          where: { id: ctx.session.user.id },
-          include: { notificationPreferences: true },
-        });
-        const required = notificationLockCategories(program.notificationLocks);
         const requiredTopics = new Set(
           required.filter((row) => row.emailLocked).map((row) => row.category),
         );
@@ -534,6 +585,7 @@ export const accountRouter = createTRPCRouter({
         ctx.session.user.id,
         input.email,
         input.currentPassword,
+        ctx.db,
       );
       return { ok: true };
     }),
@@ -550,6 +602,7 @@ export const accountRouter = createTRPCRouter({
           ctx.session.user.id,
           input.email,
           input.code,
+          ctx.db,
         ))
       )
         throw new TRPCError({
@@ -572,6 +625,7 @@ export const accountRouter = createTRPCRouter({
         input.email,
         input.currentPassword,
         input.action,
+        ctx.db,
       );
       return { ok: true };
     }),
@@ -587,13 +641,14 @@ export const accountRouter = createTRPCRouter({
         ctx.session.user.id,
         input.email,
         input.currentPassword,
+        ctx.db,
       );
       return { ok: true };
     }),
   confirmEmailChange: protectedProcedure
     .input(z.object({ code: z.string().min(1).max(30) }))
     .mutation(async ({ ctx, input }) => {
-      if (!(await confirmEmailChange(ctx.session.user.id, input.code)))
+      if (!(await confirmEmailChange(ctx.session.user.id, input.code, ctx.db)))
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "The code is incorrect or expired.",
@@ -601,45 +656,51 @@ export const accountRouter = createTRPCRouter({
       return { ok: true };
     }),
   /** The caller's own login identity (name, username, email, role, tutor link). */
-  me: protectedProcedure.query(async ({ ctx }) => {
-    // Uphold the username invariant for accounts that predate the field.
-    await ensureUserUsername(ctx.session.user.id);
-    const user = await ctx.db.user.findUniqueOrThrow({
-      where: { id: ctx.session.user.id },
-      select: {
-        name: true,
-        firstName: true,
-        lastName: true,
-        preferredName: true,
-        legacyName: true,
-        alternativeNames: true,
-        profileVersion: true,
-        academicProfile: true,
-        id: true,
-        tutorId: true,
-        tutorAccessRevoked: true,
-        email: true,
-        username: true,
-        role: true,
-        twoFactorEnabled: true,
-        // The translator route's layout uses this capability to decide whether to render the editor.
-        canTranslate: true,
-        tuteeMember: true,
-        crewStatus: true,
-        tutor: { select: { id: true, status: true } },
+  me: protectedProcedure.query(async ({ ctx }) =>
+    inTransaction(
+      ctx.db,
+      async (tx) => {
+        const [user, term] = await Promise.all([
+          tx.user.findUniqueOrThrow({
+            where: { id: ctx.session.user.id },
+            select: {
+              name: true,
+              firstName: true,
+              lastName: true,
+              preferredName: true,
+              legacyName: true,
+              alternativeNames: true,
+              profileVersion: true,
+              academicProfile: true,
+              id: true,
+              tutorId: true,
+              tutorAccessRevoked: true,
+              email: true,
+              username: true,
+              role: true,
+              twoFactorEnabled: true,
+              // The translator route's layout uses this capability to decide whether to render the editor.
+              canTranslate: true,
+              tuteeMember: true,
+              crewStatus: true,
+              tutor: { select: { id: true, status: true } },
+            },
+          }),
+          tx.term.findFirst({
+            where: { active: true },
+            select: { schoolYear: true },
+          }),
+        ]);
+        const { academicProfile, ...identity } = user;
+        return {
+          ...identity,
+          academic: academicSummary(academicProfile, term?.schoolYear),
+          currentSchoolYear: term?.schoolYear ?? null,
+        };
       },
-    });
-    const term = await ctx.db.term.findFirst({
-      where: { active: true },
-      select: { schoolYear: true },
-    });
-    const { academicProfile, ...identity } = user;
-    return {
-      ...identity,
-      academic: academicSummary(academicProfile, term?.schoolYear),
-      currentSchoolYear: term?.schoolYear ?? null,
-    };
-  }),
+      { isolationLevel: "RepeatableRead" },
+    ),
+  ),
 
   /** Check whether this account still has incomplete required profile/tutor fields. */
   profileCompletion: protectedProcedure.query(({ ctx }) =>
@@ -654,22 +715,50 @@ export const accountRouter = createTRPCRouter({
     ),
 
   /** The caller's suspension state + their latest appeal — drives the /suspended screen. */
-  suspension: protectedProcedure.query(async ({ ctx }) => {
-    const user = await ctx.db.user.findUniqueOrThrow({
-      where: { id: ctx.session.user.id },
-      select: { suspendedAt: true, suspendedReason: true },
-    });
-    const appeal = await ctx.db.accountAppeal.findFirst({
-      where: { userId: ctx.session.user.id },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, state: true, message: true, createdAt: true },
-    });
-    return {
-      suspended: !!user.suspendedAt,
-      reason: user.suspendedReason,
-      appeal,
-    };
-  }),
+  suspension: protectedProcedure.query(({ ctx }) =>
+    inTransaction(
+      ctx.db,
+      async (tx) => {
+        const user = await tx.user.findUniqueOrThrow({
+          where: { id: ctx.session.user.id },
+          select: { suspendedAt: true, suspendedReason: true },
+        });
+        if (!user.suspendedAt) {
+          return {
+            suspended: false,
+            reason: user.suspendedReason,
+            appeal: null,
+          };
+        }
+        const latestAppeal = await tx.accountAppeal.findFirst({
+          where: { userId: ctx.session.user.id },
+          orderBy: { createdAt: "desc" },
+          select: { id: true, state: true, message: true, createdAt: true },
+        });
+        const appeal = !latestAppeal
+          ? null
+          : latestAppeal.state === "PENDING" ||
+              latestAppeal.createdAt >= user.suspendedAt
+            ? latestAppeal
+            : await tx.accountAppeal.findFirst({
+                where: { userId: ctx.session.user.id, state: "PENDING" },
+                orderBy: { createdAt: "desc" },
+                select: {
+                  id: true,
+                  state: true,
+                  message: true,
+                  createdAt: true,
+                },
+              });
+        return {
+          suspended: true,
+          reason: user.suspendedReason,
+          appeal,
+        };
+      },
+      { isolationLevel: "RepeatableRead" },
+    ),
+  ),
 
   /** Submit an appeal for reinstatement (suspended accounts only; one pending at a time). */
   submitAppeal: protectedProcedure
@@ -692,7 +781,10 @@ export const accountRouter = createTRPCRouter({
         },
       });
       if (user.mergedIntoId || user.recoveryVoidedAt)
-        throw new TRPCError({ code: "UNAUTHORIZED" });
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Sign in again to continue.",
+        });
       if (!user.suspendedAt) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -739,7 +831,9 @@ export const accountRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      await updateAccountProfile(ctx.db, ctx.session.user.id, input);
+      await updateAccountProfile(ctx.db, ctx.session.user.id, input, {
+        requireExpectedVersion: input.expectedProfileVersion !== undefined,
+      });
       return { ok: true };
     }),
 
@@ -756,47 +850,96 @@ export const accountRouter = createTRPCRouter({
         currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      const user = await ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-        select: { passwordHash: true },
-      });
-      if (
-        !verifyPasswordConfirmation(
-          ctx.session.user.id,
-          input.currentPassword,
-          user.passwordHash,
-        )
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Current password is incorrect.",
+    .mutation(async ({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockAccountProfile(tx, ctx.session.user.id);
+        const user = await tx.user.findUniqueOrThrow({
+          where: { id: ctx.session.user.id },
+          select: {
+            passwordHash: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            emailVerifiedAt: true,
+            mustChangePassword: true,
+          },
         });
-      }
-
-      if (input.enabled) {
-        const { EMAIL_2FA } = await getFeatures(ctx.db);
-        if (!EMAIL_2FA) {
+        if (user.mergedIntoId || user.recoveryVoidedAt) {
+          throw new TRPCError({ code: "UNAUTHORIZED" });
+        }
+        if (user.suspendedAt) {
           throw new TRPCError({
-            code: "BAD_REQUEST",
+            code: "FORBIDDEN",
+            message: "Suspended accounts cannot change two-factor settings.",
+          });
+        }
+        if (user.mustChangePassword === true || user.emailVerifiedAt === null) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
             message:
-              "Email two-factor authentication is disabled for this program.",
+              "Confirm your email address and password before making account changes.",
           });
         }
-        if (!isEmailDeliveryAvailable("SECURITY")) {
+        if (
+          !(verifyPasswordConfirmation(
+            ctx.session.user.id,
+            input.currentPassword,
+            user.passwordHash,
+          )) ||
+          !user.passwordHash
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "Email delivery is unavailable. Contact the program team.",
+            message: "Current password is incorrect.",
           });
         }
-      }
 
-      await ctx.db.user.update({
-        where: { id: ctx.session.user.id },
-        data: { twoFactorEnabled: input.enabled },
-      });
-      return { ok: true, enabled: input.enabled };
-    }),
+        if (input.enabled) {
+          const { EMAIL_2FA } = await getFeatures(tx);
+          if (!EMAIL_2FA) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "Email two-factor authentication is disabled for this program.",
+            });
+          }
+          if (!isEmailDeliveryAvailable("SECURITY")) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "Email delivery is unavailable. Contact the program team.",
+            });
+          }
+        }
+
+        try {
+          await tx.user.update({
+            where: {
+              id: ctx.session.user.id,
+              passwordHash: user.passwordHash,
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+            },
+            data: { twoFactorEnabled: input.enabled },
+          });
+        } catch (error) {
+          if (
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === "P2025"
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "Your account state changed. Reload and try again.",
+            });
+          }
+          throw error;
+        }
+        return { ok: true, enabled: input.enabled };
+      }),
+    ),
 
   /**
    * Step 1 of a password change: verify the current password, then email a one-time verification
@@ -810,14 +953,26 @@ export const accountRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const user = await ctx.db.user.findUniqueOrThrow({
         where: { id: ctx.session.user.id },
-        select: { passwordHash: true },
+        select: {
+          passwordHash: true,
+          emailVerifiedAt: true,
+          mustChangePassword: true,
+        },
       });
+      if (user.mustChangePassword === true || user.emailVerifiedAt === null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Confirm your email address and password before making account changes.",
+        });
+      }
       if (
-        !verifyPasswordConfirmation(
+        !(verifyPasswordConfirmation(
           ctx.session.user.id,
           input.currentPassword,
           user.passwordHash,
-        )
+        )) ||
+        !user.passwordHash
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -841,6 +996,8 @@ export const accountRouter = createTRPCRouter({
       const { email } = await issueStepUpCode(
         ctx.session.user.id,
         "PASSWORD_CHANGE",
+        ctx.db,
+        { expectedPasswordHash: user.passwordHash },
       );
       return { sent: true, email: maskEmail(email) };
     }),
@@ -857,65 +1014,110 @@ export const accountRouter = createTRPCRouter({
           .string()
           .min(NEW_PASSWORD_MIN_LENGTH, "Use at least 8 characters.")
           .max(PASSWORD_MAX_LENGTH),
-        code: z.string().trim().optional(),
+        code: z.string().trim().max(30).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
       const user = await ctx.db.user.findUniqueOrThrow({
         where: { id: ctx.session.user.id },
-        select: { passwordHash: true },
+        select: {
+          passwordHash: true,
+          emailVerifiedAt: true,
+          mustChangePassword: true,
+        },
       });
+      if (user.mustChangePassword === true || user.emailVerifiedAt === null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Confirm your email address and password before making account changes.",
+        });
+      }
       if (
-        !verifyPasswordConfirmation(
+        !(verifyPasswordConfirmation(
           ctx.session.user.id,
           input.currentPassword,
           user.passwordHash,
-        )
+        )) ||
+        !user.passwordHash
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "Current password is incorrect.",
         });
       }
-      // The program flag gates the emailed step-up code. With the feature off, a verified current
-      // password is sufficient; with it on, a delivery outage fails closed below.
-      const { EMAIL_2FA } = await getFeatures(ctx.db);
-      if (EMAIL_2FA) {
-        if (!isEmailDeliveryAvailable("SECURITY")) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Email delivery is unavailable. Contact the program team.",
+      const verifiedPasswordHash = user.passwordHash;
+      const result = await inTransaction(ctx.db, (tx) =>
+        databaseScope.run(databaseScope.getStore() ?? tx, async () => {
+          // Canonical lock order: program:period (feature toggles / refresh) ->
+          // username-namespace -> account-profile -> User FOR UPDATE.
+          await lockEntity(tx, "program:period");
+          await lockAccountProfile(tx, ctx.session.user.id);
+          const liveUser = await tx.user.findUniqueOrThrow({
+            where: { id: ctx.session.user.id },
+            select: {
+              emailVerifiedAt: true,
+              mustChangePassword: true,
+            },
           });
-        }
-        if (!input.code) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Request a verification code first.",
-          });
-        }
-        const verified = await verifyStepUpCode(
-          ctx.session.user.id,
-          "PASSWORD_CHANGE",
-          input.code,
-        );
-        if (!verified.ok) {
-          const message =
-            verified.error === "expired"
-              ? "That code has expired. Request a new one."
-              : verified.error === "too-many-attempts"
-                ? "Too many attempts. Request a new code."
-                : verified.error === "no-code"
-                  ? "Request a verification code first."
-                  : "That code is incorrect.";
-          throw new TRPCError({ code: "BAD_REQUEST", message });
-        }
-      }
-      await changeVerifiedPassword(
-        ctx.db,
-        ctx.session.user.id,
-        user.passwordHash,
-        input.newPassword,
+          if (
+            liveUser.mustChangePassword === true ||
+            liveUser.emailVerifiedAt === null
+          ) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "Confirm your email address and password before making account changes.",
+            });
+          }
+          // The program flag gates the emailed step-up code. With the feature off, a verified current
+          // password is sufficient; with it on, a delivery outage fails closed below.
+          const { EMAIL_2FA } = await getFeatures(tx);
+          if (EMAIL_2FA) {
+            if (!isEmailDeliveryAvailable("SECURITY")) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message:
+                  "Email delivery is unavailable. Contact the program team.",
+              });
+            }
+            if (!input.code) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "Request a verification code first.",
+              });
+            }
+            const verified = await verifyStepUpCode(
+              ctx.session.user.id,
+              "PASSWORD_CHANGE",
+              input.code,
+              tx,
+            );
+            if (!verified.ok) {
+              // Return rather than throw so failed guess attempt increments commit.
+              return { ok: false as const, error: verified.error };
+            }
+          }
+          await changeVerifiedPassword(
+            tx,
+            ctx.session.user.id,
+            verifiedPasswordHash,
+            input.newPassword,
+          );
+          return { ok: true as const };
+        }),
       );
+      if (!result.ok) {
+        const message =
+          result.error === "expired"
+            ? "That code has expired. Request a new one."
+            : result.error === "too-many-attempts"
+              ? "Too many attempts. Request a new code."
+              : result.error === "no-code"
+                ? "Request a verification code first."
+                : "That code is incorrect.";
+        throw new TRPCError({ code: "BAD_REQUEST", message });
+      }
       return { ok: true };
     }),
 });

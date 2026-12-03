@@ -127,7 +127,7 @@ beforeEach(async () => {
     data: { id: id("tutor"), englishName: "Synthetic account" },
   });
   await db.user.createMany({
-    data: roles.map((value) => ({
+    data: roles.map((value) => ({ emailVerifiedAt: new Date(),
       id: id(value),
       email: `${id(value)}@example.test`,
       name: `Synthetic ${value}`,

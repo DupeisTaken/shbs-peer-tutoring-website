@@ -25,7 +25,7 @@ beforeEach(async () => {
     '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
   await db.user.createMany({ data: ([
     [actorId, "ADMIN"], [headId, "HEAD"], [targetId, "STUDENT"],
-  ] as const).map(([id, role]) => ({ id, role, email: `${id}@example.test`,
+  ] as const).map(([id, role]) => ({ id, role, email: `${id}@example.test`, emailVerifiedAt: new Date(),
     name: role, passwordHash: hashPassword(password) })) });
 });
 afterAll(() => db.$disconnect());

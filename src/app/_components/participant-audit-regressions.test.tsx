@@ -500,7 +500,9 @@ it("retains an availability edit through read failure/retry and conceals revoked
 
 it("does not describe a failed notification read as an empty inbox", () => {
   render(wrap(<NotificationBell />));
-  fireEvent.click(screen.getByLabelText(en.components.notifications.title));
+  fireEvent.click(
+    screen.getAllByLabelText(en.components.notifications.title)[0]!,
+  );
   expect(screen.queryByText(en.components.notifications.empty)).toBeNull();
   expect(screen.getByRole("alert")).toBeTruthy();
 });
@@ -524,7 +526,9 @@ it("retains cached notices on read failure, retries the list and both counts, an
     refetch: state.retry,
   });
   const view = render(wrap(<NotificationBell />));
-  fireEvent.click(screen.getByLabelText(en.components.notifications.title));
+  fireEvent.click(
+    screen.getAllByLabelText(en.components.notifications.title)[0]!,
+  );
   expect(screen.getByText("Synthetic notice")).toBeTruthy();
   expect(
     screen
@@ -568,7 +572,9 @@ it("announces unread-count and mark-read failures without hiding cached notices"
     refetch: state.retry,
   });
   const view = render(wrap(<NotificationBell />));
-  fireEvent.click(screen.getByLabelText(en.components.notifications.title));
+  fireEvent.click(
+    screen.getAllByLabelText(en.components.notifications.title)[0]!,
+  );
   expect(screen.getByRole("alert")).toBeTruthy();
   state.unread.mockReturnValue({
     data: 1,

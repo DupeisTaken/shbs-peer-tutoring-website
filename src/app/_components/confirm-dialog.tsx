@@ -65,6 +65,11 @@ export function useDialog() {
     setState(null);
   }, []);
 
+  /** Dismiss any active dialog without confirming, settling its pending promise as cancelled. */
+  const cancel = useCallback(() => {
+    settle(null);
+  }, [settle]);
+
   /** Ask a yes/no question. Resolves true when confirmed, false otherwise. */
   const confirm = useCallback(
     (opts: ConfirmOpts) =>
@@ -98,7 +103,7 @@ export function useDialog() {
     />
   ) : null;
 
-  return { confirm, promptText, dialog };
+  return { confirm, promptText, cancel, dialog };
 }
 
 function DialogView({
@@ -124,7 +129,7 @@ function DialogView({
       onClose={onCancel}
       footer={
         <>
-          {delay.remaining > 0 && (
+          {(state.confirmDelayMs ?? 0) > 0 && (
             <ReviewCountdown
               id={delay.descriptionId}
               remaining={delay.remaining}

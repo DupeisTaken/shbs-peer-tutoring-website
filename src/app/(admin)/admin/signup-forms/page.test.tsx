@@ -213,7 +213,7 @@ it("retains a queued Coordinator field draft as pending instead of saved or fail
   expect(
     screen.getByRole<HTMLInputElement>("radio", { name: "Hidden" }).checked,
   ).toBe(true);
-  expect(screen.getByRole("status").textContent).toBe(en.approvals.queuedBody);
+  expect(screen.getByRole("status").textContent).toContain(en.approvals.queuedBody);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Reload settings" })).toBeNull();
   expect(props.onSave).toHaveBeenCalledWith("hidden");

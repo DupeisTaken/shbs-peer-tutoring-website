@@ -2,7 +2,6 @@
 
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { createPortal } from "react-dom";
 import { Modal } from "./modal";
 import { Button } from "./button";
 import { ProfileDialog } from "../profile-dialog";
@@ -84,7 +83,7 @@ export function TableDetails({
   const [open, setOpen] = useState(false);
   const text = label ?? t("details");
   const content = (
-    <div className="space-y-4 text-left text-sm [overflow-wrap:anywhere] whitespace-normal">
+    <div className="space-y-4 text-start text-sm [overflow-wrap:anywhere] whitespace-normal">
       {children}
     </div>
   );
@@ -107,21 +106,18 @@ export function TableDetails({
             {content}
           </ProfileDialog>
         ) : (
-          createPortal(
-            <Modal
-              title={title}
-              wide
-              onClose={() => setOpen(false)}
-              footer={
-                <Button data-dialog-autofocus onClick={() => setOpen(false)}>
-                  {t("close")}
-                </Button>
-              }
-            >
-              {content}
-            </Modal>,
-            document.body,
-          )
+          <Modal
+            title={title}
+            wide
+            onClose={() => setOpen(false)}
+            footer={
+              <Button data-dialog-autofocus onClick={() => setOpen(false)}>
+                {t("close")}
+              </Button>
+            }
+          >
+            {content}
+          </Modal>
         ))}
     </>
   );

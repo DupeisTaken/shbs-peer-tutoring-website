@@ -1,11 +1,31 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
+import { createQueryClient } from "~/trpc/query-client";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { NotificationBell } from "./notification-bell";
 const mocks = vi.hoisted(() => ({
+  realQueries: false,
+  rejectUnreadRefetchOnce: false,
+  holdListFetch: null as null | (() => Promise<unknown>),
+  listError: null as null | { message: string; data?: { code: string } },
+  unreadError: null as null | { message: string; data?: { code: string } },
+  listFetches: vi.fn(),
+  unreadFetches: vi.fn(),
+  totalUnreadFetches: vi.fn(),
+  listOptions: vi.fn(),
+  unreadOptions: vi.fn(),
+  totalUnreadOptions: vi.fn(),
   list: vi.fn(),
   count: 2,
   totalCount: 2,
@@ -13,25 +33,150 @@ const mocks = vi.hoisted(() => ({
   refetch: vi.fn(),
   allSuccess: undefined as undefined | (() => Promise<void>),
   mark: vi.fn(),
+  markReset: vi.fn(),
+  markError: null as null | { message: string; data?: { code: string } },
   all: vi.fn(),
+  allReset: vi.fn(),
+  allError: null as null | { message: string; data?: { code: string } },
   invalidate: vi.fn(),
+  clearFallback: null as null | (() => void),
 }));
-vi.mock("~/trpc/react", () => ({
-  api: {
-    useUtils: () => ({
+vi.mock("~/trpc/react", async () => {
+  const { useContext } = await import("react");
+  const { QueryClient, QueryClientContext, useQuery } = await import(
+    "@tanstack/react-query"
+  );
+  const fallbackClient = new QueryClient();
+  mocks.clearFallback = () => fallbackClient.clear();
+  return {
+    api: {
+      useUtils: () => ({
+        notification: {
+          list: { invalidate: mocks.invalidate },
+          unreadCount: { invalidate: mocks.invalidate },
+        },
+      }),
       notification: {
-        list: { invalidate: mocks.invalidate },
-        unreadCount: { invalidate: mocks.invalidate },
+        list: {
+          useQuery: (_input?: undefined, options?: { enabled?: boolean }) => {
+            mocks.listOptions(options);
+            const client = useContext(QueryClientContext) ?? fallbackClient;
+            const live = useQuery(
+              {
+                queryKey: [["notification", "list"], { type: "query" }],
+                queryFn: async () => {
+                  mocks.listFetches();
+                  if (mocks.holdListFetch) {
+                    const pending = mocks.holdListFetch;
+                    mocks.holdListFetch = null;
+                    return pending();
+                  }
+                  if (mocks.listError) {
+                    throw Object.assign(
+                      new Error(mocks.listError.message),
+                      mocks.listError,
+                    );
+                  }
+                  return [
+                    {
+                      id: "private-notice",
+                      event: null,
+                      context: null,
+                      title: "Private notification heading",
+                      body: "Private notification body",
+                      link: null,
+                      createdAt: new Date("2026-10-13T03:00:00Z"),
+                      readAt: null,
+                    },
+                  ];
+                },
+                enabled: mocks.realQueries && options?.enabled !== false,
+                retry: false,
+              },
+              client,
+            );
+            if (mocks.realQueries) return live;
+            return mocks.list() as unknown;
+          },
+        },
+        unreadCount: {
+          useQuery: (
+            input?: { includeMuted?: boolean },
+            options?: { enabled?: boolean },
+          ) => {
+            if (input?.includeMuted) mocks.totalUnreadOptions(options);
+            else mocks.unreadOptions(options);
+            const client = useContext(QueryClientContext) ?? fallbackClient;
+            const live = useQuery(
+              {
+                queryKey: input
+                  ? [["notification", "unreadCount"], { input, type: "query" }]
+                  : [["notification", "unreadCount"], { type: "query" }],
+                queryFn: async () => {
+                  if (input?.includeMuted) {
+                    mocks.totalUnreadFetches();
+                    if (mocks.totalError) {
+                      throw Object.assign(
+                        new Error(mocks.totalError.message),
+                        mocks.totalError,
+                      );
+                    }
+                    return mocks.totalCount;
+                  }
+                  mocks.unreadFetches();
+                  if (mocks.unreadError) {
+                    throw Object.assign(
+                      new Error(mocks.unreadError.message),
+                      mocks.unreadError,
+                    );
+                  }
+                  return mocks.count;
+                },
+                enabled: mocks.realQueries && options?.enabled !== false,
+                retry: false,
+              },
+              client,
+            );
+            if (mocks.realQueries) {
+              return {
+                ...live,
+                refetch: (...args: Parameters<typeof live.refetch>) => {
+                  if (!input?.includeMuted && mocks.rejectUnreadRefetchOnce) {
+                    mocks.rejectUnreadRefetchOnce = false;
+                    return Promise.reject(new Error("Simulated unread refetch rejection"));
+                  }
+                  return live.refetch(...args);
+                },
+              };
+            }
+            return {
+              data: input?.includeMuted ? mocks.totalCount : mocks.count,
+              error: input?.includeMuted ? mocks.totalError : mocks.unreadError,
+              refetch: mocks.refetch,
+            };
+          },
+        },
+        markRead: {
+          useMutation: () => ({
+            mutate: mocks.mark,
+            reset: mocks.markReset,
+            error: mocks.markError,
+          }),
+        },
+        markAllRead: {
+          useMutation: (options: { onSuccess: () => Promise<void> }) => {
+            mocks.allSuccess = options.onSuccess;
+            return {
+              mutate: mocks.all,
+              reset: mocks.allReset,
+              error: mocks.allError,
+            };
+          },
+        },
       },
-    }),
-    notification: {
-      list: { useQuery: mocks.list },
-      unreadCount: { useQuery: (input?: { includeMuted?: boolean }) => ({ data: input?.includeMuted ? mocks.totalCount : mocks.count, error: input?.includeMuted ? mocks.totalError : null, refetch: mocks.refetch }) },
-      markRead: { useMutation: () => ({ mutate: mocks.mark }) },
-      markAllRead: { useMutation: (options: { onSuccess: () => Promise<void> }) => { mocks.allSuccess = options.onSuccess; return { mutate: mocks.all }; } },
     },
-  },
-}));
+  };
+});
 vi.mock("next/link", () => ({
   default: ({
     children,
@@ -50,11 +195,19 @@ vi.mock("next/link", () => ({
     </a>
   ),
 }));
+let activeQueryClient: ReturnType<typeof createQueryClient> | null = null;
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.realQueries = false;
+  mocks.rejectUnreadRefetchOnce = false;
+  mocks.holdListFetch = null;
+  mocks.listError = null;
+  mocks.unreadError = null;
   mocks.count = 2;
   mocks.totalCount = 2;
   mocks.totalError = null;
+  mocks.markError = null;
+  mocks.allError = null;
   mocks.list.mockReturnValue({
     data: [
       {
@@ -80,7 +233,12 @@ beforeEach(() => {
     ],
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  activeQueryClient?.clear();
+  activeQueryClient = null;
+  mocks.clearFallback?.();
+});
 it("blocks writes when the total unread read fails and hides cached notices on its access denial", () => {
   mocks.totalError = { message: "Read failed" };
   const wrap = () => <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai"><NotificationBell /></NextIntlClientProvider>;
@@ -256,3 +414,392 @@ it.each(["en", "zh"] as const)(
     expect(mocks.all).toHaveBeenCalledTimes(1);
   },
 );
+
+it("sets explicit type=button on notification actions and makes the scrollable list keyboard-focusable", () => {
+  mocks.list.mockReturnValue({
+    data: [
+      {
+        id: "unread-no-link",
+        event: null,
+        context: null,
+        title: "Linkless unread notice",
+        body: "Tap to mark read",
+        link: null,
+        createdAt: new Date("2026-10-13T03:00:00Z"),
+        readAt: null,
+      },
+    ],
+  });
+  render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+
+  const markAllBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.components.notifications.markAllRead,
+  });
+  expect(markAllBtn.getAttribute("type")).toBe("button");
+
+  const unreadItemBtn = screen
+    .getByText("Linkless unread notice")
+    .closest("button")!;
+  expect(unreadItemBtn.getAttribute("type")).toBe("button");
+
+  const list = screen.getByRole("list", {
+    name: en.components.notifications.title,
+  });
+  expect(list.getAttribute("tabindex")).toBe("0");
+  expect(list.className).toContain("focus-visible:ring-accent-500");
+  expect(list.className).toContain("focus-visible:ring-2");
+  expect(list.className).toContain("focus-visible:ring-inset");
+  expect(list.className).toContain("focus-visible:outline-hidden");
+  expect(list.className).toContain("forced-colors:focus-visible:-outline-offset-2");
+});
+
+it.each(["list", "unread", "totalUnread"] as const)(
+  "gates all notification queries, evicts caches without auto-refetching on %s denial, and recovers on explicit Retry",
+  async (deniedSource) => {
+    mocks.realQueries = true;
+    const queryClient = createQueryClient();
+    activeQueryClient = queryClient;
+    const defaults = queryClient.getDefaultOptions();
+    queryClient.setDefaultOptions({
+      ...defaults,
+      queries: { ...defaults.queries, retry: false },
+    });
+    const wrap = (tick = 0) => (
+      <QueryClientProvider client={queryClient}>
+        <NextIntlClientProvider
+          locale="en"
+          messages={en}
+          timeZone="Asia/Shanghai"
+        >
+          <div data-tick={tick}>
+            <NotificationBell />
+          </div>
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const view = render(wrap(0));
+    await screen.findByText("Private notification heading");
+    expect(mocks.listFetches).toHaveBeenCalledTimes(1);
+    expect(mocks.unreadFetches).toHaveBeenCalledTimes(1);
+    expect(mocks.totalUnreadFetches).toHaveBeenCalledTimes(1);
+
+    const denial = {
+      message: "Denied",
+      data: { code: deniedSource === "unread" ? "UNAUTHORIZED" : "FORBIDDEN" },
+    };
+    if (deniedSource === "list") mocks.listError = denial;
+    else if (deniedSource === "unread") mocks.unreadError = denial;
+    else mocks.totalError = denial;
+
+    await act(async () => {
+      await queryClient.refetchQueries({
+        queryKey:
+          deniedSource === "list"
+            ? [["notification", "list"]]
+            : [["notification", "unreadCount"]],
+        exact: false,
+      });
+    });
+
+    await screen.findByText(en.participantRecovery.accessDenied);
+    expect(screen.queryByText("Private notification heading")).toBeNull();
+    expect(mocks.listOptions).toHaveBeenLastCalledWith({ enabled: false });
+    expect(mocks.unreadOptions).toHaveBeenLastCalledWith({ enabled: false });
+    expect(mocks.totalUnreadOptions).toHaveBeenLastCalledWith({
+      enabled: false,
+    });
+    for (const key of [
+      [["notification", "list"]],
+      [["notification", "unreadCount"]],
+    ]) {
+      expect(
+        queryClient
+          .getQueryCache()
+          .findAll({ queryKey: key, exact: false })
+          .filter((entry) => entry.state.data !== undefined),
+      ).toHaveLength(0);
+    }
+
+    const listFetchesAtDenial = mocks.listFetches.mock.calls.length;
+    const unreadFetchesAtDenial = mocks.unreadFetches.mock.calls.length;
+    const totalFetchesAtDenial = mocks.totalUnreadFetches.mock.calls.length;
+
+    // Parent re-renders while denied must not rebuild/auto-fetch evicted queries.
+    mocks.listError = null;
+    mocks.unreadError = null;
+    mocks.totalError = null;
+    view.rerender(wrap(1));
+    view.rerender(wrap(2));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(mocks.listFetches).toHaveBeenCalledTimes(listFetchesAtDenial);
+    expect(mocks.unreadFetches).toHaveBeenCalledTimes(unreadFetchesAtDenial);
+    expect(mocks.totalUnreadFetches).toHaveBeenCalledTimes(totalFetchesAtDenial);
+    expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+
+    // Transport failure on Retry keeps the bound denial latched.
+    mocks.listError = { message: "Offline" };
+    mocks.unreadError = { message: "Offline" };
+    mocks.totalError = { message: "Offline" };
+    fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+    expect(screen.queryByText("Private notification heading")).toBeNull();
+
+    // Explicit Retry once authorized restores notices and re-enables all queries.
+    mocks.listError = null;
+    mocks.unreadError = null;
+    mocks.totalError = null;
+    fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
+    await screen.findByText("Private notification heading");
+    expect(mocks.listOptions).toHaveBeenLastCalledWith({ enabled: true });
+    expect(mocks.unreadOptions).toHaveBeenLastCalledWith({ enabled: true });
+    expect(mocks.totalUnreadOptions).toHaveBeenLastCalledWith({
+      enabled: true,
+    });
+  },
+);
+
+it("gives the unread count pill WHCM boundary classes and resets sibling mutations before mutating", () => {
+  mocks.list.mockReturnValue({
+    data: [
+      {
+        id: "unread-link",
+        event: null,
+        context: null,
+        title: "Linked unread notice",
+        body: null,
+        link: "/admin/applications",
+        createdAt: new Date("2026-10-13T03:00:00Z"),
+        readAt: null,
+      },
+      {
+        id: "unread-btn",
+        event: null,
+        context: null,
+        title: "Button unread notice",
+        body: null,
+        link: null,
+        createdAt: new Date("2026-10-13T03:00:00Z"),
+        readAt: null,
+      },
+    ],
+  });
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+
+  const badge = container.querySelector("summary .bg-red-700")!;
+  expect(badge).toBeTruthy();
+  expect(badge.className).toContain("border");
+  expect(badge.className).toContain("border-transparent");
+  expect(badge.className).toContain("forced-colors:border-[CanvasText]");
+  expect(badge.className).toContain("forced-colors:bg-[Highlight]");
+  expect(badge.className).toContain("forced-colors:text-[HighlightText]");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: en.components.notifications.markAllRead }),
+  );
+  expect(mocks.markReset).toHaveBeenCalledTimes(1);
+  expect(mocks.all).toHaveBeenCalledTimes(1);
+  expect(mocks.markReset.mock.invocationCallOrder[0]).toBeLessThan(
+    mocks.all.mock.invocationCallOrder[0]!,
+  );
+
+  fireEvent.click(screen.getByText("Linked unread notice"));
+  expect(mocks.allReset).toHaveBeenCalledTimes(1);
+  expect(mocks.mark).toHaveBeenCalledWith({ id: "unread-link" });
+  expect(mocks.allReset.mock.invocationCallOrder[0]).toBeLessThan(
+    mocks.mark.mock.invocationCallOrder[0]!,
+  );
+
+  fireEvent.click(screen.getByText("Button unread notice"));
+  expect(mocks.allReset).toHaveBeenCalledTimes(2);
+  expect(mocks.mark).toHaveBeenCalledWith({ id: "unread-btn" });
+});
+
+it("coordinates a single role=alert when mutation and read failures overlap while preserving Retry", () => {
+  const listRefetch = vi.fn().mockResolvedValue(undefined);
+  mocks.list.mockReturnValue({
+    data: [
+      {
+        id: "unread-1",
+        event: null,
+        context: null,
+        title: "Cached notice",
+        body: null,
+        link: null,
+        createdAt: new Date("2026-10-13T03:00:00Z"),
+        readAt: null,
+      },
+    ],
+    error: { message: "Read refresh failed" },
+    refetch: listRefetch,
+  });
+  mocks.totalError = { message: "Count refresh failed" };
+  mocks.markError = { message: "Mark one failed" };
+  mocks.allError = { message: "Mark all failed" };
+
+  render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]?.textContent).not.toContain(
+    en.participantRecovery.refreshFailed,
+  );
+  expect(screen.getByText(en.participantRecovery.refreshFailed)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: en.uiPatterns.retry }));
+  expect(listRefetch).toHaveBeenCalledOnce();
+  expect(mocks.refetch).toHaveBeenCalledTimes(2);
+});
+
+it("blocks same-turn double-clicks on denied Retry and re-evicts notification caches on partial-failure Retry", async () => {
+  mocks.realQueries = true;
+  const queryClient = createQueryClient();
+  activeQueryClient = queryClient;
+  const defaults = queryClient.getDefaultOptions();
+  queryClient.setDefaultOptions({
+    ...defaults,
+    queries: { ...defaults.queries, retry: false },
+  });
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+        <NotificationBell />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+
+  await screen.findByText("Private notification heading");
+
+  mocks.unreadError = { message: "Denied", data: { code: "FORBIDDEN" } };
+  await act(async () => {
+    await queryClient.refetchQueries({
+      queryKey: [["notification", "unreadCount"]],
+      exact: false,
+    });
+  });
+
+  await screen.findByText(en.participantRecovery.accessDenied);
+
+  // Partial failure: list succeeds (attempting to repopulate PII) while unread refetch rejects.
+  // Same-turn double-click must dispatch strictly one retry batch and re-evict all notification caches.
+  let resolveList!: (value: unknown) => void;
+  mocks.holdListFetch = () =>
+    new Promise((resolve) => {
+      resolveList = resolve;
+    });
+  mocks.listError = null;
+  mocks.totalError = null;
+  mocks.rejectUnreadRefetchOnce = true;
+
+  const listCallsBefore = mocks.listFetches.mock.calls.length;
+  const retryBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.uiPatterns.retry,
+  });
+  act(() => {
+    retryBtn.click();
+    retryBtn.click();
+  });
+  expect(mocks.listFetches).toHaveBeenCalledTimes(listCallsBefore + 1);
+  expect(retryBtn.disabled).toBe(true);
+
+  await act(async () => {
+    resolveList([
+      {
+        id: "leaked-notice",
+        event: null,
+        context: null,
+        title: "Partial retry PII",
+        body: "Should be re-evicted",
+        link: null,
+        createdAt: new Date("2026-10-13T03:00:00Z"),
+        readAt: null,
+      },
+    ]);
+  });
+
+  await waitFor(() => expect(retryBtn.disabled).toBe(false));
+  for (const key of [
+    [["notification", "list"]],
+    [["notification", "unreadCount"]],
+  ]) {
+    expect(
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: key, exact: false })
+        .filter((entry) => entry.state.data !== undefined),
+    ).toHaveLength(0);
+  }
+});
+
+it("emits zero heading elements (h1-h6) in loading, read-error, and access-denied states", () => {
+  const wrap = () => (
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>
+  );
+
+  // 1. Initial loading state (StatePanel via QueryFeedback).
+  mocks.list.mockReturnValue({ data: undefined, error: null });
+  const view = render(wrap());
+  expect(screen.getByText(en.participantRecovery.loading).tagName).toBe("P");
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  expect(screen.queryAllByRole("heading")).toHaveLength(0);
+
+  // 2. Initial read-error state (StatePanel via QueryFeedback).
+  mocks.list.mockReturnValue({
+    data: undefined,
+    error: { message: "Offline" },
+    refetch: mocks.refetch,
+  });
+  view.rerender(wrap());
+  expect(screen.getByText(en.participantRecovery.loadFailed).tagName).toBe("P");
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  expect(screen.queryAllByRole("heading")).toHaveLength(0);
+
+  // 3. Cached read-error state (InlineNotice via QueryFeedback).
+  mocks.list.mockReturnValue({
+    data: [],
+    error: { message: "Offline" },
+    refetch: mocks.refetch,
+  });
+  view.rerender(wrap());
+  expect(screen.getByText(en.participantRecovery.refreshFailed).tagName).toBe(
+    "P",
+  );
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  expect(screen.queryAllByRole("heading")).toHaveLength(0);
+
+  // 4. Access-denied state (StatePanel directly).
+  mocks.list.mockReturnValue({
+    data: undefined,
+    error: { message: "Denied", data: { code: "FORBIDDEN" } },
+    refetch: mocks.refetch,
+  });
+  view.rerender(wrap());
+  expect(screen.getByText(en.participantRecovery.accessDenied).tagName).toBe(
+    "P",
+  );
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  expect(screen.queryAllByRole("heading")).toHaveLength(0);
+});

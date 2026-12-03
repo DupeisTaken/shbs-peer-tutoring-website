@@ -9,8 +9,13 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { NextIntlClientProvider } from "next-intl";
+import en from "../../../../messages/en.json";
+import { PolicyAgreement } from "../policy-agreement";
+import { RegistrationProgress } from "../registration-progress";
 import { Button, ChoiceButton, Switch } from "./button";
-import { FormSection, ScrollTable, StatePanel } from "./patterns";
+import { FormSection, InlineNotice, ScrollTable, StatePanel } from "./patterns";
+import { QueryFeedback } from "./query-feedback";
 import { SectionTabs } from "./section-tabs";
 
 afterEach(cleanup);
@@ -183,6 +188,22 @@ it("distinguishes loading, denial and retryable failure for assistive technology
   expect(retry).toHaveBeenCalledOnce();
 });
 
+it("renders StatePanel headings at the requested semantic level including h4", () => {
+  const view = render(<StatePanel kind="denied" title="Default heading" />);
+  expect(
+    screen.getByRole("heading", { level: 2, name: "Default heading" }).tagName,
+  ).toBe("H2");
+  view.rerender(<StatePanel kind="denied" as="h3" title="Card heading" />);
+  expect(
+    screen.getByRole("heading", { level: 3, name: "Card heading" }).tagName,
+  ).toBe("H3");
+  view.rerender(<StatePanel kind="denied" as="h4" title="Subsection heading" />);
+  expect(
+    screen.getByRole("heading", { level: 4, name: "Subsection heading" })
+      .tagName,
+  ).toBe("H4");
+});
+
 it("keeps comparison tables in a named keyboard reachable scroll region", () => {
   render(
     <ScrollTable label="Weekly availability" hint="Scroll to see every period.">
@@ -199,6 +220,10 @@ it("keeps comparison tables in a named keyboard reachable scroll region", () => 
   );
   const region = screen.getByRole("region", { name: "Weekly availability" });
   expect(region.tabIndex).toBe(0);
+  expect(region.className).toContain("focus-visible:ring-inset");
+  expect(region.className).toContain(
+    "forced-colors:focus-visible:-outline-offset-2",
+  );
   expect(
     within(region).getByRole("table", { name: "Availability by period" }),
   ).toBeTruthy();
@@ -284,4 +309,345 @@ it("updates the panel name and tab stop only after a tab is activated", () => {
   expect(panel.id).toBe(details.getAttribute("aria-controls"));
   expect(panel.textContent).toBe("Details editor");
   expect(screen.getByRole("tab", { name: "Overview" }).tabIndex).toBe(-1);
+});
+
+it("reverses SectionTabs arrow navigation in RTL, scrolls active flush tabs, and falls back when value is absent", () => {
+  const scrollIntoView = vi.fn();
+  const originalScrollDescriptor = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: scrollIntoView,
+  });
+  const realGetComputedStyle = window.getComputedStyle.bind(window);
+  const computed = vi
+    .spyOn(window, "getComputedStyle")
+    .mockImplementation((el, pseudo) => {
+      const style = realGetComputedStyle(el, pseudo);
+      return new Proxy(style, {
+        get(target, prop, receiver) {
+          if (prop === "direction") return "rtl";
+          const value: unknown = Reflect.get(target, prop, receiver);
+          return typeof value === "function"
+            ? (value as (...args: unknown[]) => unknown).bind(target)
+            : value;
+        },
+      });
+    });
+  try {
+    const view = render(
+      <SectionTabs
+        label="RTL sections"
+        flush
+        items={[
+          { value: "overview", label: "Overview" },
+          { value: "details", label: "Details" },
+          { value: "translations", label: "Translations" },
+        ]}
+        value="overview"
+        onChange={vi.fn()}
+      >
+        <p>Panel</p>
+      </SectionTabs>,
+    );
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      inline: "nearest",
+      block: "nearest",
+    });
+    const first = screen.getByRole("tab", { name: "Overview" });
+    const second = screen.getByRole("tab", { name: "Details" });
+    const last = screen.getByRole("tab", { name: "Translations" });
+    expect(first.className).toContain("forced-colors:focus-visible:-outline-offset-2");
+    act(() => first.focus());
+    fireEvent.keyDown(first, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(second);
+    fireEvent.keyDown(second, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(last);
+
+    // Unknown value falls back its initial roving tab stop to the first tab.
+    view.rerender(
+      <SectionTabs
+        label="RTL sections"
+        items={[
+          { value: "overview", label: "Overview" },
+          { value: "details", label: "Details" },
+        ]}
+        value={"missing" as "overview"}
+        onChange={vi.fn()}
+      >
+        <p>Panel</p>
+      </SectionTabs>,
+    );
+    expect(screen.getByRole("tab", { name: "Overview" }).tabIndex).toBe(0);
+    expect(screen.getByRole("tab", { name: "Details" }).tabIndex).toBe(-1);
+  } finally {
+    computed.mockRestore();
+    if (originalScrollDescriptor) {
+      Object.defineProperty(
+        Element.prototype,
+        "scrollIntoView",
+        originalScrollDescriptor,
+      );
+    } else {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  }
+});
+
+it("forwards an optional id on InlineNotice so inputs can reference alert notices", () => {
+  render(
+    <InlineNotice id="field-error-id" tone="error" announcement="alert">
+      Invalid value
+    </InlineNotice>,
+  );
+  const alert = screen.getByRole("alert");
+  expect(alert.id).toBe("field-error-id");
+  expect(alert.textContent).toContain("Invalid value");
+});
+
+it("gives SectionTabs tabpanel a visible focus-visible outline and Switch reduced-motion transitions", () => {
+  const { container } = render(
+    <>
+      <SectionTabs
+        label="Sections"
+        items={[{ value: "overview", label: "Overview" }]}
+        value="overview"
+        onChange={vi.fn()}
+      >
+        <p>Panel content</p>
+      </SectionTabs>
+      <Switch label="Notifications" checked onChange={vi.fn()} />
+    </>,
+  );
+  const panel = screen.getByRole("tabpanel", { name: "Overview" });
+  expect(panel.tabIndex).toBe(0);
+  expect(panel.className).toContain("focus-visible:outline-2");
+  expect(panel.className).toContain("focus-visible:outline-offset-2");
+  expect(panel.className).toContain("focus-visible:outline-accent-500");
+
+  const switchControl = container.querySelector('[role="switch"]')!;
+  const spans = Array.from(switchControl.querySelectorAll("span"));
+  expect(spans).toHaveLength(2);
+  for (const span of spans) {
+    expect(span.className).toContain("motion-reduce:transition-none");
+  }
+});
+
+it("renders QueryFeedback StatePanel headings at h3 by default and supports headingAs override", () => {
+  const view = render(
+    <QueryFeedback
+      hasData={false}
+      loading
+      error={false}
+      loadingTitle="Loading section"
+      errorTitle="Failed section"
+      retryLabel="Retry"
+      onRetry={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByRole("heading", { level: 3, name: "Loading section" }).tagName,
+  ).toBe("H3");
+
+  view.rerender(
+    <QueryFeedback
+      hasData={false}
+      loading={false}
+      error
+      loadingTitle="Loading section"
+      errorTitle="Failed section"
+      retryLabel="Retry"
+      onRetry={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByRole("heading", { level: 3, name: "Failed section" }).tagName,
+  ).toBe("H3");
+
+  view.rerender(
+    <QueryFeedback
+      hasData={false}
+      loading
+      error={false}
+      headingAs="h2"
+      loadingTitle="Loading page"
+      errorTitle="Failed page"
+      retryLabel="Retry"
+      onRetry={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByRole("heading", { level: 2, name: "Loading page" }).tagName,
+  ).toBe("H2");
+
+  view.rerender(
+    <QueryFeedback
+      hasData={false}
+      loading={false}
+      error
+      headingAs="h2"
+      loadingTitle="Loading page"
+      errorTitle="Failed page"
+      retryLabel="Retry"
+      onRetry={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByRole("heading", { level: 2, name: "Failed page" }).tagName,
+  ).toBe("H2");
+});
+
+it("gives RegistrationProgress step heading a visible focus-visible outline", () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <RegistrationProgress
+        steps={["Verify email", "Complete details"]}
+        current={0}
+        title="Verify your school email"
+        busy={false}
+      />
+    </NextIntlClientProvider>,
+  );
+  const heading = screen.getByRole("heading", {
+    level: 2,
+    name: "Verify your school email",
+  });
+  expect(heading.tabIndex).toBe(-1);
+  expect(heading.className).toContain("focus-visible:outline-2");
+  expect(heading.className).toContain("focus-visible:outline-accent-500");
+  expect(heading.className).toContain("outline-offset-4");
+});
+
+it("renders StatePanel as=<p> and QueryFeedback headingAs=<p> with zero heading elements while preserving status/alert semantics", () => {
+  const view = render(
+    <StatePanel kind="loading" as="p" title="Loading popover" />,
+  );
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  const status = screen.getByRole("status");
+  expect(status.getAttribute("aria-busy")).toBe("true");
+  const titleEl = screen.getByText("Loading popover");
+  expect(titleEl.tagName).toBe("P");
+  expect(titleEl.className).toContain("font-semibold");
+
+  view.rerender(
+    <StatePanel kind="denied" as="p" title="Access required" />,
+  );
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("false");
+  expect(screen.getByText("Access required").tagName).toBe("P");
+
+  view.rerender(
+    <QueryFeedback
+      hasData={false}
+      loading
+      error={false}
+      headingAs="p"
+      loadingTitle="Loading header widget"
+      errorTitle="Header widget failed"
+      retryLabel="Retry"
+      onRetry={vi.fn()}
+    />,
+  );
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  expect(screen.getByText("Loading header widget").tagName).toBe("P");
+
+  view.rerender(
+    <QueryFeedback
+      hasData={false}
+      loading={false}
+      error
+      headingAs="p"
+      loadingTitle="Loading header widget"
+      errorTitle="Header widget failed"
+      retryLabel="Retry"
+      onRetry={vi.fn()}
+    />,
+  );
+  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
+    0,
+  );
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(screen.getByText("Header widget failed").tagName).toBe("P");
+});
+
+it("wires PolicyAgreement aria-invalid and merges mustReadId with errorId cleanly", () => {
+  const renderAgreement = ({
+    policy,
+    invalid,
+    errorId,
+  }: {
+    policy: { title: string; body: string } | null;
+    invalid?: boolean;
+    errorId?: string;
+  }) => (
+    <NextIntlClientProvider locale="en" messages={en}>
+      <PolicyAgreement
+        messageKey="public.signup.agree"
+        appTitle="Peer Tutoring"
+        policy={policy}
+        checked={false}
+        onChange={vi.fn()}
+        invalid={invalid}
+        errorId={errorId}
+      />
+      {invalid && errorId && (
+        <p id={errorId} role="alert">
+          Submission failed
+        </p>
+      )}
+    </NextIntlClientProvider>
+  );
+
+  const policy = { title: "Program Policy", body: "Please read carefully." };
+  const view = render(
+    renderAgreement({
+      policy,
+      invalid: true,
+      errorId: "tutee-signup-error",
+    }),
+  );
+  const checkbox = screen.getByRole<HTMLInputElement>("checkbox");
+  expect(checkbox.getAttribute("aria-invalid")).toBe("true");
+  const ids = (checkbox.getAttribute("aria-describedby") ?? "").split(" ");
+  expect(ids).toHaveLength(2);
+  expect(document.getElementById(ids[0]!)?.textContent).toBe(
+    en.public.policy.mustRead,
+  );
+  expect(ids[1]).toBe("tutee-signup-error");
+
+  // Without a policy body (immediately checkable), only errorId is referenced.
+  view.rerender(
+    renderAgreement({
+      policy: null,
+      invalid: true,
+      errorId: "tutee-signup-error",
+    }),
+  );
+  expect(checkbox.getAttribute("aria-invalid")).toBe("true");
+  expect(checkbox.getAttribute("aria-describedby")).toBe("tutee-signup-error");
+
+  // When invalid is false, aria-invalid is omitted and errorId is excluded.
+  view.rerender(
+    renderAgreement({
+      policy,
+      invalid: false,
+      errorId: "tutee-signup-error",
+    }),
+  );
+  expect(checkbox.getAttribute("aria-invalid")).toBeNull();
+  const nonInvalidIds = (checkbox.getAttribute("aria-describedby") ?? "").split(
+    " ",
+  );
+  expect(nonInvalidIds).toHaveLength(1);
+  expect(nonInvalidIds).not.toContain("tutee-signup-error");
 });

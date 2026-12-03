@@ -314,6 +314,7 @@ it.each(["TUTOR", "CREW"] as const)(
         email: "admin@example.test",
         role: "ADMIN",
         name: "Admin",
+        emailVerifiedAt: new Date(),
       },
     });
     const account = await owner({ role: "VIEWER" });
@@ -392,6 +393,7 @@ it("a fresh Admin Crew invitation preserves an existing opt-out", async () => {
       email: "admin@example.test",
       role: "ADMIN",
       name: "Admin",
+      emailVerifiedAt: new Date(),
     },
   });
   const account = await owner({ role: "CREW", crewStatus: "OPTED_OUT" });
@@ -1817,7 +1819,12 @@ it.each(["cancel", "resend"] as const)(
     const invite = await staff();
     if (change === "cancel")
       await db.registrationCode.delete({ where: { id: invite.row.id } });
-    else await setEmailVerification(invite.row, email);
+    else {
+      const current = await db.registrationCode.findUniqueOrThrow({
+        where: { id: invite.row.id },
+      });
+      expect((await setEmailVerification(current, email)).ok).toBe(true);
+    }
     await expect(inspectAccountInvitation(db, invite)).rejects.toBeTruthy();
     await expect(
       consumeInvitationLogin(invite.invitationId, invite.proof),

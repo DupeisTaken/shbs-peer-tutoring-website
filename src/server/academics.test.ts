@@ -66,24 +66,28 @@ beforeEach(async () => {
         email: "head@example.test",
         role: "HEAD",
         username: "academichead",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "academic-admin",
         email: "admin@example.test",
         role: "ADMIN",
         username: "academicadmin",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "academic-viewer",
         email: "viewer@example.test",
         role: "VIEWER",
         username: "academicviewer",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "academic-person",
         email: "person@example.test",
         role: "STUDENT",
         username: "stablecustom",
+        emailVerifiedAt: new Date(),
       },
     ],
   });
@@ -776,6 +780,7 @@ it.each([false, true])(
         id: "academic-coordinator",
         email: "coordinator@example.test",
         role: "COORDINATOR",
+        emailVerifiedAt: new Date(),
       },
     });
     // Coordinator proposals preserve current academics until an eligible reviewer acts.

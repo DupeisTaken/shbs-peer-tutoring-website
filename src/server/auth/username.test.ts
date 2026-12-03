@@ -45,6 +45,7 @@ beforeEach(async () => {
     data: {
       id: "identity-head",
       email: "head@example.test",
+      emailVerifiedAt: new Date(),
       role: "HEAD",
       username: "head",
     },
@@ -432,6 +433,7 @@ it("retries a real Serializable approval before replay and creates exactly one d
     data: {
       id: "coordinator",
       email: "coordinator@example.test",
+      emailVerifiedAt: new Date(),
       role: "COORDINATOR",
     },
   });

@@ -22,7 +22,7 @@ it("keeps room creation outside an allocation's catalog view until its schedule 
   const prefix = `room-catalog-${randomUUID()}`;
   const userId = `${prefix}-admin`;
   const name = `${prefix}-new-room`;
-  await db.user.create({ data: {
+  await db.user.create({ data: { emailVerifiedAt: new Date(),
     id: userId, name: "Synthetic room catalog admin",
     email: `${prefix}@example.test`, role: "ADMIN",
   } });

@@ -1,12 +1,31 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
-import Link from "next/link";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import * as nextIntl from "next-intl";
 import { useTranslations } from "next-intl";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { Button } from "./button";
 import { Modal } from "./modal";
 import { InlineNotice } from "./patterns";
+import { QueuedApprovalNotice } from "../queued-approval-notice";
 import { ReviewCountdown, useReviewDelay } from "../use-review-delay";
+
+const useSafeLocale: () => string = (() => {
+  try {
+    return typeof nextIntl.useLocale === "function"
+      ? nextIntl.useLocale
+      : () => "en";
+  } catch {
+    return () => "en";
+  }
+})();
 
 export type ReviewedAction = {
   key: string;
@@ -40,7 +59,8 @@ export type ReviewedAction = {
 
 /** Compose the existing modal around a named consequence. Features retain all
  * authorization, tickets and mutation payloads; stronger domain reviews stay separate. */
-export function useActionReview() {
+export function useActionReview(options?: { suppressErrorAlert?: boolean }) {
+  const suppressErrorAlert = options?.suppressErrorAlert ?? false;
   const [action, setAction] = useState<ReviewedAction | null>(null);
   const [blockedKeys, setBlockedKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -52,6 +72,8 @@ export function useActionReview() {
   const needsRefreshNow = useRef(false);
   const [busy, setBusy] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [closedRefreshAlert, setClosedRefreshAlert] = useState(false);
   const open = (next: ReviewedAction) => {
     if (
       !pendingGenerations.current.size &&
@@ -63,6 +85,8 @@ export function useActionReview() {
       generationNow.current += 1;
       setGeneration(generationNow.current);
       setAction(next);
+      setModalOpen(true);
+      setClosedRefreshAlert(false);
     }
   };
   /** Explicit authoritative revocation conceals evidence, not an admitted server
@@ -74,23 +98,42 @@ export function useActionReview() {
     setAction(null);
     needsRefreshNow.current = false;
     setNeedsRefresh(false);
+    setModalOpen(false);
+    setClosedRefreshAlert(false);
   }, []);
+  const activeModalOpen = Boolean(action) && modalOpen;
+  const activeClosedRefreshAlert = Boolean(action) && closedRefreshAlert;
+  const alertActive =
+    activeModalOpen || (activeClosedRefreshAlert && !suppressErrorAlert);
   return {
     open,
     revoke,
     busy,
+    /** True while the review modal is open or its closed inline notice still owns an error alert. */
+    alertActive,
     blocked: (key: string) => busy || needsRefresh || blockedKeys.has(key),
     dialog: action ? (
       <ActionReview
         key={`${generation}:${action.key}`}
         action={action}
+        suppressErrorAlert={suppressErrorAlert}
         onClose={() => {
-          if (generationNow.current === generation) setAction(null);
+          if (generationNow.current === generation) {
+            setAction(null);
+            setModalOpen(false);
+            setClosedRefreshAlert(false);
+          }
         }}
         onBusy={(pending) => {
           if (pending) pendingGenerations.current.add(generation);
           else pendingGenerations.current.delete(generation);
           setBusy(pendingGenerations.current.size > 0);
+        }}
+        onSurfaceStateChange={(next) => {
+          if (generationNow.current === generation) {
+            setModalOpen(next.modalOpen);
+            setClosedRefreshAlert(next.closedRefreshAlert);
+          }
         }}
         onRecovery={(failed) => {
           if (generationNow.current !== generation) return;
@@ -115,18 +158,26 @@ export function useActionReview() {
 
 function ActionReview({
   action,
+  suppressErrorAlert = false,
   onClose,
   onBusy,
   onAccepted,
   onRecovery,
+  onSurfaceStateChange,
 }: {
   action: ReviewedAction;
+  suppressErrorAlert?: boolean;
   onClose: () => void;
   onBusy: (busy: boolean) => void;
   onAccepted: () => void;
   onRecovery: (failed: boolean) => void;
+  onSurfaceStateChange?: (state: {
+    modalOpen: boolean;
+    closedRefreshAlert: boolean;
+  }) => void;
 }) {
   const t = useTranslations("actionReview");
+  const locale = useSafeLocale();
   const delay = useReviewDelay(action.confirmDelayMs);
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState(false);
@@ -138,21 +189,43 @@ function ActionReview({
   const admitted = useRef(false);
   const pendingNow = useRef(false);
   const refreshInFlight = useRef(false);
+  const unmounted = useRef(false);
+  // Track open-modal and closed-modal refresh-failure state separately so outer
+  // hosts can suppress the closed inline alert without dropping an open modal.
+  const modalOpen = !closed;
+  const closedRefreshAlert = closed && accepted && !approvalId && refreshFailed;
+  const onSurfaceStateChangeRef = useRef(onSurfaceStateChange);
+  useLayoutEffect(() => {
+    onSurfaceStateChangeRef.current = onSurfaceStateChange;
+  }, [onSurfaceStateChange]);
+  useLayoutEffect(() => {
+    onSurfaceStateChangeRef.current?.({ modalOpen, closedRefreshAlert });
+  }, [modalOpen, closedRefreshAlert]);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+      onSurfaceStateChangeRef.current?.({
+        modalOpen: false,
+        closedRefreshAlert: false,
+      });
+    };
+  }, []);
   const pending = (value: boolean) => {
     pendingNow.current = value;
-    setBusy(value);
+    if (!unmounted.current) setBusy(value);
     onBusy(value);
   };
   const refresh = async () => {
-    if (refreshInFlight.current) return;
+    if (refreshInFlight.current || unmounted.current) return;
     refreshInFlight.current = true;
     pending(true);
-    setRefreshFailed(false);
+    if (!unmounted.current) setRefreshFailed(false);
     try {
       await action.refresh();
       onRecovery(false);
     } catch {
-      setRefreshFailed(true);
+      if (!unmounted.current) setRefreshFailed(true);
       onRecovery(true);
     } finally {
       refreshInFlight.current = false;
@@ -168,53 +241,67 @@ function ActionReview({
     setError(undefined);
     try {
       const result = await action.commit();
-      setWriteResult(result);
+      if (!unmounted.current) setWriteResult(result);
     } catch (failure) {
       const queued = action.approvalId?.(failure);
       if (queued) {
-        setAccepted(true);
-        setApprovalId(queued);
+        if (!unmounted.current) {
+          setAccepted(true);
+          setApprovalId(queued);
+        }
         onAccepted();
       } else {
-        setError(failure instanceof Error ? failure.message : t("failed"));
+        if (!unmounted.current) {
+          setError(failure instanceof Error ? failure.message : t("failed"));
+        }
         admitted.current = false;
       }
       pending(false);
       return;
     }
-    setAccepted(true);
+    if (!unmounted.current) setAccepted(true);
     onAccepted();
+    if (unmounted.current) {
+      pending(false);
+      return;
+    }
     await refresh();
   };
   const result = accepted ? (
-    <InlineNotice
-      tone={refreshFailed ? "warning" : "success"}
-      announcement="status"
-      action={
-        refreshFailed ? (
-          <Button disabled={busy} onClick={() => void refresh()}>
-            {t("retry")}
-          </Button>
-        ) : undefined
-      }
-    >
-      <p>
-        {approvalId
-          ? t("queued")
-          : refreshFailed
+    approvalId ? (
+      <QueuedApprovalNotice approvalId={approvalId}>
+        <p>{t("queued")}</p>
+      </QueuedApprovalNotice>
+    ) : (
+      <InlineNotice
+        tone={refreshFailed ? "warning" : "success"}
+        announcement={
+          refreshFailed
+            ? closed && suppressErrorAlert
+              ? undefined
+              : "alert"
+            : "status"
+        }
+        action={
+          refreshFailed ? (
+            <Button disabled={busy} onClick={() => void refresh()}>
+              {t("retry")}
+            </Button>
+          ) : closed ? (
+            <Button size="compact" onClick={onClose}>
+              {t("close")}
+            </Button>
+          ) : undefined
+        }
+      >
+        <p>
+          {refreshFailed
             ? t("refreshFailed")
             : (action.successMessage ?? t("applied"))}
-      </p>
-      {!approvalId && action.renderResult?.(writeResult)}
-      {approvalId && (
-        <Link
-          className="link inline-flex min-h-11 items-center lg:min-h-8"
-          href={`/admin/approvals?request=${encodeURIComponent(approvalId)}`}
-        >
-          {t("viewRequest")}
-        </Link>
-      )}
-    </InlineNotice>
+        </p>
+        {action.renderResult?.(writeResult)}
+      </InlineNotice>
+    )
   ) : null;
   // Closing a failed synchronization must leave its read-only recovery reachable.
   // The accepted key remains blocked for the lifetime of this page instance.
@@ -239,7 +326,7 @@ function ActionReview({
       }}
       footer={
         <>
-          {!accepted && delay.remaining > 0 && (
+          {!accepted && (action.confirmDelayMs ?? 0) > 0 && (
             <ReviewCountdown
               id={delay.descriptionId}
               remaining={delay.remaining}
@@ -266,7 +353,9 @@ function ActionReview({
       {action.details}
       {error && (
         <InlineNotice tone="error" announcement="alert">
-          {action.renderError ? action.renderError(error) : error}
+          {action.renderError
+            ? action.renderError(error)
+            : localizeAccountErrorOrFallback(error, locale, t("failed"))}
         </InlineNotice>
       )}
       {result}

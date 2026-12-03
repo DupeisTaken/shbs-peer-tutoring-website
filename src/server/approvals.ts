@@ -30,14 +30,14 @@ import { validateRoomBlockProposal } from "./room-block-proposals";
 import {
   historicalApplyInput,
   lockHistoricalCorrections,
-  previewHistoricalCorrections,
+  previewHistoricalCorrectionsInTransaction,
   verifyHistoricalPreview,
 } from "./historical-academics";
 import { db } from "./db";
 import { managementReviewers } from "./notifications/create";
 import { inTransaction, lockEntity, type TransactionDb } from "./transactions";
 import { announcementCandidates } from "./announcement-recipients";
-import { lockUsernameNamespace } from "./auth/username";
+import { lockUsernameNamespace } from "./auth/username-namespace";
 import { DEFAULT_FEATURES } from "./program/features";
 import { getProgramTimeZone } from "./program/time-zone";
 import {
@@ -63,8 +63,17 @@ import {
   nextRecruitmentRefreshEvidenceSchema,
   prepareNextRecruitmentSchema,
 } from "~/lib/next-recruitment";
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
+import { ALL_GRADES, profilePolicySchema } from "~/lib/profile-policy";
+import {
+  SIGNUP_FIELDS,
+  signupFormSchema,
+  signupSettings,
+} from "~/lib/signup-fields";
+import { staleConflict } from "./concurrency";
 import {
   assertNextRecruitmentActor,
+  lockNextRecruitment,
   validateNextRecruitmentRefresh,
   validateNextRecruitmentWrite,
 } from "./program/next-recruitment";
@@ -78,6 +87,29 @@ import {
 export class ApprovalQueued extends Error {
   constructor(public readonly approvalId: string) {
     super("Submitted for admin approval. No live changes have been applied.");
+  }
+}
+
+/** Acquire the student request or legacy signup review lock before tutee:<id>,
+ * matching live discipline/status handlers so neither queue nor replay inverts the DAG. */
+async function lockTuteeReviewAndEntity(
+  client: TransactionDb,
+  tuteeId: string,
+) {
+  const { lockLegacySignupReview, lockStudentRequestReview } =
+    await import("./request-invalidity");
+  const signup =
+    typeof client.studentSurvey?.findUnique === "function"
+      ? await client.studentSurvey.findUnique({
+          where: { tuteeId },
+          select: { id: true, email: true },
+        })
+      : null;
+  if (signup) {
+    await lockStudentRequestReview(client, signup);
+    await lockEntity(client, `tutee:${tuteeId}`);
+  } else {
+    await lockLegacySignupReview(client, tuteeId);
   }
 }
 
@@ -102,22 +134,53 @@ async function slotAttendance(client: TransactionDb, slotId: string) {
 }
 
 /** The live tutor lifecycle is part of authority, not a claim supplied by the requester. */
+export const CATALOGUE_AUTHORITY_OPERATIONS = new Set([
+  "admin.updateSubject",
+  "admin.batchUpdateSubjects",
+  "admin.updateSubjectLevel",
+  "admin.saveCourseGroup",
+]);
+
 export async function proposalAuthority(
   client: TransactionDb,
   operation: string,
   value: unknown,
 ) {
   const input =
-    value && typeof value === "object"
+    value && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
   if (operation === "recovery.restoreCheckpoint") {
-    const checkpoint = await client.recoveryCheckpoint.findUniqueOrThrow({
-      where: { id: z.string().min(1).max(200).parse(input.checkpointId) },
-      select: { adapter: true },
-    });
+    const parsedCheckpointId = z
+      .string()
+      .min(1)
+      .max(200)
+      .safeParse(input.checkpointId);
+    if (!parsedCheckpointId.success) {
+      // Fail closed before RBAC/Zod: non-admins get FORBIDDEN, ADMIN/HEAD reach
+      // Zod validation without a pre-RBAC 500 ZodError.
+      return classifyApproval(operation, value, {
+        checkpointRequiresHead: true,
+      });
+    }
+    const checkpoint =
+      typeof client.recoveryCheckpoint.findUnique === "function"
+        ? await client.recoveryCheckpoint.findUnique({
+            where: { id: parsedCheckpointId.data },
+            select: { adapter: true },
+          })
+        : await client.recoveryCheckpoint
+            .findUniqueOrThrow({
+              where: { id: parsedCheckpointId.data },
+              select: { adapter: true },
+            })
+            .catch(() => null);
     return classifyApproval(operation, value, {
-      checkpointRequiresHead: checkpoint.adapter === "PROGRAM_REFRESH",
+      // Missing checkpoints fail closed to Head-only authority so non-admins get
+      // FORBIDDEN (no existence oracle), ADMIN/HEAD reach validation/NOT_FOUND,
+      // and approval.decide never downgrades a deleted PROGRAM_REFRESH checkpoint.
+      checkpointRequiresHead:
+        !checkpoint || checkpoint.adapter === "PROGRAM_REFRESH",
     });
   }
   // A generic reversal cannot sever a live interview's source ledger. Keep this
@@ -138,14 +201,9 @@ export async function proposalAuthority(
       reviewerRoles: ["ADMIN", "HEAD"],
     } satisfies ApprovalAuthority;
   // Catalogue restoration includes implicit archived offerings retained by group/level.
-  // Lock before reading authority so proposal evidence and application see one catalogue.
-  const catalogueOperation = [
-    "admin.updateSubject",
-    "admin.batchUpdateSubjects",
-    "admin.updateSubjectLevel",
-    "admin.saveCourseGroup",
-  ].includes(operation);
-  if (catalogueOperation) {
+  // Lock username-namespace before course-catalogue to maintain the canonical lock DAG.
+  if (CATALOGUE_AUTHORITY_OPERATIONS.has(operation)) {
+    await lockUsernameNamespace(client);
     const { lockCatalogue } = await import("./qualifications");
     await lockCatalogue(client);
   }
@@ -166,11 +224,19 @@ export async function proposalAuthority(
     operation === "admin.batchUpdateSubjects" &&
     input.active === true &&
     Array.isArray(input.ids)
-  )
-    restoresArchivedRecord =
-      (await client.subject.count({
-        where: { id: { in: input.ids as string[] }, active: false },
-      })) > 0;
+  ) {
+    const validIds =
+      input.ids.length > 0 &&
+      input.ids.every(
+        (id): id is string => typeof id === "string" && id.length > 0,
+      );
+    if (validIds) {
+      restoresArchivedRecord =
+        (await client.subject.count({
+          where: { id: { in: input.ids }, active: false },
+        })) > 0;
+    }
+  }
   if (
     operation === "admin.updateSubjectLevel" &&
     input.active === true &&
@@ -184,25 +250,44 @@ export async function proposalAuthority(
         })
       )?.active === false;
   if (operation === "admin.saveCourseGroup" && Array.isArray(input.offerings)) {
-    const offerings = input.offerings as {
-      subjectId?: string;
-      levelId?: string | null;
-    }[];
-    const previous =
-      typeof input.id === "string"
-        ? await client.subject.findMany({ where: { groupId: input.id } })
-        : [];
-    const restoredIds = offerings.flatMap((offering) => {
-      const id =
-        offering.subjectId ??
-        previous.find((subject) => subject.levelId === offering.levelId)?.id;
-      return id ? [id] : [];
-    });
-    restoresArchivedRecord =
-      restoredIds.length > 0 &&
-      (await client.subject.count({
-        where: { id: { in: restoredIds }, active: false },
-      })) > 0;
+    const rawOfferings: unknown[] = input.offerings;
+    const offerings: Array<{ subjectId?: string; levelId?: string | null }> = [];
+    let validOfferings = true;
+    for (const item of rawOfferings) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        validOfferings = false;
+        break;
+      }
+      const record = item as Record<string, unknown>;
+      const subjectId = record.subjectId;
+      const levelId = record.levelId;
+      if (
+        (subjectId !== undefined &&
+          (typeof subjectId !== "string" || subjectId.length === 0)) ||
+        (levelId !== undefined && levelId !== null && typeof levelId !== "string")
+      ) {
+        validOfferings = false;
+        break;
+      }
+      offerings.push({ subjectId, levelId });
+    }
+    if (validOfferings) {
+      const previous =
+        typeof input.id === "string" && input.id.length > 0
+          ? await client.subject.findMany({ where: { groupId: input.id } })
+          : [];
+      const restoredIds = offerings.flatMap((offering) => {
+        const id =
+          offering.subjectId ??
+          previous.find((subject) => subject.levelId === offering.levelId)?.id;
+        return typeof id === "string" && id.length > 0 ? [id] : [];
+      });
+      restoresArchivedRecord =
+        restoredIds.length > 0 &&
+        (await client.subject.count({
+          where: { id: { in: restoredIds }, active: false },
+        })) > 0;
+    }
   }
   const tutor =
     operation === "admin.updateTutor" && typeof input.id === "string"
@@ -267,7 +352,10 @@ export async function proposalAuthority(
         })
       : [];
   const entries = Array.isArray(input.entries)
-    ? (input.entries as { tutorId?: unknown; status?: unknown }[])
+    ? input.entries.filter(
+        (entry): entry is { tutorId?: unknown; status?: unknown } =>
+          !!entry && typeof entry === "object" && !Array.isArray(entry),
+      )
     : [];
   const changesRecordedMeetingAttendance = entries.some((entry) =>
     attendance.some(
@@ -338,11 +426,15 @@ export function canRequestProposal(
   value: unknown,
   participantSelfService = false,
 ) {
-  if (authority.requesterRoles.includes(role)) return true;
   const input =
     value && typeof value === "object"
       ? (value as Record<string, unknown>)
       : {};
+  // Coordinators may only request tutoring-access changes for their own account.
+  if (operation === "admin.setUserCanTutor" && role === "COORDINATOR") {
+    return input.userId === userId;
+  }
+  if (authority.requesterRoles.includes(role)) return true;
   if (
     operation === "departure.setState" &&
     input.userId === userId &&
@@ -390,10 +482,12 @@ export async function parseProposal(operation: string, input: unknown) {
   let parsed: unknown = input;
   try {
     for (const parser of procedure._def.inputs) {
-      // The reviewer reauthenticates role changes at application. Reuse the actual router schema
-      // while excluding its credential field from durable requester evidence.
+      // The reviewer reauthenticates role/membership changes at application. Reuse the actual
+      // router schema while excluding its credential field from durable requester evidence.
       const schema =
-        operation === "admin.setUserRole" && parser instanceof z.ZodObject
+        (operation === "admin.setUserRole" ||
+          operation === "admin.setMemberships") &&
+        parser instanceof z.ZodObject
           ? parser.omit({ confirmPassword: true })
           : (parser as z.ZodTypeAny);
       parsed = await schema.parseAsync(parsed);
@@ -464,6 +558,15 @@ async function authoritySnapshot(client: TransactionDb) {
   };
 }
 
+function toTimestampMs(value: unknown): number | null {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string" || typeof value === "number") {
+    const parsed = new Date(value).getTime();
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
 /** Read the proposed targets and their related rosters as review evidence. Comparing this
  * snapshot at approval prevents silently applying a proposal after those records change.
  * Table names come exclusively from our fixed policy, never request input. */
@@ -476,6 +579,7 @@ export async function proposalTargets(
   actorId?: string,
   includeReviewPresentation = false,
   includeReviewReferences = false,
+  options?: { prelockedScope?: boolean },
 ) {
   const input: unknown = superjson.deserialize(
     payload as Parameters<typeof superjson.deserialize>[0],
@@ -579,11 +683,21 @@ export async function proposalTargets(
     // Queue interception happens before the resolver. Capture only a validated,
     // locked correction; replay repeats the same validation before fingerprinting.
     if (!actorId) throw new TRPCError({ code: "FORBIDDEN" });
-    const identity = await validateApplicationIdentityCorrection(
-      client,
-      applicationIdentityCorrectionInput.parse(input),
-      { id: actorId },
-    );
+    let identity;
+    if (options?.prelockedScope) {
+      identity = await validateApplicationIdentityCorrection(
+        client,
+        applicationIdentityCorrectionInput.parse(input),
+        { id: actorId },
+        { prelockedActor: true },
+      );
+    } else {
+      identity = await validateApplicationIdentityCorrection(
+        client,
+        applicationIdentityCorrectionInput.parse(input),
+        { id: actorId },
+      );
+    }
     // Names do not replace review evidence. Hold the application lock while
     // capturing the exact panel, votes and qualification evidence the reviewer sees.
     const application = await client.tutorApplication.findUniqueOrThrow({
@@ -673,10 +787,571 @@ export async function proposalTargets(
       await import("./room-order");
     await assertProgramRoomOrder(client, roomOrderInput.parse(input));
   }
+  if (operation === "admin.reorderCatalogue") {
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const kind = z.enum(["levels", "groups"]).parse(fields.kind);
+    const rows =
+      kind === "levels"
+        ? await client.subjectLevel.findMany({
+            orderBy: [{ rank: "asc" }, { id: "asc" }],
+            select: { id: true },
+          })
+        : await client.courseGroup.findMany({
+            orderBy: [{ rank: "asc" }, { id: "asc" }],
+            select: { id: true },
+          });
+    const currentIds = rows.map((row) => row.id);
+    if (
+      Array.isArray(fields.expectedIds) &&
+      JSON.stringify(currentIds) !== JSON.stringify(fields.expectedIds)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "The catalogue changed. Refresh before reordering.",
+      });
+    }
+    const submittedIds = Array.isArray(fields.ids)
+      ? fields.ids.filter((id): id is string => typeof id === "string")
+      : [];
+    if (
+      submittedIds.length !== currentIds.length ||
+      new Set(submittedIds).size !== currentIds.length ||
+      currentIds.some((id) => !submittedIds.includes(id))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "The catalogue changed. Refresh before reordering.",
+      });
+    }
+  }
+  if (
+    operation === "admin.updateSubjectLevel" &&
+    typeof fields.id === "string" &&
+    fields.expectedLevel &&
+    typeof fields.expectedLevel === "object"
+  ) {
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const expectedLevel = z
+      .object({
+        name: z.string(),
+        prefix: z.string(),
+        rank: z.number().int(),
+        apScored: z.boolean(),
+        active: z.boolean(),
+      })
+      .parse(fields.expectedLevel);
+    const current = await client.subjectLevel.findUnique({
+      where: { id: fields.id },
+      select: {
+        name: true,
+        prefix: true,
+        rank: true,
+        apScored: true,
+        active: true,
+      },
+    });
+    if (!current) {
+      staleConflict();
+    }
+    if (
+      current.name !== expectedLevel.name ||
+      current.prefix !== expectedLevel.prefix ||
+      current.rank !== expectedLevel.rank ||
+      current.apScored !== expectedLevel.apScored ||
+      current.active !== expectedLevel.active
+    ) {
+      staleConflict();
+    }
+  }
+  if (
+    operation === "admin.updateSubject" &&
+    typeof fields.id === "string" &&
+    fields.expectedSubject &&
+    typeof fields.expectedSubject === "object"
+  ) {
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const expectedSubject = z
+      .object({
+        name: z.string(),
+        levelId: z.string().nullable(),
+        active: z.boolean(),
+      })
+      .parse(fields.expectedSubject);
+    const current = await client.subject.findUnique({
+      where: { id: fields.id },
+      select: { name: true, levelId: true, active: true },
+    });
+    if (!current) {
+      staleConflict();
+    }
+    if (
+      current.name !== expectedSubject.name ||
+      current.levelId !== expectedSubject.levelId ||
+      current.active !== expectedSubject.active
+    ) {
+      staleConflict();
+    }
+  }
+  if (
+    operation === "admin.batchUpdateSubjects" &&
+    Array.isArray(fields.ids) &&
+    Array.isArray(fields.expectedSubjects)
+  ) {
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const submittedIds = z.array(z.string().min(1)).parse(fields.ids);
+    const expectedSubjects = z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          levelId: z.string().nullable(),
+          active: z.boolean(),
+        }),
+      )
+      .parse(fields.expectedSubjects);
+    const uniqueIds = [...new Set(submittedIds)];
+    const expectedById = new Map(expectedSubjects.map((row) => [row.id, row]));
+    if (
+      expectedById.size !== expectedSubjects.length ||
+      expectedById.size !== uniqueIds.length ||
+      uniqueIds.some((id) => !expectedById.has(id))
+    ) {
+      staleConflict();
+    }
+    const variants = await client.subject.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, levelId: true, active: true },
+    });
+    if (variants.length !== uniqueIds.length) {
+      staleConflict();
+    }
+    for (const variant of variants) {
+      const expected = expectedById.get(variant.id);
+      if (!expected) {
+        staleConflict();
+      }
+      if (
+        variant.levelId !== expected.levelId ||
+        variant.active !== expected.active
+      ) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "admin.saveCourseGroup") {
+    const { lockCatalogue } = await import("./qualifications");
+    const { assertCourseGroupCas, expectedCourseGroupSchema } = await import(
+      "./course-catalogue"
+    );
+    const rawOfferings = Array.isArray(fields.offerings)
+      ? (fields.offerings as Array<{ subjectId?: unknown }>)
+      : [];
+    const submittedSubjectIds = rawOfferings.flatMap((offering) =>
+      offering &&
+      typeof offering === "object" &&
+      typeof offering.subjectId === "string" &&
+      offering.subjectId.length > 0
+        ? [offering.subjectId]
+        : [],
+    );
+    if (typeof fields.id === "string" && fields.id.length > 0) {
+      if (fields.expectedGroup !== undefined) {
+        await lockCatalogue(client);
+        const parsedExpected = expectedCourseGroupSchema.safeParse(
+          fields.expectedGroup,
+        );
+        if (!parsedExpected.success) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Expected course group snapshot is invalid.",
+          });
+        }
+        await assertCourseGroupCas(client, fields.id, parsedExpected.data);
+      }
+    } else if (submittedSubjectIds.length > 0) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "Cannot reference an existing subject when creating a new course group.",
+      });
+    }
+  }
+  if (
+    operation === "home.setImageAlt" &&
+    typeof fields.id === "string" &&
+    fields.expectedAlt !== undefined
+  ) {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "home:images");
+    const expectedAlt = z.string().nullable().parse(fields.expectedAlt);
+    const current = await client.homeImage.findUnique({
+      where: { id: fields.id },
+      select: { alt: true },
+    });
+    if (!current || (current.alt ?? null) !== expectedAlt) {
+      staleConflict();
+    }
+  }
+  if (operation === "home.reorderSections") {
+    await lockEntity(client, "home:sections");
+    const rows = await client.landingSection.findMany({
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true },
+    });
+    const currentIds = rows.map((row) => row.id);
+    if (
+      Array.isArray(fields.expectedIds) &&
+      JSON.stringify(currentIds) !== JSON.stringify(fields.expectedIds)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Landing sections changed. Reload before reordering.",
+      });
+    }
+    const submittedIds = Array.isArray(fields.ids)
+      ? fields.ids.filter((id): id is string => typeof id === "string")
+      : [];
+    if (
+      submittedIds.length !== currentIds.length ||
+      new Set(submittedIds).size !== currentIds.length ||
+      currentIds.some((id) => !submittedIds.includes(id))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Landing sections changed. Reload before reordering.",
+      });
+    }
+  }
+  if (operation === "home.reorderPages") {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "home:page-slugs");
+    const rows = await client.customPage.findMany({
+      orderBy: [{ navOrder: "asc" }, { createdAt: "asc" }],
+      select: { id: true },
+    });
+    const currentIds = rows.map((row) => row.id);
+    if (
+      Array.isArray(fields.expectedIds) &&
+      JSON.stringify(currentIds) !== JSON.stringify(fields.expectedIds)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Custom pages changed. Reload before reordering.",
+      });
+    }
+    const submittedIds = Array.isArray(fields.ids)
+      ? fields.ids.filter((id): id is string => typeof id === "string")
+      : [];
+    if (
+      submittedIds.length !== currentIds.length ||
+      new Set(submittedIds).size !== currentIds.length ||
+      currentIds.some((id) => !submittedIds.includes(id))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Custom pages changed. Reload before reordering.",
+      });
+    }
+  }
+  if (operation === "home.updateNews") {
+    const id = z.string().parse(fields.id);
+    await lockUsernameNamespace(client);
+    await lockEntity(client, `home:news:${id}`);
+    const existing = await client.newsPost.findUnique({
+      where: { id },
+      select: { updatedAt: true },
+    });
+    if (!existing) {
+      throw new TRPCError({ code: "NOT_FOUND" });
+    }
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      if (toTimestampMs(existing.updatedAt) !== expectedTime) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This news post changed. Reload before saving.",
+        });
+      }
+    }
+  }
+  if (operation === "home.updateSection") {
+    const id = z.string().parse(fields.id);
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "home:page-slugs");
+    const existing = await client.landingSection.findUnique({
+      where: { id },
+      select: { updatedAt: true },
+    });
+    if (!existing) {
+      throw new TRPCError({ code: "NOT_FOUND" });
+    }
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      if (toTimestampMs(existing.updatedAt) !== expectedTime) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This landing section changed. Reload before saving.",
+        });
+      }
+    }
+  }
+  if (operation === "home.updatePage") {
+    const id = z.string().parse(fields.id);
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "home:page-slugs");
+    const existing = await client.customPage.findUnique({
+      where: { id },
+      select: { updatedAt: true },
+    });
+    if (!existing) {
+      throw new TRPCError({ code: "NOT_FOUND" });
+    }
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      if (toTimestampMs(existing.updatedAt) !== expectedTime) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This custom page changed. Reload before saving.",
+        });
+      }
+    }
+  }
+  if (operation === "home.setAboutMode") {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "home:page-slugs");
+    if (typeof fields.expectedUseCustom === "boolean") {
+      const { ABOUT_CUSTOM_MODE_KEY, ABOUT_PAGE_SLUG } =
+        await import("~/lib/about-content");
+      const { GLOBAL_LOCALE } = await import("./home/content");
+      const [toggleRow, existingPage] = await Promise.all([
+        client.homeContent.findUnique({
+          where: {
+            key_locale: { key: ABOUT_CUSTOM_MODE_KEY, locale: GLOBAL_LOCALE },
+          },
+          select: { value: true },
+        }),
+        client.customPage.findUnique({
+          where: { slug: ABOUT_PAGE_SLUG },
+          select: { id: true },
+        }),
+      ]);
+      const currentUseCustom = toggleRow?.value === "true" && !!existingPage;
+      if (currentUseCustom !== fields.expectedUseCustom) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "The About page mode changed. Reload before saving.",
+        });
+      }
+    }
+  }
+  if (operation === "admin.updateAnnouncement") {
+    const id = z.string().parse(fields.id);
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "announcements");
+    const existing = await client.announcement.findUnique({
+      where: { id },
+      select: { title: true, body: true, pinned: true, active: true },
+    });
+    if (!existing) {
+      throw new TRPCError({ code: "NOT_FOUND" });
+    }
+    if (
+      fields.expectedAnnouncement &&
+      typeof fields.expectedAnnouncement === "object" &&
+      !Array.isArray(fields.expectedAnnouncement)
+    ) {
+      const exp = fields.expectedAnnouncement as {
+        title?: unknown;
+        body?: unknown;
+        pinned?: unknown;
+        active?: unknown;
+      };
+      if (
+        existing.title !== exp.title ||
+        existing.body !== exp.body ||
+        existing.pinned !== exp.pinned ||
+        existing.active !== exp.active
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This announcement changed. Reload before saving.",
+        });
+      }
+    }
+  }
+  if (operation === "admin.updateTimeSlot") {
+    const id = z.string().parse(fields.id);
+    const existing = await client.timeSlot.findUnique({
+      where: { id },
+      select: {
+        label: true,
+        dayOfWeek: true,
+        startMin: true,
+        endMin: true,
+        active: true,
+      },
+    });
+    if (!existing) {
+      throw new TRPCError({ code: "NOT_FOUND" });
+    }
+    if (
+      fields.expectedSlot &&
+      typeof fields.expectedSlot === "object" &&
+      !Array.isArray(fields.expectedSlot)
+    ) {
+      const exp = fields.expectedSlot as {
+        label?: unknown;
+        dayOfWeek?: unknown;
+        startMin?: unknown;
+        endMin?: unknown;
+        active?: unknown;
+      };
+      if (
+        existing.label !== exp.label ||
+        existing.dayOfWeek !== exp.dayOfWeek ||
+        existing.startMin !== exp.startMin ||
+        existing.endMin !== exp.endMin ||
+        existing.active !== exp.active
+      ) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "i18n.setLanguageEnabled") {
+    const code = z.string().parse(fields.code);
+    const { DEFAULT_LOCALE, isDefaultEnabledLocale, isLocale } =
+      await import("~/i18n/config");
+    if (code === DEFAULT_LOCALE && fields.enabled === false) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "English is the required fallback and can't be hidden.",
+      });
+    }
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "translation:destinations");
+    await lockEntity(client, "i18n:languages");
+    const existing = await client.language.findUnique({ where: { code } });
+    if (!existing && !isLocale(code)) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Language not found.",
+      });
+    }
+    if (typeof fields.expectedEnabled === "boolean") {
+      const currentEnabled = existing?.enabled ?? isDefaultEnabledLocale(code);
+      if (currentEnabled !== fields.expectedEnabled) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Language visibility changed. Reload and try again.",
+        });
+      }
+    }
+  }
+  if (operation === "i18n.deleteLanguage") {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "translation:destinations");
+    await lockEntity(client, "i18n:languages");
+    const code = z.string().parse(fields.code);
+    const { isLocale } = await import("~/i18n/config");
+    if (isLocale(code)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Built-in languages can't be removed.",
+      });
+    }
+    const existing = await client.language.findUnique({ where: { code } });
+    if (!existing) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "Language not found.",
+      });
+    }
+  }
+  if (operation === "i18n.reorderLanguages") {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "translation:destinations");
+    await lockEntity(client, "i18n:languages");
+    const { mergeLanguages } = await import("./i18n/languages");
+    const storedRows = await client.language.findMany({
+      orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+    });
+    const currentCodes = mergeLanguages(storedRows, {
+      includeDisabled: true,
+    }).map((row) => row.code);
+    if (
+      Array.isArray(fields.expectedCodes) &&
+      JSON.stringify(currentCodes) !== JSON.stringify(fields.expectedCodes)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Languages changed. Reload before reordering.",
+      });
+    }
+    const submittedCodes = Array.isArray(fields.codes)
+      ? fields.codes.filter((code): code is string => typeof code === "string")
+      : [];
+    if (
+      submittedCodes.length !== currentCodes.length ||
+      new Set(submittedCodes).size !== currentCodes.length ||
+      currentCodes.some((code) => !submittedCodes.includes(code))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Languages changed. Reload before reordering.",
+      });
+    }
+  }
+  if (operation === "admin.setPatrolOrder") {
+    const { lockProgramRooms } = await import("./room-order");
+    await lockProgramRooms(client);
+    const rooms = await client.room.findMany({
+      orderBy: [{ patrolOrder: "asc" }, { name: "asc" }],
+      select: { id: true },
+    });
+    const currentIds = rooms.map((room) => room.id);
+    if (
+      Array.isArray(fields.expectedRoomIds) &&
+      JSON.stringify(currentIds) !== JSON.stringify(fields.expectedRoomIds)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "The room patrol order changed. Reload the current rooms before saving.",
+      });
+    }
+    const submittedRoomIds = Array.isArray(fields.roomIds)
+      ? fields.roomIds.filter((id): id is string => typeof id === "string")
+      : [];
+    const uniqueIds = new Set(submittedRoomIds);
+    if (
+      uniqueIds.size !== submittedRoomIds.length ||
+      uniqueIds.size !== rooms.length ||
+      rooms.some((room) => !uniqueIds.has(room.id))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Room catalog changed. Reload the current rooms before saving patrol order.",
+      });
+    }
+  }
   if (
     ["program.setCalendarDay", "program.removeCalendarDay"].includes(operation)
   ) {
     await lockEntity(client, "program:period");
+    await lockUsernameNamespace(client);
     const { lockSessionPlanning } = await import("./session-planning");
     await lockSessionPlanning(client);
     await lockEntity(
@@ -707,6 +1382,7 @@ export async function proposalTargets(
     // direct calendar writes before taking the date lock to avoid date → period
     // inversion between approval and a concurrent direct save/reset.
     await lockEntity(client, "program:period");
+    await lockUsernameNamespace(client);
     const { lockSessionPlanning } = await import("./session-planning");
     await lockSessionPlanning(client);
     await lockEntity(client, `school-calendar:${calendarInput.date}`);
@@ -753,9 +1429,742 @@ export async function proposalTargets(
         message: "NAME_FIELD_POLICY_CHANGED",
       });
   }
+  if (operation === "program.setCaptcha") {
+    await lockEntity(client, "program:captcha");
+  }
+  if (operation === "program.setProfilePolicy") {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "program:profile-policy");
+  }
+  if (operation === "program.setSignupField") {
+    const form = signupFormSchema.parse(fields.form);
+    const fieldKey = z.string().parse(fields.field);
+    const fieldDef = SIGNUP_FIELDS[form].find((entry) => entry.key === fieldKey);
+    if (!fieldDef || fieldDef.locked)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "This field is locked or does not exist.",
+      });
+    await lockEntity(client, "signup-fields");
+  }
+  if (operation === "program.setEmailNotifications") {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "email-notifications-setting");
+  }
+  if (operation === "program.setSecondaryEmailBinding" && !options?.prelockedScope) {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "secondary-email-binding-setting");
+  }
+  if (operation === "program.setTimeZone" && !options?.prelockedScope) {
+    await lockNextRecruitment(client);
+  }
+  if (operation === "program.setFeaturePending" && !options?.prelockedScope) {
+    const featureKey = z.nativeEnum(ProgramFeatureKey).parse(fields.key);
+    if (featureKey === "QUARTER_SYSTEM") await lockNextRecruitment(client);
+    else await lockEntity(client, "program:period");
+  }
+  if (operation === "program.setSignupWindow" && !options?.prelockedScope) {
+    await lockEntity(client, "program:period");
+  }
+  if (operation === "student.decideAppeal") {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
+    const { lockCorrectionAssignments } =
+      await import("./recovery/adapters/correction-state");
+    await lockCorrectionAssignments(client);
+  }
+  if (
+    [
+      "admin.updateAccountProfile",
+      "admin.updateAccountUsername",
+      "admin.updateAccountAcademics",
+      "admin.setUserCanTutor",
+      "admin.setUserCanTranslate",
+      "admin.setMemberships",
+      "admin.setCrewStatus",
+      "admin.suspendUser",
+      "admin.reinstateUser",
+      "departure.setState",
+    ].includes(operation) &&
+    typeof fields.userId === "string"
+  ) {
+    if (!options?.prelockedScope) {
+      if (
+        operation === "admin.updateAccountAcademics" ||
+        operation === "admin.setUserCanTutor" ||
+        operation === "admin.setMemberships" ||
+        operation === "departure.setState"
+      ) {
+        await lockEntity(client, "program:period");
+      }
+      await lockUsernameNamespace(client);
+      if (operation === "admin.setMemberships")
+        await lockEntity(client, "program:leadership");
+      await lockEntity(client, `account-profile:${fields.userId}`);
+      await client.$queryRaw`SELECT id FROM "User" WHERE id = ${fields.userId} FOR UPDATE`;
+    }
+    if (operation === "admin.updateAccountAcademics") {
+      const term = await client.term.findFirst({
+        where: { active: true },
+        select: { schoolYear: true },
+      });
+      if (fields.status === "REPORTED" && !term) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "PROFILE_NO_CURRENT_YEAR",
+        });
+      }
+      if (
+        fields.expectedSchoolYear !== undefined &&
+        fields.expectedSchoolYear !== (term?.schoolYear ?? null)
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "PROFILE_PROGRAM_YEAR_CHANGED",
+        });
+      }
+      const currentUser = await client.user.findUnique({
+        where: { id: fields.userId },
+        select: {
+          profileVersion: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      if (currentUser?.mergedIntoId || currentUser?.recoveryVoidedAt) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Cannot update academics for a retired or recovery-voided account.",
+        });
+      }
+      if (
+        typeof fields.expectedProfileVersion === "number" &&
+        currentUser?.profileVersion !== fields.expectedProfileVersion
+      ) {
+        staleConflict();
+      }
+    } else if (operation === "admin.setCrewStatus") {
+      const currentUser = await client.user.findUnique({
+        where: { id: fields.userId },
+        select: {
+          crewStatus: true,
+          profileVersion: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      if (currentUser?.mergedIntoId || currentUser?.recoveryVoidedAt) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Retired or voided accounts cannot be modified.",
+        });
+      }
+      if (
+        (typeof fields.expectedProfileVersion === "number" &&
+          currentUser?.profileVersion !== fields.expectedProfileVersion) ||
+        (fields.expectedStatus !== undefined &&
+          currentUser?.crewStatus !== fields.expectedStatus)
+      ) {
+        staleConflict();
+      }
+    } else if (
+      operation === "admin.suspendUser" ||
+      operation === "admin.reinstateUser"
+    ) {
+      const currentUser = await client.user.findUnique({
+        where: { id: fields.userId },
+        select: {
+          profileVersion: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          role: true,
+        },
+      });
+      if (currentUser?.mergedIntoId || currentUser?.recoveryVoidedAt) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            operation === "admin.suspendUser"
+              ? "Cannot suspend a retired or recovery-voided account."
+              : "Cannot reinstate a retired or recovery-voided account.",
+        });
+      }
+      if (
+        typeof fields.expectedProfileVersion === "number" &&
+        currentUser?.profileVersion !== fields.expectedProfileVersion
+      ) {
+        staleConflict();
+      }
+      if (
+        operation === "admin.suspendUser" &&
+        currentUser &&
+        currentUser.role !== "VIEWER"
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Only viewer (VIEWER) accounts can be suspended.",
+        });
+      }
+    } else if (typeof fields.expectedProfileVersion === "number") {
+      const currentUser = await client.user.findUnique({
+        where: { id: fields.userId },
+        select: { profileVersion: true },
+      });
+      if (currentUser?.profileVersion !== fields.expectedProfileVersion) {
+        staleConflict();
+      }
+    }
+  }
+  if (
+    operation === "admin.decideAppeal" &&
+    typeof fields.expectedAuthorityRevision === "number"
+  ) {
+    const { lockAccountAppealDecisionReview, parseAccountAppealDecisionReview } =
+      await import("./account-appeals");
+    if (options?.prelockedScope) {
+      await lockAccountAppealDecisionReview(
+        client,
+        parseAccountAppealDecisionReview(input),
+        actorId,
+        { prelockedProfiles: true },
+      );
+    } else {
+      await lockAccountAppealDecisionReview(
+        client,
+        parseAccountAppealDecisionReview(input),
+      );
+    }
+  }
+  if (operation === "admin.setApplicationInvalidity" && typeof fields.id === "string") {
+    await lockUsernameNamespace(client);
+    const { lockApplicationReview } = await import("./request-invalidity");
+    await lockApplicationReview(client, fields.id);
+    const app = await client.tutorApplication.findUnique({
+      where: { id: fields.id },
+      select: { invalidityVersion: true },
+    });
+    if (!app) throw new TRPCError({ code: "NOT_FOUND" });
+    if (
+      typeof fields.expectedInvalidityVersion === "number" &&
+      app.invalidityVersion !== fields.expectedInvalidityVersion
+    ) {
+      staleConflict();
+    }
+  }
+  if (operation === "admin.setSignupInvalidity" && typeof fields.id === "string") {
+    await lockUsernameNamespace(client);
+    const { lockLegacySignupReview } = await import("./request-invalidity");
+    await lockLegacySignupReview(client, fields.id);
+    const tutee = await client.tutee.findUnique({
+      where: { id: fields.id },
+      select: { id: true },
+    });
+    if (!tutee) throw new TRPCError({ code: "NOT_FOUND" });
+    const review = await client.tuteeRequestInvalidity.findUnique({
+      where: { tuteeId: fields.id },
+      select: { invalidityVersion: true },
+    });
+    if (
+      typeof fields.expectedInvalidityVersion === "number" &&
+      (review?.invalidityVersion ?? 0) !== fields.expectedInvalidityVersion
+    ) {
+      staleConflict();
+    }
+  }
+  if (
+    operation === "studentWorkflow.setRequestInvalidity" &&
+    typeof fields.id === "string"
+  ) {
+    await lockEntity(client, "program:period");
+    await lockUsernameNamespace(client);
+    const initial = await client.studentSurvey.findUnique({
+      where: { id: fields.id },
+      select: { id: true, email: true },
+    });
+    if (!initial) throw new TRPCError({ code: "NOT_FOUND" });
+    const { lockStudentRequestReview } = await import("./request-invalidity");
+    await lockStudentRequestReview(client, initial);
+    const survey = await client.studentSurvey.findUnique({
+      where: { id: fields.id },
+      select: { invalidityVersion: true },
+    });
+    if (!survey) throw new TRPCError({ code: "NOT_FOUND" });
+    if (
+      typeof fields.expectedInvalidityVersion === "number" &&
+      survey.invalidityVersion !== fields.expectedInvalidityVersion
+    ) {
+      staleConflict();
+    }
+  }
+  if (
+    operation === "studentWorkflow.resolveSignupAppeal" &&
+    typeof fields.id === "string"
+  ) {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const first = await client.studentSignupAppeal.findUnique({
+      where: { id: fields.id },
+      select: { id: true, surveyId: true },
+    });
+    if (!first) throw new TRPCError({ code: "NOT_FOUND" });
+    const initialSurvey = await client.studentSurvey.findUnique({
+      where: { id: first.surveyId },
+      select: { id: true, email: true },
+    });
+    if (initialSurvey) {
+      const { lockStudentRequestReview } = await import("./request-invalidity");
+      await lockStudentRequestReview(client, initialSurvey);
+    }
+    if (typeof fields.expectedInvalidityVersion === "number") {
+      const [appeal, survey] = await Promise.all([
+        client.studentSignupAppeal.findUnique({
+          where: { id: fields.id },
+          select: { state: true, invalidityVersion: true },
+        }),
+        client.studentSurvey.findUnique({
+          where: { id: first.surveyId },
+          select: { invalidatedAt: true, invalidityVersion: true },
+        }),
+      ]);
+      if (
+        !appeal ||
+        !survey ||
+        appeal.state !== "PENDING" ||
+        !survey.invalidatedAt ||
+        survey.invalidityVersion !== fields.expectedInvalidityVersion ||
+        appeal.invalidityVersion !== survey.invalidityVersion
+      ) {
+        throw new TRPCError({ code: "CONFLICT" });
+      }
+    }
+  }
+  if (
+    (operation === "studentWorkflow.headEditSignup" ||
+      operation === "studentWorkflow.headUnassign") &&
+    typeof fields.id === "string"
+  ) {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const initial = await client.studentSurvey.findUnique({
+      where: { id: fields.id },
+      select: { id: true, email: true },
+    });
+    if (!initial) throw new TRPCError({ code: "NOT_FOUND" });
+    const { lockStudentRequestReview } = await import("./request-invalidity");
+    await lockStudentRequestReview(client, initial);
+    const survey = await client.studentSurvey.findUnique({
+      where: { id: fields.id },
+      select: { currentVersion: true, intakeTermId: true },
+    });
+    if (!survey) throw new TRPCError({ code: "NOT_FOUND" });
+    if (
+      typeof fields.expectedVersion === "number" &&
+      survey.currentVersion !== fields.expectedVersion
+    ) {
+      staleConflict();
+    }
+    if (operation === "studentWorkflow.headEditSignup") {
+      const answers =
+        fields.answers &&
+        typeof fields.answers === "object" &&
+        !Array.isArray(fields.answers)
+          ? (fields.answers as Record<string, unknown>)
+          : null;
+      if (
+        typeof answers?.expectedTermId === "string" &&
+        answers.expectedTermId.length > 0 &&
+        survey.intakeTermId !== answers.expectedTermId
+      ) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "admin.updatePairing" && typeof fields.id === "string") {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const { lockPlannedRoomSchedule } = await import("./room-bookings");
+    await lockPlannedRoomSchedule(client);
+    if (typeof fields.expectedRoomVersion === "number") {
+      const pairing = await client.pairing.findUnique({
+        where: { id: fields.id },
+        select: { roomVersion: true },
+      });
+      if (pairing?.roomVersion !== fields.expectedRoomVersion) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This pairing changed. Reload it before saving your schedule or room choice.",
+        });
+      }
+    }
+  }
+  if (
+    operation === "corrections.correctAttendance" &&
+    typeof fields.id === "string"
+  ) {
+    if (!options?.prelockedScope) {
+      const { lockAttendanceSchedule } = await import("./attendance-schedule");
+      await lockAttendanceSchedule(client);
+    }
+    const selected = await client.session.findUnique({
+      where: { id: fields.id },
+      select: { id: true, mergeGroupId: true },
+    });
+    const primaryId = selected?.mergeGroupId ?? fields.id;
+    await lockEntity(client, `attendance-correction:${primaryId}`);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const primary = await client.session.findUnique({
+        where: { id: primaryId },
+        select: { updatedAt: true },
+      });
+      if (!primary || toTimestampMs(primary.updatedAt) !== expectedTime) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Attendance changed. Reload before correcting it.",
+        });
+      }
+    }
+  }
+  if (
+    operation === "corrections.correctPatrol" &&
+    typeof fields.id === "string"
+  ) {
+    if (!options?.prelockedScope) {
+      const { lockAttendanceSchedule } = await import("./attendance-schedule");
+      await lockAttendanceSchedule(client);
+    }
+    const author = await client.patrol.findUnique({
+      where: { id: fields.id },
+      select: { crewUserId: true },
+    });
+    if (author && !options?.prelockedScope) {
+      const { lockPatrolCreditOwner } = await import("./crew/patrol-credit");
+      await lockPatrolCreditOwner(client, author.crewUserId, true);
+    }
+    await lockEntity(client, `patrol:${fields.id}`);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const patrol = await client.patrol.findUnique({
+        where: { id: fields.id },
+        select: { updatedAt: true },
+      });
+      if (!patrol || toTimestampMs(patrol.updatedAt) !== expectedTime) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Patrol changed. Reload before correcting it.",
+        });
+      }
+    }
+  }
+  if (operation === "admin.reviewCard" && typeof fields.id === "string") {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
+    const { lockCorrectionAssignments } =
+      await import("./recovery/adapters/correction-state");
+    await lockCorrectionAssignments(client);
+    const cardMeta = await client.disciplinaryCard.findUnique({
+      where: { id: fields.id },
+      select: { tuteeId: true },
+    });
+    if (cardMeta) await lockTuteeReviewAndEntity(client, cardMeta.tuteeId);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const card = await client.disciplinaryCard.findUnique({
+        where: { id: fields.id },
+        select: { updatedAt: true },
+      });
+      if (!card || toTimestampMs(card.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "admin.updateTutor" && typeof fields.id === "string") {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+      const linked =
+        typeof client.user?.findFirst === "function"
+          ? await client.user.findFirst({
+              where: {
+                tutorId: fields.id,
+                mergedIntoId: null,
+                recoveryVoidedAt: null,
+              },
+              select: { id: true },
+            })
+          : null;
+      if (linked) {
+        const { lockAccountProfile } = await import("./account-profile-lock");
+        await lockAccountProfile(client, linked.id);
+      }
+    }
+    const { lockPlannedRoomSchedule } = await import("./room-bookings");
+    await lockPlannedRoomSchedule(client);
+    await lockEntity(client, `tutor:${fields.id}`);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const tutor = await client.tutor.findUnique({
+        where: { id: fields.id },
+        select: { updatedAt: true },
+      });
+      if (!tutor || toTimestampMs(tutor.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "admin.updateTutee" && typeof fields.id === "string") {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+      const linked =
+        typeof client.user?.findFirst === "function"
+          ? await client.user.findFirst({
+              where: {
+                studentId: fields.id,
+                mergedIntoId: null,
+                recoveryVoidedAt: null,
+              },
+              select: { id: true },
+            })
+          : null;
+      if (linked) {
+        const { lockAccountProfile } = await import("./account-profile-lock");
+        await lockAccountProfile(client, linked.id);
+      }
+    }
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const { lockPlannedRoomSchedule } = await import("./room-bookings");
+    await lockPlannedRoomSchedule(client);
+    const signup =
+      typeof client.studentSurvey?.findUnique === "function"
+        ? await client.studentSurvey.findUnique({
+            where: { tuteeId: fields.id },
+            select: { id: true, email: true },
+          })
+        : null;
+    if (signup) {
+      const { lockStudentRequestReview } = await import("./request-invalidity");
+      await lockStudentRequestReview(client, signup);
+    }
+    await lockEntity(client, `tutee:${fields.id}`);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const tutee = await client.tutee.findUnique({
+        where: { id: fields.id },
+        select: { updatedAt: true },
+      });
+      if (!tutee || toTimestampMs(tutee.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
+  if (
+    operation === "admin.assignTuteeToTutor" &&
+    typeof fields.tuteeId === "string"
+  ) {
+    await lockEntity(client, "program:period");
+    await lockUsernameNamespace(client);
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    await lockEntity(client, `tutee:${fields.tuteeId}`);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const tutee = await client.tutee.findUnique({
+        where: { id: fields.tuteeId },
+        select: { updatedAt: true },
+      });
+      if (!tutee || toTimestampMs(tutee.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "admin.assignSignup" && typeof fields.tuteeId === "string") {
+    await lockEntity(client, "program:period");
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const { lockLegacySignupReview, lockStudentRequestReview } =
+      await import("./request-invalidity");
+    const signup =
+      typeof client.studentSurvey?.findUnique === "function"
+        ? await client.studentSurvey.findUnique({
+            where: { tuteeId: fields.tuteeId },
+            select: { id: true, email: true },
+          })
+        : null;
+    if (signup) await lockStudentRequestReview(client, signup);
+    else await lockLegacySignupReview(client, fields.tuteeId);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const tutee = await client.tutee.findUnique({
+        where: { id: fields.tuteeId },
+        select: { status: true, updatedAt: true },
+      });
+      if (
+        tutee?.status !== "PENDING" ||
+        toTimestampMs(tutee.updatedAt) !== expectedTime
+      ) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "admin.setTuteeStatus" && typeof fields.id === "string") {
+    await lockEntity(client, "program:period");
+    await lockUsernameNamespace(client);
+    const { lockCorrectionAssignments } =
+      await import("./recovery/adapters/correction-state");
+    await lockCorrectionAssignments(client);
+    await lockTuteeReviewAndEntity(client, fields.id);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const tutee = await client.tutee.findUnique({
+        where: { id: fields.id },
+        select: { updatedAt: true },
+      });
+      if (!tutee || toTimestampMs(tutee.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
+  if (operation === "admin.declineSignup" && typeof fields.id === "string") {
+    await lockEntity(client, "program:period");
+    await lockUsernameNamespace(client);
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
+    const { lockSessionPlanning } = await import("./session-planning");
+    await lockSessionPlanning(client);
+    const { lockLegacySignupReview } = await import("./request-invalidity");
+    await lockLegacySignupReview(client, fields.id);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const tutee = await client.tutee.findUnique({
+        where: { id: fields.id },
+        select: { updatedAt: true },
+      });
+      if (!tutee || toTimestampMs(tutee.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
+  if (
+    (operation === "admin.assignInterviewers" ||
+      operation === "tutor.decideInterview") &&
+    typeof fields.applicationId === "string"
+  ) {
+    await lockUsernameNamespace(client);
+    const { lockApplicationReview } = await import("./request-invalidity");
+    await lockApplicationReview(client, fields.applicationId);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const app = await client.tutorApplication.findUnique({
+        where: { id: fields.applicationId },
+        select: { updatedAt: true },
+      });
+      if (!app || toTimestampMs(app.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
+  if (
+    operation === "admin.setApplicationStatus" &&
+    typeof fields.id === "string"
+  ) {
+    await lockUsernameNamespace(client);
+    const { lockApplicationReview } = await import("./request-invalidity");
+    await lockApplicationReview(client, fields.id);
+    if (fields.expectedUpdatedAt !== undefined) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const app = await client.tutorApplication.findUnique({
+        where: { id: fields.id },
+        select: { updatedAt: true },
+      });
+      if (!app || toTimestampMs(app.updatedAt) !== expectedTime) {
+        staleConflict();
+      }
+    }
+  }
   if (operation === "admin.updateTimeSlot" && includeAuthorityContext) {
     const { lockAttendanceSchedule } = await import("./attendance-schedule");
     await lockAttendanceSchedule(client, true);
+  }
+  if (operation === "messaging.setPermission") {
+    const target = fields.target as
+      | { type?: unknown; role?: unknown; userId?: unknown }
+      | undefined;
+    const scope =
+      target?.type === "ROLE" && typeof target.role === "string"
+        ? `ROLE:${target.role}`
+        : target?.type === "USER" && typeof target.userId === "string"
+          ? `USER:${target.userId}`
+          : null;
+    if (scope) {
+      await lockEntity(client, `message-permission:${scope}`);
+      if (fields.expectedUpdatedAt !== undefined) {
+        const expectedMs =
+          fields.expectedUpdatedAt === null
+            ? null
+            : z.coerce.date().parse(fields.expectedUpdatedAt).getTime();
+        const current = await client.messagePermission.findUnique({
+          where: { scope },
+          select: { updatedAt: true },
+        });
+        const actualMs = current ? toTimestampMs(current.updatedAt) : null;
+        if (actualMs !== expectedMs) {
+          staleConflict();
+        }
+      }
+    }
   }
   if (operation === "messaging.moderate") {
     // Review authority does not grant access to legacy private deliveries. Reject before
@@ -769,11 +2178,20 @@ export async function proposalTargets(
   if (operation === "historicalAcademics.correctBatch") {
     const { ticket, ...proposal } = historicalApplyInput.parse(input);
     verifyHistoricalPreview(proposal, ticket);
-    await lockHistoricalCorrections(client, proposal);
+    if (options?.prelockedScope) {
+      await lockHistoricalCorrections(client, proposal, actorId, {
+        prelockedProfiles: true,
+      });
+    } else {
+      await lockHistoricalCorrections(client, proposal, actorId);
+    }
     // Save exact named before/after records, original evidence and ownership. Rebuilding
     // this snapshot during approval rejects drift before any correction is appended.
     return capturedTargets({
-      historicalAcademics: await previewHistoricalCorrections(client, proposal),
+      historicalAcademics: await previewHistoricalCorrectionsInTransaction(
+        client,
+        proposal,
+      ),
       ...(includeAuthorityContext
         ? { authorityContext: await authoritySnapshot(client) }
         : {}),
@@ -854,10 +2272,23 @@ export async function proposalTargets(
   if (
     ["admin.setPairingRoom", "admin.retryRoomAllocation"].includes(operation)
   ) {
+    await lockEntity(client, "program:period");
+    const { lockPlannedRoomSchedule } = await import("./room-bookings");
+    await lockPlannedRoomSchedule(client);
     const selected = await client.pairing.findUnique({
       where: { id: z.string().parse(fields.id) },
-      select: { groupId: true },
+      select: { groupId: true, roomVersion: true },
     });
+    if (
+      typeof fields.expectedRoomVersion === "number" &&
+      selected?.roomVersion !== fields.expectedRoomVersion
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "This pairing changed. Reload it before saving your schedule or room choice.",
+      });
+    }
     if (selected?.groupId) {
       const members = await client.pairing.findMany({
         where: { groupId: selected.groupId },
@@ -869,10 +2300,44 @@ export async function proposalTargets(
     }
   }
   if (operation === "admin.autoAssignUnassignedRooms") {
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+    }
+    const { lockPlannedRoomSchedule } = await import("./room-bookings");
+    await lockPlannedRoomSchedule(client);
     const selected = await client.pairing.findMany({
       where: { id: { in: [...(ids.get("Pairing") ?? [])] } },
-      select: { groupId: true },
+      select: { id: true, groupId: true, roomVersion: true },
     });
+    if (Array.isArray(fields.targets)) {
+      const byId = new Map(selected.map((row) => [row.id, row]));
+      for (const rawTarget of fields.targets) {
+        if (!rawTarget || typeof rawTarget !== "object") continue;
+        const target = rawTarget as {
+          id?: unknown;
+          expectedRoomVersion?: unknown;
+        };
+        if (typeof target.id !== "string") continue;
+        const live = byId.get(target.id);
+        if (!live) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Pairings or room assignments changed. Reload before assigning rooms.",
+          });
+        }
+        if (
+          typeof target.expectedRoomVersion === "number" &&
+          live.roomVersion !== target.expectedRoomVersion
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This pairing changed. Reload it before saving your schedule or room choice.",
+          });
+        }
+      }
+    }
     const groupIds = [
       ...new Set(selected.flatMap((row) => (row.groupId ? [row.groupId] : []))),
     ];
@@ -953,7 +2418,16 @@ export async function proposalTargets(
       ids.set("Tutee", new Set([review.legacyTuteeId]));
     if (fields.approve === true && review?.kind === "STUDENT_ABORT") {
       const { lockQuarterWithdrawalScope } = await import("./student-quarter-withdrawal");
-      const scope = await lockQuarterWithdrawalScope(client, { reviewId: review.id });
+      let scope;
+      if (options?.prelockedScope) {
+        scope = await lockQuarterWithdrawalScope(
+          client,
+          { reviewId: review.id },
+          { prelockedProfiles: true },
+        );
+      } else {
+        scope = await lockQuarterWithdrawalScope(client, { reviewId: review.id });
+      }
       // Capture the complete consequence while the same scope locks protect
       // proposal creation and replay. A pre-upgrade proposal lacks this
       // evidence and must be reviewed again before a wider decision.
@@ -1036,15 +2510,87 @@ export async function proposalTargets(
       orderBy: [{ programOrder: "asc" }, { name: "asc" }, { id: "asc" }],
       select: { id: true, name: true, programOrder: true },
     });
+  if (
+    operation === "admin.updateRoom" &&
+    typeof fields.id === "string" &&
+    typeof fields.expectedName === "string"
+  ) {
+    const { lockProgramRooms } = await import("./room-order");
+    await lockProgramRooms(client);
+    const room = await client.room.findUnique({
+      where: { id: fields.id },
+      select: { name: true },
+    });
+    if (room?.name !== fields.expectedName) staleConflict();
+  }
+  if (
+    operation === "admin.updateRoomUnavailability" &&
+    typeof fields.id === "string" &&
+    fields.expectedBlock &&
+    typeof fields.expectedBlock === "object"
+  ) {
+    const { lockPlannedRoomSchedule } = await import("./room-bookings");
+    await lockPlannedRoomSchedule(client);
+    const expectedBlock = z
+      .object({
+        dayOfWeek: z.number().int().min(1).max(7),
+        startMin: z.number().int().min(0).max(1439),
+        endMin: z.number().int().min(1).max(1440),
+        reason: z.string().nullable(),
+      })
+      .parse(fields.expectedBlock);
+    const block = await client.roomUnavailability.findUnique({
+      where: { id: fields.id },
+      select: { dayOfWeek: true, startMin: true, endMin: true, reason: true },
+    });
+    if (!block) {
+      staleConflict();
+    }
+    if (
+      block.dayOfWeek !== expectedBlock.dayOfWeek ||
+      block.startMin !== expectedBlock.startMin ||
+      block.endMin !== expectedBlock.endMin ||
+      (block.reason ?? null) !== (expectedBlock.reason ?? null)
+    ) {
+      staleConflict();
+    }
+  }
   if (includeAuthorityContext) {
     // A versioned marker lets old immutable requests keep their original fingerprint.
     // Global settings and the complete period matter even for operations with no row ID.
     targets.authorityContext = await authoritySnapshot(client);
   }
   if (primary === "StudentAppeal") {
-    const appeal = await client.studentAppeal.findUnique({
-      where: { id: z.string().parse(fields.id) },
+    const appealId = z.string().parse(fields.id);
+    let appeal = await client.studentAppeal.findUnique({
+      where: { id: appealId },
     });
+    if (operation === "student.decideAppeal" && appeal) {
+      await lockTuteeReviewAndEntity(client, appeal.studentId);
+      appeal = await client.studentAppeal.findUnique({
+        where: { id: appealId },
+      });
+    }
+    if (
+      operation === "student.decideAppeal" &&
+      fields.expectedUpdatedAt !== undefined
+    ) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      const liveTime =
+        appeal?.updatedAt instanceof Date
+          ? appeal.updatedAt.getTime()
+          : appeal?.updatedAt
+            ? new Date(String(appeal.updatedAt)).getTime()
+            : null;
+      if (appeal?.state !== "PENDING" || liveTime !== expectedTime)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This appeal was already reviewed. Refresh the page.",
+        });
+    }
     if (appeal) {
       ids.set("DisciplinaryCard", new Set([appeal.cardId]));
       ids.set("Tutee", new Set([appeal.studentId]));
@@ -1060,17 +2606,106 @@ export async function proposalTargets(
     for (const row of rows) tutees.add(row.tuteeId);
     ids.set("Tutee", tutees);
   }
-  if (primary === "ProgramSettings")
-    targets.programSettings = await client.programSettings.findUnique({
+  if (primary === "ProgramSettings") {
+    const settings = await client.programSettings.findUnique({
       where: { id: "program" },
     });
-  if (primary === "ProgramFeature")
-    targets.programFeature = await client.programFeature.findMany({
-      where: { key: z.nativeEnum(ProgramFeatureKey).parse(fields.key) },
-      omit: { revision: true },
-    });
-  if (primary === "Term")
-    targets.term = await client.term.findFirst({
+    if (
+      operation === "program.setCaptcha" &&
+      typeof fields.expectedVersion === "number" &&
+      (settings?.captchaVersion ?? 0) !== fields.expectedVersion
+    ) {
+      throw new TRPCError({ code: "CONFLICT", message: "CAPTCHA_CHANGED" });
+    }
+    if (
+      operation === "program.setProfilePolicy" &&
+      fields.expectedPolicy !== undefined
+    ) {
+      const expectedPolicy = profilePolicySchema.parse(fields.expectedPolicy);
+      const beforePolicy = {
+        requireLatinNames: true,
+        requireLatinLegalNames: false,
+        usePreferredNames: settings?.usePreferredNames ?? true,
+        showAlternateNames: settings?.showAlternateNames ?? false,
+        offeredGrades: settings?.offeredGrades ?? [...ALL_GRADES],
+      };
+      if (JSON.stringify(beforePolicy) !== JSON.stringify(expectedPolicy))
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "PROFILE_POLICY_CHANGED",
+        });
+    }
+    if (
+      operation === "program.setSignupField" &&
+      typeof fields.expectedState === "string"
+    ) {
+      const form = signupFormSchema.parse(fields.form);
+      const fieldKey = z.string().parse(fields.field);
+      const currentState = signupSettings(settings?.signupFields)[form][fieldKey];
+      if (currentState !== fields.expectedState)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "The field changed. Reload settings and try again.",
+        });
+    }
+    if (
+      operation === "program.setEmailNotifications" &&
+      typeof fields.expectedEnabled === "boolean" &&
+      (settings?.emailNotificationsEnabled ?? false) !== fields.expectedEnabled
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "The setting changed. Reload and try again.",
+      });
+    }
+    if (
+      operation === "program.setSecondaryEmailBinding" &&
+      typeof fields.expectedEnabled === "boolean" &&
+      (settings?.secondaryEmailBindingEnabled ?? true) !==
+        fields.expectedEnabled
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "The setting changed. Reload and try again.",
+      });
+    }
+    if (
+      operation === "program.setTimeZone" &&
+      typeof fields.expectedTimeZone === "string" &&
+      (settings?.timeZone ?? DEFAULT_TIME_ZONE) !== fields.expectedTimeZone
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "The program time zone changed. Reload and review the latest setting.",
+      });
+    }
+    targets.programSettings = settings;
+  }
+  if (primary === "ProgramFeature") {
+    const featureKey = z.nativeEnum(ProgramFeatureKey).parse(fields.key);
+    if (
+      operation === "program.setFeaturePending" &&
+      typeof fields.expectedRevision === "number"
+    ) {
+      const rows = await client.programFeature.findMany({
+        where: { key: featureKey },
+      });
+      if ((rows[0]?.revision ?? 0) !== fields.expectedRevision) {
+        staleConflict();
+      }
+      targets.programFeature = rows.map(
+        ({ revision: _revision, ...row }) => row,
+      );
+    } else {
+      targets.programFeature = await client.programFeature.findMany({
+        where: { key: featureKey },
+        omit: { revision: true },
+      });
+    }
+  }
+  if (primary === "Term") {
+    const active = await client.term.findFirst({
       where: { active: true },
       orderBy: { createdAt: "desc" },
       omit: {
@@ -1081,6 +2716,24 @@ export async function proposalTargets(
         continuationQuarterTransition: true,
       },
     });
+    if (operation === "program.setSignupWindow") {
+      if (!active)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "Create an active program period first.",
+        });
+      if (
+        typeof fields.expectedTermId === "string" &&
+        fields.expectedTermId.length > 0 &&
+        active.id !== fields.expectedTermId
+      )
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "The program period changed. Reload before saving.",
+        });
+    }
+    targets.term = active;
+  }
   if (operation === "messaging.restrict")
     targets.restriction = await client.messageRestriction.findUnique({
       where: { userId: z.string().parse(fields.userId) },
@@ -1093,10 +2746,21 @@ export async function proposalTargets(
     targets.messagePermissions = await client.messagePermission.findMany({
       orderBy: { scope: "asc" },
     });
-  if (operation === "departure.setState")
-    targets.departure = await client.schoolDeparture.findUnique({
+  if (operation === "departure.setState") {
+    const departure = await client.schoolDeparture.findUnique({
       where: { userId: z.string().parse(fields.userId) },
     });
+    if (
+      typeof fields.expectedRevision === "number" &&
+      (departure?.revision ?? 0) !== fields.expectedRevision
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Departure changed. Reload and review the current record.",
+      });
+    }
+    targets.departure = departure;
+  }
   if (operation === "admin.updateAccountAcademics")
     targets.academic = await client.academicProfile.findUnique({
       where: { userId: z.string().parse(fields.userId) },
@@ -1174,20 +2838,65 @@ export async function proposalTargets(
             : { date: z.string().parse(fields.date) },
       orderBy: { date: "asc" },
     });
-  if (primary === "StudentSettings")
-    targets.settings = await client.studentSettings.findMany({
+  if (primary === "StudentSettings") {
+    if (operation === "student.setFeedbackSettings") {
+      await lockEntity(client, "student-settings:program");
+    }
+    const settingsRows = await client.studentSettings.findMany({
       where: { id: "program" },
     });
+    if (
+      operation === "student.setFeedbackSettings" &&
+      typeof fields.expectedShare === "boolean"
+    ) {
+      const currentShare = settingsRows[0]?.shareFeedbackWithTutors ?? false;
+      if (currentShare !== fields.expectedShare)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "The setting changed. Reload and try again.",
+        });
+    }
+    targets.settings = settingsRows;
+  }
   // Review the content a translation decision will publish, including its live destination.
   if (primary === "TranslationDraft") {
+    const draftId = z.string().parse(fields.id);
+    if (operation === "translationReview.decide") {
+      await lockEntity(client, "translation:destinations");
+      await lockEntity(client, `translation:${draftId}`);
+    }
     const draft = await client.translationDraft.findUnique({
-      where: { id: z.string().parse(fields.id) },
+      where: { id: draftId },
     });
+    if (
+      operation === "translationReview.decide" &&
+      fields.expectedUpdatedAt !== undefined
+    ) {
+      const expectedTime = z.coerce
+        .date()
+        .parse(fields.expectedUpdatedAt)
+        .getTime();
+      if (
+        draft?.state !== "PENDING" ||
+        toTimestampMs(draft.updatedAt) !== expectedTime
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This draft changed or was already reviewed.",
+        });
+      }
+    }
     if (draft)
       targets.destination = await proposalTargets(
         client,
         draft.operation,
         superjson.serialize(draft.payload),
+        false,
+        false,
+        undefined,
+        false,
+        false,
+        options,
       );
   }
   // Content editors identify rows by compound keys; include missing rows as empty evidence.
@@ -1209,18 +2918,67 @@ export async function proposalTargets(
       },
       orderBy: { id: "asc" },
     });
-  if (primary === "PolicyDocument")
-    targets.policy = await client.policyDocument.findMany({
-      where: {
-        slug: z.string().parse(fields.slug),
-        locale: z.string().parse(fields.locale),
-      },
+  if (primary === "PolicyDocument") {
+    const slug = z.string().parse(fields.slug);
+    const locale = z.string().parse(fields.locale);
+    if (
+      operation === "admin.upsertPolicy" ||
+      operation === "admin.deletePolicyLocale"
+    ) {
+      await lockEntity(client, `policy:${slug}`);
+    }
+    const policyRows = await client.policyDocument.findMany({
+      where: { slug, locale },
       orderBy: { id: "asc" },
     });
-  if (primary === "PageLayout")
-    targets.layout = await client.pageLayout.findMany({
-      where: { ownerKey: z.string().parse(fields.owner) },
+    if (
+      (operation === "admin.upsertPolicy" ||
+        operation === "admin.deletePolicyLocale") &&
+      fields.expectedUpdatedAt !== undefined
+    ) {
+      const expectedTime =
+        fields.expectedUpdatedAt === null
+          ? null
+          : z.coerce.date().parse(fields.expectedUpdatedAt).getTime();
+      const existing = policyRows[0];
+      const liveTime =
+        existing?.updatedAt instanceof Date
+          ? existing.updatedAt.getTime()
+          : existing?.updatedAt
+            ? new Date(String(existing.updatedAt)).getTime()
+            : null;
+      if (liveTime !== expectedTime) staleConflict();
+    }
+    targets.policy = policyRows;
+  }
+  if (primary === "PageLayout") {
+    const ownerKey = z.string().parse(fields.owner);
+    if (operation === "home.setLayout") {
+      await lockUsernameNamespace(client);
+      await lockEntity(client, `home:layout:${ownerKey}`);
+    }
+    const layoutRows = await client.pageLayout.findMany({
+      where: { ownerKey },
     });
+    if (
+      operation === "home.setLayout" &&
+      fields.expectedUpdatedAt !== undefined
+    ) {
+      const expectedTime =
+        fields.expectedUpdatedAt === null
+          ? null
+          : z.coerce.date().parse(fields.expectedUpdatedAt).getTime();
+      const existing = layoutRows[0];
+      const liveTime = existing ? toTimestampMs(existing.updatedAt) : null;
+      if (liveTime !== expectedTime) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "The page layout changed. Reload before saving.",
+        });
+      }
+    }
+    targets.layout = layoutRows;
+  }
   for (const [table, values] of [...ids.entries()].sort()) {
     // User secrets and audit undo payloads are never proposal evidence.
     let fields =
@@ -1386,23 +3144,110 @@ export function fingerprint(value: unknown) {
     .digest("hex");
 }
 
+const QUEUE_NEXT_RECRUITMENT_OPERATIONS = new Set([
+  "program.prepareNextRecruitment",
+  "admin.refresh",
+  "admin.scheduleRefresh",
+  "admin.cancelRefresh",
+  "program.setTimeZone",
+]);
+
+const QUEUE_PERIOD_LOCK_OPERATIONS = new Set([
+  "recovery.restoreCheckpoint",
+  "recovery.voidAdmission",
+  "schoolHours.save",
+  "program.setSignupWindow",
+  "program.setFeaturePending",
+  "program.setCalendarDay",
+  "program.removeCalendarDay",
+  "student.setCalendarDay",
+  "student.resetCalendarDay",
+  "student.setCalendarHoliday",
+  "student.updateCalendarHoliday",
+  "student.resetCalendarHoliday",
+  "student.decideAppeal",
+  "studentWorkflow.setRequestInvalidity",
+  "studentWorkflow.assign",
+  "studentWorkflow.headEditSignup",
+  "studentWorkflow.headUnassign",
+  "studentWorkflow.resolveReview",
+  "studentWorkflow.resolveSignupAppeal",
+  "admin.updateAccountAcademics",
+  "admin.setUserCanTutor",
+  "admin.setMemberships",
+  "departure.setState",
+  "admin.createPairing",
+  "admin.updatePairing",
+  "admin.deletePairing",
+  "admin.setPairingRoom",
+  "admin.retryRoomAllocation",
+  "admin.autoAssignUnassignedRooms",
+  "admin.assignTuteeToTutor",
+  "admin.assignSignup",
+  "admin.declineSignup",
+  "admin.setSignupInvalidity",
+  "admin.reviewCard",
+  "admin.updateTutor",
+  "admin.updateTutee",
+  "admin.deleteTutee",
+  "admin.requeueTutorTutees",
+  "admin.cancelTuteeOptOut",
+  "admin.reinstateTutee",
+  "admin.setTuteeStatus",
+  "admin.decideSessionFlag",
+  "admin.createMeeting",
+  "admin.deleteMeeting",
+  "admin.recordMeetingAttendance",
+  "admin.createAdjustment",
+  "admin.decideTutorRequest",
+  "admin.decideCrewRequest",
+  "admin.deleteTimeSlot",
+]);
+
+const QUEUE_ACCOUNT_PROFILE_USER_ID_OPERATIONS = new Set([
+  "admin.updateAccountProfile",
+  "admin.updateAccountUsername",
+  "admin.updateAccountAcademics",
+  "admin.setUserCanTutor",
+  "admin.setUserCanTranslate",
+  "admin.setMemberships",
+  "admin.setUserRole",
+  "admin.setCrewStatus",
+  "admin.suspendUser",
+  "admin.reinstateUser",
+  "departure.setState",
+]);
+
+const QUEUE_LEADERSHIP_OPERATIONS = new Set([
+  "admin.setMemberships",
+  "admin.setUserRole",
+  "admin.suspendUser",
+  "admin.reinstateUser",
+  "admin.decideAppeal",
+]);
+
+const QUEUE_ASSIGNMENT_OPERATIONS = new Set([
+  "admin.createPairing",
+  "admin.updatePairing",
+  "admin.assignSignup",
+  "admin.assignTuteeToTutor",
+  "studentWorkflow.assign",
+]);
+
 export async function queueProposal(
   session: Session,
   operation: string,
   input: unknown,
-  options: { participantSelfService?: boolean } = {},
+  options: { participantSelfService?: boolean; prelockedScope?: boolean } = {},
 ) {
-  // Identity challenges belong to the acting reviewer, never to persisted/requester payloads.
-  if (operation === "admin.setMemberships") {
-    const value = z
-      .object({ userId: z.string(), membership: z.unknown() })
-      .parse(input);
-    input = value;
-  }
   const payload = await parseProposal(operation, input);
   const value: unknown = superjson.deserialize(
     payload as unknown as Parameters<typeof superjson.deserialize>[0],
   );
+  const valueFields =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
   const identityCorrection =
     operation === "admin.correctApplicationIdentity"
       ? applicationIdentityCorrectionInput.parse(value)
@@ -1415,7 +3260,15 @@ export async function queueProposal(
     operation === "tutor.decideInterview"
       ? z.object({ applicationId: z.string(), accept: z.boolean() }).parse(value)
       : null;
-  return inTransaction(db, async (tx) => {
+  const requiresRepeatableRead =
+    operation === "recovery.restoreCheckpoint" ||
+    operation === "recovery.voidAdmission";
+  return inTransaction(
+    db,
+    async (tx) => {
+    // Enforce canonical lock ordering before reading actor or acquiring domain/proposal locks:
+    // [attendance-schedule] -> [program:period / next-recruitment] -> username-namespace ->
+    // [setting / leadership / account-profile:* barriers] -> sorted User row locks -> domain/proposal locks.
     if (operation === "admin.deleteAdjustment") {
       const deletion = z.object({ id: z.string().min(1) }).parse(value);
       // Retain fresh ownership through capture/commit, before the proposal lock.
@@ -1444,11 +3297,17 @@ export async function queueProposal(
             message: "Admin access required.",
           });
       });
-    }
-    if (interviewCompletion) {
+    } else if (operation === "admin.updateTimeSlot") {
+      // Capture both requested authority and attendance after any in-flight writer
+      // has committed, under the same locks that protect the eventual application.
+      const { lockAttendanceApproval, lockAttendanceApprovalTarget } =
+        await import("./attendance-approval");
+      await lockAttendanceApproval(tx, operation, [session.user.id]);
+      await lockAttendanceApprovalTarget(tx, operation, value);
+    } else if (interviewCompletion) {
       // Source evidence cannot change between classification and immutable
-      // proposal capture. Match the writer's namespace-before-application order
-      // before taking the proposal fingerprint lock, and retain both to commit.
+      // proposal capture. Match the writer's namespace -> User FOR SHARE -> application
+      // order before taking the proposal fingerprint lock, and retain all to commit.
       try {
         await lockUsernameNamespace(tx);
       } catch (cause) {
@@ -1463,6 +3322,7 @@ export async function queueProposal(
           });
         throw cause;
       }
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
       const { lockApplicationReview } = await import("./request-invalidity");
       await lockApplicationReview(tx, interviewCompletion.applicationId);
       if (
@@ -1476,38 +3336,133 @@ export async function queueProposal(
           message:
             "This interview service is already recorded. Retry against the current evidence to read its receipt.",
         });
-    }
-    if (interviewDecision) {
-      // Match tutor.decideInterview's namespace-before-application lock order
-      // before taking the proposal lock so terminal decisions cannot be queued.
-      await lockUsernameNamespace(tx);
-      const { lockApplicationReview } = await import("./request-invalidity");
-      await lockApplicationReview(tx, interviewDecision.applicationId);
-    }
-    if (identityCorrection) {
+    } else if (operation === "tutor.decideInterview") {
+      // Match tutor.decideInterview's namespace -> User FOR SHARE -> catalogue -> application
+      // lock order before taking the proposal lock so terminal decisions cannot be queued.
       await lockUsernameNamespace(tx);
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
-    }
-    // School recipient notifications must not take account rows after holding
-    // the schedule while a delivery admission owns the opposite lock order.
-    if (operation === "schoolHours.save") await lockUsernameNamespace(tx);
-    // Capture whole-quarter withdrawal under the period barrier before
-    // taking the proposal lock, in the same order as replay.
-    if (operation === "studentWorkflow.resolveReview" &&
-        proposalConfirmation(operation, value)?.action === "APPROVE")
-      await lockEntity(tx, "program:period");
-    // Retry/double-click of the same unchanged proposal returns its existing request.
-    await lockEntity(
-      tx,
-      `proposal:${session.user.id}:${operation}:${identityCorrection?.clientKey ?? fingerprint(payload)}`,
-    );
-    if (operation === "admin.updateTimeSlot") {
-      // Capture both requested authority and attendance after any in-flight writer
-      // has committed, under the same locks that protect the eventual application.
-      const { lockAttendanceApproval, lockAttendanceApprovalTarget } =
-        await import("./attendance-approval");
-      await lockAttendanceApproval(tx, operation, [session.user.id]);
-      await lockAttendanceApprovalTarget(tx, operation, value);
+      const { lockCatalogue } = await import("./qualifications");
+      await lockCatalogue(tx);
+      const { lockApplicationReview } = await import("./request-invalidity");
+      await lockApplicationReview(tx, interviewDecision!.applicationId);
+    } else {
+      if (
+        operation === "corrections.correctAttendance" ||
+        operation === "corrections.correctPatrol"
+      ) {
+        const { lockAttendanceSchedule } = await import("./attendance-schedule");
+        await lockAttendanceSchedule(tx);
+      }
+      if (
+        QUEUE_NEXT_RECRUITMENT_OPERATIONS.has(operation) ||
+        (operation === "program.setFeaturePending" &&
+          valueFields.key === "QUARTER_SYSTEM")
+      ) {
+        await lockNextRecruitment(tx);
+      } else if (QUEUE_PERIOD_LOCK_OPERATIONS.has(operation)) {
+        await lockEntity(tx, "program:period");
+      }
+      await lockUsernameNamespace(tx);
+      if (
+        operation === "program.setProfilePolicy" ||
+        operation === "program.setNameFields"
+      ) {
+        await lockEntity(tx, "program:profile-policy");
+      }
+      if (
+        operation === "program.setEmailNotifications" ||
+        operation === "program.setNotificationLocks"
+      ) {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "email-notifications-setting");
+      }
+      if (operation === "program.setSecondaryEmailBinding") {
+        await lockEntity(tx, "secondary-email-binding-setting");
+      }
+      if (QUEUE_LEADERSHIP_OPERATIONS.has(operation)) {
+        await lockEntity(tx, "program:leadership");
+      }
+      if (
+        operation === "corrections.correctPatrol" &&
+        typeof valueFields.id === "string"
+      ) {
+        const author = await tx.patrol.findUnique({
+          where: { id: valueFields.id },
+          select: { crewUserId: true },
+        });
+        if (author) {
+          const { lockPatrolCreditOwner } = await import("./crew/patrol-credit");
+          await lockPatrolCreditOwner(tx, author.crewUserId, true);
+        }
+      }
+      if (operation === "historicalAcademics.correctBatch") {
+        const { ticket, ...proposal } = historicalApplyInput.parse(value);
+        verifyHistoricalPreview(proposal, ticket);
+        await lockHistoricalCorrections(tx, proposal, session.user.id);
+      } else {
+        const targetProfileIds: string[] = [];
+        if (
+          QUEUE_ACCOUNT_PROFILE_USER_ID_OPERATIONS.has(operation) &&
+          typeof valueFields.userId === "string"
+        ) {
+          targetProfileIds.push(valueFields.userId);
+        } else if (
+          operation === "admin.decideAppeal" &&
+          typeof valueFields.appealId === "string"
+        ) {
+          const appeal = await tx.accountAppeal.findUnique({
+            where: { id: valueFields.appealId },
+            select: { userId: true },
+          });
+          if (appeal?.userId) targetProfileIds.push(appeal.userId);
+        } else if (
+          operation === "admin.updateTutor" &&
+          typeof valueFields.id === "string"
+        ) {
+          const linked = await tx.user.findUnique({
+            where: { tutorId: valueFields.id },
+            select: { id: true },
+          });
+          if (linked?.id) targetProfileIds.push(linked.id);
+        } else if (
+          operation === "admin.updateTutee" &&
+          typeof valueFields.id === "string"
+        ) {
+          const linked = await tx.user.findUnique({
+            where: { studentId: valueFields.id },
+            select: { id: true },
+          });
+          if (linked?.id) targetProfileIds.push(linked.id);
+        } else if (
+          operation === "studentWorkflow.resolveReview" &&
+          valueFields.approve === true &&
+          typeof valueFields.id === "string"
+        ) {
+          const { resolveStudentReviewWithdrawalProfileLockIds } =
+            await import("./student-workflow");
+          targetProfileIds.push(
+            ...(await resolveStudentReviewWithdrawalProfileLockIds(
+              tx,
+              valueFields.id,
+            )),
+          );
+        }
+        const sortedTargetProfiles = [...new Set(targetProfileIds)].sort();
+        for (const id of sortedTargetProfiles) {
+          await lockEntity(tx, `account-profile:${id}`);
+        }
+        const targetSet = new Set(sortedTargetProfiles);
+        const rowLockIds = [
+          ...new Set([...sortedTargetProfiles, session.user.id]),
+        ].sort();
+        for (const id of rowLockIds) {
+          if (targetSet.has(id)) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+          } else {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+          }
+        }
+      }
     }
     let actor = await tx.user.findUniqueOrThrow({
       where: { id: session.user.id },
@@ -1517,6 +3472,7 @@ export async function queueProposal(
         role: true,
         suspendedAt: true,
         mergedIntoId: true,
+        recoveryVoidedAt: true,
       },
     });
     const authority = await proposalAuthority(tx, operation, value);
@@ -1524,6 +3480,7 @@ export async function queueProposal(
       !authority ||
       actor.suspendedAt ||
       actor.mergedIntoId ||
+      actor.recoveryVoidedAt ||
       !canRequestProposal(
         authority,
         actor.role,
@@ -1537,6 +3494,40 @@ export async function queueProposal(
         code: "FORBIDDEN",
         message: "Your current role cannot submit this change.",
       });
+    // Retry/double-click of the same unchanged proposal returns its existing request.
+    await lockEntity(
+      tx,
+      `proposal:${session.user.id}:${operation}:${identityCorrection?.clientKey ?? fingerprint(payload)}`,
+    );
+    let interviewChairTutorId: string | null = null;
+    if (interviewDecision) {
+      // Verify assigned interview-chair membership before reading application
+      // existence/type/status so non-chair callers cannot probe application IDs.
+      const chairUser = await tx.user.findUniqueOrThrow({
+        where: { id: session.user.id },
+        select: { tutorId: true, tutorAccessRevoked: true },
+      });
+      const chair =
+        chairUser.tutorId && !chairUser.tutorAccessRevoked
+          ? await tx.interviewAssignment.findUnique({
+              where: {
+                applicationId_tutorId: {
+                  applicationId: interviewDecision.applicationId,
+                  tutorId: chairUser.tutorId,
+                },
+              },
+              select: { isHead: true },
+            })
+          : null;
+      if (!chair?.isHead)
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: !["ADMIN", "HEAD"].includes(actor.role)
+            ? "Your current role cannot submit this change."
+            : "Only the assigned interview chair can propose its final decision.",
+        });
+      interviewChairTutorId = chairUser.tutorId;
+    }
     if (identityCorrection) {
       const receipt = await tx.approvalRequest.findFirst({
         where: {
@@ -1568,6 +3559,10 @@ export async function queueProposal(
         });
       }
     }
+    if (QUEUE_ASSIGNMENT_OPERATIONS.has(operation)) {
+      const { lockCatalogue } = await import("./qualifications");
+      await lockCatalogue(tx);
+    }
     await validateRoomBlockProposal(tx, operation, value);
     if (operation === "translationReview.decide") {
       const { assertTranslationReviewTarget } =
@@ -1583,6 +3578,7 @@ export async function queueProposal(
       session.user.id,
       true,
       true,
+      { prelockedScope: true },
     );
     if (
       [
@@ -1624,7 +3620,9 @@ export async function queueProposal(
       },
     });
     if (existing) return existing;
-    await enforceAssignmentQualification(tx, session.user.id, operation, value);
+    if (QUEUE_ASSIGNMENT_OPERATIONS.has(operation)) {
+      await enforceAssignmentQualification(tx, session.user.id, operation, value);
+    }
     const confirmation = proposalConfirmation(operation, value);
     if (confirmation) {
       const { consumeStudentAction } = await import("./student-workflow");
@@ -1667,31 +3665,11 @@ export async function queueProposal(
           message:
             "This interview has already been decided. Reload its current outcome.",
         });
-      const actor = await tx.user.findUniqueOrThrow({
-        where: { id: session.user.id },
-        select: { tutorId: true },
-      });
-      const chair = actor.tutorId
-        ? await tx.interviewAssignment.findUnique({
-            where: {
-              applicationId_tutorId: {
-                applicationId: decision.applicationId,
-                tutorId: actor.tutorId,
-              },
-            },
-          })
-        : null;
-      if (!chair?.isHead)
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Only the assigned interview chair can propose its final decision.",
-        });
       await validateInterviewDecision(
         tx,
         decision.applicationId,
         decision.accept,
-        actor.tutorId,
+        interviewChairTutorId,
       );
     }
     const requesterName = actor.name ?? actor.username ?? session.user.id;
@@ -1746,9 +3724,156 @@ export async function queueProposal(
           approvalNotificationDetail(operation, value, targets, "pending"),
         ),
         body: `${requesterName}: ${humanizeOperation(operation)}`,
-        link: `/admin/approvals?request=${request.id}`,
+        link: `/admin/approvals?request=${encodeURIComponent(request.id)}`,
       })),
     });
     return request;
+    },
+    requiresRepeatableRead ? { isolationLevel: "RepeatableRead" } : undefined,
+  );
+}
+
+/** Queue a pre-locked review proposal (`admin.decideAppeal` or `translationReview.decide`)
+ * inside a transaction whose canonical fences and actor/target locks are already held. */
+export async function queueProposalPrelocked(
+  tx: TransactionDb,
+  session: Session,
+  operation: "admin.decideAppeal" | "translationReview.decide",
+  input: unknown,
+  options: { participantSelfService?: boolean } = {},
+) {
+  const payload = await parseProposal(operation, input);
+  const value: unknown = superjson.deserialize(
+    payload as unknown as Parameters<typeof superjson.deserialize>[0],
+  );
+  const actor = await tx.user.findUniqueOrThrow({
+    where: { id: session.user.id },
+    select: {
+      name: true,
+      username: true,
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
   });
+  const authority = await proposalAuthority(tx, operation, value);
+  if (
+    !authority ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt ||
+    !canRequestProposal(
+      authority,
+      actor.role,
+      session.user.id,
+      operation,
+      value,
+      options.participantSelfService,
+    )
+  )
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Your current role cannot submit this change.",
+    });
+  await lockEntity(
+    tx,
+    `proposal:${session.user.id}:${operation}:${fingerprint(payload)}`,
+  );
+  if (operation === "translationReview.decide") {
+    const { assertTranslationReviewTarget } =
+      await import("./translation-destination");
+    await assertTranslationReviewTarget(tx, operation, value);
+  }
+  const targets = await proposalTargets(
+    tx,
+    operation,
+    payload,
+    true,
+    true,
+    session.user.id,
+    true,
+    true,
+    { prelockedScope: true },
+  );
+  if (targets && typeof targets === "object" && !Array.isArray(targets)) {
+    targets.reviewAuthority = JSON.parse(
+      JSON.stringify(authority),
+    ) as Prisma.InputJsonValue;
+    targets.reviewPolicyVersion = APPROVAL_POLICY_VERSION;
+  }
+  if (
+    options.participantSelfService &&
+    targets &&
+    typeof targets === "object" &&
+    !Array.isArray(targets)
+  )
+    targets.participantSelfService = true;
+  const digest = fingerprint(targets);
+  const existing = await tx.approvalRequest.findFirst({
+    where: {
+      requesterId: session.user.id,
+      operation,
+      payload: { equals: payload },
+      fingerprint: digest,
+      state: "PENDING",
+    },
+  });
+  if (existing) return existing;
+  const requesterName = actor.name ?? actor.username ?? session.user.id;
+  const request = await tx.approvalRequest.create({
+    data: {
+      requesterId: session.user.id,
+      requesterName,
+      operation,
+      payload,
+      targets,
+      fingerprint: digest,
+    },
+  });
+  await tx.auditLog.create({
+    data: {
+      userId: session.user.id,
+      userName: requesterName,
+      action: `Requested approval: ${humanizeOperation(operation)}`,
+      entity: "ApprovalRequest",
+      entityId: request.id,
+      kind: "SUBMISSION",
+      operation,
+      approvalId: request.id,
+      details: {
+        outcome: "PENDING",
+        requesterId: session.user.id,
+        requesterRole: actor.role,
+        category: authority.category,
+        before: targets,
+      },
+    },
+  });
+  const headOnly =
+    authority.reviewerRoles.includes("HEAD") &&
+    !authority.reviewerRoles.includes("ADMIN");
+  const reviewers = await managementReviewers(tx, {
+    headOnly,
+    exclude: session.user.id,
+    allowHeadSelfReview: true,
+  });
+  await tx.notification.createMany({
+    data: reviewers.map((u) => ({
+      userId: u.id,
+      title: headOnly
+        ? "Management change awaiting Head approval"
+        : "Management change awaiting approval",
+      ...notificationInAppEvent(
+        headOnly
+          ? "management_head_review_pending"
+          : "management_review_pending",
+        {},
+        approvalNotificationDetail(operation, value, targets, "pending"),
+      ),
+      body: `${requesterName}: ${humanizeOperation(operation)}`,
+      link: `/admin/approvals?request=${encodeURIComponent(request.id)}`,
+    })),
+  });
+  return request;
 }

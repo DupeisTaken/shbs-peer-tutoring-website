@@ -83,7 +83,7 @@ beforeEach(async () => {
       ["approval-tutor", "TUTOR", "Taylor Tutor"],
       ["approval-viewer", "VIEWER", "Robin Viewer"],
       ["approval-crew", "CREW", "Casey Crew"],
-    ].map(([id, role, name]) => ({
+    ].map(([id, role, name]) => ({ emailVerifiedAt: new Date(),
       id: id!,
       role: role as Session["role"],
       name,
@@ -135,8 +135,8 @@ it("records global settings/term evidence and rejects configuration drift", asyn
 
 it("routes settings to active Admins once while Head remains a fallback reviewer", async () => {
   await db.user.createMany({ data: [
-    { id: "approval-head-two", role: "HEAD", email: "head-two@example.test" },
-    { id: "approval-head-suspended", role: "HEAD", email: "head-suspended@example.test", suspendedAt: new Date() },
+    { emailVerifiedAt: new Date(), id: "approval-head-two", role: "HEAD", email: "head-two@example.test" },
+    { emailVerifiedAt: new Date(), id: "approval-head-suspended", role: "HEAD", email: "head-suspended@example.test", suspendedAt: new Date() },
   ] });
   const request = await queued(() => trainee().program.setTimeZone({ timeZone: "UTC", expectedTimeZone: "Asia/Shanghai" }));
   const retry = await queued(() => trainee().program.setTimeZone({ timeZone: "UTC", expectedTimeZone: "Asia/Shanghai" }));
@@ -148,10 +148,10 @@ it("routes settings to active Admins once while Head remains a fallback reviewer
 
 it("notifies Admins for ordinary work and Head for refresh work", async () => {
   await db.user.createMany({ data: [
-    { id: "approval-extra-admin", email: "extra-admin@example.test", role: "ADMIN" },
-    { id: "approval-extra-head", email: "extra-head@example.test", role: "HEAD" },
-    { id: "approval-suspended-head", email: "suspended-head@example.test", role: "HEAD", suspendedAt: new Date() },
-    { id: "approval-merged-admin", email: "merged-admin@example.test", role: "ADMIN", mergedIntoId: "approval-admin" },
+    { emailVerifiedAt: new Date(), id: "approval-extra-admin", email: "extra-admin@example.test", role: "ADMIN" },
+    { emailVerifiedAt: new Date(), id: "approval-extra-head", email: "extra-head@example.test", role: "HEAD" },
+    { emailVerifiedAt: new Date(), id: "approval-suspended-head", email: "suspended-head@example.test", role: "HEAD", suspendedAt: new Date() },
+    { emailVerifiedAt: new Date(), id: "approval-merged-admin", email: "merged-admin@example.test", role: "ADMIN", mergedIntoId: "approval-admin" },
   ] });
   await notifyAdmins({ title: "Daily review", event: "tutor_application_pending" });
   await notifyAdmins({ title: "Refresh review", event: "management_head_review_pending" }, { headOnly: true });
@@ -206,7 +206,7 @@ it("checks current Admin authority before issuing codes even when a session reta
 });
 
 it("retains secret-free legacy role proposals and requires a fresh reviewer password", async () => {
-  const target = await db.user.create({ data: { role: "COORDINATOR", email: "role-proposal@example.test" } });
+  const target = await db.user.create({ data: { emailVerifiedAt: new Date(), role: "COORDINATOR", email: "role-proposal@example.test" } });
   const request = await legacyProposal("admin.setUserRole", { userId: target.id, role: "ADMIN", confirmPassword: "REQUESTER_PRIVATE_PASSWORD" });
   expect(JSON.stringify(request)).not.toContain("REQUESTER_PRIVATE_PASSWORD");
   await expect(head().approval.decide({ id: request.id, approve: true, note: "Missing identity evidence" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -1117,7 +1117,7 @@ it("lets a different Admin apply a legacy chair decision with its original panel
     data: { englishName: "Admin Chair" },
   });
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: "approval-interview-chair",
       email: "interview-chair@example.test",
       role: "ADMIN",
@@ -1154,7 +1154,7 @@ it("lets a different Admin apply a legacy chair decision with its original panel
       data: { englishName: "Panel " + index, status: "ACTIVE" },
     });
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         email: "panel-" + index + "@example.test",
         role: "TUTOR",
         tutorId: member.id,
@@ -1322,7 +1322,7 @@ it.each(["ADMIN", "COORDINATOR", "SUSPENDED"])("blocks former Head self-review a
 
 it("re-evaluates an old pending authority snapshot and records the policy cutover without rewriting evidence", async () => {
   const request = await legacyProposal("admin.createRoom", { name: "Legacy review" });
-  await db.user.create({ data: { id: "approval-new-reviewer", email: "new-reviewer@example.test", role: "ADMIN" } });
+  await db.user.create({ data: { emailVerifiedAt: new Date(), id: "approval-new-reviewer", email: "new-reviewer@example.test", role: "ADMIN" } });
   const reviewer = actor("approval-new-reviewer", "ADMIN");
   expect((await reviewer.approval.list({ requestId: request.id })).rows[0]).toMatchObject({ canDecide: true, reviewerRoles: ["ADMIN", "HEAD"] });
   await expect(admin().approval.decide({ id: request.id, approve: true, note: "Still cannot self-review" })).rejects.toMatchObject({ code: "FORBIDDEN" });

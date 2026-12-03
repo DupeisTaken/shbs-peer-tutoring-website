@@ -13,8 +13,11 @@ import { lockUsernameNamespace } from "./auth/username";
 import { verifyPasswordConfirmation } from "./auth/password-confirmation";
 import { previewCombine } from "./combine-accounts";
 import { accountSafetyReason, personReviewItem, type PersonReviewItem } from "./person-operational-review";
-import { linkTutorHistory, previewTutorHistory } from "./tutor-history";
-import { linkTuteeHistory, previewHistoryLink } from "./tutee-history";
+import {
+  linkTutorHistory,
+  previewTutorHistoryInTransaction,
+} from "./tutor-history";
+import { linkTuteeHistory, previewHistoryLinkInTransaction } from "./tutee-history";
 import { supersededPairingIds } from "./participant-execution";
 import { personSourceEvidence } from "./person-source-evidence";
 
@@ -68,7 +71,23 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
     where: { active: true },
     select: { id: true },
   });
-  const live = graph.users.filter((r) => !r.mergedIntoId);
+  const live = graph.users.filter(
+    (r) => !r.mergedIntoId && !r.recoveryVoidedAt,
+  );
+  const liveById = new Map(live.map((u) => [u.id, u]));
+  const liveUser = (
+    u:
+      | {
+          id: string;
+          mergedIntoId?: string | null;
+          recoveryVoidedAt?: Date | null;
+        }
+      | null
+      | undefined,
+  ) =>
+    u && !u.mergedIntoId && !u.recoveryVoidedAt
+      ? (liveById.get(u.id) ?? null)
+      : null;
   const retainedUserId =
     input.retainedUserId ?? (live.length === 1 ? live[0]!.id : null);
   const retained = live.find((r) => r.id === retainedUserId);
@@ -85,8 +104,8 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
   const historicalTutee = (row: (typeof graph.tutees)[number]) =>
     isHistoricalTutee(row, term?.id ?? null);
   const activeUnowned =
-    graph.tutors.some((r) => !r.user && !isHistoricalTutor(r)) ||
-    graph.tutees.some((r) => !r.user && !historicalTutee(r));
+    graph.tutors.some((r) => !liveUser(r.user) && !isHistoricalTutor(r)) ||
+    graph.tutees.some((r) => !liveUser(r.user) && !historicalTutee(r));
   const restricted = live.some(
     (r) => r.suspendedAt !== null || !!r.schoolDeparture?.reason || !!r.schoolDeparture?.observerRevoked,
   );
@@ -135,14 +154,14 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
   });
   const unownedAssignment = currentAssignments.some(
     (assignment) =>
-      graph.tutors.some((row) => row.id === assignment.tutorId && !row.user) ||
+      graph.tutors.some((row) => row.id === assignment.tutorId && !liveUser(row.user)) ||
       assignment.tutees.some((member) =>
-        graph.tutees.some((row) => row.id === member.tuteeId && !row.user),
+        graph.tutees.some((row) => row.id === member.tuteeId && !liveUser(row.user)),
       ),
   );
-  for (const row of graph.tutors.filter((r) => !r.user && !isHistoricalTutor(r)))
+  for (const row of graph.tutors.filter((r) => !liveUser(r.user) && !isHistoricalTutor(r)))
     blockers.push(personReviewItem("ACTIVE_UNOWNED_PROFILE", [{ kind: "TUTOR", id: row.id }], "/admin/tutors"));
-  for (const row of graph.tutees.filter((r) => !r.user && !historicalTutee(r)))
+  for (const row of graph.tutees.filter((r) => !liveUser(r.user) && !historicalTutee(r)))
     blockers.push(personReviewItem("ACTIVE_UNOWNED_PROFILE", [{ kind: "TUTEE", id: row.id }], "/admin/tutees"));
   for (const row of live) {
     if (row.suspendedAt) blockers.push(personReviewItem("ACCOUNT_SUSPENDED", [userSource(row.id)], "/admin/users"));
@@ -156,11 +175,11 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
       ...graph.tutees.filter((r) => assignment.tutees.some((t) => t.tuteeId === r.id)).map((r) => ({ kind: "TUTEE" as const, id: r.id })),
     ];
     const unowned = sources.some((s) => s.kind === "TUTOR"
-      ? !graph.tutors.find((r) => r.id === s.id)?.user
-      : !graph.tutees.find((r) => r.id === s.id)?.user);
+      ? !liveUser(graph.tutors.find((r) => r.id === s.id)?.user)
+      : !liveUser(graph.tutees.find((r) => r.id === s.id)?.user));
     const duplicateOwned = sources.some((s) => s.kind === "TUTOR"
-      ? graph.tutors.some((r) => r.id === s.id && (r.user?.id ?? r.retainedOwner?.userId) !== retained?.id)
-      : graph.tutees.some((r) => r.id === s.id && (r.user?.id ?? graph.ownership.find((o) => o.tuteeId === r.id)?.userId) !== retained?.id));
+      ? graph.tutors.some((r) => r.id === s.id && (liveUser(r.user)?.id ?? r.retainedOwner?.userId) !== retained?.id)
+      : graph.tutees.some((r) => r.id === s.id && (liveUser(r.user)?.id ?? graph.ownership.find((o) => o.tuteeId === r.id)?.userId) !== retained?.id));
     blockers.push(personReviewItem("CURRENT_ASSIGNMENT", sources, "/admin/pairings", {
       work: [{ kind: "PAIRING", id: assignment.id, dueAt: null }],
       blocksFinalization: unowned || (input.retireDuplicateLogins && duplicateOwned),
@@ -178,11 +197,11 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
   ]);
   for (const request of pendingTutorRequests) {
     const source = graph.tutors.find((row) => row.id === request.tutorId);
-    const affectsRetirement = (source?.user?.id ?? source?.retainedOwner?.userId) !== retained?.id;
+    const affectsRetirement = (liveUser(source?.user)?.id ?? source?.retainedOwner?.userId) !== retained?.id;
     blockers.push(personReviewItem("PENDING_TUTOR_REQUEST", [{ kind: "TUTOR", id: request.tutorId }], "/admin/tutor-requests", { work: [{ kind: "TUTOR_REQUEST", id: request.id, dueAt: null, availableAt: request.eligibleAt }], blocksFinalization: input.retireDuplicateLogins && affectsRetirement, blocksRetirement: affectsRetirement }));
   }
   for (const request of crewRequests)
-    blockers.push(personReviewItem("PENDING_CREW_REQUEST", [userSource(request.userId)], "/admin/crew", { work: [{ kind: "CREW_REQUEST", id: request.id, dueAt: null, availableAt: request.eligibleAt }], blocksFinalization: input.retireDuplicateLogins }));
+    blockers.push(personReviewItem("PENDING_CREW_REQUEST", [userSource(request.userId)], "/admin/crew", { work: [{ kind: "CREW_REQUEST", id: request.id, dueAt: null, availableAt: request.eligibleAt }], blocksFinalization: input.retireDuplicateLogins, blocksRetirement: request.userId !== retained?.id }));
   for (const request of studentRequests)
     blockers.push(personReviewItem("PENDING_STUDENT_REQUEST", [userSource(request.requestedByUserId), ...(request.legacyTuteeId ? [{ kind: "TUTEE" as const, id: request.legacyTuteeId }] : [])], "/admin/tutee-requests", { work: [{ kind: "STUDENT_REQUEST", id: request.id, dueAt: null }], blocksFinalization: input.retireDuplicateLogins }));
   for (const request of approvals) {
@@ -397,9 +416,9 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
         ref,
         name: r.name ?? r.username ?? r.email,
         email: r.email,
-        status: r.mergedIntoId ? "RETIRED" : r.role,
+        status: r.mergedIntoId || r.recoveryVoidedAt ? "RETIRED" : r.role,
         personId: r.personId,
-        hasLogin: !r.mergedIntoId,
+        hasLogin: !r.mergedIntoId && !r.recoveryVoidedAt,
       };
     }
     if (ref.kind === "TUTOR") {
@@ -410,7 +429,9 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
         email: r.email,
         status: r.status,
         personId: r.personId,
-        hasLogin: !!r.user || !!r.retainedOwner,
+        hasLogin: live.some(
+          (u) => u.id === r.user?.id || u.id === r.retainedOwner?.userId,
+        ),
       };
     }
     const r = graph.tutees.find((row) => row.id === ref.id)!;
@@ -420,7 +441,11 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
       email: r.email,
       status: r.status,
       personId: r.personId,
-      hasLogin: !!r.user || graph.ownership.some((o) => o.tuteeId === r.id),
+      hasLogin:
+        live.some((u) => u.id === r.user?.id) ||
+        graph.ownership.some(
+          (o) => o.tuteeId === r.id && live.some((u) => u.id === o.userId),
+        ),
     };
   });
   const evidence = await personSourceEvidence(db, expandedSources);
@@ -467,11 +492,16 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
       ? "Admin or Head review and current password are required."
       : "Admin or Head may confirm these unowned historical records.",
   };
-  return { input, graph, live, retained, ready, historicalTutee, preview };
+  return { input, graph, live, liveUser, retained, ready, historicalTutee, preview };
 }
 
+/** Standalone previews take a RepeatableRead snapshot so multi-table identity,
+ * assignment, pending-work and evidence queries cannot skew or produce an
+ * uncommittable fingerprint. Locked writers call internal `plan(tx, ...)` directly. */
 export async function previewPersonCombine(db: DomainDb, input: Selection) {
-  return (await plan(db, input)).preview;
+  return inTransaction(db, async (tx) => (await plan(tx, input)).preview, {
+    isolationLevel: "RepeatableRead",
+  });
 }
 
 /** Review existing directory membership only. Reading this projection neither
@@ -507,8 +537,17 @@ async function planReview(db: DomainDb, raw: z.input<typeof personReviewSelectio
   };
 }
 
-export async function reviewPersonParticipation(db: DomainDb, input: z.input<typeof personReviewSelection>) {
-  return (await planReview(db, input)).preview;
+/** Standalone reviews take a RepeatableRead snapshot; locked writers call
+ * internal `planReview(tx, ...)` directly inside their write transaction. */
+export async function reviewPersonParticipation(
+  db: DomainDb,
+  input: z.input<typeof personReviewSelection>,
+) {
+  return inTransaction(
+    db,
+    async (tx) => (await planReview(tx, input)).preview,
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 export function personCombineReceiptResult(receipt: {
@@ -571,7 +610,8 @@ async function commitPersonReview(
         !reviewer ||
         !["ADMIN", "HEAD"].includes(reviewer.role) ||
         reviewer.mergedIntoId ||
-        reviewer.suspendedAt
+        reviewer.suspendedAt ||
+        reviewer.recoveryVoidedAt
       )
         throw new TRPCError({ code: "FORBIDDEN" });
       if (saved.actorId !== actorId || saved.inputHash !== inputHash)
@@ -598,11 +638,12 @@ async function commitPersonReview(
       !actor ||
       !["ADMIN", "HEAD"].includes(actor.role) ||
       actor.mergedIntoId ||
-      actor.suspendedAt
+      actor.suspendedAt ||
+      actor.recoveryVoidedAt
     )
       throw new TRPCError({ code: "FORBIDDEN" });
     const planned = "personId" in input ? await planReview(tx, input) : await plan(tx, input);
-    const { graph, live, retained, ready, historicalTutee, preview } = planned;
+    const { graph, live, liveUser, retained, ready, historicalTutee, preview } = planned;
     if (preview.requiresHead) {
       if (!["ADMIN", "HEAD"].includes(actor.role))
         throw new TRPCError({
@@ -611,11 +652,11 @@ async function commitPersonReview(
         });
       if (
         !input.confirmPassword ||
-        !verifyPasswordConfirmation(
+        !(verifyPasswordConfirmation(
           actorId,
           input.confirmPassword,
           actor.passwordHash,
-        )
+        ))
       )
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -703,6 +744,7 @@ async function commitPersonReview(
             studentId: null,
             passwordHash: null,
             sessionVersion: { increment: 1 },
+            profileVersion: { increment: 1 },
             twoFactorEnabled: false,
           },
         });
@@ -754,37 +796,47 @@ async function commitPersonReview(
       !retained.schoolDeparture?.reason && !retained.schoolDeparture?.observerRevoked
     ) {
       for (const row of graph.tutors.filter(
-        (r) => !r.user && !r.retainedOwner && isHistoricalTutor(r),
+        (r) => !liveUser(r.user) && !r.retainedOwner && isHistoricalTutor(r),
       )) {
-        const review = await previewTutorHistory(tx, {
+        const review = await previewTutorHistoryInTransaction(tx, {
           tutorId: row.id,
           userId: retained.id,
         });
-        await linkTutorHistory(tx, actorId, {
-          tutorId: row.id,
-          userId: retained.id,
-          fingerprint: review.fingerprint,
-          reason: input.reason,
-          acknowledged: true,
-        });
+        await linkTutorHistory(
+          tx,
+          actorId,
+          {
+            tutorId: row.id,
+            userId: retained.id,
+            fingerprint: review.fingerprint,
+            reason: input.reason,
+            acknowledged: true,
+          },
+          { skipLock: true },
+        );
       }
       for (const row of graph.tutees.filter(
         (r) =>
-          !r.user &&
+          !liveUser(r.user) &&
           !graph.ownership.some((o) => o.tuteeId === r.id) &&
           historicalTutee(r),
       )) {
-        const review = await previewHistoryLink(tx, {
+        const review = await previewHistoryLinkInTransaction(tx, {
           tuteeId: row.id,
           userId: retained.id,
         });
-        await linkTuteeHistory(tx, actorId, {
-          tuteeId: row.id,
-          userId: retained.id,
-          fingerprint: review.fingerprint,
-          reason: input.reason,
-          acknowledged: true,
-        });
+        await linkTuteeHistory(
+          tx,
+          actorId,
+          {
+            tuteeId: row.id,
+            userId: retained.id,
+            fingerprint: review.fingerprint,
+            reason: input.reason,
+            acknowledged: true,
+          },
+          { skipLock: true },
+        );
       }
     }
     await tx.auditLog.create({

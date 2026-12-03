@@ -66,10 +66,10 @@ export function Switch({
     >
       <span
         aria-hidden="true"
-        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${checked ? "bg-accent-700" : "bg-slate-300"}`}
+        className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-colors motion-reduce:transition-none forced-colors:border-[ButtonText] ${checked ? "border-transparent bg-accent-700 forced-colors:bg-[Highlight]" : "border-slate-500 bg-slate-200"}`}
       >
         <span
-          className={`h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-6" : "translate-x-1"}`}
+          className={`h-4 w-4 rounded-full border bg-white shadow transition-transform motion-reduce:transition-none forced-colors:border-[ButtonText] ${checked ? "translate-x-5.5 border-transparent rtl:-translate-x-5.5 forced-colors:bg-[HighlightText]" : "translate-x-1 border-slate-500 rtl:-translate-x-1 forced-colors:bg-[ButtonText]"}`}
         />
       </span>
     </button>

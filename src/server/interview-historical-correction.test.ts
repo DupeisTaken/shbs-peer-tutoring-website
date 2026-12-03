@@ -102,7 +102,13 @@ beforeEach(async () => {
     ["crew", "CREW"],
   ] as const)
     await db.user.create({
-      data: { id, role, username: id, email: `${id}@example.test` },
+      data: {
+        id,
+        role,
+        username: id,
+        email: `${id}@example.test`,
+        emailVerifiedAt: new Date(),
+      },
     });
   await db.subject.create({
     data: { id: "historical-subject", name: "Synthetic History" },

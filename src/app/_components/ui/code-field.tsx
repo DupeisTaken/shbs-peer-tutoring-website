@@ -34,9 +34,12 @@ export function CodeInput({
   const generatedId = useId();
   const inputId = id ?? generatedId;
   const [draft, setDraft] = useState("");
+  const [textKeyboard, setTextKeyboard] = useState(false);
   const code = value ?? draft;
   const keyboard =
-    purpose === "invitation" || /[A-Z]/i.test(code) ? "text" : "numeric";
+    purpose === "invitation" || textKeyboard || /[A-Z]/i.test(code)
+      ? "text"
+      : "numeric";
   const positions = purpose === "invitation" ? 5 : 4;
   const update = (raw: string) => {
     // Do not reinterpret digit 1 while a partially typed legacy code grows.
@@ -56,7 +59,12 @@ export function CodeInput({
       <input
         {...props}
         id={inputId}
-        className="input code-native w-full text-center text-2xl tracking-[0.4em] uppercase"
+        dir="ltr"
+        className={`input code-native w-full text-center uppercase ${
+          code.length > 5
+            ? "text-lg tracking-[0.15em]"
+            : "text-2xl tracking-[0.4em]"
+        }`}
         type="text"
         inputMode={keyboard}
         autoComplete="one-time-code"
@@ -88,9 +96,23 @@ export function CodeInput({
           );
         }}
       />
-      <p id={`${inputId}-help`} className="sr-only">
-        {t(`${purpose}Help`)}
-      </p>
+      <div className="mt-1.5 flex items-center justify-between gap-2">
+        <p id={`${inputId}-help`} className="text-xs text-slate-600">
+          {t(`${purpose}Help`)}
+        </p>
+        {purpose === "email" && (
+          <button
+            type="button"
+            className="link control-compact inline-flex shrink-0 items-center text-xs font-medium"
+            aria-label={t(
+              keyboard === "text" ? "numericKeyboard" : "lettersKeyboard",
+            )}
+            onClick={() => setTextKeyboard((current) => !current)}
+          >
+            {keyboard === "text" ? "0–9" : "A–Z"}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -110,7 +132,10 @@ export function CodeDisplay({
   return (
     <div className={`code-display ${className}`} data-code-purpose={purpose}>
       <p className="mb-2 text-sm text-slate-600">{t(`${purpose}Label`)}</p>
-      <p className="text-2xl font-semibold tracking-[0.4em] break-all text-slate-900">
+      <p
+        dir="ltr"
+        className="text-2xl font-semibold tracking-[0.4em] break-all text-slate-900"
+      >
         {code}
       </p>
     </div>

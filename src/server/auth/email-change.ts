@@ -7,18 +7,28 @@ import { lockAccountProfile } from "~/server/account-profile";
 import { TRPCError } from "@trpc/server";
 import { rateLimit } from "~/server/rate-limit";
 import { db } from "~/server/db";
-import { inTransaction, lockEntity } from "~/server/transactions";
+import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
 import { emailText, normalizeEmailLocale } from "~/lib/email-locale";
 import { hashCode, freshEmailCode } from "./registration";
 import { verifyPasswordConfirmation } from "./password-confirmation";
+import { hashesEqual } from "~/server/auth/timing-safe";
+
+/** Map Prisma unique-constraint violations (P2002) to HTTP 409 CONFLICT. */
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { code?: unknown; cause?: unknown };
+  if (record.code === "P2002") return true;
+  return isUniqueConstraintError(record.cause);
+}
 
 /** Reauthentication plus proof of the destination replaces unsafe email-only identity relinking. */
 export async function requestEmailChange(
   userId: string,
   email: string,
   password: string,
+  database: DomainDb = db,
 ): Promise<void> {
   if (
     !rateLimit(`email-change:password:${userId}`, {
@@ -30,7 +40,13 @@ export async function requestEmailChange(
       code: "TOO_MANY_REQUESTS",
       message: "Too many attempts. Try again later.",
     });
-  const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await database.user.findUniqueOrThrow({ where: { id: userId } });
+  if (user.mustChangePassword === true || user.emailVerifiedAt === null)
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Confirm your email address and password before making account changes.",
+    });
   if (!verifyPasswordConfirmation(userId, password, user.passwordHash))
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -45,16 +61,31 @@ export async function requestEmailChange(
   const targetEmail = email.trim().toLowerCase();
   let code = "";
   let locale = normalizeEmailLocale(user.emailLocale);
-  await inTransaction(db, async (tx) => {
+  let createdCodeId = "";
+  await inTransaction(database, async (tx) => {
     await lockAccountProfile(tx, userId);
     // Password verification before the transaction is only an early rejection. Recheck the
     // locked identity so an in-flight request cannot issue proof after retirement/rotation.
     const current = await tx.user.findUniqueOrThrow({ where: { id: userId } });
     locale = normalizeEmailLocale(current.emailLocale);
-    if (current.mergedIntoId || current.passwordHash !== user.passwordHash)
+    if (
+      current.mergedIntoId ||
+      current.recoveryVoidedAt ||
+      current.suspendedAt ||
+      current.passwordHash !== user.passwordHash
+    )
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Account changed. Sign in again before requesting a code.",
+      });
+    if (
+      current.mustChangePassword === true ||
+      current.emailVerifiedAt === null
+    )
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Confirm your email address and password before making account changes.",
       });
     await lockEntity(tx, `email-change:${userId}`);
     await available(tx, userId, targetEmail);
@@ -80,7 +111,7 @@ export async function requestEmailChange(
       where: { userId, purpose: "EMAIL_CHANGE", consumedAt: null },
       data: { consumedAt: new Date() },
     });
-    await tx.emailVerificationCode.create({
+    const created = await tx.emailVerificationCode.create({
       data: {
         userId,
         purpose: "EMAIL_CHANGE",
@@ -88,37 +119,54 @@ export async function requestEmailChange(
         codeHash: hashCode(code),
         expiresAt: new Date(Date.now() + 10 * 60000),
       },
+      select: { id: true },
     });
+    createdCodeId = created.id;
   });
-  await emailSender.send({
-    category: "SECURITY",
-    to: targetEmail,
-    ...codeEmailCopy({
-      locale,
-      preview: emailText(locale, {
-        en: "Enter this 4-digit code within 10 minutes to update your primary email.",
-        zh: "请在 10 分钟内输入 4 位验证码以更换主邮箱。",
+  try {
+    await emailSender.send({
+      category: "SECURITY",
+      to: targetEmail,
+      ...codeEmailCopy({
+        locale,
+        preview: emailText(locale, {
+          en: "Enter this 4-digit code within 10 minutes to update your primary email.",
+          zh: "请在 10 分钟内输入 4 位验证码以更换主邮箱。",
+        }),
+        subject: emailText(locale, {
+          en: "Verify your new primary email",
+          zh: "验证新主邮箱",
+        }),
+        code,
+        eyebrow: emailText(locale, { en: "EMAIL VERIFICATION", zh: "邮箱验证" }),
+        body: emailText(locale, {
+          en: "Enter this 4-digit code on the website to make this your new primary email. It expires in 10 minutes.\n\nDidn't request this? Ignore this email—your primary email won't change.",
+          zh: "请在网站输入此 4 位验证码，将此邮箱设为你的新主邮箱，10 分钟内有效。\n\n如果这不是你的操作，忽略此邮件即可，你的主邮箱不会改变。",
+        }),
       }),
-      subject: emailText(locale, {
-        en: "Verify your new primary email",
-        zh: "验证新主邮箱",
-      }),
-      code,
-      eyebrow: emailText(locale, { en: "EMAIL VERIFICATION", zh: "邮箱验证" }),
-      body: emailText(locale, {
-        en: "Enter this 4-digit code on the website to make this your new primary email. It expires in 10 minutes.\n\nDidn't request this? Ignore this email—your primary email won't change.",
-        zh: "请在网站输入此 4 位验证码，将此邮箱设为你的新主邮箱，10 分钟内有效。\n\n如果这不是你的操作，忽略此邮件即可，你的主邮箱不会改变。",
-      }),
-    }),
-  });
+    });
+  } catch (err) {
+    // Delete the undelivered row so the 60s cooldown check doesn't block a retry after SMTP errors.
+    if (createdCodeId) {
+      try {
+        await database.emailVerificationCode.deleteMany({
+          where: { id: createdCodeId, consumedAt: null },
+        });
+      } catch {
+        // Preserve the original delivery failure.
+      }
+    }
+    throw err;
+  }
 }
 
 /** Code consumption and both sides of the User/Tutor identity change commit together. */
 export async function confirmEmailChange(
   userId: string,
   code: string,
+  database: DomainDb = db,
 ): Promise<boolean> {
-  return inTransaction(db, async (tx) => {
+  return inTransaction(database, async (tx) => {
     await lockAccountProfile(tx, userId);
     await lockEntity(tx, `email-change:${userId}`);
     const row = await tx.emailVerificationCode.findFirst({
@@ -127,16 +175,23 @@ export async function confirmEmailChange(
     });
     if (!row?.targetEmail || row.expiresAt <= new Date() || row.attempts >= 5)
       return false;
-    if (hashCode(code) !== row.codeHash) {
+    if (!hashesEqual(hashCode(code), row.codeHash)) {
       await tx.emailVerificationCode.update({
         where: { id: row.id },
         data: { attempts: { increment: 1 } },
       });
       return false;
     }
-    await available(tx, userId, row.targetEmail);
     const before = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-    if (before.mergedIntoId) return false;
+    if (before.mergedIntoId || before.recoveryVoidedAt || before.suspendedAt)
+      return false;
+    if (before.mustChangePassword === true || before.emailVerifiedAt === null)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "Confirm your email address and password before making account changes.",
+      });
+    await available(tx, userId, row.targetEmail);
     if (before.email === row.targetEmail) return false;
     const emails = await associatedAccountEmails(tx, userId);
     if (
@@ -152,37 +207,49 @@ export async function confirmEmailChange(
       where: { id: row.id },
       data: { consumedAt: new Date() },
     });
-    await tx.user.update({
-      where: { id: userId },
-      data: { email: row.targetEmail, emailVerifiedAt: new Date() },
-    });
-    // A replacement can complete a pending secondary challenge for this account.
-    await tx.emailVerificationCode.updateMany({
-      where: {
-        userId,
-        purpose: "SECONDARY_EMAIL",
-        targetEmail: row.targetEmail,
-        consumedAt: null,
-      },
-      data: { consumedAt: new Date() },
-    });
-    if (before.tutorId)
-      await tx.tutor.update({
-        where: { id: before.tutorId },
-        data: { email: row.targetEmail },
+    try {
+      await tx.user.update({
+        where: { id: userId },
+        data: { email: row.targetEmail, emailVerifiedAt: new Date() },
       });
-    if (before.studentId)
-      await tx.tutee.update({
-        where: { id: before.studentId },
-        data: { email: row.targetEmail },
+      // A replacement can complete a pending secondary challenge for this account.
+      await tx.emailVerificationCode.updateMany({
+        where: {
+          userId,
+          purpose: "SECONDARY_EMAIL",
+          targetEmail: row.targetEmail,
+          consumedAt: null,
+        },
+        data: { consumedAt: new Date() },
       });
+      if (before.tutorId)
+        await tx.tutor.update({
+          where: { id: before.tutorId },
+          data: { email: row.targetEmail },
+        });
+      if (before.studentId)
+        await tx.tutee.update({
+          where: { id: before.studentId },
+          data: { email: row.targetEmail },
+        });
+    } catch (error) {
+      if (isUniqueConstraintError(error)) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "That address is unavailable.",
+          cause: error,
+        });
+      }
+      throw error;
+    }
     await tx.auditLog.create({
       data: {
         userId,
-        userName: before.name,
+        userName: before.name ?? before.username ?? null,
         action: "Verified account email change",
         entity: "User",
         entityId: userId,
+        operation: "account.confirmEmailChange",
       },
     });
     return true;

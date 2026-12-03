@@ -46,7 +46,7 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 async function promotionContext(db: DomainDb, applications: ApplicationIdentitySource[]) {
   const emails = [...new Set(applications.map((app) => app.email.trim().toLowerCase()).filter(Boolean))];
   const [accounts, tutors, policy] = await Promise.all([
-    db.user.findMany({ where: { email: { in: emails } }, select: {
+    db.user.findMany({ where: { email: { in: emails }, mergedIntoId: null, recoveryVoidedAt: null }, select: {
       id: true, email: true, name: true, legacyName: true, firstName: true, lastName: true,
       preferredName: true, alternativeNames: true, emailVerifiedAt: true, tutorId: true,
       profileVersion: true, role: true, tutorAccessRevoked: true,
@@ -158,13 +158,21 @@ async function readIdentitySnapshot(db: DomainDb, applicationId: string) {
   };
 }
 
-async function lockedActor(tx: TransactionDb, actor: IdentityActor, apply: boolean) {
+async function lockedActor(
+  tx: TransactionDb,
+  actor: IdentityActor,
+  apply: boolean,
+  options?: { prelockedActor?: boolean },
+) {
   // A role loss cannot commit between authorization and the receipt/evidence write.
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+  if (!options?.prelockedActor) {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+  }
   const current = await tx.user.findUnique({ where: { id: actor.id }, select: {
     id: true, name: true, username: true, role: true, suspendedAt: true, mergedIntoId: true,
+    recoveryVoidedAt: true,
   } });
-  if (!current || current.suspendedAt || current.mergedIntoId ||
+  if (!current || current.suspendedAt || current.mergedIntoId || current.recoveryVoidedAt ||
     !(apply ? ["HEAD", "ADMIN"] : ["HEAD", "ADMIN", "COORDINATOR"]).includes(current.role))
     throw new TRPCError({ code: "FORBIDDEN", message: "APPLICATION_IDENTITY_AUTHORITY_REQUIRED" });
   return { id: current.id, name: current.name ?? current.username ?? current.id, role: current.role };
@@ -204,7 +212,7 @@ async function correctedNames(db: DomainDb, current: ApplicationIdentityNames,
 }
 
 async function validateLocked(tx: TransactionDb, input: ApplicationIdentityCorrectionInput) {
-  const snapshot = await applicationIdentitySnapshot(tx, input.id);
+  const snapshot = await readIdentitySnapshot(tx, input.id);
   if (!snapshot.eligible) throw new TRPCError({ code: "PRECONDITION_FAILED", message: snapshot.ineligibleReason! });
   if (snapshot.expectedUpdatedAt.getTime() !== input.expectedUpdatedAt.getTime()) staleConflict();
   const next = await correctedNames(tx, snapshot.current, input, snapshot.policy);
@@ -214,13 +222,19 @@ async function validateLocked(tx: TransactionDb, input: ApplicationIdentityCorre
 }
 
 /** Capture must validate the same draft under the same locks before Admin proposal interception. */
-export async function validateApplicationIdentityCorrection(db: DomainDb,
-  raw: ApplicationIdentityCorrectionInput, actor: IdentityActor) {
+export async function validateApplicationIdentityCorrection(
+  db: DomainDb,
+  raw: ApplicationIdentityCorrectionInput,
+  actor: IdentityActor,
+  options?: { prelockedActor?: boolean },
+) {
   const input = applicationIdentityCorrectionInput.parse(raw);
   return inTransaction(db, async (tx) => {
-    await lockUsernameNamespace(tx);
+    if (!options?.prelockedActor) {
+      await lockUsernameNamespace(tx);
+    }
+    await lockedActor(tx, actor, false, options);
     await lockApplicationReview(tx, input.id);
-    await lockedActor(tx, actor, false);
     return validateLocked(tx, input);
   });
 }
@@ -234,8 +248,8 @@ export async function correctApplicationIdentity(db: DomainDb,
       .map((key) => [key, input[key]])), reason: input.reason });
   return inTransaction(db, async (tx) => {
     await lockUsernameNamespace(tx);
-    await lockApplicationReview(tx, input.id);
     const applyingActor = await lockedActor(tx, actor, true);
+    await lockApplicationReview(tx, input.id);
     const approvalId = approvalScope.getStore();
     const receiptOwner = approvalId ? `approval:${approvalId}` : `actor:${applyingActor.id}`;
     const receipt = await tx.applicationIdentityCorrection.findUnique({

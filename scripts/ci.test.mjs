@@ -683,9 +683,13 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
     "workflow_dispatch",
   ]);
   assert.equal(workflow.on.pull_request, null, "stacked PRs remain covered");
-  const publishCondition =
+  const publishRefCondition =
     "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
-  assert.equal(publish.if, publishCondition);
+  const publishJobCondition =
+    "${{ always() && !cancelled() && needs.verify.result == 'success' && needs.image.result == 'success' && " +
+    publishRefCondition +
+    " }}";
+  assert.equal(publish.if, publishJobCondition);
   const build = image.steps.find((step) => step.id === "build");
   assert.equal(build.with.load, true);
   assert.notEqual(build.with.push, true);
@@ -704,7 +708,7 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
       archiveIndex > saveIndex,
   );
   for (const step of [image.steps[saveIndex], image.steps[archiveIndex]])
-    assert.equal(step.if, publishCondition);
+    assert.equal(step.if, publishRefCondition);
   assert.equal(image.steps[archiveIndex].with["if-no-files-found"], "error");
   assert.equal(image.steps[archiveIndex].with["retention-days"], 1);
   assert.equal(image.outputs["image-id"], "${{ steps.build.outputs.imageid }}");
@@ -734,6 +738,228 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
     1,
   );
   assert.ok(!steps.some((step) => step.run === "npm run build"));
+});
+
+test("publish runs on main when transitive recovery-rehearsal is skipped and fails closed otherwise", () => {
+  const transitiveAncestors = (jobId, visited = new Set()) => {
+    for (const parent of [workflow.jobs[jobId]?.needs ?? []].flat()) {
+      if (visited.has(parent)) continue;
+      visited.add(parent);
+      transitiveAncestors(parent, visited);
+    }
+    return [...visited];
+  };
+  const publishAncestors = transitiveAncestors("publish");
+  assert.ok(
+    publishAncestors.includes("recovery-rehearsal"),
+    "regression precondition: recovery-rehearsal is a transitive ancestor of publish via verify",
+  );
+
+  // Model GitHub Actions job-level `if` evaluation: without an explicit status-check
+  // function, GitHub implicitly prepends `success()`, which returns false whenever any
+  // transitive `needs` ancestor is skipped, failed, cancelled, or missing.
+  const evaluateJobIf = (
+    rawExpression,
+    {
+      results,
+      ref = "refs/heads/main",
+      eventName = "push",
+      workflowCancelled = false,
+    },
+  ) => {
+    const trimmed = rawExpression.trim();
+    const unwrapped =
+      trimmed.startsWith("${{") && trimmed.endsWith("}}")
+        ? trimmed.slice(3, -2).trim()
+        : trimmed;
+    const hasStatusFunction = /\b(?:always|success|failure|cancelled)\s*\(/.test(
+      unwrapped,
+    );
+    const expr = hasStatusFunction ? unwrapped : `success() && (${unwrapped})`;
+    const directNeeds = Object.fromEntries(
+      [publish.needs].flat().map((id) => [id, { result: results[id] }]),
+    );
+    return Boolean(
+      vm.runInNewContext(expr, {
+        always: () => true,
+        cancelled: () => Boolean(workflowCancelled),
+        success: () =>
+          !workflowCancelled &&
+          publishAncestors.every((id) => results[id] === "success"),
+        failure: () => publishAncestors.some((id) => results[id] === "failure"),
+        needs: directNeeds,
+        github: { ref, event_name: eventName },
+      }),
+    );
+  };
+
+  const mainGreenWithSkippedRehearsal = {
+    checks: "success",
+    tests: "success",
+    image: "success",
+    "image-storage": "success",
+    "recovery-rehearsal": "skipped",
+    verify: "success",
+  };
+
+  // Sanity-check the harness: the previous implicit-success condition skipped publish on main.
+  assert.equal(
+    evaluateJobIf(
+      "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+      { results: mainGreenWithSkippedRehearsal },
+    ),
+    false,
+    "without a status check function, skipped transitive recovery-rehearsal causes implicit success() to skip publish",
+  );
+
+  // Publish must run for push and workflow_dispatch on main even when recovery-rehearsal skipped.
+  for (const eventName of ["push", "workflow_dispatch"]) {
+    assert.equal(
+      evaluateJobIf(publish.if, {
+        results: mainGreenWithSkippedRehearsal,
+        eventName,
+      }),
+      true,
+      `${eventName} on main with skipped recovery-rehearsal should publish`,
+    );
+    assert.equal(
+      evaluateJobIf(publish.if, {
+        results: { ...mainGreenWithSkippedRehearsal, "recovery-rehearsal": "success" },
+        eventName,
+      }),
+      true,
+      `${eventName} on main with succeeded recovery-rehearsal should publish`,
+    );
+  }
+
+  // Cancellations must always block publication even if verify and image already succeeded.
+  for (const eventName of ["push", "workflow_dispatch"]) {
+    assert.equal(
+      evaluateJobIf(publish.if, {
+        results: mainGreenWithSkippedRehearsal,
+        eventName,
+        workflowCancelled: true,
+      }),
+      false,
+      `cancelled ${eventName} run must never publish`,
+    );
+  }
+
+  // Every non-success direct dependency state for verify or image must block publication.
+  const states = ["success", "failure", "cancelled", "skipped", undefined];
+  for (const verifyResult of states) {
+    for (const imageResult of states) {
+      const expected = verifyResult === "success" && imageResult === "success";
+      assert.equal(
+        evaluateJobIf(publish.if, {
+          results: {
+            ...mainGreenWithSkippedRehearsal,
+            verify: verifyResult,
+            image: imageResult,
+          },
+        }),
+        expected,
+        JSON.stringify({ verifyResult, imageResult }),
+      );
+    }
+  }
+
+  // PRs, other events, and non-main refs must never publish.
+  for (const [ref, eventName] of [
+    ["refs/heads/main", "pull_request"],
+    ["refs/heads/main", "pull_request_target"],
+    ["refs/heads/main", "schedule"],
+    ["refs/pull/945/merge", "pull_request"],
+    ["refs/heads/feature", "push"],
+    ["refs/heads/feature", "workflow_dispatch"],
+    ["refs/tags/v1.0.0", "push"],
+    ["refs/heads/main-backup", "push"],
+  ]) {
+    assert.equal(
+      evaluateJobIf(publish.if, {
+        results: mainGreenWithSkippedRehearsal,
+        ref,
+        eventName,
+      }),
+      false,
+      JSON.stringify({ ref, eventName }),
+    );
+  }
+
+  // End-to-end gate check: execute verify's real script and feed its outcome into publish.if.
+  const runVerifyThenPublish = ({
+    upstream,
+    eventName = "push",
+    ref = "refs/heads/main",
+    rehearseRequired = "false",
+    workflowCancelled = false,
+  }) => {
+    const failures = [];
+    const needsForVerify = Object.fromEntries(
+      Object.entries(upstream)
+        .filter(([, result]) => result !== undefined)
+        .map(([job, result]) => [job, { result }]),
+    );
+    vm.runInNewContext(verify.steps[0].with.script, {
+      process: {
+        env: {
+          NEEDS_JSON: JSON.stringify(needsForVerify),
+          EVENT_NAME: eventName,
+          REHEARSE_REQUIRED: rehearseRequired,
+        },
+      },
+      core: { setFailed: (message) => failures.push(message) },
+    });
+    const verifyResult = failures.length === 0 ? "success" : "failure";
+    return {
+      verifyResult,
+      publishRuns: evaluateJobIf(publish.if, {
+        results: { ...upstream, verify: verifyResult },
+        ref,
+        eventName,
+        workflowCancelled,
+      }),
+    };
+  };
+
+  const baseUpstream = {
+    checks: "success",
+    tests: "success",
+    image: "success",
+    "image-storage": "success",
+    "recovery-rehearsal": "skipped",
+  };
+  assert.deepEqual(runVerifyThenPublish({ upstream: baseUpstream }), {
+    verifyResult: "success",
+    publishRuns: true,
+  });
+  for (const job of ["checks", "tests", "image", "image-storage"]) {
+    for (const badState of ["failure", "cancelled", "skipped", undefined]) {
+      assert.deepEqual(
+        runVerifyThenPublish({
+          upstream: { ...baseUpstream, [job]: badState },
+        }),
+        { verifyResult: "failure", publishRuns: false },
+        `${job}=${badState} must fail verify and block publish`,
+      );
+    }
+  }
+  for (const [rehearseRequired, rehearseResult] of [
+    ["false", "failure"],
+    ["false", "cancelled"],
+    ["false", undefined],
+    ["true", "skipped"],
+    ["", "skipped"],
+  ]) {
+    assert.deepEqual(
+      runVerifyThenPublish({
+        upstream: { ...baseUpstream, "recovery-rehearsal": rehearseResult },
+        rehearseRequired,
+      }),
+      { verifyResult: "failure", publishRuns: false },
+      JSON.stringify({ rehearseRequired, rehearseResult }),
+    );
+  }
 });
 
 const sha = "a".repeat(40);

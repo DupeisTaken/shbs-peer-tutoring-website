@@ -54,7 +54,7 @@ beforeAll(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   await cleanup();
   await db.user.create({
-    data: {
+    data: { emailVerifiedAt: new Date(),
       id: headSession.user.id,
       email: headSession.user.email!,
       name: headSession.user.name,

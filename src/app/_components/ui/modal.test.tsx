@@ -1,7 +1,8 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Modal } from "./modal";
+import { NextIntlClientProvider } from "next-intl";
+import { Modal, NativeDialog } from "./modal";
 
 beforeEach(() => {
   // jsdom has no browser top layer: exercise our handlers while the runtime suite
@@ -222,6 +223,54 @@ it("does not steal owner recovery focus from another connected control", () => {
   view.unmount();
   expect(document.activeElement).toBe(elsewhere);
   expect(fallback).not.toHaveBeenCalled();
+});
+
+it("does not steal focus back to a still-usable opener when a replacement surface owns focus", () => {
+  const { root, opener, retry } = focusTargets();
+  const replacement = document.createElement("button");
+  replacement.textContent = "Replacement surface control";
+  root.append(replacement);
+  const fallback = vi.fn(() => retry);
+  const view = render(
+    <Modal
+      title="Review signup"
+      onClose={vi.fn()}
+      returnFocusFallback={fallback}
+      footer={null}
+    />,
+  );
+  replacement.focus();
+  view.unmount();
+  expect(opener.disabled).toBe(false);
+  expect(document.activeElement).toBe(replacement);
+  expect(fallback).not.toHaveBeenCalled();
+});
+
+it("skips a nested disclosure summary when an outer disclosure is closed and wraps contenteditable stops", () => {
+  render(
+    <Modal title="Nested details" onClose={vi.fn()} footer={<button>Close</button>}>
+      <details>
+        <summary>Outer summary</summary>
+        <details>
+          <summary>Inner summary</summary>
+          <button>Hidden inner</button>
+        </details>
+      </details>
+      <div contentEditable suppressContentEditableWarning tabIndex={0} aria-label="Note editor">
+        Hello
+      </div>
+    </Modal>,
+  );
+  const close = screen.getByRole("button", { name: "Close" });
+  const outerSummary = screen.getByText("Outer summary");
+  const editor = screen.getByLabelText("Note editor");
+  close.focus();
+  fireEvent.keyDown(close, { key: "Tab" });
+  expect(document.activeElement).toBe(outerSummary);
+  fireEvent.keyDown(outerSummary, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(close);
+  editor.focus();
+  expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(true);
 });
 
 it("suppresses repeated Escape defaults while busy and restores native dismissal afterward", () => {
@@ -510,6 +559,234 @@ it("applies the semantic amber warning wrap only when tone is warning", () => {
   const warning = screen.getByRole("dialog");
   expect(warning.getAttribute("data-tone")).toBe("warning");
   expect(warning.className).toContain("warning-surface");
+});
+
+it("propagates optional titleLang and titleDir onto the modal heading", () => {
+  const view = render(
+    <Modal title="Default title" onClose={vi.fn()} footer={null} />,
+  );
+  const defaultHeading = screen.getByRole("heading", {
+    level: 2,
+    name: "Default title",
+  });
+  expect(defaultHeading.getAttribute("lang")).toBeNull();
+  expect(defaultHeading.getAttribute("dir")).toBeNull();
+
+  view.rerender(
+    <Modal
+      title="سياسة البرنامج"
+      titleLang="ar"
+      titleDir="rtl"
+      onClose={vi.fn()}
+      footer={null}
+    />,
+  );
+  const rtlHeading = screen.getByRole("heading", {
+    level: 2,
+    name: "سياسة البرنامج",
+  });
+  expect(rtlHeading.getAttribute("lang")).toBe("ar");
+  expect(rtlHeading.getAttribute("dir")).toBe("rtl");
+});
+
+it("gives the modal footer fieldset an accessible name via an sr-only legend", () => {
+  render(
+    <Modal
+      title="Delete meeting?"
+      onClose={vi.fn()}
+      footer={<button type="button">Cancel</button>}
+    />,
+  );
+  const group = screen.getByRole("group", { name: "Dialog actions" });
+  expect(group.tagName).toBe("FIELDSET");
+  const legend = group.querySelector("legend");
+  expect(legend).not.toBeNull();
+  expect(legend?.className).toContain("sr-only");
+  expect(legend?.textContent).toBe("Dialog actions");
+});
+
+it("blocks Escape, cancel, and backdrop dismissal when preventClose is true while keeping footer controls enabled when busy is false", () => {
+  const onModalClose = vi.fn();
+  const modalView = render(
+    <Modal
+      title="Held confirmation"
+      busy={false}
+      preventClose
+      onClose={onModalClose}
+      footer={<button type="button">Check request result</button>}
+    />,
+  );
+  const modalDialog = screen.getByRole("dialog", { name: "Held confirmation" });
+  const checkButton = screen.getByRole("button", {
+    name: "Check request result",
+  });
+  expect(modalDialog.getAttribute("closedby")).toBe("none");
+  expect(modalDialog.getAttribute("aria-busy")).toBe("false");
+  expect(checkButton.matches(":disabled")).toBe(false);
+  expect(fireEvent.keyDown(modalDialog, { key: "Escape" })).toBe(false);
+  const cancelEvent = new Event("cancel", { cancelable: true });
+  fireEvent(modalDialog, cancelEvent);
+  expect(cancelEvent.defaultPrevented).toBe(true);
+  expect(onModalClose).not.toHaveBeenCalled();
+
+  modalView.rerender(
+    <Modal
+      title="Held confirmation"
+      busy={false}
+      preventClose={false}
+      onClose={onModalClose}
+      footer={<button type="button">Check request result</button>}
+    />,
+  );
+  expect(modalDialog.getAttribute("closedby")).toBe("closerequest");
+  expect(fireEvent.keyDown(modalDialog, { key: "Escape" })).toBe(true);
+  fireEvent(modalDialog, new Event("cancel", { cancelable: true }));
+  expect(onModalClose).toHaveBeenCalledOnce();
+  modalView.unmount();
+
+  const onBackdropClose = vi.fn();
+  const nativeView = render(
+    <NativeDialog
+      labelledBy="native-title"
+      className="card"
+      closeOnBackdrop
+      busy={false}
+      preventClose
+      onClose={onBackdropClose}
+    >
+      <h2 id="native-title">Backdrop guarded</h2>
+      <button type="button">Recover</button>
+    </NativeDialog>,
+  );
+  const nativeDialog = screen.getByRole("dialog", { name: "Backdrop guarded" });
+  const recoverButton = screen.getByRole("button", { name: "Recover" });
+  expect(nativeDialog.getAttribute("closedby")).toBe("none");
+  expect(recoverButton.matches(":disabled")).toBe(false);
+  fireEvent.click(nativeDialog);
+  expect(fireEvent.keyDown(nativeDialog, { key: "Escape" })).toBe(false);
+  fireEvent(nativeDialog, new Event("cancel", { cancelable: true }));
+  expect(onBackdropClose).not.toHaveBeenCalled();
+
+  nativeView.rerender(
+    <NativeDialog
+      labelledBy="native-title"
+      className="card"
+      closeOnBackdrop
+      busy={false}
+      preventClose={false}
+      onClose={onBackdropClose}
+    >
+      <h2 id="native-title">Backdrop guarded</h2>
+      <button type="button">Recover</button>
+    </NativeDialog>,
+  );
+  fireEvent.click(nativeDialog);
+  expect(onBackdropClose).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["zh", "对话框操作"],
+  ["zh-CN", "对话框操作"],
+  ["es", "Acciones del diálogo"],
+  ["fr", "Actions de la boîte de dialogue"],
+  ["de", "Dialogaktionen"],
+  ["ja", "ダイアログの操作"],
+  ["ko", "대화상자 작업"],
+  ["el", "Ενέργειες διαλόγου"],
+] as const)(
+  "localizes the modal footer fieldset legend for %s",
+  (locale, expectedLabel) => {
+    render(
+      <NextIntlClientProvider locale={locale} messages={{}}>
+        <Modal
+          title="Localized modal"
+          onClose={vi.fn()}
+          footer={<button type="button">OK</button>}
+        />
+      </NextIntlClientProvider>,
+    );
+    const group = screen.getByRole("group", { name: expectedLabel });
+    expect(group.tagName).toBe("FIELDSET");
+    expect(group.querySelector("legend")?.textContent).toBe(expectedLabel);
+  },
+);
+
+it("reads uiPatterns.dialogActions from NextIntlClientProvider messages when provided", () => {
+  render(
+    <NextIntlClientProvider
+      locale="fr"
+      messages={{ uiPatterns: { dialogActions: "Actions personnalisées" } }}
+    >
+      <Modal
+        title="Catalog modal"
+        onClose={vi.fn()}
+        footer={<button type="button">OK</button>}
+      />
+    </NextIntlClientProvider>,
+  );
+  const group = screen.getByRole("group", { name: "Actions personnalisées" });
+  expect(group.tagName).toBe("FIELDSET");
+  expect(group.querySelector("legend")?.textContent).toBe(
+    "Actions personnalisées",
+  );
+});
+
+it("applies localBusy to aria-busy, close guard, focus recovery, and render prop without latching parent DialogWork", () => {
+  const onParentClose = vi.fn();
+  const onChildClose = vi.fn();
+  const tree = (localBusy: boolean) => (
+    <Modal
+      title="Parent review"
+      onClose={onParentClose}
+      footer={<button type="button">Close parent</button>}
+    >
+      <NativeDialog
+        labelledBy="child-title"
+        className="card"
+        busy={false}
+        localBusy={localBusy}
+        onClose={onChildClose}
+      >
+        {(childBusy) => (
+          <>
+            <h2 id="child-title">Child confirmation</h2>
+            <button type="button" disabled={childBusy}>
+              Confirm child
+            </button>
+          </>
+        )}
+      </NativeDialog>
+    </Modal>
+  );
+
+  const view = render(tree(false));
+  const parentDialog = screen.getByRole("dialog", { name: "Parent review" });
+  const childDialog = screen.getByRole("dialog", {
+    name: "Child confirmation",
+  });
+  const parentClose = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Close parent",
+  });
+  const childConfirm = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Confirm child",
+  });
+
+  childConfirm.focus();
+  expect(document.activeElement).toBe(childConfirm);
+
+  view.rerender(tree(true));
+  expect(childDialog.getAttribute("aria-busy")).toBe("true");
+  expect(childDialog.getAttribute("closedby")).toBe("none");
+  expect(childConfirm.disabled).toBe(true);
+  expect(document.activeElement).toBe(childDialog);
+  expect(fireEvent.keyDown(childDialog, { key: "Escape" })).toBe(false);
+  fireEvent(childDialog, new Event("cancel", { cancelable: true }));
+  expect(onChildClose).not.toHaveBeenCalled();
+
+  // Parent DialogWork must remain unlatched when only child localBusy is true.
+  expect(parentDialog.getAttribute("aria-busy")).toBe("false");
+  expect(parentDialog.getAttribute("closedby")).toBe("closerequest");
+  expect(parentClose.disabled).toBe(false);
 });
 
 it("blocks Escape and cancel while idle when dismissible is false without disabling controls", () => {

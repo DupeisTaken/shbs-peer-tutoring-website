@@ -30,10 +30,10 @@ beforeEach(async () => {
   const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
   await db.$executeRawUnsafe("TRUNCATE " + tables.map(row => '"' + row.tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
   await db.user.createMany({ data: [
-    { id: head, email: "head@example.test", role: "HEAD", passwordHash: hashPassword(password) },
-    { id: admin, email: "admin@example.test", role: "ADMIN", passwordHash: hashPassword(password) },
-    { id: person, email: "participant@example.test", name: "Synthetic Participant", role: "STUDENT", username: "participant" },
-    { id: viewer, email: "viewer@example.test", role: "VIEWER" },
+    { emailVerifiedAt: new Date(), id: head, email: "head@example.test", role: "HEAD", passwordHash: hashPassword(password) },
+    { emailVerifiedAt: new Date(), id: admin, email: "admin@example.test", role: "ADMIN", passwordHash: hashPassword(password) },
+    { emailVerifiedAt: new Date(), id: person, email: "participant@example.test", name: "Synthetic Participant", role: "STUDENT", username: "participant" },
+    { emailVerifiedAt: new Date(), id: viewer, email: "viewer@example.test", role: "VIEWER" },
   ] });
   await db.policyDocument.createMany({ data: ["tutee-policy", "tutor-policy"].map(slug => ({ slug, locale: "en", title: "Synthetic policy", body: "Synthetic consent text", version: "1" })) });
 });

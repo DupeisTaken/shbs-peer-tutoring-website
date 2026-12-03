@@ -66,7 +66,7 @@ beforeEach(async () => {
   );
   headId = (
     await db.user.create({
-      data: { email: "head-crew-sem@example.test", name: "Head", role: "HEAD" },
+      data: { emailVerifiedAt: new Date(), email: "head-crew-sem@example.test", name: "Head", role: "HEAD" },
     })
   ).id;
   tutorId = (
@@ -76,7 +76,7 @@ beforeEach(async () => {
   ).id;
   crewId = (
     await db.user.create({
-      data: {
+      data: { emailVerifiedAt: new Date(),
         email: "crew-sem@example.test",
         name: "Crew Tutor",
         role: "TUTOR",

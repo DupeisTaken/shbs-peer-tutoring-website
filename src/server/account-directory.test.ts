@@ -438,6 +438,7 @@ beforeEach(async () => {
         email: "reviewer@example.test",
         role: "HEAD",
         username: "reviewer",
+        emailVerifiedAt: new Date(),
       },
       {
         id: "person",

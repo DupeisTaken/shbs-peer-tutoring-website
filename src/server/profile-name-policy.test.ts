@@ -114,7 +114,11 @@ it.each(["王小明", "Аlice Chen", "Alice123", "Alice🙂", "Ali\u200bce"])(
   async (name) => {
     await setRequired(false);
     const user = await db.user.create({
-      data: { email: "legal@example.test", name: "王小明" },
+      data: {
+        email: "legal@example.test",
+        name: "王小明",
+        emailVerifiedAt: new Date(),
+      },
     });
     const caller = createCaller({
       db,
@@ -276,7 +280,12 @@ it("preserves an invited roster's name in another language when creating its fir
 
 it("validates preferred names for new tutors and unlinked roster edits", async () => {
   const head = await db.user.create({
-    data: { email: "head@example.test", role: "HEAD", name: "Head" },
+    data: {
+      email: "head@example.test",
+      role: "HEAD",
+      name: "Head",
+      emailVerifiedAt: new Date(),
+    },
   });
   const caller = createCaller({
     db,
@@ -399,6 +408,7 @@ it("keeps existing non-Latin identity and unrestricted secondary names but rejec
       role: "TUTOR",
       tutorId: tutor.id,
       username: "stablehandle",
+      emailVerifiedAt: new Date(),
     },
   });
   await updateAccountProfile(db, user.id, {

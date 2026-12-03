@@ -157,6 +157,8 @@ async function actor(tx: TransactionDb, actorId: string) {
     where: { id: actorId },
     select: {
       role: true,
+      name: true,
+      username: true,
       suspendedAt: true,
       mergedIntoId: true,
       recoveryVoidedAt: true,
@@ -173,6 +175,7 @@ async function actor(tx: TransactionDb, actorId: string) {
       code: "FORBIDDEN",
       message: "Administrator access required.",
     });
+  return user;
 }
 async function audit(
   tx: TransactionDb,
@@ -180,10 +183,12 @@ async function audit(
   operation: string,
   entityId: string,
   details: Prisma.InputJsonObject,
+  userName: string | null = null,
 ) {
   await tx.auditLog.create({
     data: {
       userId,
+      userName,
       operation: `schoolHours.${operation}`,
       entity: "SchoolHoursReport",
       entityId,
@@ -598,7 +603,7 @@ export async function reviewSchoolHoursBaseline(
   const input = schoolHoursBaselineInput.parse(raw);
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
-    await actor(tx, actorId);
+    const actorRow = await actor(tx, actorId);
     await lockEntity(tx, schoolHoursLock);
     const result = await accounting(tx);
     if (
@@ -676,11 +681,18 @@ export async function reviewSchoolHoursBaseline(
         openingReviewedAt: new Date(),
       },
     });
-    await audit(tx, actorId, "reviewBaseline", "program", {
-      baselineVersion,
-      participants: input.participants.length,
-      reason: input.reason,
-    });
+    await audit(
+      tx,
+      actorId,
+      "reviewBaseline",
+      "program",
+      {
+        baselineVersion,
+        participants: input.participants.length,
+        reason: input.reason,
+      },
+      actorRow.name ?? actorRow.username ?? null,
+    );
     return { baselineVersion };
   });
 }
@@ -732,7 +744,7 @@ export async function saveSchoolHoursSettings(
 ) {
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
-    await actor(tx, actorId);
+    const actorRow = await actor(tx, actorId);
     await lockEntity(tx, schoolHoursLock);
     const input = await validateSchoolHoursSettings(tx, raw);
     const before = await tx.schoolHoursSchedule.findUnique({
@@ -796,11 +808,18 @@ export async function saveSchoolHoursSettings(
         leaseUntil: null,
       },
     });
-    await audit(tx, actorId, "save", "program", {
-      version: row.version,
-      enabled: row.enabled,
-      recipientCount: row.recipientEmails.length,
-    });
+    await audit(
+      tx,
+      actorId,
+      "save",
+      "program",
+      {
+        version: row.version,
+        enabled: row.enabled,
+        recipientCount: row.recipientEmails.length,
+      },
+      actorRow.name ?? actorRow.username ?? null,
+    );
     return { config: schoolHoursConfig(row, row.timeZone) };
   });
 }
@@ -1014,6 +1033,7 @@ async function createReport(
   generationKey: string,
   generationHash: string,
   actorId: string | null,
+  actorName: string | null,
   reason: string | null,
   dueAt: Date | null,
   expected?: SchoolHoursGenerateInput,
@@ -1127,14 +1147,21 @@ async function createReport(
     where: { id: "program" },
     data: { headReportId: id, lastGenerationError: null },
   });
-  await audit(tx, actorId, actorId ? "generate" : "sweep", id, {
-    month,
-    revision: report.revision,
-    people: result.rows.length,
-    recipientCount: config.recipientEmails.length,
-    predecessorId: config.headReportId,
-    reason,
-  });
+  await audit(
+    tx,
+    actorId,
+    actorId ? "generate" : "sweep",
+    id,
+    {
+      month,
+      revision: report.revision,
+      people: result.rows.length,
+      recipientCount: config.recipientEmails.length,
+      predecessorId: config.headReportId,
+      reason,
+    },
+    actorName,
+  );
   return {
     reportId: id,
     revision: report.revision,
@@ -1149,7 +1176,7 @@ export async function generateSchoolHours(
   const input = schoolHoursGenerateInput.parse(raw);
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
-    await actor(tx, actorId);
+    const actorRow = await actor(tx, actorId);
     await lockEntity(tx, schoolHoursLock);
     const generationKey = `manual:${actorId}:${input.requestId}`,
       generationHash = digest(input);
@@ -1178,6 +1205,7 @@ export async function generateSchoolHours(
       generationKey,
       generationHash,
       actorId,
+      actorRow.name ?? actorRow.username ?? null,
       input.reason ?? null,
       null,
       input,
@@ -1234,6 +1262,7 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
           config.nextMonth,
           `automatic:${config.nextMonth}`,
           digest({ month: config.nextMonth }),
+          null,
           null,
           null,
           config.nextDueAt,
@@ -1392,7 +1421,7 @@ export async function retrySchoolHoursReport(
 ) {
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
-    await actor(tx, actorId);
+    const actorRow = await actor(tx, actorId);
     await lockEntity(tx, schoolHoursLock);
     const report = await tx.schoolHoursReport.findUnique({ where: { id } }),
       config = await tx.schoolHoursSchedule.findUnique({
@@ -1423,7 +1452,14 @@ export async function retrySchoolHoursReport(
         lastError: null,
       },
     });
-    await audit(tx, actorId, "retry", id, { retried: result.count });
+    await audit(
+      tx,
+      actorId,
+      "retry",
+      id,
+      { retried: result.count },
+      actorRow.name ?? actorRow.username ?? null,
+    );
     return { retried: result.count };
   });
 }
@@ -1436,7 +1472,7 @@ export async function changeSchoolHoursLink(
 ) {
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
-    await actor(tx, actorId);
+    const actorRow = await actor(tx, actorId);
     await lockEntity(tx, schoolHoursLock);
     const report = await tx.schoolHoursReport.findUnique({ where: { id } });
     if (!report) throw new TRPCError({ code: "NOT_FOUND" });
@@ -1474,9 +1510,16 @@ export async function changeSchoolHoursLink(
         leaseUntil: null,
       },
     });
-    await audit(tx, actorId, reissue ? "reissueLink" : "revokeLink", id, {
-      linkVersion,
-    });
+    await audit(
+      tx,
+      actorId,
+      reissue ? "reissueLink" : "revokeLink",
+      id,
+      {
+        linkVersion,
+      },
+      actorRow.name ?? actorRow.username ?? null,
+    );
     return reissue
       ? { linkVersion, url: `/reports/service-hours/${token!}` }
       : { revoked: true as const };

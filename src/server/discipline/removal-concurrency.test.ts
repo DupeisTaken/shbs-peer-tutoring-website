@@ -76,13 +76,13 @@ async function seedBase() {
   });
   await db.user.createMany({
     data: [
-      {
+      { emailVerifiedAt: new Date(),
         id: "head-user",
         name: "Head User",
         email: "head@example.test",
         role: "HEAD",
       },
-      {
+      { emailVerifiedAt: new Date(),
         id: "tutor-user",
         name: "Tutor User",
         email: "tutor@example.test",

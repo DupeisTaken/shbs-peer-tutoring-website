@@ -1,6 +1,25 @@
 "use client";
 
 import { useId, useMemo, useState } from "react";
+import * as nextIntl from "next-intl";
+
+const readLocale: () => string = (() => {
+  try {
+    return typeof nextIntl.useLocale === "function"
+      ? nextIntl.useLocale
+      : () => "en";
+  } catch {
+    return () => "en";
+  }
+})();
+
+function useSafeLocale(): string {
+  try {
+    return readLocale();
+  } catch {
+    return "en";
+  }
+}
 
 export type CheckboxListboxOption = {
   value: string;
@@ -31,6 +50,85 @@ const DEFAULT_LABELS: CheckboxListboxLabels = {
   removeItem: (label) => `Remove ${label}`,
   moreSelected: (count) => `+${count} more`,
 };
+
+const LOCALIZED_DEFAULT_LABELS: Record<string, CheckboxListboxLabels> = {
+  en: DEFAULT_LABELS,
+  zh: {
+    selectedCount: (count) => `已选 ${count} 项`,
+    clear: "清空",
+    searchPlaceholder: "筛选选项…",
+    searchLabel: "筛选选项",
+    selectedOnly: "仅看已选",
+    noMatches: "没有符合此筛选条件的选项。",
+    removeItem: (label) => `移除 ${label}`,
+    moreSelected: (count) => `另有 ${count} 项`,
+  },
+  es: {
+    selectedCount: (count) => `${count} seleccionados`,
+    clear: "Limpiar",
+    searchPlaceholder: "Filtrar opciones…",
+    searchLabel: "Filtrar opciones",
+    selectedOnly: "Solo seleccionados",
+    noMatches: "Ninguna opción coincide con este filtro.",
+    removeItem: (label) => `Quitar ${label}`,
+    moreSelected: (count) => `+${count} más`,
+  },
+  fr: {
+    selectedCount: (count) => `${count} sélectionnés`,
+    clear: "Effacer",
+    searchPlaceholder: "Filtrer les options…",
+    searchLabel: "Filtrer les options",
+    selectedOnly: "Sélection uniquement",
+    noMatches: "Aucune option ne correspond à ce filtre.",
+    removeItem: (label) => `Retirer ${label}`,
+    moreSelected: (count) => `+${count} autres`,
+  },
+  de: {
+    selectedCount: (count) => `${count} ausgewählt`,
+    clear: "Leeren",
+    searchPlaceholder: "Optionen filtern…",
+    searchLabel: "Optionen filtern",
+    selectedOnly: "Nur ausgewählte",
+    noMatches: "Keine Optionen entsprechen diesem Filter.",
+    removeItem: (label) => `${label} entfernen`,
+    moreSelected: (count) => `+${count} weitere`,
+  },
+  ja: {
+    selectedCount: (count) => `${count}件選択済み`,
+    clear: "クリア",
+    searchPlaceholder: "項目を絞り込む…",
+    searchLabel: "項目を絞り込む",
+    selectedOnly: "選択済みのみ",
+    noMatches: "この条件に一致する項目はありません。",
+    removeItem: (label) => `${label}を外す`,
+    moreSelected: (count) => `他${count}件`,
+  },
+  ko: {
+    selectedCount: (count) => `${count}개 선택됨`,
+    clear: "지우기",
+    searchPlaceholder: "항목 필터링…",
+    searchLabel: "항목 필터링",
+    selectedOnly: "선택 항목만",
+    noMatches: "이 필터와 일치하는 항목이 없습니다.",
+    removeItem: (label) => `${label} 제거`,
+    moreSelected: (count) => `외 ${count}개`,
+  },
+  el: {
+    selectedCount: (count) => `${count} επιλεγμένα`,
+    clear: "Καθαρισμός",
+    searchPlaceholder: "Φιλτράρισμα επιλογών…",
+    searchLabel: "Φιλτράρισμα επιλογών",
+    selectedOnly: "Μόνο επιλεγμένα",
+    noMatches: "Καμία επιλογή δεν ταιριάζει με αυτό το φίλτρο.",
+    removeItem: (label) => `Αφαίρεση ${label}`,
+    moreSelected: (count) => `+${count} ακόμη`,
+  },
+};
+
+function defaultLabelsForLocale(locale: string): CheckboxListboxLabels {
+  const base = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
+  return LOCALIZED_DEFAULT_LABELS[base] ?? DEFAULT_LABELS;
+}
 
 /**
  * Accessible multi-select listbox built on native checkboxes inside a bounded
@@ -69,20 +167,31 @@ export function CheckboxListbox({
   labels?: Partial<CheckboxListboxLabels>;
   className?: string;
 }) {
+  const locale = useSafeLocale();
   const [query, setQuery] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
   const searchId = useId();
-  const copy = { ...DEFAULT_LABELS, ...labels };
+  const copy = { ...defaultLabelsForLocale(locale), ...labels };
 
   const selectedSet = useMemo(() => new Set(value), [value]);
+  const optionByValue = useMemo(
+    () => new Map(options.map((opt) => [opt.value, opt])),
+    [options],
+  );
   const showToolbar = searchable ?? options.length >= searchableThreshold;
 
-  const selectedOptions = useMemo(() => {
-    const byValue = new Map(options.map((opt) => [opt.value, opt]));
-    return value
-      .map((id) => byValue.get(id))
-      .filter((opt): opt is CheckboxListboxOption => Boolean(opt));
-  }, [options, value]);
+  const selectedOptions = useMemo(
+    () =>
+      value
+        .map((id) => optionByValue.get(id))
+        .filter((opt): opt is CheckboxListboxOption => Boolean(opt)),
+    [optionByValue, value],
+  );
+
+  const clearableCount = useMemo(
+    () => selectedOptions.filter((opt) => !opt.disabled).length,
+    [selectedOptions],
+  );
 
   const visibleOptions = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
@@ -98,7 +207,7 @@ export function CheckboxListbox({
   }, [options, query, selectedOnly, selectedSet]);
 
   const toggle = (optionValue: string) => {
-    if (disabled) return;
+    if (disabled || optionByValue.get(optionValue)?.disabled) return;
     if (selectedSet.has(optionValue)) {
       onChange(value.filter((item) => item !== optionValue));
     } else {
@@ -112,7 +221,6 @@ export function CheckboxListbox({
   return (
     <fieldset
       disabled={disabled}
-      aria-invalid={invalid ? "true" : undefined}
       aria-describedby={describedBy}
       className={`min-w-0 space-y-1.5 ${className}`}
     >
@@ -131,13 +239,13 @@ export function CheckboxListbox({
           <div className="flex flex-wrap items-center gap-2">
             <span
               role="status"
-              className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${
-                value.length > 0
+              className={`inline-flex items-center rounded-full border border-transparent px-2 py-0.5 text-xs font-semibold forced-colors:border-[CanvasText] ${
+                selectedOptions.length > 0
                   ? "bg-accent-50 text-accent-800"
                   : "bg-slate-200/70 text-slate-600"
               }`}
             >
-              {copy.selectedCount(value.length)}
+              {copy.selectedCount(selectedOptions.length)}
             </span>
             {showToolbar && (
               <button
@@ -147,7 +255,7 @@ export function CheckboxListbox({
                 onClick={() => setSelectedOnly((current) => !current)}
                 className={`focus-visible:ring-accent-500 inline-flex min-h-11 items-center rounded-md border px-2 text-xs font-medium transition focus-visible:ring-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7 ${
                   selectedOnly
-                    ? "border-accent-500 bg-accent-50 text-accent-800"
+                    ? "border-accent-500 bg-accent-50 text-accent-800 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:focus-visible:outline-[CanvasText]"
                     : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                 }`}
               >
@@ -155,12 +263,15 @@ export function CheckboxListbox({
               </button>
             )}
           </div>
-          {value.length > 0 && (
+          {clearableCount > 0 && (
             <button
               type="button"
               disabled={disabled}
               onClick={() => {
-                onChange([]);
+                const preserved = value.filter(
+                  (id) => optionByValue.get(id)?.disabled === true,
+                );
+                onChange(preserved);
                 setSelectedOnly(false);
               }}
               className="link inline-flex min-h-11 items-center px-1 text-xs disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7"
@@ -182,7 +293,7 @@ export function CheckboxListbox({
               disabled={disabled}
               placeholder={copy.searchPlaceholder}
               onChange={(event) => setQuery(event.target.value)}
-              className="input control-compact w-full lg:min-h-8 lg:py-1"
+              className="input control-compact w-full"
             />
           </div>
         )}
@@ -193,10 +304,10 @@ export function CheckboxListbox({
               <button
                 key={opt.value}
                 type="button"
-                disabled={disabled}
+                disabled={disabled || opt.disabled}
                 aria-label={copy.removeItem(opt.label)}
                 onClick={() => toggle(opt.value)}
-                className="bg-accent-50 text-accent-800 border-accent-200 hover:bg-accent-100 focus-visible:ring-accent-500 inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition focus-visible:ring-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-6"
+                className="bg-accent-50 text-accent-800 border-accent-200 hover:bg-accent-100 focus-visible:ring-accent-500 inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition focus-visible:ring-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7"
               >
                 <span className="min-w-0 truncate">{opt.label}</span>
                 <span aria-hidden="true" className="shrink-0 text-slate-500">
@@ -212,7 +323,12 @@ export function CheckboxListbox({
           </div>
         )}
 
-        <div className="max-h-60 divide-y divide-slate-100 overflow-y-auto overscroll-contain">
+        <div
+          role="region"
+          aria-label={label}
+          tabIndex={0}
+          className="focus-visible:ring-accent-500 max-h-60 divide-y divide-slate-100 overflow-y-auto overscroll-contain focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+        >
           {visibleOptions.length === 0 ? (
             <p className="px-3 py-4 text-center text-sm text-slate-500">
               {copy.noMatches}
@@ -245,13 +361,14 @@ export function CheckboxListbox({
                       type="checkbox"
                       checked={checked}
                       disabled={disabled || opt.disabled}
+                      aria-invalid={invalid || undefined}
                       onChange={() => toggle(opt.value)}
                       className="accent-accent-600 mt-0.5 h-4 w-4 shrink-0 rounded border-slate-300"
                     />
                     <span className="min-w-0 flex-1 break-words">
                       <span className="block leading-5">{opt.label}</span>
                       {opt.description && (
-                        <span className="mt-0.5 block text-xs font-normal text-slate-500">
+                        <span className="mt-0.5 block text-xs font-normal text-slate-600">
                           {opt.description}
                         </span>
                       )}

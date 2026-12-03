@@ -36,6 +36,16 @@ export function SectionTabs<T extends string>({
     });
   }, [flush, value]);
 
+  const validFocused =
+    focused !== null && items.some((item) => item.value === focused)
+      ? focused
+      : null;
+  const tabStop =
+    validFocused ??
+    (items.some((item) => item.value === value)
+      ? value
+      : (items[0]?.value ?? null));
+
   const tablist = (
     <div
       role="tablist"
@@ -46,7 +56,7 @@ export function SectionTabs<T extends string>({
       }}
       className={
         flush
-          ? "-mx-1 -mb-px flex min-w-0 flex-nowrap gap-1 overflow-x-auto scroll-px-2 px-1 pt-0.5 pr-6 [scrollbar-width:none] lg:pr-1 [&::-webkit-scrollbar]:hidden"
+          ? "-mx-1 -mb-px flex min-w-0 flex-nowrap gap-1 overflow-x-auto scroll-px-2 px-1 pt-0.5 pe-6 [scrollbar-width:none] lg:pe-1 [&::-webkit-scrollbar]:hidden"
           : "flex flex-wrap gap-1 border-b border-slate-200"
       }
     >
@@ -61,16 +71,17 @@ export function SectionTabs<T extends string>({
             id={`${id}-${item.value}`}
             aria-controls={`${id}-panel`}
             aria-selected={active}
-            tabIndex={(focused ?? value) === item.value ? 0 : -1}
+            tabIndex={tabStop === item.value ? 0 : -1}
             onFocus={() => setFocused(item.value)}
             className={
               flush
-                ? "section-tab control-compact mb-0 shrink-0 whitespace-nowrap focus-visible:ring-inset"
+                ? "section-tab control-compact mb-0 shrink-0 whitespace-nowrap focus-visible:ring-inset forced-colors:focus-visible:-outline-offset-2"
                 : "section-tab control-compact"
             }
             onClick={() => onChange(item.value)}
             onKeyDown={(event) => {
               if (
+                items.length === 0 ||
                 !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)
               )
                 return;
@@ -78,15 +89,22 @@ export function SectionTabs<T extends string>({
               const index = items.findIndex(
                 (candidate) => candidate.value === item.value,
               );
+              const isRtl =
+                getComputedStyle(event.currentTarget).direction === "rtl";
+              const delta =
+                event.key === "ArrowRight"
+                  ? isRtl
+                    ? -1
+                    : 1
+                  : isRtl
+                    ? 1
+                    : -1;
               const next =
                 event.key === "Home"
                   ? 0
                   : event.key === "End"
                     ? items.length - 1
-                    : (index +
-                        (event.key === "ArrowRight" ? 1 : -1) +
-                        items.length) %
-                      items.length;
+                    : (index + delta + items.length) % items.length;
               document.getElementById(`${id}-${items[next]!.value}`)?.focus();
             }}
           >
@@ -103,7 +121,7 @@ export function SectionTabs<T extends string>({
       id={`${id}-panel`}
       aria-labelledby={`${id}-${value}`}
       tabIndex={0}
-      className="focus-visible:outline-accent-500 min-w-0"
+      className="min-w-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500"
     >
       {children}
     </div>

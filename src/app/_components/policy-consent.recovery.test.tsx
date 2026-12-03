@@ -248,7 +248,7 @@ it("conceals cached policy content on FORBIDDEN denial and recovers only after a
     await queryClient.refetchQueries({ queryKey: [["student", "policy"]] });
   });
   await waitFor(() =>
-    expect(screen.getByText(zh.workflow.policyLoadError)).toBeTruthy(),
+    expect(screen.getByText(zh.participantRecovery.accessDenied)).toBeTruthy(),
   );
   expect(screen.queryByText("Signed-in tutor area")).toBeNull();
 

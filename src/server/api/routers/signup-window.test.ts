@@ -195,6 +195,7 @@ describe("tutee signup window procedures", () => {
           role: true,
           suspendedAt: true,
           mergedIntoId: true,
+          recoveryVoidedAt: true,
           refreshAuthorityRevision: true,
         },
       });

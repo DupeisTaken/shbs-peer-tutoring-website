@@ -72,6 +72,16 @@ async function ready(
   return ticket.id;
 }
 async function assigned(verify = false) {
+  await db.user.upsert({
+    where: { id: "manager" },
+    create: {
+      id: "manager",
+      email: "manager-assigned@example.test",
+      role: "ADMIN",
+      emailVerifiedAt: new Date(),
+    },
+    update: {},
+  });
   await submitSurvey(db, input());
   if (verify) await confirmSurvey(db, lastToken(), password);
   const row = await db.studentSurvey.findFirstOrThrow();
@@ -821,7 +831,12 @@ describe("survey-first enrollment", () => {
   });
   it("protects a linked login email from administrative tutee contact edits", async () => {
     await db.user.create({
-      data: { id: "admin", email: "admin-fixture@example.test", role: "ADMIN" },
+      data: {
+        id: "admin",
+        email: "admin-fixture@example.test",
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
     });
     await submitSurvey(db, input());
     await confirmSurvey(db, lastToken(), password);
@@ -1216,6 +1231,7 @@ describe("survey-first enrollment", () => {
         id: "student",
         email: "student-fixture@example.test",
         role: "STUDENT",
+        emailVerifiedAt: new Date(),
       },
     });
     const caller = createCallerFactory(tuteeRouter);
@@ -1271,6 +1287,7 @@ describe("student request lifecycle", () => {
         id: "manager",
         email: "manager-fixture@example.test",
         role: "ADMIN",
+        emailVerifiedAt: new Date(),
       },
     });
   });
@@ -1495,6 +1512,14 @@ describe("student request lifecycle", () => {
     await db.studentActionConfirmation.update({
       where: { id: ticket.id },
       data: { readyAt: new Date(0) },
+    });
+    await db.user.create({
+      data: {
+        id: "other-manager",
+        email: "other-manager@example.test",
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
     });
     await expect(
       assignStudentRequest(
@@ -2121,6 +2146,7 @@ describe("student request lifecycle", () => {
         id: "student",
         email: "student-fixture@example.test",
         role: "STUDENT",
+        emailVerifiedAt: new Date(),
       },
     });
     const caller = createCallerFactory(studentWorkflowRouter)({

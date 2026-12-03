@@ -14,7 +14,7 @@
   background-color: var(--code-background);
 }
 .code-native[aria-invalid="true"] {
-  outline: 2px solid #b91c1c;
+  outline: 2px solid var(--color-red-700);
   outline-offset: 2px;
 }
 .code-native:disabled {
@@ -25,12 +25,14 @@
   --font-sans:
     var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif,
     "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
 
+@theme inline {
   /*
    * Accent color scale — the single brand accent used across every interface (buttons, links,
    * active nav, focus rings, badges). Backed by `--accent-*` CSS variables so that switching
-   * `data-theme` on <html> re-skins the whole app at runtime (see the theme blocks below and
-   * `~/lib/theme.ts`). Use `accent-50 … accent-950` Tailwind utilities; never hardcode a color.
+   * `data-theme` on <html> or a nested preview scope re-skins Tailwind `accent-*` utilities
+   * at runtime (see the theme blocks below and `~/lib/theme.ts`). Never hardcode a color.
    */
   --color-accent-50: var(--accent-50);
   --color-accent-100: var(--accent-100);
@@ -70,6 +72,8 @@
   --accent-950: var(--color-indigo-950);
 }
 [data-theme="violet"] {
+  --action-background: var(--accent-600);
+  --action-hover: var(--accent-700);
   --accent-50: var(--color-violet-50);
   --accent-100: var(--color-violet-100);
   --accent-200: var(--color-violet-200);
@@ -98,6 +102,8 @@
   --accent-950: var(--color-emerald-950);
 }
 [data-theme="rose"] {
+  --action-background: var(--accent-600);
+  --action-hover: var(--accent-700);
   --accent-50: var(--color-rose-50);
   --accent-100: var(--color-rose-100);
   --accent-200: var(--color-rose-200);
@@ -150,7 +156,7 @@
 /*
  * Shared design system. Every interface (public, tutor, admin) is built from these
  * primitives so the app reads as one product: a light slate canvas, white cards,
- * and an indigo brand accent.
+ * and a configurable brand accent palette.
  */
 
 /* Base utilities (registered with @utility so they can be composed via @apply). */
@@ -160,7 +166,10 @@
   @apply focus-visible:ring-accent-500 inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold whitespace-normal transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-0 lg:min-w-0 lg:whitespace-nowrap;
 }
 @utility badge {
-  @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium;
+  @apply inline-flex items-center rounded-full border border-transparent px-2 py-0.5 text-xs font-medium;
+  @media (forced-colors: active) {
+    border-color: CanvasText;
+  }
 }
 /* Form control that grows/shrinks to fit its content instead of a fixed width.
    `field-sizing: content` only takes effect when the width is auto, so reset the
@@ -182,7 +191,7 @@
 @layer components {
   /* Buttons --------------------------------------------------------------- */
   .btn-primary {
-    @apply btn bg-accent-600 hover:bg-accent-700 active:bg-accent-800 text-white;
+    @apply btn border border-transparent bg-accent-600 hover:bg-accent-700 active:bg-accent-800 text-white;
     /* Bright palettes keep their hue, with a deeper surface for readable white labels. */
     background-color: var(--action-background);
     &:hover {
@@ -190,6 +199,11 @@
     }
     &:active {
       background-color: var(--accent-800);
+    }
+  }
+  @media (forced-colors: active) {
+    .btn-primary {
+      border-color: ButtonBorder;
     }
   }
   .btn-secondary {
@@ -207,18 +221,23 @@
     @apply px-3 py-1.5 text-xs lg:min-h-8;
   }
 
-  /* Context sizes shared by the gallery and product; long translations may grow. */
-  .control-standard {
-    @apply min-h-11 min-w-11 lg:min-h-10;
-  }
-  .control-compact {
-    @apply min-h-11 min-w-11 px-3 py-2 lg:min-h-8 lg:py-1;
-  }
   .choice-control {
     @apply focus-visible:ring-accent-500 inline-flex items-center justify-center rounded-md border border-slate-300 bg-white text-sm font-medium text-slate-600 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50;
   }
   .choice-control[aria-pressed="true"] {
     @apply border-accent-500 bg-accent-50 text-accent-800;
+  }
+  @media (forced-colors: active) {
+    .choice-control[aria-pressed="true"] {
+      background-color: Highlight;
+      border-color: Highlight;
+      color: HighlightText;
+    }
+    .choice-control[aria-pressed="true"]:focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 2px;
+      box-shadow: none;
+    }
   }
   .section-tab {
     @apply focus-visible:ring-accent-500 -mb-px border-b-2 border-transparent text-sm font-medium text-slate-600 transition-colors hover:text-slate-900 focus-visible:ring-2 focus-visible:outline-hidden;
@@ -226,6 +245,21 @@
   .section-tab[aria-selected="true"],
   .section-tab[aria-current="page"] {
     @apply border-accent-600 text-accent-800;
+  }
+  @media (forced-colors: active) {
+    .section-tab {
+      border-bottom-color: Canvas;
+    }
+    .section-tab[aria-selected="true"],
+    .section-tab[aria-current="page"] {
+      border-bottom-color: Highlight;
+      color: Highlight;
+    }
+    .section-tab:focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 2px;
+      box-shadow: none;
+    }
   }
   .switch-control {
     @apply focus-visible:ring-accent-500 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:opacity-50 lg:min-h-8;
@@ -248,7 +282,7 @@
     @apply flex min-w-28 flex-col items-stretch;
   }
   .table-account-action {
-    @apply focus-visible:ring-accent-500 inline-flex min-h-11 w-full items-center justify-end rounded-sm py-1 text-right text-sm leading-5 whitespace-normal focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7;
+    @apply focus-visible:ring-accent-500 inline-flex min-h-11 w-full items-center justify-end rounded-sm py-1 text-end text-sm leading-5 whitespace-normal focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-7;
   }
 
   /* Form controls --------------------------------------------------------- */
@@ -261,17 +295,29 @@
   .textarea {
     @apply focus:border-accent-500 focus:ring-accent-500 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:ring-1 focus:outline-hidden lg:min-h-0;
   }
+  /* Context sizes shared by the gallery and product — declared after `.input` / `.select` /
+     `.textarea` and button variants so `.control-compact` wins without per-caller overrides. */
+  .control-standard {
+    @apply min-h-11 min-w-11 lg:min-h-10;
+  }
+  .control-compact {
+    @apply min-h-11 min-w-11 px-3 py-2 lg:min-h-8 lg:py-1;
+  }
   /* Single-value native selects replace the wide browser-default arrow gutter with a
      crisp 14px SVG chevron (slate-500 for >=4.5:1 contrast on white) while keeping
      native keyboard navigation, OS mobile pickers and direct-child grid alignment.
      Multi-row listboxes ([multiple], [size!="1"]) retain native rendering. */
   .select:not([multiple]):not([size]),
   .select[size="1"] {
-    @apply cursor-pointer appearance-none ps-3 pe-8 transition-colors enabled:hover:border-slate-400 enabled:hover:bg-slate-50/70 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500;
+    @apply cursor-pointer appearance-none ps-3 pe-8 transition-colors enabled:hover:bg-slate-50/70 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-500;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%2364748b' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.25 8 9.75l3.5-3.5'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 0.625rem center;
     background-size: 0.875rem 0.875rem;
+  }
+  .select:not([multiple]):not([size]):not([aria-invalid="true"]),
+  .select[size="1"]:not([aria-invalid="true"]) {
+    @apply enabled:hover:border-slate-400;
   }
   .select.control-compact:not([multiple]):not([size]),
   .select.control-compact[size="1"] {
@@ -286,8 +332,10 @@
   .select.control-compact[size="1"]:dir(rtl) {
     background-position: left 0.5rem center;
   }
+  .input[aria-invalid="true"],
   .select[aria-invalid="true"],
-  .select[aria-invalid="true"]:enabled:hover {
+  .select[aria-invalid="true"]:enabled:hover,
+  .textarea[aria-invalid="true"] {
     @apply border-red-500 focus:border-red-500 focus:ring-red-500;
   }
   @media (forced-colors: active) {
@@ -296,6 +344,10 @@
       appearance: auto;
       background-image: none;
       padding-inline-end: 0.75rem;
+    }
+    .select.control-compact:not([multiple]):not([size]),
+    .select.control-compact[size="1"] {
+      padding-inline-end: 0.625rem;
     }
   }
 
@@ -399,11 +451,11 @@
   .data-table thead th {
     @apply border-b border-slate-200 px-3 py-2 text-xs font-semibold tracking-wide text-slate-500 uppercase;
   }
-  /* A bare <th> centers (browser default), so text headers misalign over their left-aligned
-     columns. Default every header / row-header cell to LEFT at zero specificity (:where) so a
-     per-cell `text-right`/`text-center` utility on the cell still wins. */
+  /* A bare <th> centers (browser default), so text headers misalign over their start-aligned
+     columns. Default every header / row-header cell to START at zero specificity (:where) so a
+     per-cell `text-right`/`text-end`/`text-center` utility on the cell still wins. */
   :where(.data-table th) {
-    text-align: left;
+    text-align: start;
   }
   /* Row-header <th> cells (e.g. the meetings matrix's sticky name column) share the body cell box
      so they line up with their row's <td>s. */
@@ -411,7 +463,8 @@
   .data-table tbody th {
     @apply border-b border-slate-100 px-3 py-2 align-middle;
   }
-  .data-table tbody tr:last-child td {
+  .data-table tbody tr:last-child td,
+  .data-table tbody tr:last-child th {
     @apply border-b-0;
   }
   .data-table tbody tr:hover {
@@ -421,7 +474,7 @@
   /* Brief summary columns share one trailing text-action column on every viewport.
      Only the table scrolls; sticky actions remain available without hunting sideways. */
   .summary-table-scroll {
-    @apply focus-visible:ring-accent-500 relative max-w-full overflow-x-auto rounded-lg focus-visible:ring-2 focus-visible:outline-hidden;
+    @apply focus-visible:ring-accent-500 relative max-w-full overflow-x-auto rounded-lg focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2;
   }
   /* Header buttons inherit column alignment and the shared compact hit area. */
   .table-sort-button {
@@ -430,8 +483,9 @@
     /* Keep short Chinese labels together; English phrases can still wrap at spaces. */
     word-break: keep-all;
   }
-  .data-table th.text-right .table-sort-button {
-    margin-left: auto;
+  .data-table th.text-right .table-sort-button,
+  .data-table th.text-end .table-sort-button {
+    margin-inline-start: auto;
   }
   .data-table th.text-center .table-sort-button {
     margin-inline: auto;
@@ -442,8 +496,21 @@
   }
   .summary-table .table-actions,
   .summary-table .table-actions-heading {
-    @apply sticky right-0 z-10 bg-white text-right;
+    @apply sticky end-0 z-10 bg-white text-end;
     box-shadow: -1px 0 0 var(--color-slate-200);
+  }
+  .summary-table .table-actions:dir(rtl),
+  .summary-table .table-actions-heading:dir(rtl) {
+    box-shadow: 1px 0 0 var(--color-slate-200);
+  }
+  @media (forced-colors: active) {
+    .summary-table .table-actions,
+    .summary-table .table-actions-heading {
+      border-inline-start: 1px solid CanvasText;
+    }
+  }
+  .summary-table tbody tr:hover .table-actions {
+    @apply bg-slate-50;
   }
   .summary-table .table-actions-heading {
     @apply bg-slate-50;
@@ -456,7 +523,7 @@
   .table-action-link {
     /* Keyboard focus emphasizes the text itself: a ring looks like a boxed
        action even when the element has no border or background. */
-    @apply text-accent-700 inline-flex min-h-11 min-w-11 items-center justify-end rounded px-1 text-right text-xs font-medium hover:underline focus-visible:underline focus-visible:decoration-[3px] focus-visible:underline-offset-4 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-6;
+    @apply text-accent-700 inline-flex min-h-11 min-w-11 items-center justify-end rounded px-1 text-end text-xs font-medium hover:underline focus-visible:underline focus-visible:decoration-[3px] focus-visible:underline-offset-4 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-6;
   }
   /* Destructive entries share the same unboxed focus indicator as other table links. */
   .table-action-danger {
@@ -488,13 +555,25 @@
 
   /* Navigation ------------------------------------------------------------ */
   .skip-link {
-    @apply sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900 focus:shadow-lg focus:ring-2 focus:ring-accent-500 focus:outline-hidden;
+    @apply sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900 focus:shadow-lg focus:ring-2 focus:ring-accent-500 focus:outline-hidden;
   }
   .nav-link {
-    @apply flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 lg:min-h-0;
+    @apply focus-visible:ring-accent-500 flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-0;
   }
   .nav-link-active {
     @apply bg-accent-50 text-accent-700 hover:bg-accent-50 hover:text-accent-700;
+  }
+  @media (forced-colors: active) {
+    .nav-link-active,
+    .nav-link-active:hover {
+      background-color: Highlight;
+      color: HighlightText;
+    }
+    .nav-link-active:focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 2px;
+      box-shadow: none;
+    }
   }
 }
 
@@ -730,15 +809,14 @@ dialog[data-identity-checking]::backdrop {
   visibility: hidden !important;
 }
 
-/* Dialog panel entrance (see confirm-dialog.tsx). Applied only under motion-safe, so
-   reduced-motion users get the panel with no movement. */
-@keyframes dialog-pop {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+/* Respect OS reduced-motion preferences across shared primitives and custom rules. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
