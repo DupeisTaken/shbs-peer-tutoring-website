@@ -2,7 +2,10 @@ import { expect, it } from "vitest";
 import { notificationEvents } from "./notification-events";
 import {
   effectiveNotificationPreference,
+  isCategoryPermittedForUser,
+  notificationCategories,
   notificationCategory,
+  notificationCategoryGroups,
   notificationEventCategories,
   notificationLockCategories,
 } from "./notification-categories";
@@ -13,6 +16,65 @@ it("covers every maintained event and keeps unknown legacy notices visible", () 
   );
   expect(notificationCategory(null, undefined, "/messages")).toBe("messages");
   expect(notificationCategory("future_event")).toBe("program");
+});
+it("partitions every notification category into exactly one UI group", () => {
+  const flattened = notificationCategoryGroups.flatMap(
+    (group) => group.categories,
+  );
+  expect(new Set(flattened).size).toBe(flattened.length);
+  expect([...flattened].sort()).toEqual([...notificationCategories].sort());
+});
+it("gates staff-only categories by active permission without hiding ordinary categories", () => {
+  expect(isCategoryPermittedForUser({ role: "HEAD" }, "reviews")).toBe(true);
+  expect(isCategoryPermittedForUser({ role: "ADMIN" }, "reviews")).toBe(true);
+  expect(isCategoryPermittedForUser({ role: "ADMIN" }, "management")).toBe(
+    true,
+  );
+  expect(isCategoryPermittedForUser({ role: "COORDINATOR" }, "reviews")).toBe(
+    false,
+  );
+  expect(
+    isCategoryPermittedForUser({ role: "COORDINATOR" }, "management"),
+  ).toBe(true);
+  expect(
+    isCategoryPermittedForUser(
+      { role: "TUTOR", canTranslate: true },
+      "management",
+    ),
+  ).toBe(true);
+  expect(
+    isCategoryPermittedForUser(
+      { role: "TUTOR", canTranslate: false },
+      "reviews",
+    ),
+  ).toBe(false);
+  expect(
+    isCategoryPermittedForUser(
+      { role: "TUTOR", canTranslate: false },
+      "management",
+    ),
+  ).toBe(false);
+  expect(isCategoryPermittedForUser({ role: "STUDENT" }, "reviews")).toBe(
+    false,
+  );
+  expect(isCategoryPermittedForUser({ role: "STUDENT" }, "management")).toBe(
+    false,
+  );
+  expect(isCategoryPermittedForUser({ role: "STUDENT" }, "tutoring")).toBe(
+    true,
+  );
+  expect(
+    isCategoryPermittedForUser(
+      { role: "ADMIN", suspendedAt: new Date() },
+      "reviews",
+    ),
+  ).toBe(false);
+  expect(
+    isCategoryPermittedForUser(
+      { role: "ADMIN", suspendedAt: new Date() },
+      "management",
+    ),
+  ).toBe(false);
 });
 it("overlays only valid ON requirements and restores saved values without changing them", () => {
   const saved = [

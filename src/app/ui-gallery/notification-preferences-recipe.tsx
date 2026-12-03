@@ -23,6 +23,7 @@ export function NotificationPreferencesRecipe() {
   const program = useTranslations("programEmail");
   const [emailEnabled, setEmailEnabled] = useState(true);
   const [messageEmailLocked, setMessageEmailLocked] = useState(false);
+  const [nonReviewerDemo, setNonReviewerDemo] = useState(false);
   const [saved, setSaved] = useState<NotificationPreferenceChoice[]>(initial);
   const [draft, setDraft] = useState(initial);
   const [notice, setNotice] = useState(false);
@@ -33,22 +34,32 @@ export function NotificationPreferencesRecipe() {
     >
       <h2 className="section-title">{t("title")}</h2>
       <p className="text-sm text-slate-600">{t("help")}</p>
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={emailEnabled}
-          onChange={(event) => setEmailEnabled(event.target.checked)}
-        />
-        {program("enable")}
-      </label>
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={messageEmailLocked}
-          onChange={(event) => setMessageEmailLocked(event.target.checked)}
-        />
-        {t("lockDemo")}
-      </label>
+      <div className="flex flex-wrap gap-x-6 gap-y-1">
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={emailEnabled}
+            onChange={(event) => setEmailEnabled(event.target.checked)}
+          />
+          {program("enable")}
+        </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={messageEmailLocked}
+            onChange={(event) => setMessageEmailLocked(event.target.checked)}
+          />
+          {t("lockDemo")}
+        </label>
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={nonReviewerDemo}
+            onChange={(event) => setNonReviewerDemo(event.target.checked)}
+          />
+          {t("reviewersOnlyDemo")}
+        </label>
+      </div>
       {!emailEnabled && (
         <InlineNotice tone="info">{t("disabled")}</InlineNotice>
       )}
@@ -57,10 +68,11 @@ export function NotificationPreferencesRecipe() {
           event.preventDefault();
           const accepted = draft.map((row) => ({
             ...row,
-            emailEnabled: emailEnabled
-              ? row.emailEnabled
-              : (saved.find((item) => item.category === row.category)
-                  ?.emailEnabled ?? false),
+            emailEnabled:
+              emailEnabled && !(nonReviewerDemo && row.category === "reviews")
+                ? row.emailEnabled
+                : (saved.find((item) => item.category === row.category)
+                    ?.emailEnabled ?? false),
           }));
           setSaved(accepted);
           setDraft(accepted);
@@ -70,12 +82,17 @@ export function NotificationPreferencesRecipe() {
         <NotificationPreferenceFields
           rows={saved.map((row) => ({
             ...row,
+            permitted:
+              !nonReviewerDemo ||
+              (row.category !== "reviews" && row.category !== "management"),
             badgeAvailable: row.category !== "reminders",
-            emailEditable: emailEnabled,
+            emailEditable:
+              emailEnabled && !(nonReviewerDemo && row.category === "reviews"),
             emailLocked: messageEmailLocked && row.category === "messages",
           }))}
           choices={draft}
           disabled={false}
+          emailEnabled={emailEnabled}
           onChange={(choice) => {
             setNotice(false);
             setDraft((rows) =>
@@ -83,6 +100,10 @@ export function NotificationPreferencesRecipe() {
                 row.category === choice.category ? choice : row,
               ),
             );
+          }}
+          onBatchChange={(categories) => {
+            setNotice(false);
+            setDraft(categories);
           }}
         />
         <p className="mb-4 text-xs text-slate-600">{t("essential")}</p>

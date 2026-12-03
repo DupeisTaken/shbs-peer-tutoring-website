@@ -1,6 +1,11 @@
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import {
+  informationCategories,
+  notificationCategories,
+  type NotificationCategory,
+} from "~/lib/notification-categories";
 import { createUnsubscribeToken } from "./unsubscribe-token";
 import { getUnsubscribeStatus, unsubscribeFromEmail } from "./unsubscribe";
 
@@ -34,11 +39,16 @@ afterAll(async () => {
     await db.$disconnect();
   }
 });
-async function delivery(category = "messages", recipient = primary) {
+async function delivery(
+  category = "messages",
+  recipient = primary,
+  preferenceTopic: NotificationCategory | null = null,
+) {
   const row = await db.emailDelivery.create({
     data: {
       userId,
       category,
+      preferenceTopic,
       recipient,
       event: category === "messages" ? "message_received" : "program_update",
     },
@@ -48,9 +58,44 @@ async function delivery(category = "messages", recipient = primary) {
 
 it("status checks cannot change preferences or pending deliveries", async () => {
   const { row, token } = await delivery();
-  expect(await getUnsubscribeStatus(token)).toEqual({
+  const status = await getUnsubscribeStatus(token);
+  expect(status).toMatchObject({
     status: "ready",
     category: "messages",
+  });
+  // Synthetic fixture user has every email flag true, so all categories remain actionable.
+  expect(
+    status.status === "ready" ? status.categories.length : 0,
+  ).toBe(notificationCategories.length);
+
+  // Turning off unpermitted staff categories hides them from non-staff status responses.
+  await db.user.update({
+    where: { id: userId },
+    data: { emailReviewRequests: false, emailInfo: false },
+  });
+  const studentStatus = await getUnsubscribeStatus(token);
+  expect(studentStatus.status).toBe("ready");
+  if (studentStatus.status === "ready") {
+    expect(studentStatus.categories.some((c) => c.category === "reviews")).toBe(
+      false,
+    );
+    expect(
+      studentStatus.categories.some((c) => c.category === "management"),
+    ).toBe(false);
+  }
+  await db.user.update({
+    where: { id: userId },
+    data: { emailReviewRequests: true, emailInfo: true },
+  });
+  expect(
+    status.status === "ready"
+      ? status.categories.find((item) => item.category === "messages")
+      : null,
+  ).toEqual({
+    category: "messages",
+    enabled: true,
+    locked: false,
+    linked: true,
   });
   expect(
     (await db.user.findUniqueOrThrow({ where: { id: userId } })).emailMessages,
@@ -70,12 +115,14 @@ it("category unsubscribe applies to all recipient copies, preserves other prefer
   expect(await unsubscribeFromEmail(token, "category")).toEqual({
     status: "unsubscribed",
     category: "messages",
+    unsubscribedCategories: ["messages"],
   });
   expect(await unsubscribeFromEmail(token, "category")).toEqual({
     status: "unsubscribed",
     category: "messages",
+    unsubscribedCategories: ["messages"],
   });
-  expect(await getUnsubscribeStatus(token)).toEqual({
+  expect(await getUnsubscribeStatus(token)).toMatchObject({
     status: "already-unsubscribed",
     category: "messages",
   });
@@ -98,6 +145,75 @@ it("category unsubscribe applies to all recipient copies, preserves other prefer
   ).toBe(2);
 });
 
+it("selected scope disables only chosen categories, preserves unrelated info topics and badges, and rejects invalid lists", async () => {
+  const { token } = await delivery("messages", primary, "messages");
+  const { row: announcement } = await delivery("info", primary, "announcements");
+  const { row: tutoring } = await delivery("info", primary, "tutoring");
+  const { row: security } = await delivery("security");
+
+  expect(await unsubscribeFromEmail(token, "selected", [])).toEqual({
+    status: "invalid",
+  });
+  expect(
+    await unsubscribeFromEmail(token, "selected", ["messages", "messages"]),
+  ).toEqual({ status: "invalid" });
+
+  expect(
+    await unsubscribeFromEmail(token, "selected", [
+      "messages",
+      "announcements",
+    ]),
+  ).toEqual({
+    status: "unsubscribed",
+    category: "messages",
+    unsubscribedCategories: ["messages", "announcements"],
+  });
+
+  const user = await db.user.findUniqueOrThrow({
+    where: { id: userId },
+    include: { notificationPreferences: true },
+  });
+  expect(user.emailMessages).toBe(false);
+  expect(user.emailInfo).toBe(true);
+  expect(
+    user.notificationPreferences.find((p) => p.category === "announcements"),
+  ).toMatchObject({ badgeEnabled: true, emailEnabled: false });
+  expect(
+    (await db.emailDelivery.findUniqueOrThrow({ where: { id: announcement.id } }))
+      .status,
+  ).toBe("SKIPPED");
+  expect(
+    (await db.emailDelivery.findUniqueOrThrow({ where: { id: tutoring.id } }))
+      .status,
+  ).toBe("PENDING");
+  expect(
+    (await db.emailDelivery.findUniqueOrThrow({ where: { id: security.id } }))
+      .status,
+  ).toBe("PENDING");
+
+  const after = await getUnsubscribeStatus(token);
+  expect(after.status).toBe("already-unsubscribed");
+  if (after.status !== "invalid") {
+    expect(
+      after.categories.find((c) => c.category === "announcements")?.enabled,
+    ).toBe(false);
+    expect(
+      after.categories.find((c) => c.category === "tutoring")?.enabled,
+    ).toBe(true);
+  }
+
+  // Selecting every information category also clears the legacy emailInfo fallback.
+  expect(
+    await unsubscribeFromEmail(token, "selected", [...informationCategories]),
+  ).toMatchObject({
+    status: "unsubscribed",
+    unsubscribedCategories: [...informationCategories],
+  });
+  expect(
+    (await db.user.findUniqueOrThrow({ where: { id: userId } })).emailInfo,
+  ).toBe(false);
+});
+
 it("all optional scope disables every optional category but preserves essential mail", async () => {
   const { token } = await delivery("info");
   await delivery("messages");
@@ -108,6 +224,7 @@ it("all optional scope disables every optional category but preserves essential 
   expect(await unsubscribeFromEmail(token, "all")).toEqual({
     status: "unsubscribed",
     category: "info",
+    unsubscribedCategories: [...notificationCategories],
   });
   expect(
     await db.user.findUniqueOrThrow({ where: { id: userId } }),
@@ -133,7 +250,7 @@ it.each(["review", "reminder"])(
     await delivery(category, secondary);
     const other = category === "review" ? "reminder" : "review";
     const { row } = await delivery(other);
-    expect(await getUnsubscribeStatus(token)).toEqual({
+    expect(await getUnsubscribeStatus(token)).toMatchObject({
       status: "ready",
       category,
     });
@@ -204,6 +321,7 @@ it("rolls back both preferences and skipped queue rows with the containing trans
       expect(await unsubscribeFromEmail(token, "all", tx)).toEqual({
         status: "unsubscribed",
         category: "messages",
+        unsubscribedCategories: [...notificationCategories],
       });
       throw new Error("rollback synthetic unsubscribe");
     }),

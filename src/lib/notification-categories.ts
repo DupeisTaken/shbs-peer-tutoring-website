@@ -17,6 +17,32 @@ export const notificationCategories = [
   "reminders",
 ] as const;
 export type NotificationCategory = (typeof notificationCategories)[number];
+
+/** Shared UI grouping of the 11 notification categories used across account settings
+ * and the public unsubscribe page. Keep exhaustive with `notificationCategories`. */
+export const notificationCategoryGroups = [
+  {
+    id: "communication",
+    categories: ["messages", "announcements"],
+  },
+  {
+    id: "tutoringActivity",
+    categories: ["reminders", "tutoring", "attendance"],
+  },
+  {
+    id: "accountProgram",
+    categories: ["applications", "membership", "account", "program"],
+  },
+  {
+    id: "staffManagement",
+    categories: ["reviews", "management"],
+  },
+] as const satisfies readonly {
+  id: string;
+  categories: readonly NotificationCategory[];
+}[];
+export type NotificationCategoryGroupId =
+  (typeof notificationCategoryGroups)[number]["id"];
 export function isNotificationCategory(
   value: unknown,
 ): value is NotificationCategory {
@@ -62,6 +88,40 @@ export function eligibleReviewRecipient(
     (user.role === "HEAD" ||
       (user.role === "ADMIN" && (!event || !headOnly.has(event))))
   );
+}
+
+/** Staff management workflows and translation review notifications belong only to
+ * active management staff (Head/Admin/Coordinator) and assigned Translators. */
+export function eligibleManagementNotificationRecipient(user: {
+  role: string;
+  canTranslate?: boolean;
+  suspendedAt?: Date | null;
+  mergedIntoId?: string | null;
+}) {
+  return (
+    !user.suspendedAt &&
+    !user.mergedIntoId &&
+    (user.role === "HEAD" ||
+      user.role === "ADMIN" ||
+      user.role === "COORDINATOR" ||
+      user.canTranslate === true)
+  );
+}
+
+/** Hide role-restricted categories from accounts that do not hold the required access. */
+export function isCategoryPermittedForUser(
+  user: {
+    role: string;
+    canTranslate?: boolean;
+    suspendedAt?: Date | null;
+    mergedIntoId?: string | null;
+  },
+  category: NotificationCategory,
+) {
+  if (category === "reviews") return eligibleReviewRecipient(user);
+  if (category === "management")
+    return eligibleManagementNotificationRecipient(user);
+  return true;
 }
 
 /** Every typed event owns a stable topic. Reviewer copies override this domain topic. */

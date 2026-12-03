@@ -451,14 +451,19 @@ export function EmailPreferences() {
                 preferences.categories.find(
                   (item) => item.category === row.category,
                 ) ?? row;
+              const allowed = row.permitted !== false;
               return {
                 category: row.category,
                 badgeEnabled:
                   row.badgeLocked ||
-                  (row.badgeAvailable ? choice.badgeEnabled : row.badgeEnabled),
+                  (allowed && row.badgeAvailable
+                    ? choice.badgeEnabled
+                    : row.badgeEnabled),
                 emailEnabled:
                   row.emailLocked ||
-                  (row.emailEditable ? choice.emailEnabled : row.emailEnabled),
+                  (allowed && row.emailEditable
+                    ? choice.emailEnabled
+                    : row.emailEnabled),
               };
             }),
             ...(data.emailEnabled
@@ -472,9 +477,9 @@ export function EmailPreferences() {
       >
         <fieldset
           disabled={blocked}
-          className="divide-y divide-slate-100 disabled:opacity-60"
+          className="space-y-5 disabled:opacity-60"
         >
-          <label className="block space-y-1 py-3">
+          <label className="block space-y-1">
             <span id="email-language-label" className="label">
               {emailText("language")}
             </span>
@@ -502,6 +507,7 @@ export function EmailPreferences() {
             rows={data.categories}
             choices={preferences.categories}
             disabled={blocked}
+            emailEnabled={data.emailEnabled}
             onChange={(choice) => {
               setSaved(false);
               setDraft({
@@ -511,11 +517,20 @@ export function EmailPreferences() {
                 ),
               });
             }}
+            onBatchChange={(categories) => {
+              setSaved(false);
+              setDraft({
+                ...preferences,
+                categories,
+              });
+            }}
           />
-          <label className="flex min-h-11 items-start gap-3 py-3">
+          <label
+            className={`flex min-h-11 items-start gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3.5 ${!data.emailEnabled ? "cursor-not-allowed" : "cursor-pointer"}`}
+          >
             <input
               type="checkbox"
-              className="accent-accent-600 mt-1 h-4 w-4 shrink-0"
+              className="accent-accent-600 mt-0.5 h-4 w-4 shrink-0"
               disabled={!data.emailEnabled}
               checked={
                 data.emailEnabled
@@ -531,10 +546,10 @@ export function EmailPreferences() {
               }}
             />
             <span>
-              <span className="block text-sm font-medium">
+              <span className="block text-sm font-medium text-slate-900">
                 {emailText("emailSecondaryRecipients")}
               </span>
-              <span className="block text-xs text-slate-600">
+              <span className="mt-0.5 block text-xs text-slate-600">
                 {emailText("emailSecondaryRecipientsHelp")}
               </span>
             </span>
@@ -542,12 +557,9 @@ export function EmailPreferences() {
         </fieldset>
         <p className="muted text-xs">{t("essential")}</p>
         <FormActions>
-          <button
-            className="btn-primary min-h-11 lg:min-h-10"
-            disabled={blocked}
-          >
+          <Button type="submit" variant="primary" disabled={blocked}>
             {t(save.isPending ? "saving" : "save")}
-          </button>
+          </Button>
           <Button
             disabled={blocked}
             onClick={() => {

@@ -313,16 +313,23 @@ it("blocks category unsubscribe and lets all scope stop only unlocked categories
   await setLocks(locks("messages"));
   const required = await notice();
   const token = createUnsubscribeToken(required.id);
-  expect(await getUnsubscribeStatus(token)).toEqual({
+  expect(await getUnsubscribeStatus(token)).toMatchObject({
+    status: "locked",
+    category: "messages",
+    requiredRemaining: true,
+  });
+  expect(await unsubscribeFromEmail(token, "category")).toMatchObject({
     status: "locked",
     category: "messages",
   });
-  expect(await unsubscribeFromEmail(token, "category")).toEqual({
+  expect(
+    await unsubscribeFromEmail(token, "selected", ["messages"]),
+  ).toMatchObject({
     status: "locked",
     category: "messages",
   });
   await notice("program");
-  expect(await unsubscribeFromEmail(token, "all")).toEqual({
+  expect(await unsubscribeFromEmail(token, "all")).toMatchObject({
     status: "unsubscribed",
     category: "messages",
     requiredRemaining: true,

@@ -36,6 +36,7 @@ import {
   notificationCategories,
   effectiveNotificationPreference,
   informationCategories,
+  isCategoryPermittedForUser,
   notificationLockFor,
   notificationLockCategories,
   type NotificationCategory,
@@ -97,6 +98,7 @@ export const accountRouter = createTRPCRouter({
               program?.notificationLocks,
             ),
             ...notificationLockFor(program?.notificationLocks, category),
+            permitted: isCategoryPermittedForUser(user, category),
             badgeAvailable: category !== "reminders",
             emailEditable:
               emailEnabled &&

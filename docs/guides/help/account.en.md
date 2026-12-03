@@ -269,13 +269,13 @@ Open: `/my-account#notification-preferences`
 
 ### Walkthrough
 
-1. **Choose badges and optional email** Set each category's unread badge and optional-email choices separately. Upcoming reminders are email-only. Required by your administrator choices stay checked and cannot be edited.
+1. **Choose badges and optional email** Categories are organized into groups with global quick toggles, showing only categories your account has permission for. Set each category's unread badge and optional-email choices separately. Upcoming reminders are email-only, and administrator-required choices stay ticked in gray and cannot be edited.
 
    Look for: Notification categories and Email language
 
 2. **Choose delivery language and addresses** Choose English or 中文 for emails, and optionally include verified secondary addresses when offered. Save applies this section; Cancel discards its draft. Email language does not change the website language.
 
-3. **Use an unsubscribe link deliberately** An optional notice's Unsubscribe opens a review page without changing anything. Choose the exact category or all unlocked optional emails and confirm. Restore choices later in Notification preferences.
+3. **Use an unsubscribe link deliberately** An optional notice's Unsubscribe link opens a review page without changing anything, pre-selecting that email's category. Check one, several, or all active optional categories across the four groups and confirm. Turning emails back on requires signing in to Notification preferences.
 
 ### What happens next
 

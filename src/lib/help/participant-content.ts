@@ -1362,8 +1362,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Choose badges and optional email", "选择角标与可选邮件"),
         body: t(
-          "Set each category's unread badge and optional-email choices separately. Upcoming reminders are email-only. Required by your administrator choices stay checked and cannot be edited.",
-          "分别设置各类别的未读角标与可选邮件。即将发生事件提醒仅通过邮件发送。标记为管理员要求的选项保持勾选，不能更改。",
+          "Categories are organized into groups with global quick toggles, showing only categories your account has permission for. Set each category's unread badge and optional-email choices separately. Upcoming reminders are email-only, and administrator-required choices stay ticked in gray and cannot be edited.",
+          "通知类别按分组排列并提供全局快捷开关，仅显示你账号有权限使用的类别。你可以分别设置每个类别的未读角标与可选邮件。日程提醒仅支持邮件；管理员要求开启的选项保持锁定勾选，无法关闭。",
         ),
         screenshot: "account-notifications",
         focus: t(
@@ -1384,8 +1384,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Use an unsubscribe link deliberately", "明确使用退订链接"),
         body: t(
-          "An optional notice's Unsubscribe opens a review page without changing anything. Choose the exact category or all unlocked optional emails and confirm. Restore choices later in Notification preferences.",
-          "可选通知中的退订链接仅打开审核页，不会立即更改设置。选择具体类别或所有未锁定可选邮件并确认。之后可在通知偏好中恢复。",
+          "An optional notice's Unsubscribe link opens a review page without changing anything, pre-selecting that email's category. Check one, several, or all active optional categories across the four groups and confirm. Turning emails back on requires signing in to Notification preferences.",
+          "可选通知中的退订链接仅打开确认页，不会立即更改设置，并会默认勾选该邮件所属类别。你可以在四个分组中勾选一个、多个或全部当前开启的可选类别并确认退订。如需重新开启邮件，请登录账号前往通知偏好设置。",
         ),
       },
     ],

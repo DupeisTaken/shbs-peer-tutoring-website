@@ -224,13 +224,16 @@ it.each([
 
 it("saves badge and email categories independently", () => {
   view(<EmailPreferences />);
+  const t = messages.notificationPreferences;
   fireEvent.click(
     screen.getByRole("checkbox", {
-      name: "Tutoring assignments: unread badge",
+      name: t.badgeFor.replace("{category}", t.categories.tutoring),
     }),
   );
   fireEvent.click(
-    screen.getByRole("checkbox", { name: "Attendance and discipline: email" }),
+    screen.getByRole("checkbox", {
+      name: t.emailFor.replace("{category}", t.categories.attendance),
+    }),
   );
   fireEvent.click(screen.getByRole("checkbox", { name: /Include verified/ }));
   fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
@@ -251,7 +254,7 @@ it("saves badge and email categories independently", () => {
 });
 
 it.each(["en", "zh"] as const)(
-  "labels every available channel in %s",
+  "labels every available channel and group heading in %s",
   (locale) => {
     const catalog = locale === "zh" ? zh : messages;
     render(
@@ -263,6 +266,9 @@ it.each(["en", "zh"] as const)(
         <EmailPreferences />
       </NextIntlClientProvider>,
     );
+    for (const group of Object.values(catalog.notificationPreferences.groups)) {
+      expect(screen.getByRole("heading", { name: group.title })).toBeTruthy();
+    }
     for (const category of notificationCategories) {
       const label = catalog.notificationPreferences.categories[category];
       expect(
@@ -293,7 +299,7 @@ it.each(["en", "zh"] as const)(
 );
 
 it.each(["en", "zh"] as const)(
-  "keeps required choices checked and disabled with screen-reader-only reasons in %s",
+  "keeps required choices ticked in gray and disabled with screen-reader reasons in %s",
   (locale) => {
     const catalog = locale === "zh" ? zh : messages;
     mocks.preferenceData.categories = mocks.preferenceData.categories.map(
@@ -307,6 +313,9 @@ it.each(["en", "zh"] as const)(
         <EmailPreferences />
       </NextIntlClientProvider>,
     );
+    expect(
+      screen.queryByText(catalog.notificationPreferences.lockedShort),
+    ).toBeNull();
     for (const pattern of [
       catalog.notificationPreferences.badgeFor,
       catalog.notificationPreferences.emailFor,
@@ -319,6 +328,7 @@ it.each(["en", "zh"] as const)(
       });
       expect(field.disabled).toBe(true);
       expect(field.checked).toBe(true);
+      expect(field.classList.contains("checkbox-required")).toBe(true);
       const reason = document.getElementById(
         field.getAttribute("aria-describedby")!,
       );
@@ -328,7 +338,64 @@ it.each(["en", "zh"] as const)(
   },
 );
 
+it("stages global and per-group bulk toggles without altering locked or unpermitted channels", () => {
+  const t = messages.notificationPreferences;
+  mocks.preferenceData.categories = mocks.preferenceData.categories.map(
+    (row) =>
+      row.category === "messages"
+        ? { ...row, badgeLocked: true, emailLocked: true, emailEnabled: true }
+        : row.category === "reviews" || row.category === "management"
+          ? { ...row, emailEditable: false, permitted: false }
+          : row,
+  );
+  view(<EmailPreferences />);
+  // Unpermitted staff categories and their empty group are hidden rather than teased.
+  expect(
+    screen.queryByRole("heading", { name: t.groups.staffManagement.title }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("checkbox", {
+      name: t.emailFor.replace("{category}", t.categories.reviews),
+    }),
+  ).toBeNull();
+  // Global mute optional badges keeps locked messages badge ON and mutes others.
+  fireEvent.click(screen.getByRole("button", { name: t.allBadgesOff }));
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: t.badgeFor.replace("{category}", t.categories.messages),
+    }).checked,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: t.badgeFor.replace("{category}", t.categories.announcements),
+    }).checked,
+  ).toBe(false);
+  // Global enable all emails turns on every visible editable email while leaving hidden staff categories untouched.
+  fireEvent.click(screen.getByRole("button", { name: t.allEmailsOn }));
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: t.emailFor.replace("{category}", t.categories.tutoring),
+    }).checked,
+  ).toBe(true);
+  expect(mocks.preferences).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: t.save }));
+  expect(mocks.preferences).toHaveBeenCalledWith(
+    expect.objectContaining({
+      categories: notificationCategories.map((category) => ({
+        category,
+        badgeEnabled:
+          category === "messages" ||
+          category === "reminders" ||
+          category === "reviews" ||
+          category === "management",
+        emailEnabled: category !== "reviews" && category !== "management",
+      })),
+    }),
+  );
+});
+
 it("binds a personal draft to its original locks when an admin unlocks a category", () => {
+  const t = messages.notificationPreferences;
   mocks.preferenceData.categories = mocks.preferenceData.categories.map(
     (row) =>
       row.category === "messages"
@@ -338,7 +405,7 @@ it("binds a personal draft to its original locks when an admin unlocks a categor
   const rendered = view(<EmailPreferences />);
   fireEvent.click(
     screen.getByRole("checkbox", {
-      name: "Tutoring assignments: unread badge",
+      name: t.badgeFor.replace("{category}", t.categories.tutoring),
     }),
   );
   mocks.preferenceData.categories = mocks.preferenceData.categories.map(
@@ -367,6 +434,7 @@ it("binds a personal draft to its original locks when an admin unlocks a categor
 });
 
 it("keeps badge preferences editable when optional email is disabled", () => {
+  const t = messages.notificationPreferences;
   mocks.preferenceData.emailEnabled = false;
   mocks.preferenceData.categories = mocks.preferenceData.categories.map(
     (row) => ({ ...row, emailEditable: false }),
@@ -377,12 +445,18 @@ it("keeps badge preferences editable when optional email is disabled", () => {
   ).toBeTruthy();
   expect(
     screen
-      .getByRole("checkbox", { name: "Tutoring assignments: email" })
+      .getByRole("checkbox", {
+        name: t.emailFor.replace("{category}", t.categories.tutoring),
+      })
       .matches(":disabled"),
   ).toBe(true);
+  expect(
+    screen.getByRole("button", { name: t.allEmailsOn }).matches(":disabled"),
+  ).toBe(true);
+  expect(screen.queryByText(t.reviewersOnly)).toBeNull();
   fireEvent.click(
     screen.getByRole("checkbox", {
-      name: "Tutoring assignments: unread badge",
+      name: t.badgeFor.replace("{category}", t.categories.tutoring),
     }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
@@ -401,33 +475,49 @@ it("keeps badge preferences editable when optional email is disabled", () => {
   });
 });
 
-it("keeps historical review badge available without reviewer email eligibility", () => {
+it("hides unpermitted staff categories instead of teasing them with disabled controls", () => {
+  const t = messages.notificationPreferences;
   mocks.preferenceData.categories = mocks.preferenceData.categories.map(
     (row) =>
-      row.category === "reviews" ? { ...row, emailEditable: false } : row,
+      row.category === "reviews"
+        ? { ...row, emailEditable: false, permitted: false }
+        : row.category === "management"
+          ? { ...row, permitted: false }
+          : row,
   );
   view(<EmailPreferences />);
   expect(
-    screen
-      .getByRole("checkbox", { name: "Review requests: email" })
-      .matches(":disabled"),
-  ).toBe(true);
-  expect(
-    screen
-      .getByRole("checkbox", { name: "Review requests: unread badge" })
-      .matches(":disabled"),
-  ).toBe(false);
+    screen.queryByRole("heading", { name: t.groups.staffManagement.title }),
+  ).toBeNull();
   expect(
     screen.queryByRole("checkbox", {
-      name: "Upcoming reminders: unread badge",
+      name: t.emailFor.replace("{category}", t.categories.reviews),
+    }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("checkbox", {
+      name: t.badgeFor.replace("{category}", t.categories.reviews),
+    }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("checkbox", {
+      name: t.badgeFor.replace("{category}", t.categories.management),
+    }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("checkbox", {
+      name: t.badgeFor.replace("{category}", t.categories.reminders),
     }),
   ).toBeNull();
 });
 
 it("does not submit a stale email enabling draft after the global gate closes", () => {
+  const t = messages.notificationPreferences;
   const rendered = view(<EmailPreferences />);
   fireEvent.click(
-    screen.getByRole("checkbox", { name: "Review requests: email" }),
+    screen.getByRole("checkbox", {
+      name: t.emailFor.replace("{category}", t.categories.reviews),
+    }),
   );
   mocks.preferenceData = {
     ...mocks.preferenceData,
@@ -447,7 +537,9 @@ it("does not submit a stale email enabling draft after the global gate closes", 
     </NextIntlClientProvider>,
   );
   fireEvent.click(
-    screen.getByRole("checkbox", { name: "Review requests: unread badge" }),
+    screen.getByRole("checkbox", {
+      name: t.badgeFor.replace("{category}", t.categories.reviews),
+    }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
   expect(mocks.preferences).toHaveBeenCalledWith({

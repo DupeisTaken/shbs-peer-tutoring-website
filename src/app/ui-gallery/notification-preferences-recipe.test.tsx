@@ -77,6 +77,10 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(lock);
     expect(email.checked).toBe(true);
     expect(email.disabled).toBe(true);
+    expect(email.classList.contains("checkbox-required")).toBe(true);
+    expect(
+      screen.queryByText(messages.notificationPreferences.lockedShort),
+    ).toBeNull();
     fireEvent.click(
       screen.getByRole("button", {
         name: messages.notificationPreferences.save,
@@ -85,5 +89,33 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(lock);
     expect(email.checked).toBe(false);
     expect(email.disabled).toBe(false);
+  },
+);
+
+it.each(["en", "zh"] as const)(
+  "demonstrates bulk toggles and hides unpermitted staff categories in %s",
+  (locale) => {
+    const messages = locale === "zh" ? zh : en;
+    const t = messages.notificationPreferences;
+    render(
+      <NextIntlClientProvider locale={locale} messages={messages}>
+        <NotificationPreferencesRecipe />
+      </NextIntlClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: t.reviewersOnlyDemo }));
+    expect(
+      screen.queryByRole("heading", { name: t.groups.staffManagement.title }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("checkbox", {
+        name: t.emailFor.replace("{category}", t.categories.reviews),
+      }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t.allEmailsOn }));
+    expect(
+      screen.getByRole<HTMLInputElement>("checkbox", {
+        name: t.emailFor.replace("{category}", t.categories.tutoring),
+      }).checked,
+    ).toBe(true);
   },
 );
