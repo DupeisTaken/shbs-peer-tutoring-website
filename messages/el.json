@@ -1036,16 +1036,17 @@
         "balanceLabel": "Συνολικό δωρεάν υπόλοιπο",
         "balanceUnit": "{count, plural, one {διαθέσιμο email} other {διαθέσιμα email}}",
         "balanceHint": "Εφάπαξ δωρεάν όριο· δεν ανανεώνεται καθημερινά.",
-        "balanceExhaustedHint": "Το δωρεάν υπόλοιπο έχει εξαντληθεί· οι ημερήσιες ανανεώσεις δεν προσθέτουν δωρεάν email.",
         "balanceUnavailable": "Το δωρεάν υπόλοιπο δεν είναι διαθέσιμο.",
         "resetsAt": "Το ημερήσιο όριο ανανεώνεται στις {time}.",
         "resetUnknown": "Το ημερήσιο όριο ανανεώνεται μία φορά την ημέρα· η ώρα δεν έχει ρυθμιστεί.",
+        "resourcePacksNotice": "Τα email χρεώνονται μέσω πακέτων πόρων.",
+        "resourcePacksHelp": "Το εφάπαξ δωρεάν όριο email έχει εξαντληθεί. Διαχειριστείτε τις ειδοποιήσεις ορίου στην κονσόλα της Aliyun.",
         "unavailable": "Το όριο email δεν είναι διαθέσιμο αυτήν τη στιγμή.",
         "unavailableHelp": "Δεν ήταν δυνατή η ανάγνωση του δωρεάν ορίου Direct Mail. Η αποστολή email δεν επηρεάζεται.",
         "statusUnavailable": "Μη διαθέσιμο",
         "statusLow": "Χαμηλό όριο",
         "statusDailyExhausted": "Εξαντλήθηκε το ημερήσιο όριο",
-        "statusBalanceExhausted": "Εξαντλήθηκε το δωρεάν υπόλοιπο"
+        "statusResourcePacks": "Πακέτα πόρων"
       },
       "recentSubmissions": {
         "title": "Πρόσφατες υποβολές",
