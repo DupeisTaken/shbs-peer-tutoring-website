@@ -205,18 +205,20 @@ export default function TimeSlotsPage() {
   return (
     <div className="space-y-6">
       {!readOnly && review.dialog}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title">{t("admin.timeslots.title")}</h1>
-        {!readOnly && (
-          <Button
-            variant="primary"
-            disabled={blocked}
-            onClick={() => setCreateOpen(true)}
-          >
-            {t("admin.timeslots.addSlot")}
-          </Button>
-        )}
-        <p className="muted mt-1 basis-full">
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="page-title">{t("admin.timeslots.title")}</h1>
+          {!readOnly && (
+            <Button
+              variant="primary"
+              disabled={blocked}
+              onClick={() => setCreateOpen(true)}
+            >
+              {t("admin.timeslots.addSlot")}
+            </Button>
+          )}
+        </div>
+        <p className="muted mt-1">
           {t("admin.timeslots.description")}
         </p>
       </div>

@@ -345,28 +345,33 @@ export function StudentPortal({
             ))}
             {appeal.error && <p role="alert">{appeal.error.message}</p>}
           </section>
-          <section className="card space-y-3 p-6">
+          <section className="card p-6">
             <h2 className="section-title">{t("appeals")}</h2>
-            {!appeals.length && <p className="muted">{t("empty")}</p>}
-            {appeals.map((a) => (
-              <div key={a.id} className="border-b border-slate-100 py-3">
-                <p>{a.body}</p>
-                <p className="muted">
-                  <span
-                    className={
-                      a.state === "PENDING" ? "badge-amber" : "badge-slate"
-                    }
-                  >
-                    {t(
-                      a.state === "PENDING"
-                        ? "pendingAppeals"
-                        : "resolvedAppeals",
-                    )}
-                  </span>
-                  {a.decision && <span className="ml-2">{a.decision}</span>}
-                </p>
+            {!appeals.length ? (
+              <p className="muted mt-2">{t("empty")}</p>
+            ) : (
+              <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
+                {appeals.map((a) => (
+                  <div key={a.id} className="space-y-1.5 py-3.5 last:pb-0">
+                    <p>{a.body}</p>
+                    <p className="muted">
+                      <span
+                        className={
+                          a.state === "PENDING" ? "badge-amber" : "badge-slate"
+                        }
+                      >
+                        {t(
+                          a.state === "PENDING"
+                            ? "pendingAppeals"
+                            : "resolvedAppeals",
+                        )}
+                      </span>
+                      {a.decision && <span className="ml-2">{a.decision}</span>}
+                    </p>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </section>
         </>
       )}

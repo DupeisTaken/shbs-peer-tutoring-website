@@ -443,17 +443,19 @@ export default function LandingAdminPage({
                     <p className="muted mb-4 text-sm">{activeDesc}</p>
                   )}
                   {images.error && (
-                    <StatePanel
-                      kind="error"
-                      title={t("uiPatterns.loadFailed")}
-                      action={
-                        <Button onClick={() => void images.refetch()}>
-                          {t("uiPatterns.retry")}
-                        </Button>
-                      }
-                    >
-                      {images.error.message}
-                    </StatePanel>
+                    <div className="mb-4">
+                      <StatePanel
+                        kind="error"
+                        title={t("uiPatterns.loadFailed")}
+                        action={
+                          <Button onClick={() => void images.refetch()}>
+                            {t("uiPatterns.retry")}
+                          </Button>
+                        }
+                      >
+                        {images.error.message}
+                      </StatePanel>
+                    </div>
                   )}
                   {/* Opened tab owners keep their drafts and pending callbacks. Initial
               queries remain lazy until a tab has actually been visited. */}
@@ -808,7 +810,7 @@ function ContentField({
           placeholder={field.default ?? ""}
         />
       )}
-      <div className="mt-1.5 flex flex-wrap items-center gap-3">
+      <div className="mt-1.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
         {field.hasAppTitle && (
           // The hint literally shows the `{appTitle}` token, but ICU reads it as a required
           // variable — feed it the literal string so it renders verbatim instead of throwing.
@@ -817,7 +819,7 @@ function ContentField({
           </span>
         )}
         {!readOnly && (
-          <div className="ml-auto flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 sm:ms-auto">
             {save.error?.data?.approvalId && (
               <InlineNotice tone="warning" announcement="status">
                 {t("approvals.queuedBody")}
@@ -1510,39 +1512,41 @@ function LocalizedBodyEditor({
           />
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          className="link text-xs"
-          onClick={() => setPreview((v) => !v)}
-        >
-          {preview
-            ? t("admin.landing.translation.edit")
-            : t("admin.landing.translation.preview")}
-        </button>
-        {!readOnly && images.length > 0 && !preview && (
-          <select
-            value=""
-            aria-label={t("admin.landing.translation.insertImage")}
-            disabled={saving}
-            onChange={(e) => {
-              const img = images.find((i) => i.id === e.target.value);
-              if (img) insertImage(img);
-            }}
-            className="select field-auto min-w-40 text-xs"
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            className="link text-xs"
+            onClick={() => setPreview((v) => !v)}
           >
-            <option value="">
-              {t("admin.landing.translation.insertImage")}
-            </option>
-            {images.map((img) => (
-              <option key={img.id} value={img.id}>
-                {img.alt ?? img.id.slice(0, 8)}
+            {preview
+              ? t("admin.landing.translation.edit")
+              : t("admin.landing.translation.preview")}
+          </button>
+          {!readOnly && images.length > 0 && !preview && (
+            <select
+              value=""
+              aria-label={t("admin.landing.translation.insertImage")}
+              disabled={saving}
+              onChange={(e) => {
+                const img = images.find((i) => i.id === e.target.value);
+                if (img) insertImage(img);
+              }}
+              className="select field-auto min-w-40 text-xs"
+            >
+              <option value="">
+                {t("admin.landing.translation.insertImage")}
               </option>
-            ))}
-          </select>
-        )}
+              {images.map((img) => (
+                <option key={img.id} value={img.id}>
+                  {img.alt ?? img.id.slice(0, 8)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
         {!readOnly && (
-          <div className="ml-auto flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 sm:ms-auto">
             {saveError && (
               <span className="text-xs text-red-600">{saveError}</span>
             )}
@@ -1709,31 +1713,33 @@ function ImageLibrary({
               {Math.max(1, Math.round(img.byteSize / 1024))} KB
               {img.createdByName ? ` · ${img.createdByName}` : ""}
             </p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                className="link text-xs"
-                onClick={() => copy(img.url, `u-${img.id}`)}
-              >
-                {copied === `u-${img.id}`
-                  ? t("admin.landing.images.copied")
-                  : t("admin.landing.images.copyUrl")}
-              </button>
-              <button
-                type="button"
-                className="link text-xs"
-                onClick={() =>
-                  copy(`![${img.alt ?? ""}](${img.url})`, `m-${img.id}`)
-                }
-              >
-                {copied === `m-${img.id}`
-                  ? t("admin.landing.images.copied")
-                  : t("admin.landing.images.copyMarkdown")}
-              </button>
+            <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="link text-xs"
+                  onClick={() => copy(img.url, `u-${img.id}`)}
+                >
+                  {copied === `u-${img.id}`
+                    ? t("admin.landing.images.copied")
+                    : t("admin.landing.images.copyUrl")}
+                </button>
+                <button
+                  type="button"
+                  className="link text-xs"
+                  onClick={() =>
+                    copy(`![${img.alt ?? ""}](${img.url})`, `m-${img.id}`)
+                  }
+                >
+                  {copied === `m-${img.id}`
+                    ? t("admin.landing.images.copied")
+                    : t("admin.landing.images.copyMarkdown")}
+                </button>
+              </div>
               {!readOnly && (
                 <button
                   type="button"
-                  className="link-danger ml-auto text-xs"
+                  className="link-danger self-start text-xs sm:ms-auto sm:self-center"
                   disabled={review.blocked("images:" + img.id)}
                   onClick={() =>
                     review.open({

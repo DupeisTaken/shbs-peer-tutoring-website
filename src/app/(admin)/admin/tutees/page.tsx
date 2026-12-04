@@ -17,8 +17,6 @@ import { nameDraft, fullPersonName } from "~/lib/person-name";
 import { matchesPersonSearch } from "~/lib/person-search";
 
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
-import { visibleTutors } from "~/lib/tutor-visibility";
-import { PastTutorsToggle } from "~/app/_components/past-tutors-toggle";
 import {
   pairingScheduleText,
   pairingScheduleSortValue,
@@ -181,10 +179,10 @@ export default function TuteesPage() {
     parse: viewSearch,
     enabled: !denied,
   });
-  const [showPast, setShowPast] = useSessionViewState({
-    id: "tutees-past-tutors-v1",
-    initialState: false,
-    parse: (value) => (typeof value === "boolean" ? value : undefined),
+  const [tutorSearch, setTutorSearch] = useSessionViewState({
+    id: "tutees-tutor-search-v1",
+    initialState: "",
+    parse: viewSearch,
     enabled: !denied,
   });
   const [view, setView] = useSessionViewState<"tutees" | "tutors">({
@@ -205,7 +203,7 @@ export default function TuteesPage() {
       view,
       rosterFilter,
       search,
-      showPast,
+      tutorSearch,
       sort.key,
       sort.dir,
     ]),
@@ -319,13 +317,112 @@ export default function TuteesPage() {
     });
   }, [locale, scopedRows, stats.data, sort.key, sort.dir, search]);
 
-  // Group pairings by tutor for the tutor-centric view.
-  const pairingsByTutor = new Map<string, typeof pairings.data>();
-  for (const p of pairings.data ?? []) {
-    const arr = pairingsByTutor.get(p.tutorId) ?? [];
-    arr.push(p);
-    pairingsByTutor.set(p.tutorId, arr);
-  }
+  // Flatten pairings to one row per tutee assignment, sorted by tutee name so
+  // the Tutee Roster pairing view stays focused on individual students.
+  const tutorList = tutors.data;
+  const pairingList = pairings.data;
+  const { pairingRows, totalPairingRows, distinctPairedTutees } =
+    useMemo(() => {
+      type PairingRow = NonNullable<typeof pairingList>[number];
+      type TutorRow = NonNullable<typeof tutorList>[number];
+      type TuteeAssignment = {
+        key: string;
+        pairing: PairingRow;
+        tutor: TutorRow | PairingRow["tutor"] | undefined;
+        tutee: PairingRow["tutees"][number]["tutee"] | null;
+        tuteeId: string | null;
+      };
+
+      const tutorsById = new Map<string, TutorRow>(
+        (tutorList ?? []).map((tutor) => [tutor.id, tutor]),
+      );
+      const flat: TuteeAssignment[] = [];
+      for (const pairing of pairingList ?? []) {
+        const tutor = tutorsById.get(pairing.tutorId) ?? pairing.tutor;
+        if (pairing.tutees.length === 0) {
+          flat.push({
+            key: pairing.id,
+            pairing,
+            tutor,
+            tutee: null,
+            tuteeId: null,
+          });
+          continue;
+        }
+        for (const item of pairing.tutees) {
+          const tuteeId = item.tuteeId ?? item.tutee.id;
+          flat.push({
+            key: `${pairing.id}:${tuteeId}`,
+            pairing,
+            tutor,
+            tutee: item.tutee,
+            tuteeId,
+          });
+        }
+      }
+
+      flat.sort((a, b) => {
+        if (a.tutee && !b.tutee) return -1;
+        if (!a.tutee && b.tutee) return 1;
+        return (
+          compare(
+            a.tutee?.englishName ?? "",
+            b.tutee?.englishName ?? "",
+            locale,
+          ) ||
+          compare(a.pairing.subject, b.pairing.subject, locale) ||
+          compare(
+            a.tutor?.englishName ?? "",
+            b.tutor?.englishName ?? "",
+            locale,
+          ) ||
+          compare(
+            pairingScheduleSortValue(a.pairing),
+            pairingScheduleSortValue(b.pairing),
+            locale,
+          )
+        );
+      });
+
+      const query = tutorSearch.trim();
+      const filtered = !query
+        ? flat
+        : flat.filter((row) => {
+            if (row.tutee && matchesPersonSearch(row.tutee, query)) return true;
+            if (
+              row.tutor &&
+              matchesPersonSearch(row.tutor, query, [
+                "username" in row.tutor ? row.tutor.username : undefined,
+                "email" in row.tutor ? row.tutor.email : undefined,
+              ])
+            ) {
+              return true;
+            }
+            const lower = query.toLowerCase();
+            if (row.pairing.subject.toLowerCase().includes(lower)) return true;
+            if (row.pairing.timeSlot?.label?.toLowerCase().includes(lower)) {
+              return true;
+            }
+            if (
+              row.pairing.scheduleConfirmed &&
+              row.pairing.room?.name?.toLowerCase().includes(lower)
+            ) {
+              return true;
+            }
+            return false;
+          });
+
+      const tuteeIds = new Set<string>();
+      for (const row of filtered) {
+        if (row.tuteeId) tuteeIds.add(row.tuteeId);
+      }
+
+      return {
+        pairingRows: filtered,
+        totalPairingRows: flat.length,
+        distinctPairedTutees: tuteeIds.size,
+      };
+    }, [tutorList, pairingList, tutorSearch, locale]);
 
   if (denied)
     return (
@@ -337,7 +434,7 @@ export default function TuteesPage() {
       />
     );
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {!readOnly && review.dialog}
       <div>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -371,12 +468,12 @@ export default function TuteesPage() {
           <Link href="/admin/requests" className="link">
             {t("admin.tutees.signupRequests")}
           </Link>
+          {locale === "zh" || locale === "ja" ? "。" : "."}
           {pendingCount > 0 && (
-            <span className="badge-amber ml-1">
+            <span className="badge-amber ml-2 align-middle">
               {t("admin.tutees.pendingBadge", { count: pendingCount })}
             </span>
           )}
-          .
         </p>
       </div>
 
@@ -590,179 +687,215 @@ export default function TuteesPage() {
         ]}
       >
         {view === "tutors" && (
-          <FilterToolbar label={t("admin.tutees.viewTutors")}>
-            <PastTutorsToggle showPast={showPast} onChange={setShowPast} />
-          </FilterToolbar>
-        )}
-        {view === "tutors" &&
-          (Boolean(tutors.error) || Boolean(pairings.error)) && (
-            <StatePanel
-              kind="error"
-              title={t("uiPatterns.loadFailed")}
-              action={
-                <Button
-                  size="compact"
-                  disabled={tutors.isFetching || pairings.isFetching}
-                  onClick={() =>
-                    void Promise.all([tutors.refetch(), pairings.refetch()])
-                  }
-                >
-                  {t("uiPatterns.retry")}
-                </Button>
-              }
-            />
-          )}
-        {view === "tutors" && (
-          <section className="card">
-            <SummaryTable sortable label={t("admin.tutees.viewTutors")}>
-              <thead>
-                <tr>
-                  <th>{t("admin.tutees.colTutor")}</th>
-                  <th>{t("admin.tutees.colSubject")}</th>
-                  <th>{t("admin.tutees.colDayTime")}</th>
-                  <th>{t("admin.tutees.colTimeSlot")}</th>
-                  <th>{t("admin.tutees.colPairedTutees")}</th>
-                  <th className="table-actions-heading">
-                    {t("tablePatterns.actions")}
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {(!tutors.data || !pairings.data) &&
-                  !tutors.error &&
-                  !pairings.error && (
-                    <tr>
-                      <td colSpan={6}>
-                        <StatePanel
-                          kind="loading"
-                          title={t("common.loading")}
-                        />
-                      </td>
-                    </tr>
-                  )}
-                {tutors.data &&
-                  pairings.data &&
-                  visibleTutors(tutors.data, showPast, [
-                    ...pairingsByTutor.keys(),
-                  ]).length === 0 && (
-                    <tr>
-                      <td colSpan={6}>
-                        <StatePanel
-                          kind="empty"
-                          title={t("tablePatterns.records", { count: 0 })}
-                        />
-                      </td>
-                    </tr>
-                  )}
-                {visibleTutors(tutors.data ?? [], showPast, [
-                  ...pairingsByTutor.keys(),
-                ]).flatMap((tutor) => {
-                  const tps = pairingsByTutor.get(tutor.id) ?? [];
-                  if (tps.length === 0) {
-                    return [
-                      <tr key={tutor.id}>
-                        <td className="font-medium text-slate-800">
-                          {tutor.englishName}
+          <div className="space-y-3">
+            <div className="card p-4">
+              <FilterToolbar
+                label={t("admin.tutees.viewTutors")}
+                summary={
+                  <p className="muted text-xs" role="status">
+                    {tutors.isFetching || pairings.isFetching
+                      ? t("common.loading")
+                      : pairingRows.length > 0
+                        ? t("admin.tutees.pairingSummary", {
+                            tutees: distinctPairedTutees,
+                            sessions: pairingRows.length,
+                          })
+                        : t("tablePatterns.records", { count: 0 })}
+                  </p>
+                }
+                actions={
+                  <Button
+                    size="compact"
+                    disabled={tutors.isFetching || pairings.isFetching}
+                    onClick={() =>
+                      void Promise.all([tutors.refetch(), pairings.refetch()])
+                    }
+                  >
+                    {h("refresh")}
+                  </Button>
+                }
+              >
+                <label className="min-w-0 flex-1 basis-56">
+                  <span className="label">
+                    {t("admin.tutees.searchTutorsPairings")}
+                  </span>
+                  <input
+                    className="input control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
+                    type="search"
+                    value={tutorSearch}
+                    onChange={(e) => setTutorSearch(e.target.value)}
+                    placeholder={t("admin.tutees.searchTutorsPairings")}
+                  />
+                </label>
+                {tutorSearch && (
+                  <Button size="compact" onClick={() => setTutorSearch("")}>
+                    {t("rosterSearch.clear")}
+                  </Button>
+                )}
+              </FilterToolbar>
+            </div>
+            {(Boolean(tutors.error) || Boolean(pairings.error)) && (
+              <StatePanel
+                kind="error"
+                title={t("uiPatterns.loadFailed")}
+                action={
+                  <Button
+                    size="compact"
+                    disabled={tutors.isFetching || pairings.isFetching}
+                    onClick={() =>
+                      void Promise.all([tutors.refetch(), pairings.refetch()])
+                    }
+                  >
+                    {t("uiPatterns.retry")}
+                  </Button>
+                }
+              />
+            )}
+            <p className="muted text-xs lg:hidden">{h("scrollHint")}</p>
+            <section className="card">
+              <SummaryTable
+                sortable
+                label={t("admin.tutees.viewTutors")}
+                className="[&_tbody_td]:py-2.5"
+              >
+                <thead>
+                  <tr>
+                    <th>{t("admin.tutees.colTutee")}</th>
+                    <th>{t("admin.tutees.colSubject")}</th>
+                    <th>{t("admin.tutees.colTutor")}</th>
+                    <th>{t("admin.tutees.colDayTime")}</th>
+                    <th className="table-actions-heading">
+                      {t("tablePatterns.actions")}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(!tutors.data || !pairings.data) &&
+                    !tutors.error &&
+                    !pairings.error && (
+                      <tr>
+                        <td colSpan={5}>
+                          <StatePanel
+                            kind="loading"
+                            title={t("common.loading")}
+                          />
                         </td>
-                        <td className="text-slate-600" data-sort-value="">
-                          {t("admin.tutees.noPairings")}
+                      </tr>
+                    )}
+                  {tutors.data &&
+                    pairings.data &&
+                    pairingRows.length === 0 && (
+                      <tr>
+                        <td colSpan={5}>
+                          <StatePanel
+                            kind="empty"
+                            title={
+                              tutorSearch.trim() && totalPairingRows > 0
+                                ? h("noSearchMatches")
+                                : t("tablePatterns.records", { count: 0 })
+                            }
+                          />
                         </td>
-                        <td data-sort-value="">—</td>
-                        <td data-sort-value="">—</td>
-                        <td data-sort-value={0}>0</td>
-                        <TableActions>
-                          <span className="text-slate-600">—</span>
-                        </TableActions>
-                      </tr>,
-                    ];
-                  }
-                  return tps.map((p) => (
-                    <tr key={p.id}>
-                      <td className="font-medium text-slate-800">
-                        {tutor.englishName}
-                      </td>
-                      <td>
-                        <span className="block max-w-52 truncate">
-                          {p.subject}
-                        </span>
-                      </td>
-                      <td
-                        data-sort-value={pairingScheduleSortValue(p)}
-                        className="text-slate-600"
-                      >
-                        {pairingScheduleText(
-                          p,
-                          t("scheduling.awaiting"),
-                          locale,
-                        )}
-                      </td>
-                      <td className="text-slate-600">
-                        <span className="block max-w-40 truncate">
-                          {p.timeSlot?.label ?? t("admin.tutees.tbd")}
-                        </span>
-                      </td>
-                      <td className="text-slate-600">{p.tutees.length}</td>
-                      <TableActions>
-                        {/* Rosters summarize the pairing; long subject and participant lists belong in details. */}
-                        <TableDetails
-                          title={`${tutor.englishName} · ${p.subject}`}
+                      </tr>
+                    )}
+                  {pairingRows.map((row) => {
+                    const p = row.pairing;
+                    const tutorName = row.tutor?.englishName ?? "—";
+                    const scheduleLabel = pairingScheduleText(
+                      p,
+                      t("scheduling.awaiting"),
+                      locale,
+                    );
+                    const timeSlotLabel =
+                      p.timeSlot?.label ?? t("admin.tutees.tbd");
+                    const confirmedRoom =
+                      p.scheduleConfirmed && p.room?.name ? p.room.name : null;
+                    const detailsTitle = row.tutee
+                      ? `${row.tutee.englishName} · ${p.subject}`
+                      : `${tutorName} · ${p.subject}`;
+                    return (
+                      <tr key={row.key}>
+                        <td
+                          data-sort-value={row.tutee?.englishName ?? ""}
+                          className="font-medium text-slate-900 whitespace-nowrap"
                         >
-                          <dl className="space-y-3">
-                            <div>
-                              <dt className="muted">
-                                {t("admin.tutees.colSubject")}
-                              </dt>
-                              <dd>{p.subject}</dd>
-                            </div>
-                            <div>
-                              <dt className="muted">
-                                {t("admin.tutees.colDayTime")}
-                              </dt>
-                              <dd>
-                                {pairingScheduleText(
-                                  p,
-                                  t("scheduling.awaiting"),
-                                  locale,
-                                )}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt className="muted">
-                                {t("admin.tutees.colTimeSlot")}
-                              </dt>
-                              <dd>
-                                {p.timeSlot?.label ?? t("admin.tutees.tbd")}
-                              </dd>
-                            </div>
-                            <div>
-                              <dt className="muted">
-                                {t("admin.tutees.colPairedTutees")}
-                              </dt>
-                              <dd>
-                                {p.tutees.length ? (
-                                  <ul className="list-disc pl-5">
-                                    {p.tutees.map(({ tutee }) => (
-                                      <li key={tutee.id}>
-                                        <ParticipantName
-                                          name={tutee.englishName}
-                                        />
-                                      </li>
-                                    ))}
-                                  </ul>
-                                ) : (
-                                  "—"
-                                )}
-                              </dd>
-                            </div>
-                          </dl>
-                        </TableDetails>
-                      </TableActions>
-                    </tr>
-                  ));
-                })}
-              </tbody>
-            </SummaryTable>
-          </section>
+                          {row.tutee ? (
+                            <ParticipantName name={row.tutee.englishName} />
+                          ) : (
+                            <span className="font-normal text-slate-500">
+                              —
+                            </span>
+                          )}
+                        </td>
+                        <td className="font-medium text-slate-800 whitespace-nowrap">
+                          {p.subject}
+                        </td>
+                        <td className="text-slate-700 whitespace-nowrap">
+                          {tutorName}
+                        </td>
+                        <td
+                          data-sort-value={pairingScheduleSortValue(p)}
+                          className="text-slate-600 whitespace-nowrap"
+                        >
+                          {scheduleLabel}
+                        </td>
+                        <TableActions>
+                          <TableDetails title={detailsTitle}>
+                            <dl className="space-y-3">
+                              {row.tutee && (
+                                <div>
+                                  <dt className="muted">
+                                    {t("admin.tutees.colTutee")}
+                                  </dt>
+                                  <dd>
+                                    <ParticipantName
+                                      name={row.tutee.englishName}
+                                    />
+                                  </dd>
+                                </div>
+                              )}
+                              <div>
+                                <dt className="muted">
+                                  {t("admin.tutees.colTutor")}
+                                </dt>
+                                <dd>{tutorName}</dd>
+                              </div>
+                              <div>
+                                <dt className="muted">
+                                  {t("admin.tutees.colSubject")}
+                                </dt>
+                                <dd>{p.subject}</dd>
+                              </div>
+                              <div>
+                                <dt className="muted">
+                                  {t("admin.tutees.colDayTime")}
+                                </dt>
+                                <dd>{scheduleLabel}</dd>
+                              </div>
+                              <div>
+                                <dt className="muted">
+                                  {t("admin.tutees.colTimeSlot")}
+                                </dt>
+                                <dd>{timeSlotLabel}</dd>
+                              </div>
+                              {confirmedRoom && (
+                                <div>
+                                  <dt className="muted">
+                                    {t("admin.pairings.colRoom")}
+                                  </dt>
+                                  <dd>{confirmedRoom}</dd>
+                                </div>
+                              )}
+                            </dl>
+                          </TableDetails>
+                        </TableActions>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </SummaryTable>
+            </section>
+          </div>
         )}
 
         {view === "tutees" && (

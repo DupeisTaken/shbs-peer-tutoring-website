@@ -930,7 +930,10 @@
         "PENDING": "ausstehend",
         "ACTIVE": "aktiv",
         "INACTIVE": "inaktiv"
-      }
+      },
+      "searchTutorsPairings": "Nach Tutoren, Fächern oder Lernenden suchen",
+      "pairingSummary": "{tutees, plural, one {# zugeordnete lernende Person} other {# zugeordnete Lernende}} in {sessions, plural, one {# Zuordnung} other {# Zuordnungen}}",
+      "colTutee": "Lernende"
     },
     "requests": {
       "title": "Anmeldeanträge",
@@ -1155,7 +1158,12 @@
         "across": "in {count} Warteschlangen",
         "incompleteData": "Einige Aktivitätsdaten konnten nicht geladen werden. Die Summen sind möglicherweise unvollständig. Aktualisieren Sie die Seite oder wenden Sie sich an einen Administrator.",
         "triage": "Wo der Rückstau ist",
-        "allClear": "In den hier angezeigten Warteschlangen gibt es keine offenen Einträge."
+        "allClear": "In den hier angezeigten Warteschlangen gibt es keine offenen Einträge.",
+        "urgency": {
+          "issues": "Dringend",
+          "requests": "Anfragen & Prüfungen",
+          "inbound": "Eingang"
+        }
       }
     },
     "summary": {

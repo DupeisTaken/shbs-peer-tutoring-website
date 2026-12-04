@@ -309,4 +309,7 @@ it("uses the shared pendingSignupCount for read-only observers", () => {
       .closest("a")
       ?.getAttribute("href"),
   ).toBe("/admin/requests");
+  expect(
+    within(hero).getByText("admin.activity.hero.urgency.inbound"),
+  ).toBeTruthy();
 });

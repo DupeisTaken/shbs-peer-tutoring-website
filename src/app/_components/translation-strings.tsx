@@ -599,7 +599,7 @@ export function TranslationStrings({
       {/* Optional reference languages: shown (read-only) under English in every row. */}
       {langOptions.some((l) => l.code !== locale && l.code !== "en") && (
         <FilterToolbar label={t("localization.reference")}>
-          <span className="label">{t("localization.reference")}</span>
+          <span className="label self-center">{t("localization.reference")}</span>
           {langOptions
             .filter((l) => l.code !== locale && l.code !== "en")
             .map((l) => {

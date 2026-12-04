@@ -139,17 +139,19 @@ export default function AdjustmentsPage() {
   return (
     <div className={`space-y-6 ${styles.page}`}>
       {!readOnly && review.dialog}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title">{t("admin.adjustments.title")}</h1>
-        {!readOnly && (
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() => setCreateOpen(true)}
-          >
-            {t("admin.adjustments.create")}
-          </Button>
-        )}
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="page-title">{t("admin.adjustments.title")}</h1>
+          {!readOnly && (
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => setCreateOpen(true)}
+            >
+              {t("admin.adjustments.create")}
+            </Button>
+          )}
+        </div>
         <p className="muted mt-1 text-sm">{t("admin.adjustments.subtitle")}</p>
       </div>
 

@@ -146,7 +146,7 @@ export default async function AdminHome() {
           <span className="font-semibold">
             {t("admin.dashboard.pendingBanner", { count: pendingTutees })}
           </span>
-          <span className="w-full font-semibold sm:ml-auto sm:w-auto">
+          <span className="w-full font-semibold sm:ms-auto sm:w-auto">
             {t("admin.dashboard.reviewNow")}
           </span>
         </Link>
@@ -275,13 +275,13 @@ export default async function AdminHome() {
 
       {/* Recent submissions. */}
       <section className="card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-3.5 text-center sm:justify-between sm:px-5 sm:text-left">
+        <div className="flex flex-wrap items-center justify-center gap-2 border-b border-slate-100 px-4 py-4 text-center sm:justify-between sm:px-5 sm:text-left">
           <h2 className="section-title">
             {t("admin.dashboard.recentSubmissions.title")}
           </h2>
           <Link
             href="/admin/attendance"
-            className="link inline-flex min-h-11 items-center text-sm"
+            className="link inline-flex min-h-11 items-center text-sm lg:min-h-8"
           >
             {t("admin.dashboard.recentSubmissions.viewAll")}
           </Link>

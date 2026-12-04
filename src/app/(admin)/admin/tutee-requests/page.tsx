@@ -107,7 +107,7 @@ export default function TuteeRequestsPage() {
     );
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div>
         <h1 className="page-title">{t("admin.tuteeRequests.title")}</h1>
         <p className="muted mt-1">{t("admin.tuteeRequests.help")}</p>

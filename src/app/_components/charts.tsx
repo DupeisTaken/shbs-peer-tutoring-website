@@ -35,19 +35,35 @@ export interface BarItem {
 }
 
 /** Horizontal labelled bars — the signature dashboard/activity visualization. */
-export function BarList({ items, emptyLabel }: { items: BarItem[]; emptyLabel?: string }) {
+export function BarList({
+  items,
+  emptyLabel,
+  columns = 1,
+}: {
+  items: BarItem[];
+  emptyLabel?: string;
+  columns?: 1 | 2;
+}) {
   if (items.length === 0) {
     return <p className="muted py-6 text-center text-sm">{emptyLabel}</p>;
   }
   const max = Math.max(1, ...items.map((i) => i.value));
   return (
-    <ul className="space-y-2.5">
+    <ul
+      className={
+        columns === 2
+          ? "grid grid-cols-1 gap-x-6 gap-y-1.5 sm:grid-cols-2"
+          : "space-y-2.5"
+      }
+    >
       {items.map((it) => {
         const pct = it.value <= 0 ? 0 : Math.max(6, Math.round((it.value / max) * 100));
         const body = (
           <>
             <div className="flex items-baseline justify-between gap-3">
-              <span className="truncate text-sm text-slate-700">{it.label}</span>
+              <span className="truncate text-sm text-slate-700 group-hover:text-slate-900">
+                {it.label}
+              </span>
               <span className="shrink-0 text-sm font-semibold text-slate-900 tabular-nums">
                 {it.display ?? it.value}
               </span>
@@ -61,11 +77,11 @@ export function BarList({ items, emptyLabel }: { items: BarItem[]; emptyLabel?: 
           </>
         );
         return (
-          <li key={it.key}>
+          <li key={it.key} className="min-w-0">
             {it.href ? (
               <Link
                 href={it.href}
-                className="block rounded-md outline-hidden transition hover:opacity-80 focus-visible:ring-2 focus-visible:ring-accent-400"
+                className="group -mx-2 block rounded-md px-2 py-1 outline-hidden transition hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-accent-400"
               >
                 {body}
               </Link>
@@ -91,7 +107,7 @@ export function SegmentBar({ segments }: { segments: Segment[] }) {
   const total = segments.reduce((n, s) => n + s.value, 0);
   return (
     <div>
-      <div className="flex h-3 overflow-hidden rounded-full bg-slate-100" aria-hidden>
+      <div className="flex h-2.5 overflow-hidden rounded-full bg-slate-200/75" aria-hidden>
         {total > 0 &&
           segments.map((s) =>
             s.value > 0 ? (
@@ -105,10 +121,10 @@ export function SegmentBar({ segments }: { segments: Segment[] }) {
       </div>
       <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5">
         {segments.map((s) => (
-          <li key={s.key} className="flex items-center gap-1.5 text-xs text-slate-600">
-            <span className={`inline-block h-2 w-2 rounded-full ${DOT[s.tone]}`} aria-hidden />
+          <li key={s.key} className="flex items-center gap-1.5 text-xs text-slate-700">
+            <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT[s.tone]}`} aria-hidden />
             <span>{s.label}</span>
-            <span className="font-semibold text-slate-800 tabular-nums">{s.value}</span>
+            <span className="font-semibold text-slate-900 tabular-nums">{s.value}</span>
           </li>
         ))}
       </ul>

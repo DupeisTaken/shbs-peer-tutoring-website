@@ -930,7 +930,10 @@
         "PENDING": "en attente",
         "ACTIVE": "actif",
         "INACTIVE": "inactif"
-      }
+      },
+      "searchTutorsPairings": "Rechercher des tuteurs, matières ou élèves",
+      "pairingSummary": "{tutees, plural, one {# élève associé} other {# élèves associés}} sur {sessions, plural, one {# association} other {# associations}}",
+      "colTutee": "Élève"
     },
     "requests": {
       "title": "Demandes d'inscription",
@@ -1155,7 +1158,12 @@
         "across": "dans {count} files",
         "incompleteData": "Certaines données d’activité n’ont pas pu être chargées. Les totaux peuvent être incomplets ; actualisez la page ou contactez un administrateur.",
         "triage": "Où est l'arriéré",
-        "allClear": "Aucun élément ouvert dans les files affichées ici."
+        "allClear": "Aucun élément ouvert dans les files affichées ici.",
+        "urgency": {
+          "issues": "Urgences",
+          "requests": "Demandes et révisions",
+          "inbound": "Entrants"
+        }
       }
     },
     "summary": {

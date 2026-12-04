@@ -922,7 +922,10 @@
         "PENDING": "待处理",
         "ACTIVE": "活跃",
         "INACTIVE": "停用"
-      }
+      },
+      "searchTutorsPairings": "搜索辅导伙伴、科目或学习伙伴",
+      "pairingSummary": "{sessions} 个配对，共 {tutees} 名已配对学习伙伴",
+      "colTutee": "学习伙伴"
     },
     "requests": {
       "title": "报名请求",
@@ -1147,7 +1150,12 @@
         "across": "分布于 {count} 个队列",
         "incompleteData": "部分活动数据无法加载，合计可能不完整；请刷新页面或联系管理员。",
         "triage": "积压分布",
-        "allClear": "此处显示的队列中没有待处理事项。"
+        "allClear": "此处显示的队列中没有待处理事项。",
+        "urgency": {
+          "issues": "紧急事项",
+          "requests": "申请与审核",
+          "inbound": "待处理接入"
+        }
       }
     },
     "summary": {

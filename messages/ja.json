@@ -930,7 +930,10 @@
         "PENDING": "保留中",
         "ACTIVE": "有効",
         "INACTIVE": "無効"
-      }
+      },
+      "searchTutorsPairings": "チューター・科目・受講生を検索",
+      "pairingSummary": "{sessions} 件のペアリング・計 {tutees} 名の受講生",
+      "colTutee": "受講生"
     },
     "requests": {
       "title": "申請一覧",
@@ -1155,7 +1158,12 @@
         "across": "{count} 件のキュー",
         "incompleteData": "一部の活動データを読み込めませんでした。合計が不完全な可能性があります。ページを更新するか、管理者に連絡してください。",
         "triage": "未処理の内訳",
-        "allClear": "ここに表示されているキューに未処理の項目はありません。"
+        "allClear": "ここに表示されているキューに未処理の項目はありません。",
+        "urgency": {
+          "issues": "緊急対応",
+          "requests": "申請・確認",
+          "inbound": "新規受付"
+        }
       }
     },
     "summary": {

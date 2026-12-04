@@ -541,7 +541,16 @@ function ApprovalQueue({
         <p className="muted mt-2 max-w-2xl text-sm">{t("reviewPermissions")}</p>
       </header>
       <div className="card p-4">
-        <FilterToolbar label={t("status")}>
+        <FilterToolbar
+          label={t("status")}
+          summary={
+            queue.data ? (
+              <p className="muted text-sm">
+                {t("count", { count: queue.data.total })}
+              </p>
+            ) : undefined
+          }
+        >
           {!requestId && (
             <div
               role="group"
@@ -602,11 +611,6 @@ function ApprovalQueue({
             <Link className="link" href="/admin/approvals?status=all">
               {t("allRequests")}
             </Link>
-          )}
-          {queue.data && (
-            <p className="muted ml-auto text-sm">
-              {t("count", { count: queue.data.total })}
-            </p>
           )}
         </FilterToolbar>
       </div>
