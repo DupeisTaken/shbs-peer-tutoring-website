@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useState, type ReactNode } from "react";
-import { useFormatter, useTranslations } from "next-intl";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
-import { hmToMin, minToHm } from "~/lib/time";
+import { formatWeekday, hmToMin, minToHm } from "~/lib/time";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { ChoiceButton } from "~/app/_components/ui/button";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { RoomOrderEditor } from "~/app/_components/room-order-editor";
@@ -18,6 +19,17 @@ import {
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import {
+  buildSharedBlockCounts,
+  formatCompactWeekdaySpans,
+  formatMergedTimeSpans,
+  groupRoomBlocksByDay,
+  groupRoomBlocksByReason,
+  summarizeRoomCatalogSlots,
+  summarizeSharedRoomRules,
+  type SharedRoomRule,
+  type SharedRoomRuleSpan,
+} from "~/lib/room-schedule-summary";
 
 type Block = {
   id: string;
@@ -52,14 +64,40 @@ type Draft = {
   end: string;
   reason: string;
 };
+type BulkDraft = {
+  ids?: string[];
+  roomIds: string[];
+  daysOfWeek: number[];
+  start: string;
+  end: string;
+  reason: string;
+};
 type Feedback = { message: string; error?: boolean; requestId?: string } | null;
 type WriteError = {
   message: string;
   data?: { approvalId?: string | null } | null;
 };
+
 const EMPTY: Draft = { dayOfWeek: 1, start: "12:00", end: "13:00", reason: "" };
+const EMPTY_BULK: BulkDraft = {
+  roomIds: [],
+  daysOfWeek: [1, 2, 3, 4],
+  start: "19:00",
+  end: "21:00",
+  reason: "",
+};
+const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
+const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const control = "min-h-11 lg:min-h-10";
 const compact = "min-h-11 lg:min-h-8";
+
+function isValidTimeRange(start: string, end: string): boolean {
+  return (
+    TIME_PATTERN.test(start) &&
+    (TIME_PATTERN.test(end) || end === "24:00") &&
+    hmToMin(end) > hmToMin(start)
+  );
+}
 
 function Notice({ feedback }: { feedback: Feedback }) {
   const t = useTranslations("admin.rooms");
@@ -82,11 +120,561 @@ function Notice({ feedback }: { feedback: Feedback }) {
   );
 }
 
+function SharedBlockedPeriodsCard({
+  rooms,
+  sharedRules,
+  readOnly,
+  coordinator,
+  review,
+  onChanged,
+  onRefresh,
+}: {
+  rooms: Room[];
+  sharedRules: SharedRoomRule[];
+  readOnly: boolean;
+  coordinator: boolean;
+  review: ReturnType<typeof useActionReview>;
+  onChanged: () => Promise<unknown>;
+  onRefresh: () => Promise<unknown>;
+}) {
+  const t = useTranslations("admin.rooms");
+  const locale = useLocale();
+  const regionId = useId();
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [expandedRules, setExpandedRules] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [bulkDraft, setBulkDraft] = useState<BulkDraft | null>(null);
+  const [feedback, setFeedback] = useState<Feedback>(null);
+
+  const shortDay = (day: number) => formatWeekday(day, locale);
+  const onError = (error: WriteError) =>
+    setFeedback(
+      error.data?.approvalId
+        ? { message: t("queued"), requestId: error.data.approvalId }
+        : { message: error.message, error: true },
+    );
+  const onBatchSuccess = async () => {
+    setBulkDraft(null);
+    setFeedback({ message: t("saved") });
+    await onChanged();
+  };
+  const batchAdd = api.admin.batchCreateRoomUnavailabilities.useMutation({
+    onSuccess: onBatchSuccess,
+    onError,
+  });
+  const batchUpdate = api.admin.batchUpdateRoomUnavailabilities.useMutation({
+    onSuccess: onBatchSuccess,
+    onError,
+  });
+  const batchRemove = api.admin.batchDeleteRoomUnavailabilities.useMutation();
+  const busy =
+    batchAdd.isPending || batchUpdate.isPending || batchRemove.isPending;
+
+  if (rooms.length === 0) return null;
+  if (readOnly && sharedRules.length === 0) return null;
+
+  const openBulkForm = () => {
+    setFeedback(null);
+    setBulkDraft({
+      ...EMPTY_BULK,
+      roomIds: rooms.map((room) => room.id),
+    });
+  };
+  const openEditSpan = (rule: SharedRoomRule, span: SharedRoomRuleSpan) => {
+    setFeedback(null);
+    setBulkDraft({
+      ids: span.blockIds,
+      roomIds: [...rule.roomIds],
+      daysOfWeek: [...span.daysOfWeek],
+      start: minToHm(span.startMin),
+      end: minToHm(span.endMin),
+      reason: rule.reason ?? "",
+    });
+  };
+
+  return (
+    <section
+      aria-label={t("sharedScheduleTitle")}
+      className="card overflow-hidden p-0"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+        <div className="min-w-0 space-y-0.5">
+          <h2 className="text-base font-semibold text-slate-900">
+            {t("sharedScheduleTitle")}
+          </h2>
+          <p className="text-sm text-slate-600">
+            {sharedRules.length > 0
+              ? t("sharedScheduleSummary", { count: sharedRules.length })
+              : t("sharedScheduleEmpty")}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {!readOnly && rooms.length >= 2 && (
+            <button
+              type="button"
+              className={`btn-primary ${control}`}
+              disabled={busy}
+              onClick={openBulkForm}
+            >
+              {coordinator ? t("requestBulkAddPeriod") : t("bulkAddPeriod")}
+            </button>
+          )}
+          {sharedRules.length > 0 && (
+            <button
+              type="button"
+              className={`btn-secondary gap-2 ${control}`}
+              aria-expanded={rulesOpen}
+              aria-controls={regionId}
+              onClick={() => setRulesOpen((open) => !open)}
+            >
+              <DisclosureIcon open={rulesOpen} />
+              {rulesOpen ? t("hideSharedRules") : t("showSharedRules")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {bulkDraft && !readOnly && (
+        <div className="border-t border-slate-200 bg-slate-50 p-4 sm:p-5">
+          <form
+            aria-label={bulkDraft.ids ? t("bulkEditTitle") : t("bulkAddTitle")}
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (busy) return;
+              if (
+                bulkDraft.roomIds.length === 0 ||
+                bulkDraft.daysOfWeek.length === 0
+              ) {
+                setFeedback({ message: t("selectRoomsAndDays"), error: true });
+                return;
+              }
+              if (!isValidTimeRange(bulkDraft.start, bulkDraft.end)) {
+                setFeedback({ message: t("invalidRange"), error: true });
+                return;
+              }
+              setFeedback(null);
+              const payload = {
+                roomIds: bulkDraft.roomIds,
+                daysOfWeek: [...bulkDraft.daysOfWeek].sort((a, b) => a - b),
+                startMin: hmToMin(bulkDraft.start),
+                endMin: hmToMin(bulkDraft.end),
+                reason: bulkDraft.reason.trim(),
+              };
+              if (bulkDraft.ids) {
+                batchUpdate.mutate({ ids: bulkDraft.ids, ...payload });
+              } else {
+                batchAdd.mutate(payload);
+              }
+            }}
+          >
+            <h3 className="font-semibold text-slate-900">
+              {bulkDraft.ids ? t("bulkEditTitle") : t("bulkAddTitle")}
+            </h3>
+            <fieldset disabled={busy} className="space-y-4">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-slate-800">
+                    {t("bulkAddRoomsLabel")}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`btn-secondary btn-sm ${compact}`}
+                      onClick={() =>
+                        setBulkDraft({
+                          ...bulkDraft,
+                          roomIds: rooms.map((room) => room.id),
+                        })
+                      }
+                    >
+                      {t("selectAllRooms")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-ghost btn-sm ${compact}`}
+                      onClick={() =>
+                        setBulkDraft({ ...bulkDraft, roomIds: [] })
+                      }
+                    >
+                      {t("clearRooms")}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {rooms.map((room) => {
+                    const checked = bulkDraft.roomIds.includes(room.id);
+                    return (
+                      <label
+                        key={room.id}
+                        className={`flex min-h-11 items-center gap-2 rounded-md border px-3 py-1.5 text-sm lg:min-h-8 ${
+                          checked
+                            ? "border-accent-400 bg-accent-50 text-slate-900"
+                            : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(event) => {
+                            const next = event.target.checked
+                              ? [...new Set([...bulkDraft.roomIds, room.id])]
+                              : bulkDraft.roomIds.filter(
+                                  (id) => id !== room.id,
+                                );
+                            setBulkDraft({ ...bulkDraft, roomIds: next });
+                          }}
+                        />
+                        <span>{room.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-medium text-slate-800">
+                    {t("bulkAddDaysLabel")}
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className={`btn-secondary btn-sm ${compact}`}
+                      onClick={() =>
+                        setBulkDraft({
+                          ...bulkDraft,
+                          daysOfWeek: [1, 2, 3, 4],
+                        })
+                      }
+                    >
+                      {t("weekdaysMonThu")}
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-secondary btn-sm ${compact}`}
+                      onClick={() =>
+                        setBulkDraft({
+                          ...bulkDraft,
+                          daysOfWeek: [1, 2, 3, 4, 5],
+                        })
+                      }
+                    >
+                      {t("weekdaysMonFri")}
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {WEEKDAYS.map((day) => {
+                    const checked = bulkDraft.daysOfWeek.includes(day);
+                    return (
+                      <label
+                        key={day}
+                        className={`flex min-h-11 items-center gap-2 rounded-md border px-3 py-1.5 text-sm lg:min-h-8 ${
+                          checked
+                            ? "border-accent-400 bg-accent-50 text-slate-900"
+                            : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(event) => {
+                            const next = event.target.checked
+                              ? [...new Set([...bulkDraft.daysOfWeek, day])]
+                              : bulkDraft.daysOfWeek.filter((d) => d !== day);
+                            setBulkDraft({ ...bulkDraft, daysOfWeek: next });
+                          }}
+                        />
+                        <span>{shortDay(day)}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+                <label className="min-w-0 text-sm font-medium">
+                  {t("start")}
+                  <input
+                    required
+                    type="time"
+                    value={bulkDraft.start}
+                    onChange={(event) =>
+                      setBulkDraft({ ...bulkDraft, start: event.target.value })
+                    }
+                    className={`input mt-1 ${control}`}
+                  />
+                </label>
+                <label className="min-w-0 text-sm font-medium">
+                  {t("end")}
+                  <input
+                    required
+                    type="text"
+                    value={bulkDraft.end}
+                    placeholder="HH:MM"
+                    aria-describedby={`${regionId}-bulk-time-help`}
+                    onChange={(event) =>
+                      setBulkDraft({ ...bulkDraft, end: event.target.value })
+                    }
+                    className={`input mt-1 ${control}`}
+                  />
+                </label>
+                <label className="min-w-0 text-sm font-medium">
+                  {t("reasonLabel")}
+                  <input
+                    maxLength={200}
+                    value={bulkDraft.reason}
+                    onChange={(event) =>
+                      setBulkDraft({ ...bulkDraft, reason: event.target.value })
+                    }
+                    className={`input mt-1 ${control}`}
+                  />
+                </label>
+              </div>
+              <p
+                id={`${regionId}-bulk-time-help`}
+                className="text-sm text-slate-600"
+              >
+                {t("timeHelp")}
+              </p>
+            </fieldset>
+            <div className="flex flex-wrap gap-2">
+              <button className={`btn-primary ${control}`} disabled={busy}>
+                {busy
+                  ? t("saving")
+                  : coordinator
+                    ? t("submitRequest")
+                    : t("bulkSavePeriod", { rooms: bulkDraft.roomIds.length })}
+              </button>
+              <button
+                type="button"
+                className={`btn-secondary ${control}`}
+                disabled={busy}
+                onClick={() => {
+                  setBulkDraft(null);
+                  setFeedback(null);
+                }}
+              >
+                {t("cancel")}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {rulesOpen && sharedRules.length > 0 && (
+        <div id={regionId} className="border-t border-slate-200 p-4 sm:p-5">
+          <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+            {sharedRules.map((rule) => {
+              const label = rule.reason ?? t("noReason");
+              const schedule = formatMergedTimeSpans(rule.periods, shortDay);
+              const scopeLabel = rule.allRooms
+                ? t("allRoomsScope", { count: rule.roomIds.length })
+                : t("someRoomsScope", { count: rule.roomIds.length });
+              const singleSpan =
+                rule.spans.length === 1 ? rule.spans[0]! : null;
+              const isRuleExpanded = !!expandedRules[rule.key];
+              return (
+                <li key={rule.key} className="px-3.5 py-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-[1_1_16rem] space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-slate-900">
+                          {label}
+                        </span>
+                        <span className="badge-slate">{scopeLabel}</span>
+                      </div>
+                      <p className="text-sm text-slate-700 tabular-nums">
+                        {schedule}
+                      </p>
+                      {!rule.allRooms && (
+                        <p className="text-xs text-slate-600">
+                          {rule.roomNames.join(", ")}
+                        </p>
+                      )}
+                    </div>
+                    {!readOnly && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {singleSpan ? (
+                          <button
+                            type="button"
+                            className={`btn-secondary btn-sm ${compact}`}
+                            disabled={busy}
+                            onClick={() => openEditSpan(rule, singleSpan)}
+                            aria-label={`${coordinator ? t("requestEdit") : t("editSharedRule")}: ${label}`}
+                          >
+                            {coordinator
+                              ? t("requestEdit")
+                              : t("editSharedRule")}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`btn-secondary btn-sm gap-1.5 ${compact}`}
+                            aria-expanded={isRuleExpanded}
+                            onClick={() =>
+                              setExpandedRules((prev) => ({
+                                ...prev,
+                                [rule.key]: !prev[rule.key],
+                              }))
+                            }
+                          >
+                            <DisclosureIcon open={isRuleExpanded} />
+                            {isRuleExpanded
+                              ? t("hideGroup")
+                              : t("editSharedPeriods", {
+                                  count: rule.spans.length,
+                                })}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className={`btn-ghost btn-sm text-red-700 ${compact}`}
+                          disabled={busy || review.blocked(`shared:${rule.key}`)}
+                          onClick={() =>
+                            review.open({
+                              key: `shared:${rule.key}`,
+                              title: t("confirmRemoveSharedTitle", {
+                                reason: label,
+                                count: rule.roomIds.length,
+                              }),
+                              description: coordinator
+                                ? t("confirmRequestRemoveSharedDescription", {
+                                    periods: rule.blockIds.length,
+                                    rooms: rule.roomIds.length,
+                                  })
+                                : t("confirmRemoveSharedDescription", {
+                                    periods: rule.blockIds.length,
+                                    rooms: rule.roomIds.length,
+                                  }),
+                              confirmLabel: coordinator
+                                ? t("submitRequest")
+                                : t("confirmRemoveButton"),
+                              details: (
+                                <p className="text-sm text-slate-700 tabular-nums">
+                                  {schedule}
+                                </p>
+                              ),
+                              commit: () =>
+                                batchRemove.mutateAsync({ ids: rule.blockIds }),
+                              refresh: onRefresh,
+                              approvalId: queuedApprovalId,
+                            })
+                          }
+                        >
+                          {coordinator
+                            ? t("requestRemoveSharedRule", {
+                                count: rule.roomIds.length,
+                              })
+                            : t("removeSharedRule", {
+                                count: rule.roomIds.length,
+                              })}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {!singleSpan && isRuleExpanded && !readOnly && (
+                    <ul className="mt-2.5 grid gap-1.5 border-t border-slate-100 pt-2.5 sm:grid-cols-2">
+                      {rule.spans.map((span) => {
+                        const spanText = `${formatCompactWeekdaySpans(span.daysOfWeek, shortDay)} ${minToHm(span.startMin)}–${minToHm(span.endMin)}`;
+                        return (
+                          <li
+                            key={span.key}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm"
+                          >
+                            <span className="font-medium text-slate-800 tabular-nums">
+                              {spanText}
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                className={`btn-secondary btn-sm ${compact}`}
+                                disabled={busy}
+                                onClick={() => openEditSpan(rule, span)}
+                                aria-label={`${coordinator ? t("requestEdit") : t("editSharedRule")}: ${label} ${spanText}`}
+                              >
+                                {coordinator
+                                  ? t("requestEdit")
+                                  : t("editSharedRule")}
+                              </button>
+                              <button
+                                type="button"
+                                className={`btn-ghost btn-sm text-red-700 ${compact}`}
+                                disabled={
+                                  busy ||
+                                  review.blocked(`shared-span:${span.key}`)
+                                }
+                                onClick={() =>
+                                  review.open({
+                                    key: `shared-span:${span.key}`,
+                                    title: t("confirmRemoveSharedTitle", {
+                                      reason: label,
+                                      count: rule.roomIds.length,
+                                    }),
+                                    description: coordinator
+                                      ? t(
+                                          "confirmRequestRemoveSharedDescription",
+                                          {
+                                            periods: span.blockIds.length,
+                                            rooms: rule.roomIds.length,
+                                          },
+                                        )
+                                      : t("confirmRemoveSharedDescription", {
+                                          periods: span.blockIds.length,
+                                          rooms: rule.roomIds.length,
+                                        }),
+                                    confirmLabel: coordinator
+                                      ? t("submitRequest")
+                                      : t("confirmRemoveButton"),
+                                    details: (
+                                      <p className="text-sm text-slate-700 tabular-nums">
+                                        {spanText}
+                                      </p>
+                                    ),
+                                    commit: () =>
+                                      batchRemove.mutateAsync({
+                                        ids: span.blockIds,
+                                      }),
+                                    refresh: onRefresh,
+                                    approvalId: queuedApprovalId,
+                                  })
+                                }
+                              >
+                                {coordinator
+                                  ? t("requestRemove")
+                                  : t("removePeriod")}
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {feedback && (
+        <div className="border-t border-slate-200 p-4 sm:p-5">
+          <Notice feedback={feedback} />
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** A single editor per room preserves drafts on failure. A queued proposal is
  * feedback only: it never changes the list of live blocked periods. */
 function RoomCard({
   room,
   slots,
+  sharedCounts,
   readOnly,
   coordinator,
   onChanged,
@@ -96,6 +684,7 @@ function RoomCard({
 }: {
   room: Room;
   slots: CatalogSlot[];
+  sharedCounts: ReadonlyMap<string, number>;
   readOnly: boolean;
   coordinator: boolean;
   onChanged: () => Promise<unknown>;
@@ -105,26 +694,52 @@ function RoomCard({
 }) {
   const t = useTranslations("admin.rooms");
   const format = useFormatter();
+  const locale = useLocale();
   const regionId = useId();
   const [open, setOpen] = useState(false);
+  const [viewMode, setViewMode] = useState<"reason" | "day">("reason");
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(
+    {},
+  );
   const [draft, setDraft] = useState<Draft | null>(null);
   const [availDraft, setAvailDraft] = useState<AvailabilityDraft | null>(null);
   const [removing, setRemoving] = useState<Block | null>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
   const [name, setName] = useState(room.name);
+
   const savedRestrict = room.restrictToAllowedSlots ?? false;
   const savedAllowedIds = (room.allowedSlots ?? []).map((entry) => entry.slotId);
   const currentRestrict = availDraft?.restrictToAllowedSlots ?? savedRestrict;
   const currentAllowedIds = availDraft?.allowedSlotIds ?? savedAllowedIds;
   const allowedSet = new Set(currentAllowedIds);
-  const visibleSlots = slots.filter(
-    (slot) => slot.active || allowedSet.has(slot.id),
-  );
   const availDirty =
     availDraft !== null &&
     (availDraft.restrictToAllowedSlots !== savedRestrict ||
       [...new Set(availDraft.allowedSlotIds)].sort().join(",") !==
         [...new Set(savedAllowedIds)].sort().join(","));
+
+  const savedSlotSummary = useMemo(
+    () => summarizeRoomCatalogSlots(room, slots),
+    [room, slots],
+  );
+  const draftSlotSummary = useMemo(
+    () =>
+      summarizeRoomCatalogSlots(room, slots, {
+        restrictToAllowedSlots: currentRestrict,
+        allowedSlotIds: currentAllowedIds,
+      }),
+    [room, slots, currentRestrict, currentAllowedIds],
+  );
+  const reasonGroups = useMemo(
+    () => groupRoomBlocksByReason(room.unavailabilities, sharedCounts),
+    [room.unavailabilities, sharedCounts],
+  );
+  const dayGroups = useMemo(
+    () => groupRoomBlocksByDay(room.unavailabilities),
+    [room.unavailabilities],
+  );
+
+  const shortDay = (day: number) => formatWeekday(day, locale);
   const dayName = (day: number) =>
     format.dateTime(new Date(Date.UTC(2026, 0, 4 + day)), {
       weekday: "long",
@@ -168,6 +783,7 @@ function RoomCard({
     remove.isPending ||
     rename.isPending ||
     deleteRoom.isPending;
+
   const begin = (block?: Block) => {
     setRemoving(null);
     setFeedback(null);
@@ -183,6 +799,35 @@ function RoomCard({
         : { ...EMPTY },
     );
   };
+
+  const renderBlockActions = (block: Block) =>
+    !readOnly ? (
+      <div className="flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          className={`btn-secondary btn-sm ${compact}`}
+          disabled={busy}
+          onClick={() => begin(block)}
+          aria-label={`${coordinator ? t("requestEdit") : t("editPeriod")}: ${dayName(block.dayOfWeek)} ${minToHm(block.startMin)}`}
+        >
+          {coordinator ? t("requestEdit") : t("editPeriod")}
+        </button>
+        <button
+          type="button"
+          className={`btn-ghost btn-sm text-red-700 ${compact}`}
+          disabled={busy}
+          onClick={() => {
+            setRemoving(block);
+            setDraft(null);
+            setFeedback(null);
+          }}
+          aria-label={`${coordinator ? t("requestRemove") : t("removePeriod")}: ${dayName(block.dayOfWeek)} ${minToHm(block.startMin)}`}
+        >
+          {coordinator ? t("requestRemove") : t("removePeriod")}
+        </button>
+      </div>
+    ) : null;
+
   return (
     <article className="card overflow-hidden p-0" aria-label={room.name}>
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
@@ -196,6 +841,17 @@ function RoomCard({
                 ? t("allowedSlotCount", { count: savedAllowedIds.length })
                 : t("allSlotsAllowed")}
             </span>
+            {savedSlotSummary.activeTotal > 0 && (
+              <>
+                <span aria-hidden="true"> · </span>
+                <span className="tabular-nums">
+                  {t("openSlotSummary", {
+                    open: savedSlotSummary.openCount,
+                    total: savedSlotSummary.activeTotal,
+                  })}
+                </span>
+              </>
+            )}
             <span aria-hidden="true"> · </span>
             <span>
               {room.unavailabilities.length
@@ -222,23 +878,32 @@ function RoomCard({
           </button>
         </div>
       </div>
+
       {open && (
         <div
           id={regionId}
-          className="space-y-6 border-t border-slate-200 p-4 sm:p-5"
+          className="space-y-5 border-t border-slate-200 p-4 sm:p-5"
         >
           <section className="space-y-3" aria-label={t("availableSlotsTitle")}>
-            <div>
-              <h3 className="font-semibold text-slate-900">
-                {t("availableSlotsTitle")}
-              </h3>
-              <p className="mt-1 text-sm text-slate-500">
-                {t("availableSlotsHelp")}
-              </p>
-            </div>
-            <fieldset disabled={readOnly || busy} className="space-y-3">
-              <div className="flex flex-wrap gap-4">
-                <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <h3 className="font-semibold text-slate-900">
+                  {t("availableSlotsTitle")}
+                </h3>
+                {!readOnly && (
+                  <Link
+                    href="/admin/time-slots"
+                    className={`link inline-flex items-center text-sm ${compact}`}
+                  >
+                    {t("manageTimeSlots")}
+                  </Link>
+                )}
+              </div>
+              <fieldset
+                disabled={readOnly || busy}
+                className="flex flex-wrap items-center gap-x-4 gap-y-1"
+              >
+                <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800 lg:min-h-8">
                   <input
                     type="radio"
                     name={`room-slot-mode-${room.id}`}
@@ -253,7 +918,7 @@ function RoomCard({
                   />
                   {t("allSlotsOption")}
                 </label>
-                <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800">
+                <label className="flex min-h-11 items-center gap-2 text-sm font-medium text-slate-800 lg:min-h-8">
                   <input
                     type="radio"
                     name={`room-slot-mode-${room.id}`}
@@ -268,64 +933,167 @@ function RoomCard({
                   />
                   {t("selectedSlotsOption")}
                 </label>
-              </div>
-              {currentRestrict && (
-                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                  {!readOnly && visibleSlots.length > 0 && (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm text-slate-600">
-                        {t("selectedSlotsSummary", {
-                          selected: currentAllowedIds.length,
-                          total: visibleSlots.length,
+              </fieldset>
+            </div>
+
+            {!currentRestrict ? (
+              draftSlotSummary.visibleSlots.length > 0 ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {draftSlotSummary.visibleSlots.map(
+                      ({ slot, blocked, reasons }) => {
+                        const blockedText = reasons.length
+                          ? t("slotBlockedWithReason", {
+                              reason: reasons.join(", "),
+                            })
+                          : t("slotBlockedBadge");
+                        const pillContent = (
+                          <>
+                            <span
+                              className={
+                                blocked
+                                  ? "font-medium line-through decoration-slate-400"
+                                  : "font-medium"
+                              }
+                            >
+                              {slot.label}
+                            </span>
+                            <span className="text-slate-600 tabular-nums">
+                              {shortDay(slot.dayOfWeek)}{" "}
+                              {minToHm(slot.startMin)}–{minToHm(slot.endMin)}
+                            </span>
+                            {blocked && (
+                              <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                                {blockedText}
+                              </span>
+                            )}
+                          </>
+                        );
+                        const pillClass = `inline-flex flex-wrap items-center gap-1.5 rounded-md border px-2.5 py-1 text-left text-xs ${
+                          blocked
+                            ? "border-slate-200 bg-slate-100 text-slate-600"
+                            : "border-slate-200 bg-white text-slate-800"
+                        }`;
+                        if (readOnly) {
+                          return (
+                            <span
+                              key={slot.id}
+                              data-slot-state={blocked ? "blocked" : "open"}
+                              className={pillClass}
+                            >
+                              {pillContent}
+                            </span>
+                          );
+                        }
+                        return (
+                          <button
+                            key={slot.id}
+                            type="button"
+                            disabled={busy}
+                            data-slot-state={blocked ? "blocked" : "open"}
+                            className={`${pillClass} ${compact} cursor-pointer transition-colors hover:border-accent-400 hover:bg-accent-50/40`}
+                            onClick={() => {
+                              setFeedback(null);
+                              // Clicking a slot in "All catalog time slots" mode immediately switches to
+                              // custom slot selection with all other active slots kept enabled.
+                              setAvailDraft({
+                                restrictToAllowedSlots: true,
+                                allowedSlotIds: draftSlotSummary.visibleSlots
+                                  .filter((entry) => entry.slot.id !== slot.id)
+                                  .map((entry) => entry.slot.id),
+                              });
+                            }}
+                          >
+                            {pillContent}
+                          </button>
+                        );
+                      },
+                    )}
+                  </div>
+                  <div className="space-y-0.5 text-xs text-slate-600">
+                    {draftSlotSummary.blockedCount > 0 && (
+                      <p>
+                        {t("filteredByBlocksHint", {
+                          count: draftSlotSummary.blockedCount,
                         })}
                       </p>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          className={`btn-secondary btn-sm ${compact}`}
-                          disabled={busy}
-                          onClick={() =>
-                            setAvailDraft({
-                              restrictToAllowedSlots: true,
-                              allowedSlotIds: visibleSlots.map(
-                                (slot) => slot.id,
-                              ),
-                            })
-                          }
-                        >
-                          {t("selectAllSlots")}
-                        </button>
-                        <button
-                          type="button"
-                          className={`btn-ghost btn-sm ${compact}`}
-                          disabled={busy}
-                          onClick={() =>
-                            setAvailDraft({
-                              restrictToAllowedSlots: true,
-                              allowedSlotIds: [],
-                            })
-                          }
-                        >
-                          {t("clearAllSlots")}
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                  {visibleSlots.length === 0 ? (
-                    <p className="text-sm text-slate-500">
-                      {t("noCatalogSlots")}
+                    )}
+                    {!readOnly && <p>{t("toggleSlotAvailability")}</p>}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-600">{t("noCatalogSlots")}</p>
+              )
+            ) : (
+              <fieldset
+                disabled={readOnly || busy}
+                className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3"
+              >
+                {!readOnly && draftSlotSummary.visibleSlots.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm text-slate-600">
+                      {t("selectedSlotsSummary", {
+                        selected: currentAllowedIds.length,
+                        total: draftSlotSummary.visibleSlots.length,
+                      })}
                     </p>
-                  ) : (
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                      {visibleSlots.map((slot) => {
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className={`btn-secondary btn-sm ${compact}`}
+                        disabled={busy}
+                        onClick={() =>
+                          setAvailDraft({
+                            restrictToAllowedSlots: true,
+                            allowedSlotIds: draftSlotSummary.visibleSlots.map(
+                              (entry) => entry.slot.id,
+                            ),
+                          })
+                        }
+                      >
+                        {t("selectAllSlots")}
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-ghost btn-sm ${compact}`}
+                        disabled={busy}
+                        onClick={() =>
+                          setAvailDraft({
+                            restrictToAllowedSlots: true,
+                            allowedSlotIds: [],
+                          })
+                        }
+                      >
+                        {t("clearAllSlots")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {draftSlotSummary.visibleSlots.length === 0 ? (
+                  <p className="text-sm text-slate-600">{t("noCatalogSlots")}</p>
+                ) : (
+                  <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {draftSlotSummary.visibleSlots.map(
+                      ({ slot, blocked, reasons }) => {
                         const checked = allowedSet.has(slot.id);
+                        const blockedText = reasons.length
+                          ? t("slotBlockedWithReason", {
+                              reason: reasons.join(", "),
+                            })
+                          : t("slotBlockedBadge");
                         return (
                           <label
                             key={slot.id}
-                            className="flex min-h-11 items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-800"
+                            data-slot-state={blocked ? "blocked" : "open"}
+                            className={`flex min-h-11 items-start gap-2 rounded-md border px-3 py-2 text-sm ${
+                              blocked
+                                ? "border-slate-200 bg-slate-100 text-slate-600"
+                                : "border-slate-200 bg-white text-slate-800"
+                            }`}
                           >
                             <input
                               type="checkbox"
+                              className="mt-0.5"
                               checked={checked}
                               onChange={(event) => {
                                 const next = event.target.checked
@@ -339,21 +1107,45 @@ function RoomCard({
                                 });
                               }}
                             />
-                            <span className="min-w-0 break-words">
-                              <span className="font-medium">{slot.label}</span>{" "}
-                              <span className="text-slate-500 tabular-nums">
-                                {dayName(slot.dayOfWeek)}{" "}
-                                {minToHm(slot.startMin)}–{minToHm(slot.endMin)}
+                            <span className="min-w-0 space-y-0.5 break-words">
+                              <span className="block">
+                                <span
+                                  className={
+                                    blocked
+                                      ? "font-medium line-through decoration-slate-400"
+                                      : "font-medium"
+                                  }
+                                >
+                                  {slot.label}
+                                </span>{" "}
+                                <span className="text-slate-600 tabular-nums">
+                                  {shortDay(slot.dayOfWeek)}{" "}
+                                  {minToHm(slot.startMin)}–
+                                  {minToHm(slot.endMin)}
+                                </span>
                               </span>
+                              {blocked && (
+                                <span className="inline-block rounded bg-slate-200/80 px-1.5 py-0.5 text-xs font-medium text-slate-700">
+                                  {blockedText}
+                                </span>
+                              )}
                             </span>
                           </label>
                         );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </fieldset>
+                      },
+                    )}
+                  </div>
+                )}
+                {draftSlotSummary.blockedCount > 0 && (
+                  <p className="text-xs text-slate-600">
+                    {t("filteredByBlocksHint", {
+                      count: draftSlotSummary.blockedCount,
+                    })}
+                  </p>
+                )}
+              </fieldset>
+            )}
+
             {!readOnly && availDirty && (
               <div className="flex flex-wrap gap-2">
                 <button
@@ -389,243 +1181,311 @@ function RoomCard({
               </div>
             )}
           </section>
-          <div className="space-y-4 border-t border-slate-200 pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="font-semibold text-slate-900">
-                {t("unavailablePeriods")}
-              </h3>
-              <p className="mt-1 text-sm text-slate-500">
-                {t("recurringHelp")}
-              </p>
-            </div>
-            {!readOnly && (
-              <button
-                type="button"
-                className={`btn-primary ${control}`}
-                disabled={busy}
-                onClick={() => begin()}
-              >
-                {coordinator ? t("requestAdd") : t("addPeriod")}
-              </button>
-            )}
-          </div>
-          {room.unavailabilities.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500">
-              {t("noBlocksHelp")}
-            </p>
-          ) : (
-            <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
-              {room.unavailabilities.map((block) => (
-                <li
-                  key={block.id}
-                  className="flex flex-wrap items-center justify-between gap-3 p-3"
-                >
-                  <div className="min-w-0">
-                    <p className="font-medium text-slate-800">
-                      {dayName(block.dayOfWeek)}{" "}
-                      <span className="ml-2 font-normal whitespace-nowrap tabular-nums">
-                        {minToHm(block.startMin)}–{minToHm(block.endMin)}
-                      </span>
-                    </p>
-                    <p className="mt-1 text-sm break-words text-slate-500">
-                      {block.reason ?? t("noReason")}
-                    </p>
-                  </div>
-                  {!readOnly && (
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        className={`btn-secondary btn-sm ${compact}`}
-                        disabled={busy}
-                        onClick={() => begin(block)}
-                        aria-label={`${coordinator ? t("requestEdit") : t("editPeriod")}: ${dayName(block.dayOfWeek)} ${minToHm(block.startMin)}`}
-                      >
-                        {coordinator ? t("requestEdit") : t("editPeriod")}
-                      </button>
-                      <button
-                        type="button"
-                        className={`btn-ghost btn-sm text-red-700 ${compact}`}
-                        disabled={busy}
-                        onClick={() => {
-                          setRemoving(block);
-                          setDraft(null);
-                          setFeedback(null);
-                        }}
-                        aria-label={`${coordinator ? t("requestRemove") : t("removePeriod")}: ${dayName(block.dayOfWeek)} ${minToHm(block.startMin)}`}
-                      >
-                        {coordinator ? t("requestRemove") : t("removePeriod")}
-                      </button>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {draft && !readOnly && (
-            <form
-              aria-label={draft.id ? t("editPeriod") : t("addPeriod")}
-              className="space-y-4 rounded-lg border border-slate-300 bg-slate-50 p-4"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (busy) return;
-                // Native time inputs cannot represent 24:00. Accept it explicitly for
-                // the end field so midnight-ending periods can be edited intact.
-                const time = /^([01]\d|2[0-3]):[0-5]\d$/;
-                if (
-                  !time.test(draft.start) ||
-                  !(time.test(draft.end) || draft.end === "24:00") ||
-                  hmToMin(draft.end) <= hmToMin(draft.start)
-                ) {
-                  setFeedback({ message: t("invalidRange"), error: true });
-                  return;
-                }
-                setFeedback(null);
-                const input = {
-                  dayOfWeek: draft.dayOfWeek,
-                  startMin: hmToMin(draft.start),
-                  endMin: hmToMin(draft.end),
-                  reason: draft.reason.trim(),
-                };
-                if (draft.id) edit.mutate({ id: draft.id, ...input });
-                else add.mutate({ roomId: room.id, ...input });
-              }}
-            >
-              <h4 className="font-semibold">
-                {draft.id ? t("editPeriod") : t("addPeriod")}
-              </h4>
-              <fieldset
-                disabled={busy}
-                className="grid min-w-0 gap-3 sm:grid-cols-3"
-              >
-                <label className="min-w-0 text-sm font-medium">
-                  {t("day")}
-                  <select
-                    autoFocus
-                    aria-label={t("day")}
-                    value={draft.dayOfWeek}
-                    onChange={(event) =>
-                      setDraft({
-                        ...draft,
-                        dayOfWeek: Number(event.target.value),
-                      })
-                    }
-                    className={`select mt-1 ${control}`}
+
+          <div className="space-y-3 border-t border-slate-200 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-3">
+                <h3 className="font-semibold text-slate-900">
+                  {t("unavailablePeriods")}
+                </h3>
+                {room.unavailabilities.length >= 2 && (
+                  <div
+                    role="group"
+                    aria-label={t("unavailablePeriods")}
+                    className="flex flex-wrap gap-1.5"
                   >
-                    {[1, 2, 3, 4, 5, 6, 7].map((day) => (
-                      <option key={day} value={day}>
-                        {dayName(day)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="min-w-0 text-sm font-medium">
-                  {t("start")}
-                  <input
-                    required
-                    type="time"
-                    value={draft.start}
-                    onChange={(event) =>
-                      setDraft({ ...draft, start: event.target.value })
-                    }
-                    className={`input mt-1 ${control}`}
-                  />
-                </label>
-                <label className="min-w-0 text-sm font-medium">
-                  {t("end")}
-                  <input
-                    required
-                    type="text"
-                    value={draft.end}
-                    placeholder="HH:MM"
-                    aria-describedby={`${regionId}-time-help`}
-                    onChange={(event) =>
-                      setDraft({ ...draft, end: event.target.value })
-                    }
-                    className={`input mt-1 ${control}`}
-                  />
-                </label>
-                <label className="min-w-0 text-sm font-medium sm:col-span-3">
-                  {t("reasonLabel")}
-                  <input
-                    maxLength={200}
-                    value={draft.reason}
-                    onChange={(event) =>
-                      setDraft({ ...draft, reason: event.target.value })
-                    }
-                    className={`input mt-1 ${control}`}
-                  />
-                </label>
-              </fieldset>
-              <p
-                id={`${regionId}-time-help`}
-                className="text-sm text-slate-500"
-              >
-                {t("timeHelp")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button className={`btn-primary ${control}`} disabled={busy}>
-                  {busy
-                    ? t("saving")
-                    : coordinator
-                      ? t("submitRequest")
-                      : t("savePeriod")}
-                </button>
-                <button
-                  type="button"
-                  className={`btn-secondary ${control}`}
-                  disabled={busy}
-                  onClick={() => {
-                    setDraft(null);
-                    setFeedback(null);
-                  }}
-                >
-                  {t("cancel")}
-                </button>
+                    <ChoiceButton
+                      selected={viewMode === "reason"}
+                      onClick={() => setViewMode("reason")}
+                    >
+                      {t("groupByReason")}
+                    </ChoiceButton>
+                    <ChoiceButton
+                      selected={viewMode === "day"}
+                      onClick={() => setViewMode("day")}
+                    >
+                      {t("groupByDay")}
+                    </ChoiceButton>
+                  </div>
+                )}
               </div>
-            </form>
-          )}
-          {removing && !readOnly && (
-            <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
-              <p className="text-sm text-amber-950">
-                {coordinator ? t("confirmRequestRemove") : t("confirmRemove")}{" "}
-                <strong>
-                  {dayName(removing.dayOfWeek)} {minToHm(removing.startMin)}–
-                  {minToHm(removing.endMin)}
-                </strong>
-              </p>
-              <div className="flex flex-wrap gap-2">
+              {!readOnly && (
                 <button
                   type="button"
-                  className={`btn-secondary text-red-700 ${control}`}
+                  className={`btn-primary ${control}`}
                   disabled={busy}
-                  onClick={() => {
-                    setFeedback(null);
-                    remove.mutate({ id: removing.id });
-                  }}
+                  onClick={() => begin()}
                 >
-                  {busy
-                    ? t("saving")
-                    : coordinator
-                      ? t("submitRequest")
-                      : t("confirmRemoveButton")}
+                  {coordinator ? t("requestAdd") : t("addPeriod")}
                 </button>
-                <button
-                  type="button"
-                  className={`btn-secondary ${control}`}
-                  disabled={busy}
-                  onClick={() => {
-                    setRemoving(null);
-                    setFeedback(null);
-                  }}
-                >
-                  {t("cancel")}
-                </button>
-              </div>
+              )}
             </div>
-          )}
-          <Notice feedback={feedback} />
+
+            {room.unavailabilities.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-300 p-3.5 text-sm text-slate-600">
+                {t("noBlocksHelp")}
+              </p>
+            ) : viewMode === "reason" ? (
+              <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+                {reasonGroups.map((group) => {
+                  const label = group.reason ?? t("noReason");
+                  const isSingle = group.blocks.length === 1;
+                  const singleBlock = isSingle ? group.blocks[0]! : null;
+                  const isGroupOpen = !!expandedGroups[group.key];
+                  return (
+                    <li key={group.key} className="px-3.5 py-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0 flex-[1_1_14rem] space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-medium text-slate-900">
+                              {label}
+                            </span>
+                            {group.sharedRoomCount >= 2 && (
+                              <span className="badge-slate">
+                                {t("sharedBadge", {
+                                  count: group.sharedRoomCount,
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm text-slate-700 tabular-nums">
+                            {formatMergedTimeSpans(group.blocks, shortDay)}
+                          </p>
+                        </div>
+                        {singleBlock ? (
+                          renderBlockActions(singleBlock)
+                        ) : !readOnly ? (
+                          <button
+                            type="button"
+                            className={`btn-secondary btn-sm gap-1.5 ${compact}`}
+                            aria-expanded={isGroupOpen}
+                            onClick={() =>
+                              setExpandedGroups((prev) => ({
+                                ...prev,
+                                [group.key]: !prev[group.key],
+                              }))
+                            }
+                          >
+                            <DisclosureIcon open={isGroupOpen} />
+                            {isGroupOpen
+                              ? t("hideGroup")
+                              : t("manageGroup", {
+                                  count: group.blocks.length,
+                                })}
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {!isSingle && isGroupOpen && !readOnly && (
+                        <ul className="mt-2.5 grid gap-1.5 border-t border-slate-100 pt-2.5 sm:grid-cols-2">
+                          {group.blocks.map((block) => (
+                            <li
+                              key={block.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm"
+                            >
+                              <span className="font-medium text-slate-800 tabular-nums">
+                                {shortDay(block.dayOfWeek)}{" "}
+                                {minToHm(block.startMin)}–
+                                {minToHm(block.endMin)}
+                              </span>
+                              {renderBlockActions(block)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+                {dayGroups.map((group) => (
+                  <li key={group.dayOfWeek} className="space-y-2 px-3.5 py-2.5">
+                    <p className="text-sm font-semibold text-slate-900">
+                      {dayName(group.dayOfWeek)}
+                    </p>
+                    <ul className="grid gap-1.5 sm:grid-cols-2">
+                      {group.blocks.map((block) => (
+                        <li
+                          key={block.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-medium text-slate-800 tabular-nums">
+                              {minToHm(block.startMin)}–{minToHm(block.endMin)}
+                            </span>
+                            <span className="ml-2 text-slate-600">
+                              {block.reason ?? t("noReason")}
+                            </span>
+                          </div>
+                          {renderBlockActions(block)}
+                        </li>
+                      ))}
+                    </ul>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {draft && !readOnly && (
+              <form
+                aria-label={draft.id ? t("editPeriod") : t("addPeriod")}
+                className="space-y-4 rounded-lg border border-slate-300 bg-slate-50 p-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (busy) return;
+                  if (!isValidTimeRange(draft.start, draft.end)) {
+                    setFeedback({ message: t("invalidRange"), error: true });
+                    return;
+                  }
+                  setFeedback(null);
+                  const input = {
+                    dayOfWeek: draft.dayOfWeek,
+                    startMin: hmToMin(draft.start),
+                    endMin: hmToMin(draft.end),
+                    reason: draft.reason.trim(),
+                  };
+                  if (draft.id) edit.mutate({ id: draft.id, ...input });
+                  else add.mutate({ roomId: room.id, ...input });
+                }}
+              >
+                <h4 className="font-semibold">
+                  {draft.id ? t("editPeriod") : t("addPeriod")}
+                </h4>
+                <fieldset
+                  disabled={busy}
+                  className="grid min-w-0 gap-3 sm:grid-cols-3"
+                >
+                  <label className="min-w-0 text-sm font-medium">
+                    {t("day")}
+                    <select
+                      autoFocus
+                      aria-label={t("day")}
+                      value={draft.dayOfWeek}
+                      onChange={(event) =>
+                        setDraft({
+                          ...draft,
+                          dayOfWeek: Number(event.target.value),
+                        })
+                      }
+                      className={`select mt-1 ${control}`}
+                    >
+                      {WEEKDAYS.map((day) => (
+                        <option key={day} value={day}>
+                          {dayName(day)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="min-w-0 text-sm font-medium">
+                    {t("start")}
+                    <input
+                      required
+                      type="time"
+                      value={draft.start}
+                      onChange={(event) =>
+                        setDraft({ ...draft, start: event.target.value })
+                      }
+                      className={`input mt-1 ${control}`}
+                    />
+                  </label>
+                  <label className="min-w-0 text-sm font-medium">
+                    {t("end")}
+                    <input
+                      required
+                      type="text"
+                      value={draft.end}
+                      placeholder="HH:MM"
+                      aria-describedby={`${regionId}-time-help`}
+                      onChange={(event) =>
+                        setDraft({ ...draft, end: event.target.value })
+                      }
+                      className={`input mt-1 ${control}`}
+                    />
+                  </label>
+                  <label className="min-w-0 text-sm font-medium sm:col-span-3">
+                    {t("reasonLabel")}
+                    <input
+                      maxLength={200}
+                      value={draft.reason}
+                      onChange={(event) =>
+                        setDraft({ ...draft, reason: event.target.value })
+                      }
+                      className={`input mt-1 ${control}`}
+                    />
+                  </label>
+                </fieldset>
+                <p
+                  id={`${regionId}-time-help`}
+                  className="text-sm text-slate-600"
+                >
+                  {t("timeHelp")}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button className={`btn-primary ${control}`} disabled={busy}>
+                    {busy
+                      ? t("saving")
+                      : coordinator
+                        ? t("submitRequest")
+                        : t("savePeriod")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-secondary ${control}`}
+                    disabled={busy}
+                    onClick={() => {
+                      setDraft(null);
+                      setFeedback(null);
+                    }}
+                  >
+                    {t("cancel")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {removing && !readOnly && (
+              <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                <p className="text-sm text-amber-950">
+                  {coordinator ? t("confirmRequestRemove") : t("confirmRemove")}{" "}
+                  <strong>
+                    {dayName(removing.dayOfWeek)} {minToHm(removing.startMin)}–
+                    {minToHm(removing.endMin)}
+                  </strong>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className={`btn-secondary text-red-700 ${control}`}
+                    disabled={busy}
+                    onClick={() => {
+                      setFeedback(null);
+                      remove.mutate({ id: removing.id });
+                    }}
+                  >
+                    {busy
+                      ? t("saving")
+                      : coordinator
+                        ? t("submitRequest")
+                        : t("confirmRemoveButton")}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-secondary ${control}`}
+                    disabled={busy}
+                    onClick={() => {
+                      setRemoving(null);
+                      setFeedback(null);
+                    }}
+                  >
+                    {t("cancel")}
+                  </button>
+                </div>
+              </div>
+            )}
+            <Notice feedback={feedback} />
           </div>
+
           {!readOnly && (
             <details className="border-t border-slate-200 pt-3">
               <summary
@@ -696,7 +1556,7 @@ export default function RoomsPage() {
   const recovery = useTranslations("managementRecovery");
   const viewer = useReadOnly();
   const utils = api.useUtils();
-  // Deleting a room removes its card; its receipt and read recovery belong to the list.
+  // Deleting a room or shared rule can remove its card; review & recovery belong to the list.
   const review = useActionReview();
   const rooms = api.admin.rooms.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
@@ -736,6 +1596,17 @@ export default function RoomsPage() {
           : { message: error.message, error: true },
       ),
   });
+
+  const roomList = useMemo(() => rooms.data ?? [], [rooms.data]);
+  const sharedCounts = useMemo(
+    () => buildSharedBlockCounts(roomList),
+    [roomList],
+  );
+  const sharedRules = useMemo(
+    () => summarizeSharedRoomRules(roomList),
+    [roomList],
+  );
+
   if (denied)
     return (
       <StatePanel
@@ -743,11 +1614,13 @@ export default function RoomsPage() {
         title={recovery("denied", { section: t("title") })}
       />
     );
+
   const renderRoom = (room: Room, orderControls?: ReactNode) => (
     <RoomCard
       key={room.id}
       room={room}
       slots={timeSlots.data ?? []}
+      sharedCounts={sharedCounts}
       readOnly={readOnly}
       coordinator={coordinator}
       review={review}
@@ -756,6 +1629,7 @@ export default function RoomsPage() {
       onDeleted={() => invalidateAndReport(utils.admin.rooms)}
     />
   );
+
   return (
     <div className="space-y-6">
       {!readOnly && review.dialog}
@@ -823,6 +1697,17 @@ export default function RoomsPage() {
             {t("retry")}
           </button>
         </div>
+      )}
+      {roomList.length >= 2 && (
+        <SharedBlockedPeriodsCard
+          rooms={roomList}
+          sharedRules={sharedRules}
+          readOnly={readOnly}
+          coordinator={coordinator}
+          review={review}
+          onChanged={invalidate}
+          onRefresh={() => invalidateAndReport(utils.admin.rooms)}
+        />
       )}
       <div className="space-y-4">
         {rooms.data &&

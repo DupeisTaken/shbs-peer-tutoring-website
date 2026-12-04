@@ -162,6 +162,9 @@ import {
   createRoomBlockSchema,
   updateRoomBlockSchema,
   removeRoomBlockSchema,
+  batchCreateRoomBlocksSchema,
+  batchUpdateRoomBlocksSchema,
+  batchRemoveRoomBlocksSchema,
   updateRoomAvailabilitySchema,
 } from "~/lib/room-blocks";
 import { TRPCError } from "@trpc/server";
@@ -3824,6 +3827,95 @@ export const adminRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         await roomBlockForWrite(tx, input.id);
         return tx.roomUnavailability.delete({ where: { id: input.id } });
+      }),
+    ),
+
+  batchCreateRoomUnavailabilities: adminProcedure
+    .input(batchCreateRoomBlocksSchema)
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        const reason = blankToNull(input.reason);
+        const rows: {
+          roomId: string;
+          dayOfWeek: number;
+          startMin: number;
+          endMin: number;
+          reason: string | null;
+        }[] = [];
+        for (const roomId of input.roomIds) {
+          for (const dayOfWeek of input.daysOfWeek) {
+            await assertRoomBlackoutAvailable(tx, {
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+            });
+            rows.push({
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+              reason,
+            });
+          }
+        }
+        await tx.roomUnavailability.createMany({ data: rows });
+        return { createdCount: rows.length };
+      }),
+    ),
+
+  batchUpdateRoomUnavailabilities: adminProcedure
+    .input(batchUpdateRoomBlocksSchema)
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        for (const id of input.ids) {
+          await roomBlockForWrite(tx, id);
+        }
+        const reason = blankToNull(input.reason);
+        const rows: {
+          roomId: string;
+          dayOfWeek: number;
+          startMin: number;
+          endMin: number;
+          reason: string | null;
+        }[] = [];
+        for (const roomId of input.roomIds) {
+          for (const dayOfWeek of input.daysOfWeek) {
+            await assertRoomBlackoutAvailable(tx, {
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+              excludeBlockIds: input.ids,
+            });
+            rows.push({
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+              reason,
+            });
+          }
+        }
+        await tx.roomUnavailability.deleteMany({
+          where: { id: { in: input.ids } },
+        });
+        await tx.roomUnavailability.createMany({ data: rows });
+        return { updatedCount: rows.length };
+      }),
+    ),
+
+  batchDeleteRoomUnavailabilities: adminProcedure
+    .input(batchRemoveRoomBlocksSchema)
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        for (const id of input.ids) {
+          await roomBlockForWrite(tx, id);
+        }
+        const deleted = await tx.roomUnavailability.deleteMany({
+          where: { id: { in: input.ids } },
+        });
+        return { deletedCount: deleted.count };
       }),
     ),
 
