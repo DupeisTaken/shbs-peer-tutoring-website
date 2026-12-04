@@ -1852,10 +1852,7 @@ it("activity summary includes modern queues without double-counting linked stude
     approvalRequests: 1,
   });
   expect(summary.linkedTuteeIds).toEqual(["modern-pending"]);
-  expect(summary.intakeRows.map((row) => row.id)).toEqual([
-    "unverified-survey",
-    "confirmed-survey",
-  ]);
+  expect(summary.intakeRows.map((row) => row.id)).toEqual(["confirmed-survey"]);
 
   await db.user.create({
     data: {

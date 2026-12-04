@@ -1,7 +1,9 @@
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
+import { requestEmailStatus } from "~/lib/request-email-status";
 import { getFeatures } from "~/server/program/features";
 import { studentRequestRows } from "~/server/student-workflow";
 import type { DomainDb } from "~/server/transactions";
+import { historicalOwners } from "~/server/tutee-history";
 
 export type DashboardTriageTone = "red" | "amber" | "teal" | "accent";
 
@@ -21,8 +23,9 @@ export type DashboardTriageSummary = {
 
 /**
  * Shared pending-signup summary matching Activity's exact intake and review rules.
- * Excludes flagged-invalid records and survey-linked legacy tutees so every management
- * surface agrees on the pending-signup backlog.
+ * Excludes unverified signups, flagged-invalid records, and survey-linked legacy
+ * tutees from actionable counts so badges, Dashboard triage, and Activity match
+ * the default Open queue on /admin/requests.
  */
 export async function getPendingSignupSummary(db: DomainDb) {
   const [activeTerm, requests, invalidLegacy] = await Promise.all([
@@ -53,8 +56,8 @@ export async function getPendingSignupSummary(db: DomainDb) {
           !row.pairings.some((pairing) => pairing.subject === subject.name),
       ),
   );
-  const [legacyPending, legacyReviews] = await Promise.all([
-    db.tutee.count({
+  const [legacyPendingRows, legacyReviews] = await Promise.all([
+    db.tutee.findMany({
       where: {
         status: "PENDING",
         ...(linkedTuteeIds.length > 0 || invalidLegacy.length > 0
@@ -68,6 +71,11 @@ export async function getPendingSignupSummary(db: DomainDb) {
             }
           : {}),
       },
+      select: {
+        id: true,
+        email: true,
+        user: { select: { email: true, emailVerifiedAt: true } },
+      },
     }),
     activeTerm
       ? db.studentRequestReview.count({
@@ -79,6 +87,23 @@ export async function getPendingSignupSummary(db: DomainDb) {
         })
       : Promise.resolve(0),
   ]);
+
+  const unlinkedLegacyIds = legacyPendingRows
+    .filter((row) => !row.user)
+    .map((row) => row.id);
+  const retainedOwners = unlinkedLegacyIds.length
+    ? await historicalOwners(db, unlinkedLegacyIds)
+    : new Map<string, null>();
+  let legacyPending = 0;
+  let unverifiedLegacyCount = 0;
+  for (const row of legacyPendingRows) {
+    const owner = row.user ?? retainedOwners.get(row.id) ?? null;
+    if (requestEmailStatus(row.email, owner) === "unverified") {
+      unverifiedLegacyCount += 1;
+    } else {
+      legacyPending += 1;
+    }
+  }
 
   const studentReviews =
     legacyReviews +
@@ -94,11 +119,11 @@ export async function getPendingSignupSummary(db: DomainDb) {
     linkedTuteeIds,
     unverified,
     matching,
-    unverifiedCount: unverified.length,
+    unverifiedCount: unverified.length + unverifiedLegacyCount,
     matchingCount: matching.length + legacyPending,
     studentReviewsCount: studentReviews,
-    /** Total pending tutee signups awaiting verification or matching (excluding review items). */
-    pendingSignupsCount: unverified.length + matching.length + legacyPending,
+    /** Total verified pending tutee signups awaiting matching (excluding unverified and review items). */
+    pendingSignupsCount: matching.length + legacyPending,
   };
 }
 
@@ -163,8 +188,9 @@ async function getStaffQueueBreakdown(db: DomainDb, role: string) {
       : Promise.resolve(undefined),
   ]);
 
-  const signupRequests =
-    signup.unverifiedCount + signup.matchingCount + signup.studentReviewsCount;
+  // Unverified signups stay hidden by default on /admin/requests and must not
+  // appear as notification badges or inflate Action Queue / Activity totals.
+  const signupRequests = signup.matchingCount + signup.studentReviewsCount;
 
   const activity =
     signupRequests +
@@ -239,13 +265,6 @@ export async function getDashboardTriage(
   if (!breakdown) return { totalOpen: 0, activeQueues: 0, items: [] };
 
   const allItems: DashboardTriageItem[] = [
-    {
-      key: "unverified",
-      labelKey: "admin.activity.counters.unverifiedSignups",
-      count: breakdown.signup.unverifiedCount,
-      href: "/admin/requests",
-      tone: "amber",
-    },
     {
       key: "matching",
       labelKey: "admin.activity.counters.unmatchedSignups",

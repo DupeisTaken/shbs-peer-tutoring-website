@@ -14,9 +14,11 @@ const state = vi.hoisted((): {
   featuresError: boolean;
   disabledFeatureError: boolean;
   pendingRequests: number;
+  unverifiedRequests: number;
   sharedPendingSignups: number;
   applicationStatus: string;
   invalidBacklog: boolean;
+  unverifiedLegacyBacklog: boolean;
 } => ({
   role: "ADMIN",
   summaryError: false,
@@ -25,9 +27,11 @@ const state = vi.hoisted((): {
   featuresError: false,
   disabledFeatureError: false,
   pendingRequests: 0,
+  unverifiedRequests: 0,
   sharedPendingSignups: 0,
   applicationStatus: "",
   invalidBacklog: false,
+  unverifiedLegacyBacklog: false,
 }));
 
 vi.mock("next-intl", () => ({
@@ -73,8 +77,8 @@ vi.mock("~/trpc/react", () => ({
                   data: {
                     linkedTuteeIds: [],
                     intakeRows: [],
-                    unverified: state.pendingRequests,
-                    matching: 0,
+                    unverified: state.unverifiedRequests,
+                    matching: state.pendingRequests,
                     studentReviews: 0,
                     studentAppeals: 0,
                     accountAppeals: 0,
@@ -89,7 +93,24 @@ vi.mock("~/trpc/react", () => ({
         useQuery: () => ({
           data: state.invalidBacklog
             ? [{ id: "invalid-tutee", status: "PENDING", isInvalid: true }]
-            : [],
+            : state.unverifiedLegacyBacklog
+              ? [
+                  {
+                    id: "unverified-legacy-tutee",
+                    englishName: "Unverified Legacy",
+                    status: "PENDING",
+                    isInvalid: false,
+                    email: "unverified-legacy@example.test",
+                    createdAt: new Date("2026-10-01T00:00:00Z"),
+                    user: {
+                      email: "unverified-legacy@example.test",
+                      emailVerifiedAt: null,
+                      username: "unverifiedlegacy",
+                    },
+                    owner: null,
+                  },
+                ]
+              : [],
           isLoading: false,
           error: null,
         }),
@@ -190,9 +211,11 @@ afterEach(() => {
   state.featuresError = false;
   state.disabledFeatureError = false;
   state.pendingRequests = 0;
+  state.unverifiedRequests = 0;
   state.sharedPendingSignups = 0;
   state.applicationStatus = "";
   state.invalidBacklog = false;
+  state.unverifiedLegacyBacklog = false;
 });
 
 it.each(["PENDING", "INTERVIEW"])(
@@ -256,6 +279,19 @@ it("excludes invalid tutor and legacy tutee entries from actionable backlog coun
   expect(screen.getByText("0", { selector: "p" })).toBeTruthy();
 });
 
+it("hides unverified signups from Activity hero triage and Tutee Signups panel", () => {
+  state.unverifiedRequests = 6;
+  state.unverifiedLegacyBacklog = true;
+  render(<ActivityPage />);
+
+  expect(screen.getByText("admin.activity.hero.allClear")).toBeTruthy();
+  expect(screen.getByText("0", { selector: "p" })).toBeTruthy();
+  expect(
+    screen.queryByText("admin.activity.counters.unverifiedSignups"),
+  ).toBeNull();
+  expect(screen.queryByText("Unverified Legacy")).toBeNull();
+});
+
 it("bounds the populated mobile hero grid without changing desktop columns or queue links", async () => {
   state.pendingRequests = 30;
   render(<ActivityPage />);
@@ -265,7 +301,7 @@ it("bounds the populated mobile hero grid without changing desktop columns or qu
   expect(within(hero).getByText("30", { selector: "p" })).toBeTruthy();
   expect(
     within(hero)
-      .getByText("admin.activity.counters.unverifiedSignups")
+      .getByText("admin.activity.counters.unmatchedSignups")
       .closest("a")
       ?.getAttribute("href"),
   ).toBe("/admin/requests");

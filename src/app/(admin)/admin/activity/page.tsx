@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
+import { requestEmailStatus } from "~/lib/request-email-status";
 import { useSessionAccessDenied, useSessionPageScroll } from "~/app/_components/session-view-state";
 import {
   BarList,
@@ -50,6 +51,9 @@ export default function ActivityPage() {
       (x) =>
         x.status === "PENDING" &&
         !x.isInvalid &&
+        !(elevated
+          ? requestEmailStatus(x.email, x.user ?? x.owner) === "unverified"
+          : (x.user ?? x.owner)?.emailVerifiedAt === null) &&
         (!elevated ||
           (activitySummary.data != null && !linkedSurveyTutees.has(x.id))),
     )
@@ -70,16 +74,10 @@ export default function ActivityPage() {
 
   // Triage: every actionable queue, sized by backlog and tinted by urgency (red = a problem to
   // resolve, amber = a member-initiated request on a clock, accent = an inbound waiting to process).
+  // Unverified signups are excluded so Activity matches nav badges and /admin/requests' Open view.
   const triage: BarItem[] = [
     ...(elevated && activitySummary.data
       ? [
-          {
-            key: "unverified",
-            label: t("admin.activity.counters.unverifiedSignups"),
-            value: activitySummary.data.unverified,
-            tone: "amber" as const,
-            href: "/admin/requests",
-          },
           {
             key: "matching",
             label: t("admin.activity.counters.unmatchedSignups"),
@@ -389,17 +387,7 @@ export default function ActivityPage() {
               timeStyle: "short",
             })}
           >
-            <span
-              className={
-                request.stage === "UNVERIFIED" ? "badge-amber" : "badge-slate"
-              }
-            >
-              {t(
-                request.stage === "UNVERIFIED"
-                  ? "workflow.unverified"
-                  : "workflow.matching",
-              )}
-            </span>
+            <span className="badge-slate">{t("workflow.matching")}</span>
             <span className="font-medium text-slate-800">
               <ParticipantName
                 name={request.name}
