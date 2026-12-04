@@ -2,6 +2,7 @@ import { trustedClientIp } from "~/server/auth/client-ip";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import {
   getUnsubscribeStatus,
+  isValidUnsubscribeCategoryList,
   unsubscribeFromEmail,
 } from "~/server/email/unsubscribe";
 import {
@@ -126,12 +127,20 @@ export async function POST(request: Request) {
       }
       if (!input || typeof input !== "object" || Array.isArray(input))
         return invalid();
-      const { token, scope } = input as Record<string, unknown>;
+      const { token, scope, categories } = input as Record<string, unknown>;
+      const validScope =
+        scope === "category" || scope === "all" || scope === "selected";
+      const selectedCategories =
+        scope === "selected" && isValidUnsubscribeCategoryList(categories)
+          ? categories
+          : null;
       if (
         typeof token !== "string" ||
         !token ||
         token.length > MAX_UNSUBSCRIBE_TOKEN_LENGTH ||
-        (scope !== "category" && scope !== "all")
+        !validScope ||
+        (scope === "selected" && !selectedCategories) ||
+        (scope !== "selected" && categories !== undefined)
       )
         return invalid();
 
@@ -144,7 +153,11 @@ export async function POST(request: Request) {
       const globalLimited = enforceGlobalRateLimit();
       if (globalLimited) return globalLimited;
 
-      return Response.json(await unsubscribeFromEmail(token, scope), { headers });
+      const result =
+        scope === "selected"
+          ? await unsubscribeFromEmail(token, "selected", selectedCategories!)
+          : await unsubscribeFromEmail(token, scope);
+      return Response.json(result, { headers });
     } catch {
       // Do not reflect tokens, addresses, connection errors or secret configuration to callers.
       return unavailable();

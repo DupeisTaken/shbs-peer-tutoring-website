@@ -363,7 +363,7 @@ it.each(["HEAD", "VIEWER"] as const)(
   },
 );
 
-it("keeps duplicate display names as distinct tutor records and combined sibling credit at zero", async () => {
+it("keeps duplicate display names as distinct tutor records and counts combined blocks once", async () => {
   const report = await caller().admin.periodSummary({ month });
   const duplicates = report.rows.filter(
     (row) => row.englishName === "Synthetic Same Name",
@@ -372,7 +372,7 @@ it("keeps duplicate display names as distinct tutor records and combined sibling
   expect(
     duplicates.find((row) => row.tutorId === id("duplicate-a")),
   ).toMatchObject({
-    sessions: 2,
+    sessions: 1,
     earned: 1,
     adjustmentCount: 0,
     total: 1,

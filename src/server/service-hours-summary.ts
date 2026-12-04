@@ -1,4 +1,8 @@
 import type { Quarter } from "~/lib/period";
+import {
+  summarizeBlockAttendance,
+  summarizeTutorSessionBlocks,
+} from "~/lib/session-blocks";
 import type { DomainDb } from "~/server/transactions";
 
 export type ServiceHoursScope =
@@ -13,17 +17,15 @@ export async function serviceHoursSummary(
   >,
   scope: ServiceHoursScope,
 ) {
-  const [tutors, sessionAgg, adjustments, attendance] = await Promise.all([
+  const [tutors, sessionRows, adjustments, attendanceRows] = await Promise.all([
     db.tutor.findMany({
       // Keep distinct same-name records deterministic across refreshes and reports.
       orderBy: [{ englishName: "asc" }, { id: "asc" }],
       select: { id: true, englishName: true, status: true },
     }),
-    db.session.groupBy({
-      by: ["tutorId"],
+    db.session.findMany({
       where: scope,
-      _sum: { shCount: true },
-      _count: { _all: true },
+      select: { id: true, tutorId: true, mergeGroupId: true, shCount: true },
     }),
     db.serviceHourAdjustment.groupBy({
       by: ["tutorId", "type"],
@@ -31,19 +33,17 @@ export async function serviceHoursSummary(
       _sum: { amount: true },
       _count: { _all: true },
     }),
-    db.sessionTutee.groupBy({
-      by: ["status"],
+    db.sessionTutee.findMany({
       where: { session: scope },
-      _count: { _all: true },
+      select: {
+        tuteeId: true,
+        status: true,
+        session: { select: { id: true, mergeGroupId: true } },
+      },
     }),
   ]);
 
-  const earnedBy = new Map(
-    sessionAgg.map((row) => [row.tutorId, row._sum.shCount ?? 0]),
-  );
-  const sessionsBy = new Map(
-    sessionAgg.map((row) => [row.tutorId, row._count._all]),
-  );
+  const sessionSummary = summarizeTutorSessionBlocks(sessionRows);
   const punishBy = new Map<string, number>();
   const extraBy = new Map<string, number>();
   const adjustmentCounts = new Map<string, number>();
@@ -60,7 +60,8 @@ export async function serviceHoursSummary(
   }
 
   const rows = tutors.map((tutor) => {
-    const earned = earnedBy.get(tutor.id) ?? 0;
+    const stats = sessionSummary.get(tutor.id);
+    const earned = stats?.earned ?? 0;
     const punishments = punishBy.get(tutor.id) ?? 0;
     const extras = extraBy.get(tutor.id) ?? 0;
     return {
@@ -71,21 +72,19 @@ export async function serviceHoursSummary(
       extras,
       punishments,
       total: earned - punishments + extras,
-      sessions: sessionsBy.get(tutor.id) ?? 0,
+      sessions: stats?.sessions ?? 0,
       // Net zero can still contain attendance, offsetting adjustments or a
       // retained zero-valued adjustment. Evidence counts drive activity filters.
       adjustmentCount: adjustmentCounts.get(tutor.id) ?? 0,
     };
   });
 
-  const attendanceTotals = { present: 0, excused: 0, unexcused: 0 };
-  for (const group of attendance) {
-    if (group.status === "PRESENT")
-      attendanceTotals.present = group._count._all;
-    else if (group.status === "EXCUSED_ABSENT")
-      attendanceTotals.excused = group._count._all;
-    else attendanceTotals.unexcused = group._count._all;
-  }
+  const attendanceCounts = summarizeBlockAttendance(attendanceRows);
+  const attendanceTotals = {
+    present: attendanceCounts.get("PRESENT") ?? 0,
+    excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,
+    unexcused: attendanceCounts.get("UNEXCUSED_ABSENT") ?? 0,
+  };
   const hours = rows.reduce(
     (totals, row) => ({
       earned: totals.earned + row.earned,

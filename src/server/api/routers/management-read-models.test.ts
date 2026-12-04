@@ -533,8 +533,15 @@ describe.each<Access>(["VIEWER", "observer"])(
           user: account,
         },
       ]);
-      mock.session.groupBy.mockResolvedValue([
-        { tutorId: "tutor", _sum: { shCount: 1.5 }, _count: { _all: 1 } },
+      mock.session.findMany.mockResolvedValue([
+        { ...sessionRow, shCount: 1.5 },
+      ]);
+      mock.sessionTutee.findMany.mockResolvedValue([
+        {
+          tuteeId: "tutee",
+          status: "PRESENT",
+          session: { id: sessionRow.id, mergeGroupId: null },
+        },
       ]);
       mock.sessionTutee.groupBy.mockResolvedValue([
         { tuteeId: "tutee", status: "PRESENT", _count: { _all: 1 } },

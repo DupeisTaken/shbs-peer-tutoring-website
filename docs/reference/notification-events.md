@@ -114,10 +114,12 @@ category overrides when an old client submits an unchanged value.
 Only active Admin/Head accounts can enable reviewer email, and Head-only events keep
 their narrower authority. Participant copies of a pending workflow event keep their
 domain category. Dispatch rechecks recipient eligibility, category preferences and
-verified address ownership. Unsubscribe disables the delivery's exact unlocked
-category or all unlocked optional categories, without changing badge settings or
-locked personal choices. A locked linked category is explained on the confirmation
-page; stopping all still permits other categories to be disabled. An intentionally in-app-only
+verified address ownership. Unsubscribe (`GET` read-only with per-category enabled/locked/linked
+status; `POST` with `scope: "category"`, `"selected"`, or `"all"`) disables the delivery's
+exact unlocked category, a selected subset of unlocked categories, or all unlocked optional
+categories across the account without changing badge settings or locked personal choices
+(re-enabling always requires sign-in). A locked linked category is explained on the
+confirmation page; other unlocked categories remain selectable to stop. An intentionally in-app-only
 event, such as a room-allocation shortage, still does not produce email merely because
 its category's email preference is enabled.
 
