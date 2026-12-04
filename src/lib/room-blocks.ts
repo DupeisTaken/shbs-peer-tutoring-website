@@ -19,6 +19,53 @@ export const updateRoomBlockSchema = z
   .object({ id: z.string().min(1), ...period })
   .refine(ordered, rangeError);
 export const removeRoomBlockSchema = z.object({ id: z.string().min(1) });
+export const batchCreateRoomBlocksSchema = z
+  .object({
+    roomIds: z.array(z.string().min(1)).min(1).max(200),
+    daysOfWeek: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    startMin: period.startMin,
+    endMin: period.endMin,
+    reason: period.reason,
+  })
+  .refine(ordered, rangeError)
+  .refine(
+    (value) => new Set(value.roomIds).size === value.roomIds.length,
+    { message: "Duplicate rooms are not allowed.", path: ["roomIds"] },
+  )
+  .refine(
+    (value) => new Set(value.daysOfWeek).size === value.daysOfWeek.length,
+    { message: "Duplicate days are not allowed.", path: ["daysOfWeek"] },
+  );
+export const batchRemoveRoomBlocksSchema = z
+  .object({
+    ids: z.array(z.string().min(1)).min(1).max(500),
+  })
+  .refine(
+    (value) => new Set(value.ids).size === value.ids.length,
+    { message: "Duplicate blocked periods are not allowed.", path: ["ids"] },
+  );
+export const batchUpdateRoomBlocksSchema = z
+  .object({
+    ids: z.array(z.string().min(1)).min(1).max(500),
+    roomIds: z.array(z.string().min(1)).min(1).max(200),
+    daysOfWeek: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    startMin: period.startMin,
+    endMin: period.endMin,
+    reason: period.reason,
+  })
+  .refine(ordered, rangeError)
+  .refine(
+    (value) => new Set(value.ids).size === value.ids.length,
+    { message: "Duplicate blocked periods are not allowed.", path: ["ids"] },
+  )
+  .refine(
+    (value) => new Set(value.roomIds).size === value.roomIds.length,
+    { message: "Duplicate rooms are not allowed.", path: ["roomIds"] },
+  )
+  .refine(
+    (value) => new Set(value.daysOfWeek).size === value.daysOfWeek.length,
+    { message: "Duplicate days are not allowed.", path: ["daysOfWeek"] },
+  );
 export const updateRoomAvailabilitySchema = z.object({
   roomId: z.string().min(1),
   restrictToAllowedSlots: z.boolean(),

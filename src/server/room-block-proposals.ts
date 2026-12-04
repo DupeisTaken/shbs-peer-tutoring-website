@@ -2,6 +2,9 @@ import {
   createRoomBlockSchema,
   updateRoomBlockSchema,
   removeRoomBlockSchema,
+  batchCreateRoomBlocksSchema,
+  batchUpdateRoomBlocksSchema,
+  batchRemoveRoomBlocksSchema,
   updateRoomAvailabilitySchema,
 } from "~/lib/room-blocks";
 import {
@@ -30,6 +33,39 @@ export async function validateRoomBlockProposal(
     });
   } else if (operation === "admin.deleteRoomUnavailability") {
     await roomBlockForWrite(db, removeRoomBlockSchema.parse(value).id);
+  } else if (operation === "admin.batchCreateRoomUnavailabilities") {
+    const input = batchCreateRoomBlocksSchema.parse(value);
+    for (const roomId of input.roomIds) {
+      for (const dayOfWeek of input.daysOfWeek) {
+        await assertRoomBlackoutAvailable(db, {
+          roomId,
+          dayOfWeek,
+          startMin: input.startMin,
+          endMin: input.endMin,
+        });
+      }
+    }
+  } else if (operation === "admin.batchUpdateRoomUnavailabilities") {
+    const input = batchUpdateRoomBlocksSchema.parse(value);
+    for (const id of input.ids) {
+      await roomBlockForWrite(db, id);
+    }
+    for (const roomId of input.roomIds) {
+      for (const dayOfWeek of input.daysOfWeek) {
+        await assertRoomBlackoutAvailable(db, {
+          roomId,
+          dayOfWeek,
+          startMin: input.startMin,
+          endMin: input.endMin,
+          excludeBlockIds: input.ids,
+        });
+      }
+    }
+  } else if (operation === "admin.batchDeleteRoomUnavailabilities") {
+    const input = batchRemoveRoomBlocksSchema.parse(value);
+    for (const id of input.ids) {
+      await roomBlockForWrite(db, id);
+    }
   } else if (operation === "admin.updateRoomAvailability") {
     await assertRoomAvailabilityChangeAllowed(
       db,
