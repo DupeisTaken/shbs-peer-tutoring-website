@@ -110,56 +110,58 @@ function AnnouncementCard({
           />
         </label>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          {!readOnly && (
+            <button
+              className="btn-primary btn-sm"
+              disabled={
+                !dirty || !title.trim() || !body.trim() || update.isPending
+              }
+              onClick={() =>
+                update.mutate({
+                  id: a.id,
+                  title: title.trim(),
+                  body: body.trim(),
+                })
+              }
+            >
+              {t("admin.announcements.card.save")}
+            </button>
+          )}
+          {!readOnly && (
+            <button
+              className="btn-secondary btn-sm"
+              onClick={() => update.mutate({ id: a.id, pinned: !a.pinned })}
+            >
+              {a.pinned
+                ? t("admin.announcements.card.unpin")
+                : t("admin.announcements.card.pin")}
+            </button>
+          )}
+          {!readOnly && (
+            <button
+              className="btn-secondary btn-sm"
+              onClick={() => update.mutate({ id: a.id, active: !a.active })}
+            >
+              {a.active
+                ? t("admin.announcements.card.deactivate")
+                : t("admin.announcements.card.reactivate")}
+            </button>
+          )}
+          <span className="muted text-xs">
+            {t("admin.announcements.card.dismissed", { count: a._count.acks })} ·{" "}
+            {format.dateTime(new Date(a.createdAt), {
+              year: "numeric",
+              month: "short",
+              day: "numeric",
+            })}
+            {a.createdBy?.name ? ` · ${a.createdBy.name}` : ""}
+          </span>
+        </div>
         {!readOnly && (
           <button
-            className="btn-primary btn-sm"
-            disabled={
-              !dirty || !title.trim() || !body.trim() || update.isPending
-            }
-            onClick={() =>
-              update.mutate({
-                id: a.id,
-                title: title.trim(),
-                body: body.trim(),
-              })
-            }
-          >
-            {t("admin.announcements.card.save")}
-          </button>
-        )}
-        {!readOnly && (
-          <button
-            className="btn-secondary btn-sm"
-            onClick={() => update.mutate({ id: a.id, pinned: !a.pinned })}
-          >
-            {a.pinned
-              ? t("admin.announcements.card.unpin")
-              : t("admin.announcements.card.pin")}
-          </button>
-        )}
-        {!readOnly && (
-          <button
-            className="btn-secondary btn-sm"
-            onClick={() => update.mutate({ id: a.id, active: !a.active })}
-          >
-            {a.active
-              ? t("admin.announcements.card.deactivate")
-              : t("admin.announcements.card.reactivate")}
-          </button>
-        )}
-        <span className="muted text-xs">
-          {t("admin.announcements.card.dismissed", { count: a._count.acks })} ·{" "}
-          {format.dateTime(new Date(a.createdAt), {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-          })}
-          {a.createdBy?.name ? ` · ${a.createdBy.name}` : ""}
-        </span>
-        {!readOnly && (
-          <button
-            className="link-danger ml-auto text-sm"
+            className="link-danger self-start text-sm sm:ms-auto sm:self-center"
             disabled={review.blocked(a.id) || update.isPending}
             onClick={() =>
               review.open({
@@ -288,18 +290,20 @@ export default function AnnouncementsPage() {
   return (
     <div className="space-y-6">
       {!readOnly && !announcementsHidden && review.dialog}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title">{t("admin.announcements.title")}</h1>
-        {!readOnly && !announcementsHidden && (
-          <Button
-            variant="primary"
-            disabled={create.isPending}
-            onClick={() => setCreateOpen(true)}
-          >
-            {t("admin.announcements.create")}
-          </Button>
-        )}
-        <p className="muted mt-1 basis-full">
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className="page-title">{t("admin.announcements.title")}</h1>
+          {!readOnly && !announcementsHidden && (
+            <Button
+              variant="primary"
+              disabled={create.isPending}
+              onClick={() => setCreateOpen(true)}
+            >
+              {t("admin.announcements.create")}
+            </Button>
+          )}
+        </div>
+        <p className="muted mt-1">
           {t("admin.announcements.subtitle")}
         </p>
       </div>

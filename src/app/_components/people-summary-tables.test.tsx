@@ -643,7 +643,7 @@ describe("people summary tables", () => {
     );
   });
 
-  it("puts pairing participants behind Details while preserving the unscheduled state", () => {
+  it("keeps pairing slot details behind Details while showing one row per tutee and preserving the unscheduled state", () => {
     render(<TuteesPage />, { wrapper });
     fireEvent.click(
       screen.getByRole("tab", { name: en.admin.tutees.viewTutors }),
@@ -652,11 +652,15 @@ describe("people summary tables", () => {
       name: en.admin.tutees.viewTutors,
     });
     expectTrailingActions(table);
-    expect(within(table).queryByText("Second Tutee")).toBeNull();
-    expect(within(table).getByText(en.scheduling.awaiting)).toBeTruthy();
+    expect(within(table).getByText("Second Tutee")).toBeTruthy();
+    expect(
+      within(table).queryByText("Long afternoon slot description"),
+    ).toBeNull();
+    const secondRow = within(table).getByText("Second Tutee").closest("tr")!;
+    expect(within(secondRow).getByText(en.scheduling.awaiting)).toBeTruthy();
     fireEvent.click(
-      within(table).getByRole("button", {
-        name: new RegExp(`^${en.tablePatterns.details}:`),
+      within(secondRow).getByRole("button", {
+        name: new RegExp(`^${en.tablePatterns.details}: Second Tutee`),
       }),
     );
     const dialog = within(screen.getByRole("dialog"));

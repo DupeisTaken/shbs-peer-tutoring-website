@@ -703,7 +703,7 @@ export default function UsersPage() {
                       <input
                         ref={directorySearch}
                         type="search"
-                        className="input w-full rounded-lg border-slate-200/90 pl-9 shadow-2xs transition-colors hover:border-slate-300"
+                        className="input control-compact w-full rounded-lg border-slate-200/90 pl-9 shadow-2xs transition-colors hover:border-slate-300 lg:min-h-8 lg:py-1"
                         value={search}
                         onChange={(event) => setSearch(event.target.value)}
                         placeholder={t("rosterSearch.placeholder")}
@@ -720,7 +720,7 @@ export default function UsersPage() {
                     </Button>
                   )}
                 </div>
-                <div className="flex flex-wrap items-center gap-2.5 lg:pb-0.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <p
                     role="status"
                     className="text-xs font-medium text-slate-500 tabular-nums"
@@ -919,26 +919,26 @@ export default function UsersPage() {
           />
         ))}
       {canReadAppeals && !appealDenied && (appeals.data ?? []).length > 0 && (
-        <section className="card overflow-hidden">
-          <div className="px-5 py-3">
-            <h2 className="section-title">
-              {t("admin.users.appeals.heading")}
-            </h2>
-          </div>
-          <div className="divide-y divide-slate-100 px-5 pb-3">
+        <section className="card p-5">
+          <h2 className="section-title">
+            {t("admin.users.appeals.heading")}
+          </h2>
+          <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
             {(appeals.data ?? []).map((a) => (
               <div
                 key={a.id}
-                className="flex flex-wrap items-center gap-3 py-3 text-sm"
+                className="flex flex-col gap-2 py-3.5 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
               >
-                <span className="font-medium text-slate-800">
-                  {nameFor(a.name)}
-                </span>
-                {a.affiliation && (
-                  <span className="muted text-xs">{a.affiliation}</span>
-                )}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <span className="font-medium text-slate-800">
+                    {nameFor(a.name)}
+                  </span>
+                  {a.affiliation && (
+                    <span className="muted text-xs">{a.affiliation}</span>
+                  )}
+                </div>
                 <button
-                  className="table-action-link ml-auto"
+                  className="table-action-link self-start sm:ms-auto sm:self-center"
                   disabled={
                     appealReadBlocked ||
                     !!appeals.error ||

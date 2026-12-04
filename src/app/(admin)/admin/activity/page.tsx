@@ -7,7 +7,11 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { useSessionAccessDenied, useSessionPageScroll } from "~/app/_components/session-view-state";
-import { BarList, type BarItem } from "~/app/_components/charts";
+import {
+  BarList,
+  type BarItem,
+  type BarTone,
+} from "~/app/_components/charts";
 
 /**
  * Single pane of glass for the queues the current role may inspect. A hero count and triage chart
@@ -181,7 +185,7 @@ export default function ActivityPage() {
             key: "crewApps",
             label: t("admin.activity.counters.crewApplications"),
             value: openCrewApps.length,
-            tone: "accent" as const,
+            tone: "teal" as const,
             href: "/admin/crew",
           },
           {
@@ -199,6 +203,41 @@ export default function ActivityPage() {
   const backlog = triage
     .filter((x) => x.value > 0)
     .sort((a, b) => b.value - a.value);
+  const urgencySegments: {
+    key: string;
+    tone: BarTone;
+    fill: string;
+    label: string;
+    value: number;
+  }[] = [
+    {
+      key: "issues",
+      tone: "red" as const,
+      fill: "bg-red-500",
+      label: t("admin.activity.hero.urgency.issues"),
+      value: backlog
+        .filter((x) => x.tone === "red")
+        .reduce((n, x) => n + x.value, 0),
+    },
+    {
+      key: "requests",
+      tone: "amber" as const,
+      fill: "bg-amber-400",
+      label: t("admin.activity.hero.urgency.requests"),
+      value: backlog
+        .filter((x) => x.tone === "amber")
+        .reduce((n, x) => n + x.value, 0),
+    },
+    {
+      key: "inbound",
+      tone: "teal" as const,
+      fill: "bg-teal-600",
+      label: t("admin.activity.hero.urgency.inbound"),
+      value: backlog
+        .filter((x) => x.tone === "teal" || x.tone === "accent")
+        .reduce((n, x) => n + x.value, 0),
+    },
+  ].filter((segment) => segment.value > 0);
   // Optional queues are relevant only when their feature is enabled. Their disabled queries may
   // legitimately be absent or forbidden, so they must not prevent a trustworthy all-clear state.
   const requiredQueries = [
@@ -252,34 +291,73 @@ export default function ActivityPage() {
 
       {/* An explicit minmax(0, 1fr) mobile column keeps enlarged chart labels
           from sizing an implicit track wider than the padded card. */}
-      <section className="card bg-accent-50/40 grid grid-cols-1 gap-6 p-6 lg:grid-cols-5 lg:p-7">
-        <div className="lg:col-span-2">
-          <p className="text-accent-700 text-[11px] font-semibold tracking-[0.14em] uppercase">
-            {t("admin.activity.hero.title")}
-          </p>
-          <p className="mt-2 text-6xl font-bold tracking-tight text-slate-900 tabular-nums">
-            {dataReady ? totalOpen : "—"}
-          </p>
-          <p className="mt-1 text-sm font-medium text-slate-500">
-            {t("admin.activity.hero.openItems")}
-          </p>
-          {totalOpen > 0 && (
-            <p className="muted mt-1 text-xs">
-              {t("admin.activity.hero.across", { count: activeQueues })}
+      <section className="border-accent-100 bg-accent-50/45 grid grid-cols-1 gap-5 rounded-xl border p-4 shadow-sm sm:p-6 lg:grid-cols-5 lg:items-stretch lg:gap-6">
+        <div className="flex flex-col justify-center gap-5 lg:col-span-2 lg:py-1">
+          <div>
+            <p className="eyebrow text-accent-700">
+              {t("admin.activity.hero.title")}
             </p>
+            <div className="mt-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+              <p className="text-5xl font-bold tracking-tight text-slate-900 tabular-nums sm:text-6xl">
+                {dataReady ? totalOpen : "—"}
+              </p>
+              <span className="text-sm font-medium text-slate-700">
+                {t("admin.activity.hero.openItems")}
+              </span>
+            </div>
+            {totalOpen > 0 && (
+              <p className="mt-1 text-xs font-medium text-slate-600">
+                {t("admin.activity.hero.across", { count: activeQueues })}
+              </p>
+            )}
+          </div>
+          {dataReady && urgencySegments.length > 0 && (
+            <div className="space-y-3">
+              <div
+                className="flex h-2.5 overflow-hidden rounded-full bg-slate-200/80"
+                aria-hidden
+              >
+                {urgencySegments.map((segment) => (
+                  <div
+                    key={segment.key}
+                    className={`${segment.fill} motion-safe:transition-[width] motion-safe:duration-700`}
+                    style={{ width: `${(segment.value / totalOpen) * 100}%` }}
+                  />
+                ))}
+              </div>
+              <dl className="divide-accent-200/60 divide-y text-sm">
+                {urgencySegments.map((segment) => (
+                  <div
+                    key={segment.key}
+                    className="flex items-center justify-between gap-3 py-2 first:pt-0.5 last:pb-0"
+                  >
+                    <dt className="flex items-center gap-2 text-slate-700">
+                      <span
+                        className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${segment.fill}`}
+                        aria-hidden
+                      />
+                      <span>{segment.label}</span>
+                    </dt>
+                    <dd className="font-semibold text-slate-900 tabular-nums">
+                      {segment.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           )}
         </div>
-        <div className="lg:border-accent-100 lg:col-span-3 lg:border-l lg:pl-6">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm sm:p-5 lg:col-span-3">
           {totalOpen > 0 ? (
             <>
-              <p className="section-title mb-3">
+              <h2 className="section-title mb-3">
                 {t("admin.activity.hero.triage")}
-              </p>
-              <BarList items={backlog} />
+              </h2>
+              <BarList items={backlog} columns={backlog.length > 5 ? 2 : 1} />
             </>
           ) : (
-            <div className="flex h-full items-center">
-              <p className="text-sm font-medium text-slate-500">
+            <div className="flex h-full min-h-20 items-center">
+              <p className="text-sm font-medium text-slate-600">
                 {loading
                   ? "…"
                   : dataIncomplete
@@ -304,7 +382,13 @@ export default function ActivityPage() {
         manageLabel={t("admin.activity.manage")}
       >
         {intakeRows.map((request) => (
-          <Row key={request.id}>
+          <Row
+            key={request.id}
+            trailing={programFormat.dateTime(new Date(request.submittedAt), {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}
+          >
             <span
               className={
                 request.stage === "UNVERIFIED" ? "badge-amber" : "badge-slate"
@@ -329,16 +413,16 @@ export default function ActivityPage() {
             <span className="muted text-xs">
               {request.subjects.join(", ") || "—"}
             </span>
-            <span className="muted ml-auto text-xs">
-              {programFormat.dateTime(new Date(request.submittedAt), {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
-            </span>
           </Row>
         ))}
         {pendingTutees.map((tutee, i) => (
-          <Row key={tutee.id}>
+          <Row
+            key={tutee.id}
+            trailing={programFormat.dateTime(new Date(tutee.createdAt), {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}
+          >
             <span className="badge-slate">#{i + 1}</span>
             <span className="font-medium text-slate-800">
               <ParticipantName
@@ -348,12 +432,6 @@ export default function ActivityPage() {
             </span>
             <span className="muted text-xs">
               {tutee.firstChoice?.name ?? "—"}
-            </span>
-            <span className="muted ml-auto text-xs">
-              {programFormat.dateTime(new Date(tutee.createdAt), {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
             </span>
           </Row>
         ))}
@@ -368,7 +446,12 @@ export default function ActivityPage() {
         manageLabel={t("admin.activity.manage")}
       >
         {openApps.map((a) => (
-          <Row key={a.id}>
+          <Row
+            key={a.id}
+            trailing={t("admin.activity.panels.tutorApplications.panelists", {
+              count: a.interviewers.length,
+            })}
+          >
             <span className="font-medium text-slate-800">
               <ParticipantName name={a.name} />
             </span>
@@ -378,11 +461,6 @@ export default function ActivityPage() {
             <span className="muted text-xs">
               {t("admin.activity.panels.tutorApplications.votes", {
                 count: a.votes.length,
-              })}
-            </span>
-            <span className="muted ml-auto text-xs">
-              {t("admin.activity.panels.tutorApplications.panelists", {
-                count: a.interviewers.length,
               })}
             </span>
           </Row>
@@ -398,17 +476,10 @@ export default function ActivityPage() {
         manageLabel={t("admin.activity.manage")}
       >
         {openRequests.map((r) => (
-          <Row key={r.id}>
-            <span className="font-medium text-slate-800">
-              <ParticipantName name={r.tutor.englishName} />
-            </span>
-            <span
-              className={r.kind === "OPT_OUT" ? "badge-amber" : "badge-green"}
-            >
-              {t(`admin.tutorRequests.kind.${r.kind}`)}
-            </span>
-            <span className="muted ml-auto text-xs">
-              {r.approvable
+          <Row
+            key={r.id}
+            trailing={
+              r.approvable
                 ? t("admin.tutorRequests.cooldownDone")
                 : r.eligibleAt
                   ? t("admin.tutorRequests.cooldownUntil", {
@@ -416,7 +487,16 @@ export default function ActivityPage() {
                         dateStyle: "medium",
                       }),
                     })
-                  : ""}
+                  : ""
+            }
+          >
+            <span className="font-medium text-slate-800">
+              <ParticipantName name={r.tutor.englishName} />
+            </span>
+            <span
+              className={r.kind === "OPT_OUT" ? "badge-amber" : "badge-green"}
+            >
+              {t(`admin.tutorRequests.kind.${r.kind}`)}
             </span>
           </Row>
         ))}
@@ -431,7 +511,18 @@ export default function ActivityPage() {
         manageLabel={t("admin.activity.manage")}
       >
         {openTuteeRequests.map((r) => (
-          <Row key={r.id}>
+          <Row
+            key={r.id}
+            trailing={
+              r.eligibleAt
+                ? t("admin.tuteeRequests.autoApprovesOn", {
+                    date: programFormat.dateTime(new Date(r.eligibleAt), {
+                      dateStyle: "medium",
+                    }),
+                  })
+                : ""
+            }
+          >
             <span className="font-medium text-slate-800">
               <ParticipantName name={r.tutee.englishName} />
             </span>
@@ -439,15 +530,6 @@ export default function ActivityPage() {
               {t("admin.tuteeRequests.kind.VOLUNTARY")}
             </span>
             <span className="muted text-xs">{r.tutorName ?? "—"}</span>
-            <span className="muted ml-auto text-xs">
-              {r.eligibleAt
-                ? t("admin.tuteeRequests.autoApprovesOn", {
-                    date: programFormat.dateTime(new Date(r.eligibleAt), {
-                      dateStyle: "medium",
-                    }),
-                  })
-                : ""}
-            </span>
           </Row>
         ))}
       </Panel>
@@ -464,7 +546,13 @@ export default function ActivityPage() {
             manageLabel={t("admin.activity.manage")}
           >
             {openFlags.map((f) => (
-              <Row key={f.id}>
+              <Row
+                key={f.id}
+                trailing={programFormat.dateTime(new Date(f.date), {
+                  dateStyle: "medium",
+                  timeZone: "UTC",
+                })}
+              >
                 <span className="font-medium text-slate-800">{f.tutor}</span>
                 <span className="badge-red">
                   {t("admin.sessionFlags.discrepancy", {
@@ -473,12 +561,6 @@ export default function ActivityPage() {
                   })}
                 </span>
                 <span className="muted text-xs">{f.subject}</span>
-                <span className="muted ml-auto text-xs">
-                  {programFormat.dateTime(new Date(f.date), {
-                    dateStyle: "medium",
-                    timeZone: "UTC",
-                  })}
-                </span>
               </Row>
             ))}
           </Panel>
@@ -492,18 +574,18 @@ export default function ActivityPage() {
             manageLabel={t("admin.activity.manage")}
           >
             {openCrewApps.map((a) => (
-              <Row key={a.id}>
+              <Row
+                key={a.id}
+                trailing={programFormat.dateTime(new Date(a.createdAt), {
+                  dateStyle: "medium",
+                })}
+              >
                 <span className="font-medium text-slate-800">
                   <ParticipantName name={a.name} />
                 </span>
                 {a.gradeLevel != null && (
                   <span className="badge-slate">G{a.gradeLevel}</span>
                 )}
-                <span className="muted ml-auto text-xs">
-                  {programFormat.dateTime(new Date(a.createdAt), {
-                    dateStyle: "medium",
-                  })}
-                </span>
               </Row>
             ))}
           </Panel>
@@ -517,7 +599,20 @@ export default function ActivityPage() {
             manageLabel={t("admin.activity.manage")}
           >
             {openCrewReqs.map((r) => (
-              <Row key={r.id}>
+              <Row
+                key={r.id}
+                trailing={
+                  r.approvable
+                    ? t("admin.crew.cooldownDone")
+                    : r.eligibleAt
+                      ? t("admin.crew.cooldownUntil", {
+                          date: programFormat.dateTime(new Date(r.eligibleAt), {
+                            dateStyle: "medium",
+                          }),
+                        })
+                      : ""
+                }
+              >
                 <span className="font-medium text-slate-800">
                   <ParticipantName
                     name={
@@ -532,17 +627,6 @@ export default function ActivityPage() {
                   }
                 >
                   {t(`admin.crew.reqKind.${r.kind}`)}
-                </span>
-                <span className="muted ml-auto text-xs">
-                  {r.approvable
-                    ? t("admin.crew.cooldownDone")
-                    : r.eligibleAt
-                      ? t("admin.crew.cooldownUntil", {
-                          date: programFormat.dateTime(new Date(r.eligibleAt), {
-                            dateStyle: "medium",
-                          }),
-                        })
-                      : ""}
                 </span>
               </Row>
             ))}
@@ -560,18 +644,20 @@ export default function ActivityPage() {
           manageLabel={t("admin.activity.manage")}
         >
           {pendingCards.map((c) => (
-            <Row key={c.id}>
+            <Row
+              key={c.id}
+              trailing={
+                c.source === "AUTO"
+                  ? t("admin.activity.panels.cards.auto")
+                  : (c.issuedByTutor?.englishName ??
+                    t("admin.activity.panels.cards.tutor"))
+              }
+            >
               <span>{c.color === "RED" ? "🟥" : "🟨"}</span>
               <span className="font-medium text-slate-800">
                 <ParticipantName name={c.tutee.englishName} />
               </span>
               <span className="muted truncate text-xs">{c.reason ?? "—"}</span>
-              <span className="muted ml-auto text-xs">
-                {c.source === "AUTO"
-                  ? t("admin.activity.panels.cards.auto")
-                  : (c.issuedByTutor?.englishName ??
-                    t("admin.activity.panels.cards.tutor"))}
-              </span>
             </Row>
           ))}
         </Panel>
@@ -586,7 +672,12 @@ export default function ActivityPage() {
         manageLabel={t("admin.activity.manage")}
       >
         {recentSessions.map((s) => (
-          <Row key={s.id}>
+          <Row
+            key={s.id}
+            trailing={t("admin.activity.panels.surveys.hours", {
+              hours: s.shCount.toFixed(1),
+            })}
+          >
             <span className="muted text-xs">
               {programFormat.dateTime(new Date(s.date), {
                 dateStyle: "medium",
@@ -599,11 +690,6 @@ export default function ActivityPage() {
             <span className="muted text-xs">{s.pairing.subject}</span>
             <span className="text-xs text-slate-500">
               {t(`tutor.attendance.tutorStatusOpt.${s.tutorStatus}`)}
-            </span>
-            <span className="muted ml-auto text-xs">
-              {t("admin.activity.panels.surveys.hours", {
-                hours: s.shCount.toFixed(1),
-              })}
             </span>
           </Row>
         ))}
@@ -629,9 +715,9 @@ function Panel({
 }) {
   const hasItems = Children.toArray(children).length > 0;
   return (
-    <section className="card overflow-hidden">
-      <div className="flex items-center justify-between px-5 py-3.5">
-        <div className="flex items-center gap-2.5">
+    <section className="card p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <h2 className="section-title">{title}</h2>
           {count != null && (
             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600 tabular-nums">
@@ -646,17 +732,32 @@ function Panel({
           {manageLabel}
         </Link>
       </div>
-      <div className="divide-y divide-slate-100 px-5 pb-3">
-        {hasItems ? children : <p className="muted py-2">{empty}</p>}
-      </div>
+      {hasItems ? (
+        <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
+          {children}
+        </div>
+      ) : (
+        <p className="muted mt-2">{empty}</p>
+      )}
     </section>
   );
 }
 
-function Row({ children }: { children: React.ReactNode }) {
+function Row({
+  children,
+  trailing,
+}: {
+  children: React.ReactNode;
+  trailing?: React.ReactNode;
+}) {
   return (
-    <div className="flex flex-wrap items-center gap-3 py-2 text-sm">
-      {children}
+    <div className="flex flex-col gap-1.5 py-3 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+        {children}
+      </div>
+      {trailing != null && trailing !== "" && (
+        <span className="muted shrink-0 text-xs sm:ms-auto">{trailing}</span>
+      )}
     </div>
   );
 }

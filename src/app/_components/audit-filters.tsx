@@ -273,23 +273,25 @@ export function AuditFilters({
           onChange={(e) => set("search", e.target.value)}
         />
       </label>
-      <div className="flex flex-wrap items-center gap-3 sm:col-span-2 xl:col-span-4">
-        <button className="btn-primary" disabled={blocked}>
-          {t("apply")}
-        </button>
-        <button
-          className="btn-secondary"
-          type="button"
-          disabled={blocked}
-          onClick={() => {
-            if (blocked) return;
-            setDraft(emptyAuditView);
-            onApply({}, emptyAuditView);
-          }}
-        >
-          {t("clear")}
-        </button>
-        <p className="muted ml-auto text-xs">
+      <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 xl:col-span-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="btn-primary" disabled={blocked}>
+            {t("apply")}
+          </button>
+          <button
+            className="btn-secondary"
+            type="button"
+            disabled={blocked}
+            onClick={() => {
+              if (blocked) return;
+              setDraft(emptyAuditView);
+              onApply({}, emptyAuditView);
+            }}
+          >
+            {t("clear")}
+          </button>
+        </div>
+        <p className="muted text-xs sm:ms-auto">
           {t("utc", {
             // A date range can cross DST: show both endpoint labels instead of
             // suggesting that today's offset applies to every historical record.

@@ -930,7 +930,10 @@
         "PENDING": "pending",
         "ACTIVE": "active",
         "INACTIVE": "inactive"
-      }
+      },
+      "searchTutorsPairings": "Search tutors, subjects, or tutees",
+      "pairingSummary": "{tutees, plural, one {# paired tutee} other {# paired tutees}} across {sessions, plural, one {# pairing} other {# pairings}}",
+      "colTutee": "Tutee"
     },
     "requests": {
       "title": "Signup Requests",
@@ -1156,7 +1159,12 @@
         "across": "across {count} queues",
         "incompleteData": "Some activity data could not be loaded. Totals may be incomplete; refresh this page or contact an administrator.",
         "triage": "Where the backlog is",
-        "allClear": "No open items in the queues shown here."
+        "allClear": "No open items in the queues shown here.",
+        "urgency": {
+          "issues": "Urgent issues",
+          "requests": "Requests & reviews",
+          "inbound": "Inbound"
+        }
       }
     },
     "summary": {

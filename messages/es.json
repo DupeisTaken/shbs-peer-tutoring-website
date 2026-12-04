@@ -930,7 +930,10 @@
         "PENDING": "pendiente",
         "ACTIVE": "activo",
         "INACTIVE": "inactivo"
-      }
+      },
+      "searchTutorsPairings": "Buscar tutores, materias o estudiantes",
+      "pairingSummary": "{tutees, plural, one {# estudiante emparejado} other {# estudiantes emparejados}} en {sessions, plural, one {# emparejamiento} other {# emparejamientos}}",
+      "colTutee": "Estudiante"
     },
     "requests": {
       "title": "Solicitudes de registro",
@@ -1156,7 +1159,12 @@
         "across": "en {count} colas",
         "incompleteData": "No se pudieron cargar algunos datos de actividad. Los totales pueden estar incompletos; actualiza la página o contacta con un administrador.",
         "triage": "Dónde está la acumulación",
-        "allClear": "No hay elementos abiertos en las colas que se muestran aquí."
+        "allClear": "No hay elementos abiertos en las colas que se muestran aquí.",
+        "urgency": {
+          "issues": "Urgentes",
+          "requests": "Solicitudes y revisiones",
+          "inbound": "Entrantes"
+        }
       }
     },
     "summary": {

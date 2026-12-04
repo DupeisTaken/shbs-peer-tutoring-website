@@ -43,7 +43,7 @@ export default async function RecoveryPage({
       ? params.checkpoint
       : "";
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <AdmissionRecovery
         actorId={
           ["ADMIN", "HEAD"].includes(account.role) ? session.user.id : undefined

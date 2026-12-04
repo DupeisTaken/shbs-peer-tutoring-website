@@ -259,35 +259,37 @@ export function LanguagesPanel({
       </div>
 
       <p className="muted text-sm">{t("approvals.sensitiveHelp")}</p>
-      <ul className="divide-y divide-slate-100">
+      <ul className="divide-y divide-slate-100 border-t border-slate-100">
         {list.map((l, i) => (
           <li
             key={l.code}
-            className="flex min-h-11 flex-wrap items-center gap-2 py-2"
+            className="flex flex-col gap-2 py-3 last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
           >
-            <span className="font-medium text-slate-800">{l.label}</span>
-            <code className="text-xs text-slate-600">{l.code}</code>
-            {l.builtIn && (
-              <span className="badge-slate">{t("localization.builtIn")}</span>
-            )}
-            <span
-              className={
-                l.enabled
-                  ? "badge bg-emerald-50 text-emerald-700"
-                  : "badge bg-slate-100 text-slate-500"
-              }
-            >
-              {l.enabled
-                ? t("localization.enabled")
-                : t("localization.disabled")}
-            </span>
-            {l.code === "en" && (
-              <span className="text-xs text-slate-600">
-                {t("localization.required")}
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <span className="font-medium text-slate-800">{l.label}</span>
+              <code className="text-xs text-slate-600">{l.code}</code>
+              {l.builtIn && (
+                <span className="badge-slate">{t("localization.builtIn")}</span>
+              )}
+              <span
+                className={
+                  l.enabled
+                    ? "badge bg-emerald-50 text-emerald-700"
+                    : "badge bg-slate-100 text-slate-500"
+                }
+              >
+                {l.enabled
+                  ? t("localization.enabled")
+                  : t("localization.disabled")}
               </span>
-            )}
+              {l.code === "en" && (
+                <span className="text-xs text-slate-600">
+                  {t("localization.required")}
+                </span>
+              )}
+            </div>
             {canManage.data && eligible && (
-              <div className="ml-auto flex w-full flex-wrap items-center justify-end gap-1 sm:w-auto">
+              <div className="flex flex-wrap items-center gap-1 sm:ms-auto">
                 <button
                   type="button"
                   className="btn-secondary control-compact min-w-11 lg:min-w-9"

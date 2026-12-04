@@ -90,7 +90,7 @@ export function HelpCatalogue({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder={copy.searchHint}
-              className="input w-full"
+              className="input mt-1 w-full"
             />
           </div>
         </FilterToolbar>

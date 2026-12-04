@@ -307,7 +307,7 @@ export default function TutorsPage() {
           <span className="label">{t("rosterSearch.label")}</span>
           <input
             type="search"
-            className="input w-full"
+            className="input control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder={t("rosterSearch.placeholder")}

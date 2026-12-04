@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   rosterRefetch: vi.fn(),
   searchRows: null as Record<string, unknown>[] | null,
   pairingFixture: false,
+  groupedPairingFixture: false,
   scheduleConfirmed: true,
 }));
 vi.mock("~/trpc/react", async () => {
@@ -69,34 +70,92 @@ vi.mock("~/trpc/react", async () => {
         },
         tutors: {
           useQuery: () => ({
-            data: mocks.pairingFixture
+            data: mocks.groupedPairingFixture
               ? [
                   {
-                    id: "tutor",
-                    englishName: "Synthetic tutor",
+                    id: "tutor-unpaired",
+                    englishName: "Aaron Unpaired",
+                    status: "ACTIVE",
+                  },
+                  {
+                    id: "tutor-grouped",
+                    englishName: "Alice Chen",
                     status: "ACTIVE",
                   },
                 ]
-              : [],
+              : mocks.pairingFixture
+                ? [
+                    {
+                      id: "tutor",
+                      englishName: "Synthetic tutor",
+                      status: "ACTIVE",
+                    },
+                  ]
+                : [],
           }),
         },
         pairings: {
           useQuery: () => ({
-            data: mocks.pairingFixture
+            data: mocks.groupedPairingFixture
               ? [
                   {
-                    id: "pairing",
-                    tutorId: "tutor",
-                    subject: "Synthetic subject",
-                    scheduleConfirmed: mocks.scheduleConfirmed,
+                    id: "pair-1",
+                    groupId: "grp-1",
+                    group: { primaryPairingId: "pair-1" },
+                    tutorId: "tutor-grouped",
+                    subject: "Mathematics",
+                    scheduleConfirmed: true,
                     dayOfWeek: 1,
-                    startMin: 900,
-                    endMin: 960,
-                    tutees: [],
-                    timeSlot: null,
+                    startMin: 930,
+                    endMin: 990,
+                    roomId: "room-a101",
+                    room: { name: "A101" },
+                    timeSlotId: "slot-1",
+                    timeSlot: { label: "Mon block A" },
+                    tutees: [
+                      {
+                        tuteeId: "s-1",
+                        tutee: { id: "s-1", englishName: "Emma Sun" },
+                      },
+                    ],
+                  },
+                  {
+                    id: "pair-2",
+                    groupId: "grp-1",
+                    group: { primaryPairingId: "pair-1" },
+                    tutorId: "tutor-grouped",
+                    subject: "Mathematics",
+                    scheduleConfirmed: true,
+                    dayOfWeek: 1,
+                    startMin: 930,
+                    endMin: 990,
+                    roomId: "room-a101",
+                    room: { name: "A101" },
+                    timeSlotId: "slot-1",
+                    timeSlot: { label: "Mon block A" },
+                    tutees: [
+                      {
+                        tuteeId: "s-2",
+                        tutee: { id: "s-2", englishName: "Frank Wu" },
+                      },
+                    ],
                   },
                 ]
-              : [],
+              : mocks.pairingFixture
+                ? [
+                    {
+                      id: "pairing",
+                      tutorId: "tutor",
+                      subject: "Synthetic subject",
+                      scheduleConfirmed: mocks.scheduleConfirmed,
+                      dayOfWeek: 1,
+                      startMin: 900,
+                      endMin: 960,
+                      tutees: [],
+                      timeSlot: null,
+                    },
+                  ]
+                : [],
           }),
         },
         tuteeStats: { useQuery: () => ({ data: {} }) },
@@ -183,6 +242,7 @@ afterEach(() => {
   vi.clearAllMocks();
   mocks.moreHistory = false;
   mocks.pairingFixture = false;
+  mocks.groupedPairingFixture = false;
   mocks.scheduleConfirmed = true;
   mocks.pending = false;
   mocks.error = null;
@@ -242,6 +302,51 @@ it("keeps unconfirmed tutor-view schedule placeholders private in Chinese", () =
     screen.getByRole("cell", { name: zh.scheduling.awaiting }),
   ).toBeTruthy();
   expect(screen.queryByText(/15:00/)).toBeNull();
+});
+
+it("breaks pairing groups into one row per tutee sorted by tutee name and filters by search", () => {
+  mocks.groupedPairingFixture = true;
+  mount(false, true);
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.admin.tutees.viewTutors }),
+  );
+  const headers = screen.getAllByRole("columnheader");
+  expect(headers.map((h) => h.textContent?.trim())).toEqual([
+    expect.stringContaining(en.admin.tutees.colTutee),
+    expect.stringContaining(en.admin.tutees.colSubject),
+    expect.stringContaining(en.admin.tutees.colTutor),
+    expect.stringContaining(en.admin.tutees.colDayTime),
+    en.tablePatterns.actions,
+  ]);
+  const bodyRows = Array.from(
+    document.querySelectorAll<HTMLTableRowElement>("tbody tr"),
+  );
+  // Two paired tutees -> two individual rows; unpaired tutor is omitted.
+  expect(bodyRows).toHaveLength(2);
+  expect(bodyRows[0]!.textContent).toContain("Emma Sun");
+  expect(bodyRows[0]!.textContent).toContain("Mathematics");
+  expect(bodyRows[0]!.textContent).toContain("Alice Chen");
+  expect(bodyRows[1]!.textContent).toContain("Frank Wu");
+  expect(bodyRows[1]!.textContent).toContain("Alice Chen");
+  expect(screen.queryByText("Aaron Unpaired")).toBeNull();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: /Emma Sun · Mathematics/ }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.textContent).toContain("A101");
+  expect(dialog.textContent).toContain("Mon block A");
+  expect(dialog.textContent).toContain("Alice Chen");
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.tablePatterns.close }),
+  );
+
+  const searchBox = screen.getByLabelText(
+    en.admin.tutees.searchTutorsPairings,
+  );
+  fireEvent.change(searchBox, { target: { value: "Frank Wu" } });
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
+  expect(document.querySelector("tbody tr")!.textContent).toContain("Frank Wu");
 });
 
 it.each([false, true])(
