@@ -21,6 +21,7 @@ type RoomBlackout = {
   startMin: number;
   endMin: number;
   excludeBlockId?: string;
+  excludeBlockIds?: readonly string[];
 };
 
 type RoomAllowedSlotRule = {
@@ -182,15 +183,17 @@ export async function assertRoomBlackoutAvailable(
       code: "NOT_FOUND",
       message: "This room no longer exists.",
     });
+  const excludedIds = [
+    ...(blackout.excludeBlockId ? [blackout.excludeBlockId] : []),
+    ...(blackout.excludeBlockIds ?? []),
+  ];
   const otherBlock = await db.roomUnavailability.findFirst({
     where: {
       roomId: blackout.roomId,
       dayOfWeek: blackout.dayOfWeek,
       startMin: { lt: blackout.endMin },
       endMin: { gt: blackout.startMin },
-      ...(blackout.excludeBlockId
-        ? { id: { not: blackout.excludeBlockId } }
-        : {}),
+      ...(excludedIds.length > 0 ? { id: { notIn: excludedIds } } : {}),
     },
     select: { id: true },
   });

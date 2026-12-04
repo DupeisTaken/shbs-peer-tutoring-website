@@ -722,3 +722,68 @@ it("unscheduled placeholders do not reserve rooms, but confirmation rechecks dat
   await expect(admin().admin.createRoomUnavailability({ roomId: roomRace, dayOfWeek: 1, startMin: 930, endMin: 990 })).resolves.toMatchObject({ roomId: roomRace });
   await expect(db.pairing.update({ where: { id: pending.id }, data: { scheduleConfirmed: true } })).rejects.toThrow("Room already allocated");
 });
+
+it("atomically creates and removes multi-room multi-day blocked periods and rolls back on conflict", async () => {
+  await expect(
+    admin().admin.batchCreateRoomUnavailabilities({
+      roomIds: [roomA, roomRace],
+      daysOfWeek: [1, 2],
+      startMin: 1140,
+      endMin: 1260,
+      reason: "Night Study Halls",
+    }),
+  ).resolves.toEqual({ createdCount: 4 });
+
+  const created = await db.roomUnavailability.findMany({
+    where: {
+      roomId: { in: [roomA, roomRace] },
+      startMin: 1140,
+      endMin: 1260,
+    },
+  });
+  expect(created).toHaveLength(4);
+
+  // Overlapping one room in a batch rolls back the entire batch atomically.
+  await expect(
+    admin().admin.batchCreateRoomUnavailabilities({
+      roomIds: [roomB, roomRace],
+      daysOfWeek: [1, 3],
+      startMin: 1200,
+      endMin: 1320,
+      reason: "Conflict batch",
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(
+    await db.roomUnavailability.count({ where: { reason: "Conflict batch" } }),
+  ).toBe(0);
+
+  await expect(
+    admin().admin.batchUpdateRoomUnavailabilities({
+      ids: created.map((row) => row.id),
+      roomIds: [roomA, roomRace],
+      daysOfWeek: [1, 2, 3],
+      startMin: 1140,
+      endMin: 1290,
+      reason: "Extended Study Halls",
+    }),
+  ).resolves.toEqual({ updatedCount: 6 });
+
+  const updated = await db.roomUnavailability.findMany({
+    where: {
+      roomId: { in: [roomA, roomRace] },
+      reason: "Extended Study Halls",
+    },
+  });
+  expect(updated).toHaveLength(6);
+
+  await expect(
+    admin().admin.batchDeleteRoomUnavailabilities({
+      ids: updated.map((row) => row.id),
+    }),
+  ).resolves.toEqual({ deletedCount: 6 });
+  expect(
+    await db.roomUnavailability.count({
+      where: { id: { in: updated.map((row) => row.id) } },
+    }),
+  ).toBe(0);
+});
