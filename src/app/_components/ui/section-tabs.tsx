@@ -56,8 +56,8 @@ export function SectionTabs<T extends string>({
       }}
       className={
         flush
-          ? "-mx-1 -mb-px flex min-w-0 flex-nowrap gap-1 overflow-x-auto scroll-px-2 px-1 pt-0.5 pe-6 [scrollbar-width:none] lg:pe-1 [&::-webkit-scrollbar]:hidden"
-          : "flex flex-wrap gap-1 border-b border-slate-200"
+          ? "-mx-1 -mb-px flex min-w-0 flex-nowrap gap-6 overflow-x-auto scroll-px-2 px-1 pt-0.5 pe-6 [scrollbar-width:none] lg:pe-1 [&::-webkit-scrollbar]:hidden"
+          : "flex flex-wrap gap-x-6 gap-y-1 border-b border-slate-200"
       }
     >
       {items.map((item) => {
@@ -76,7 +76,7 @@ export function SectionTabs<T extends string>({
             className={
               flush
                 ? "section-tab control-compact mb-0 shrink-0 whitespace-nowrap focus-visible:ring-inset forced-colors:focus-visible:-outline-offset-2"
-                : "section-tab control-compact"
+                : "section-tab control-compact focus-visible:ring-offset-2"
             }
             onClick={() => onChange(item.value)}
             onKeyDown={(event) => {

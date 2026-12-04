@@ -303,6 +303,13 @@
   .control-compact {
     @apply min-h-11 min-w-11 px-3 py-2 lg:min-h-8 lg:py-1;
   }
+  /* Underline tabs align their first label flush with surrounding headings and cards
+     rather than inheriting boxed-control horizontal padding; spacing lives on the tablist.
+     Anchor labels toward the bottom border so they sit close to their active underline
+     while retaining 44px mobile / 32px desktop targets. */
+  .section-tab.control-compact {
+    @apply inline-flex items-end justify-start px-0 pt-3 pb-2 text-start lg:min-w-0 lg:pt-1 lg:pb-1.5;
+  }
   /* Single-value native selects replace the wide browser-default arrow gutter with a
      crisp 14px SVG chevron (slate-500 for >=4.5:1 contrast on white) while keeping
      native keyboard navigation, OS mobile pickers and direct-child grid alignment.

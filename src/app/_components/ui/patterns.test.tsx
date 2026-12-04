@@ -429,6 +429,13 @@ it("gives SectionTabs tabpanel a visible focus-visible outline and Switch reduce
   expect(panel.className).toContain("focus-visible:outline-offset-2");
   expect(panel.className).toContain("focus-visible:outline-accent-500");
 
+  const tablist = screen.getByRole("tablist", { name: "Sections" });
+  expect(tablist.className).toContain("gap-x-6");
+  const tab = screen.getByRole("tab", { name: "Overview" });
+  expect(tab.className).toContain("section-tab");
+  expect(tab.className).toContain("control-compact");
+  expect(tab.className).toContain("focus-visible:ring-offset-2");
+
   const switchControl = container.querySelector('[role="switch"]')!;
   const spans = Array.from(switchControl.querySelectorAll("span"));
   expect(spans).toHaveLength(2);

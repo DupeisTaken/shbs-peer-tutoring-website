@@ -939,4 +939,75 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       important: true,
     });
   });
+
+  it("compiles .section-tab.control-compact with flush start alignment and zero horizontal padding", async () => {
+    const stylesheet = parse(globalsCss);
+    const fragments: string[] = [];
+    stylesheet.walkAtRules("theme", (rule) => {
+      fragments.push(rule.toString());
+    });
+    stylesheet.walkAtRules("layer", (layer) => {
+      if (layer.params !== "components") return;
+      layer.each((node) => {
+        const text = node.toString();
+        if (text.includes(".control-compact") || text.includes(".section-tab")) {
+          fragments.push(text);
+        }
+      });
+    });
+
+    const theme = readFileSync(
+      require.resolve("tailwindcss/theme.css"),
+      "utf8",
+    );
+    const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+    const compiled = parse(compiler.build([]));
+
+    const mediaFor = (decl: Declaration): string[] => {
+      const conditions: string[] = [];
+      for (
+        let parent: AnyNode | undefined = decl.parent;
+        parent;
+        parent = parent.parent
+      ) {
+        if (parent.type === "atrule" && parent.name === "media") {
+          conditions.push(parent.params);
+        }
+      }
+      return conditions;
+    };
+
+    const baseTabProps = new Map<string, string>();
+    const desktopTabProps = new Map<string, string>();
+    let compactOrder = -1;
+    let tabCompactOrder = -1;
+    let order = 0;
+
+    compiled.walkRules((rule) => {
+      const selector = rule.selector.trim();
+      if (selector === ".control-compact") compactOrder = order++;
+      if (selector === ".section-tab.control-compact") {
+        tabCompactOrder = order++;
+        rule.walkDecls((decl) => {
+          const medias = mediaFor(decl);
+          if (medias.length === 0) {
+            baseTabProps.set(decl.prop, decl.value.trim());
+          } else if (medias.some((m) => m.includes("64rem"))) {
+            desktopTabProps.set(decl.prop, decl.value.trim());
+          }
+        });
+      }
+    });
+
+    expect(compactOrder).toBeGreaterThanOrEqual(0);
+    expect(tabCompactOrder).toBeGreaterThan(compactOrder);
+    expect(baseTabProps.get("display")).toBe("inline-flex");
+    expect(baseTabProps.get("align-items")).toBe("flex-end");
+    expect(baseTabProps.get("justify-content")).toBe("flex-start");
+    expect(baseTabProps.get("text-align")).toBe("start");
+    expect(baseTabProps.get("padding-inline")).toMatch(/^(0(px)?|calc\(var\(--spacing\)\s*\*\s*0\))$/);
+    expect(baseTabProps.get("padding-bottom")).toBeDefined();
+    expect(desktopTabProps.get("min-width")).toMatch(/^(0(px)?|calc\(var\(--spacing\)\s*\*\s*0\))$/);
+    expect(desktopTabProps.get("padding-bottom")).toBeDefined();
+  });
 });
