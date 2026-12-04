@@ -321,7 +321,7 @@ export default function CrewPage() {
     (cancelled) => setArrival((current) => current?.sequence === cancelled.sequence ? null : current),
   );
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <div>
         <h1 className="page-title">{t("admin.crew.title")}</h1>
         <p className="muted mt-1">{t("admin.crew.subtitle")}</p>
@@ -343,71 +343,70 @@ export default function CrewPage() {
           label: t(`admin.crew.panels.${value}`),
         }))}
       >
-        <div hidden={panel !== "patrol"}>
-          <PatrolCorrections onViewReadState={setPatrolRead} />
-        </div>
-        <div hidden={panel !== "review"} className="space-y-8">
+        <div hidden={panel !== "review"} className="space-y-6">
           {/* Crew applications */}
-          <section className="card overflow-hidden">
-            <div className="px-5 py-3">
-              <h2 className="section-title">
-                {t("admin.crew.applicationsHeading")}
-              </h2>
-            </div>
-            <div className="divide-y divide-slate-100 px-5 pb-3">
-              {feedback("applications")}
-              {applications.data !== undefined &&
-              !applications.error &&
-              !hidden("applications") &&
-              apps.length === 0 ? (
-                <p className="muted py-2">
-                  {t("admin.crew.applicationsEmpty")}
-                </p>
-              ) : (
-                apps.map((a) => (
-                  <div
-                    key={a.id}
-                    id={`application-${a.id}`}
-                    className="flex flex-wrap items-center gap-3 py-3 text-sm"
-                  >
-                    <span className="font-medium text-slate-800">
-                      {nameFor(a.name)}
-                    </span>
-                    {a.gradeLevel != null && (
-                      <span className="badge-slate">G{a.gradeLevel}</span>
-                    )}
-                    {a.preferredContact && a.preferredContact !== a.email && (
-                      <span className="muted max-w-64 text-xs [overflow-wrap:anywhere]">
-                        {a.preferredContact}
-                      </span>
-                    )}
-                    <EmailDetails
-                      contactOnly
-                      email={a.email}
-                      name={nameFor(a.name)}
-                    />
-                    {a.message && (
-                      <TableDetails
-                        title={`${t("admin.crew.originalApplication")} · ${nameFor(a.name)}`}
-                        longReader
-                      >
-                        <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
-                          {a.message}
-                        </p>
-                      </TableDetails>
-                    )}
-                    {issuedCode[a.id] ? (
-                      <span
-                        data-code-purpose="invitation"
-                        className="code-surface badge-green ml-auto font-mono tracking-widest"
-                      >
-                        {t("admin.crew.codeIssued", {
-                          code: issuedCode[a.id]!,
-                        })}
-                      </span>
-                    ) : (
-                      !readOnly && (
-                        <span className="ml-auto flex gap-2">
+          <section className="card p-5">
+            <h2 className="section-title">
+              {t("admin.crew.applicationsHeading")}
+            </h2>
+            <div className="mt-3 empty:hidden">{feedback("applications")}</div>
+            {applications.data !== undefined &&
+            !applications.error &&
+            !hidden("applications") &&
+            apps.length === 0 ? (
+              <p className="muted mt-2">
+                {t("admin.crew.applicationsEmpty")}
+              </p>
+            ) : (
+              apps.length > 0 && (
+                <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
+                  {apps.map((a) => (
+                    <div
+                      key={a.id}
+                      id={`application-${a.id}`}
+                      className="flex flex-col gap-3 py-3.5 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <span className="font-medium text-slate-800">
+                          {nameFor(a.name)}
+                        </span>
+                        {a.gradeLevel != null && (
+                          <span className="badge-slate">G{a.gradeLevel}</span>
+                        )}
+                        {a.preferredContact &&
+                          a.preferredContact !== a.email && (
+                            <span className="muted max-w-64 text-xs [overflow-wrap:anywhere]">
+                              {a.preferredContact}
+                            </span>
+                          )}
+                        <EmailDetails
+                          contactOnly
+                          email={a.email}
+                          name={nameFor(a.name)}
+                        />
+                        {a.message && (
+                          <TableDetails
+                            title={`${t("admin.crew.originalApplication")} · ${nameFor(a.name)}`}
+                            longReader
+                          >
+                            <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                              {a.message}
+                            </p>
+                          </TableDetails>
+                        )}
+                      </div>
+                      {issuedCode[a.id] ? (
+                        <span
+                          data-code-purpose="invitation"
+                          className="code-surface badge-green self-start font-mono tracking-widest sm:ms-auto sm:self-center"
+                        >
+                          {t("admin.crew.codeIssued", {
+                            code: issuedCode[a.id]!,
+                          })}
+                        </span>
+                      ) : (
+                        !readOnly && (
+                          <span className="flex flex-wrap gap-2 sm:ms-auto">
                           <button
                             className="btn-primary btn-sm"
                             disabled={
@@ -497,45 +496,46 @@ export default function CrewPage() {
                         </span>
                       )
                     )}
-                  </div>
-                ))
-              )}
-            </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
           </section>
 
           {/* Issued codes — accepted applicants awaiting registration. Revoking the code on
           /admin/registration-codes returns the application to the queue above. */}
           {feedback("codes")}
           {!hidden("codes") && (issuedCodes.data ?? []).length > 0 && (
-            <section className="card overflow-hidden">
-              <div className="px-5 py-3">
-                <h2 className="section-title">
-                  {t("admin.crew.issuedHeading")}
-                </h2>
-                <p className="muted mt-1 text-xs">
-                  {t("admin.crew.issuedHint")}
-                </p>
-              </div>
-              <div className="divide-y divide-slate-100 px-5 pb-3">
+            <section className="card p-5">
+              <h2 className="section-title">
+                {t("admin.crew.issuedHeading")}
+              </h2>
+              <p className="muted mt-1 text-xs">
+                {t("admin.crew.issuedHint")}
+              </p>
+              <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
                 {(issuedCodes.data ?? []).map((c) => (
                   <div
                     key={c.id}
-                    className="flex flex-wrap items-center gap-3 py-3 text-sm"
+                    className="flex flex-col gap-2 py-3.5 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                   >
-                    <span className="font-medium text-slate-800">{c.name}</span>
-                    {/* Keep the clipped absolute code label inside its own surface. */}
-                    {c.code && (
-                      <span
-                        data-code-purpose="invitation"
-                        className="code-surface badge-green relative font-mono tracking-widest"
-                      >
-                        <span className="sr-only">
-                          {t("admin.crew.codeIssued", { code: c.code })}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      <span className="font-medium text-slate-800">{c.name}</span>
+                      {/* Keep the clipped absolute code label inside its own surface. */}
+                      {c.code && (
+                        <span
+                          data-code-purpose="invitation"
+                          className="code-surface badge-green relative font-mono tracking-widest"
+                        >
+                          <span className="sr-only">
+                            {t("admin.crew.codeIssued", { code: c.code })}
+                          </span>
+                          <span aria-hidden="true">{c.code}</span>
                         </span>
-                        <span aria-hidden="true">{c.code}</span>
-                      </span>
-                    )}
-                    <span className="muted ml-auto text-xs">
+                      )}
+                    </div>
+                    <span className="muted text-xs sm:ms-auto">
                       {t("admin.crew.issuedExpires", {
                         date: programFormat.dateTime(new Date(c.expiresAt), {
                           dateStyle: "medium",
@@ -549,67 +549,69 @@ export default function CrewPage() {
           )}
 
           {/* Opt-out / reentry requests */}
-          <section className="card overflow-hidden">
-            <div className="px-5 py-3">
-              <h2 className="section-title">
-                {t("admin.crew.requestsHeading")}
-              </h2>
-            </div>
-            <div className="divide-y divide-slate-100 px-5 pb-3">
-              {feedback("requests")}
-              {requests.data !== undefined &&
-              !requests.error &&
-              !hidden("requests") &&
-              reqs.length === 0 ? (
-                <p className="muted py-2">{t("admin.crew.requestsEmpty")}</p>
-              ) : (
-                reqs.map((r) => (
-                  <div
-                    key={r.id}
-                    id={`request-${r.id}`}
-                    className="flex flex-wrap items-center gap-3 py-3 text-sm"
-                  >
-                    <span className="font-medium text-slate-800">
-                      {nameFor(
-                        r.canonicalName === undefined
-                          ? r.member
-                          : r.canonicalName,
-                        r.username,
-                      )}
-                    </span>
-                    <span
-                      className={
-                        r.kind === "OPT_OUT" ? "badge-amber" : "badge-green"
-                      }
+          <section className="card p-5">
+            <h2 className="section-title">
+              {t("admin.crew.requestsHeading")}
+            </h2>
+            <div className="mt-3 empty:hidden">{feedback("requests")}</div>
+            {requests.data !== undefined &&
+            !requests.error &&
+            !hidden("requests") &&
+            reqs.length === 0 ? (
+              <p className="muted mt-2">{t("admin.crew.requestsEmpty")}</p>
+            ) : (
+              reqs.length > 0 && (
+                <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
+                  {reqs.map((r) => (
+                    <div
+                      key={r.id}
+                      id={`request-${r.id}`}
+                      className="flex flex-col gap-3 py-3.5 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                     >
-                      {t(`admin.crew.reqKind.${r.kind}`)}
-                    </span>
-                    {r.reason && (
-                      <TableDetails
-                        title={`${t("admin.crew.originalRequest")} · ${nameFor(r.canonicalName === undefined ? r.member : r.canonicalName, r.username)}`}
-                        longReader
-                      >
-                        <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
-                          {r.reason}
-                        </p>
-                      </TableDetails>
-                    )}
-                    <span className="muted ml-auto text-xs">
-                      {r.approvable
-                        ? t("admin.crew.cooldownDone")
-                        : r.eligibleAt
-                          ? t("admin.crew.cooldownUntil", {
-                              date: programFormat.dateTime(
-                                new Date(r.eligibleAt),
-                                {
-                                  dateStyle: "medium",
-                                },
-                              ),
-                            })
-                          : ""}
-                    </span>
-                    {!readOnly && (
-                      <span className="flex gap-2">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <span className="font-medium text-slate-800">
+                          {nameFor(
+                            r.canonicalName === undefined
+                              ? r.member
+                              : r.canonicalName,
+                            r.username,
+                          )}
+                        </span>
+                        <span
+                          className={
+                            r.kind === "OPT_OUT" ? "badge-amber" : "badge-green"
+                          }
+                        >
+                          {t(`admin.crew.reqKind.${r.kind}`)}
+                        </span>
+                        {r.reason && (
+                          <TableDetails
+                            title={`${t("admin.crew.originalRequest")} · ${nameFor(r.canonicalName === undefined ? r.member : r.canonicalName, r.username)}`}
+                            longReader
+                          >
+                            <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                              {r.reason}
+                            </p>
+                          </TableDetails>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 sm:ms-auto">
+                        <span className="muted text-xs">
+                          {r.approvable
+                            ? t("admin.crew.cooldownDone")
+                            : r.eligibleAt
+                              ? t("admin.crew.cooldownUntil", {
+                                  date: programFormat.dateTime(
+                                    new Date(r.eligibleAt),
+                                    {
+                                      dateStyle: "medium",
+                                    },
+                                  ),
+                                })
+                              : ""}
+                        </span>
+                        {!readOnly && (
+                          <span className="flex gap-2">
                         <button
                           className="btn-primary btn-sm"
                           disabled={
@@ -707,15 +709,18 @@ export default function CrewPage() {
                         </button>
                       </span>
                     )}
-                  </div>
-                ))
-              )}
-            </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+            )}
           </section>
-
-          {/* Patrol order */}
         </div>
-        <div hidden={panel !== "patrol"}>
+
+        {/* Patrol history & room order */}
+        <div hidden={panel !== "patrol"} className="space-y-6">
+          <PatrolCorrections onViewReadState={setPatrolRead} />
           <section className="card p-5">
             <h2 className="section-title">{t("admin.crew.orderHeading")}</h2>
             <p className="muted mt-1 text-xs">{t("admin.crew.orderHelp")}</p>
@@ -800,7 +805,7 @@ export default function CrewPage() {
         </div>
         <div hidden={panel !== "roster"}>
           <section className="card">
-            <div className="flex items-center justify-between px-5 py-3">
+            <div className="flex items-center justify-between px-5 py-4">
               <h2 className="section-title">{t("admin.crew.rosterHeading")}</h2>
             </div>
             {feedback("roster")}

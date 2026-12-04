@@ -154,6 +154,8 @@ Notifications**:
   and uncertain counts. When Aliyun Direct Mail quota keys are configured,
   Admin/Head also see the **Email Quota** card here and on `/admin` (daily
   200-email free cap, remaining balance, `Asia/Shanghai` reset time, 60 s cache;
+  once free emails are depleted, the card is hidden on `/admin` and shows
+  neutral resource-pack billing status here in Delivery settings;
   see [quota setup](deployment.md#show-the-direct-mail-quota-on-the-dashboard)).
 - **Resend stuck emails:** Admin/Head only (no Coordinator proposals). Queues up
   to 100 eligible failed/retrying outbox rows for the worker, excluding uncertain
@@ -180,10 +182,13 @@ Notifications**:
 - **Room display order:** In **Rooms**, use row up/down arrows and **Save order**
   / **Request room order change** (Admin/Head direct; Coordinator proposes).
   Independent of Crew patrol order and never moves bookings.
-- **Blocked periods:** Under **Rooms → Manage blocked periods**, enter 24-hour
-  program-timezone blocks (`24:00` = midnight; split overnight blocks). Admin/Head
-  apply directly; Coordinators propose. Overlaps with active-period bookings are
-  rejected.
+- **Blocked periods:** Under **Rooms**, manage recurring 24-hour program-timezone
+  blocks (`24:00` = midnight; split overnight blocks) either per room (grouped
+  compactly by reason or by day) or across multiple rooms at once under
+  **Shared Blocked Periods**. Catalog time slots overlapping any blocked period
+  are automatically grayed out in each room's **Available Time Slots** view.
+  Admin/Head apply directly; Coordinators propose. Overlaps with active-period
+  bookings are rejected.
 - **Pairing status & room modes:**
   - **Active** = confirmed schedule + assigned room or intentional **No physical
     room**. **Pending** = awaiting schedule or room. **Needs room** = shortage.

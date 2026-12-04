@@ -1,5 +1,10 @@
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
 import {
+  consolidateSessionBlocks,
+  summarizeBlockAttendance,
+  summarizeTutorSessionBlocks,
+} from "~/lib/session-blocks";
+import {
   accountAppealDecisionInput,
   lockAccountAppealDecisionReview,
   parseAccountAppealDecisionReview,
@@ -162,6 +167,9 @@ import {
   createRoomBlockSchema,
   updateRoomBlockSchema,
   removeRoomBlockSchema,
+  batchCreateRoomBlocksSchema,
+  batchUpdateRoomBlocksSchema,
+  batchRemoveRoomBlocksSchema,
   updateRoomAvailabilitySchema,
 } from "~/lib/room-blocks";
 import { TRPCError } from "@trpc/server";
@@ -1377,22 +1385,25 @@ export const adminRouter = createTRPCRouter({
         .object({ tutorId: cuid.optional(), month: monthInput.optional() })
         .optional(),
     )
-    .query(({ ctx, input }) => {
+    .query(async ({ ctx, input }) => {
       // Default to the current month so this never loads the program's entire history.
       // The submissions page lets a coordinator pick any month; broader views get pagination later.
       const month = input?.month ?? monthKey(new Date());
-      return ctx.db.session.findMany({
+      const rows = await ctx.db.session.findMany({
         where: {
           month,
           ...(input?.tutorId ? { tutorId: input.tutorId } : {}),
         },
-        orderBy: { date: "desc" },
+        orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }],
         include: {
           tutor: { select: { englishName: true } },
           pairing: { select: { subject: true } },
           tutees: { include: { tutee: { select: { englishName: true } } } },
         },
       });
+      // Combined pairing blocks store one Session row per pairing linked by mergeGroupId;
+      // collapse them here so attendance lists show one session with all tutees and subjects.
+      return consolidateSessionBlocks(rows);
     }),
 
   // --------------------------------------------------------------------------
@@ -1599,40 +1610,31 @@ export const adminRouter = createTRPCRouter({
         : { termId: { in: termIds } };
 
       // ---- Always: per-tutor service hours + program attendance + headline counts ----
-      const [tutors, sessionAgg, adjAgg, attAgg, served] = await Promise.all([
+      const [tutors, sessionRows, adjAgg, attendanceRows] = await Promise.all([
         ctx.db.tutor.findMany({
           orderBy: { englishName: "asc" },
           select: { id: true, englishName: true, status: true },
         }),
-        ctx.db.session.groupBy({
-          by: ["tutorId"],
+        ctx.db.session.findMany({
           where: periodWhere,
-          _sum: { shCount: true },
-          _count: { _all: true },
+          select: { id: true, tutorId: true, mergeGroupId: true, shCount: true },
         }),
         ctx.db.serviceHourAdjustment.groupBy({
           by: ["tutorId", "type"],
           where: periodWhere,
           _sum: { amount: true },
         }),
-        ctx.db.sessionTutee.groupBy({
-          by: ["status"],
-          where: { session: periodWhere },
-          _count: { _all: true },
-        }),
         ctx.db.sessionTutee.findMany({
           where: { session: periodWhere },
-          select: { tuteeId: true },
-          distinct: ["tuteeId"],
+          select: {
+            tuteeId: true,
+            status: true,
+            session: { select: { id: true, mergeGroupId: true } },
+          },
         }),
       ]);
 
-      const earnedBy = new Map(
-        sessionAgg.map((s) => [s.tutorId, s._sum.shCount ?? 0]),
-      );
-      const sessionsBy = new Map(
-        sessionAgg.map((s) => [s.tutorId, s._count._all]),
-      );
+      const sessionSummary = summarizeTutorSessionBlocks(sessionRows);
       const punishBy = new Map<string, number>();
       const extraBy = new Map<string, number>();
       for (const a of adjAgg) {
@@ -1641,14 +1643,15 @@ export const adminRouter = createTRPCRouter({
       }
       const tutorRows = tutors
         .map((t) => {
-          const earned = earnedBy.get(t.id) ?? 0;
+          const stats = sessionSummary.get(t.id);
+          const earned = stats?.earned ?? 0;
           const extras = extraBy.get(t.id) ?? 0;
           const punishments = punishBy.get(t.id) ?? 0;
           return {
             tutorId: t.id,
             englishName: t.englishName,
             active: t.status === "ACTIVE",
-            sessions: sessionsBy.get(t.id) ?? 0,
+            sessions: stats?.sessions ?? 0,
             earned,
             extras,
             punishments,
@@ -1663,12 +1666,13 @@ export const adminRouter = createTRPCRouter({
             r.punishments !== 0,
         );
 
-      const att = { present: 0, excused: 0, unexcused: 0 };
-      for (const g of attAgg) {
-        if (g.status === "PRESENT") att.present = g._count._all;
-        else if (g.status === "EXCUSED_ABSENT") att.excused = g._count._all;
-        else att.unexcused = g._count._all;
-      }
+      const attendanceCounts = summarizeBlockAttendance(attendanceRows);
+      const att = {
+        present: attendanceCounts.get("PRESENT") ?? 0,
+        excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,
+        unexcused: attendanceCounts.get("UNEXCUSED_ABSENT") ?? 0,
+      };
+      const servedCount = new Set(attendanceRows.map((row) => row.tuteeId)).size;
       const hours = tutorRows.reduce(
         (acc, r) => ({
           earned: acc.earned + r.earned,
@@ -1713,7 +1717,7 @@ export const adminRouter = createTRPCRouter({
         attendance: att,
         counts: {
           tutorsServed: tutorRows.length,
-          tuteesServed: served.length,
+          tuteesServed: servedCount,
           signups: signupCount,
           cards: cardCount,
           meetings: meetingCount,
@@ -1754,9 +1758,11 @@ export const adminRouter = createTRPCRouter({
       const [sessions, cards, meetings, adjustments] = await Promise.all([
         ctx.db.session.findMany({
           where: periodWhere,
-          orderBy: { date: "desc" },
+          orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }],
           select: {
             id: true,
+            mergeGroupId: true,
+            createdAt: true,
             date: true,
             tutorStatus: true,
             shCount: true,
@@ -1765,6 +1771,7 @@ export const adminRouter = createTRPCRouter({
             pairing: { select: { subject: true } },
             tutees: {
               select: {
+                tuteeId: true,
                 status: true,
                 tutee: { select: { englishName: true } },
               },
@@ -1913,7 +1920,7 @@ export const adminRouter = createTRPCRouter({
         meetingStats,
         crewStats,
         flags,
-        sessions: sessions.map((s) => ({
+        sessions: consolidateSessionBlocks(sessions).map((s) => ({
           id: s.id,
           date: s.date,
           tutor: s.tutor.englishName,
@@ -3824,6 +3831,95 @@ export const adminRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         await roomBlockForWrite(tx, input.id);
         return tx.roomUnavailability.delete({ where: { id: input.id } });
+      }),
+    ),
+
+  batchCreateRoomUnavailabilities: adminProcedure
+    .input(batchCreateRoomBlocksSchema)
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        const reason = blankToNull(input.reason);
+        const rows: {
+          roomId: string;
+          dayOfWeek: number;
+          startMin: number;
+          endMin: number;
+          reason: string | null;
+        }[] = [];
+        for (const roomId of input.roomIds) {
+          for (const dayOfWeek of input.daysOfWeek) {
+            await assertRoomBlackoutAvailable(tx, {
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+            });
+            rows.push({
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+              reason,
+            });
+          }
+        }
+        await tx.roomUnavailability.createMany({ data: rows });
+        return { createdCount: rows.length };
+      }),
+    ),
+
+  batchUpdateRoomUnavailabilities: adminProcedure
+    .input(batchUpdateRoomBlocksSchema)
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        for (const id of input.ids) {
+          await roomBlockForWrite(tx, id);
+        }
+        const reason = blankToNull(input.reason);
+        const rows: {
+          roomId: string;
+          dayOfWeek: number;
+          startMin: number;
+          endMin: number;
+          reason: string | null;
+        }[] = [];
+        for (const roomId of input.roomIds) {
+          for (const dayOfWeek of input.daysOfWeek) {
+            await assertRoomBlackoutAvailable(tx, {
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+              excludeBlockIds: input.ids,
+            });
+            rows.push({
+              roomId,
+              dayOfWeek,
+              startMin: input.startMin,
+              endMin: input.endMin,
+              reason,
+            });
+          }
+        }
+        await tx.roomUnavailability.deleteMany({
+          where: { id: { in: input.ids } },
+        });
+        await tx.roomUnavailability.createMany({ data: rows });
+        return { updatedCount: rows.length };
+      }),
+    ),
+
+  batchDeleteRoomUnavailabilities: adminProcedure
+    .input(batchRemoveRoomBlocksSchema)
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        for (const id of input.ids) {
+          await roomBlockForWrite(tx, id);
+        }
+        const deleted = await tx.roomUnavailability.deleteMany({
+          where: { id: { in: input.ids } },
+        });
+        return { deletedCount: deleted.count };
       }),
     ),
 

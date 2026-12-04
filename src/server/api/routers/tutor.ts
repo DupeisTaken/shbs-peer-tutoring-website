@@ -4,6 +4,7 @@ import {
   executionSourceIds,
   supersededPairingIds,
 } from "~/server/participant-execution";
+import { consolidateSessionBlocks } from "~/lib/session-blocks";
 import {
   sessionAttendanceContext,
   markSessionCohortRecorded,
@@ -395,17 +396,18 @@ export const tutorRouter = createTRPCRouter({
   mySessions: tutorProcedure
     .input(z.object({ month: monthInput }).optional())
     .query(async ({ ctx, input }) => {
-      return ctx.db.session.findMany({
+      const rows = await ctx.db.session.findMany({
         where: {
           tutorId: ctx.session.tutorId,
           ...(input?.month ? { month: input.month } : {}),
         },
-        orderBy: { date: "desc" },
+        orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }],
         include: {
           pairing: { select: { subject: true } },
           tutees: { include: { tutee: { select: { englishName: true } } } },
         },
       });
+      return consolidateSessionBlocks(rows);
     }),
 
   /**

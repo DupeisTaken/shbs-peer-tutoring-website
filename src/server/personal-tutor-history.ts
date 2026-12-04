@@ -1,4 +1,5 @@
 import { TRPCError } from "@trpc/server";
+import { consolidateSessionBlocks } from "~/lib/session-blocks";
 import { accountHistoryIds } from "./account-history";
 import type { DomainDb } from "./transactions";
 
@@ -17,35 +18,48 @@ export async function ownedTutorHistory(db: DomainDb, userId: string) {
     orderBy: { id: "asc" },
   });
   if (!records.length) return [];
-  const where = { tutorId: { in: records.map((record) => record.id) } };
-  // Aggregate stored evidence once for the owned set. Never infer identity from a
-  // name, or recalculate recorded credit from duration/current program settings.
-  const [sessions, meetings, amendments, periods] = await Promise.all([
-    db.session.groupBy({
-      by: ["tutorId"],
-      where,
-      _count: { _all: true },
-      _sum: { shCount: true },
-      _min: { date: true },
-      _max: { date: true },
-    }),
-    db.meetingAttendance.groupBy({
-      by: ["tutorId"],
-      where,
-      _count: { _all: true },
-    }),
-    db.serviceHourAdjustment.groupBy({
-      by: ["tutorId"],
-      where,
-      _count: { _all: true },
-    }),
-    db.session.groupBy({
-      by: ["tutorId", "schoolYear", "quarter"],
-      where,
-      orderBy: [{ schoolYear: "desc" }, { quarter: "desc" }],
-    }),
-  ]);
+  const tutorIds = records.map((record) => record.id);
+  const where = { tutorId: { in: tutorIds } };
+  // Aggregate stored evidence once for the owned set, counting combined mergeGroupId
+  // blocks once. Keep Date/sum columns on Prisma's native aggregate so TIMESTAMP(3)
+  // values always deserialize via Prisma's UTC parser.
+  const [sessions, blockCounts, meetings, amendments, periods] =
+    await Promise.all([
+      db.session.groupBy({
+        by: ["tutorId"],
+        where,
+        _sum: { shCount: true },
+        _min: { date: true },
+        _max: { date: true },
+      }),
+      db.$queryRaw<{ tutorId: string; sessionCount: number }[]>`
+        SELECT
+          "tutorId",
+          COUNT(DISTINCT COALESCE("mergeGroupId", id))::INTEGER AS "sessionCount"
+        FROM "Session"
+        WHERE "tutorId" = ANY(${tutorIds}::TEXT[])
+        GROUP BY "tutorId"
+      `,
+      db.meetingAttendance.groupBy({
+        by: ["tutorId"],
+        where,
+        _count: { _all: true },
+      }),
+      db.serviceHourAdjustment.groupBy({
+        by: ["tutorId"],
+        where,
+        _count: { _all: true },
+      }),
+      db.session.groupBy({
+        by: ["tutorId", "schoolYear", "quarter"],
+        where,
+        orderBy: [{ schoolYear: "desc" }, { quarter: "desc" }],
+      }),
+    ]);
   const sessionsById = new Map(sessions.map((row) => [row.tutorId, row]));
+  const sessionCountsById = new Map(
+    blockCounts.map((row) => [row.tutorId, row.sessionCount]),
+  );
   const meetingsById = new Map(
     meetings.map((row) => [row.tutorId, row._count._all]),
   );
@@ -56,7 +70,7 @@ export async function ownedTutorHistory(db: DomainDb, userId: string) {
     const summary = sessionsById.get(record.id);
     return {
       ...record,
-      sessionCount: summary?._count._all ?? 0,
+      sessionCount: sessionCountsById.get(record.id) ?? 0,
       meetingCount: meetingsById.get(record.id) ?? 0,
       amendmentCount: amendmentsById.get(record.id) ?? 0,
       firstSessionDate: summary?._min.date ?? null,
@@ -91,32 +105,27 @@ export async function personalTutorHistory(
   if (!record)
     throw new TRPCError({ code: "NOT_FOUND", message: "HISTORY_NOT_FOUND" });
   const where = { tutorId };
-  const pagination = { skip: page * 50, take: 50 };
   const [
-    sessions,
+    pageBlocks,
     meetings,
     amendments,
     sessionSummary,
+    sessionCountRows,
     meetingCount,
     amendmentCount,
     periods,
   ] = await Promise.all([
-    db.session.findMany({
-      where,
-      ...pagination,
-      orderBy: [{ date: "desc" }, { id: "asc" }],
-      select: {
-        id: true,
-        date: true,
-        schoolYear: true,
-        quarter: true,
-        startMin: true,
-        endMin: true,
-        shCount: true,
-        tutorStatus: true,
-        pairing: { select: { subject: true } },
-      },
-    }),
+    // Paginate over distinct session blocks so combined blocks never split across pages
+    // or display duplicate 0-hour sibling cards.
+    db.$queryRaw<{ blockKey: string }[]>`
+      SELECT COALESCE("mergeGroupId", id) AS "blockKey"
+      FROM "Session"
+      WHERE "tutorId" = ${tutorId}
+      GROUP BY COALESCE("mergeGroupId", id)
+      ORDER BY MAX("date") DESC, COALESCE("mergeGroupId", id) ASC
+      OFFSET ${page * 50}
+      LIMIT 50
+    `,
     db.meetingAttendance.findMany({
       where,
       skip: meetingPage * 50,
@@ -144,10 +153,14 @@ export async function personalTutorHistory(
     }),
     db.session.aggregate({
       where,
-      _count: { _all: true },
       _min: { date: true },
       _max: { date: true },
     }),
+    db.$queryRaw<{ sessionCount: number }[]>`
+      SELECT COUNT(DISTINCT COALESCE("mergeGroupId", id))::INTEGER AS "sessionCount"
+      FROM "Session"
+      WHERE "tutorId" = ${tutorId}
+    `,
     db.meetingAttendance.count({ where }),
     db.serviceHourAdjustment.count({ where }),
     db.session.groupBy({
@@ -156,7 +169,32 @@ export async function personalTutorHistory(
       orderBy: [{ schoolYear: "desc" }, { quarter: "desc" }],
     }),
   ]);
-  const sessionCount = sessionSummary._count._all;
+  const blockKeys = pageBlocks.map((row) => row.blockKey);
+  const rawSessions = blockKeys.length
+    ? await db.session.findMany({
+        where: {
+          tutorId,
+          OR: [{ id: { in: blockKeys } }, { mergeGroupId: { in: blockKeys } }],
+        },
+        orderBy: [{ date: "desc" }, { id: "asc" }],
+        select: {
+          id: true,
+          mergeGroupId: true,
+          date: true,
+          schoolYear: true,
+          quarter: true,
+          startMin: true,
+          endMin: true,
+          shCount: true,
+          tutorStatus: true,
+          pairing: { select: { subject: true } },
+        },
+      })
+    : [];
+  const sessions = consolidateSessionBlocks(rawSessions).map(
+    ({ mergeGroupId: _mergeGroupId, ...rest }) => rest,
+  );
+  const sessionCount = sessionCountRows[0]?.sessionCount ?? 0;
   return {
     record,
     // Detail refreshes must update metadata alongside the evidence rows.

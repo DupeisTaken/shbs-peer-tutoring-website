@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   loading: false,
   removed: false,
   moreRooms: false,
+  overlappingBlocks: false,
+  sharedBlocks: false,
   queryError: null as { message: string } | null,
   writeError: null as { message: string; data?: { approvalId: string } } | null,
   calls: [] as { operation: string; input: unknown }[],
@@ -84,6 +86,42 @@ vi.mock("~/trpc/react", () => {
                           endMin: 1440,
                           reason: "Weekly maintenance",
                         },
+                        ...(mocks.overlappingBlocks
+                          ? [
+                              {
+                                id: "block-thu-t",
+                                dayOfWeek: 4,
+                                startMin: 970,
+                                endMin: 1015,
+                                reason: "TOEFL study hall",
+                              },
+                            ]
+                          : []),
+                        ...(mocks.sharedBlocks
+                          ? [
+                              {
+                                id: "s-mon",
+                                dayOfWeek: 1,
+                                startMin: 1140,
+                                endMin: 1260,
+                                reason: "Night Study Halls",
+                              },
+                              {
+                                id: "s-tue",
+                                dayOfWeek: 2,
+                                startMin: 1140,
+                                endMin: 1260,
+                                reason: "Night Study Halls",
+                              },
+                              {
+                                id: "s-wed",
+                                dayOfWeek: 3,
+                                startMin: 1140,
+                                endMin: 1260,
+                                reason: "Night Study Halls",
+                              },
+                            ]
+                          : []),
                       ],
                     },
                     ...(mocks.moreRooms
@@ -93,7 +131,31 @@ vi.mock("~/trpc/react", () => {
                             name: "Library",
                             restrictToAllowedSlots: false,
                             allowedSlots: [],
-                            unavailabilities: [],
+                            unavailabilities: mocks.sharedBlocks
+                              ? [
+                                  {
+                                    id: "b-mon",
+                                    dayOfWeek: 1,
+                                    startMin: 1140,
+                                    endMin: 1260,
+                                    reason: "Night Study Halls",
+                                  },
+                                  {
+                                    id: "b-tue",
+                                    dayOfWeek: 2,
+                                    startMin: 1140,
+                                    endMin: 1260,
+                                    reason: "Night Study Halls",
+                                  },
+                                  {
+                                    id: "b-wed",
+                                    dayOfWeek: 3,
+                                    startMin: 1140,
+                                    endMin: 1260,
+                                    reason: "Night Study Halls",
+                                  },
+                                ]
+                              : [],
                           },
                         ]
                       : []),
@@ -136,6 +198,9 @@ vi.mock("~/trpc/react", () => {
         createRoomUnavailability: mutation("createBlock"),
         updateRoomUnavailability: mutation("editBlock"),
         deleteRoomUnavailability: mutation("removeBlock"),
+        batchCreateRoomUnavailabilities: mutation("batchCreateBlocks"),
+        batchUpdateRoomUnavailabilities: mutation("batchUpdateBlocks"),
+        batchDeleteRoomUnavailabilities: mutation("batchRemoveBlocks"),
       },
     },
   };
@@ -147,6 +212,8 @@ beforeEach(() => {
   mocks.loading = false;
   mocks.removed = false;
   mocks.moreRooms = false;
+  mocks.overlappingBlocks = false;
+  mocks.sharedBlocks = false;
   mocks.queryError = null;
   mocks.writeError = null;
   mocks.calls = [];
@@ -557,4 +624,191 @@ it("retains the available-slots draft after a rejected write and resets on Cance
     }).checked,
   ).toBe(true);
   expect(mocks.calls).toHaveLength(1);
+});
+
+it("auto-grays catalog slots filtered by unavailable periods in both all-slots and selected-slots views", () => {
+  mocks.overlappingBlocks = true;
+  show();
+  expect(screen.getByText("1 of 2 slots open")).toBeTruthy();
+  expand();
+
+  const thuPill = screen
+    .getByText("Thursday Block T")
+    .closest("[data-slot-state]")!;
+  const monPill = screen
+    .getByText("Monday Block A")
+    .closest("[data-slot-state]")!;
+  expect(thuPill.getAttribute("data-slot-state")).toBe("blocked");
+  expect(thuPill.textContent).toContain("Blocked · TOEFL study hall");
+  expect(monPill.getAttribute("data-slot-state")).toBe("open");
+
+  fireEvent.click(
+    screen.getByRole("radio", { name: en.admin.rooms.selectedSlotsOption }),
+  );
+  const thuCheckboxLabel = screen
+    .getByRole("checkbox", { name: /Thursday Block T/ })
+    .closest("[data-slot-state]")!;
+  const monCheckboxLabel = screen
+    .getByRole("checkbox", { name: /Monday Block A/ })
+    .closest("[data-slot-state]")!;
+  expect(thuCheckboxLabel.getAttribute("data-slot-state")).toBe("blocked");
+  expect(thuCheckboxLabel.textContent).toContain("Blocked · TOEFL study hall");
+  expect(monCheckboxLabel.getAttribute("data-slot-state")).toBe("open");
+});
+
+it("lets staff click a catalog slot pill to customize allowed slots and links to time slots editor", () => {
+  show();
+  expand();
+  expect(
+    screen
+      .getByRole("link", { name: en.admin.rooms.manageTimeSlots })
+      .getAttribute("href"),
+  ).toBe("/admin/time-slots");
+
+  fireEvent.click(screen.getByRole("button", { name: /Monday Block A/ }));
+  expect(
+    screen.getByRole<HTMLInputElement>("radio", {
+      name: en.admin.rooms.selectedSlotsOption,
+    }).checked,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /Monday Block A/,
+    }).checked,
+  ).toBe(false);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /Thursday Block T/,
+    }).checked,
+  ).toBe(true);
+});
+
+it("groups multi-day blocks compactly by reason, switches to day view, and edits/removes shared rules in bulk", async () => {
+  mocks.moreRooms = true;
+  mocks.sharedBlocks = true;
+  show();
+
+  const sharedSection = screen.getByRole("region", {
+    name: en.admin.rooms.sharedScheduleTitle,
+  });
+  expect(sharedSection.textContent).toContain("1 shared rule across rooms");
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: en.admin.rooms.showSharedRules,
+    }),
+  );
+  expect(sharedSection.textContent).toContain("Night Study Halls");
+  expect(sharedSection.textContent).toContain("Mon–Wed 19:00–21:00");
+  expect(sharedSection.textContent).toContain("All 2 rooms");
+
+  // Edit the shared rule across rooms
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: "Edit: Night Study Halls",
+    }),
+  );
+  const editSharedForm = within(sharedSection).getByRole("form", {
+    name: en.admin.rooms.bulkEditTitle,
+  });
+  fireEvent.change(
+    within(editSharedForm).getByLabelText(en.admin.rooms.end),
+    { target: { value: "21:30" } },
+  );
+  fireEvent.click(
+    within(editSharedForm).getByRole("button", { name: "Save for 2 rooms" }),
+  );
+  await waitFor(() =>
+    expect(mocks.calls).toContainEqual({
+      operation: "batchUpdateBlocks",
+      input: {
+        ids: ["s-mon", "b-mon", "s-tue", "b-tue", "s-wed", "b-wed"],
+        roomIds: ["room", "room-beta"],
+        daysOfWeek: [1, 2, 3],
+        startMin: 1140,
+        endMin: 1290,
+        reason: "Night Study Halls",
+      },
+    }),
+  );
+
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: "Remove from 2 rooms",
+    }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: en.admin.rooms.confirmRemoveButton,
+    }),
+  );
+  await waitFor(() =>
+    expect(mocks.calls).toContainEqual({
+      operation: "batchRemoveBlocks",
+      input: {
+        ids: ["s-mon", "b-mon", "s-tue", "b-tue", "s-wed", "b-wed"],
+      },
+    }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+
+  // Bulk add to multiple rooms
+  fireEvent.click(
+    within(sharedSection).getByRole("button", {
+      name: en.admin.rooms.bulkAddPeriod,
+    }),
+  );
+  const bulkForm = within(sharedSection).getByRole("form", {
+    name: en.admin.rooms.bulkAddTitle,
+  });
+  fireEvent.change(within(bulkForm).getByLabelText(en.admin.rooms.start), {
+    target: { value: "18:30" },
+  });
+  fireEvent.change(within(bulkForm).getByLabelText(en.admin.rooms.end), {
+    target: { value: "24:00" },
+  });
+  fireEvent.change(
+    within(bulkForm).getByLabelText(en.admin.rooms.reasonLabel),
+    { target: { value: "  Lab closed  " } },
+  );
+  fireEvent.click(
+    within(bulkForm).getByRole("button", { name: "Save for 2 rooms" }),
+  );
+  await waitFor(() =>
+    expect(mocks.calls).toContainEqual({
+      operation: "batchCreateBlocks",
+      input: {
+        roomIds: ["room", "room-beta"],
+        daysOfWeek: [1, 2, 3, 4],
+        startMin: 1110,
+        endMin: 1440,
+        reason: "Lab closed",
+      },
+    }),
+  );
+
+  // Expanded room groups shared Night Study Halls into one compact line
+  const science = screen.getByRole("article", { name: "Science room" });
+  fireEvent.click(
+    within(science).getByRole("button", { name: en.admin.rooms.editDetails }),
+  );
+  expect(science.textContent).toContain("Shared · 2 rooms");
+  expect(science.textContent).toContain("Mon–Wed 19:00–21:00");
+  fireEvent.click(
+    within(science).getByRole("button", { name: "Manage (3)" }),
+  );
+  expect(
+    within(science).getByRole("button", {
+      name: "Edit Period: Tuesday 19:00",
+    }),
+  ).toBeTruthy();
+
+  fireEvent.click(
+    within(science).getByRole("button", { name: en.admin.rooms.groupByDay }),
+  );
+  expect(
+    within(science).getByRole("button", {
+      name: "Edit Period: Wednesday 19:00",
+    }),
+  ).toBeTruthy();
 });
