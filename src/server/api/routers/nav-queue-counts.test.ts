@@ -87,6 +87,22 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
   const legacyPending = await db.tutee.create({
     data: { englishName: "Legacy Pending", status: "PENDING" },
   });
+  const unverifiedLegacy = await db.tutee.create({
+    data: {
+      englishName: "Unverified Legacy",
+      email: "unverified-legacy@example.test",
+      status: "PENDING",
+    },
+  });
+  await db.user.create({
+    data: {
+      email: "unverified-legacy@example.test",
+      emailVerifiedAt: null,
+      role: "STUDENT",
+      studentId: unverifiedLegacy.id,
+      name: "Unverified Legacy",
+    },
+  });
   const invalidLegacy = await db.tutee.create({
     data: { englishName: "Invalid Legacy", status: "PENDING" },
   });
@@ -227,18 +243,18 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     },
   });
 
-  // Admin & Head see all enabled queues including approvals.
+  // Admin & Head see all enabled queues including approvals; unverified signups (survey + legacy) are excluded.
   const adminCounts = await callerFor("ADMIN", ADMIN_ID).admin.navQueueCounts();
   expect(adminCounts).toEqual({
-    // 1 unverified + (1 confirmed survey + 1 non-linked legacy pending) + 1 review = 4
-    signupRequests: 4,
+    // (1 confirmed survey + 1 non-linked verified/unknown legacy pending) + 1 review = 3
+    signupRequests: 3,
     tutorApplications: 1,
     tutorRequests: 1,
     tuteeRequests: 1,
     studentSupport: 1,
     sessionFlags: 1,
     approvals: 1,
-    activity: 10,
+    activity: 9,
   });
   expect(await callerFor("HEAD", HEAD_ID).admin.navQueueCounts()).toEqual(adminCounts);
 
@@ -246,13 +262,13 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
   const coordCounts = await callerFor("COORDINATOR", COORD_ID).admin.navQueueCounts();
   expect(coordCounts.approvals).toBeUndefined();
   expect(coordCounts).toEqual({
-    signupRequests: 4,
+    signupRequests: 3,
     tutorApplications: 1,
     tutorRequests: 1,
     tuteeRequests: 1,
     studentSupport: 1,
     sessionFlags: 1,
-    activity: 9,
+    activity: 8,
   });
 
   // Viewer and departure observers are strictly rejected from staff queue counts,
@@ -264,8 +280,9 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     callerFor("STUDENT", DEPARTED_ID).admin.navQueueCounts(),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
 
-  // Shared Pending Signups rule (1 unverified + 1 confirmed survey + 1 non-linked legacy = 3;
-  // excludes invalid legacy tutee and survey-linked tutee) applies to everyone.
+  // Shared Pending Signups rule (1 confirmed survey + 1 non-linked legacy = 2;
+  // excludes unverified survey, unverified legacy tutee, invalid legacy tutee,
+  // and survey-linked tutee) applies to everyone.
   for (const [role, id] of [
     ["HEAD", HEAD_ID],
     ["ADMIN", ADMIN_ID],
@@ -274,18 +291,20 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     ["STUDENT", DEPARTED_ID],
   ] as const) {
     expect(await callerFor(role, id).admin.pendingSignupCount()).toEqual({
-      count: 3,
+      count: 2,
     });
   }
 
-  // Dashboard triage matches navQueueCounts.activity and respects role permissions.
+  // Dashboard triage matches navQueueCounts.activity, omits unverified signups, and respects role permissions.
   const adminTriage = await getDashboardTriage(db, "ADMIN");
   expect(adminTriage.totalOpen).toBe(adminCounts.activity);
   expect(adminTriage.items.map((item) => item.key)).toContain("approvals");
+  expect(adminTriage.items.map((item) => item.key)).not.toContain("unverified");
 
   const coordTriage = await getDashboardTriage(db, "COORDINATOR");
   expect(coordTriage.totalOpen).toBe(coordCounts.activity);
   expect(coordTriage.items.map((item) => item.key)).not.toContain("approvals");
+  expect(coordTriage.items.map((item) => item.key)).not.toContain("unverified");
 
   expect(await getDashboardTriage(db, "VIEWER")).toEqual({
     totalOpen: 0,
@@ -304,15 +323,66 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
   expect(gatedCounts.sessionFlags).toBeUndefined();
   expect(gatedCounts.studentSupport).toBeUndefined();
   expect(gatedCounts).toEqual({
-    signupRequests: 4,
+    signupRequests: 3,
     tutorApplications: 1,
     tutorRequests: 1,
     tuteeRequests: 1,
     approvals: 1,
-    activity: 8,
+    activity: 7,
   });
   const gatedTriage = await getDashboardTriage(db, "ADMIN");
-  expect(gatedTriage.totalOpen).toBe(8);
+  expect(gatedTriage.totalOpen).toBe(7);
   expect(gatedTriage.items.map((item) => item.key)).not.toContain("flags");
   expect(gatedTriage.items.map((item) => item.key)).not.toContain("studentAppeals");
+  expect(gatedTriage.items.map((item) => item.key)).not.toContain("unverified");
+});
+
+it("keeps signup and activity badges at zero when only unverified signups exist", async () => {
+  const term = await db.term.create({
+    data: { name: "26-27 Q1", schoolYear: "26-27", quarter: "Q1", active: true },
+  });
+  const subject = await db.subject.create({ data: { name: "Math" } });
+  await db.studentSurvey.create({
+    data: {
+      intakeTermId: term.id,
+      email: "only-unverified@example.test",
+      payload: surveyPayload(
+        "only-unverified@example.test",
+        "Only Unverified",
+        subject.id,
+      ),
+      policyRevision: "test-rev",
+      policySnapshot: [],
+      tokenHash: "only-unverified-token",
+      expiresAt: new Date("2099-01-01T00:00:00Z"),
+    },
+  });
+  const unverifiedLegacy = await db.tutee.create({
+    data: {
+      englishName: "Only Unverified Legacy",
+      email: "only-unverified-legacy@example.test",
+      status: "PENDING",
+    },
+  });
+  await db.user.create({
+    data: {
+      email: "only-unverified-legacy@example.test",
+      emailVerifiedAt: null,
+      role: "STUDENT",
+      studentId: unverifiedLegacy.id,
+      name: "Only Unverified Legacy",
+    },
+  });
+
+  const adminCounts = await callerFor("ADMIN", ADMIN_ID).admin.navQueueCounts();
+  expect(adminCounts.signupRequests).toBe(0);
+  expect(adminCounts.activity).toBe(0);
+  expect(await callerFor("ADMIN", ADMIN_ID).admin.pendingSignupCount()).toEqual({
+    count: 0,
+  });
+  expect(await getDashboardTriage(db, "ADMIN")).toEqual({
+    totalOpen: 0,
+    activeQueues: 0,
+    items: [],
+  });
 });

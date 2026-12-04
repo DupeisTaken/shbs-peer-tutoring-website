@@ -457,17 +457,16 @@ export const adminRouter = createTRPCRouter({
       // Coordinators can track their proposals on /admin/approvals but cannot review the
       // collective approval queue, so the board omits that management-only count for them.
       approvalRequests,
-      intakeRows: [...signup.unverified, ...signup.matching]
+      // Only verified signups awaiting matching appear in Activity's actionable queue;
+      // unverified signups remain accessible via the Unverified / All filter on /admin/requests.
+      intakeRows: [...signup.matching]
         .sort((a, b) => +a.submittedAt - +b.submittedAt)
         .map((row) => ({
           id: row.id,
           name: row.name,
           username: row.username,
           submittedAt: row.submittedAt,
-          stage:
-            row.confirmedAt == null
-              ? ("UNVERIFIED" as const)
-              : ("MATCHING" as const),
+          stage: "MATCHING" as const,
           subjects: row.subjects.map((subject) => subject.name),
         })),
     };
@@ -479,10 +478,10 @@ export const adminRouter = createTRPCRouter({
   ),
 
   /**
-   * Aggregate pending-signup count using Activity's shared rule (excludes flagged-invalid
-   * records and survey-linked legacy tutees). Returns only the integer total so both staff
-   * and read-only observers see the same Pending Signups figure across Dashboard and Activity
-   * without exposing private intake details.
+   * Aggregate pending-signup count using Activity's shared rule (excludes unverified signups,
+   * flagged-invalid records, and survey-linked legacy tutees). Returns only the integer total
+   * so both staff and read-only observers see the same Pending Signups figure across Dashboard
+   * and Activity without exposing private intake details.
    */
   pendingSignupCount: viewerProcedure.query(async ({ ctx }) => ({
     count: (await getPendingSignupSummary(ctx.db)).pendingSignupsCount,
