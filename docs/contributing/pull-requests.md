@@ -57,8 +57,14 @@ descriptions in sync, removes any remaining legacy `size:XS`–`size:XXL` labels
 and preserves manual labels (such as `documentation` or custom `size:*` labels).
 
 The `pull_request_target` job uses the built-in GitHub token and reads PR commits
-strictly as Git data (never checkouts, installs, builds or cache restores). If
-fetching `refs/pull/<number>/head` fails, it falls back once to the API-reported
-immutable head SHA from `origin` and verifies the exact SHA before sizing; a
-missing commit, SHA mismatch or stale moving ref aborts without writing labels.
-Run `npm run test:pr-size` locally to verify sizing logic (also run in CI `checks`).
+strictly as Git data (never checkouts, installs, builds or cache restores). Because
+GitHub blocks `pull_request_target` by default on public repositories, maintain an
+active repository Actions event policy (`Settings → Actions → Policies`) scoped
+strictly to `.github/workflows/pr-size.yml` with `allowed_events: ["pull_request_target"]`
+so only this metadata-only workflow can use that trigger while all other workflows
+keep GitHub's default restriction. The GitHub API step retries transient `5xx`
+responses (`retries: 3`) while keeping `4xx` failures non-retryable. If fetching
+`refs/pull/<number>/head` fails, it falls back once to the API-reported immutable
+head SHA from `origin` and verifies the exact SHA before sizing; a missing commit,
+SHA mismatch or stale moving ref aborts without writing labels. Run
+`npm run test:pr-size` locally to verify sizing logic (also run in CI `checks`).

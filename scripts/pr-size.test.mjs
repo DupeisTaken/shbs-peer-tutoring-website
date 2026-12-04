@@ -161,6 +161,7 @@ test("workflow supports forks and base changes without executing PR code", () =>
     "${{ github.event.repository.default_branch }}",
   );
   assert.equal(workflow.jobs.label.steps[0].with["fetch-depth"], 0);
+  assert.equal(workflow.jobs.label.steps[1].with.retries, 3);
   assert.ok(
     !script.includes("${{"),
     "PR values must enter via context, not script interpolation",
