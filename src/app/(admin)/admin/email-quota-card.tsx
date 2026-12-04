@@ -36,7 +36,10 @@ export const canViewEmailQuota = cache(async (): Promise<boolean> => {
   );
 });
 
-export async function renderEmailQuotaCard(heading: QuotaHeading = "h2") {
+export async function renderEmailQuotaCard(
+  heading: QuotaHeading = "h2",
+  { hideWhenBalanceExhausted = false }: { hideWhenBalanceExhausted?: boolean } = {},
+) {
   if (!aliyunQuotaEnabled() || !(await canViewEmailQuota())) return null;
 
   const t = await getTranslations("admin.dashboard.emailQuota");
@@ -50,7 +53,10 @@ export async function renderEmailQuotaCard(heading: QuotaHeading = "h2") {
         />
       }
     >
-      <EmailQuotaCard heading={heading} />
+      <EmailQuotaCard
+        heading={heading}
+        hideWhenBalanceExhausted={hideWhenBalanceExhausted}
+      />
     </Suspense>
   );
 }
@@ -101,7 +107,11 @@ export function EmailQuotaCardSkeleton({
 
 export async function EmailQuotaCard({
   heading: Heading = "h2",
-}: { heading?: QuotaHeading } = {}) {
+  hideWhenBalanceExhausted = false,
+}: {
+  heading?: QuotaHeading;
+  hideWhenBalanceExhausted?: boolean;
+} = {}) {
   if (!(await canViewEmailQuota())) return null;
 
   const [quota, t, format] = await Promise.all([
@@ -112,10 +122,14 @@ export async function EmailQuotaCard({
   const resetTime = aliyunQuotaResetTime();
 
   const balanceExhausted = quota !== null && quota.balanceRemaining === 0;
+  // Once the one-time free allowance is spent, omit the dashboard card and show
+  // resource-pack billing status in Delivery settings only.
+  if (balanceExhausted && hideWhenBalanceExhausted) return null;
   const dailyExhausted =
     quota !== null && !balanceExhausted && quota.dailyRemaining === 0;
   const dailyLow =
     quota !== null &&
+    !balanceExhausted &&
     quota.dailyRemaining !== null &&
     quota.dailyRemaining > 0 &&
     quota.dailyRemaining <= DAILY_LOW_THRESHOLD;
@@ -133,8 +147,8 @@ export async function EmailQuotaCard({
         }
       : balanceExhausted
         ? {
-            label: t("statusBalanceExhausted"),
-            className: "badge-red",
+            label: t("statusResourcePacks"),
+            className: "badge-slate",
           }
         : dailyExhausted
           ? {
@@ -148,11 +162,8 @@ export async function EmailQuotaCard({
               }
             : null;
 
-  const cardRing = balanceExhausted
-    ? "ring-2 ring-red-200"
-    : dailyExhausted || dailyLow || balanceLow
-      ? "ring-2 ring-amber-300"
-      : "";
+  const cardRing =
+    dailyExhausted || dailyLow || balanceLow ? "ring-2 ring-amber-300" : "";
 
   const dailyPct =
     ((quota?.dailyRemaining ?? 0) / DAILY_FREE_EMAIL_LIMIT) * 100;
@@ -171,7 +182,21 @@ export async function EmailQuotaCard({
         )}
       </div>
 
-      {quota ? (
+      {quota === null ? (
+        <div className="mt-2 space-y-1">
+          <p className="text-sm font-medium text-slate-700">
+            {t("unavailable")}
+          </p>
+          <p className="text-xs text-slate-600">{t("unavailableHelp")}</p>
+        </div>
+      ) : balanceExhausted ? (
+        <div className="mt-2 space-y-1">
+          <p className="text-sm font-medium text-slate-700">
+            {t("resourcePacksNotice")}
+          </p>
+          <p className="text-xs text-slate-600">{t("resourcePacksHelp")}</p>
+        </div>
+      ) : (
         <dl className="mt-3 grid gap-4 sm:mt-3.5 sm:grid-cols-12 sm:gap-6">
           <div className="min-w-0 sm:col-span-7">
             <dt className="text-xs font-semibold tracking-[0.06em] text-slate-600 uppercase">
@@ -192,11 +217,7 @@ export async function EmailQuotaCard({
                   <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span
                       className={`text-3xl font-bold tracking-tight tabular-nums ${
-                        balanceExhausted
-                          ? "text-red-700"
-                          : dailyExhausted
-                            ? "text-amber-800"
-                            : "text-slate-900"
+                        dailyExhausted ? "text-amber-800" : "text-slate-900"
                       }`}
                     >
                       {t("dailyCount", {
@@ -258,11 +279,7 @@ export async function EmailQuotaCard({
                   <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span
                       className={`text-2xl font-bold tracking-tight tabular-nums ${
-                        balanceExhausted
-                          ? "text-red-700"
-                          : balanceLow
-                            ? "text-amber-800"
-                            : "text-slate-900"
+                        balanceLow ? "text-amber-800" : "text-slate-900"
                       }`}
                     >
                       {format.number(quota.balanceRemaining)}
@@ -271,29 +288,14 @@ export async function EmailQuotaCard({
                       {t("balanceUnit", { count: quota.balanceRemaining })}
                     </span>
                   </p>
-                  <p
-                    className={`mt-2 text-xs ${
-                      balanceExhausted
-                        ? "font-medium text-red-700"
-                        : "text-slate-600"
-                    }`}
-                  >
-                    {balanceExhausted
-                      ? t("balanceExhaustedHint")
-                      : t("balanceHint")}
+                  <p className="mt-2 text-xs text-slate-600">
+                    {t("balanceHint")}
                   </p>
                 </>
               )}
             </dd>
           </div>
         </dl>
-      ) : (
-        <div className="mt-2 space-y-1">
-          <p className="text-sm font-medium text-slate-700">
-            {t("unavailable")}
-          </p>
-          <p className="text-xs text-slate-600">{t("unavailableHelp")}</p>
-        </div>
       )}
     </section>
   );

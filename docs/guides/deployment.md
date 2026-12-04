@@ -264,7 +264,10 @@ The **Email Quota** card (visible to Admin/Head on `/admin` and **Program Setup
 `DescAccountSummary` at `https://dm.aliyuncs.com/` (`cn-hangzhou`) for
 `DailyRemainFreeQuota` (200/day free cap) and `RemainFreeQuota` (one-time free
 balance), caching results for 60 s with a 2 s connect / 3 s read timeout and no
-retries. Warnings appear at `<= 40` daily or `<= 200` balance remaining
+retries. Warnings appear at `<= 40` daily or `<= 200` balance remaining; once
+`RemainFreeQuota` reaches `0`, the card is hidden on `/admin` and replaced in
+**Delivery settings** with a neutral notice that emails are paid by Aliyun
+Direct Mail resource packs (configure quota alerts in the Aliyun console)
 ([API docs](https://help.aliyun.com/en/direct-mail/api-dm-2015-11-23-descaccountsummary) ·
 [limits](https://help.aliyun.com/en/direct-mail/product-overview/limits)).
 

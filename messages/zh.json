@@ -1028,16 +1028,17 @@
         "balanceLabel": "累计免费余额",
         "balanceUnit": "{count, plural, other {封剩余邮件}}",
         "balanceHint": "一次性免费额度，不按日重置。",
-        "balanceExhaustedHint": "免费余额已用完，每日重置不会补充免费额度。",
         "balanceUnavailable": "暂时无法获取免费余额。",
         "resetsAt": "每日额度于 {time} 重置。",
         "resetUnknown": "每日额度按天重置，暂未配置重置时间。",
+        "resourcePacksNotice": "邮件通过资源包计费。",
+        "resourcePacksHelp": "一次性免费邮件额度已用完，可在阿里云控制台管理余量预警。",
         "unavailable": "暂时无法获取邮件额度。",
         "unavailableHelp": "无法读取邮件推送免费额度，邮件正常发送不受影响。",
         "statusUnavailable": "暂不可用",
         "statusLow": "额度偏低",
         "statusDailyExhausted": "今日额度已用完",
-        "statusBalanceExhausted": "免费余额已用完"
+        "statusResourcePacks": "资源包计费"
       },
       "recentSubmissions": {
         "title": "最近提交",

@@ -154,6 +154,8 @@ Notifications**:
   and uncertain counts. When Aliyun Direct Mail quota keys are configured,
   Admin/Head also see the **Email Quota** card here and on `/admin` (daily
   200-email free cap, remaining balance, `Asia/Shanghai` reset time, 60 s cache;
+  once free emails are depleted, the card is hidden on `/admin` and shows
+  neutral resource-pack billing status here in Delivery settings;
   see [quota setup](deployment.md#show-the-direct-mail-quota-on-the-dashboard)).
 - **Resend stuck emails:** Admin/Head only (no Coordinator proposals). Queues up
   to 100 eligible failed/retrying outbox rows for the worker, excluding uncertain

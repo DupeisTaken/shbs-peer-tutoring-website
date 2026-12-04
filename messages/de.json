@@ -1036,16 +1036,17 @@
         "balanceLabel": "Gesamtes Gratisguthaben",
         "balanceUnit": "{count, plural, one {E-Mail verbleibend} other {E-Mails verbleibend}}",
         "balanceHint": "Einmaliges Gratiskontingent; wird nicht täglich zurückgesetzt.",
-        "balanceExhaustedHint": "Das Gratisguthaben ist aufgebraucht; tägliche Zurücksetzungen fügen keine kostenlosen E-Mails hinzu.",
         "balanceUnavailable": "Das kostenlose Guthaben ist nicht verfügbar.",
         "resetsAt": "Das tägliche Kontingent wird um {time} zurückgesetzt.",
         "resetUnknown": "Das tägliche Kontingent wird einmal pro Tag zurückgesetzt; die Uhrzeit ist nicht konfiguriert.",
+        "resourcePacksNotice": "E-Mails werden über Ressourcenpakete abgerechnet.",
+        "resourcePacksHelp": "Das einmalige Gratiskontingent ist aufgebraucht. Verwalten Sie Kontingentwarnungen in der Aliyun-Konsole.",
         "unavailable": "Das E-Mail-Kontingent ist derzeit nicht verfügbar.",
         "unavailableHelp": "Das kostenlose Direct-Mail-Kontingent konnte nicht gelesen werden. Der E-Mail-Versand ist davon nicht betroffen.",
         "statusUnavailable": "Nicht verfügbar",
         "statusLow": "Niedriges Kontingent",
         "statusDailyExhausted": "Tageslimit erreicht",
-        "statusBalanceExhausted": "Gratisguthaben aufgebraucht"
+        "statusResourcePacks": "Ressourcenpakete"
       },
       "recentSubmissions": {
         "title": "Zuletzt eingereicht",
