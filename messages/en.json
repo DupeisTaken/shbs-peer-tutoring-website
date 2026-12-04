@@ -1036,16 +1036,17 @@
         "balanceLabel": "Total Free Balance",
         "balanceUnit": "{count, plural, one {email remaining} other {emails remaining}}",
         "balanceHint": "One-time free allowance; does not reset daily.",
-        "balanceExhaustedHint": "Free balance is depleted; daily resets will not add free emails.",
         "balanceUnavailable": "Free balance unavailable.",
         "resetsAt": "Daily quota resets at {time}.",
         "resetUnknown": "Daily quota resets once a day; reset time is not configured.",
+        "resourcePacksNotice": "Emails are paid by resource packs.",
+        "resourcePacksHelp": "The one-time free email allowance has been used. Manage quota alerts in the Aliyun console.",
         "unavailable": "Email quota is currently unavailable.",
         "unavailableHelp": "Could not read the Direct Mail free allowance. Email delivery is not affected.",
         "statusUnavailable": "Unavailable",
         "statusLow": "Low Quota",
         "statusDailyExhausted": "Daily Limit Reached",
-        "statusBalanceExhausted": "Free Balance Exhausted"
+        "statusResourcePacks": "Resource Packs"
       },
       "recentSubmissions": {
         "title": "Recent Submissions",

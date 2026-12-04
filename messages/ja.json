@@ -1036,16 +1036,17 @@
         "balanceLabel": "累計無料残高",
         "balanceUnit": "{count, plural, other {通残り}}",
         "balanceHint": "初回付与の無料枠であり、毎日リセットされません。",
-        "balanceExhaustedHint": "無料残高を使い切りました。日次リセットでも無料送信枠は回復しません。",
         "balanceUnavailable": "無料残高を取得できません。",
         "resetsAt": "毎日の送信枠は {time} にリセットされます。",
         "resetUnknown": "毎日の送信枠は1日1回リセットされます（リセット時刻は未設定）。",
+        "resourcePacksNotice": "メール送信はリソースパックで課金されています。",
+        "resourcePacksHelp": "初回付与の無料送信枠は使い切りました。残量アラートは Aliyun コンソールで管理できます。",
         "unavailable": "現在、メール送信枠を取得できません。",
         "unavailableHelp": "Direct Mail の無料送信枠を読み取れませんでした。メール送信自体には影響ありません。",
         "statusUnavailable": "取得不可",
         "statusLow": "残数わずか",
         "statusDailyExhausted": "本日の上限に達しました",
-        "statusBalanceExhausted": "無料残高なし"
+        "statusResourcePacks": "リソースパック"
       },
       "recentSubmissions": {
         "title": "最近の提出",

@@ -48,7 +48,7 @@ export default async function AdminHome() {
     api.admin.crewSummary(),
     getFeatures(db),
     renderDashboardNeedsAttention(),
-    renderEmailQuotaCard(),
+    renderEmailQuotaCard("h2", { hideWhenBalanceExhausted: true }),
   ]);
 
   const sh = features.SERVICE_HOURS;

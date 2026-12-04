@@ -77,31 +77,68 @@ it("shows localized daily availability, structured free balance and the confirme
   expect(screen.queryByText("Unavailable")).toBeNull();
 });
 
-it("localizes an exhausted balance and an unconfigured reset time for Head", async () => {
-  mocks.locale = "zh";
+it("hides the free-quota panel and shows neutral resource-pack billing when free balance is exhausted (EN and ZH)", async () => {
   mocks.account.mockResolvedValue({ role: "HEAD" });
   mocks.quota.mockResolvedValue({ dailyRemaining: 0, balanceRemaining: 0 });
   mocks.resetTime.mockReturnValue(null);
+  const { container } = render(await EmailQuotaCard());
+  const section = container.querySelector("section");
+  expect(section?.className).not.toContain("ring-red");
+  expect(section?.className).not.toContain("ring-amber");
+  expect(screen.getByRole("heading", { name: "Email Quota" })).toBeTruthy();
+  expect(screen.getByText("Resource Packs")).toBeTruthy();
+  expect(screen.getByText("Emails are paid by resource packs.")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "The one-time free email allowance has been used. Manage quota alerts in the Aliyun console.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText("Daily Free Quota")).toBeNull();
+  expect(screen.queryByText("Total Free Balance")).toBeNull();
+  expect(screen.queryByText("0 / 200")).toBeNull();
+  expect(screen.queryByText(/Daily quota resets/)).toBeNull();
+
+  cleanup();
+  mocks.locale = "zh";
   render(await EmailQuotaCard());
   expect(screen.getByRole("heading", { name: "邮件额度" })).toBeTruthy();
-  expect(screen.getByText("免费余额已用完")).toBeTruthy();
-  expect(screen.getByText("0 / 200")).toBeTruthy();
-  expect(screen.getByText("0")).toBeTruthy();
-  expect(screen.getByText("封剩余邮件")).toBeTruthy();
+  expect(screen.getByText("资源包计费")).toBeTruthy();
+  expect(screen.getByText("邮件通过资源包计费。")).toBeTruthy();
   expect(
-    screen.getByText("免费余额已用完，每日重置不会补充免费额度。"),
+    screen.getByText("一次性免费邮件额度已用完，可在阿里云控制台管理余量预警。"),
   ).toBeTruthy();
-  expect(screen.getByText("每日额度按天重置，暂未配置重置时间。")).toBeTruthy();
+  expect(screen.queryByText("每日免费额度")).toBeNull();
+  expect(screen.queryByText("0 / 200")).toBeNull();
 });
 
-it("distinguishes daily limit reached from free balance exhaustion", async () => {
+it("hides the dashboard card completely when free balance is exhausted and hideWhenBalanceExhausted is set", async () => {
+  mocks.quota.mockResolvedValue({ dailyRemaining: 0, balanceRemaining: 0 });
+  expect(
+    await EmailQuotaCard({ heading: "h2", hideWhenBalanceExhausted: true }),
+  ).toBeNull();
+});
+
+it("still shows the dashboard card when daily quota is reached but free balance remains", async () => {
   mocks.quota.mockResolvedValue({ dailyRemaining: 0, balanceRemaining: 900 });
+  render(
+    await EmailQuotaCard({ heading: "h2", hideWhenBalanceExhausted: true }),
+  );
+  expect(screen.getByText("Daily Limit Reached")).toBeTruthy();
+  expect(screen.getByText("900")).toBeTruthy();
+});
+
+it("distinguishes daily limit reached from resource-pack billing", async () => {
+  mocks.quota.mockResolvedValue({ dailyRemaining: 0, balanceRemaining: 900 });
+  mocks.resetTime.mockReturnValue(null);
   render(await EmailQuotaCard());
   expect(screen.getByText("Daily Limit Reached")).toBeTruthy();
-  expect(screen.queryByText("Free Balance Exhausted")).toBeNull();
+  expect(screen.queryByText("Resource Packs")).toBeNull();
   expect(screen.getByText("900")).toBeTruthy();
   expect(
     screen.getByText("One-time free allowance; does not reset daily."),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("Daily quota resets once a day; reset time is not configured."),
   ).toBeTruthy();
 });
 
