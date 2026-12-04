@@ -1,6 +1,9 @@
 name: PR Size
 
 on:
+  # Public repositories block `pull_request_target` by default since Dec 2026;
+  # keep an active repository Actions event policy scoped strictly to
+  # `.github/workflows/pr-size.yml` allowing `pull_request_target`.
   pull_request_target:
     types:
       [
@@ -39,6 +42,8 @@ jobs:
       - name: Sync PR size label
         uses: actions/github-script@v8
         with:
+          # Retry transient 5xx GitHub API failures (4xx errors stay exempt by default).
+          retries: 3
           script: |
             const { execFileSync } = require("node:child_process");
             const repo = context.repo;
