@@ -19,12 +19,35 @@ import en from "../../../../../messages/en.json";
 
 type Room = { id: string; name: string };
 type Order = { roomIds: string[] };
-const fixture = vi.hoisted(() => ({
-  catalogue: [] as Room[],
-  serverOrder: [] as Room[],
+const fixture: {
+  role: "HEAD" | "ADMIN" | "COORDINATOR";
+  crewRoster: {
+    id: string;
+    name: string;
+    username: string | null;
+    email: string | null;
+    emailVerifiedAt: Date | null;
+    role: string;
+    status: "ACTIVE" | "INACTIVE";
+    crewOnly: boolean;
+    hasTutor: boolean;
+    hasTutee: boolean;
+    patrols: number;
+    hours: number;
+  }[];
+  catalogue: Room[];
+  serverOrder: Room[];
+  readOrder: ReturnType<typeof vi.fn<() => Promise<Room[]>>>;
+  writeOrder: ReturnType<typeof vi.fn<(input: Order) => Promise<{ ok: true }>>>;
+  requests: { type: string; path: string; input: unknown }[];
+} = vi.hoisted(() => ({
+  role: "ADMIN" as const,
+  crewRoster: [],
+  catalogue: [],
+  serverOrder: [],
   readOrder: vi.fn<() => Promise<Room[]>>(),
   writeOrder: vi.fn<(input: Order) => Promise<{ ok: true }>>(),
-  requests: [] as { type: string; path: string; input: unknown }[],
+  requests: [],
 }));
 // Exercise the actual CrewPage order owner, tRPC utility forwarding and real
 // TanStack lifecycles. Unrelated patrol-detail/receipt UI is outside this test.
@@ -77,6 +100,10 @@ function transport(): TRPCLink<AppRouter> {
         });
         void Promise.resolve()
           .then<unknown>(() => {
+            if (op.type === "query" && op.path === "account.me")
+              return { id: "admin-1", role: fixture.role };
+            if (op.type === "query" && op.path === "admin.crewRoster")
+              return fixture.crewRoster;
             if (op.type === "query" && op.path === "admin.patrolOrder")
               return fixture.readOrder();
             if (op.type === "query" && emptyReads.has(op.path)) return [];
@@ -92,6 +119,10 @@ function transport(): TRPCLink<AppRouter> {
             },
             (error: unknown) => {
               if (subscribed) {
+                if (error instanceof TRPCClientError) {
+                  observer.error(error as TRPCClientError<AppRouter>);
+                  return;
+                }
                 const cause =
                   error instanceof Error
                     ? error
@@ -107,6 +138,8 @@ function transport(): TRPCLink<AppRouter> {
 }
 let queryClient: QueryClient;
 beforeEach(() => {
+  fixture.role = "ADMIN";
+  fixture.crewRoster = [];
   fixture.catalogue = [
     { id: "room-a", name: "Synthetic Room A" },
     { id: "room-b", name: "Synthetic Room B" },
@@ -386,4 +419,61 @@ it("treats an initial order transport failure as unavailable and retries only th
   await waitFor(() => expect(displayedOrder()).toEqual(original));
   expect(fixture.readOrder).toHaveBeenCalledTimes(2);
   expect(fixture.writeOrder).not.toHaveBeenCalled();
+});
+
+it("gates crew member deletion to Admin/Head with destructive styling and hides it from Coordinators", async () => {
+  fixture.crewRoster = [
+    {
+      id: "crew-1",
+      name: "Crew Member One",
+      username: "crew1",
+      email: "crew1@example.test",
+      emailVerifiedAt: new Date("2026-09-01T00:00:00Z"),
+      role: "CREW",
+      status: "ACTIVE",
+      crewOnly: true,
+      hasTutor: false,
+      hasTutee: false,
+      patrols: 0,
+      hours: 0,
+    },
+  ];
+  fixture.role = "COORDINATOR";
+  show();
+  fireEvent.click(screen.getByRole("tab", { name: en.admin.crew.panels.roster }));
+  await screen.findByText("Crew Member One");
+  expect(
+    screen.queryByRole("button", { name: en.admin.crew.delete }),
+  ).toBeNull();
+
+  cleanup();
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  fixture.role = "ADMIN";
+  show();
+  fireEvent.click(screen.getByRole("tab", { name: en.admin.crew.panels.roster }));
+  const delBtn = await screen.findByRole("button", { name: en.admin.crew.delete });
+  expect(delBtn.className).toContain("table-action-danger");
+});
+
+it("renders Coordinator ApprovalQueued on patrol order save as a neutral notice instead of a red alert", async () => {
+  fixture.role = "COORDINATOR";
+  await ready();
+  act(moveFirstDown);
+  fixture.writeOrder.mockRejectedValueOnce(
+    TRPCClientError.from({
+      error: {
+        message: "ApprovalQueued:appr-crew-1",
+        code: -32012,
+        data: { code: "PRECONDITION_FAILED", approvalId: "appr-crew-1" },
+      },
+    }),
+  );
+  fireEvent.click(saveButton());
+  await waitFor(() => expect(latestMutation()?.status).toBe("error"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain(
+    en.approvals.queuedBody,
+  );
 });

@@ -531,7 +531,7 @@ function SharedBlockedPeriodsCard({
                         )}
                         <button
                           type="button"
-                          className={`btn-ghost btn-sm text-red-700 ${compact}`}
+                          className={`btn-danger btn-sm ${compact}`}
                           disabled={busy || review.blocked(`shared:${rule.key}`)}
                           onClick={() =>
                             review.open({

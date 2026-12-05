@@ -1,5 +1,9 @@
 "use client";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import {
   ParticipantName,
   participantNameLabel,
@@ -207,29 +211,31 @@ export default function CardsPage() {
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const cards = api.admin.disciplinaryCards.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !accessDenied,
   });
-  const accessDenied =
-    cards.error?.data?.code === "FORBIDDEN" ||
-    cards.error?.data?.code === "UNAUTHORIZED";
-  // Latch denial before committing any cached private content. Effects only evict.
-  if (accessDenied && !denied) setDenied(true);
-  else if (denied && !accessDenied && cards.isSuccess && !cards.isFetching)
-    setDenied(false);
+  const denied = useSessionAccessDenied({
+    ...cards,
+    denialKey: "discipline",
+    queryKey: trpcQueryKey(api.admin.disciplinaryCards, [
+      "admin",
+      "disciplinaryCards",
+    ]),
+  });
+  if (accessDenied !== denied) setAccessDenied(denied);
   useEffect(() => {
-    if (accessDenied) {
+    if (denied) {
       queryClient.removeQueries({
         queryKey: getQueryKey(api.admin.disciplinaryCards, undefined, "query"),
       });
     }
-  }, [accessDenied, queryClient]);
+  }, [denied, queryClient]);
   const section = t("admin.cards.title");
   useSessionPageScroll({
     id: "discipline-v1",
-    ready: cards.data !== undefined && !denied && !accessDenied,
-    enabled: !denied && !accessDenied,
+    ready: cards.data !== undefined && !denied,
+    enabled: !denied,
   });
   const retry = () => {
     void cards.refetch();
@@ -284,11 +290,11 @@ export default function CardsPage() {
 
   // Empty standings are meaningful only after a completed read. Cached review
   // children keep their notes/version snapshots mounted through transport errors.
-  if (denied || accessDenied || cards.data === undefined)
+  if (denied || cards.data === undefined)
     return (
       <div className="space-y-6">
         <h1 className="page-title">{section}</h1>
-        {denied || accessDenied ? (
+        {denied ? (
           <StatePanel
             kind="denied"
             title={t("managementRecovery.denied", { section })}
@@ -427,6 +433,7 @@ export default function CardsPage() {
                   </td>
                   <TableActions>
                     <TableDetails
+                      longReader
                       title={participantNameLabel(
                         s.name,
                         undefined,
@@ -534,6 +541,7 @@ export default function CardsPage() {
                       </td>
                       <TableActions>
                         <TableDetails
+                          longReader
                           title={`${c.tutee.englishName} · ${programFormat.dateTime(new Date(c.createdAt), { dateStyle: "medium" })}`}
                         >
                           <dl className="space-y-2">

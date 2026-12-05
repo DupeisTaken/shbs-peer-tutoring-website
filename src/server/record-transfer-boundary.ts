@@ -44,6 +44,12 @@ function timestamp(value: unknown) {
     : Number.NaN;
 }
 
+function isValidIsoDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return false;
+  return new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+
 /** Archive admission is separate from normal creation defaults. Run only for
  * new IDs: an identical export/reimport must not reclassify current native work. */
 export function historicalImportError(
@@ -80,5 +86,40 @@ export function historicalImportError(
     return "Historical patrol observations must be in the past. Submit current observations through Patrol.";
   if (table === "Announcement" && row.active !== false)
     return "Historical announcements require active=false. Publish current announcements through Announcements.";
+  if (table === "SchoolCalendarDay") {
+    const todayUtc = now.toISOString().slice(0, 10);
+    if (!isValidIsoDate(row.date) || row.date >= todayUtc)
+      return "Historical school calendar days must be valid dates strictly in the past. Manage current and upcoming overrides in School Calendar.";
+    if (
+      row.updatedAt != null &&
+      (!Number.isFinite(timestamp(row.updatedAt)) ||
+        timestamp(row.updatedAt) > now.getTime())
+    )
+      return "Historical school calendar timestamps must be in the past.";
+  }
+  if (table === "AcademicProfile") {
+    if (
+      row.confirmedAt != null &&
+      (!Number.isFinite(timestamp(row.confirmedAt)) ||
+        timestamp(row.confirmedAt) > now.getTime())
+    )
+      return "Historical academic profiles must have past confirmation timestamps. Use the academic workflow for current confirmation.";
+    if (
+      !["GRADUATED", "NOT_APPLICABLE"].includes(String(row.status)) &&
+      row.reconfirmRequired !== true
+    )
+      return "Historical academic profiles require reconfirmRequired=true unless status is GRADUATED or NOT_APPLICABLE. Use the academic workflow for current standing.";
+  }
+  if (table === "RoomUnavailability") {
+    return "Historical RoomUnavailability records must be managed in Rooms because room blocks govern live recurring scheduling.";
+  }
+  if (table === "PolicyAcceptance") {
+    if (
+      row.acceptedAt == null ||
+      !Number.isFinite(timestamp(row.acceptedAt)) ||
+      timestamp(row.acceptedAt) > now.getTime()
+    )
+      return "Historical PolicyAcceptance records require a past acceptedAt timestamp. Record current policy consent through the participation workflow.";
+  }
   return null;
 }

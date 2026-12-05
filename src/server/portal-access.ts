@@ -9,6 +9,7 @@ export async function accountPortalAccess(userId: string) {
       role: true,
       suspendedAt: true,
       mergedIntoId: true,
+      recoveryVoidedAt: true,
       tutorAccessRevoked: true,
       schoolDeparture: true,
     },

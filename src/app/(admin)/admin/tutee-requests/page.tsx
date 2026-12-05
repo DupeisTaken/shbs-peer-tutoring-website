@@ -1,12 +1,23 @@
 "use client";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
-import { ParticipantName } from "~/app/_components/participant-name";
-import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
+import {
+  ParticipantName,
+  participantNameLabel,
+} from "~/app/_components/participant-name";
+import { StatePanel } from "~/app/_components/ui/patterns";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
+import { useActionReview } from "~/app/_components/ui/action-review";
 import { Button } from "~/app/_components/ui/button";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { queuedApprovalId } from "~/lib/approval-outcome";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
 
 import {
@@ -32,20 +43,24 @@ export default function TuteeRequestsPage() {
   );
   const utils = api.useUtils();
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const data = api.admin.tuteeRemovalRequests.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !accessDenied,
   });
-  const accessDenied =
-    data.error?.data?.code === "FORBIDDEN" ||
-    data.error?.data?.code === "UNAUTHORIZED";
-  // Retain denial across cache eviction and transport failures; only a settled
-  // authorized read releases it, before private children can render again.
-  const recovered = data.isSuccess && !data.isFetching && !data.error;
-  if (accessDenied && !denied) setDenied(true);
-  else if (!accessDenied && recovered && denied) setDenied(false);
+  const denied = useSessionAccessDenied({
+    ...data,
+    denialKey: "tutee-requests",
+    queryKey: trpcQueryKey(api.admin.tuteeRemovalRequests, [
+      "admin",
+      "tuteeRemovalRequests",
+    ]),
+  });
+  if (accessDenied !== denied) setAccessDenied(denied);
+  const review = useActionReview();
+  const revokeReview = review.revoke;
   useEffect(() => {
-    if (accessDenied) {
+    if (denied) {
+      revokeReview();
       queryClient.removeQueries({
         queryKey: getQueryKey(
           api.admin.tuteeRemovalRequests,
@@ -54,7 +69,7 @@ export default function TuteeRequestsPage() {
         ),
       });
     }
-  }, [accessDenied, queryClient]);
+  }, [denied, revokeReview, queryClient]);
   // The parent owns page scroll once. Staff-only child feeds report readiness
   // without lending their permissions to this viewer-safe summary.
   useSessionPageScroll({
@@ -62,9 +77,8 @@ export default function TuteeRequestsPage() {
     ready:
       data.data !== undefined &&
       !denied &&
-      !accessDenied &&
       (readOnly || withdrawalRead.ready),
-    enabled: !denied && !accessDenied && (readOnly || !withdrawalRead.denied),
+    enabled: !denied && (readOnly || !withdrawalRead.denied),
   });
   const section = t("admin.tuteeRequests.title");
   const retry = () => {
@@ -73,24 +87,19 @@ export default function TuteeRequestsPage() {
   const readBlocked = data.data === undefined || !!data.error;
 
   const invalidate = () =>
-    Promise.all([
-      utils.admin.tuteeRemovalRequests.invalidate(),
-      invalidateTuteeViews(utils),
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.tuteeRemovalRequests),
+      async () => {
+        await invalidateTuteeViews(utils, { reportErrors: true });
+      },
     ]);
-  const cancel = api.admin.cancelTuteeOptOut.useMutation({
-    onSuccess: invalidate,
-  });
-  const reinstate = api.admin.reinstateTutee.useMutation({
-    onSuccess: invalidate,
-  });
+  const cancel = api.admin.cancelTuteeOptOut.useMutation();
+  const reinstate = api.admin.reinstateTutee.useMutation();
 
   const pending = data.data?.pendingOptOuts ?? [];
   const finalized = data.data?.finalized ?? [];
 
-  const err =
-    (cancel.error?.data?.approvalId ? null : cancel.error) ??
-    (reinstate.error?.data?.approvalId ? null : reinstate.error);
-  if (denied || accessDenied)
+  if (denied)
     return (
       <div className="space-y-6">
         <h1 className="page-title">{section}</h1>
@@ -108,6 +117,7 @@ export default function TuteeRequestsPage() {
 
   return (
     <div className="space-y-6">
+      {!readOnly && review.dialog}
       <div>
         <h1 className="page-title">{t("admin.tuteeRequests.title")}</h1>
         <p className="muted mt-1">{t("admin.tuteeRequests.help")}</p>
@@ -129,14 +139,6 @@ export default function TuteeRequestsPage() {
         retryLabel={t("managementRecovery.retry", { section })}
         onRetry={retry}
       />
-
-      {(cancel.error?.data?.approvalId ??
-        reinstate.error?.data?.approvalId) && (
-        <InlineNotice tone="warning" announcement="status">
-          {t("approvals.queuedBody")}
-        </InlineNotice>
-      )}
-      {err && <p className="text-sm text-red-600">{err.message}</p>}
 
       {!readOnly && <StudentWithdrawals onViewReadState={setWithdrawalRead} />}
 
@@ -185,11 +187,32 @@ export default function TuteeRequestsPage() {
                   </div>
                   {!readOnly && (
                     <button
-                      className="btn-secondary btn-sm"
-                      disabled={readBlocked || cancel.isPending}
+                      className="btn-danger btn-sm"
+                      disabled={
+                        readBlocked || review.busy || review.blocked(`cancel:${req.id}`)
+                      }
                       onClick={() => {
-                        if (!readBlocked && !cancel.isPending)
-                          cancel.mutate({ requestId: req.id });
+                        if (readBlocked || review.blocked(`cancel:${req.id}`)) return;
+                        const label = participantNameLabel(
+                          req.tutee.englishName,
+                          undefined,
+                          t("participantNames.unnamed"),
+                        );
+                        review.open({
+                          key: `cancel:${req.id}`,
+                          title: `${t("admin.tuteeRequests.cancel")} · ${label}`,
+                          description: t("admin.tuteeRequests.pendingHelp"),
+                          confirmLabel: t("admin.tuteeRequests.cancel"),
+                          confirmVariant: "danger",
+                          details: req.reason ? (
+                            <p className="text-sm whitespace-pre-wrap text-slate-700">
+                              {req.reason}
+                            </p>
+                          ) : undefined,
+                          commit: () => cancel.mutateAsync({ requestId: req.id }),
+                          refresh: invalidate,
+                          approvalId: queuedApprovalId,
+                        });
                       }}
                     >
                       {t("admin.tuteeRequests.cancel")}
@@ -246,10 +269,31 @@ export default function TuteeRequestsPage() {
                   {!readOnly && (
                     <button
                       className="btn-secondary btn-sm"
-                      disabled={readBlocked || reinstate.isPending}
+                      disabled={
+                        readBlocked ||
+                        review.busy ||
+                        review.blocked(`reinstate:${req.id}`)
+                      }
                       onClick={() => {
-                        if (!readBlocked && !reinstate.isPending)
-                          reinstate.mutate({ requestId: req.id });
+                        if (readBlocked || review.blocked(`reinstate:${req.id}`))
+                          return;
+                        const label = participantNameLabel(
+                          req.tutee.englishName,
+                          undefined,
+                          t("participantNames.unnamed"),
+                        );
+                        review.open({
+                          key: `reinstate:${req.id}`,
+                          title: `${t("admin.tuteeRequests.reinstate")} · ${label}`,
+                          description: t("admin.tuteeRequests.removedHelp"),
+                          confirmLabel: t("admin.tuteeRequests.reinstate"),
+                          confirmVariant: "primary",
+                          tone: "warning",
+                          commit: () =>
+                            reinstate.mutateAsync({ requestId: req.id }),
+                          refresh: invalidate,
+                          approvalId: queuedApprovalId,
+                        });
                       }}
                     >
                       {t("admin.tuteeRequests.reinstate")}

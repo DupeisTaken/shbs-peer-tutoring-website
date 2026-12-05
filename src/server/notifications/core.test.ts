@@ -53,10 +53,13 @@ describe("client-required notification primitives", () => {
       { id: "admin", role: "ADMIN" }, { id: "head", role: "HEAD" },
     ]);
     expect(findMany).toHaveBeenLastCalledWith({ where: {
-      role: { in: ["ADMIN", "HEAD"] }, suspendedAt: null, mergedIntoId: null,
+      role: { in: ["ADMIN", "HEAD"] }, suspendedAt: null, mergedIntoId: null, recoveryVoidedAt: null,
     }, select: { id: true, role: true } });
     expect(await managementNotificationRecipients(client, "tutor_optout_requested")).toEqual([{ id: "admin", role: "ADMIN" }]);
     expect(await managementReviewers(client, { exclude: "admin" })).toEqual([{ id: "head", role: "HEAD" }]);
+    expect(findMany).toHaveBeenLastCalledWith({ where: {
+      role: { in: ["HEAD", "ADMIN"] }, suspendedAt: null, mergedIntoId: null, recoveryVoidedAt: null,
+    }, select: { id: true, role: true } });
   });
 
   it("preserves reviewer exclusions, Head-only review and explicit self-review fallback", () => {

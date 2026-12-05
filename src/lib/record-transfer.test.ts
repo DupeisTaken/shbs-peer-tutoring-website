@@ -74,6 +74,20 @@ describe("historical CSV files", () => {
       ),
     ).toThrow(/limits/);
   });
+  it("defeats a spoofed-header ZIP bomb whose actual decompressed stream exceeds limits", () => {
+    const bomb = zipSync(
+      { "Tutor.csv": new Uint8Array(TRANSFER_MAX_BYTES + 64 * 1024) },
+      { level: 9 },
+    );
+    expect(bomb.length).toBeLessThan(TRANSFER_MAX_BYTES);
+    const view = new DataView(bomb.buffer, bomb.byteOffset, bomb.byteLength);
+    // Spoof uncompressed size to 10 bytes in both local header and central directory header.
+    view.setUint32(22, 10, true);
+    const endOffset = bomb.length - 22;
+    const directoryOffset = view.getUint32(endOffset + 16, true);
+    view.setUint32(directoryOffset + 24, 10, true);
+    expect(() => readRecordArchive(bomb)).toThrow(/limits/);
+  });
   it("rejects a ZIP64 sentinel without its required extra field", () => {
     const regular = zipSync({ "Tutor.csv": strToU8("id\na") });
     const endOffset = regular.length - 22;

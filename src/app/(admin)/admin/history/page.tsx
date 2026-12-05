@@ -1,5 +1,6 @@
 "use client";
 import {
+  useSessionAccessDenied,
   useSessionViewState,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
@@ -108,26 +109,30 @@ export default function ReportsPage() {
     setView((previous) => ({ ...previous, maskPii }));
   const activeYear = schoolYear !== "" ? schoolYear : (years[0] ?? "");
 
-  const report = api.admin.periodReport.useQuery(
-    {
-      schoolYear: activeYear,
-      ...(scope === "year"
-        ? {}
-        : scope === "S1" || scope === "S2"
-          ? { semester: scope }
-          : { quarter: scope }),
-      depth,
-      maskPii,
-    },
-    { enabled: !!activeYear && features !== undefined && !denied },
-  );
+  const reportInput = {
+    schoolYear: activeYear,
+    ...(scope === "year"
+      ? {}
+      : scope === "S1" || scope === "S2"
+        ? { semester: scope }
+        : { quarter: scope }),
+    depth,
+    maskPii,
+  };
+  const report = api.admin.periodReport.useQuery(reportInput, {
+    enabled: !!activeYear && features !== undefined && !denied,
+  });
 
   // Query keys still own scope/depth/masking. A transient read retains that
   // exact report; an authoritative denial conceals and evicts private reports.
-  const accessDenied = [periods.error, report.error, featureQuery.error].some(
-    (error) =>
-      error?.data?.code === "FORBIDDEN" || error?.data?.code === "UNAUTHORIZED",
-  );
+  const sessionDenied = useSessionAccessDenied(periods, featureQuery, report);
+  const accessDenied =
+    sessionDenied ||
+    [periods.error, report.error, featureQuery.error].some(
+      (error) =>
+        error?.data?.code === "FORBIDDEN" ||
+        error?.data?.code === "UNAUTHORIZED",
+    );
   // Resetting remembered controls changes the report key. A successful cache
   // entry at that new key is not fresh authority for the denied report family.
   // Only the explicit recovery below may release this episode.
@@ -201,6 +206,30 @@ export default function ReportsPage() {
   });
   const r = features !== undefined ? report.data : undefined;
   const slug = (r?.scope.label ?? activeYear).replace(/[^\w-]+/g, "_");
+  const enumLabel = (prefix: string, value: string) => {
+    const key = `${prefix}.${value}`;
+    return t.has(key) ? t(key) : value;
+  };
+  const cardSourceLabel = (source: string) =>
+    source === "AUTO" ? t("admin.cards.auto") : t("admin.cards.tutor");
+  const cardStatusLabel = (status: string) =>
+    enumLabel("admin.cards.reviewStatus", status);
+  const adjustmentTypeLabel = (type: string) =>
+    enumLabel("admin.adjustments.typeLabel", type);
+  const flagStateLabel = (state: string) =>
+    enumLabel("admin.sessionFlags.state", state);
+  const applicationStatusLabel = (status: string) =>
+    enumLabel("admin.applications.status", status);
+  const signupStatusLabel = (status: string) =>
+    enumLabel("admin.tutees.status", status);
+  const removalKindLabel = (kind: string) =>
+    enumLabel("admin.tuteeRequests.kind", kind);
+  const removalStateLabel = (state: string) =>
+    enumLabel("auditEventDetails.presentation.enums.TuteeRequestState", state);
+  const tutorRequestKindLabel = (kind: string) =>
+    enumLabel("admin.tutorRequests.kind", kind);
+  const tutorRequestStateLabel = (state: string) =>
+    enumLabel("auditEventDetails.presentation.enums.TutorRequestState", state);
 
   if (denied || accessDenied)
     return (
@@ -658,8 +687,8 @@ export default function ReportsPage() {
                         d(c.date),
                         c.tutee,
                         c.color,
-                        c.source,
-                        c.reviewStatus,
+                        cardSourceLabel(c.source),
+                        cardStatusLabel(c.reviewStatus),
                         c.issuedBy,
                         c.reason,
                       ]),
@@ -685,8 +714,12 @@ export default function ReportsPage() {
                       </td>
                       <td>{c.tutee}</td>
                       <td>{c.color === "RED" ? "🟥" : "🟨"}</td>
-                      <td className="text-slate-500">{c.source}</td>
-                      <td className="text-slate-500">{c.reviewStatus}</td>
+                      <td className="text-slate-500">
+                        {cardSourceLabel(c.source)}
+                      </td>
+                      <td className="text-slate-500">
+                        {cardStatusLabel(c.reviewStatus)}
+                      </td>
                       <td className="text-slate-600">{c.reason ?? "—"}</td>
                     </tr>
                   ))}
@@ -807,7 +840,7 @@ export default function ReportsPage() {
                       ...r.adjustments.map((a) => [
                         d(a.date),
                         a.tutor,
-                        a.type,
+                        adjustmentTypeLabel(a.type),
                         Number(a.amount.toFixed(2)),
                         a.reason,
                       ]),
@@ -841,7 +874,7 @@ export default function ReportsPage() {
                             : "text-green-600"
                         }
                       >
-                        {a.type}
+                        {adjustmentTypeLabel(a.type)}
                       </td>
                       <td className="text-right">
                         {formatSchoolHours(a.amount)}
@@ -910,7 +943,7 @@ export default function ReportsPage() {
                           x.subject,
                           x.expected,
                           x.observed,
-                          x.state,
+                          flagStateLabel(x.state),
                         ]),
                       ])
                     }
@@ -962,7 +995,7 @@ export default function ReportsPage() {
                     ...r.applications.map((a) => [
                       d(a.date),
                       a.name,
-                      a.status,
+                      applicationStatusLabel(a.status),
                       a.contact,
                     ]),
                   ])
@@ -984,7 +1017,9 @@ export default function ReportsPage() {
                       {d(a.date)}
                     </td>
                     <td>{a.name}</td>
-                    <td className="text-slate-500">{a.status}</td>
+                    <td className="text-slate-500">
+                      {applicationStatusLabel(a.status)}
+                    </td>
                     <td className="text-slate-600">{a.contact ?? "—"}</td>
                   </tr>
                 ))}
@@ -1008,7 +1043,7 @@ export default function ReportsPage() {
                       d(s.date),
                       s.name,
                       s.grade,
-                      s.status,
+                      signupStatusLabel(s.status),
                       s.firstChoice,
                       s.secondChoice,
                       s.contact,
@@ -1035,7 +1070,9 @@ export default function ReportsPage() {
                     </td>
                     <td>{s.name}</td>
                     <td className="text-slate-500">{s.grade ?? "—"}</td>
-                    <td className="text-slate-500">{s.status}</td>
+                    <td className="text-slate-500">
+                      {signupStatusLabel(s.status)}
+                    </td>
                     <td className="text-slate-600">
                       {[s.firstChoice, s.secondChoice]
                         .filter(Boolean)
@@ -1054,8 +1091,8 @@ export default function ReportsPage() {
                     ...r.removals.map((x) => [
                       d(x.date),
                       x.tutee,
-                      x.kind,
-                      x.state,
+                      removalKindLabel(x.kind),
+                      removalStateLabel(x.state),
                     ]),
                   ])
                 }
@@ -1076,8 +1113,12 @@ export default function ReportsPage() {
                       {d(x.date)}
                     </td>
                     <td>{x.tutee}</td>
-                    <td className="text-slate-500">{x.kind}</td>
-                    <td className="text-slate-500">{x.state}</td>
+                    <td className="text-slate-500">
+                      {removalKindLabel(x.kind)}
+                    </td>
+                    <td className="text-slate-500">
+                      {removalStateLabel(x.state)}
+                    </td>
                   </tr>
                 ))}
               </ReportTable>
@@ -1090,8 +1131,8 @@ export default function ReportsPage() {
                     ...r.statusRequests.map((x) => [
                       d(x.date),
                       x.tutor,
-                      x.kind,
-                      x.state,
+                      tutorRequestKindLabel(x.kind),
+                      tutorRequestStateLabel(x.state),
                     ]),
                   ])
                 }
@@ -1114,8 +1155,12 @@ export default function ReportsPage() {
                       {d(x.date)}
                     </td>
                     <td>{x.tutor}</td>
-                    <td className="text-slate-500">{x.kind}</td>
-                    <td className="text-slate-500">{x.state}</td>
+                    <td className="text-slate-500">
+                      {tutorRequestKindLabel(x.kind)}
+                    </td>
+                    <td className="text-slate-500">
+                      {tutorRequestStateLabel(x.state)}
+                    </td>
                   </tr>
                 ))}
               </ReportTable>
@@ -1239,6 +1284,7 @@ function ReportTable({
       ),
       <TableActions key="actions">
         <TableDetails
+          longReader
           title={`${title} · ${cells
             .slice(0, 2)
             .map((cell) => reportCellText(cell.props.children))

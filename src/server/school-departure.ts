@@ -289,6 +289,7 @@ export async function changeSchoolDeparture(
       {
         userId: actorId,
         userName: actor?.name ?? actor?.username ?? null,
+        role: actor?.role,
         operation: "departure.setState",
         action: "School departure: " + input.action,
         entity: "User",

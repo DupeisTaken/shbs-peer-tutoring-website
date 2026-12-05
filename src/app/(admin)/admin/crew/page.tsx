@@ -1,8 +1,12 @@
 "use client";
 import {
+  useSessionAccessDenied,
   useSessionViewState,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { REFERENCE_STALE_TIME } from "~/lib/query";
 import {
   useNotificationRecordReveal,
   type NotificationRecordArrival,
@@ -62,6 +66,11 @@ export default function CrewPage() {
   type Scope = "order" | "roster" | "applications" | "requests" | "codes";
   const [reviewScope, setReviewScope] = useState<Scope | null>(null);
   const [denied, setDenied] = useState<ReadonlySet<Scope>>(() => new Set());
+  const me = api.account.me.useQuery(undefined, {
+    staleTime: REFERENCE_STALE_TIME,
+  });
+  const canDeleteCrew =
+    !readOnly && ["ADMIN", "HEAD"].includes(me.data?.role ?? "");
   const order = api.admin.patrolOrder.useQuery(undefined, {
     enabled: !denied.has("order"),
   });
@@ -77,41 +86,85 @@ export default function CrewPage() {
   const issuedCodes = api.admin.crewIssuedCodes.useQuery(undefined, {
     enabled: !denied.has("codes"),
   });
+  const orderDenied = useSessionAccessDenied({
+    ...order,
+    denialKey: "crew-order",
+    queryKey: trpcQueryKey(api.admin.patrolOrder, ["admin", "patrolOrder"]),
+  });
+  const rosterDenied = useSessionAccessDenied({
+    ...roster,
+    denialKey: "crew-roster",
+    queryKey: trpcQueryKey(api.admin.crewRoster, ["admin", "crewRoster"]),
+  });
+  const applicationsDenied = useSessionAccessDenied({
+    ...applications,
+    denialKey: "crew-applications",
+    queryKey: trpcQueryKey(api.admin.crewApplications, [
+      "admin",
+      "crewApplications",
+    ]),
+  });
+  const requestsDenied = useSessionAccessDenied({
+    ...requests,
+    denialKey: "crew-requests",
+    queryKey: trpcQueryKey(api.admin.crewRequests, ["admin", "crewRequests"]),
+  });
+  const codesDenied = useSessionAccessDenied({
+    ...issuedCodes,
+    denialKey: "crew-codes",
+    queryKey: trpcQueryKey(api.admin.crewIssuedCodes, [
+      "admin",
+      "crewIssuedCodes",
+    ]),
+  });
   const sources = useMemo(
     () => ({
       order: {
         query: order,
+        denied: orderDenied,
         title: t("admin.crew.orderHeading"),
         key: () => getQueryKey(api.admin.patrolOrder, undefined, "query"),
       },
       roster: {
         query: roster,
+        denied: rosterDenied,
         title: t("admin.crew.rosterHeading"),
         key: () => getQueryKey(api.admin.crewRoster, undefined, "query"),
       },
       applications: {
         query: applications,
+        denied: applicationsDenied,
         title: t("admin.crew.applicationsHeading"),
         key: () => getQueryKey(api.admin.crewApplications, undefined, "query"),
       },
       requests: {
         query: requests,
+        denied: requestsDenied,
         title: t("admin.crew.requestsHeading"),
         key: () => getQueryKey(api.admin.crewRequests, undefined, "query"),
       },
       codes: {
         query: issuedCodes,
+        denied: codesDenied,
         title: t("admin.crew.issuedHeading"),
         key: () => getQueryKey(api.admin.crewIssuedCodes, undefined, "query"),
       },
     }),
-    [order, roster, applications, requests, issuedCodes, t],
+    [
+      order,
+      orderDenied,
+      roster,
+      rosterDenied,
+      applications,
+      applicationsDenied,
+      requests,
+      requestsDenied,
+      issuedCodes,
+      codesDenied,
+      t,
+    ],
   );
-  const accessDenied = (scope: Scope) => {
-    const code = sources[scope].query.error?.data?.code;
-    return code === "FORBIDDEN" || code === "UNAUTHORIZED";
-  };
-  const hidden = (scope: Scope) => denied.has(scope) || accessDenied(scope);
+  const hidden = (scope: Scope) => sources[scope].denied;
   const reviewRevoked = reviewScope !== null && hidden(reviewScope);
   const openReview = (scope: Scope, action: ReviewedAction) => {
     if (review.blocked(action.key)) return;
@@ -122,14 +175,9 @@ export default function CrewPage() {
   useEffect(() => {
     if (reviewRevoked) revokeReview();
   }, [reviewRevoked, revokeReview]);
-  // Each crew section owns an independent read and denial. Compute the next
-  // latch before commit; cache removal remains an external effect.
-  const nextDenied = new Set(denied);
-  for (const scope of Object.keys(sources) as Scope[]) {
-    const query = sources[scope].query;
-    if (accessDenied(scope)) nextDenied.add(scope);
-    else if (query.isSuccess && !query.isFetching) nextDenied.delete(scope);
-  }
+  const nextDenied = new Set<Scope>(
+    (Object.keys(sources) as Scope[]).filter((scope) => sources[scope].denied),
+  );
   if (
     nextDenied.size !== denied.size ||
     [...nextDenied].some((scope) => !denied.has(scope))
@@ -190,10 +238,17 @@ export default function CrewPage() {
       orderDirty.current = false;
       setHasOrderChanges(false);
     },
+    onError: (error) => {
+      if (queuedApprovalId(error)) {
+        orderDirty.current = false;
+        setHasOrderChanges(false);
+      }
+    },
     onSettled: () => {
       orderAdmission.current = false;
     },
   });
+  const setOrderApprovalId = queuedApprovalId(setOrder.error);
   const setStatus = api.admin.setCrewStatus.useMutation();
   const removeCrew = api.admin.deleteCrewMember.useMutation();
   const refreshReviewed = () =>
@@ -327,10 +382,14 @@ export default function CrewPage() {
         <p className="muted mt-1">{t("admin.crew.subtitle")}</p>
       </div>
 
-      {setOrder.error && (
-        <p role="alert" className="text-sm text-red-600">
-          <AcademicError message={setOrder.error.message} />
-        </p>
+      {setOrderApprovalId ? (
+        <QueuedApprovalNotice approvalId={setOrderApprovalId} />
+      ) : (
+        setOrder.error && (
+          <p role="alert" className="text-sm text-red-600">
+            <AcademicError message={setOrder.error.message} />
+          </p>
+        )
       )}
 
       {/* Tab visibility retains review ownership, evidence and patrol drafts. */}
@@ -980,9 +1039,9 @@ export default function CrewPage() {
                                 {t("admin.crew.softRemove")}
                               </TableAction>
                             )}
-                            {u.crewOnly && (
+                            {u.crewOnly && canDeleteCrew && (
                               <TableAction
-                                className="text-red-600"
+                                variant="danger"
                                 disabled={
                                   busy ||
                                   !!roster.error ||

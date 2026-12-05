@@ -4,6 +4,7 @@ import {
   type NotificationRecordArrival,
 } from "~/app/_components/use-notification-record-reveal";
 import {
+  useSessionAccessDenied,
   useSessionPageScroll,
   useSessionViewState,
 } from "~/app/_components/session-view-state";
@@ -119,18 +120,26 @@ export default function PairingsPage() {
   const workloads = useAssignmentWorkloads(!readOnly);
   const utils = api.useUtils();
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
-  const pairings = api.admin.pairings.useQuery(undefined, { enabled: !denied });
-  const tutors = api.admin.tutors.useQuery(undefined, { enabled: !denied });
-  const subjects = api.admin.subjects.useQuery(undefined, { enabled: !denied });
-  const tutees = api.admin.tutees.useQuery(undefined, { enabled: !denied });
+  const [denialLatch, setDenialLatch] = useState(false);
+  const pairings = api.admin.pairings.useQuery(undefined, {
+    enabled: !denialLatch,
+  });
+  const tutors = api.admin.tutors.useQuery(undefined, {
+    enabled: !denialLatch,
+  });
+  const subjects = api.admin.subjects.useQuery(undefined, {
+    enabled: !denialLatch,
+  });
+  const tutees = api.admin.tutees.useQuery(undefined, {
+    enabled: !denialLatch,
+  });
   const rooms = api.admin.rooms.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
-    enabled: !denied,
+    enabled: !denialLatch,
   });
   const timeSlots = api.admin.timeSlots.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
-    enabled: !denied,
+    enabled: !denialLatch,
   });
   const reads = [
     { query: pairings, section: t("admin.pairings.title") },
@@ -143,11 +152,15 @@ export default function PairingsPage() {
   const authorizationDenied = reads.some(({ query }) =>
     accessDenied(query.error),
   );
-  const readsSucceeded = reads.every(
-    ({ query }) => query.isSuccess && !query.isFetching,
+  const denied = useSessionAccessDenied(
+    pairings,
+    tutors,
+    subjects,
+    tutees,
+    rooms,
+    timeSlots,
   );
-  if (authorizationDenied && !denied) setDenied(true);
-  else if (denied && !authorizationDenied && readsSucceeded) setDenied(false);
+  if (denialLatch !== denied) setDenialLatch(denied);
   useEffect(() => {
     if (authorizationDenied) {
       // Conceal this feature on revoked authority, evicting only denied query families.
