@@ -191,7 +191,13 @@ export function AvailabilityEditor({
                   onClick={() => toggle(s.id)}
                 >
                   {s.label}{" "}
-                  <span className="text-slate-500">
+                  <span
+                    className={
+                      checked
+                        ? "text-current opacity-90 forced-colors:opacity-100"
+                        : "text-slate-600 forced-colors:text-current"
+                    }
+                  >
                     ({minToHm(s.startMin)}–{minToHm(s.endMin)})
                   </span>
                 </ChoiceButton>

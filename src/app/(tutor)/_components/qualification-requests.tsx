@@ -2,12 +2,20 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
-import { FilterToolbar, FormActions } from "~/app/_components/ui/patterns";
+import {
+  FilterToolbar,
+  FormActions,
+  StatePanel,
+} from "~/app/_components/ui/patterns";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
-import { useSessionViewState } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionViewState,
+} from "~/app/_components/session-view-state";
 import { viewEnum } from "~/lib/session-view-state";
 
 const HISTORY_FILTERS = [
@@ -27,10 +35,23 @@ export function QualificationRequests({
   viewScope?: string;
 }) {
   const t = useTranslations("qualificationRequests");
+  const recovery = useTranslations("participantRecovery");
   const format = useFormatter();
   const utils = api.useUtils();
   const { confirm, dialog } = useDialog();
-  const query = api.qualificationApplication.mine.useQuery();
+  const [deniedState, setDeniedState] = useState(false);
+  const query = api.qualificationApplication.mine.useQuery(undefined, {
+    enabled: !deniedState,
+  });
+  const denied = useSessionAccessDenied({
+    ...query,
+    denialKey: "qualification-requests-mine",
+    queryKey: trpcQueryKey(api.qualificationApplication.mine, [
+      "qualificationApplication",
+      "mine",
+    ]),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
   const [requestOpen, setRequestOpen] = useState(false);
   const requestTrigger = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -53,9 +74,7 @@ export function QualificationRequests({
     scope: viewScope,
     initialState: "PENDING",
     parse: viewEnum(HISTORY_FILTERS),
-    enabled:
-      query.error?.data?.code !== "FORBIDDEN" &&
-      query.error?.data?.code !== "UNAUTHORIZED",
+    enabled: !denied,
   });
   const [historyExpanded, setHistoryExpanded] = useState(true);
   const historyId = useId();
@@ -115,7 +134,7 @@ export function QualificationRequests({
             {t("help")}
           </p>
         </div>
-        {active && query.data && (
+        {active && !denied && query.data && (
           <button
             ref={requestTrigger}
             type="button"
@@ -128,6 +147,26 @@ export function QualificationRequests({
         )}
       </div>
       {dialog}
+      {denied ? (
+        <div className="mt-3">
+          <StatePanel
+            kind="denied"
+            title={recovery("accessDenied")}
+            action={
+              <Button
+                size="compact"
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                {t("retry")}
+              </Button>
+            }
+          >
+            {recovery("accessDeniedHelp")}
+          </StatePanel>
+        </div>
+      ) : (
+        <>
       {query.isLoading && (
         <p role="status" className="mt-3">
           {t("loading")}
@@ -425,6 +464,8 @@ export function QualificationRequests({
               </li>
             ))}
           </ul>
+        </>
+      )}
         </>
       )}
     </section>

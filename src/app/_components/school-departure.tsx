@@ -54,31 +54,52 @@ export function DepartureBanner() {
 export function SchoolDepartureAction() {
   const t = useTranslations("schoolDeparture");
   const recovery = useTranslations("participantRecovery");
-  const state = api.departure.state.useQuery({});
+  const [deniedState, setDeniedState] = useState(false);
+  const stateInput = {};
+  const state = api.departure.state.useQuery(stateInput, {
+    enabled: !deniedState,
+  });
   const [open, setOpen] = useState(false);
-  const [denied, setDenied] = useState(false);
-  const deniedNow =
-    state.error?.data?.code === "FORBIDDEN" ||
-    state.error?.data?.code === "UNAUTHORIZED";
-  if (deniedNow && !denied) setDenied(true);
-  if (state.data?.role === "VIEWER") return null;
+  const denied = useSessionAccessDenied({
+    ...state,
+    denialKey: "school-departure-action",
+    queryKey: trpcQueryKey(
+      api.departure.state,
+      ["departure", "state"],
+      stateInput,
+    ),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
+  if (!denied && state.data?.role === "VIEWER") return null;
+  if (denied)
+    return (
+      <StatePanel
+        kind="denied"
+        title={recovery("accessDenied")}
+        action={
+          <Button
+            size="compact"
+            disabled={state.isFetching}
+            onClick={() => void state.refetch()}
+          >
+            {recovery("retry")}
+          </Button>
+        }
+      />
+    );
   const feedback = (
     <QueryFeedback
-      hasData={!!state.data && !denied}
+      hasData={!!state.data}
       loading={!state.data && !state.error}
-      error={!!state.error || denied}
+      error={!!state.error}
       retrying={state.isFetching}
       loadingTitle={recovery("loading")}
       errorTitle={recovery("loadFailed")}
       retryLabel={recovery("retry")}
-      onRetry={() =>
-        void state.refetch().then((result) => {
-          if (result.isSuccess && result.data) setDenied(false);
-        })
-      }
+      onRetry={() => void state.refetch()}
     />
   );
-  if (!state.data || denied || deniedNow) return feedback;
+  if (!state.data) return feedback;
   const departed = !!state.data.departure?.reason;
   return (
     <>

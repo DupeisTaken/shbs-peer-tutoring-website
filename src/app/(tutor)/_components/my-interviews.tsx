@@ -114,23 +114,53 @@ function TutorInterviewApproval({
 function HeadScheduler({
   applicationId,
   current,
+  updatedAt,
 }: {
   applicationId: string;
   current: Date | null;
+  updatedAt: Date | string;
 }) {
   const t = useTranslations();
   const utils = api.useUtils();
   const timeZone = useTimeZone();
   const [inputError, setInputError] = useState("");
+  const [reloading, setReloading] = useState(false);
+  const [version, setVersion] = useState<Date>(() => new Date(updatedAt));
   const [value, setValue] = useState(
     current ? programDateTimeInput(current, timeZone) : "",
   );
   const save = api.tutor.setInterviewTime.useMutation({
-    onSuccess: () => {
+    onSuccess: (updated) => {
+      if (updated?.updatedAt) setVersion(new Date(updated.updatedAt));
       void utils.tutor.myInterviews.invalidate();
       void utils.personalSchedule?.interviews?.invalidate();
     },
   });
+
+  const reloadCurrent = async () => {
+    setReloading(true);
+    setInputError("");
+    try {
+      const rows = await utils.tutor.myInterviews.fetch(undefined, {
+        staleTime: 0,
+      });
+      const latest = rows.find((row) => row.id === applicationId);
+      if (!latest) throw new Error(t("tutor.tasks.loadError"));
+      setVersion(new Date(latest.updatedAt));
+      setValue(
+        latest.interviewAt
+          ? programDateTimeInput(latest.interviewAt, timeZone)
+          : "",
+      );
+      save.reset();
+    } catch (error) {
+      setInputError(
+        error instanceof Error ? error.message : t("tutor.tasks.loadError"),
+      );
+    } finally {
+      setReloading(false);
+    }
+  };
 
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -139,7 +169,7 @@ function HeadScheduler({
         className="input min-h-11 w-auto max-w-full lg:min-h-10"
         aria-label={t("tutor.interviews.setTime")}
         value={value}
-        disabled={save.isPending}
+        disabled={save.isPending || reloading}
         onChange={(e) => {
           setValue(e.target.value);
           setInputError("");
@@ -149,13 +179,14 @@ function HeadScheduler({
       />
       <button
         className="btn-primary btn-sm min-h-11 lg:min-h-10"
-        disabled={save.isPending}
+        disabled={save.isPending || reloading}
         onClick={() => {
           try {
             setInputError("");
             save.mutate({
               applicationId,
               interviewAt: value ? parseProgramDateTime(value, timeZone) : null,
+              expectedUpdatedAt: version,
             });
           } catch (error) {
             setInputError(
@@ -170,19 +201,30 @@ function HeadScheduler({
       </button>
       <button
         className="btn-secondary btn-sm min-h-11 lg:min-h-10"
-        disabled={save.isPending}
+        disabled={save.isPending || reloading}
         onClick={() => {
           setValue(current ? programDateTimeInput(current, timeZone) : "");
+          setVersion(new Date(updatedAt));
           setInputError("");
           save.reset();
         }}
       >
         {t("common.cancel")}
       </button>
+      {save.error && (
+        <button
+          type="button"
+          className="btn-secondary btn-sm min-h-11 lg:min-h-10"
+          disabled={save.isPending || reloading}
+          onClick={() => void reloadCurrent()}
+        >
+          {t("tutor.tasks.retry")}
+        </button>
+      )}
       {inputError && <p role="alert">{inputError}</p>}
       {save.error && <p role="alert">{save.error.message}</p>}
       {save.isSuccess && (
-        <span role="status" className="text-sm text-green-600">
+        <span role="status" className="text-sm text-green-700">
           {t("tutor.interviews.saved")}
         </span>
       )}
@@ -518,7 +560,9 @@ function HeadDecision({
               try {
                 // Only an explicit successful reload replaces this draft's version.
                 // Background invalidation must never silently rebase a failed decision.
-                const rows = await utils.tutor.myInterviews.fetch();
+                const rows = await utils.tutor.myInterviews.fetch(undefined, {
+                  staleTime: 0,
+                });
                 const current = rows.find((row) => row.id === applicationId);
                 if (!current) throw new Error(t("tutor.tasks.loadError"));
                 setVersion(current.updatedAt);
@@ -647,7 +691,11 @@ function InterviewRow({
       ) : canChair &&
         !a.isInvalid &&
         (a.status === "PENDING" || a.status === "INTERVIEW") ? (
-        <HeadScheduler applicationId={a.id} current={a.interviewAt} />
+        <HeadScheduler
+          applicationId={a.id}
+          current={a.interviewAt}
+          updatedAt={a.updatedAt}
+        />
       ) : (
         <p className="muted mt-2">
           {a.interviewAt

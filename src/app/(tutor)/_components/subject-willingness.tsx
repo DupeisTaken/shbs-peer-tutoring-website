@@ -3,10 +3,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { useDialogPending } from "~/app/_components/ui/modal";
+import { Button } from "~/app/_components/ui/button";
+import { StatePanel } from "~/app/_components/ui/patterns";
 import styles from "./subject-willingness.module.css";
-import { useSessionViewState } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionViewState,
+} from "~/app/_components/session-view-state";
 import { viewSearch } from "~/lib/session-view-state";
 
 /** Keep subject intent discoverable beside qualifications, independent of timetable slots. */
@@ -56,15 +62,26 @@ export function SubjectWillingness() {
 function WillingnessEditor() {
   const t = useTranslations("subjectAvailability");
   const workflow = useTranslations("workflows");
-  const query = api.subjectAvailability.mySubjects.useQuery();
+  const recovery = useTranslations("participantRecovery");
+  const [deniedState, setDeniedState] = useState(false);
+  const query = api.subjectAvailability.mySubjects.useQuery(undefined, {
+    enabled: !deniedState,
+  });
   const utils = api.useUtils();
+  const denied = useSessionAccessDenied({
+    ...query,
+    denialKey: "subject-willingness-mine",
+    queryKey: trpcQueryKey(api.subjectAvailability.mySubjects, [
+      "subjectAvailability",
+      "mySubjects",
+    ]),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
   const [search, setSearch] = useSessionViewState({
     id: "qualified-subject-search-v1",
     initialState: "",
     parse: viewSearch,
-    enabled:
-      query.error?.data?.code !== "FORBIDDEN" &&
-      query.error?.data?.code !== "UNAUTHORIZED",
+    enabled: !denied,
   });
   // A click owns one write until settlement, including the render before isPending updates.
   const submitting = useRef(false);
@@ -84,6 +101,24 @@ function WillingnessEditor() {
   // Register only this mutation, even through query loading/error returns. Inherited
   // dialog work disables controls but must never be registered back as our own write.
   const busy = useDialogPending(save.isPending);
+  if (denied)
+    return (
+      <StatePanel
+        kind="denied"
+        title={recovery("accessDenied")}
+        action={
+          <Button
+            size="compact"
+            disabled={busy || query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            {t("retry")}
+          </Button>
+        }
+      >
+        {recovery("accessDeniedHelp")}
+      </StatePanel>
+    );
   if (query.error)
     return (
       <div role="alert">

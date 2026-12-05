@@ -51,6 +51,116 @@ export async function accountHistoryIds(db: DomainDb, userId: string) {
   return [userId, ...originals.map((row) => row.id)];
 }
 
+/** Batched equivalent of accountHistoryIds for multiple reader IDs without N+1 queries. */
+export async function accountHistoryIdsBatch(
+  db: DomainDb,
+  userIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const uniqueIds = [...new Set(userIds)];
+  const result = new Map<string, string[]>();
+  if (!uniqueIds.length) return result;
+  const liveUsers = await db.user.findMany({
+    where: { id: { in: uniqueIds }, mergedIntoId: null, recoveryVoidedAt: null },
+    select: { id: true },
+  });
+  const liveIds = liveUsers.map((row) => row.id);
+  for (const id of uniqueIds) result.set(id, []);
+  if (!liveIds.length) return result;
+  for (const id of liveIds) result.set(id, [id]);
+  const ownerships = await db.retiredHistoryOwnership.findMany({
+    where: { readerUserId: { in: liveIds }, state: "ASSIGNED" },
+    select: { readerUserId: true, sourceUserId: true },
+  });
+  if (!ownerships.length) return result;
+  const sourceIds = [...new Set(ownerships.map((row) => row.sourceUserId))];
+  const validOriginals = new Set(
+    (
+      await db.user.findMany({
+        where: {
+          id: { in: sourceIds },
+          mergedIntoId: { not: null },
+          recoveryVoidedAt: null,
+        },
+        select: { id: true },
+      })
+    ).map((row) => row.id),
+  );
+  for (const row of ownerships) {
+    if (!row.readerUserId || !validOriginals.has(row.sourceUserId)) continue;
+    const bucket = result.get(row.readerUserId);
+    if (bucket && !bucket.includes(row.sourceUserId)) {
+      bucket.push(row.sourceUserId);
+    }
+  }
+  for (const [id, ids] of result) {
+    if (ids.length > 2) {
+      const [selfId, ...originals] = ids;
+      originals.sort();
+      result.set(id, [selfId!, ...originals]);
+    }
+  }
+  return result;
+}
+
+/** Batched equivalent of accountHistoryReaderId for multiple source IDs without N+1 queries. */
+export async function accountHistoryReaderIdsBatch(
+  db: DomainDb,
+  sourceUserIds: readonly string[],
+): Promise<Map<string, string | null>> {
+  const uniqueIds = [...new Set(sourceUserIds)];
+  const result = new Map<string, string | null>();
+  if (!uniqueIds.length) return result;
+  const users = await db.user.findMany({
+    where: { id: { in: uniqueIds } },
+    select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+  });
+  const mergedIds: string[] = [];
+  for (const id of uniqueIds) result.set(id, null);
+  for (const user of users) {
+    if (user.recoveryVoidedAt) continue;
+    if (!user.mergedIntoId) {
+      result.set(user.id, user.id);
+    } else {
+      mergedIds.push(user.id);
+    }
+  }
+  if (!mergedIds.length) return result;
+  const ownerships = await db.retiredHistoryOwnership.findMany({
+    where: {
+      sourceUserId: { in: mergedIds },
+      state: "ASSIGNED",
+      readerUserId: { not: null },
+    },
+    select: { sourceUserId: true, readerUserId: true },
+  });
+  const candidateReaderIds = [
+    ...new Set(
+      ownerships
+        .map((row) => row.readerUserId)
+        .filter((id): id is string => id !== null),
+    ),
+  ];
+  if (!candidateReaderIds.length) return result;
+  const validReaders = new Set(
+    (
+      await db.user.findMany({
+        where: {
+          id: { in: candidateReaderIds },
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        },
+        select: { id: true },
+      })
+    ).map((row) => row.id),
+  );
+  for (const row of ownerships) {
+    if (row.readerUserId && validReaders.has(row.readerUserId)) {
+      result.set(row.sourceUserId, row.readerUserId);
+    }
+  }
+  return result;
+}
+
 /** Resolve only the permanent credential-retirement chain, never display grouping. */
 export async function accountRetirementChain(db: DomainDb, userId: string) {
   const chain: string[] = [];

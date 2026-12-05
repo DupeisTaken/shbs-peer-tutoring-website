@@ -936,3 +936,29 @@ it("retains accepted receipt recovery across denial without replaying Join", asy
   expect(mocks.join).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("releases held state immediately on definite 4xx server rejection instead of latching as uncertain", async () => {
+  mocks.join.mockRejectedValueOnce(
+    Object.assign(new Error("CONTINUATION_CHANGED"), {
+      data: { code: "CONFLICT" },
+    }),
+  );
+  mount();
+  reviewMath();
+  agree();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Join selected pairings" }),
+  );
+  await screen.findByText(
+    "These details changed. Close this review and review your selection again.",
+  );
+  // Definite server rejection must NOT trap the user in uncertain-response hold.
+  expect(
+    screen.queryByRole("button", { name: "Check request result" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "Join selected pairings",
+    }).disabled,
+  ).toBe(false);
+});

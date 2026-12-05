@@ -4,7 +4,16 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import StudentPage from "./page";
 import { tuteeViews } from "./views";
-const state = vi.hoisted(() => ({ quarters: true, departed: false }));
+const state = vi.hoisted(() => ({
+  quarters: true,
+  departed: false,
+  shareFeedbackWithTutors: false,
+  liveAccount: {
+    role: "STUDENT",
+    tutorId: null as string | null,
+    tutorAccessRevoked: false,
+  },
+}));
 const mocks = vi.hoisted(() => ({
   restriction: vi.fn(),
   workspace: vi.fn((_props: unknown) => null),
@@ -76,8 +85,24 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.quarters = true;
   state.departed = false;
+  state.shareFeedbackWithTutors = false;
+  state.liveAccount = {
+    role: "STUDENT",
+    tutorId: null,
+    tutorAccessRevoked: false,
+  };
   mocks.transaction.mockImplementation(
-    async (work: (tx: object) => Promise<unknown>) => work({}),
+    async (work: (tx: object) => Promise<unknown>) =>
+      work({
+        studentSettings: {
+          findUnique: async () => ({
+            shareFeedbackWithTutors: state.shareFeedbackWithTutors,
+          }),
+        },
+        user: {
+          findUnique: async () => state.liveAccount,
+        },
+      }),
   );
   mocks.restriction.mockResolvedValue({
     blocked: false,
@@ -197,3 +222,48 @@ it("binds the period and restriction in a consistent read snapshot without the w
     isolationLevel: "RepeatableRead",
   });
 });
+
+it.each([
+  {
+    label: "plain tutee stays inside student workspace",
+    account: { role: "STUDENT", tutorId: null, tutorAccessRevoked: false },
+    shared: true,
+    expectedHref: "/student?view=attendance",
+  },
+  {
+    label: "active tutor with shared feedback gets /student-support",
+    account: { role: "TUTOR", tutorId: "tutor-1", tutorAccessRevoked: false },
+    shared: true,
+    expectedHref: "/student-support",
+  },
+  {
+    label: "revoked tutor does not get /student-support",
+    account: { role: "TUTOR", tutorId: "tutor-1", tutorAccessRevoked: true },
+    shared: true,
+    expectedHref: "/student?view=attendance",
+  },
+  {
+    label: "active tutor without shared feedback stays inside student workspace",
+    account: { role: "TUTOR", tutorId: "tutor-1", tutorAccessRevoked: false },
+    shared: false,
+    expectedHref: "/student?view=attendance",
+  },
+  {
+    label: "staff account gets /admin/student-support",
+    account: { role: "HEAD", tutorId: null, tutorAccessRevoked: false },
+    shared: false,
+    expectedHref: "/admin/student-support",
+  },
+])(
+  "routes /student?view=support feedback link safely: $label",
+  async ({ account, shared, expectedHref }) => {
+    state.liveAccount = account;
+    state.shareFeedbackWithTutors = shared;
+    const html = renderToStaticMarkup(
+      await StudentPage({ searchParams: Promise.resolve({ view: "support" }) }),
+    );
+    expect(html).toContain(`href="${expectedHref}"`);
+    if (expectedHref !== "/student-support")
+      expect(html).not.toContain('href="/student-support"');
+  },
+);

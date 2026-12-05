@@ -96,6 +96,12 @@ it.each([
       name: "Weekend (15:00–16:00)",
     });
     expect(morning.getAttribute("aria-pressed")).toBe("true");
+    const morningTime = within(morning).getByText(/08:00–09:00/);
+    expect(morningTime.className).toContain("text-current");
+    expect(morningTime.className).not.toContain("text-slate-500");
+    const weekendTime = within(weekend).getByText(/15:00–16:00/);
+    expect(weekendTime.className).toContain("text-slate-600");
+    expect(weekendTime.className).not.toContain("text-slate-500");
     fireEvent.click(morning);
     fireEvent.click(weekend);
     fireEvent.click(

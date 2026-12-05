@@ -35,6 +35,7 @@ const state = vi.hoisted(() => ({
   optOut: vi.fn(),
   invalidateStatus: vi.fn(),
   reviewTime: 0,
+  patrols: [] as unknown[],
 }));
 const lifecycle = vi.hoisted(() => ({
   onSuccess: () => Promise.resolve(),
@@ -84,7 +85,7 @@ vi.mock("~/trpc/react", () => ({
       myPatrols: {
         name: "history",
         useQuery: () => ({
-          data: state.cold ? undefined : [],
+          data: state.cold ? undefined : state.patrols,
           error: state.readError.history,
           isSuccess: !state.cold && !state.readError.history,
           isFetching: false,
@@ -128,6 +129,7 @@ beforeEach(() => {
   state.optOut.mockReset().mockResolvedValue({ id: "opt-out-1" });
   state.invalidateStatus.mockReset().mockResolvedValue(undefined);
   state.reviewTime = 0;
+  state.patrols = [];
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
     value: function (this: HTMLDialogElement) {
@@ -503,11 +505,12 @@ it.each(["count", "observation time", "note", "note whitespace"])(
     lifecycle.onSettled();
     rendered.rerender(view());
     vi.setSystemTime(new Date("2026-10-02T01:01:00Z"));
-    if (edit === "count" || edit === "observation time")
-      fireEvent.click(
-        screen.getByRole("button", { name: edit === "count" ? "3" : "1" }),
-      );
-    else
+    if (edit === "count")
+      fireEvent.click(screen.getByRole("button", { name: "3" }));
+    else if (edit === "observation time") {
+      fireEvent.click(screen.getByRole("button", { name: "1" }));
+      fireEvent.click(screen.getByRole("button", { name: "1" }));
+    } else
       fireEvent.change(note, {
         target: { value: edit === "note" ? "Changed" : " Original " },
       });
@@ -667,4 +670,44 @@ it("displays the active semester label inside the crew service-hours card", () =
   const card = screen.getByRole("region", { name: messages.crew.patrol.myHours });
   expect(within(card).getByText("26-27 S1")).toBeTruthy();
   expect(within(card).getByText(/0\.5/)).toBeTruthy();
+});
+
+it("allows deselecting a room headcount bucket, renders patrol notes in history, and uses warning-surface for opted-out notices", () => {
+  state.patrols = [
+    {
+      id: "patrol-note-1",
+      createdAt: new Date("2026-10-02T01:00:00Z"),
+      hours: 0.5,
+      note: "Quiet room during study hall",
+      observations: [
+        {
+          id: "obs-1",
+          room: { name: "Test room" },
+          headcount: "TWO",
+          observedAt: new Date("2026-10-02T01:00:00Z"),
+        },
+      ],
+    },
+  ];
+  const rendered = show();
+  const bucket = screen.getByRole("button", { name: "1" });
+  const submit = screen.getByRole<HTMLButtonElement>("button", {
+    name: /Submit Patrol/,
+  });
+  expect(submit.disabled).toBe(true);
+  fireEvent.click(bucket);
+  expect(bucket.getAttribute("aria-pressed")).toBe("true");
+  expect(submit.disabled).toBe(false);
+  fireEvent.click(bucket);
+  expect(bucket.getAttribute("aria-pressed")).toBe("false");
+  expect(submit.disabled).toBe(true);
+  expect(screen.getByText("Quiet room during study hall")).toBeTruthy();
+
+  state.status = "OPTED_OUT";
+  rendered.rerender(view());
+  const optedOutNotice = screen
+    .getByText(messages.crew.patrol.optedOut.title)
+    .closest("[data-tone='warning']");
+  expect(optedOutNotice).toBeTruthy();
+  expect(optedOutNotice?.className).toContain("warning-surface");
 });

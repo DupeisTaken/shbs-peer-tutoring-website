@@ -4,14 +4,15 @@ import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formText } from "~/lib/form-values";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { Button } from "./ui/button";
 import { Modal } from "./ui/modal";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import {
+  useSessionAccessDenied,
   useSessionPageScroll,
   useSessionViewState,
 } from "./session-view-state";
@@ -53,39 +54,34 @@ export function StudentPortal({
   const attendance = useTranslations("tutor.attendance.tuteeStatusOpt");
   const scheduling = useTranslations("scheduling");
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [deniedState, setDeniedState] = useState(false);
   const [page, setPage] = useSessionViewState({
     id: "student-session-page-v1",
     scope: `${viewScope}:${view}`,
     initialState: 0,
     parse: viewPage,
-    enabled: !denied,
+    enabled: !deniedState,
   });
-  const data = api.student.me.useQuery({ page }, { enabled: !denied });
-  const authorizationDenied =
-    data.error?.data?.code === "FORBIDDEN" ||
-    data.error?.data?.code === "UNAUTHORIZED";
+  const data = api.student.me.useQuery({ page }, { enabled: !deniedState });
+  const denied = useSessionAccessDenied({
+    ...data,
+    denialKey: "student-portal-me",
+    queryKey: trpcQueryKey(api.student.me, ["student", "me"], { page }),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
   useSessionPageScroll({
     id: "student-portal-v1",
     scope: `${viewScope}:${view}:${page}`,
     ready: !!data.data,
-    enabled: !denied && !authorizationDenied,
+    enabled: !denied,
   });
   useEffect(() => {
-    if (!authorizationDenied) return;
+    if (!denied) return;
     // Revoke every cached page of this private feed, not unrelated participant reads.
     queryClient.removeQueries({
-      queryKey: getQueryKey(api.student.me, undefined, "query"),
+      queryKey: trpcProcedureKey(api.student.me, ["student", "me"]),
     });
-  }, [authorizationDenied, queryClient]);
-  // Reconcile authority before rendering children; removing cached queries must
-  // not release the latch before a fresh successful read.
-  const nextDenied = authorizationDenied
-    ? true
-    : data.isSuccess && !data.isFetching && !data.error
-      ? false
-      : denied;
-  if (nextDenied !== denied) setDenied(nextDenied);
+  }, [denied, queryClient]);
   const shared = api.student.feedbackSettings.useQuery(undefined, {
     enabled: view === "all" || view === "attendance",
   });
@@ -109,8 +105,7 @@ export function StudentPortal({
   const retry = () => {
     void data.refetch();
   };
-  const readBlocked =
-    !!data.error || denied || authorizationDenied || !data.data;
+  const readBlocked = !!data.error || denied || !data.data;
   const feedback = (
     <QueryFeedback
       hasData={!!data.data}
@@ -123,7 +118,7 @@ export function StudentPortal({
       onRetry={retry}
     />
   );
-  if (denied || authorizationDenied)
+  if (denied)
     return (
       <StatePanel
         kind="denied"

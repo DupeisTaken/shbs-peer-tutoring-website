@@ -3,9 +3,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSessionAccessDenied } from "./session-view-state";
 import {
   nameDraft,
   personNameEdit,
@@ -82,9 +83,11 @@ function SignupEditorForm({
   const queryProcedure = managed
     ? api.studentWorkflow.managedSignup
     : api.studentWorkflow.signup;
+  const [revokedState, setRevokedState] = useState(false);
   const query = queryProcedure.useQuery(
     { id: requestId },
     {
+      enabled: !revokedState,
       refetchOnWindowFocus: false,
       retry: false,
     },
@@ -100,7 +103,6 @@ function SignupEditorForm({
   const [reloading, setReloading] = useState(false);
   const [acceptedVersion, setAcceptedVersion] = useState<number | null>(null);
   const [saved, setSaved] = useState(false);
-  const [revoked, setRevoked] = useState(false);
   const [review, setReview] = useState(false);
   const [approvalId, setApprovalId] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -109,25 +111,31 @@ function SignupEditorForm({
   const busy = useDialogPending(
     working || reloading || mutation.isPending || headMutation.isPending,
   );
-  const denied =
-    query.error?.data?.code === "FORBIDDEN" ||
-    query.error?.data?.code === "UNAUTHORIZED";
+  const queryKey = trpcQueryKey(
+    queryProcedure,
+    ["studentWorkflow", managed ? "managedSignup" : "signup"],
+    { id: requestId },
+  );
   // Keep the draft/recovery owner, but conceal it until this exact read recovers.
-  const nextRevoked = denied
-    ? true
-    : query.isSuccess && !query.isFetching && !query.error
-      ? false
-      : revoked;
-  if (nextRevoked !== revoked) setRevoked(nextRevoked);
+  const revoked = useSessionAccessDenied({
+    ...query,
+    denialKey: `signup-editor:${managed ? "managed" : "self"}:${requestId}`,
+    queryKey,
+  });
+  if (revokedState !== revoked) setRevokedState(revoked);
   useEffect(() => {
-    if (denied)
-      queryClient.removeQueries({
-        queryKey: getQueryKey(queryProcedure, { id: requestId }, "query"),
-      });
-  }, [denied, queryClient, queryProcedure, requestId]);
+    if (!revoked) return;
+    queryClient.removeQueries({
+      queryKey: trpcQueryKey(
+        managed ? api.studentWorkflow.managedSignup : api.studentWorkflow.signup,
+        ["studentWorkflow", managed ? "managedSignup" : "signup"],
+        { id: requestId },
+      ),
+    });
+  }, [revoked, queryClient, managed, requestId]);
 
   // Seed exactly once. Later adoption is an explicit Reload or completed save refresh.
-  if (!snapshot && query.data && !denied) {
+  if (!snapshot && query.data && !revoked) {
     setSnapshot(query.data);
     setDraft(query.data.answers);
   }
@@ -269,7 +277,7 @@ function SignupEditorForm({
     : ["draft"];
   const blocked =
     busy ||
-    denied ||
+    revoked ||
     readError ||
     !options.data ||
     !profile.data ||
@@ -279,7 +287,7 @@ function SignupEditorForm({
     acceptedVersion !== null ||
     !!approvalId ||
     missing.length > 0;
-  if (denied || revoked)
+  if (revoked)
     return (
       <StatePanel
         kind="denied"

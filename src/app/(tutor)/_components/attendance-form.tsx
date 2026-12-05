@@ -15,6 +15,7 @@ import {
 import { programDateTimeInput } from "~/lib/program-time";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Modal } from "~/app/_components/ui/modal";
+import { InlineNotice } from "~/app/_components/ui/patterns";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import {
@@ -66,6 +67,7 @@ export function AttendanceForm({
   open,
   onClose,
   onBusyChange,
+  onSaved,
   onRetry,
   onReload,
   readBlocked = false,
@@ -74,6 +76,7 @@ export function AttendanceForm({
   open: boolean;
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
+  onSaved?: () => void;
   onRetry?: () => void;
   onReload?: () => void;
   readBlocked?: boolean;
@@ -145,6 +148,7 @@ export function AttendanceForm({
   const submit = api.tutor.submitAttendance.useMutation({
     onSuccess: async () => {
       submissionState.current = "saved";
+      onSaved?.();
       await refreshSavedTotals();
     },
     onError: () => {
@@ -203,6 +207,12 @@ export function AttendanceForm({
       user: null as { username: string | null } | null,
     },
   }));
+  const anyTuteePresent =
+    held &&
+    unionTutees.some(
+      (learner) =>
+        (tuteeState[learner.tuteeId]?.status ?? "PRESENT") === "PRESENT",
+    );
   const standingByTutee = new Map(
     (disciplineQuery.data ?? []).map((item) => [item.tuteeId, item]),
   );
@@ -375,18 +385,25 @@ export function AttendanceForm({
       }}
     >
       {readBlocked && (
-        <p role="alert" className="mb-3 text-amber-900">
-          {planning("refreshFailed")}{" "}
-          {onRetry && (
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={onRetry}
-            >
-              {planning("retry")}
-            </button>
-          )}
-        </p>
+        <div className="mb-3">
+          <InlineNotice
+            tone="warning"
+            announcement="alert"
+            action={
+              onRetry ? (
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={onRetry}
+                >
+                  {planning("retry")}
+                </button>
+              ) : undefined
+            }
+          >
+            {planning("refreshFailed")}
+          </InlineNotice>
+        </div>
       )}
       <p className="muted mb-3 text-sm">{planning("attendanceContext")}</p>
       <p className="mb-3 font-medium">
@@ -595,12 +612,14 @@ export function AttendanceForm({
             </fieldset>
           )}
 
-          {/* Ratings (required when a session was held) — likert scales */}
+          {/* Ratings (required only when the session was held and at least one tutee is present) */}
           {held && (
             <fieldset className="space-y-3">
               <legend className="label">
                 {t("tutor.attendance.ratings")}{" "}
-                <FieldRequirement state="required" />
+                <FieldRequirement
+                  state={anyTuteePresent ? "required" : "optional"}
+                />
               </legend>
               {RATING_FIELDS.map((name) => (
                 <div key={name}>
@@ -740,16 +759,23 @@ export function AttendanceForm({
           </div>
         </fieldset>
         {refreshFailed && (
-          <p role="alert" className="mt-3 text-sm text-amber-800">
-            {t("tutor.tasks.savedRefreshError")}{" "}
-            <button
-              type="button"
-              className="btn-secondary btn-sm"
-              onClick={() => void refreshSavedTotals()}
+          <div className="mt-3">
+            <InlineNotice
+              tone="warning"
+              announcement="alert"
+              action={
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  onClick={() => void refreshSavedTotals()}
+                >
+                  {t("tutor.tasks.retry")}
+                </button>
+              }
             >
-              {t("tutor.tasks.retry")}
-            </button>
-          </p>
+              {t("tutor.tasks.savedRefreshError")}
+            </InlineNotice>
+          </div>
         )}
         {submit.error && onReload && (
           <button

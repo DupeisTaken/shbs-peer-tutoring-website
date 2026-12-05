@@ -1,13 +1,31 @@
 import { expect, it, vi } from "vitest";
-import { accountHistoryIds, accountHistoryReaderId, accountRetirementFamilyIds } from "./account-history";
+import {
+  accountHistoryIds,
+  accountHistoryIdsBatch,
+  accountHistoryReaderId,
+  accountHistoryReaderIdsBatch,
+  accountRetirementFamilyIds,
+} from "./account-history";
 import { accountPolicyIds, findAccountPolicy } from "./policy-acceptance";
 import { eligiblePatrolCredit, lockPatrolCreditOwner } from "./crew/patrol-credit";
 import type { TransactionDb } from "./transactions";
 
 type User = { id: string; mergedIntoId: string | null; recoveryVoidedAt?: Date | null };
 type Ownership = { sourceUserId: string; readerUserId: string | null; state: string; revision: number };
-type UserFilter = { where: { id?: { in: string[] }; mergedIntoId: { in?: string[]; not?: null }; recoveryVoidedAt?: null } };
-type OwnershipFilter = { where: { readerUserId: string; state: string } };
+type UserFilter = {
+  where: {
+    id?: { in: string[] };
+    mergedIntoId?: null | { in?: string[]; not?: null };
+    recoveryVoidedAt?: null;
+  };
+};
+type OwnershipFilter = {
+  where: {
+    readerUserId?: string | { in: string[] } | { not: null };
+    sourceUserId?: { in: string[] };
+    state: string;
+  };
+};
 
 /** Exercise graph semantics using persisted-row-shaped data, without a database. */
 function fixture() {
@@ -24,23 +42,70 @@ function fixture() {
   const policy = vi.fn().mockResolvedValue(null);
   const latestPatrol = vi.fn().mockResolvedValue(null);
   const window = vi.fn().mockResolvedValue({ patrolId: "original-patrol" });
+  const findUniqueUser = vi.fn(async (input: { where: { id: string } }) =>
+    findUser(input),
+  );
+  const findManyUsers = vi.fn(async ({ where }: UserFilter) =>
+    users
+      .filter(
+        (row) =>
+          (!where.id || where.id.in.includes(row.id)) &&
+          (where.mergedIntoId === undefined
+            ? true
+            : where.mergedIntoId === null
+              ? row.mergedIntoId === null
+              : where.mergedIntoId.in
+                ? row.mergedIntoId !== null &&
+                  where.mergedIntoId.in.includes(row.mergedIntoId)
+                : row.mergedIntoId !== null) &&
+          (where.recoveryVoidedAt !== null || !row.recoveryVoidedAt),
+      )
+      .sort((a, b) => a.id.localeCompare(b.id)),
+  );
+  const findUniqueOwnership = vi.fn(
+    async ({ where }: { where: { sourceUserId: string } }) =>
+      ownerships.find((row) => row.sourceUserId === where.sourceUserId) ?? null,
+  );
+  const findManyOwnerships = vi.fn(async ({ where }: OwnershipFilter) =>
+    ownerships.filter((row) => {
+      if (row.state !== where.state) return false;
+      if (typeof where.readerUserId === "string") {
+        if (row.readerUserId !== where.readerUserId) return false;
+      } else if (
+        where.readerUserId &&
+        "in" in where.readerUserId &&
+        (!row.readerUserId || !where.readerUserId.in.includes(row.readerUserId))
+      ) {
+        return false;
+      } else if (
+        where.readerUserId &&
+        "not" in where.readerUserId &&
+        row.readerUserId === null
+      ) {
+        return false;
+      }
+      if (
+        where.sourceUserId &&
+        !where.sourceUserId.in.includes(row.sourceUserId)
+      ) {
+        return false;
+      }
+      return true;
+    }),
+  );
   const db = {
     user: {
-      findUnique: vi.fn(async (input: { where: { id: string } }) => findUser(input)),
+      findUnique: findUniqueUser,
       findUniqueOrThrow: vi.fn(async (input: { where: { id: string } }) => {
         const row = findUser(input);
         if (!row) throw new Error("Missing synthetic account");
         return row;
       }),
-      findMany: vi.fn(async ({ where }: UserFilter) => users.filter((row) =>
-        (!where.id || where.id.in.includes(row.id)) &&
-        (where.mergedIntoId.in ? row.mergedIntoId !== null && where.mergedIntoId.in.includes(row.mergedIntoId) : row.mergedIntoId !== null) &&
-        (where.recoveryVoidedAt !== null || !row.recoveryVoidedAt),
-      ).sort((a, b) => a.id.localeCompare(b.id))),
+      findMany: findManyUsers,
     },
     retiredHistoryOwnership: {
-      findUnique: vi.fn(async ({ where }: { where: { sourceUserId: string } }) => ownerships.find((row) => row.sourceUserId === where.sourceUserId) ?? null),
-      findMany: vi.fn(async ({ where }: OwnershipFilter) => ownerships.filter((row) => row.readerUserId === where.readerUserId && row.state === where.state)),
+      findUnique: findUniqueOwnership,
+      findMany: findManyOwnerships,
     },
     policyAcceptance: { findFirst: policy },
     patrol: { findFirst: latestPatrol }, patrolCreditWindow: { findFirst: window },
@@ -51,7 +116,20 @@ function fixture() {
     if (old) Object.assign(old, { readerUserId, state, revision: old.revision + 1 });
     else ownerships.push({ sourceUserId, readerUserId, state, revision: 1 });
   };
-  return { tx: db as unknown as TransactionDb, users, ownerships, assign, policy, window };
+  return {
+    tx: db as unknown as TransactionDb,
+    users,
+    ownerships,
+    assign,
+    policy,
+    window,
+    spies: {
+      findUniqueUser,
+      findManyUsers,
+      findUniqueOwnership,
+      findManyOwnerships,
+    },
+  };
 }
 
 it("reads exact terminal-reader backfill while withholding access to retired callers", async () => {
@@ -177,4 +255,29 @@ it("separates displayed corrected signatures from current consent eligibility", 
   expect(policy).toHaveBeenLastCalledWith({ where: { userId: { in: ["C"] }, slug: "tutee-policy", revision: "reviewed-revision" }, orderBy: { acceptedAt: "desc" } });
   assign("B", null, "QUARANTINED");
   expect(await accountPolicyIds(tx, "D")).toEqual(["D", "A"]);
+});
+
+it("batches account history and reader lookups with parity and O(1) queries", async () => {
+  const { tx, assign, users, spies } = fixture();
+  assign("B", "C");
+  users.find((row) => row.id === "unrelated")!.recoveryVoidedAt = new Date(
+    "2026-11-04T00:00:00Z",
+  );
+  const allIds = ["D", "C", "B", "A", "unrelated", "missing", "D"];
+
+  const batchedHistory = await accountHistoryIdsBatch(tx, allIds);
+  const batchedReaders = await accountHistoryReaderIdsBatch(tx, allIds);
+
+  // Constant query count (no N+1 per user).
+  expect(spies.findUniqueUser).not.toHaveBeenCalled();
+  expect(spies.findUniqueOwnership).not.toHaveBeenCalled();
+  expect(spies.findManyUsers.mock.calls.length).toBeLessThanOrEqual(4);
+  expect(spies.findManyOwnerships.mock.calls.length).toBeLessThanOrEqual(2);
+
+  for (const id of new Set(allIds)) {
+    expect(batchedHistory.get(id)).toEqual(await accountHistoryIds(tx, id));
+    expect(batchedReaders.get(id)).toEqual(
+      await accountHistoryReaderId(tx, id),
+    );
+  }
 });

@@ -2065,6 +2065,7 @@ export const tutorRouter = createTRPCRouter({
       z.object({
         applicationId: z.string().min(1),
         interviewAt: z.coerce.date().nullable(),
+        expectedUpdatedAt: z.coerce.date().optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -2099,13 +2100,30 @@ export const tutorRouter = createTRPCRouter({
         }
         const application = await tx.tutorApplication.findUniqueOrThrow({
           where: { id: input.applicationId },
-          select: { status: true, invalidatedAt: true },
+          select: { status: true, invalidatedAt: true, updatedAt: true },
         });
         assertRequestProcessable(application);
         if (application.status === "RECALLED")
           throw new TRPCError({
             code: "CONFLICT",
             message: "This qualification request was recalled.",
+          });
+        if (
+          application.status === "ACCEPTED" ||
+          application.status === "REJECTED"
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This interview is closed.",
+          });
+        if (
+          input.expectedUpdatedAt &&
+          application.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This interview changed since you loaded it. Reload and try again.",
           });
         const updated = await tx.tutorApplication.update({
           where: { id: input.applicationId },
@@ -2170,7 +2188,7 @@ export const tutorRouter = createTRPCRouter({
             code: "CONFLICT",
             message: "This interview is closed.",
           });
-        await assertFeatureEnabled(ctx.db, "INTERVIEWS");
+        await assertFeatureEnabled(tx, "INTERVIEWS");
         const assignment = await tx.interviewAssignment.findUnique({
           where: {
             applicationId_tutorId: {
