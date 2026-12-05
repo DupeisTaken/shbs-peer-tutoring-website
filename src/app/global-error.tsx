@@ -1,14 +1,30 @@
 "use client";
 
-import Link from "next/link";
+import { useEffect } from "react";
 
-/** Standalone root-layout safety net; renders without relying on providers or stylesheets. */
+function sanitizeDigest(digest: unknown): string | null {
+  if (typeof digest !== "string") return null;
+  const trimmed = digest.trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, 64);
+}
+
+/** Standalone root-layout safety net; renders without relying on providers, router context, or stylesheets. */
 export default function GlobalError({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const digest = sanitizeDigest(error?.digest);
+
+  useEffect(() => {
+    if (digest) {
+      console.error("[GlobalError]", { digest });
+    }
+  }, [digest]);
+
   return (
     <html lang="en">
       <body
@@ -24,7 +40,6 @@ export default function GlobalError({
         }}
       >
         <main
-          role="alert"
           style={{
             maxWidth: "440px",
             width: "100%",
@@ -34,13 +49,42 @@ export default function GlobalError({
             padding: "24px",
           }}
         >
-          <h1 style={{ margin: "0 0 8px", fontSize: "20px", fontWeight: 700 }}>
-            Something Went Wrong
-          </h1>
-          <p style={{ margin: "0 0 16px", fontSize: "14px", color: "#475569" }}>
-            We could not load this page. Try again or return to the home page.
-          </p>
-          <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+          <div role="alert">
+            <h1
+              style={{ margin: "0 0 8px", fontSize: "20px", fontWeight: 700 }}
+            >
+              Something Went Wrong
+            </h1>
+            <p
+              style={{
+                margin: "0 0 12px",
+                fontSize: "14px",
+                color: "#475569",
+              }}
+            >
+              We could not load this page. Try again or return to the home page.
+            </p>
+            {digest && (
+              <p
+                style={{
+                  margin: "0 0 16px",
+                  fontSize: "12px",
+                  fontFamily: "ui-monospace, SFMono-Regular, monospace",
+                  color: "#64748b",
+                }}
+              >
+                {digest}
+              </p>
+            )}
+          </div>
+          <div
+            style={{
+              display: "flex",
+              gap: "10px",
+              flexWrap: "wrap",
+              marginTop: "16px",
+            }}
+          >
             <button
               type="button"
               onClick={() => reset()}
@@ -57,7 +101,8 @@ export default function GlobalError({
             >
               Try again
             </button>
-            <Link
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- root error boundary must not depend on Next router context */}
+            <a
               href="/"
               style={{
                 minHeight: "44px",
@@ -73,7 +118,7 @@ export default function GlobalError({
               }}
             >
               Home
-            </Link>
+            </a>
           </div>
         </main>
       </body>

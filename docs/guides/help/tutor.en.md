@@ -33,11 +33,11 @@ Open: `/dashboard`
 
 ### Walkthrough
 
-1. **Check activation and policy notices** Open Enter Tutor Page. If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.
+1. **Check activation and policy notices** Open Tutor from the top-bar workspace switcher (or visit /dashboard). If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.
 
    Look for: Participation notice, Needs Attention and workspace panels
 
-2. **Use the four task panels** Schedule holds dated tutoring, interviews and meetings. Pairings holds recurring assignments. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local panels retains visited editors during the visit.
+2. **Use the workspace tabs** Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Admin/Head interview chairs also see an Interview Chair tab for scheduling interviews, reviewing panel votes and recording final decisions. Switching these local tabs retains visited editors during the visit.
 
 3. **Follow Needs Attention** Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.
 
@@ -409,9 +409,9 @@ Open: `/dashboard`
 
    Look for: Announcements above the tutor workspace
 
-2. **Inspect the shared room schedule** Use the shared room-schedule view in the tutor workspace to read planned public room commitments. Read the exact time and room details, and close the reader when finished. It does not display private interview evidence or reserve a room for you.
+2. **Inspect the shared room schedule** In the Schedule tab of your Tutor workspace, expand the Room Schedule section (#room-schedule) to read planned public room commitments. Read the exact time and room details, and collapse the disclosure when finished. It does not display private interview evidence or reserve a room for you.
 
-   Look for: Shared room schedule beside pairing tools when offered
+   Look for: Shared Room Schedule disclosure in the Schedule tab
 
 3. **Read your learners' standing** When discipline history is available, expand a tutee's timeline to inspect card color, date and pending/valid outcome. Tutors see standing and outcomes, never the private card reasons. Request new cards only through the relevant attendance form with an actual reason.
 
