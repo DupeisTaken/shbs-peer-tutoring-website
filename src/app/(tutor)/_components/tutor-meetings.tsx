@@ -172,7 +172,9 @@ export function useTutorMeetingController() {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [openId, setOpenId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
-  const [syncFailed, setSyncFailed] = useState(false);
+  const [syncFailureKind, setSyncFailureKind] = useState<
+    "saved" | "conflict" | null
+  >(null);
   const admitted = useRef<string | null>(null);
   const [lastAction, setLastAction] = useState<"excuse" | "cancel" | null>(
     null,
@@ -189,10 +191,21 @@ export function useTutorMeetingController() {
     setSyncing(true);
     try {
       await refresh();
-      setSyncFailed(false);
+      setSyncFailureKind(null);
       admitted.current = null;
     } catch {
-      setSyncFailed(true);
+      setSyncFailureKind("saved");
+    } finally {
+      setSyncing(false);
+    }
+  };
+  const refreshAfterConflict = async () => {
+    setSyncing(true);
+    try {
+      await refresh();
+      setSyncFailureKind(null);
+    } catch {
+      setSyncFailureKind("conflict");
     } finally {
       setSyncing(false);
     }
@@ -208,9 +221,7 @@ export function useTutorMeetingController() {
       admitted.current = null;
       if (err?.data?.code === "CONFLICT") {
         setOpenId(null);
-        void refresh().catch(() => {
-          setSyncFailed(true);
-        });
+        void refreshAfterConflict();
       }
     },
   });
@@ -219,12 +230,11 @@ export function useTutorMeetingController() {
     onError: (err) => {
       admitted.current = null;
       if (err?.data?.code === "CONFLICT") {
-        void refresh().catch(() => {
-          setSyncFailed(true);
-        });
+        void refreshAfterConflict();
       }
     },
   });
+  const syncFailed = syncFailureKind !== null;
   const pending = !!excuse.isPending || !!cancel.isPending || syncing;
   const feedback =
     lastAction === "excuse" ? excuse : lastAction === "cancel" ? cancel : null;
@@ -404,7 +414,7 @@ export function useTutorMeetingController() {
           {feedback.error.message}
         </p>
       )}
-      {syncFailed && (
+      {syncFailureKind === "saved" && (
         <p role="alert" className="text-sm text-red-600">
           {t("sessionPlanning.savedRefreshFailed")}{" "}
           <button
@@ -412,6 +422,19 @@ export function useTutorMeetingController() {
             className="btn-secondary btn-sm"
             disabled={syncing}
             onClick={() => void synchronize()}
+          >
+            {t("tutor.tasks.retry")}
+          </button>
+        </p>
+      )}
+      {syncFailureKind === "conflict" && (
+        <p role="alert" className="text-sm text-red-600">
+          {t("participantRecovery.refreshFailed")}{" "}
+          <button
+            type="button"
+            className="btn-secondary btn-sm"
+            disabled={syncing}
+            onClick={() => void refreshAfterConflict()}
           >
             {t("tutor.tasks.retry")}
           </button>

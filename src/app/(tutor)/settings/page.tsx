@@ -4,7 +4,10 @@ import {
   PASSWORD_MAX_LENGTH,
 } from "~/lib/password-contract";
 import { CodeInput } from "~/app/_components/ui/code-field";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
   useNameFieldPresentation,
@@ -34,7 +37,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { SYMBOLS } from "~/lib/symbols";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { SchoolDepartureAction } from "~/app/_components/school-departure";
 import { AcademicPanel } from "~/app/_components/academic-profile";
 import { ProfilePolicyError } from "~/app/_components/profile-policy";
@@ -91,7 +94,7 @@ export default function SettingsPage() {
   const utils = api.useUtils();
   const queryClient = useQueryClient();
   const [section, setSection] = useState<TutorSettingsSection>("profile");
-  const [profileDenied, setProfileDenied] = useState(false);
+  const [profileDeniedState, setProfileDeniedState] = useState(false);
 
   useEffect(() => {
     const syncHash = () => {
@@ -111,7 +114,7 @@ export default function SettingsPage() {
     return () => window.removeEventListener("hashchange", syncHash);
   }, []);
   const profile = api.tutor.myProfile.useQuery(undefined, {
-    enabled: !profileDenied,
+    enabled: !profileDeniedState,
   });
   const me = api.tutor.me.useQuery();
   const statusReq = api.tutor.myStatusRequest.useQuery();
@@ -126,21 +129,32 @@ export default function SettingsPage() {
   const [profileReloading, setProfileReloading] = useState(false);
   const [profileCommitted, setProfileCommitted] = useState(false);
   const [profileSyncError, setProfileSyncError] = useState(false);
-  const deniedNow =
-    profile.error?.data?.code === "FORBIDDEN" ||
-    profile.error?.data?.code === "UNAUTHORIZED";
+  const profileQueryKey = trpcQueryKey(api.tutor.myProfile, [
+    "tutor",
+    "myProfile",
+  ]);
+  const profileDenied = useSessionAccessDenied({
+    ...profile,
+    denialKey: "tutor-settings-profile",
+    queryKey: profileQueryKey,
+  });
+  if (profileDeniedState !== profileDenied)
+    setProfileDeniedState(profileDenied);
   useSessionPageScroll({
     id: "tutor-settings-v1",
     ready: !!profile.data && !!me.data,
-    enabled: !profileDenied && !deniedNow,
+    enabled: !profileDenied,
   });
-  // Denial is part of the rendered read state, while eviction synchronizes the
-  // external cache once per episode. Only explicit successful recovery clears it.
-  if (deniedNow && !profileDenied) setProfileDenied(true);
+  const denialEvicted = useRef(false);
   useEffect(() => {
-    if (!profileDenied) return;
+    if (!profileDenied) {
+      denialEvicted.current = false;
+      return;
+    }
+    if (denialEvicted.current) return;
+    denialEvicted.current = true;
     queryClient.removeQueries({
-      queryKey: getQueryKey(api.tutor.myProfile, undefined, "query"),
+      queryKey: trpcQueryKey(api.tutor.myProfile, ["tutor", "myProfile"]),
     });
   }, [profileDenied, queryClient]);
 
@@ -215,7 +229,6 @@ export default function SettingsPage() {
   }
   const profileBlocked =
     profileDenied ||
-    deniedNow ||
     !profile.data ||
     !!profile.error ||
     profileCommitted ||
@@ -236,7 +249,6 @@ export default function SettingsPage() {
         staleTime: 0,
       });
       adoptProfile(snapshot);
-      setProfileDenied(false);
       setProfileCommitted(false);
       setProfileSyncError(false);
     } catch {
@@ -260,7 +272,6 @@ export default function SettingsPage() {
         staleTime: 0,
       });
       adoptProfile(snapshot);
-      setProfileDenied(false);
       updateProfile.reset();
       setProfileSyncError(false);
     } catch {
@@ -516,9 +527,9 @@ export default function SettingsPage() {
         <div hidden={section !== "profile"} className="space-y-6">
           {/* Profile */}
           <section className="card overflow-hidden">
-            {(profileDenied || deniedNow || !profile.data || profile.error) && (
+            {(profileDenied || !profile.data || profile.error) && (
               <div className="px-5 py-5 sm:px-6">
-                {profileDenied || deniedNow ? (
+                {profileDenied ? (
                   <StatePanel
                     kind="denied"
                     title={recovery("accessDenied")}
@@ -549,7 +560,7 @@ export default function SettingsPage() {
                 )}
               </div>
             )}
-            {profile.data && !profileDenied && !deniedNow && (
+            {profile.data && !profileDenied && (
               <>
                 <div className="from-accent-50 bg-gradient-to-br to-white px-5 py-5 sm:px-6">
                   <div className="flex items-start gap-4">

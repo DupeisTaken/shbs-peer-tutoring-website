@@ -3,9 +3,10 @@
 import { useFormatter, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
 
 import { api } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { NativeDisclosureIcon } from "~/app/_components/icons";
 import { Button } from "~/app/_components/ui/button";
@@ -23,33 +24,32 @@ export function TutorDiscipline() {
   const t = useTranslations();
   const recovery = useTranslations("participantRecovery");
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [deniedState, setDeniedState] = useState(false);
   const discipline = api.tutor.myTuteeDiscipline.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !deniedState,
   });
-  const authorizationDenied =
-    discipline.error?.data?.code === "FORBIDDEN" ||
-    discipline.error?.data?.code === "UNAUTHORIZED";
-  // Query evidence owns the privacy latch; cache eviction remains an external
-  // effect and cannot make a later transport error reveal cached discipline.
-  if (authorizationDenied && !denied) setDenied(true);
-  else if (
-    denied &&
-    !authorizationDenied &&
-    discipline.isSuccess &&
-    !discipline.isFetching
-  )
-    setDenied(false);
+  const denied = useSessionAccessDenied({
+    ...discipline,
+    denialKey: "tutor-discipline",
+    queryKey: trpcQueryKey(api.tutor.myTuteeDiscipline, [
+      "tutor",
+      "myTuteeDiscipline",
+    ]),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
   useEffect(() => {
-    if (!authorizationDenied) return;
+    if (!denied) return;
     queryClient.removeQueries({
-      queryKey: getQueryKey(api.tutor.myTuteeDiscipline, undefined, "query"),
+      queryKey: trpcQueryKey(api.tutor.myTuteeDiscipline, [
+        "tutor",
+        "myTuteeDiscipline",
+      ]),
     });
-  }, [authorizationDenied, queryClient]);
+  }, [denied, queryClient]);
   const retry = () => {
     void discipline.refetch();
   };
-  if (denied || authorizationDenied)
+  if (denied)
     return (
       <StatePanel
         kind="denied"

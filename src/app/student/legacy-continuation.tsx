@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
+import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button } from "~/app/_components/ui/button";
 import { Modal } from "~/app/_components/ui/modal";
 import {
@@ -31,9 +32,23 @@ type Attempt = {
   signatureName: string;
 };
 type Review = { snapshot: Snapshot; candidates: Candidate[] };
+function errorCode(error: unknown): string | undefined {
+  return (error as { data?: { code?: string } } | null)?.data?.code;
+}
 function accessDenied(error: unknown) {
-  const code = (error as { data?: { code?: string } } | null)?.data?.code;
+  const code = errorCode(error);
   return code === "FORBIDDEN" || code === "UNAUTHORIZED";
+}
+function isDefiniteServerRejection(error: unknown) {
+  const code = errorCode(error);
+  return (
+    code === "BAD_REQUEST" ||
+    code === "CONFLICT" ||
+    code === "PRECONDITION_FAILED" ||
+    code === "NOT_FOUND" ||
+    code === "UNPROCESSABLE_CONTENT" ||
+    code === "TOO_MANY_REQUESTS"
+  );
 }
 
 /** The selection is a draft, not enrollment. Keep one exact attempt through an
@@ -44,12 +59,14 @@ export function LegacyContinuation() {
   const { APP_TITLE } = useBranding();
   const utils = api.useUtils();
   const cache = useQueryClient();
+  const [deniedState, setDeniedState] = useState(false);
   const query = api.studentWorkflow.continuationStatus.useQuery(
     { locale },
     {
+      enabled: !deniedState,
       refetchOnMount: "always",
       refetchOnWindowFocus: "always",
-      refetchInterval: 15_000,
+      refetchInterval: deniedState ? false : 15_000,
       retry: false,
     },
   );
@@ -63,11 +80,35 @@ export function LegacyContinuation() {
   const [held, setHeld] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const [revoked, setRevoked] = useState(false);
+  const [mutationDenied, setMutationDenied] = useState<unknown>(null);
   const admitted = useRef(false);
   const attempt = useRef<Attempt | null>(null);
   const generation = useRef(0);
-  const denied = accessDenied(query.error);
+  const denied = useSessionAccessDenied(
+    {
+      ...query,
+      denialKey: "legacy-continuation-status",
+      queryKey: trpcQueryKey(
+        api.studentWorkflow.continuationStatus,
+        ["studentWorkflow", "continuationStatus"],
+        { locale },
+      ),
+    },
+    {
+      error: mutationDenied,
+      isSuccess: !mutationDenied && !!query.isSuccess && !query.error,
+      isFetching: query.isFetching,
+    },
+  );
+  if (deniedState !== denied) {
+    setDeniedState(denied);
+    if (denied) {
+      setReview(null);
+      setSelected([]);
+      setAgreedRevision(null);
+      setSignature("");
+    }
+  }
   const serverAnchor = query.data?.serverNow?.getTime();
   const expiresAtMs = query.data?.expiresAt?.getTime();
   const [clock, setClock] = useState({ anchor: serverAnchor, elapsed: 0 });
@@ -86,50 +127,47 @@ export function LegacyContinuation() {
     }, 1_000);
     return () => clearInterval(timer);
   }, [serverAnchor, expiresAtMs]);
-  const conceal = useCallback(() => {
-    generation.current += 1;
-    setRevoked(true);
-    setReview(null);
-    setSelected([]);
-    setAgreedRevision(null);
-    setSignature("");
-    cache.removeQueries({
-      queryKey: getQueryKey(
-        api.studentWorkflow.continuationStatus,
-        { locale },
-        "query",
-      ),
-    });
-    cache.removeQueries({
-      queryKey: getQueryKey(api.studentWorkflow.continuationReceipt),
-    });
-  }, [cache, locale]);
-  const recovered = !!query.isSuccess && !query.isFetching && !query.error;
-  const [authority, setAuthority] = useState({ denied: false, recovered: false });
-  if (authority.denied !== denied || authority.recovered !== recovered) {
-    setAuthority({ denied, recovered });
-    if (denied) {
-      setRevoked(true);
+  const conceal = useCallback(
+    (error?: unknown) => {
+      generation.current += 1;
+      setMutationDenied(error ?? { data: { code: "FORBIDDEN" } });
       setReview(null);
       setSelected([]);
       setAgreedRevision(null);
       setSignature("");
-    } else if (recovered) setRevoked(false);
-  }
+      cache.removeQueries({
+        queryKey: trpcQueryKey(
+          api.studentWorkflow.continuationStatus,
+          ["studentWorkflow", "continuationStatus"],
+          { locale },
+        ),
+      });
+      cache.removeQueries({
+        queryKey: trpcProcedureKey(
+          api.studentWorkflow.continuationReceipt,
+          ["studentWorkflow", "continuationReceipt"],
+        ),
+      });
+    },
+    [cache, locale],
+  );
   useEffect(() => {
     if (!denied) return;
     // Invalidate callbacks from reads/writes admitted before access was revoked.
     // Retain the attempt and receipt: after recovery they permit reads only.
     generation.current += 1;
     cache.removeQueries({
-      queryKey: getQueryKey(
+      queryKey: trpcQueryKey(
         api.studentWorkflow.continuationStatus,
+        ["studentWorkflow", "continuationStatus"],
         { locale },
-        "query",
       ),
     });
     cache.removeQueries({
-      queryKey: getQueryKey(api.studentWorkflow.continuationReceipt),
+      queryKey: trpcProcedureKey(
+        api.studentWorkflow.continuationReceipt,
+        ["studentWorkflow", "continuationReceipt"],
+      ),
     });
   }, [denied, cache, locale]);
 
@@ -137,7 +175,7 @@ export function LegacyContinuation() {
   const now =
     (serverAnchor ?? 0) + (clock.anchor === serverAnchor ? clock.elapsed : 0);
   const expired = !!data?.expiresAt && now >= data.expiresAt.getTime();
-  const readBlocked = !data || !!query.error || revoked || denied;
+  const readBlocked = !data || !!query.error || denied;
   const status = expired ? "expired" : data?.status;
   const suppressed = !!data?.hasFreshRequest || status === "expired";
   const [previousSuppressed, setPreviousSuppressed] = useState(suppressed);
@@ -271,6 +309,24 @@ export function LegacyContinuation() {
       setRefreshFailed(true);
     }
   };
+  const rejectionMessage = (error: unknown) => {
+    const raw = error instanceof Error ? error.message : "";
+    switch (raw) {
+      case "CONTINUATION_CHANGED":
+        return t("stale");
+      case "CONTINUATION_WINDOW_CLOSED":
+      case "CONTINUATION_REQUEST_EXPIRED":
+        return t("status.expired");
+      case "CONTINUATION_DETAILS_REQUIRED":
+        return t("missingDetails");
+      case "CONTINUATION_SUBJECT_UNAVAILABLE":
+        return t("reasons.subjectUnavailable");
+      case "CONTINUATION_SUBJECT_LIMIT":
+        return t("tooManySubjects");
+      default:
+        return raw || t("notSubmitted");
+    }
+  };
   const submit = async () => {
     if (!review?.snapshot.policy) return;
     if (
@@ -299,8 +355,16 @@ export function LegacyContinuation() {
       await accept(await join.mutateAsync(captured), ownGeneration);
     } catch (error) {
       if (ownGeneration === generation.current) {
-        if (accessDenied(error)) conceal();
-        else setFailure(t("uncertain"));
+        if (accessDenied(error)) conceal(error);
+        else if (isDefiniteServerRejection(error)) {
+          // A definite 4xx rejection committed nothing; release the attempt lock
+          // so the user can adjust their draft or reload without a false receipt check.
+          attempt.current = null;
+          setHeld(false);
+          setFailure(rejectionMessage(error));
+        } else {
+          setFailure(t("uncertain"));
+        }
       }
     } finally {
       admitted.current = false;
@@ -308,7 +372,7 @@ export function LegacyContinuation() {
     }
   };
   const recoverAttempt = async () => {
-    if (admitted.current || !attempt.current || denied || revoked) return;
+    if (admitted.current || !attempt.current || denied) return;
     admitted.current = true;
     const ownGeneration = generation.current;
     setBusy(true);
@@ -325,7 +389,7 @@ export function LegacyContinuation() {
       }
     } catch (error) {
       if (ownGeneration === generation.current) {
-        if (accessDenied(error)) conceal();
+        if (accessDenied(error)) conceal(error);
         else setFailure(t("recoveryFailed"));
       }
     } finally {
@@ -359,7 +423,7 @@ export function LegacyContinuation() {
       onRetry={() => void query.refetch()}
     />
   );
-  if (denied || revoked)
+  if (denied)
     return (
       <StatePanel
         kind="denied"
@@ -367,7 +431,10 @@ export function LegacyContinuation() {
         action={
           <Button
             disabled={query.isFetching}
-            onClick={() => void query.refetch()}
+            onClick={() => {
+              setMutationDenied(null);
+              void query.refetch();
+            }}
           >
             {t("retry")}
           </Button>

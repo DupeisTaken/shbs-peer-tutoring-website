@@ -368,6 +368,24 @@ it("shows no time warning before planned end and opens an Edit/Submit confirmati
   expect(mocks.mutate).toHaveBeenCalledTimes(1);
 });
 
+it("marks Ratings as optional when no tutee is marked PRESENT and required when at least one is PRESENT", () => {
+  render(tree());
+  const ratingsLegend = screen
+    .getByText("tutor.attendance.ratings")
+    .closest("legend")!;
+  expect(ratingsLegend.textContent).toContain("required");
+
+  const tuteeSelect = screen.getByLabelText<HTMLSelectElement>(
+    "Remaining Learner tutor.attendance.tuteeAttendance",
+  );
+  fireEvent.change(tuteeSelect, { target: { value: "UNEXCUSED_ABSENT" } });
+  expect(ratingsLegend.textContent).toContain("optional");
+  expect(ratingsLegend.textContent).not.toContain("required");
+
+  fireEvent.change(tuteeSelect, { target: { value: "PRESENT" } });
+  expect(ratingsLegend.textContent).toContain("required");
+});
+
 it("prompts via Edit/Submit popup when the tutor edits the time to an odd hour", async () => {
   render(tree());
   for (const name of [

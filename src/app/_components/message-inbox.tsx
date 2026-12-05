@@ -1,22 +1,21 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { MAX_MESSAGE_RECIPIENTS, type MessageGroup } from "~/lib/messaging";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { Pager } from "./student-portal";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { focusVisibleContext } from "./focus-visible-context";
 import { ProfileDialog } from "./profile-dialog";
 import {
+  useSessionAccessDenied,
   useSessionPageScroll,
   useSessionViewState,
 } from "./session-view-state";
-import {
-  viewAccessDenied,
-  viewPage,
-  viewSearch,
-} from "~/lib/session-view-state";
+import { viewPage, viewSearch } from "~/lib/session-view-state";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 
 type Contact = {
@@ -60,8 +59,11 @@ export function MessageInbox({
   const planning = useTranslations("sessionPlanning");
   const recovery = useTranslations("participantRecovery");
   const roleLabel = useTranslations("admin.users.roles");
+  const queryClient = useContext(QueryClientContext);
   const [accessLost, setAccessLost] = useState(false);
   const [recoveringScope, setRecoveringScope] = useState(false);
+  const [sendRefreshFailed, setSendRefreshFailed] = useState(false);
+  const [refreshingSent, setRefreshingSent] = useState(false);
   const scopeRecoveryAdmission = useRef(false);
   // Only the visible list/search choices persist; recipients, body, reply drafts
   // and accepted-operation keys keep their existing private mounted lifetime.
@@ -103,30 +105,87 @@ export function MessageInbox({
         usable ? null : composerContext.current,
       );
   }, [focusRequest]);
-  const contacts = api.messaging.recipients.useQuery({
+  const contactsInput = {
     search,
     page: contactPage,
     sessionCohortId,
+  };
+  const inboxInput = { page, sessionCohortId };
+  const contacts = api.messaging.recipients.useQuery(contactsInput, {
+    enabled: !accessLost,
   });
-  const permission = api.messaging.permission.useQuery();
-  const inbox = api.messaging.inbox.useQuery(
-    { page, sessionCohortId },
-    { refetchInterval: 30000, refetchIntervalInBackground: false },
-  );
-  const readDenied = [contacts, inbox, permission].some((query) =>
-    viewAccessDenied(query.error),
+  const permission = api.messaging.permission.useQuery(undefined, {
+    enabled: !accessLost,
+  });
+  const inbox = api.messaging.inboxPage.useQuery(inboxInput, {
+    enabled: !accessLost,
+    refetchInterval: accessLost ? false : 30000,
+    refetchIntervalInBackground: false,
+  });
+  const accessDenied = useSessionAccessDenied(
+    {
+      ...contacts,
+      denialKey: "messaging-recipients",
+      queryKey: trpcQueryKey(
+        api.messaging.recipients,
+        ["messaging", "recipients"],
+        contactsInput,
+      ),
+    },
+    {
+      ...inbox,
+      denialKey: "messaging-inbox",
+      queryKey: trpcQueryKey(
+        api.messaging.inboxPage,
+        ["messaging", "inboxPage"],
+        inboxInput,
+      ),
+    },
+    {
+      ...permission,
+      denialKey: "messaging-permission",
+      queryKey: trpcQueryKey(api.messaging.permission, [
+        "messaging",
+        "permission",
+      ]),
+    },
   );
   // Cached private content is concealed before commit. Only the explicit complete
   // read recovery below releases this latch; cached sibling success cannot do so.
-  if (readDenied && !accessLost) setAccessLost(true);
-  const concealScope = readDenied || accessLost;
+  if (accessDenied && !accessLost) {
+    setAccessLost(true);
+    setSendRefreshFailed(false);
+  }
+  const concealScope = accessDenied || accessLost;
+  useEffect(() => {
+    if (!concealScope) return;
+    queryClient?.removeQueries({
+      queryKey: trpcProcedureKey(api.messaging.recipients, [
+        "messaging",
+        "recipients",
+      ]),
+    });
+    queryClient?.removeQueries({
+      queryKey: trpcProcedureKey(api.messaging.inboxPage, [
+        "messaging",
+        "inboxPage",
+      ]),
+    });
+    queryClient?.removeQueries({
+      queryKey: trpcProcedureKey(api.messaging.permission, [
+        "messaging",
+        "permission",
+      ]),
+    });
+  }, [concealScope, queryClient]);
   async function recoverScope() {
     if (scopeRecoveryAdmission.current) return;
     scopeRecoveryAdmission.current = true;
     setRecoveringScope(true);
     try {
-      // Cached sibling success is not fresh authority. Keep the whole scoped
-      // composer concealed until every enabled private read has completed again.
+      // Cached sibling success is not fresh authority. Refetch every owned private
+      // read; restricted cohort participants still recover out of accessDenied so
+      // they see the explicit restricted notice instead of looping in denial.
       await settleRefreshes([
         async () => {
           const result = await contacts.refetch({ throwOnError: true });
@@ -138,9 +197,7 @@ export function MessageInbox({
         },
         async () => {
           const result = await permission.refetch({ throwOnError: true });
-          // A general send restriction still permits reading historical mail.
-          if (!result.data || (sessionCohortId && result.data.restricted))
-            throw new Error("Messaging unavailable");
+          if (!result.data) throw new Error("Messaging unavailable");
         },
       ]);
       setAccessLost(false);
@@ -157,6 +214,18 @@ export function MessageInbox({
     ready: !!contacts.data && !!inbox.data,
     enabled: !dialog && !concealScope,
   });
+  const refreshAfterSend = async () => {
+    setRefreshingSent(true);
+    try {
+      const result = await inbox.refetch({ throwOnError: true });
+      if (result.error || !result.data) throw new Error("Inbox refresh failed");
+      setSendRefreshFailed(false);
+    } catch {
+      setSendRefreshFailed(true);
+    } finally {
+      setRefreshingSent(false);
+    }
+  };
   const send = api.messaging.send.useMutation({
     onSuccess: async () => {
       if (replyTo) replyDrafts.current.delete(replyTo.id);
@@ -165,7 +234,7 @@ export function MessageInbox({
       setReplyTo(null);
       previousDraft.current = null;
       try {
-        await inbox.refetch();
+        await refreshAfterSend();
       } finally {
         sendAdmission.current = false;
       }
@@ -488,6 +557,23 @@ export function MessageInbox({
               {m("sentCount", { count: send.data.count })}
             </p>
           )}
+          {sendRefreshFailed && (
+            <InlineNotice
+              tone="warning"
+              announcement="alert"
+              action={
+                <Button
+                  size="compact"
+                  disabled={refreshingSent}
+                  onClick={() => void refreshAfterSend()}
+                >
+                  {m("retry")}
+                </Button>
+              }
+            >
+              {planning("savedRefreshFailed")}
+            </InlineNotice>
+          )}
           {send.error && <p role="alert">{send.error.message}</p>}
         </form>
         <section className="min-w-0 space-y-4" aria-label={m("inbox")}>
@@ -508,10 +594,10 @@ export function MessageInbox({
               }
             />
           )}
-          {inbox.data?.length === 0 && (
+          {inbox.data?.rows.length === 0 && (
             <p className="card muted p-6">{t("empty")}</p>
           )}
-          {inbox.data?.map((msg) => (
+          {inbox.data?.rows.map((msg) => (
             <article
               className={`card min-w-0 p-5 ${msg.incoming && !msg.readAt ? "border-l-accent-500 border-l-4" : ""}`}
               key={msg.id}
@@ -570,7 +656,7 @@ export function MessageInbox({
             label={m("inbox")}
             page={page}
             setPage={setPage}
-            more={inbox.data?.length === 30}
+            more={!!inbox.data?.more}
           />
         </section>
       </div>

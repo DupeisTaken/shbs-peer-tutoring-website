@@ -51,6 +51,20 @@ export default async function StudentPage({
       async (tx) => {
         const currentPeriod = await getActivePeriodOrNull(tx);
         const features = await getFeatures(tx);
+        const studentSettings = await tx.studentSettings.findUnique({
+          where: { id: "program" },
+          select: { shareFeedbackWithTutors: true },
+        });
+        const liveAccount = session?.user
+          ? await tx.user.findUnique({
+              where: { id: session.user.id },
+              select: {
+                role: true,
+                tutorId: true,
+                tutorAccessRevoked: true,
+              },
+            })
+          : null;
         const restriction = session?.user
           ? await readStudentSignupRestriction(
               tx,
@@ -58,13 +72,38 @@ export default async function StudentPage({
               session.user.id,
             )
           : null;
-        return { currentPeriod, features, restriction };
+        return {
+          currentPeriod,
+          features,
+          restriction,
+          liveAccount,
+          shareFeedbackWithTutors:
+            studentSettings?.shareFeedbackWithTutors ?? false,
+        };
       },
       { isolationLevel: "RepeatableRead" },
     ),
     getTranslations("workflows"),
   ]);
-  const { currentPeriod, features, restriction } = intake;
+  const {
+    currentPeriod,
+    features,
+    restriction,
+    liveAccount,
+    shareFeedbackWithTutors,
+  } = intake;
+  const isStaffSupport =
+    !!liveAccount &&
+    ["HEAD", "ADMIN", "COORDINATOR"].includes(liveAccount.role);
+  const canViewTutorSupport =
+    !!liveAccount?.tutorId &&
+    !liveAccount.tutorAccessRevoked &&
+    shareFeedbackWithTutors;
+  const feedbackHref = isStaffSupport
+    ? "/admin/student-support"
+    : canViewTutorSupport
+      ? "/student-support"
+      : "/student?view=attendance";
   const access = session?.user
     ? await accountPortalAccess(session.user.id)
     : null;
@@ -141,15 +180,7 @@ export default async function StudentPage({
               <Link href="/student?view=messages" className="btn-secondary">
                 {t("messages")}
               </Link>
-              <Link
-                href={
-                  session &&
-                  ["HEAD", "ADMIN", "COORDINATOR"].includes(session.role)
-                    ? "/admin/student-support"
-                    : "/student-support"
-                }
-                className="btn-secondary"
-              >
+              <Link href={feedbackHref} className="btn-secondary">
                 {workflows("feedback")}
               </Link>
             </div>

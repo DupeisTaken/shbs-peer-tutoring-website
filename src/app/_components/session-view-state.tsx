@@ -266,15 +266,30 @@ export function useSessionAccessDenied(...queries: SessionAccessQuery[]) {
   const bound = queries.some(
     (query) => query.queryKey !== undefined || query.denialKey !== undefined,
   );
-  const client = bound ? contextClient : undefined;
-  const receipts = client ? getSessionReadReceipts(client) : undefined;
+  const contextReceipts = contextClient
+    ? getSessionReadReceipts(contextClient)
+    : undefined;
+  const client = bound && contextReceipts ? contextClient : undefined;
+  const receipts = client ? contextReceipts : undefined;
+  const effectiveQueries =
+    bound && !contextReceipts
+      ? queries.map((query) => ({
+          ...query,
+          queryKey: undefined,
+          denialKey: undefined,
+        }))
+      : queries;
   useSyncExternalStore(
     receipts?.subscribe ?? noAccessSubscription,
     receipts?.getSnapshot ?? emptyAccessSnapshot,
     emptyAccessSnapshot,
   );
   const [authority, setAuthority] = useState(createSessionAccessAuthority);
-  const next = reconcileSessionAccessDenied(authority, queries, client);
+  const next = reconcileSessionAccessDenied(
+    authority,
+    effectiveQueries,
+    client,
+  );
   if (next !== authority) setAuthority(next);
   return next.denied;
 }

@@ -19,7 +19,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSessionAccessDenied } from "./session-view-state";
 
 import { Button } from "./ui/button";
 import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
@@ -88,7 +89,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const queryClient = useQueryClient();
   const recovery = useTranslations("participantRecovery");
   const [section, setSection] = useState<AccountSection>("profile");
-  const [identityDenied, setIdentityDenied] = useState(false);
+  const [identityDeniedState, setIdentityDeniedState] = useState(false);
 
   useEffect(() => {
     const syncHash = () => {
@@ -107,7 +108,9 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     window.addEventListener("hashchange", syncHash);
     return () => window.removeEventListener("hashchange", syncHash);
   }, []);
-  const me = api.account.me.useQuery(undefined, { enabled: !identityDenied });
+  const me = api.account.me.useQuery(undefined, {
+    enabled: !identityDeniedState,
+  });
   const features = api.program.features.useQuery();
   const email2fa = features.data?.EMAIL_2FA;
   const passwordSubmitting = useRef(false);
@@ -117,10 +120,14 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const [nameReloading, setNameReloading] = useState(false);
   const [nameCommitted, setNameCommitted] = useState(false);
   const [nameSyncError, setNameSyncError] = useState(false);
-  const deniedNow =
-    me.error?.data?.code === "FORBIDDEN" ||
-    me.error?.data?.code === "UNAUTHORIZED";
-  if (deniedNow && !identityDenied) setIdentityDenied(true);
+  const meQueryKey = trpcQueryKey(api.account.me, ["account", "me"]);
+  const identityDenied = useSessionAccessDenied({
+    ...me,
+    denialKey: "account-settings-me",
+    queryKey: meQueryKey,
+  });
+  if (identityDeniedState !== identityDenied)
+    setIdentityDeniedState(identityDenied);
   const denialEvicted = useRef(false);
   useEffect(() => {
     // Sibling academic/security owners subscribe to this query. Evict once per denial
@@ -132,7 +139,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     if (denialEvicted.current) return;
     denialEvicted.current = true;
     queryClient.removeQueries({
-      queryKey: getQueryKey(api.account.me, undefined, "query"),
+      queryKey: trpcQueryKey(api.account.me, ["account", "me"]),
     });
   }, [identityDenied, queryClient]);
   const updateName = api.account.updateName.useMutation({
@@ -187,7 +194,6 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     nameReloading ||
     nameCommitted ||
     identityDenied ||
-    deniedNow ||
     !!me.error;
   async function refreshIdentity(afterWrite = false) {
     if (nameReloading || (!afterWrite && nameSubmitting.current)) return;
@@ -208,7 +214,6 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
       )
         return;
       setDraft(null);
-      setIdentityDenied(false);
       setNameCommitted(false);
       setNameSyncError(false);
       if (!afterWrite) updateName.reset();
@@ -361,9 +366,9 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
         <div hidden={section !== "profile"} className="space-y-6">
           {/* Identity pass — the account's monogram, name, @handle (its call-sign) and role. */}
           <section className="card overflow-hidden">
-        {(identityDenied || deniedNow || !me.data || me.error) && (
+        {(identityDenied || !me.data || me.error) && (
           <div className="px-5 py-5 sm:px-6">
-            {identityDenied || deniedNow ? (
+            {identityDenied ? (
               <StatePanel
                 kind="denied"
                 title={recovery("accessDenied")}
@@ -392,7 +397,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
             )}
           </div>
         )}
-        {me.data && !identityDenied && !deniedNow && (
+        {me.data && !identityDenied && (
           <>
             <div className="from-accent-50 bg-gradient-to-br to-white px-5 py-5 sm:px-6">
               <div className="flex items-start gap-4">
@@ -424,7 +429,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                         <span className="text-slate-300" aria-hidden>
                           {SYMBOLS.dot}
                         </span>
-                        <span className="truncate text-slate-500">
+                        <span className="truncate text-slate-600">
                           {me.data.email}
                         </span>
                       </>
@@ -722,7 +727,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
               </>
             )}
             {changePassword.isSuccess && (
-              <span className="text-sm text-green-600">
+              <span className="text-sm text-green-700">
                 {t("tutor.settings.passwordChanged")}
               </span>
             )}
@@ -759,7 +764,6 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           {/* Participant badge requests cannot carry a management rank. Staff edits use Users & Roles. */}
           {me.data &&
             !identityDenied &&
-            !deniedNow &&
             accountMembership(me.data).rank === "NONE" && (
               <MembershipEditor
                 userId={me.data.id}
