@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { SummaryTable, TableActions, TableDetails } from "./summary-table";
-import { nextSort } from "../sortable";
+import { compare, nextSort } from "../sortable";
 import { pairingScheduleSortValue } from "~/lib/pairing-schedule";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
@@ -285,4 +285,16 @@ it("preserves multi-row thead sections and sorts non-finite numeric values last"
       .getAllByTestId(/^(nan|inf|low|high)$/)
       .map((row) => row.getAttribute("data-testid")),
   ).toEqual(["low", "high", "nan", "inf"]);
+});
+
+it("guards sortable compare(a, b) with Number.isFinite so NaN and non-finite numbers sort deterministically last", () => {
+  expect(compare(Number.NaN, 1)).toBeGreaterThan(0);
+  expect(compare(1, Number.NaN)).toBeLessThan(0);
+  expect(compare(Number.NaN, Number.NaN)).toBe(0);
+  expect(compare(Number.NaN, "alpha")).toBeGreaterThan(0);
+  expect(compare("alpha", Number.NaN)).toBeLessThan(0);
+  const values = [Number.NaN, 10, Number.POSITIVE_INFINITY, 2, -3, Number.NaN];
+  values.sort((a, b) => compare(a, b));
+  expect(values.slice(0, 3)).toEqual([-3, 2, 10]);
+  expect(values.slice(3).every((value) => !Number.isFinite(value))).toBe(true);
 });

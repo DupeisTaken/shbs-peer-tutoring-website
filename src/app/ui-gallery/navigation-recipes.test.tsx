@@ -57,6 +57,26 @@ it.each(["en", "zh"] as const)(
     });
     expect(currentLink.getAttribute("aria-current")).toBe("page");
 
+    // Circular ? HelpLink renders inside both the public header and workspace preview.
+    const helpLinks = screen.getAllByRole("link", {
+      name: locale === "zh" ? "帮助中心" : "Help Center",
+    });
+    expect(helpLinks.length).toBeGreaterThanOrEqual(2);
+    expect(helpLinks[0]!.className).toContain("rounded-full");
+
+    // Signed-in WorkspaceSwitcher showcase renders authorized workspace links.
+    const switcherNav = screen.getByRole("navigation", {
+      name:
+        locale === "zh"
+          ? "切换工作区（示例）"
+          : "Switch workspace (example)",
+    });
+    expect(
+      within(switcherNav).getByRole("link", {
+        name: locale === "zh" ? "管理区" : "Management",
+      }),
+    ).toBeTruthy();
+
     const contentsNav = screen.getByRole("navigation", {
       name: locale === "zh" ? "目录示例" : "Contents Example",
     });

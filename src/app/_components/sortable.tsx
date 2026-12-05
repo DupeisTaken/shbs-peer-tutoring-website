@@ -30,12 +30,19 @@ export function useSort(defaultKey = "", defaultDir: SortDir = "none"): Sort {
   };
 }
 
-/** Locale-aware comparator (numeric-aware) for use inside an array sort. */
+/** Locale-aware comparator (numeric-aware) for use inside an array sort.
+ * Non-finite numbers (`NaN`, `±Infinity`) sort deterministically last. */
 export function compare(
   a: string | number,
   b: string | number,
   locale?: string,
 ): number {
+  const aNonFinite = typeof a === "number" && !Number.isFinite(a);
+  const bNonFinite = typeof b === "number" && !Number.isFinite(b);
+  if (aNonFinite || bNonFinite) {
+    if (aNonFinite && bNonFinite) return 0;
+    return aNonFinite ? 1 : -1;
+  }
   if (typeof a === "number" && typeof b === "number") return a - b;
   return String(a).localeCompare(String(b), locale, {
     numeric: true,

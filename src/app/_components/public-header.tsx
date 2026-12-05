@@ -9,6 +9,7 @@ import { HelpLink } from "./help-link";
 import { ChevronLeftIcon } from "./icons";
 import { LanguageSwitcher } from "./language-switcher";
 import { ThemeSwitcher } from "./theme-switcher";
+import { WorkspaceHeaderFrame } from "./workspace-header-frame";
 
 /** The frame is also used by local gallery examples; production utilities keep
  * their existing preference behavior and one instance per page. */
@@ -165,11 +166,8 @@ export function PublicHeaderFrame({
     </Link>
   );
 
-  return (
-    <header
-      data-sticky-header={sticky || undefined}
-      className={`${sticky ? "sticky top-0 z-20" : ""} w-full border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-xs`}
-    >
+  const headerContent = (
+    <>
       {skipLabel ? (
         <a href={`#${skipToId}`} className="skip-link">
           {skipLabel}
@@ -251,6 +249,16 @@ export function PublicHeaderFrame({
           )}
         </div>
       </div>
+    </>
+  );
+
+  if (sticky) {
+    return <WorkspaceHeaderFrame>{headerContent}</WorkspaceHeaderFrame>;
+  }
+
+  return (
+    <header className="w-full border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-xs">
+      {headerContent}
     </header>
   );
 }

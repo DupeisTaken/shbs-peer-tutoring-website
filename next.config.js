@@ -10,6 +10,21 @@ const withNextIntl = createNextIntlPlugin();
 // Turbopack resolve that junction without copying the full dependency tree.
 const workspaceRoot = process.env.SHBS_WORKSPACE_ROOT ?? import.meta.dirname;
 
+/**
+ * Parse an explicit positive integer worker cap (`>= 1`) from `SHBS_BUILD_CPUS`.
+ * Blank, zero, negative, fractional, or non-integer values are ignored so defaults apply.
+ * @param {string | undefined} raw
+ * @returns {number | undefined}
+ */
+function parseBuildCpus(raw) {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!/^[1-9]\d*$/.test(trimmed)) return undefined;
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+const buildCpus = parseBuildCpus(process.env.SHBS_BUILD_CPUS);
+
 /** @type {import("next").NextConfig} */
 const config = {
   // Caddy owns the public security policy; omit framework identification at source too.
@@ -65,9 +80,9 @@ const config = {
     ],
   },
   turbopack: { root: workspaceRoot },
-  // Local validation can use one worker on machines that are also running the app.
+  // Local or CI validation can bound worker count with a positive integer SHBS_BUILD_CPUS.
   experimental: {
-    ...(process.env.SHBS_BUILD_CPUS === "1" ? { cpus: 1 } : {}),
+    ...(buildCpus !== undefined ? { cpus: buildCpus } : {}),
     // Read-only cache bypass for a local compiler recovery; leaves existing cache files intact.
     ...(process.env.SHBS_DISABLE_BUILD_CACHE === "1"
       ? { turbopackFileSystemCacheForBuild: false }

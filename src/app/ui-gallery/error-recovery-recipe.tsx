@@ -125,7 +125,7 @@ export function ErrorRecoveryRecipe({ locale }: { locale: "en" | "zh" }) {
         <label className="block space-y-1.5 text-sm font-medium">
           <span>{c.scenarioLabel}</span>
           <select
-            className="select control-compact field-auto-bounded [--field-min-width:14rem] lg:min-h-8 lg:py-1"
+            className="select control-compact field-auto-bounded [--field-min-width:14rem]"
             value={scenario}
             onChange={(event) => {
               setScenario(event.target.value as ErrorScenario);

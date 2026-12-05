@@ -52,9 +52,9 @@ export function SelectorRecipe({ locale }: { locale: "en" | "zh" }) {
       key: "workspaces",
       title: zh ? "工作区" : "Workspaces",
       items: [
-        { id: "management", label: zh ? "管理后台" : "Management" },
-        { id: "tutor", label: zh ? "辅导伙伴工作区" : "Tutor Workspace" },
-        { id: "tutee", label: zh ? "学习伙伴工作区" : "Tutee Workspace" },
+        { id: "management", label: zh ? "管理区" : "Management" },
+        { id: "tutor", label: zh ? "辅导伙伴" : "Tutor" },
+        { id: "tutee", label: zh ? "学习伙伴" : "Tutee" },
       ],
     },
     {

@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { useTranslations } from "next-intl";
-import Link from "next/link";
 import { BackButton } from "~/app/_components/back-button";
+import { HelpLink } from "~/app/_components/help-link";
 import { PublicHeaderFrame } from "~/app/_components/public-header";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PageContentsNav } from "~/app/_components/page-contents-nav";
@@ -11,6 +11,7 @@ import { SectionLinks } from "~/app/_components/section-links";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import { Button } from "~/app/_components/ui/button";
 import { FormActions } from "~/app/_components/ui/patterns";
+import { WorkspaceSwitcher } from "~/app/_components/workspace-switcher";
 
 /** Navigation has real destinations; the local step demo never submits identity
  * data. Feature flows own proof invalidation, retained fields and server validation. */
@@ -22,6 +23,40 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
   const [current, setCurrent] = useState(0);
   const steps = [t("identityTitle"), t("verifyTitle"), t("passwordTitle")];
   const zh = locale === "zh";
+
+  const workspaceItems = [
+    {
+      id: "management" as const,
+      href: "/admin",
+      label: zh ? "管理区" : "Management",
+      group: "workspaces" as const,
+    },
+    {
+      id: "tutee" as const,
+      href: "/student",
+      label: zh ? "学习伙伴" : "Tutee",
+      group: "workspaces" as const,
+    },
+    {
+      id: "crew" as const,
+      href: "/patrol",
+      label: zh ? "巡查队" : "Crew",
+      group: "workspaces" as const,
+    },
+    {
+      id: "home" as const,
+      href: "/",
+      label: zh ? "项目主页" : "Program Home",
+      group: "general" as const,
+    },
+    {
+      id: "help" as const,
+      href: "/help",
+      label: zh ? "帮助中心" : "Help Center",
+      group: "general" as const,
+    },
+  ];
+
   return (
     <section
       data-theme={alternateTheme ? "emerald" : undefined}
@@ -32,11 +67,12 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
       </h2>
       <p className="muted">
         {zh
-          ? "页面链接保留浏览器历史；公开子页标题栏左侧提供紧凑的圆形返回按钮（返回上一页或回退到主页）。BrandMark 使用官方 PT 标志，.skip-link 在键盘聚焦时显示。标题栏偏好控件为本地示例；上方语言选择器翻译整个示例。"
-          : "Page links preserve browser history; public subpage headers place a compact circular back button beside the logo (returning to the last in-app page or falling back safely). BrandMark renders the official PT logo and .skip-link reveals on keyboard focus. Header preferences are local examples; the gallery language selector translates this preview."}
+          ? "页面链接保留浏览器历史。公开子页标题栏在桌面端（lg+）将返回箭头整合进 [ < [PT] 标题 ] 无边框返回锁标，在窄屏（<lg）于首行左侧放置圆形返回按钮；帮助中心入口使用圆形 ? HelpLink，已登录工作区通过 WorkspaceHeader 与 WorkspaceSwitcher 展示 [PT] 当前工作区 ⌄ 切换菜单。BrandMark 使用官方 PT 标志，.skip-link 在键盘聚焦时显示。标题栏偏好控件为本地示例；上方语言选择器翻译整个示例。"
+          : "Page links preserve browser history. Public subpage headers integrate a subtle [ < [PT] Title ] back lockup on desktop (lg+) and a circular < back button on mobile (<lg); Help Center uses the circular ? HelpLink; signed-in areas use WorkspaceHeader with WorkspaceSwitcher ([PT] Title ⌄). BrandMark renders the official PT logo and .skip-link reveals on keyboard focus. Header preferences are local examples; the gallery language selector translates this preview."}
       </p>
       <code className="block text-xs break-words text-slate-500">
-        PublicHeaderFrame · BackButton · BrandMark · .skip-link · SectionLinks ·
+        PublicHeaderFrame · BackButton · HelpLink · WorkspaceHeader ·
+        WorkspaceSwitcher · BrandMark · .skip-link · SectionLinks ·
         PageContentsNav · RegistrationProgress
       </code>
       <PublicHeaderFrame
@@ -51,14 +87,7 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
           />
         }
         onDesktopBack={() => setBackCount((count) => count + 1)}
-        help={
-          <Link
-            href="/help"
-            className="btn-secondary btn-sm min-h-11 lg:min-h-8 lg:py-0"
-          >
-            {zh ? "帮助中心" : "Help Center"}
-          </Link>
-        }
+        help={<HelpLink label={zh ? "帮助中心" : "Help Center"} />}
         language={
           <select
             key={locale}
@@ -87,6 +116,43 @@ export function NavigationRecipes({ locale }: { locale: "en" | "zh" }) {
             : `Local back preview triggered (${backCount})`}
         </p>
       ) : null}
+
+      <div className="space-y-2">
+        <p className="eyebrow">
+          {zh
+            ? "已登录工作区标题栏与切换器（WorkspaceHeader / WorkspaceSwitcher）"
+            : "Signed-in workspace header & switcher (WorkspaceHeader / WorkspaceSwitcher)"}
+        </p>
+        <div className="w-full rounded-lg border border-slate-200 border-t-[2.5px] border-t-[color:var(--action-background)] bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)]">
+          <div className="flex min-w-0 flex-col gap-1.5 px-3 py-2 sm:px-4 lg:flex-row lg:items-center lg:gap-0 lg:px-4 lg:py-2">
+            <div className="flex min-w-0 items-center justify-center lg:contents">
+              <WorkspaceSwitcher
+                href="/dashboard"
+                title={zh ? "辅导伙伴" : "Tutor"}
+                items={workspaceItems}
+                menuLabel={zh ? "切换工作区（示例）" : "Switch workspace (example)"}
+                workspacesGroupLabel={zh ? "工作区" : "Workspaces"}
+                generalGroupLabel={zh ? "通用" : "General"}
+              />
+            </div>
+            <div aria-hidden="true" className="h-px bg-slate-100 lg:hidden" />
+            <div aria-hidden="true" className="hidden lg:block lg:flex-1" />
+            <div className="flex min-w-0 flex-wrap items-center gap-2 lg:contents">
+              <div className="flex shrink-0 items-center gap-1 lg:gap-2">
+                <HelpLink label={zh ? "帮助中心" : "Help Center"} />
+              </div>
+              <span
+                aria-hidden="true"
+                className="hidden h-5 w-px shrink-0 bg-slate-200 lg:mx-2 lg:block"
+              />
+              <span className="ml-auto text-xs font-medium text-slate-600 lg:ml-0">
+                {zh ? "示例账号 · 辅导伙伴" : "Sample User · Tutor"}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <SectionLinks
         label={zh ? "导航示例" : "Navigation example"}
         currentHref="/ui-gallery"
