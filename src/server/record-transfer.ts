@@ -25,6 +25,9 @@ import { historicalImportError } from "~/server/record-transfer-boundary";
 import { importedRecordKey } from "~/server/imported-records";
 import { lockApplicationReview } from "~/server/request-review";
 import { lockImportedSessionSources } from "~/server/record-transfer-session-lock";
+import { publishedPolicy } from "~/server/policy-acceptance";
+import { getProgramTimeZone } from "~/server/program/time-zone-reader";
+import { programDateKey } from "~/lib/program-time";
 
 // Explicit domain allowlist, in dependency order. Never expand this to every database table:
 // executable approvals, account privileges, credentials and private messages are not archives.
@@ -760,8 +763,6 @@ function databaseError(error: unknown) {
 }
 
 function validateDomainRow(table: Table, row: Row) {
-  const historicalError = historicalImportError(table, row);
-  if (historicalError) fail(historicalError);
   if (table === "LegacySignupDecline") {
     const snapshot = legacySignupDeclineSnapshotSchema.safeParse(
       row.intakeSnapshot,
@@ -858,6 +859,8 @@ function validateDomainRow(table: Table, row: Row) {
       (Number(value) < 1 || Number(value) > 5)
     )
       fail(`${field} must be between 1 and 5.`);
+  const historicalError = historicalImportError(table, row);
+  if (historicalError) fail(historicalError);
 }
 
 /** Child-only archives must not bypass the lifecycle boundary of their parent.
@@ -950,6 +953,66 @@ async function validateHistoricalTargets(
     if (term?.active)
       fail(
         "Historical signup records and quarter restrictions require an inactive term. Use the current signup review workflow for this term.",
+      );
+  }
+  if (table === "SchoolCalendarDay" && typeof row.date === "string") {
+    const timeZone = await getProgramTimeZone(tx);
+    const programToday = programDateKey(new Date(), timeZone);
+    if (row.date >= programToday)
+      fail(
+        "Historical school calendar days must be strictly before today in the program time zone. Manage current and upcoming overrides in School Calendar.",
+      );
+  }
+  if (table === "AcademicProfile" && typeof row.userId === "string") {
+    const [activeTerm, user] = await Promise.all([
+      tx.term.findFirst({
+        where: { active: true },
+        select: { schoolYear: true },
+      }),
+      tx.user.findUnique({
+        where: { id: row.userId },
+        select: {
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          crewStatus: true,
+          schoolDeparture: { select: { reason: true } },
+          tutor: { select: { status: true } },
+          student: { select: { status: true } },
+        },
+      }),
+    ]);
+    if (
+      activeTerm &&
+      typeof row.schoolYear === "string" &&
+      row.schoolYear === activeTerm.schoolYear
+    )
+      fail(
+        "Historical academic profiles cannot target the active school year. Use the academic workflow for current standing.",
+      );
+    const activeParticipant =
+      user &&
+      !user.mergedIntoId &&
+      !user.recoveryVoidedAt &&
+      !user.schoolDeparture?.reason &&
+      (Boolean(user.tutor && ["ACTIVE", "PENDING"].includes(user.tutor.status)) ||
+        Boolean(
+          user.student && ["ACTIVE", "PENDING"].includes(user.student.status),
+        ) ||
+        user.crewStatus === "ACTIVE");
+    if (activeParticipant)
+      fail(
+        "Historical academic profiles require an inactive, departed, or retired account. Use the academic workflow for current participants.",
+      );
+  }
+  if (
+    table === "PolicyAcceptance" &&
+    typeof row.slug === "string" &&
+    typeof row.revision === "string"
+  ) {
+    const current = await publishedPolicy(tx, row.slug);
+    if (current?.revision === row.revision)
+      fail(
+        "Historical policy acceptance cannot match the current published policy revision. Participants must accept current policies directly.",
       );
   }
 }

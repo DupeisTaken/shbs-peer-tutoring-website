@@ -20,14 +20,20 @@ import {
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useQueryClient } from "@tanstack/react-query";
-import { useSessionPageScroll, useSessionViewState } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+  useSessionViewState,
+} from "~/app/_components/session-view-state";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { getQueryKey } from "@trpc/react-query";
 
 import { api } from "~/trpc/react";
 import { Markdown } from "~/app/_components/markdown";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
-import { useDialog } from "~/app/_components/confirm-dialog";
+import { useActionReview } from "~/app/_components/ui/action-review";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 
 type PolicyDoc = {
   id: string;
@@ -396,7 +402,7 @@ function PolicyCard({
   onRememberLocale: (locale: string) => void;
 }) {
   const t = useTranslations();
-  const { confirm, dialog } = useDialog();
+  const review = useActionReview();
   const [deleteRefreshFailed, setDeleteRefreshFailed] = useState(false);
   const [deleteRefreshing, setDeleteRefreshing] = useState(false);
   const refreshDeleted = async () => {
@@ -566,40 +572,45 @@ function PolicyCard({
               className="link-danger text-xs"
               disabled={
                 del.isPending ||
+                review.busy ||
+                review.blocked(`${slug}:${active}`) ||
                 deleteRefreshing ||
                 deleteRefreshFailed ||
                 busyLocales.has(active)
               }
-              onClick={async () => {
+              onClick={() => {
                 const locale = active;
                 if (
                   busyLocales.has(locale) ||
                   del.isPending ||
+                  review.busy ||
+                  review.blocked(`${slug}:${locale}`) ||
                   deleteRefreshing ||
                   deleteRefreshFailed
                 )
                   return;
-                if (
-                  await confirm({
-                    title: t("admin.policies.confirmRemoveLanguage", {
-                      lang: labelFor(active),
-                    }),
-                    confirmLabel: t("common.delete"),
-                    cancelLabel: t("common.cancel"),
-                    danger: true,
-                  })
-                )
-                  del.mutate(
-                    { slug, locale },
-                    {
-                      onSuccess: () => {
-                        setVisited((previous) =>
-                          previous.filter((entry) => entry !== locale),
-                        );
-                        setActive(DEFAULT_LOCALE);
-                      },
-                    },
-                  );
+                review.open({
+                  key: `${slug}:${locale}`,
+                  title: t("admin.policies.confirmRemoveLanguage", {
+                    lang: labelFor(active),
+                  }),
+                  description: t("admin.policies.confirmRemoveLanguage", {
+                    lang: labelFor(active),
+                  }),
+                  confirmLabel: t("common.delete"),
+                  confirmVariant: "danger",
+                  commit: async () => {
+                    const result = await del.mutateAsync({ slug, locale });
+                    setVisited((previous) =>
+                      previous.filter((entry) => entry !== locale),
+                    );
+                    setActive(DEFAULT_LOCALE);
+                    return result;
+                  },
+                  refresh: onSaved,
+                  approvalId: queuedApprovalId,
+                  repeatAfterRefresh: true,
+                });
               }}
             >
               {t("admin.policies.removeLanguage")}
@@ -631,7 +642,7 @@ function PolicyCard({
           {t("approvals.queuedBody")}
         </InlineNotice>
       )}
-      {dialog}
+      {review.dialog}
     </section>
   );
 }
@@ -716,53 +727,62 @@ export default function PoliciesPage() {
       }
     }
   };
-  const identityAccessDenied =
-    identity.error?.data?.code === "FORBIDDEN" ||
-    identity.error?.data?.code === "UNAUTHORIZED";
-  const policyAccessDenied =
-    identityAccessDenied ||
-    policies.error?.data?.code === "FORBIDDEN" ||
-    policies.error?.data?.code === "UNAUTHORIZED";
-  const archiveAccessDenied =
-    identityAccessDenied ||
-    archives.error?.data?.code === "FORBIDDEN" ||
-    archives.error?.data?.code === "UNAUTHORIZED";
-  const policyDenied = policyAccessDenied || denied.policies;
-  const archiveDenied = archiveAccessDenied || denied.archives;
+  const policyDenied = useSessionAccessDenied(
+    {
+      ...identity,
+      denialKey: "policies-identity",
+      queryKey: trpcQueryKey(api.account.me, ["account", "me"]),
+    },
+    {
+      ...policies,
+      denialKey: "policies-list",
+      queryKey: trpcQueryKey(api.admin.policies, ["admin", "policies"]),
+    },
+  );
+  const archiveDenied = useSessionAccessDenied(
+    {
+      ...identity,
+      denialKey: "policies-archive-identity",
+      queryKey: trpcQueryKey(api.account.me, ["account", "me"]),
+    },
+    {
+      ...archives,
+      denialKey: "policies-archives",
+      queryKey: trpcQueryKey(api.admin.policyArchives, [
+        "admin",
+        "policyArchives",
+      ]),
+    },
+  );
   if (recovery.denied !== policyDenied) {
     setRecovery({
       ...recovery,
       denied: policyDenied,
       accessEpoch: recovery.accessEpoch + (policyDenied ? 1 : 0),
-      orphaned: recovery.orphaned || (policyDenied && (recovery.required || recovery.pending)),
+      orphaned:
+        recovery.orphaned ||
+        (policyDenied && (recovery.required || recovery.pending)),
     });
   }
-  // Record the authoritative read outcome before committing private children.
-  // Cache removal can erase the query error; only a completed authorized read
-  // releases that latch, including after a later transport failure.
-  const nextPolicyDenied = policyAccessDenied ||
-    (denied.policies && !(policies.isSuccess && !policies.isFetching && !identity.error));
-  const nextArchiveDenied = archiveAccessDenied ||
-    (denied.archives && !(archives.isSuccess && !archives.isFetching && !identity.error));
-  if (denied.policies !== nextPolicyDenied || denied.archives !== nextArchiveDenied) {
-    setDenied({ policies: nextPolicyDenied, archives: nextArchiveDenied });
+  if (denied.policies !== policyDenied || denied.archives !== archiveDenied) {
+    setDenied({ policies: policyDenied, archives: archiveDenied });
   }
   useEffect(() => {
-    if (policyAccessDenied) {
+    if (policyDenied) {
       queryClient.removeQueries({
         queryKey: getQueryKey(api.admin.policies, undefined, "query"),
         exact: true,
       });
     }
-  }, [policyAccessDenied, queryClient]);
+  }, [policyDenied, queryClient]);
   useEffect(() => {
-    if (archiveAccessDenied) {
+    if (archiveDenied) {
       queryClient.removeQueries({
         queryKey: getQueryKey(api.admin.policyArchives, undefined, "query"),
         exact: true,
       });
     }
-  }, [archiveAccessDenied, queryClient]);
+  }, [archiveDenied, queryClient]);
 
   // A seed-free installation still needs editors for both required policies. Wait for
   // the query before mounting them so a blank draft cannot hide subsequently loaded text.

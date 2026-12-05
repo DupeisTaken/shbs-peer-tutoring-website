@@ -3,6 +3,7 @@ export function portalAccess(account: {
   role: string;
   suspendedAt?: Date | null;
   mergedIntoId?: string | null;
+  recoveryVoidedAt?: Date | null;
   tutorAccessRevoked?: boolean;
   schoolDeparture?: {
     reason: string | null;
@@ -21,12 +22,16 @@ export function portalAccess(account: {
   return {
     departed,
     canReadManagement:
-      !account.suspendedAt && !account.mergedIntoId && (elevated || observer),
+      !account.suspendedAt &&
+      !account.mergedIntoId &&
+      !account.recoveryVoidedAt &&
+      (elevated || observer),
     managementReadOnly: !elevated,
     maskManagementData: !elevated,
     canParticipate:
       !account.suspendedAt &&
       !account.mergedIntoId &&
+      !account.recoveryVoidedAt &&
       !departed &&
       account.role !== "VIEWER",
   };

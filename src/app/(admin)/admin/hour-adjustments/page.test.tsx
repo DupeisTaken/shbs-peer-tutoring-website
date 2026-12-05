@@ -126,9 +126,11 @@ vi.mock("~/trpc/react", () => ({
       },
       adjustments: {
         useQuery: () => ({
-          data: state.rows,
+          data: state.loading ? undefined : state.rows,
           isLoading: state.loading,
+          isFetching: state.loading,
           error: state.error,
+          refetch: vi.fn(),
         }),
       },
       createAdjustment: {
@@ -602,15 +604,17 @@ it("hides mutations while retaining the rightmost detail action for viewers", ()
 it("announces loading and request errors", () => {
   state.loading = true;
   const view = renderPage();
-  expect(screen.getByRole("status").textContent).toBe("Loading…");
+  expect(screen.getByRole("status").textContent).toBe(
+    en.managementRecovery.loading.replace("{section}", en.admin.adjustments.title),
+  );
   view.unmount();
   state.loading = false;
   state.error = new Error("Synthetic list failure");
   state.deleteError = new Error("Synthetic delete failure");
   renderPage();
-  expect(screen.getAllByRole("alert").map((node) => node.textContent)).toEqual([
-    "Synthetic list failure",
-  ]);
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0]!.textContent).toContain("Synthetic list failure");
 });
 
 it.each([

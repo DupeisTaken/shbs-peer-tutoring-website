@@ -23,6 +23,7 @@ export type WorkspaceNavAccount = {
   role: string;
   suspendedAt?: Date | null;
   mergedIntoId?: string | null;
+  recoveryVoidedAt?: Date | null;
   crewStatus?: string | null;
   tutorId?: string | null;
   tutorAccessRevoked?: boolean;
@@ -77,7 +78,7 @@ export function resolveWorkspaceNavigation({
     ? labels.viewer
     : labels.management;
 
-  if (account.suspendedAt || account.mergedIntoId) {
+  if (account.suspendedAt || account.mergedIntoId || account.recoveryVoidedAt) {
     return { managementLabel, items: [] };
   }
 

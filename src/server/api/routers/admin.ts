@@ -174,7 +174,6 @@ import {
 } from "~/lib/room-blocks";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import type { Prisma } from "../../../../generated/prisma";
 import {
   inTransaction,
   lockEntity,
@@ -289,6 +288,7 @@ async function activeManagementActor(
     !actor ||
     actor.suspendedAt ||
     actor.mergedIntoId ||
+    actor.recoveryVoidedAt ||
     !(headOnly ? ["HEAD"] : ["ADMIN", "HEAD"]).includes(actor.role)
   )
     throw new TRPCError({
@@ -2233,56 +2233,6 @@ export const adminRouter = createTRPCRouter({
           code: "BAD_REQUEST",
           message: "Graduated cannot have a current grade.",
         });
-      const account = await ctx.db.user.findUnique({
-        where: { tutorId: input.id },
-        select: { id: true, email: true },
-      });
-      if (
-        account &&
-        input.email !== undefined &&
-        input.email?.trim().toLowerCase() !== account.email
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Change a linked account email through verified account settings.",
-        });
-      }
-      const roster = await ctx.db.tutor.findUniqueOrThrow({
-        where: { id: input.id },
-      });
-      if (
-        account &&
-        input.gradeLevel !== undefined &&
-        input.gradeLevel !== roster.gradeLevel
-      )
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
-        });
-      if (
-        account &&
-        input.academicallyGraduated !== undefined &&
-        input.academicallyGraduated !== roster.academicallyGraduated
-      )
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
-        });
-      if (
-        account &&
-        input.username !== undefined &&
-        input.username.trim().toLowerCase() !== (roster.username ?? "")
-      )
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Edit login usernames through Users & Roles as Admin or Head.",
-        });
-      const prev = await ctx.db.tutor.findUnique({
-        where: { id: input.id },
-        select: { status: true },
-      });
       const updated = await inTransaction(ctx.db, async (tx) => {
         const { withParticipantLifecycleCheckpoint } =
           await import("~/server/recovery/checkpoint");
@@ -2298,11 +2248,54 @@ export const adminRouter = createTRPCRouter({
             await lockEntity(tx, "program:period");
             await lockUsernameNamespace(tx);
             await activeManagementActor(tx, ctx.session.user.id);
+            const account = await tx.user.findUnique({
+              where: { tutorId: input.id },
+              select: { id: true, email: true },
+            });
             if (account) await lockAccountProfile(tx, account.id);
             await lockEntity(tx, `tutor:${input.id}`);
             const before = await tx.tutor.findUniqueOrThrow({
               where: { id: input.id },
             });
+            if (
+              account &&
+              input.email !== undefined &&
+              input.email?.trim().toLowerCase() !== account.email
+            ) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message:
+                  "Change a linked account email through verified account settings.",
+              });
+            }
+            if (
+              account &&
+              input.gradeLevel !== undefined &&
+              input.gradeLevel !== before.gradeLevel
+            )
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
+              });
+            if (
+              account &&
+              input.academicallyGraduated !== undefined &&
+              input.academicallyGraduated !== before.academicallyGraduated
+            )
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
+              });
+            if (
+              account &&
+              input.username !== undefined &&
+              input.username.trim().toLowerCase() !== (before.username ?? "")
+            )
+              throw new TRPCError({
+                code: "FORBIDDEN",
+                message:
+                  "Edit login usernames through Users & Roles as Admin or Head.",
+              });
             // Setup and profile edits share the namespace lock. Recheck linkage before
             // writing so a concurrently created login cannot bypass verified email changes.
             const linkedNow = await tx.user.findUnique({
@@ -2552,7 +2545,7 @@ export const adminRouter = createTRPCRouter({
             // On an ACTIVE -> inactive transition, re-queue this tutor's tutees so none are stranded on
             // a tutor who can no longer serve them (mirrors opt-out / can-tutor-off). Only on the actual
             // transition, so re-saving an already-inactive tutor doesn't disturb anything.
-            if (prev?.status === "ACTIVE" && input.status !== "ACTIVE") {
+            if (before.status === "ACTIVE" && input.status !== "ACTIVE") {
               await requeueTutorActiveTermTutees(tx, input.id);
             }
             return updated;
@@ -2969,20 +2962,20 @@ export const adminRouter = createTRPCRouter({
                 affected.map((row) => row.pairingId),
               );
             }
-            await tx.auditLog.create({
-              data: {
+            await recordAudit(
+              {
                 userId: ctx.session.user.id,
                 userName: ctx.session.user.name,
+                role: ctx.session.role,
+                operation: "admin.updateTutee",
                 action: "Updated tutee profile",
                 entity: "Tutee",
                 entityId: id,
-                details: {
-                  before: JSON.parse(
-                    JSON.stringify(before),
-                  ) as Prisma.InputJsonValue,
-                },
+                before,
+                after: updated,
               },
-            });
+              tx,
+            );
             return updated;
           },
         );
@@ -4157,18 +4150,21 @@ export const adminRouter = createTRPCRouter({
         reason: z.string().optional(),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      await assertFeatureEnabled(ctx.db, "SERVICE_HOURS");
-      // Stamp the active program period so the adjustment counts toward the right semester.
-      const period = await getActivePeriod(ctx.db);
-      return ctx.db.serviceHourAdjustment.create({
-        data: {
-          ...input,
-          schoolYear: period.schoolYear,
-          quarter: period.quarter,
-        },
-      });
-    }),
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await assertFeatureEnabled(tx, "SERVICE_HOURS");
+        await lockEntity(tx, "program:period");
+        // Stamp the active program period so the adjustment counts toward the right semester.
+        const period = await getActivePeriod(tx);
+        return tx.serviceHourAdjustment.create({
+          data: {
+            ...input,
+            schoolYear: period.schoolYear,
+            quarter: period.quarter,
+          },
+        });
+      }),
+    ),
 
   deleteAdjustment: adminProcedure
     .input(z.object({ id: cuid }))
@@ -5075,81 +5071,178 @@ export const adminRouter = createTRPCRouter({
         status: z.enum(["ACTIVE", "INACTIVE", "OPTED_OUT"]),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      await lockUsernameNamespace(ctx.db);
-      await activeManagementActor(ctx.db, ctx.session.user.id);
-      await lockAccountProfile(ctx.db, input.userId);
-      await ctx.db.user.update({
-        where: { id: input.userId },
-        data: { crewStatus: input.status },
-      });
-      await recordAudit({
-        userId: ctx.session.user.id,
-        userName: ctx.session.user.name,
-        action: `Set crew status to ${input.status}`,
-        entity: "User",
-        entityId: input.userId,
-      });
-      return { ok: true };
-    }),
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockAccountProfile(tx, input.userId);
+        if (input.status === "ACTIVE") {
+          await assertFeatureEnabled(tx, "CREW");
+          await requireSchoolParticipation(tx, input.userId);
+        }
+        await tx.user.update({
+          where: { id: input.userId },
+          data: { crewStatus: input.status },
+        });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: actor.name ?? actor.username ?? ctx.session.user.name,
+            role: actor.role,
+            operation: "admin.setCrewStatus",
+            action: `Set crew status to ${input.status}`,
+            entity: "User",
+            entityId: input.userId,
+          },
+          tx,
+        );
+        return { ok: true };
+      }),
+    ),
 
   /** Hard-delete a crew-only login (role CREW). Soft-remove (INACTIVE) is preferred + revertible;
    *  this is the explicit, irreversible option. Guarded to crew-only accounts so it can never nuke
-   *  a tutor/admin login. Patrols + requests cascade. */
+   *  a tutor/admin login. Aligns with delete-account.ts lock order and retention invariants. */
   deleteCrewMember: adminOnlyProcedure
     .input(z.object({ userId: cuid }))
-    .mutation(async ({ ctx, input }) => {
-      await lockEntity(ctx.db, "program:period");
-      await lockUsernameNamespace(ctx.db);
-      await activeManagementActor(ctx.db, ctx.session.user.id);
-      await lockAccountProfile(ctx.db, input.userId);
-      const target = await ctx.db.user.findUniqueOrThrow({
-        where: { id: input.userId },
-        select: {
-          id: true,
-          role: true,
-          name: true,
-          email: true,
-          mergedIntoId: true,
-        },
-      });
-      if (
-        target.mergedIntoId ||
-        (await ctx.db.user.count({ where: { mergedIntoId: target.id } }))
-      )
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "Combined account history must be retained. Change the surviving account's crew status instead.",
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "program:leadership");
+        const accountIds = [...new Set([ctx.session.user.id, input.userId])].sort();
+        for (const id of accountIds) await lockEntity(tx, `account-profile:${id}`);
+        // Take table fences before row locks, matching delete-account.ts so concurrent
+        // ownership/intake/notice writers cannot race past retention checks.
+        await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "AuditLog", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey" IN SHARE ROW EXCLUSIVE MODE`;
+        for (const id of accountIds) await lockAccountProfile(tx, id);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        const target = await tx.user.findUniqueOrThrow({
+          where: { id: input.userId },
+          select: {
+            id: true,
+            role: true,
+            name: true,
+            email: true,
+            tutorId: true,
+            studentId: true,
+            personId: true,
+            mergedIntoId: true,
+            emails: { select: { email: true } },
+          },
         });
-      if (target.role !== "CREW") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Only crew-only logins can be deleted here. Use Users & Roles for other accounts.",
-        });
-      }
-      if (
-        await ctx.db.tutorProfileOwnership.count({
+        if (target.role !== "CREW") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "Only crew-only logins can be deleted here. Use Users & Roles for other accounts.",
+          });
+        }
+        const [
+          combinedCount,
+          person,
+          tutorOwnershipCount,
+          studentOwnershipCount,
+          unconfirmedIntakeCount,
+        ] = await Promise.all([
+          tx.user.count({ where: { mergedIntoId: target.id } }),
+          target.personId
+            ? tx.person.findUnique({
+                where: { id: target.personId },
+                select: {
+                  resolutionState: true,
+                  _count: {
+                    select: {
+                      users: true,
+                      tutors: true,
+                      tutees: true,
+                      receipts: true,
+                    },
+                  },
+                },
+              })
+            : Promise.resolve(null),
+          tx.tutorProfileOwnership.count({ where: { userId: target.id } }),
+          tx.studentProfileOwnership.count({ where: { userId: target.id } }),
+          tx.studentSurvey.count({
+            where: {
+              email: {
+                in: [
+                  ...new Set(
+                    [
+                      target.email,
+                      ...target.emails.map((address) => address.email),
+                    ].filter((address): address is string => Boolean(address)),
+                  ),
+                ],
+              },
+              state: "OPEN",
+              confirmedAt: null,
+            },
+          }),
+        ]);
+        if (
+          target.mergedIntoId ||
+          combinedCount > 0 ||
+          (person &&
+            (person.resolutionState === "REVIEW_REQUIRED" ||
+              person._count.receipts > 0 ||
+              person._count.users > 1 ||
+              person._count.tutors > (target.tutorId ? 1 : 0) ||
+              person._count.tutees > (target.studentId ? 1 : 0)))
+        )
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Combined account history must be retained. Change the surviving account's crew status instead.",
+          });
+        if (tutorOwnershipCount > 0)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Retained tutor history must be preserved. Review historical ownership before deleting this account.",
+          });
+        if (studentOwnershipCount > 0)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Retained tutee ownership must be preserved. Review historical ownership before deletion, or use Combine Accounts instead to retire a duplicate while retaining access.",
+          });
+        if (unconfirmedIntakeCount > 0)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Complete or withdraw the account's unconfirmed tutee intake before deleting its login.",
+          });
+        await assertNoSchedulingNoticeDeletion(tx, target.id);
+        if (target.tutorId)
+          await tx.user.update({
+            where: { id: target.id },
+            data: { tutorId: null },
+          });
+        await tx.studentActionConfirmation.deleteMany({
           where: { userId: target.id },
-        })
-      )
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "Retained tutor history must be preserved. Review historical ownership before deleting this account.",
         });
-      await assertNoSchedulingNoticeDeletion(ctx.db, target.id);
-      await ctx.db.user.delete({ where: { id: target.id } });
-      await recordAudit({
-        userId: ctx.session.user.id,
-        userName: ctx.session.user.name,
-        action: `Deleted crew account ${target.name ?? target.email}`,
-        entity: "User",
-        entityId: target.id,
-      });
-      return { ok: true };
-    }),
+        await tx.person.updateMany({
+          where: { primaryUserId: target.id },
+          data: { primaryUserId: null },
+        });
+        await tx.user.delete({ where: { id: target.id } });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: actor.name ?? actor.username ?? ctx.session.user.name,
+            role: actor.role,
+            operation: "admin.deleteCrewMember",
+            action: `Deleted crew account ${target.name ?? target.email}`,
+            entity: "User",
+            entityId: target.id,
+          },
+          tx,
+        );
+        return { ok: true };
+      }),
+    ),
 
   /** Rooms in their current patrol order, for the order editor. */
   patrolOrder: viewerProcedure.query(({ ctx }) =>
@@ -6466,6 +6559,10 @@ export const adminRouter = createTRPCRouter({
                   : "STUDENT";
           // Leave Viewer before assigning any capability; the database enforces exclusivity too.
           await ensureNameFallbackForRole(tx, target.id, role);
+          if (value.crew && target.crewStatus == null) {
+            await assertFeatureEnabled(tx, "CREW");
+            await requireSchoolParticipation(tx, target.id);
+          }
           const tutorChanged = accountMembership(target).tutor !== value.tutor;
           const deferSelfDemotion =
             target.id === actor.id && !["ADMIN", "HEAD"].includes(role);
@@ -6538,7 +6635,8 @@ export const adminRouter = createTRPCRouter({
         if (
           !["ADMIN", "COORDINATOR"].includes(liveTarget.role) ||
           liveTarget.suspendedAt ||
-          liveTarget.mergedIntoId
+          liveTarget.mergedIntoId ||
+          liveTarget.recoveryVoidedAt
         )
           throw new TRPCError({
             code: "CONFLICT",
@@ -7410,11 +7508,7 @@ export const adminRouter = createTRPCRouter({
     }),
 
   auditFilterOptions: viewerProcedure.query(async ({ ctx }) => {
-    const [users, historical, operations, entities] = await Promise.all([
-      ctx.db.user.findMany({
-        select: { id: true, name: true, username: true },
-        orderBy: { name: "asc" },
-      }),
+    const [historical, operations, entities] = await Promise.all([
       ctx.db.auditLog.findMany({
         distinct: ["userId"],
         select: { userId: true, userName: true },
@@ -7432,6 +7526,28 @@ export const adminRouter = createTRPCRouter({
         orderBy: { entity: "asc" },
       }),
     ]);
+    let users: { id: string; name: string | null; username: string | null }[];
+    if (ctx.portalAccess.maskManagementData) {
+      // Masked observers must not enumerate the full User table; only resolve
+      // accounts actually referenced in visible AuditLog entries.
+      const actorIds = [
+        ...new Set(
+          historical.flatMap((entry) => (entry.userId ? [entry.userId] : [])),
+        ),
+      ];
+      users = actorIds.length
+        ? await ctx.db.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, name: true, username: true },
+            orderBy: { name: "asc" },
+          })
+        : [];
+    } else {
+      users = await ctx.db.user.findMany({
+        select: { id: true, name: true, username: true },
+        orderBy: { name: "asc" },
+      });
+    }
     return {
       users: auditActors(users, historical),
       operations: operations.flatMap((o) => (o.operation ? [o.operation] : [])),
