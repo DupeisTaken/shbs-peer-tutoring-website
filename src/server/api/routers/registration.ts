@@ -20,8 +20,8 @@ import { z } from "zod";
 import { createTRPCRouter, publicProcedure } from "~/server/api/trpc";
 import { rateLimit } from "~/server/rate-limit";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
+import { trustedClientIp } from "~/server/auth/client-ip";
 import {
-  codePrefill,
   registrationCompletionProof,
   confirmEmailCode,
   resolveUsableCode,
@@ -46,11 +46,9 @@ const emailCodeInput = z
   .transform(normalizeEmailCode)
   .refine(isEmailCodeFormat);
 
-/** Coarse client IP from proxy headers (best-effort; only used for rate-limit keys). */
+/** Resolve client IP exclusively from the trusted reverse-proxy boundary. */
 function clientIp(headers: Headers): string {
-  const fwd = headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]!.trim();
-  return headers.get("x-real-ip") ?? "unknown";
+  return trustedClientIp(headers);
 }
 
 /** Throw a friendly TRPCError for a code-resolution failure. */
@@ -77,7 +75,7 @@ function enforceRateLimit(key: string, max: number): void {
 }
 
 export const registrationRouter = createTRPCRouter({
-  /** Validate a code and return any prefill + email binding so the form can start populated. */
+  /** Validate a code without exposing pre-verification PII or account kind. */
   check: publicProcedure
     .input(z.object({ code: codeInput }))
     .mutation(async ({ ctx, input }) => {
@@ -87,19 +85,9 @@ export const registrationRouter = createTRPCRouter({
 
       const resolved = await resolveUsableCode(input.code);
       if (!resolved.ok) codeError(resolved.error);
-      const prefill = await codePrefill(resolved.row);
       return {
-        kind: resolved.row.kind,
-        boundEmail: prefill.boundEmail,
-        legacyName: prefill.legacyName,
-        firstName: prefill.firstName,
-        lastName: prefill.lastName,
-        preferredName: prefill.preferredName,
-        alternativeNames: prefill.alternativeNames,
-        gradeLevel: prefill.gradeLevel,
-        gradeSchoolYear: prefill.gradeSchoolYear,
+        ok: true,
         emailVerified: !!resolved.row.emailVerifiedAt,
-        pendingEmail: resolved.row.pendingEmail,
       };
     }),
 

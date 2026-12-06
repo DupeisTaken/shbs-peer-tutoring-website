@@ -235,3 +235,68 @@ it("replaces matching public signup buttons and markdown links for signed-in rol
     screen.getByRole("link", { name: "Register code" }).getAttribute("href"),
   ).toBe("/register");
 });
+
+it("drops unsafe button hrefs and unsafe imageIds at render time in both top-level blocks and columns", () => {
+  const { container } = render(
+    <PageBlocks
+      locale="en"
+      blocks={[
+        {
+          id: "unsafe-buttons",
+          type: "BUTTONS",
+          buttons: [
+            { label: { en: "JS link" }, href: "javascript:alert(1)", style: "primary" },
+            { label: { en: "Data link" }, href: "data:text/html,<script>", style: "secondary" },
+            { label: { en: "Protocol-relative" }, href: "//evil.example/phish", style: "secondary" },
+            { label: { en: "Backslash path" }, href: "/\\evil.example", style: "secondary" },
+            { label: { en: "Safe link" }, href: "/about", style: "primary" },
+          ],
+        },
+        {
+          id: "unsafe-image",
+          type: "IMAGE",
+          imageId: "../secret?x=1",
+          caption: { en: "Traversal image" },
+        },
+        {
+          id: "unsafe-cols",
+          type: "COLUMNS",
+          columns: [
+            [
+              {
+                id: "col-unsafe-img",
+                type: "IMAGE",
+                imageId: "nested/path",
+                caption: { en: "Column traversal image" },
+              },
+              {
+                id: "col-unsafe-btn",
+                type: "BUTTONS",
+                buttons: [
+                  { label: { en: "Col JS" }, href: "javascript:void(0)", style: "primary" },
+                ],
+              },
+              {
+                id: "col-safe-img",
+                type: "IMAGE",
+                imageId: "valid_image-123",
+                caption: { en: "Valid column image" },
+              },
+            ],
+          ],
+        },
+      ]}
+    />,
+  );
+  expect(screen.queryByRole("link", { name: "JS link" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Data link" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Protocol-relative" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Backslash path" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Col JS" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Safe link" }).getAttribute("href")).toBe("/about");
+  expect(screen.queryByAltText("Traversal image")).toBeNull();
+  expect(screen.queryByAltText("Column traversal image")).toBeNull();
+  const validImg = screen.getByRole("img", { name: "Valid column image" });
+  expect(validImg.getAttribute("src")).toBe("/api/images/valid_image-123");
+  expect(container.querySelectorAll("img")).toHaveLength(1);
+});

@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn<() => Promise<Session | null>>(),
   send: vi.fn<(message: EmailMessage) => Promise<void>>(),
 }));
-vi.mock("~/server/auth", () => ({ auth: mocks.auth }));
+vi.mock("~/server/auth", () => ({ auth: mocks.auth, signOut: vi.fn() }));
 vi.mock("~/server/email/sender", () => ({
   emailSender: { send: mocks.send }, isEmailConfigured: () => true,
   isEmailDeliveryAvailable: () => mocks.available,

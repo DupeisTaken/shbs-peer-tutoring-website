@@ -214,7 +214,7 @@ function PublicViewerSignupFlow() {
               {/* Examples wrap below the field instead of being clipped in a mobile placeholder. */}
               <p
                 id="obs-aff-hint"
-                className="mt-2 text-xs leading-5 text-slate-500"
+                className="mt-2 text-xs leading-5 text-slate-600"
               >
                 {t("public.viewerSignup.fields.affiliationPlaceholder")}
               </p>
@@ -235,7 +235,7 @@ function PublicViewerSignupFlow() {
               />
             </div>
             {start.error && (
-              <p role="alert" className="text-sm text-red-600">
+              <p role="alert" className="text-sm text-red-700">
                 <CaptchaError error={start.error} />
               </p>
             )}
@@ -282,13 +282,13 @@ function PublicViewerSignupFlow() {
               <p
                 role="alert"
                 id="viewer-verification-error"
-                className="text-sm text-red-600"
+                className="text-sm text-red-700"
               >
                 <SignupError error={verify.error} />
               </p>
             )}
             {start.error && (
-              <p role="alert" className="text-sm text-red-600">
+              <p role="alert" className="text-sm text-red-700">
                 <CaptchaError error={start.error} />
               </p>
             )}

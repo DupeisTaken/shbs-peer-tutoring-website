@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { isIP } from "node:net";
 import { TRPCError } from "@trpc/server";
+import { trustedClientIp } from "~/server/auth/client-ip";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 
 export const APPLICATION_EMAIL_MAX = 5;
@@ -10,48 +10,9 @@ export const APPLICATION_IP_MAX = 500;
 export const APPLICATION_IP_WINDOW_MS = 60 * 60_000;
 
 /** Proxy headers are only a network abuse signal, never proof of applicant identity.
- * The deployment's reverse proxy must replace client-supplied forwarding headers. */
+ * Exclusively trust the reverse-proxy header when `SIGNUP_TRUST_PROXY=true`. */
 export function applicationClientIp(headers: Headers): string {
-  const value = (
-    headers.get("x-forwarded-for")?.split(",")[0] ??
-    headers.get("x-real-ip") ??
-    ""
-  ).trim();
-  if (isIP(value) === 4) return value;
-  if (isIP(value) === 6) {
-    // Zone identifiers belong to local interfaces, not forwarded public client addresses.
-    // Node accepts them as IPv6, but URL parsing does not; group them with invalid headers.
-    if (value.includes("%")) return "unknown";
-    // URL parsing canonicalizes equivalent IPv6 spellings. The /64 bucket also bounds
-    // rotating privacy addresses on the same school network.
-    const canonical = new URL(`http://[${value}]/`).hostname.slice(1, -1);
-    const [left = "", right = ""] = canonical.split("::");
-    const head = left ? left.split(":") : [];
-    const tail = right ? right.split(":") : [];
-    const expanded = canonical.includes("::")
-      ? [
-          ...head,
-          ...Array<string>(8 - head.length - tail.length).fill("0"),
-          ...tail,
-        ]
-      : head;
-    // IPv4-mapped addresses share the same bucket as their ordinary IPv4 form.
-    if (
-      expanded.slice(0, 5).every((part) => Number.parseInt(part, 16) === 0) &&
-      expanded[5] === "ffff"
-    ) {
-      const bytes = expanded.slice(6).flatMap((part) => {
-        const value = Number.parseInt(part, 16);
-        return [value >> 8, value & 255];
-      });
-      return bytes.join(".");
-    }
-    return `${expanded
-      .slice(0, 4)
-      .map((part) => Number.parseInt(part, 16).toString(16))
-      .join(":")}::/64`;
-  }
-  return "unknown";
+  return trustedClientIp(headers);
 }
 
 export function applicationLimitKey(

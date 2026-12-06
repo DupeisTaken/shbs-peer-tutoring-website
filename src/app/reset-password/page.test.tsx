@@ -67,6 +67,11 @@ it("retains the recovery form and both return destinations", async () => {
   expect(
     document.querySelector("header a[href='/']")?.getAttribute("title"),
   ).toBe(en.common.backToMain);
+  const skip = document.querySelector<HTMLAnchorElement>(
+    'header a.skip-link[href="#main-content"]',
+  );
+  expect(skip).not.toBeNull();
+  expect(skip?.textContent).toBeTruthy();
 });
 
 vi.mock("~/app/_components/theme-switcher", () => ({

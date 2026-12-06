@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import {
   PublicFormPage,
   PublicFormCard,
@@ -13,8 +14,13 @@ import { getFeatures } from "~/server/program/features";
 import { auth } from "~/server/auth";
 import { cookies } from "next/headers";
 
-export async function generateMetadata() {
-  return pageMetadata("auth.register.title");
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    ...(await pageMetadata("auth.register.title")),
+    robots: { index: false, follow: false },
+    // The URL may carry an invitation id or code; never forward it as a referrer.
+    referrer: "no-referrer",
+  };
 }
 
 /**

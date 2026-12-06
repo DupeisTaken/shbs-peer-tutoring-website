@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 
 import { forgotPasswordAction } from "./actions";
@@ -15,7 +15,6 @@ export function ForgotPasswordForm({
 }) {
   const t = useTranslations();
   const [state, formAction, pending] = useActionState(forgotPasswordAction, undefined);
-  const [valid, setValid] = useState(false);
 
   if (state?.sent) {
     return (
@@ -36,7 +35,6 @@ export function ForgotPasswordForm({
   return (
     <form
       action={formAction}
-      onChange={(e) => setValid(e.currentTarget.checkValidity())}
       className="flex w-full flex-col gap-4"
     >
       <label className="space-y-1">
@@ -50,11 +48,11 @@ export function ForgotPasswordForm({
         />
       </label>
 
-      <button type="submit" disabled={pending || !valid} className="btn-primary mt-1 w-full">
+      <button type="submit" disabled={pending} className="btn-primary mt-1 w-full">
         {pending ? t("auth.forgot.sending") : t("auth.forgot.submit")}
       </button>
       {state?.unavailable && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-red-700">
           {t("auth.forgot.unavailable")}
         </p>
       )}

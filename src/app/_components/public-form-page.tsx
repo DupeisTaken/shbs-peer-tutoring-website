@@ -28,6 +28,7 @@ export function PublicPageNavigation({
       backHref={backHref}
       sticky={false}
       skipLabel={skipLabel}
+      defaultSkipLabel
     />
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 import { CodeInput } from "~/app/_components/ui/code-field";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { isEmailCodeFormat } from "~/lib/registration-code";
 
@@ -12,55 +12,100 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
   const [state, formAction, pending] = useActionState(signInAction, {
     step: "password",
   });
-  const [passwordValid, setPasswordValid] = useState(false);
   const [codeValid, setCodeValid] = useState(false);
 
+  const stateCooldown =
+    state.step === "code" ? (state.resendCooldownSeconds ?? 0) : 0;
+  const stateResendKey =
+    state.step === "code"
+      ? `${state.resendToken ?? ""}:${stateCooldown}`
+      : "";
+  const [cooldownState, setCooldownState] = useState({
+    key: stateResendKey,
+    seconds: stateCooldown,
+  });
+  if (cooldownState.key !== stateResendKey) {
+    setCooldownState({ key: stateResendKey, seconds: stateCooldown });
+  }
+  const cooldownSeconds = cooldownState.seconds;
+  const cooldownActive = cooldownSeconds > 0;
+
+  useEffect(() => {
+    if (!cooldownActive) return;
+    const timer = setInterval(() => {
+      setCooldownState((prev) =>
+        prev.seconds > 1
+          ? { ...prev, seconds: prev.seconds - 1 }
+          : { ...prev, seconds: 0 },
+      );
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownActive]);
+
   if (state.step === "code") {
+    const resendsExhausted = state.resendsRemaining === 0;
     return (
-      <form
-        action={formAction}
-        className="flex w-full flex-col gap-4"
-      >
-        <input type="hidden" name="step" value="code" />
-        <input type="hidden" name="callbackUrl" value={callbackUrl} />
-        <input type="hidden" name="userId" value={state.userId} />
-        <input type="hidden" name="email" value={state.email} />
+      <div className="flex w-full flex-col gap-4">
+        <form action={formAction} className="flex w-full flex-col gap-4">
+          <input type="hidden" name="step" value="code" />
+          <input type="hidden" name="callbackUrl" value={callbackUrl} />
 
-        <div className="space-y-1">
-          <h2 className="text-sm font-semibold text-slate-900">
-            {t("twoFactor.title")}
-          </h2>
-          <p className="muted text-sm">
-            {t("twoFactor.sent", { email: state.email })}
-          </p>
-        </div>
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-slate-900">
+              {t("twoFactor.title")}
+            </h2>
+            <p className="muted text-sm">
+              {t("twoFactor.sent", { email: state.email })}
+            </p>
+          </div>
 
-        <CodeInput
-          purpose="email"
-          name="code"
-          disabled={pending}
-          aria-invalid={Boolean(state.error)}
-          aria-describedby={state.error ? "signin-code-error" : undefined}
-          onValueChange={(code) => setCodeValid(isEmailCodeFormat(code))}
-        />
+          <CodeInput
+            purpose="email"
+            name="code"
+            disabled={pending}
+            aria-invalid={Boolean(state.error)}
+            aria-describedby={state.error ? "signin-code-error" : undefined}
+            onValueChange={(code) => setCodeValid(isEmailCodeFormat(code))}
+          />
 
-        {state.error && (
-          <p
-            id="signin-code-error"
-            role="alert"
-            className="text-sm text-red-600"
+          {state.notice && (
+            <p role="status" className="text-sm text-green-700">
+              {state.notice}
+            </p>
+          )}
+
+          {state.error && (
+            <p
+              id="signin-code-error"
+              role="alert"
+              className="text-sm text-red-700"
+            >
+              {state.error}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={pending || !codeValid}
+            className="btn-primary mt-1 w-full"
           >
-            {state.error}
-          </p>
-        )}
+            {pending ? t("twoFactor.verifying") : t("twoFactor.verify")}
+          </button>
+        </form>
 
-        <button
-          type="submit"
-          disabled={pending || !codeValid}
-          className="btn-primary mt-1 w-full"
-        >
-          {pending ? t("twoFactor.verifying") : t("twoFactor.verify")}
-        </button>
+        <form action={formAction} className="w-full">
+          <input type="hidden" name="step" value="resend" />
+          <input type="hidden" name="callbackUrl" value={callbackUrl} />
+          <button
+            type="submit"
+            disabled={pending || cooldownSeconds > 0 || resendsExhausted}
+            className="btn-secondary w-full"
+          >
+            {cooldownSeconds > 0
+              ? t("twoFactor.resendCooldown", { seconds: cooldownSeconds })
+              : t("twoFactor.resend")}
+          </button>
+        </form>
 
         <a
           href={`/signin?callbackUrl=${encodeURIComponent(callbackUrl)}`}
@@ -68,16 +113,12 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
         >
           {t("twoFactor.differentAccount")}
         </a>
-      </form>
+      </div>
     );
   }
 
   return (
-    <form
-      action={formAction}
-      onChange={(e) => setPasswordValid(e.currentTarget.checkValidity())}
-      className="flex w-full flex-col gap-4"
-    >
+    <form action={formAction} className="flex w-full flex-col gap-4">
       <input type="hidden" name="step" value="password" />
       <input type="hidden" name="callbackUrl" value={callbackUrl} />
       <label className="space-y-1">
@@ -103,14 +144,14 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
       </label>
 
       {state.error && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-red-700">
           {state.error}
         </p>
       )}
 
       <button
         type="submit"
-        disabled={pending || !passwordValid}
+        disabled={pending}
         className="btn-primary mt-1 w-full"
       >
         {pending ? t("signingIn") : t("signIn")}

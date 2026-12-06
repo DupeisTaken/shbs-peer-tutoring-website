@@ -5,9 +5,10 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { ResetPasswordForm } from "./reset-password-form";
+import type { ResetState } from "./actions";
 
 const mocks = vi.hoisted(() => ({
-  action: vi.fn<(...args: unknown[]) => Promise<undefined>>(),
+  action: vi.fn<(...args: unknown[]) => Promise<ResetState>>(),
 }));
 vi.mock("./actions", () => ({
   resetPasswordAction: (...args: unknown[]) => mocks.action(...args),
@@ -19,8 +20,9 @@ it.each([
   { locale: "en" as const, messages: en },
   { locale: "zh" as const, messages: zh },
 ])(
-  "enforces 8–1024 client bounds and describes the length rule ($locale)",
-  ({ locale, messages }) => {
+  "enforces 8–1024 client bounds, keeps submit enabled for autofill, and localizes all server error codes ($locale)",
+  async ({ locale, messages }) => {
+    mocks.action.mockReset();
     render(
       <NextIntlClientProvider locale={locale} messages={messages}>
         <ResetPasswordForm token="synthetic-token" />
@@ -32,6 +34,10 @@ it.each([
     const confirm = screen.getByLabelText<HTMLInputElement>(
       messages.auth.reset.fields.confirmPassword,
     );
+    const submit = screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.auth.reset.submit,
+    });
+    expect(submit.disabled).toBe(false);
     expect(password.minLength).toBe(8);
     expect(password.maxLength).toBe(1024);
     expect(confirm.minLength).toBe(8);
@@ -43,10 +49,25 @@ it.each([
 
     fireEvent.change(password, { target: { value: "a".repeat(1024) } });
     fireEvent.change(confirm, { target: { value: "a".repeat(1024) } });
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", {
-        name: messages.auth.reset.submit,
-      }).disabled,
-    ).toBe(false);
+    expect(submit.disabled).toBe(false);
+
+    const cases: Array<[Exclude<ResetState, { ok: true } | undefined>, string]> = [
+      [{ error: "raw", code: "invalid-link" }, messages.auth.reset.errors.invalidLink],
+      [{ error: "raw", code: "mismatch" }, messages.auth.reset.errors.mismatch],
+      [{ error: "raw", code: "rate-limited" }, messages.auth.reset.errors.rateLimited],
+      [
+        { error: "raw", code: "password-length" },
+        messages.auth.reset.passwordLength
+          .replace("{min}", "8")
+          .replace("{max}", "1024"),
+      ],
+    ];
+    for (const [returned, expectedText] of cases) {
+      mocks.action.mockResolvedValueOnce(returned);
+      fireEvent.submit(submit.closest("form")!);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(expectedText);
+      expect(alert.className).toContain("text-red-700");
+    }
   },
 );

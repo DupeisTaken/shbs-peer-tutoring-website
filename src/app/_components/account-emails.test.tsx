@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
@@ -9,7 +9,10 @@ import { notificationCategories } from "~/lib/notification-categories";
 import type { NotificationPreferenceAvailability } from "./notification-preference-fields";
 
 const mocks = vi.hoisted(() => ({
-  data: {},
+  data: undefined as Record<string, unknown> | undefined,
+  emailError: null as { message: string; data?: { code?: string } } | null,
+  emailFetching: false,
+  emailRefetch: vi.fn(),
   preferenceData: {
     categories: [] as NotificationPreferenceAvailability[],
     emailEnabled: true,
@@ -48,9 +51,11 @@ vi.mock("~/trpc/react", () => ({
       emailSettings: {
         useQuery: () => ({
           data: mocks.data,
-          isSuccess: true,
-          isFetching: false,
-          refetch: vi.fn().mockResolvedValue({ isSuccess: true, data: mocks.data }),
+          error: mocks.emailError,
+          isError: Boolean(mocks.emailError),
+          isSuccess: Boolean(mocks.data) && !mocks.emailError,
+          isFetching: mocks.emailFetching,
+          refetch: mocks.emailRefetch,
         }),
       },
       notificationPreferences: {
@@ -130,6 +135,12 @@ const view = (component: React.ReactNode) =>
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.canEdit = true;
+  mocks.emailError = null;
+  mocks.emailFetching = false;
+  mocks.emailRefetch.mockReset().mockImplementation(async () => ({
+    isSuccess: true,
+    data: mocks.data,
+  }));
   mocks.preferenceData = {
     categories: notificationCategories.map((category) => ({
       category,
@@ -734,8 +745,63 @@ it("refreshes the server shell after promoting a verified secondary email to pri
     currentPassword: "synthetic-password",
     action: "primary",
   });
-  await mocks.manageSuccess?.();
+  await act(async () => {
+    await mocks.manageSuccess?.();
+  });
   expect(mocks.routerRefresh).toHaveBeenCalledOnce();
+});
+
+it("renders denied state, load/refresh Retry, and post-save refresh recovery in AccountEmails without replaying writes", async () => {
+  // 1. Authoritative denial -> StatePanel kind="denied" with Retry.
+  mocks.data = undefined;
+  mocks.emailError = { message: "Forbidden", data: { code: "FORBIDDEN" } };
+  const first = view(<AccountEmails />);
+  expect(screen.getByText(messages.participantRecovery.accessDenied)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: messages.uiPatterns.retry }));
+  expect(mocks.emailRefetch).toHaveBeenCalledTimes(1);
+  first.unmount();
+
+  // 2. Initial load error -> QueryFeedback with Retry.
+  mocks.emailError = { message: "Network offline" };
+  const second = view(<AccountEmails />);
+  expect(screen.getByText(messages.participantRecovery.loadFailed)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: messages.uiPatterns.retry }));
+  expect(mocks.emailRefetch).toHaveBeenCalledTimes(2);
+  second.unmount();
+
+  // 3. Post-save refresh failure -> warning notice + Retry without replaying manage.mutate.
+  mocks.emailError = null;
+  mocks.data = {
+    email: "primary@example.test",
+    emails: [
+      { email: "primary@example.test", verifiedAt: new Date() },
+      { email: "secondary@example.test", verifiedAt: new Date() },
+    ],
+    enabled: true,
+    secondaryEmailBindingEnabled: true,
+    deliveryAvailable: true,
+  };
+  mocks.emailRefetch
+    .mockRejectedValueOnce(new Error("Refresh timeout"))
+    .mockResolvedValueOnce({ isSuccess: true, data: mocks.data });
+  view(<AccountEmails />);
+  fireEvent.change(screen.getByLabelText("Current password"), {
+    target: { value: "synthetic-password" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Make primary" }));
+  expect(mocks.manage).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    await mocks.manageSuccess?.();
+  });
+  expect(await screen.findByText(messages.participantRecovery.refreshFailed)).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Make primary" }).disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: messages.uiPatterns.retry }));
+  await vi.waitFor(() =>
+    expect(screen.queryByText(messages.participantRecovery.refreshFailed)).toBeNull(),
+  );
+  expect(mocks.manage).toHaveBeenCalledTimes(1);
 });
 
 it("supports accounts without secondary addresses and does not offer a security opt-out", () => {

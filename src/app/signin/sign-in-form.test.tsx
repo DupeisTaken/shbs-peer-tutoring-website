@@ -13,26 +13,31 @@ vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 import { SignInForm } from "./sign-in-form";
 afterEach(cleanup);
 
-it("carries the original link through password, code error, and different-account navigation", async () => {
+it("keeps password submit enabled for browser autofill and omits hidden userId/email on the 2FA step", async () => {
   const destination = "/admin/approvals?request=one#details";
   mockAction
     .mockResolvedValueOnce({
       step: "code",
-      userId: "synthetic",
       email: "s***@example.test",
+      resendsRemaining: 3,
     })
     .mockResolvedValueOnce({
       step: "code",
-      userId: "synthetic",
       email: "s***@example.test",
       error: "Invalid code",
+      resendsRemaining: 3,
     });
   const { container } = render(<SignInForm callbackUrl={destination} />);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "signIn" }).disabled,
+  ).toBe(false);
   expect(
     container.querySelector<HTMLInputElement>("[name=callbackUrl]")?.value,
   ).toBe(destination);
   fireEvent.submit(container.querySelector("form")!);
   await screen.findByText("twoFactor.title");
+  expect(container.querySelector("[name=userId]")).toBeNull();
+  expect(container.querySelector("[name=email]")).toBeNull();
   expect(
     container.querySelector<HTMLInputElement>("[name=callbackUrl]")?.value,
   ).toBe(destination);
@@ -48,6 +53,40 @@ it("carries the original link through password, code error, and different-accoun
   );
 });
 
+it("offers Resend Code with cooldown feedback and disables when resends are exhausted", async () => {
+  mockAction.mockReset();
+  mockAction
+    .mockResolvedValueOnce({
+      step: "code",
+      email: "s***@example.test",
+      resendsRemaining: 2,
+    })
+    .mockResolvedValueOnce({
+      step: "code",
+      email: "s***@example.test",
+      notice: "twoFactor.resent",
+      resendsRemaining: 0,
+      resendCooldownSeconds: 30,
+      resendToken: 1,
+    });
+  const { container } = render(<SignInForm />);
+  fireEvent.submit(container.querySelector("form")!);
+  await screen.findByText("twoFactor.title");
+  const resendBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "twoFactor.resend",
+  });
+  expect(resendBtn.disabled).toBe(false);
+  fireEvent.submit(resendBtn.closest("form")!);
+  await waitFor(() =>
+    expect(screen.getByRole("status").textContent).toBe("twoFactor.resent"),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: "twoFactor.resendCooldown",
+    }).disabled,
+  ).toBe(true);
+});
+
 it.each([
   ["typed", "00-12", "0012"],
   ["typed", "ab1od", "AB10D"],
@@ -56,8 +95,8 @@ it.each([
   mockAction.mockReset();
   mockAction.mockResolvedValueOnce({
     step: "code",
-    userId: "synthetic",
     email: "s***@example.test",
+    resendsRemaining: 3,
   });
   const { container } = render(<SignInForm />);
   fireEvent.submit(container.querySelector("form")!);

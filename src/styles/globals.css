@@ -420,7 +420,7 @@
     @apply text-lg font-semibold tracking-tight text-slate-900;
   }
   .muted {
-    @apply text-sm text-slate-500;
+    @apply text-sm text-slate-600;
   }
   /* Shared small uppercase label for KPI eyebrows, card kickers, and metadata headings. */
   .eyebrow {
@@ -456,7 +456,7 @@
     @apply w-full border-collapse text-sm;
   }
   .data-table thead th {
-    @apply border-b border-slate-200 px-3 py-2 text-xs font-semibold tracking-wide text-slate-500 uppercase;
+    @apply border-b border-slate-200 px-3 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase;
   }
   /* A bare <th> centers (browser default), so text headers misalign over their start-aligned
      columns. Default every header / row-header cell to START at zero specificity (:where) so a

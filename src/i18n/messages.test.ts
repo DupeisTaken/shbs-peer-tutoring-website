@@ -627,10 +627,30 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
       expect(text).not.toContain("您");
       expect(text).not.toContain("账户");
       expect(text).not.toContain("载入");
+      expect(text).not.toContain("服务时长");
+      expect(text).not.toContain("结对");
+      expect(text).not.toMatch(/（选填）|（可选）/);
       expect(text).not.toMatch(/\bHEAD\b/);
     }
     for (const text of enValues) {
+      expect(text).not.toMatch(/\(optional\)/i);
       expect(text).not.toMatch(/\bHEAD\b/);
+    }
+    expect(en.admin.tuteeRequests.kind.VOLUNTARY).toBe("Withdrawal");
+    expect(en.admin.tuteeRequests.removedHeading).toBe("Removed & Withdrawn");
+    expect(en.admin.tuteeRequests.removedOptOut).toBe("Withdrawn (via {tutor})");
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      expect(m.auth.twoFactor.resend.trim()).not.toBe("");
+      expect(m.auth.twoFactor.resendCooldown).toContain("{seconds}");
+      expect(m.auth.twoFactor.resent.trim()).not.toBe("");
+      expect(m.auth.twoFactor.expired.trim()).not.toBe("");
+      expect(m.auth.twoFactor.resendLimitReached.trim()).not.toBe("");
+      expect(m.auth.twoFactor.resendCooldownError.trim()).not.toBe("");
+      expect(m.auth.reset.errors.invalidLink.trim()).not.toBe("");
+      expect(m.auth.reset.errors.mismatch.trim()).not.toBe("");
+      expect(m.auth.reset.errors.rateLimited.trim()).not.toBe("");
+      expect(m.auth.onboarding.rateLimited).toContain("{seconds}");
     }
   });
 });

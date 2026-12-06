@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { MouseEvent, ReactNode } from "react";
+import { useTranslations } from "next-intl";
 import { BackButton, useBackNavigation } from "./back-button";
 import { BrandMark } from "./brand-mark";
 import { useBranding } from "./branding-provider";
@@ -10,6 +11,22 @@ import { ChevronLeftIcon } from "./icons";
 import { LanguageSwitcher } from "./language-switcher";
 import { ThemeSwitcher } from "./theme-switcher";
 import { WorkspaceHeaderFrame } from "./workspace-header-frame";
+
+function useOptionalSkipLabel(
+  override?: string,
+  useDefault = false,
+): string | undefined {
+  let translated: string | undefined;
+  try {
+    // Runs unconditionally; isolated unit tests without NextIntlClientProvider fall back cleanly.
+    const t = useTranslations("common");
+    translated = t("skipToContent");
+  } catch {
+    translated = undefined;
+  }
+  if (override !== undefined) return override || undefined;
+  return useDefault ? (translated ?? "Skip to main content") : undefined;
+}
 
 /** The frame is also used by local gallery examples; production utilities keep
  * their existing preference behavior and one instance per page. */
@@ -22,6 +39,7 @@ export function PublicHeader({
   hideTitle = false,
   sticky = true,
   skipLabel,
+  defaultSkipLabel = false,
   skipToId = "main-content",
   showHelp = true,
   showBack = false,
@@ -41,6 +59,8 @@ export function PublicHeader({
   hideTitle?: boolean;
   sticky?: boolean;
   skipLabel?: string;
+  /** Render the localized default skip-to-content link when `skipLabel` is omitted. */
+  defaultSkipLabel?: boolean;
   skipToId?: string;
   showHelp?: boolean;
   /** Show `<` back navigation: a unified subtle `< [Logo] Title` button on desktop (`lg+`) and a compact left circular `<` button on mobile (`<lg`). */
@@ -52,6 +72,7 @@ export function PublicHeader({
 }) {
   const { APP_TITLE } = useBranding();
   const navigateBack = useBackNavigation(backHref ?? href);
+  const resolvedSkipLabel = useOptionalSkipLabel(skipLabel, defaultSkipLabel);
   return (
     <PublicHeaderFrame
       href={href}
@@ -67,7 +88,7 @@ export function PublicHeader({
       navigation={navigation}
       trailingAction={trailingAction}
       sticky={sticky}
-      skipLabel={skipLabel}
+      skipLabel={resolvedSkipLabel}
       skipToId={skipToId}
       help={showHelp ? <HelpLink /> : undefined}
       language={<LanguageSwitcher compactAtDesktop />}

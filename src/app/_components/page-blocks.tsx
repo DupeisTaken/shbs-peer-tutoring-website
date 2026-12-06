@@ -7,6 +7,8 @@ import {
 
 import { Markdown } from "~/app/_components/markdown";
 import {
+  isSafeBlockHref,
+  isSafeImageId,
   resolveLocalized,
   type Block,
   type LeafBlock,
@@ -30,7 +32,7 @@ export function ButtonRow({
 }) {
   const buttons = block.buttons
     .map((b) => ({ ...b, label: resolveLocalized(b.label, locale) }))
-    .filter((b) => b.label.value.trim() && b.href);
+    .filter((b) => b.label.value.trim() && isSafeBlockHref(b.href));
   if (buttons.length === 0) return null;
   return (
     <div
@@ -108,7 +110,7 @@ export function ImageBlock({
   block: Extract<Block, { type: "IMAGE" }>;
   locale: string;
 }) {
-  if (!block.imageId) return null;
+  if (!isSafeImageId(block.imageId)) return null;
   const maxW =
     block.width === "narrow"
       ? "max-w-md"
@@ -178,7 +180,7 @@ export function ColumnLeaf({
       );
     }
     case "IMAGE": {
-      if (!block.imageId) return null;
+      if (!isSafeImageId(block.imageId)) return null;
       const caption = resolveLocalized(block.caption, locale);
       return (
         <figure lang={caption.value ? caption.locale : undefined}>
