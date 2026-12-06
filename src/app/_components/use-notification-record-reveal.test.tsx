@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useLayoutEffect, useRef } from "react";
 import {
+  NOTIFICATION_REVEAL_TIMEOUT_MS,
   useNotificationRecordReveal,
   type NotificationRecordArrival,
 } from "./use-notification-record-reveal";
@@ -304,4 +305,42 @@ it("does not reveal a hidden node and stops observing on access loss", async () 
     await Promise.resolve();
   });
   expect(scroll).not.toHaveBeenCalled();
+});
+
+it("uses a targeted attributeFilter and disconnects the observer after a bounded timeout if the target never appears", () => {
+  vi.useFakeTimers();
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "MutationObserver",
+    class {
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+  try {
+    render(<Page mounted={false} />);
+    expect(observe).toHaveBeenCalledTimes(1);
+    const [observedTarget, observedOptions] = observe.mock.calls[0] as [
+      Node,
+      MutationObserverInit,
+    ];
+    expect(observedTarget).toBe(document.body);
+    expect(observedOptions.subtree).toBe(true);
+    expect(observedOptions.childList).toBe(true);
+    expect(observedOptions.attributes).toBe(true);
+    expect(observedOptions.attributeFilter).toEqual(
+      ["id", "hidden", "class", "style", "aria-hidden", "open"],
+    );
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(cancel).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(NOTIFICATION_REVEAL_TIMEOUT_MS);
+    });
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledWith(first);
+  } finally {
+    vi.useRealTimers();
+  }
 });

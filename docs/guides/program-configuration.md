@@ -59,8 +59,8 @@ See [approval-policy.ts](../../src/lib/approval-policy.ts).
 | Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 4-digit mailbox code → receipt popup → `/register-account` | **Action Queue → Signup Requests** (`/admin/requests`): verify demand, match by original priority |
 | Become a tutor | `/tutor-signup` (`/tutor` redirects) | **Action Queue → Tutor Applications**: assign qualified panel/chair, interview, vote and record completion |
 | Accept an invitation | `/register-account` (`/register` redirects) or signed-in **Add access** | **Members → Registration Codes** and **Users & Roles**; codes alone never grant access without verification and review |
-| Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support, Messages, Account) | **Members → Tutee Roster**, **Sessions → Pairings** / **Tutee Discipline**, **Action Queue → Tutee Withdrawals** |
-| Teach & record attendance | Unified Tutor Workspace (`/dashboard` / `/schedule`), Account Settings (`/my-account`), Handbook (`/handbook`) | **Sessions → Attendance Submissions**, **Service Hours**, **Hour Adjustments**; **Action Queue → Attendance Flags** |
+| Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support; Messages at `/messages` and Account Settings at `/my-account`) | **Members → Tutee Roster**, **Sessions → Pairings** / **Tutee Discipline**, **Action Queue → Tutee Withdrawals** |
+| Teach & record attendance | Unified Tutor Workspace (`/dashboard` / `/schedule`: Schedule with collapsed Room Schedule, Pairings, Preferences, History & Hours, plus Interview Chair when chairing), Account Settings (`/my-account`), Handbook (`/handbook`) | **Sessions → Attendance Submissions**, **Service Hours**, **Hour Adjustments**; **Action Queue → Attendance Flags** |
 | Schedule teaching | Tutor **Preferences** & **Pairings** tabs | **Configuration → Subjects & Levels**, **Time Slots**, **Rooms**; **Sessions → Pairings** |
 | Review subject availability | **Members → Subject Availability** (`/admin/subject-availability`) | Admin/Head/Coordinator inspect qualifications and willingness separately (including inherited grants); availability requires active subject/level, active tutor, approved grant and explicit willingness |
 | Communicate | Workspace Messages & notifications | **Home → Announcements** (fixed recipient snapshot), **Messages**; **Reports & Data → Message Supervision** (Admin/Head; see [contact controls](#message-permissions-and-supervision)) |
@@ -310,8 +310,8 @@ consent before submitting.
 ## School departure and viewer access
 
 Graduated and transferred participants retain personal dashboards, history, and
-an **Enter viewer portal** link (same masked summaries as Viewer without
-converting to the exclusive Viewer role).
+**Program Overview** in the top-bar workspace switcher (same masked summaries as
+Viewer without converting to the exclusive Viewer role).
 
 - **How it happens:** Participants request graduation/transfer/return under
   Account Settings → **School Departure** (Admin/Head review in Management

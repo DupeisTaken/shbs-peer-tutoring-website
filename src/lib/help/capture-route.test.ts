@@ -9,6 +9,8 @@ it.each([
   "/my-account#academic-details",
   "/my-account#tutor-membership",
   "/dashboard#tutor-pairings",
+  "/dashboard#chair-interviews",
+  "/dashboard#room-schedule",
   "/help/request-tutoring#step-2",
   "/help/request-tutoring/screenshots/2?view=3",
   "/reports/service-hours/[private-link]",

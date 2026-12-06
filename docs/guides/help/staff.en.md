@@ -64,7 +64,7 @@ Open: `/admin`
 
 ### Walkthrough
 
-1. **Open management** Choose Back to Management from the header or account menu, or Enter management when that label is offered. On a phone, open the menu below the brand to reveal the same groups.
+1. **Open management** Choose Management from the top-bar workspace switcher. On a phone, open the menu button beside the centered workspace switcher to reveal the same navigation groups.
 
    Look for: Start with the overview and the grouped navigation at the left.
 
@@ -204,9 +204,9 @@ Open: `/admin/applications`
 
    Look for: Expand the applicant to find panel assignment and interview management.
 
-2. **Arrange the interview** The assigned chair opens Interviews to Conduct in Tutor Schedule and chooses Set Time. Enter the date and time in the program time zone. Each panelist submits their own vote.
+2. **Arrange the interview** The assigned chair opens the Interview Chair tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—casts their own vote from the Schedule tab.
 
-3. **Record the decision** Open Votes & Decision in Tutor Applications to read the tally. After all panelists vote, an eligible chair follows the displayed majority or tie rules in Interviews to Conduct and confirms the decision from there.
+3. **Record the decision** Open Votes & Decision in Tutor Applications or review the panel tally in the Interview Chair tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.
 
 4. **Complete actual attendance** Record actual completion time, duration and attending panelists. For a later correction, enter the reason and review replacement credits before applying or proposing the whole correction.
 

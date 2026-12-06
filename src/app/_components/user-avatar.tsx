@@ -90,11 +90,10 @@ export async function UserAvatar({
     <details className="group relative">
       <DetailsAutoClose />
       <summary
-        aria-label={t("account.title")}
         title={t("account.title")}
         className="focus-visible:ring-accent-500 lg:group-open:bg-accent-50 lg:group-open:ring-accent-200/80 flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-md transition focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:min-w-0 lg:gap-1.5 lg:rounded-lg lg:px-2 lg:py-0.5 lg:leading-tight lg:hover:bg-slate-100/90 lg:group-open:ring-1 [&::-webkit-details-marker]:hidden"
       >
-        <span className="bg-accent-600 group-open:ring-accent-200 flex h-9 w-9 items-center justify-center rounded-full text-sm font-semibold text-white ring-2 ring-white transition lg:hidden">
+        <span className="group-open:ring-accent-200 flex h-9 w-9 items-center justify-center rounded-full bg-[var(--action-background)] text-sm font-semibold text-white ring-2 ring-white transition lg:hidden">
           {initials(name)}
         </span>
         <span className="hidden min-w-0 text-right lg:block">
@@ -107,6 +106,7 @@ export async function UserAvatar({
             </span>
           )}
         </span>
+        <span className="sr-only"> — {t("account.title")}</span>
         <ChevronDownIcon className="group-open:text-accent-600 hidden h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180 lg:block" />
       </summary>
 

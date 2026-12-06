@@ -109,7 +109,7 @@ Open: `/tutee-signup`
 
    Look for: Continue to account review
 
-4. **Check the confirmed request** Open Enter Tutee Page → Requests. Check request confirmation separately from tutor assignment and schedule status. You may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.
+4. **Check the confirmed request** Open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. You may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.
 
 ### What happens next
 

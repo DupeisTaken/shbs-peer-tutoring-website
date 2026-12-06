@@ -37,7 +37,7 @@ Operators must configure email delivery and publish the school's current policie
 
 | Your access | Start with | Boundary |
 | --- | --- | --- |
-| Tutee (any non-Viewer role) | Enter Tutee Page | Your own records and participation |
+| Tutee (any non-Viewer role) | **Tutee** (`/student` via the workspace switcher) | Your own records and participation |
 | Tutor | Tutor workspace (`/dashboard` or `/schedule`) | Your linked tutor profile and assignments |
 | Crew | Patrol | Active crew participation (requires Crew module) |
 | Coordinator | Management area / Management Actions | Permitted daily operations, settings, profile edits, and reversals queue for Admin/Head review; no management-rank grants or message supervision |
@@ -79,9 +79,9 @@ If signup options fail to load, use **Retry** to reload subjects, availability, 
 
 ### Switch workspaces
 
-Management headers and account menus show **Enter Tutor Page** (requires an active, linked, non-archived tutor profile) and **Enter Tutee Page** (available to eligible accounts even without tutor access). Tutor and tutee workspaces show **Back to Management** for **Head**, **Admin**, **Coordinator**, and **Viewer**. Active Crew members and assigned Translators retain their return links when visiting the tutee workspace.
+Every signed-in workspace shares the top-bar workspace switcher (`(PT Logo) Title ⌄`), listing only the other areas your account can access: **Management** (or **Program Overview** for **Viewer** and departure observers), **Tutor** (requires an active, linked, non-archived tutor profile), **Tutee** (available to eligible non-Viewer accounts), **Crew** (when enabled for active Crew members), **Translations** (for assigned Translators), **Program Home**, and **Help Center**.
 
-On desktop, the management sidebar and main content scroll independently. On mobile, use the hamburger menu (closed by Escape, its close button, or selecting a link); workspace shortcuts wrap cleanly below the divider.
+On desktop, the management sidebar and main content scroll independently. On mobile, row 1 centers the workspace switcher beside the hamburger menu (closed by Escape, its close button, or selecting a link), and row 2 holds **Help Center (`?`)**, **Theme**, **Language**, **Notifications**, and your account menu.
 
 ## Account invitations and sign-in
 
@@ -125,7 +125,7 @@ Any student account can report graduation or transfer via **Account Settings →
 
 After confirmation:
 
-- **Enter Viewers Portal** appears on the tutor/tutee workspace, granting the same masked, read-only management summaries as **Viewer**.
+- **Program Overview** appears in the top-bar workspace switcher, granting the same masked, read-only management summaries as **Viewer**.
 - Current tutoring assignments and pending learning requests close; a departing tutor's current tutees return to the waiting list.
 - Your role, personal history, and independent management/Crew/Translator permissions remain. (Archiving, opting out, or self-reporting academic **Graduated** alone does not grant observer access.)
 - Admin/Head can revoke/restore observer access or approve a return to school. Returning does not restore old assignments automatically; normal tutor activation and tutee signup still apply.
@@ -138,7 +138,7 @@ After confirmation:
 2. Fill in your name, email, contact preference, subjects, and availability; scroll through and sign the current tutee policy.
 3. Click **Save and verify email**. Your first eligible submission sets your queue priority.
 4. Follow **Submit request → Verify email → Finish account review**: enter the 4-digit email code (or confirm the email link), then click **Finish account review** from the invitation popup to complete `/register-account` and set any missing credentials.
-5. Open **Enter Tutee Page → Requests** to verify your confirmed request.
+5. Open **Tutee → Requests** from the workspace switcher to verify your confirmed request.
 
 **Key rules:**
 

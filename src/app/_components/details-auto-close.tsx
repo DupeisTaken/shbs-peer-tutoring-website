@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { shouldIgnorePopoverEscape } from "~/app/_components/popover-escape";
 
 /**
  * Drop inside a native `<details>` dropdown to close it when the user clicks/taps outside it
@@ -20,7 +21,9 @@ export function DetailsAutoClose() {
         details.open = false;
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !details.open) return;
+      if (!details.open || shouldIgnorePopoverEscape(details, e)) return;
+      e.preventDefault();
+      e.stopPropagation();
       details.open = false;
       details.querySelector<HTMLElement>("summary")?.focus();
     };

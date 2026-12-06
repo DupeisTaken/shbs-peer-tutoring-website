@@ -84,3 +84,49 @@ it("preserves flattened details and approval metadata in the transport shape", (
   expect(delivery.message).toBe("Email delivery failed. Please try again later.");
   expect(delivery.data.emailDeliveryFailed).toBe(true);
 });
+
+it("redacts raw INTERNAL_SERVER_ERROR messages in production while preserving non-internal and serialization conflict messages", async () => {
+  vi.resetModules();
+  vi.doMock("~/env", () => ({
+    env: { NODE_ENV: "production" },
+  }));
+  try {
+    const { formatTRPCErrorShape: formatProd } = await import("./trpc");
+
+    const redacted = formatProd(
+      {
+        message: "PrismaClientKnownRequestError: relation \"users\" leaked details",
+        data: { code: "INTERNAL_SERVER_ERROR" },
+      },
+      { code: "INTERNAL_SERVER_ERROR", cause: new Error("sensitive db detail") },
+    );
+    expect(redacted.message).toBe("An unexpected error occurred.");
+
+    const forbidden = formatProd(
+      {
+        message: "Permission denied for this workspace.",
+        data: { code: "FORBIDDEN" },
+      },
+      { code: "FORBIDDEN" },
+    );
+    expect(forbidden.message).toBe("Permission denied for this workspace.");
+
+    const conflict = formatProd(
+      {
+        code: -32603,
+        message: "could not serialize access due to concurrent update",
+        data: { code: "INTERNAL_SERVER_ERROR", httpStatus: 500 },
+      },
+      {
+        code: "INTERNAL_SERVER_ERROR",
+        cause: Object.assign(new Error("serialization failure"), { code: "40001" }),
+      },
+    );
+    expect(conflict.message).not.toBe("An unexpected error occurred.");
+    expect(conflict.data.code).toBe("CONFLICT");
+    expect(conflict.data.httpStatus).toBe(409);
+  } finally {
+    vi.doUnmock("~/env");
+    vi.resetModules();
+  }
+});

@@ -8,6 +8,17 @@ export type NotificationRecordArrival = {
   sequence: number;
 };
 
+const REVEAL_ATTRIBUTE_FILTER = [
+  "id",
+  "hidden",
+  "class",
+  "style",
+  "aria-hidden",
+  "open",
+];
+/** Bound DOM observation so missing/filtered targets never leave an observer attached indefinitely. */
+export const NOTIFICATION_REVEAL_TIMEOUT_MS = 10_000;
+
 /** Feature adapters own authorization, lookup and committed filters. This waiter
  * owns only the incoming record's scroll/focus, never a remembered position or a
  * draft. DOM changes wake delayed mounts; no timer repeatedly pulls the viewport.
@@ -28,12 +39,17 @@ export function useNotificationRecordReveal(
     if (!arrival || completed.current?.sequence === arrival.sequence) return;
     let stopped = false;
     let observer: MutationObserver | undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     const ownsLocation = () =>
       window.location.pathname === arrival.pathname &&
       window.location.hash === arrival.hash;
     const stop = () => {
       stopped = true;
       observer?.disconnect();
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
     };
     const abandon = () => {
       if (stopped) return;
@@ -107,7 +123,9 @@ export function useNotificationRecordReveal(
         subtree: true,
         childList: true,
         attributes: true,
+        attributeFilter: REVEAL_ATTRIBUTE_FILTER,
       });
+      timeoutId = setTimeout(abandon, NOTIFICATION_REVEAL_TIMEOUT_MS);
       attempt();
     }
     return () => {

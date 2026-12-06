@@ -460,7 +460,7 @@
     "route": "/my-account",
     "sources": [
       "src/app/_components/workspace-header.tsx",
-      "src/app/_components/workspace-links.tsx",
+      "src/app/_components/workspace-switcher.tsx",
       "src/app/_components/admin-nav.tsx",
       "src/app/_components/ui/table-sorting.tsx"
     ],

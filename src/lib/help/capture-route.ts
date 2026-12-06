@@ -17,6 +17,8 @@ const accountAnchors = new Set([
 ]);
 const tutorAnchors = new Set([
   "sessions",
+  "room-schedule",
+  "chair-interviews",
   "tutor-pairings",
   "tutor-preferences",
   "tutor-history",

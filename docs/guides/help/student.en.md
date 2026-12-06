@@ -28,7 +28,7 @@ Open: `/student?view=dashboard`
 
 ### Walkthrough
 
-1. **Start with Dashboard** Read current session and request summaries. Use Request a Tutor in the header for a new eligible request. Choose My Tutors & Schedule for the complete current assignment list.
+1. **Start with Dashboard** Open Tutee from the top-bar workspace switcher and read current session and request summaries. Use Request a Tutor beside the workspace title for a new eligible request, or choose My Tutors & Schedule for the complete current assignment list.
 
    Look for: Workspace navigation and current task summaries
 
