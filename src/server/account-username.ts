@@ -16,7 +16,7 @@ export async function updateAccountUsername(database: DomainDb, actorId: string,
     await lockUsernameNamespace(tx);
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actorId} FOR SHARE`;
     const actor = await tx.user.findUnique({ where: { id: actorId } });
-    if (!actor || !["ADMIN", "HEAD"].includes(actor.role) || actor.suspendedAt || actor.mergedIntoId)
+    if (!actor || !["ADMIN", "HEAD"].includes(actor.role) || actor.suspendedAt || actor.mergedIntoId || actor.recoveryVoidedAt)
       throw new TRPCError({ code: "FORBIDDEN", message: "Only Admin or Head may edit usernames." });
     await lockAccountProfile(tx, input.userId);
     const current = await tx.user.findUniqueOrThrow({ where: { id: input.userId } });

@@ -1,5 +1,9 @@
 "use client";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 
 import { useTranslations, useFormatter } from "next-intl";
@@ -150,7 +154,8 @@ function AnnouncementCard({
             </button>
           )}
           <span className="muted text-xs">
-            {t("admin.announcements.card.dismissed", { count: a._count.acks })} ·{" "}
+            {t("admin.announcements.card.dismissed", { count: a._count.acks })}{" "}
+            ·{" "}
             {format.dateTime(new Date(a.createdAt), {
               year: "numeric",
               month: "short",
@@ -187,10 +192,14 @@ function AnnouncementCard({
             })
           : t("admin.announcements.recipients.legacy")}
       </p>
-      {update.error && (
-        <p role="alert" className="text-sm text-red-700">
-          {update.error.message}
-        </p>
+      {queuedApprovalId(update.error) ? (
+        <QueuedApprovalNotice approvalId={queuedApprovalId(update.error)} />
+      ) : (
+        update.error && (
+          <p role="alert" className="text-sm text-red-700">
+            {update.error.message}
+          </p>
+        )
       )}
     </div>
   );
@@ -215,29 +224,28 @@ export default function AnnouncementsPage() {
   const candidates = api.admin.announcementCandidates.useQuery(undefined, {
     enabled: !readOnly && !denied.candidates,
   });
-  const announcementAccessDenied =
-    announcements.error?.data?.code === "FORBIDDEN" ||
-    announcements.error?.data?.code === "UNAUTHORIZED";
-  const candidateAccessDenied =
-    candidates.error?.data?.code === "FORBIDDEN" ||
-    candidates.error?.data?.code === "UNAUTHORIZED";
-  // Each independent read retains denial through transport failures.
-  const nextDenied = {
-    announcements:
-      announcementAccessDenied ||
-      (denied.announcements &&
-        !(announcements.isSuccess && !announcements.isFetching)),
-    candidates:
-      candidateAccessDenied ||
-      (denied.candidates && !(candidates.isSuccess && !candidates.isFetching)),
-  };
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
+  });
+  const announcementsHidden = useSessionAccessDenied(
+    accessState(announcements),
+  );
+  const candidatesHidden = useSessionAccessDenied(accessState(candidates));
   if (
-    nextDenied.announcements !== denied.announcements ||
-    nextDenied.candidates !== denied.candidates
+    denied.announcements !== announcementsHidden ||
+    denied.candidates !== candidatesHidden
   )
-    setDenied(nextDenied);
-  const announcementsHidden = denied.announcements || announcementAccessDenied;
-  const candidatesHidden = denied.candidates || candidateAccessDenied;
+    setDenied({
+      announcements: announcementsHidden,
+      candidates: candidatesHidden,
+    });
   useSessionPageScroll({
     id: "announcements-v1",
     ready: announcements.data !== undefined && !announcementsHidden,
@@ -245,16 +253,16 @@ export default function AnnouncementsPage() {
   });
   const revokeReview = review.revoke;
   useEffect(() => {
-    if (announcementAccessDenied) {
+    if (announcementsHidden) {
       queryClient.removeQueries({
         queryKey: getQueryKey(api.admin.announcements, undefined, "query"),
         exact: true,
       });
       revokeReview();
     }
-  }, [announcementAccessDenied, queryClient, revokeReview]);
+  }, [announcementsHidden, queryClient, revokeReview]);
   useEffect(() => {
-    if (candidateAccessDenied) {
+    if (candidatesHidden) {
       queryClient.removeQueries({
         queryKey: getQueryKey(
           api.admin.announcementCandidates,
@@ -264,7 +272,7 @@ export default function AnnouncementsPage() {
         exact: true,
       });
     }
-  }, [candidateAccessDenied, queryClient]);
+  }, [candidatesHidden, queryClient]);
   const [createOpen, setCreateOpen] = useState(false);
   const [audience, setAudience] = useState(defaultAnnouncementAudience);
   const recipientCount = selectAnnouncementRecipients(
@@ -303,9 +311,7 @@ export default function AnnouncementsPage() {
             </Button>
           )}
         </div>
-        <p className="muted mt-1">
-          {t("admin.announcements.subtitle")}
-        </p>
+        <p className="muted mt-1">{t("admin.announcements.subtitle")}</p>
       </div>
 
       {!readOnly && !announcementsHidden && createOpen && (
@@ -387,10 +393,16 @@ export default function AnnouncementsPage() {
                 loading={candidates.isLoading}
               />
             )}
-            {create.error && (
-              <p role="alert" className="text-sm text-red-700">
-                {create.error.message}
-              </p>
+            {queuedApprovalId(create.error) ? (
+              <QueuedApprovalNotice
+                approvalId={queuedApprovalId(create.error)}
+              />
+            ) : (
+              create.error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {create.error.message}
+                </p>
+              )
             )}
             <div className="flex flex-wrap items-center gap-3">
               <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700 lg:min-h-8">

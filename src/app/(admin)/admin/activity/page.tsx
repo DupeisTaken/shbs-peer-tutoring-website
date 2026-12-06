@@ -8,6 +8,8 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { requestEmailStatus } from "~/lib/request-email-status";
 import { useSessionAccessDenied, useSessionPageScroll } from "~/app/_components/session-view-state";
+import { StatePanel } from "~/app/_components/ui/patterns";
+import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import {
   BarList,
   type BarItem,
@@ -271,21 +273,43 @@ export default function ActivityPage() {
   useSessionPageScroll({ id: "activity", scope: JSON.stringify([elevated, !!features?.DISCIPLINE, !!features?.CREW]),
     ready: ownedQueries.every((query) => query.data !== undefined), enabled: !denied });
 
-  if (denied) return <p role="alert">{t("uiPatterns.loadFailed")}</p>;
+  const section = t("admin.activity.title");
+  if (denied)
+    return (
+      <StatePanel
+        kind="denied"
+        as="h1"
+        title={t("managementRecovery.denied", { section })}
+      />
+    );
+  const hasAnyData = ownedQueries.some((q) => q.data !== undefined);
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="page-title">{t("admin.activity.title")}</h1>
+        <h1 className="page-title">{section}</h1>
         <p className="muted mt-1">{t("admin.activity.subtitle")}</p>
         {dataIncomplete && (
           <p
-            className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            className="card warning-surface mt-3 px-4 py-3 text-sm text-amber-900"
             role="alert"
           >
             {t("admin.activity.hero.incompleteData")}
           </p>
         )}
       </div>
+
+      <QueryFeedback
+        hasData={hasAnyData}
+        loading={loading}
+        error={dataIncomplete && !hasAnyData}
+        retrying={ownedQueries.some((q) => q.isFetching)}
+        loadingTitle={t("managementRecovery.loading", { section })}
+        errorTitle={t("managementRecovery.loadFailed", { section })}
+        retryLabel={t("managementRecovery.retry", { section })}
+        onRetry={() => {
+          for (const q of ownedQueries) void q.refetch();
+        }}
+      />
 
       {/* An explicit minmax(0, 1fr) mobile column keeps enlarged chart labels
           from sizing an implicit track wider than the padded card. */}

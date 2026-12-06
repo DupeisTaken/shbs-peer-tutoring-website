@@ -65,12 +65,12 @@ async function reconcileDomainReviewNotifications(
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         select: { id: true, kind: true, tutor: { select: {
           englishName: true, status: true,
-          user: { select: { suspendedAt: true, mergedIntoId: true, tutorAccessRevoked: true } },
+          user: { select: { suspendedAt: true, mergedIntoId: true, recoveryVoidedAt: true, tutorAccessRevoked: true } },
         } } },
       });
       return { cursor: rows.at(-1)?.id, pending: rows.length, notices: rows.flatMap((row): DomainReviewNotice[] => {
         const owner = row.tutor.user;
-        if (!owner || owner.suspendedAt || owner.mergedIntoId || owner.tutorAccessRevoked ||
+        if (!owner || owner.suspendedAt || owner.mergedIntoId || owner.recoveryVoidedAt || owner.tutorAccessRevoked ||
           row.tutor.status !== (row.kind === "OPT_OUT" ? "ACTIVE" : "OPTED_OUT")) return [];
         return [{ event: row.kind === "OPT_OUT" ? "tutor_optout_requested" : "tutor_reentry_requested",
           link: managementReviewSourceLink("TutorStatusRequest", row.id),
@@ -84,11 +84,11 @@ async function reconcileDomainReviewNotifications(
         where: { state: "PENDING" }, orderBy: { id: "asc" }, take: 100,
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         select: { id: true, kind: true, user: { select: {
-          name: true, username: true, crewStatus: true, suspendedAt: true, mergedIntoId: true,
+          name: true, username: true, crewStatus: true, suspendedAt: true, mergedIntoId: true, recoveryVoidedAt: true,
         } } },
       });
       return { cursor: rows.at(-1)?.id, pending: rows.length, notices: rows.flatMap((row): DomainReviewNotice[] => {
-        if (row.user.suspendedAt || row.user.mergedIntoId ||
+        if (row.user.suspendedAt || row.user.mergedIntoId || row.user.recoveryVoidedAt ||
           row.user.crewStatus !== (row.kind === "OPT_OUT" ? "ACTIVE" : "OPTED_OUT")) return [];
         return [{ event: row.kind === "OPT_OUT" ? "crew_optout_requested" : "crew_reentry_requested",
           link: managementReviewSourceLink("CrewStatusRequest", row.id),
@@ -145,7 +145,12 @@ export async function reconcileManagementReviewNotifications(database: DomainDb)
     // delivery. Its pure admission helper does not acquire source locks here.
     const { canRequestProposal, parseProposal } = await import("~/server/approvals");
     const candidates = await tx.user.findMany({
-      where: { role: { in: ["ADMIN", "HEAD"] }, suspendedAt: null, mergedIntoId: null },
+      where: {
+        role: { in: ["ADMIN", "HEAD"] },
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+      },
       select: { id: true, role: true },
     });
     let cursor: string | undefined;
@@ -169,9 +174,43 @@ export async function reconcileManagementReviewNotifications(database: DomainDb)
       });
       const delivered = new Set(existing.map((notice) => `${notice.userId}:${notice.link}`));
       const requesters = new Map((await tx.user.findMany({
-        where: { id: { in: requests.map((request) => request.requesterId) }, suspendedAt: null, mergedIntoId: null },
+        where: {
+          id: { in: requests.map((request) => request.requesterId) },
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        },
         select: { id: true, role: true },
       })).map((user) => [user.id, user]));
+      const checkpointIds = [
+        ...new Set(
+          requests.flatMap((request) => {
+            if (request.operation !== "recovery.restoreCheckpoint") return [];
+            try {
+              const decoded = superjson.deserialize(
+                request.payload as unknown as Parameters<typeof superjson.deserialize>[0],
+              );
+              const checkpointId =
+                decoded && typeof decoded === "object" && "checkpointId" in decoded
+                  ? (decoded as Record<string, unknown>).checkpointId
+                  : null;
+              return typeof checkpointId === "string" && checkpointId ? [checkpointId] : [];
+            } catch {
+              return [];
+            }
+          }),
+        ),
+      ];
+      const checkpointAdapters = checkpointIds.length
+        ? new Map(
+            (
+              await tx.recoveryCheckpoint.findMany({
+                where: { id: { in: checkpointIds } },
+                select: { id: true, adapter: true },
+              })
+            ).map((checkpoint) => [checkpoint.id, checkpoint.adapter]),
+          )
+        : new Map<string, string>();
       for (const request of requests) {
         if (!Object.hasOwn(APPROVAL_OPERATIONS, request.operation)) continue;
         const requester = requesters.get(request.requesterId);
@@ -185,6 +224,17 @@ export async function reconcileManagementReviewNotifications(database: DomainDb)
           continue;
         }
         const input = value && typeof value === "object" ? value as Record<string, unknown> : {};
+        let checkpointRequiresHead: boolean | undefined;
+        if (request.operation === "recovery.restoreCheckpoint") {
+          const checkpointId =
+            typeof input.checkpointId === "string" ? input.checkpointId : null;
+          const adapter = checkpointId
+            ? checkpointAdapters.get(checkpointId)
+            : undefined;
+          // Fail closed to Head-only review when the checkpoint is missing or PROGRAM_REFRESH.
+          checkpointRequiresHead =
+            adapter === undefined || adapter === "PROGRAM_REFRESH";
+        }
         // These are the current-policy contexts that can remove requester eligibility.
         // Other effect contexts alter category only and remain checked by the decision.
         const authority = classifyApproval(request.operation, value, {
@@ -192,6 +242,7 @@ export async function reconcileManagementReviewNotifications(database: DomainDb)
             ? (await tx.user.findUnique({ where: { id: input.userId }, select: { role: true } }))?.role : undefined,
           currentRegistrationKind: request.operation === "admin.revokeRegistrationCode" && typeof input.id === "string"
             ? (await tx.registrationCode.findUnique({ where: { id: input.id }, select: { kind: true } }))?.kind : undefined,
+          checkpointRequiresHead,
         });
         const evidence = request.targets as Record<string, unknown>;
         const participantSelfService = evidence?.participantSelfService === true ||

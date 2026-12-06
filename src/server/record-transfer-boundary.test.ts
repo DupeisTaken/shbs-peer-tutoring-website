@@ -58,6 +58,16 @@ describe("historical import admission", () => {
     ["Patrol", { createdAt: "2026-11-09T06:00:00Z" }],
     ["Patrol", { creditAwardedAt: "2026-11-09T06:00:00Z" }],
     ["PatrolObservation", { observedAt: "2026-11-09T06:00:00Z" }],
+    ["SchoolCalendarDay", { date: "2026-11-08" }],
+    ["SchoolCalendarDay", { date: "2026-11-09" }],
+    ["SchoolCalendarDay", { date: "2026-02-30" }],
+    ["SchoolCalendarDay", { date: "2026-11-07", updatedAt: "2026-11-09T06:00:00Z" }],
+    ["AcademicProfile", { status: "REPORTED", reconfirmRequired: false }],
+    ["AcademicProfile", { status: "UNKNOWN", reconfirmRequired: false }],
+    ["AcademicProfile", { status: "GRADUATED", confirmedAt: "2026-11-09T06:00:00Z" }],
+    ["RoomUnavailability", { roomId: "room", dayOfWeek: 1, startMin: 600, endMin: 660 }],
+    ["PolicyAcceptance", { slug: "tutee-policy", revision: "rev-1" }],
+    ["PolicyAcceptance", { slug: "tutee-policy", revision: "rev-1", acceptedAt: "2026-11-09T06:00:00Z" }],
   ] as const)(
     "does not create live work from a new %s archive row",
     (table, row) => {
@@ -92,6 +102,10 @@ describe("historical import admission", () => {
     ["TutorMeeting", { date: "2026-11-07T06:00:00Z" }],
     ["Patrol", { createdAt: "2026-11-07T06:00:00Z", creditAwardedAt: null }],
     ["PatrolObservation", { observedAt: "2026-11-07T06:00:00Z" }],
+    ["SchoolCalendarDay", { date: "2026-11-07", isSchoolDay: false, active: true }],
+    ["AcademicProfile", { status: "GRADUATED", reconfirmRequired: false, confirmedAt: "2026-11-07T06:00:00Z" }],
+    ["AcademicProfile", { status: "REPORTED", reconfirmRequired: true, confirmedAt: "2026-11-07T06:00:00Z" }],
+    ["PolicyAcceptance", { slug: "tutee-policy", revision: "rev-1", acceptedAt: "2026-11-07T06:00:00Z" }],
     ["Room", { name: "Historical Room" }],
   ] as const)(
     "retains completed %s evidence without changing its outcome",

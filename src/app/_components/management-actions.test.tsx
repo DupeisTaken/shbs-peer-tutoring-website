@@ -31,6 +31,12 @@ const mocks = vi.hoisted(() => ({
   invalidateOptions: vi.fn(),
   invalidateApplications: vi.fn(),
   invalidateCodes: vi.fn(),
+  invalidateNavCounts: vi.fn(),
+  invalidateActivity: vi.fn(),
+  invalidateAuditLog: vi.fn(),
+  invalidateNotifications: vi.fn(),
+  invalidateRooms: vi.fn(),
+  decideResult: undefined as { id?: string; emailSent?: boolean } | undefined,
   reconcileNotices: vi.fn(),
 }));
 // Dialog internals have their own tests; these doubles verify that this panel
@@ -93,24 +99,29 @@ vi.mock("~/trpc/react", () => ({
     useUtils: () => ({
       tutor: { myInterviews: { invalidate: mocks.invalidateInterviews } },
       interviewManagement: { options: { invalidate: mocks.invalidateOptions } },
+      notification: { invalidate: mocks.invalidateNotifications },
       admin: {
         tutorApplications: { invalidate: mocks.invalidateApplications },
         registrationCodes: { invalidate: mocks.invalidateCodes },
+        navQueueCounts: { invalidate: mocks.invalidateNavCounts },
+        activitySummary: { invalidate: mocks.invalidateActivity },
+        auditLog: { invalidate: mocks.invalidateAuditLog },
+        rooms: { invalidate: mocks.invalidateRooms },
       },
     }),
     approval: {
       list: { useQuery: (input: unknown): unknown => mocks.list(input) },
       requesters: { useQuery: mocks.requesters },
       decide: {
-        useMutation: (options: { onSuccess: () => void }) => ({
+        useMutation: (options: { onSuccess: (result?: unknown) => void }) => ({
           ...mocks.decisionState,
           mutateAsync: async (value: unknown) => {
             mocks.decide(value);
-            options.onSuccess();
+            options.onSuccess(mocks.decideResult);
           },
           mutate: (value: unknown) => {
             mocks.decide(value);
-            options.onSuccess();
+            options.onSuccess(mocks.decideResult);
           },
         }),
       },
@@ -183,6 +194,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.params = "";
   mocks.decisionState = {};
+  mocks.decideResult = undefined;
   mocks.refetch.mockResolvedValue({});
   mocks.reconcileNotices
     .mockReset()
@@ -192,6 +204,11 @@ beforeEach(() => {
     mocks.invalidateOptions,
     mocks.invalidateApplications,
     mocks.invalidateCodes,
+    mocks.invalidateNavCounts,
+    mocks.invalidateActivity,
+    mocks.invalidateAuditLog,
+    mocks.invalidateNotifications,
+    mocks.invalidateRooms,
   ])
     invalidate.mockResolvedValue(undefined);
   queue();
@@ -568,7 +585,10 @@ it("restores the reviewer list, gives explicit URL criteria precedence, and clea
     isSuccess: false,
   });
   panel.rerender(tree());
-  expect(screen.getByRole("alert").textContent).toBe("Denied");
+  expect(screen.getByRole("status").textContent).toContain("Denied");
+  expect(screen.getByRole("status").textContent).toContain(
+    en.managementRecovery.denied.replace("{section}", en.approvals.title),
+  );
   expect(screen.queryByText("Alex Coordinator")).toBeNull();
   expect(window.sessionStorage.getItem(key)).toBeNull();
   mocks.list.mockReturnValue({
@@ -959,7 +979,9 @@ it("renders localized loading, error and unavailable detail states", () => {
     refetch: mocks.refetch,
   });
   rendered.rerender(view(false, "zh"));
-  expect(screen.getByRole("alert").textContent).toBe("Try again");
+  expect(screen.getByRole("alert").textContent).toContain(
+    zh.managementRecovery.loadFailed.replace("{section}", zh.approvals.title),
+  );
   mocks.params = "request=missing";
   queue([]);
   rendered.rerender(view(false, "zh"));
@@ -1087,3 +1109,24 @@ it.each([
     expect(mocks.decide).toHaveBeenCalledTimes(1);
   },
 );
+
+it("retains the emailSent === false receipt notice after the decided card unmounts and broadens invalidations", async () => {
+  mocks.decideResult = { emailSent: false };
+  queue([row()], true);
+  const rendered = render(view(true));
+  fireEvent.change(screen.getByLabelText(en.approvals.review.noteRequired), {
+    target: { value: "Approved room update" },
+  });
+  const rejectButton = screen.getByRole("button", { name: en.approvals.reject });
+  expect(rejectButton.className).toContain("btn-danger");
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+  await waitFor(() => {
+    expect(mocks.invalidateNavCounts).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateActivity).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateNotifications).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateRooms).toHaveBeenCalledTimes(1);
+  });
+  queue([], true, 0);
+  rendered.rerender(view(true));
+  expect(screen.getByText(en.approvals.emailRetry)).toBeTruthy();
+});

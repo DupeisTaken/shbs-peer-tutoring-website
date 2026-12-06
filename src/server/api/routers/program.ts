@@ -312,7 +312,9 @@ export const programRouter = createTRPCRouter({
     .input(profilePolicySchema.extend({ expectedPolicy: profilePolicySchema }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        // Compare the complete policy under one lock so stale admin tabs cannot overwrite it.
+        // Match canonical replay lock order (approval.ts): username-namespace ->
+        // program:profile-policy -> EXCLUSIVE table locks before any User/Tutor/Tutee access.
+        await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:profile-policy");
         const before = await getProfilePolicy(tx);
         if (JSON.stringify(before) !== JSON.stringify(input.expectedPolicy))
@@ -327,9 +329,6 @@ export const programRouter = createTRPCRouter({
           showAlternateNames: input.showAlternateNames,
           offeredGrades: input.offeredGrades,
         };
-        // Fence current identity writers before refreshing their materialized labels. Take
-        // table locks before changing settings, so readers never observe a partial refresh.
-        await lockUsernameNamespace(tx);
         // EXCLUSIVE also fences SELECT FOR UPDATE profile locks. Registration holds the
         // namespace lock before touching Tutor/User, matching this order.
         await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;

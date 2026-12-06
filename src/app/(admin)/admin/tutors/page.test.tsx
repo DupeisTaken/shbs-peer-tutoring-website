@@ -21,7 +21,7 @@ const mutation = vi.hoisted(() => {
   const queryData: unknown = undefined;
   return {
     isPending: false,
-    error: null as null | { message: string },
+    error: null as null | { message: string; data?: { code?: string; approvalId?: string } },
     queryData,
     queryError: null as { message: string } | null,
     fetching: false,
@@ -587,3 +587,18 @@ it.each([false, true])(
     }
   },
 );
+
+it("shows a neutral queued-approval notice without a red alert when createTutor queues approval", () => {
+  mutation.error = {
+    message: "ApprovalQueued:appr-tutor-1",
+    data: { code: "PRECONDITION_FAILED", approvalId: "appr-tutor-1" },
+  };
+  mount(false, false);
+  fireEvent.click(screen.getByRole("button", { name: en.admin.tutors.addTutor }));
+  acknowledgeCreation(en);
+  const dialog = screen.getByRole("dialog", { name: en.admin.tutors.addTutor });
+  expect(within(dialog).queryByRole("alert")).toBeNull();
+  expect(within(dialog).getByRole("status").textContent).toContain(
+    en.approvals.queuedBody,
+  );
+});

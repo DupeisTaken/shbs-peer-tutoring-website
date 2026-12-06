@@ -385,15 +385,25 @@ it("combines search, status, type and subjects and resets the full list", () => 
   expect(screen.getByRole("button", { name: /Cai Wu/ })).toBeTruthy();
 });
 it("filters name readiness using server results and updates the visible count", () => {
-  mocks.query.mockReturnValue({ data: applications.map((app) => ({ ...app, identityNeedsReview: app.id === "a" })) });
+  mocks.query.mockReturnValue({
+    data: applications.map((app) => ({
+      ...app,
+      identityNeedsReview: app.id === "a",
+    })),
+  });
   show();
   change("Name readiness", "NEEDS_REVIEW");
   expect(screen.getByText("1 of 3 applications")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Alex Chen/ })).toBeTruthy();
   change("Name readiness", "READY");
-  expect(screen.getByText(en.admin.applications.filters.noMatches)).toBeTruthy();
+  expect(
+    screen.getByText(en.admin.applications.filters.noMatches),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Reset filters" }));
-  expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "Name readiness" }).value).toBe("");
+  expect(
+    screen.getByRole<HTMLSelectElement>("combobox", { name: "Name readiness" })
+      .value,
+  ).toBe("");
   expect(screen.getByText("3 of 3 applications")).toBeTruthy();
 });
 it("defaults to active validity while retaining ordinary accepted and rejected workflow states", () => {
@@ -538,7 +548,7 @@ it("distinguishes an empty queue from filtered results, loading and query errors
   loading.unmount();
   mocks.query.mockReturnValue({ error: new Error("Cannot load queue") });
   show();
-  expect(screen.getByRole("alert").textContent).toBe("Cannot load queue");
+  expect(screen.getByRole("alert").textContent).toContain("Cannot load queue");
   expect(screen.queryByText(en.admin.applications.empty)).toBeNull();
 });
 
