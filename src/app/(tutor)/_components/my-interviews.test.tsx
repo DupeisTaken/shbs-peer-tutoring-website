@@ -152,6 +152,7 @@ it("gives an additional-request chair labelled scheduling controls and routes de
   expect(state.schedule).toHaveBeenCalledWith({
     applicationId: "application-1",
     interviewAt: new Date("2026-09-22T07:30:00Z"),
+    expectedUpdatedAt: new Date("2026-09-10T00:00:00Z"),
   });
   expect(
     screen.getByLabelText("tutor.interviews.voteCommentPlaceholder"),

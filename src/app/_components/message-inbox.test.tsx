@@ -38,11 +38,18 @@ const mocks = vi.hoisted(() => ({
   refetch: vi.fn(),
   contactsRefetch:
     vi.fn<(...args: unknown[]) => Promise<{ data: { people: unknown[] } }>>(),
-  inboxRefetch: vi.fn<(...args: unknown[]) => Promise<{ data: unknown[] }>>(),
+  inboxRefetch:
+    vi.fn<
+      (
+        ...args: unknown[]
+      ) => Promise<{ data?: { rows: unknown[]; more: boolean }; error?: unknown }>
+    >(),
+  inboxOptions: vi.fn(),
   permissionRefetch:
     vi.fn<(...args: unknown[]) => Promise<{ data: { restricted: boolean } }>>(),
   contactsCode: undefined as string | undefined,
   inboxCode: undefined as string | undefined,
+  inboxMore: false,
   error: false,
   loading: false,
   more: false,
@@ -56,8 +63,8 @@ vi.mock("~/trpc/react", () => ({
   api: {
     messaging: {
       permission: {
-        useQuery: () => ({
-          error:
+        useQuery: () => {
+          const error =
             mocks.permission === "forbidden"
               ? {
                   message: "Scoped permission denied",
@@ -65,95 +72,119 @@ vi.mock("~/trpc/react", () => ({
                 }
               : mocks.permission === "error"
                 ? { message: "Permission unavailable" }
-                : null,
-          refetch: (...args: unknown[]) => {
-            mocks.refetch(...args);
-            return mocks.permissionRefetch(...args);
-          },
-          data:
+                : null;
+          const data =
             mocks.permission === "loading"
               ? undefined
               : {
                   groups: ["MANAGEMENT"],
                   source: "DEFAULT",
                   restricted: mocks.permission === "denied",
-                },
-        }),
+                };
+          return {
+            error,
+            isSuccess: !error && !!data,
+            isFetching: mocks.permission === "loading",
+            refetch: (...args: unknown[]) => {
+              mocks.refetch(...args);
+              return mocks.permissionRefetch(...args);
+            },
+            data,
+          };
+        },
       },
       recipients: {
-        useQuery: ({ search, page }: { search: string; page: number }) => ({
-          data: {
-            people: (page
-              ? [
-                  {
-                    id: "4",
-                    name: "Second Page",
-                    username: "second",
-                    role: "HEAD",
-                  },
-                ]
-              : [
-                  {
-                    id: "1",
-                    name: "Alex",
-                    username: "alex-one",
-                    role: "STUDENT",
-                  },
-                  { id: "2", name: "Alex", username: "alex-two", role: "HEAD" },
-                  { id: "3", name: "Pat", username: "pat", role: "CREW" },
-                ]
-            ).filter((c) =>
-              `${c.name} ${c.username}`
-                .toLowerCase()
-                .includes(search.toLowerCase()),
-            ),
-            more: mocks.more,
-          },
-          error: mocks.contactsCode
+        useQuery: ({ search, page }: { search: string; page: number }) => {
+          const error = mocks.contactsCode
             ? {
                 message: "Scoped contact access denied",
                 data: { code: mocks.contactsCode },
               }
             : mocks.error
               ? { message: "Contact fetch failed" }
-              : null,
-          isFetching: mocks.loading,
-          refetch: (...args: unknown[]) => {
-            mocks.refetch(...args);
-            return mocks.contactsRefetch(...args);
-          },
-        }),
+              : null;
+          return {
+            data: {
+              people: (page
+                ? [
+                    {
+                      id: "4",
+                      name: "Second Page",
+                      username: "second",
+                      role: "HEAD",
+                    },
+                  ]
+                : [
+                    {
+                      id: "1",
+                      name: "Alex",
+                      username: "alex-one",
+                      role: "STUDENT",
+                    },
+                    { id: "2", name: "Alex", username: "alex-two", role: "HEAD" },
+                    { id: "3", name: "Pat", username: "pat", role: "CREW" },
+                  ]
+              ).filter((c) =>
+                `${c.name} ${c.username}`
+                  .toLowerCase()
+                  .includes(search.toLowerCase()),
+              ),
+              more: mocks.more,
+            },
+            error,
+            isSuccess: !error,
+            isFetching: mocks.loading,
+            refetch: (...args: unknown[]) => {
+              mocks.refetch(...args);
+              return mocks.contactsRefetch(...args);
+            },
+          };
+        },
       },
-      inbox: {
-        useQuery: () => ({
-          error: mocks.inboxCode
+      inboxPage: {
+        useQuery: (_input: unknown, options?: unknown) => {
+          mocks.inboxOptions(options);
+          const error = mocks.inboxCode
             ? {
                 message: "Scoped message access denied",
                 data: { code: mocks.inboxCode },
               }
-            : null,
-          data: mocks.replies
-            ? ["1", "2"].map((id) => ({
-                id: `message-${id}`,
-                senderId: id,
-                replyRecipientId: id,
-                replyRecipient: { id, name: `Sender ${id}`, username: `sender-${id}`, role: "HEAD" },
-                sender: `Sender ${id}`,
-                senderUsername: `sender-${id}`,
-                senderRole: "HEAD",
-                recipient: "You",
-                createdAt: new Date("2026-09-01T03:00:00Z"),
-                incoming: true,
-                canReply: true,
-                readAt: mocks.unread ? null : new Date(),
-                body: `Incoming message ${id}`,
-              }))
-            : [],
-          refetch: (...args: unknown[]) => {
-            mocks.refetch(...args);
-            return mocks.inboxRefetch(...args);
-          },
-        }),
+            : null;
+          return {
+            error,
+            isSuccess: !error,
+            isFetching: false,
+            data: {
+              rows: mocks.replies
+                ? ["1", "2"].map((id) => ({
+                    id: `message-${id}`,
+                    senderId: id,
+                    replyRecipientId: id,
+                    replyRecipient: {
+                      id,
+                      name: `Sender ${id}`,
+                      username: `sender-${id}`,
+                      role: "HEAD",
+                    },
+                    sender: `Sender ${id}`,
+                    senderUsername: `sender-${id}`,
+                    senderRole: "HEAD",
+                    recipient: "You",
+                    createdAt: new Date("2026-09-01T03:00:00Z"),
+                    incoming: true,
+                    canReply: true,
+                    readAt: mocks.unread ? null : new Date(),
+                    body: `Incoming message ${id}`,
+                  }))
+                : [],
+              more: mocks.inboxMore,
+            },
+            refetch: (...args: unknown[]) => {
+              mocks.refetch(...args);
+              return mocks.inboxRefetch(...args);
+            },
+          };
+        },
       },
       send: {
         useMutation: (options: {
@@ -182,7 +213,10 @@ beforeEach(() => {
   mocks.contactsCode = undefined;
   mocks.inboxCode = undefined;
   mocks.contactsRefetch.mockReset().mockResolvedValue({ data: { people: [] } });
-  mocks.inboxRefetch.mockReset().mockResolvedValue({ data: [] });
+  mocks.inboxRefetch
+    .mockReset()
+    .mockResolvedValue({ data: { rows: [], more: false } });
+  mocks.inboxMore = false;
   mocks.permissionRefetch
     .mockReset()
     .mockResolvedValue({ data: { restricted: false } });
@@ -282,7 +316,9 @@ it.each(["contacts", "inbox", "permission"] as const)(
     mocks.permission = "ready";
     mocks.error = true;
     view.rerender(scopedUI());
-    let finishInbox!: (result: { data: unknown[] }) => void;
+    let finishInbox!: (result: {
+      data: { rows: unknown[]; more: boolean };
+    }) => void;
     mocks.inboxRefetch.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -306,7 +342,7 @@ it.each(["contacts", "inbox", "permission"] as const)(
     expect(
       screen.queryByRole("textbox", { name: en.workflows.body }),
     ).toBeNull();
-    await act(async () => finishInbox({ data: [] }));
+    await act(async () => finishInbox({ data: { rows: [], more: false } }));
     expect(
       screen.getByRole<HTMLTextAreaElement>("textbox", {
         name: en.workflows.body,
@@ -749,4 +785,80 @@ it("falls back to the restored composer when permission revokes the reply opener
   );
   expect(body.value).toBe("General draft");
   expect(document.activeElement).toBe(body);
+});
+
+it("uses inboxPage more lookahead for pagination and pauses polling while denied", () => {
+  mocks.replies = true;
+  mocks.inboxMore = true;
+  const view = show();
+  const inboxNav = screen.getByRole("navigation", { name: en.messaging.inbox });
+  expect(
+    within(inboxNav).getByRole<HTMLButtonElement>("button", {
+      name: en.workflows.next,
+    }).disabled,
+  ).toBe(false);
+  expect(mocks.inboxOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: true, refetchInterval: 30000 }),
+  );
+
+  mocks.inboxMore = false;
+  view.rerender(ui());
+  expect(
+    within(inboxNav).getByRole<HTMLButtonElement>("button", {
+      name: en.workflows.next,
+    }).disabled,
+  ).toBe(true);
+
+  mocks.inboxCode = "FORBIDDEN";
+  view.rerender(ui());
+  expect(mocks.inboxOptions).toHaveBeenLastCalledWith(
+    expect.objectContaining({ enabled: false, refetchInterval: false }),
+  );
+});
+
+it("recovers a restricted cohort participant out of accessDenied into the restricted state", async () => {
+  mocks.inboxCode = "UNAUTHORIZED";
+  const view = render(scopedUI());
+  expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+
+  mocks.inboxCode = undefined;
+  mocks.permission = "denied";
+  mocks.permissionRefetch.mockResolvedValue({ data: { restricted: true } });
+  view.rerender(scopedUI());
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: en.participantRecovery.retry }),
+    );
+  });
+  expect(screen.queryByText(en.participantRecovery.accessDenied)).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: en.workflows.send })
+      .disabled,
+  ).toBe(true);
+});
+
+it("surfaces post-send inbox refresh failure with a retry button that never re-sends", async () => {
+  mocks.replies = true;
+  show();
+  mocks.inboxRefetch.mockRejectedValueOnce(new Error("Inbox refresh timeout"));
+  await act(async () => {
+    await mocks.onSent?.();
+  });
+  expect(
+    screen.getByText(en.sessionPlanning.savedRefreshFailed),
+  ).toBeTruthy();
+  expect(mocks.send).not.toHaveBeenCalled();
+
+  mocks.inboxRefetch.mockResolvedValueOnce({
+    data: { rows: [], more: false },
+  });
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: en.messaging.retry }),
+    );
+  });
+  expect(
+    screen.queryByText(en.sessionPlanning.savedRefreshFailed),
+  ).toBeNull();
+  expect(mocks.send).not.toHaveBeenCalled();
 });

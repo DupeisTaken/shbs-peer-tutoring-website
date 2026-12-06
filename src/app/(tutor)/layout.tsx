@@ -1,4 +1,4 @@
-import { accountPortalAccess } from "~/server/portal-access";
+import { portalAccess } from "~/lib/portal-access";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
 import {
   resolveWorkspaceNavigation,
@@ -36,35 +36,41 @@ export default async function TutorLayout({
       role: true,
       suspendedAt: true,
       mergedIntoId: true,
+      recoveryVoidedAt: true,
       email: true,
       emailVerifiedAt: true,
       mustChangePassword: true,
       canTranslate: true,
       crewStatus: true,
+      tutorId: true,
       tutorAccessRevoked: true,
       schoolDeparture: true,
       tutor: { select: { username: true, status: true } },
     },
   });
-  if (me?.suspendedAt) redirect("/suspended");
-  if (!session.tutorId) redirect("/");
+  if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
+  if (me.suspendedAt) redirect("/suspended");
 
-  const t = await getTranslations();
+  const liveRole = me.role;
   const isElevated =
-    session.role === "HEAD" ||
-    session.role === "ADMIN" ||
-    session.role === "COORDINATOR";
+    liveRole === "HEAD" ||
+    liveRole === "ADMIN" ||
+    liveRole === "COORDINATOR";
 
   // VIEWER can return to management without gaining elevated write permissions.
-  const access = await accountPortalAccess(session.user.id);
+  const access = portalAccess(me);
   const canEnterManagement = access.canReadManagement;
 
-  // Stale-session guard: `session.tutorId` lives in the JWT and can outlive the Tutor row it
-  // points to (e.g. after a dev DB reseed). Tutor queries (`tutor.me`, …) use it and would throw
-  // "record not found", 500-ing the whole area. Verify it still resolves first: send a management
-  // user back to their admin area; ask a pure tutor to sign out so a fresh sign-in re-links them.
+  // Enforce live tutor link and revocation status from DB rather than trusting stale JWT claims.
+  const liveTutorId =
+    liveRole === "VIEWER" || me.tutorAccessRevoked ? null : me.tutorId;
+  if (!liveTutorId) redirect(canEnterManagement ? "/admin" : "/");
+
+  const t = await getTranslations();
+
+  // Stale-session guard: verify the live tutor link still resolves to a Tutor row.
   const linkedTutor = await db.tutor.findUnique({
-    where: { id: session.tutorId },
+    where: { id: liveTutorId },
     select: { id: true, status: true },
   });
   if (!linkedTutor) {
@@ -87,25 +93,25 @@ export default async function TutorLayout({
   // the tutor area; send them back to their admin area. (A genuine ARCHIVED *pure* tutor isn't
   // management and keeps read-only access to their own history per the lifecycle, so it's unaffected.)
   if (
-    (isElevated || session.role === "VIEWER") &&
+    (isElevated || liveRole === "VIEWER") &&
     linkedTutor.status === "ARCHIVED"
   )
     redirect("/admin");
 
   // First-login gate: confirm contact email + set a real password (auto-provisioned
   // accounts arrive on the shared default with mustChangePassword).
-  if (!me?.emailVerifiedAt || me.mustChangePassword)
+  if (!me.emailVerifiedAt || me.mustChangePassword)
     redirect("/onboarding/email");
 
   const features = await getFeatures(db);
   const nav = resolveWorkspaceNavigation({
     account: {
-      role: me.role ?? session.role,
+      role: liveRole,
       suspendedAt: me.suspendedAt ?? null,
       mergedIntoId: me.mergedIntoId ?? null,
       crewStatus: me.crewStatus ?? null,
-      tutorId: session.tutorId,
-      tutorAccessRevoked: me.tutorAccessRevoked ?? false,
+      tutorId: liveTutorId,
+      tutorAccessRevoked: me.tutorAccessRevoked,
       canTranslate: me.canTranslate ?? false,
       schoolDeparture: me.schoolDeparture ?? null,
       tutor: me.tutor ?? linkedTutor,
@@ -146,7 +152,7 @@ export default async function TutorLayout({
             name={session.user.name ?? me.email}
             username={me.tutor?.username}
             email={me.email}
-            role={session.role}
+            role={liveRole}
             items={accountItems}
             compactAtDesktop
           />

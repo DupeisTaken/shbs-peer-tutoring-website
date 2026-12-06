@@ -80,12 +80,25 @@ async function lockContinuation(tx: TransactionDb) {
   await lockSessionPlanning(tx);
 }
 
-async function currentActor(tx: TransactionDb, userId: string) {
+async function currentActor(
+  tx: TransactionDb,
+  userId: string,
+  lockUserRow = true,
+) {
+  if (lockUserRow) {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+  }
   const user = await tx.user.findUnique({
     where: { id: userId },
     include: { academicProfile: true },
   });
-  if (!user || user.suspendedAt || user.mergedIntoId || user.recoveryVoidedAt)
+  if (
+    !user ||
+    user.role === "VIEWER" ||
+    user.suspendedAt ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt
+  )
     throw new TRPCError({ code: "FORBIDDEN" });
   await requireSchoolParticipation(tx, userId);
   return user;
@@ -97,8 +110,9 @@ async function continuationContext(
   userId: string,
   locale = "en",
   settleOpening = true,
+  lockUserRow = true,
 ) {
-  const user = await currentActor(tx, userId);
+  const user = await currentActor(tx, userId, lockUserRow);
   const active = await tx.term.findFirst({
     where: { active: true },
     orderBy: { createdAt: "desc" },
@@ -515,25 +529,28 @@ export async function joinContinuation(
   return inTransaction(db, async (tx) => {
     await lockContinuation(tx);
     await lockEntity(tx, `student-continuation:${userId}:${input.clientKey}`);
-    await currentActor(tx, userId);
     const inputHash = studentSignupIntentDigest(input);
     const receipt = await tx.studentContinuationReceipt.findUnique({
       where: { userId_clientKey: { userId, clientKey: input.clientKey } },
     });
     if (receipt) {
+      await currentActor(tx, userId, true);
       if (receipt.inputHash !== inputHash) throw conflict();
       return receiptSchema.parse(receipt.result);
     }
+    await currentActor(tx, userId, false);
     await lockEntity(tx, "policy:tutee-policy");
     await lockEntity(tx, "signup-fields");
-    // Legacy request actions lock the request before sharing its term row. Discover
-    // ownership first without a term write lock, then follow that same row order.
-    let ctx = await continuationContext(tx, userId, "en", false);
+    // Legacy request actions lock the request before sharing its term row and
+    // writing user notifications (User FOR KEY SHARE). Discover ownership and
+    // lock the request BEFORE acquiring lockAccountProfile (User FOR UPDATE) so
+    // we neither deadlock with legacy writers nor upgrade FOR SHARE -> FOR UPDATE.
+    let ctx = await continuationContext(tx, userId, "en", false, false);
     if (ctx.request) {
       await lockStudentRequestReview(tx, ctx.request);
     }
     await lockAccountProfile(tx, userId);
-    ctx = await continuationContext(tx, userId);
+    ctx = await continuationContext(tx, userId, "en", true, false);
     if (ctx.public.status !== "eligible" || !ctx.term || !ctx.source)
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -698,7 +715,6 @@ export async function joinContinuation(
         data: {
           studentId: student.id,
           tuteeMember: true,
-          ...(ctx.user.role === "VIEWER" ? { role: "STUDENT" as const } : {}),
         },
       });
       await updateAccountProfile(tx, userId);

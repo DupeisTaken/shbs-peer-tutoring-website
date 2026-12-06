@@ -390,6 +390,27 @@ it("renders staff-recorded attendance on an upcoming meeting as a read-only stat
   expect(screen.getByRole("alert").textContent).toContain("Staff recorded attendance");
 });
 
+it("renders refreshFailed rather than savedRefreshFailed when a CONFLICT refresh fails", async () => {
+  state.status = null;
+  state.canExcuse = true;
+  state.refresh.mockRejectedValueOnce(new Error("Refresh network error"));
+  const formView = start();
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.tutor.meetings.submitExcuse }),
+  );
+  state.error = "Meeting changed.";
+  await act(async () => {
+    state.onError({ data: { code: "CONFLICT" } });
+  });
+  formView.rerender(element());
+  expect(
+    screen.getByText(messages.participantRecovery.refreshFailed),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(messages.sessionPlanning.savedRefreshFailed),
+  ).toBeNull();
+});
+
 it.each([
   { locale: "en", catalog: messages },
   { locale: "zh", catalog: zh },

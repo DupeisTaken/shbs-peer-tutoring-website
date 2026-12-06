@@ -1,7 +1,6 @@
 import { requireStudentSchoolParticipation } from "./school-departure";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
-import { lockSessionPlanning } from "./session-planning";
 import { notificationSchedule } from "~/lib/notification-facts";
 import {
   notificationData,
@@ -27,7 +26,6 @@ import {
 } from "./db-scope";
 import {
   inTransaction,
-  lockEntity,
   safeErrorMeta,
   type DomainDb,
   type TransactionDb,
@@ -196,9 +194,11 @@ export async function expireStudentRequests(
   now = new Date(),
   limit = EXPIRE_STUDENT_REQUESTS_BATCH_LIMIT,
 ) {
-  // Never open a separate transaction while an approval replay transaction already
-  // holds locks; individual workflow mutations enforce verificationDueAt inline.
-  if (approvalScope.getStore()) return 0;
+  // Never check out a separate pooled connection or transaction while an outer
+  // transaction (e.g. runAuditedMutation or approval replay) already holds a
+  // connection and locks; tRPC mutations run eager expiry before entering
+  // runAuditedMutation, and individual workflow writers enforce verificationDueAt inline.
+  if (approvalScope.getStore() || databaseScope.getStore()) return 0;
   const rootDb = afterCommitDatabase(db);
   // Exit caller databaseScope and auditCaptureScope so system expiry runs in its
   // own short transactions without lock-order inversion or audit diff contamination.
@@ -231,12 +231,10 @@ export async function expireStudentRequests(
               { adapter: "STUDENT_WORKFLOW", sourceId: item.id },
               null,
               async () => {
-                // Match canonical period -> room -> session-planning order before
-                // acquiring the per-email survey lock to prevent deadlocks with
-                // availability/continuation writers.
-                await lockEntity(tx, "program:period");
-                await lockSessionPlanning(tx);
-                await lockEntity(tx, `student-survey:${item.email}`);
+                // captureCheckpoint + studentWorkflowCheckpointAdapter.lock already
+                // acquire program:period -> username-namespace -> account-profile:*
+                // -> course-catalogue -> room-schedule -> session-planning ->
+                // student-survey:<email> -> signup-fields in canonical order.
                 const row = await tx.studentSurvey.findUniqueOrThrow({
                   where: { id: item.id },
                 });

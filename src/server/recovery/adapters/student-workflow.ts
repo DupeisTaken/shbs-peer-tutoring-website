@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { lockCatalogue } from "~/server/qualifications";
+import { lockSessionPlanning } from "~/server/session-planning";
 import { lockStudentRequestReview } from "~/server/request-review";
 import { currentStudentSignupPayload, studentSignupLocalAnswers } from "~/server/student-signup-answers";
 import { assignedSignupSubjects, normalizeStudentSignupAnswers, restoreStudentSignupAnswers, studentSignupAnswersInput } from "~/server/student-signup-state";
@@ -72,6 +73,9 @@ export const studentWorkflowCheckpointAdapter: CheckpointAdapter = {
       await lockParticipantDomain(tx, "TUTEE", current.tuteeId, saved?.participant ?? undefined);
     } else {
       await lockCatalogue(tx);
+      // Match lockParticipantDomain: always acquire room-schedule + session-planning
+      // before student-survey:<email> and signup-fields so workflow writers never invert locks.
+      await lockSessionPlanning(tx);
     }
     await lockStudentRequestReview(tx, current);
     await lockEntity(tx, "signup-fields");

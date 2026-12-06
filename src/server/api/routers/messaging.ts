@@ -1,7 +1,11 @@
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { createHash } from "node:crypto";
 import { Prisma } from "../../../../generated/prisma";
-import { accountHistoryIds, accountHistoryReaderId } from "~/server/account-history";
+import {
+  accountHistoryIds,
+  accountHistoryIdsBatch,
+  accountHistoryReaderIdsBatch,
+} from "~/server/account-history";
 import { withHistoryReadMutation } from "~/server/history-access-generation";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -212,15 +216,11 @@ async function fetchInboxPage(
           where: eligible,
           select: { id: true },
         });
-        const peerIds = [
-          ...new Set(
-            (
-              await Promise.all(
-                cohortUsers.map((person) => accountHistoryIds(tx, person.id)),
-              )
-            ).flat(),
-          ),
-        ];
+        const peerHistory = await accountHistoryIdsBatch(
+          tx,
+          cohortUsers.map((person) => person.id),
+        );
+        const peerIds = [...new Set([...peerHistory.values()].flat())];
         if (!peerIds.length) {
           return { rows: [], more: false };
         }
@@ -246,13 +246,9 @@ async function fetchInboxPage(
             select: peopleSelect,
           })
         : [];
-      const replyDestinations = new Map(
-        await Promise.all(
-          people.map(
-            async (person) =>
-              [person.id, await accountHistoryReaderId(tx, person.id)] as const,
-          ),
-        ),
+      const replyDestinations = await accountHistoryReaderIdsBatch(
+        tx,
+        people.map((person) => person.id),
       );
       const replyIds = [
         ...new Set(

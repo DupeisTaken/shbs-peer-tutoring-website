@@ -3,14 +3,15 @@
 import { useState, useRef, useEffect, useId, useLayoutEffect } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
 
 import { api, type RouterInputs } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { Button } from "~/app/_components/ui/button";
 import { AcademicError } from "~/app/_components/academic-error";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 
 type Headcount = "ZERO" | "ONE" | "TWO" | "THREE" | "FOUR_PLUS";
@@ -33,21 +34,20 @@ export default function PatrolPage() {
   const t = useTranslations();
   const fieldId = useId();
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState({
+  const [deniedState, setDeniedState] = useState({
     status: false,
     config: false,
     history: false,
   });
   const utils = api.useUtils();
   const myStatus = api.crew.myStatus.useQuery(undefined, {
-    enabled: !denied.status,
+    enabled: !deniedState.status,
   });
-  const unauthorized = (
-    error: { data?: { code?: string } | null } | null | undefined,
-  ) =>
-    error?.data?.code === "FORBIDDEN" || error?.data?.code === "UNAUTHORIZED";
-  const statusDenied = unauthorized(myStatus.error);
-  const statusHidden = denied.status || statusDenied;
+  const statusHidden = useSessionAccessDenied({
+    ...myStatus,
+    denialKey: "patrol-status",
+    queryKey: trpcQueryKey(api.crew.myStatus, ["crew", "myStatus"]),
+  });
 
   const status = myStatus.data?.status ?? null;
   const pending = myStatus.data?.pendingRequest ?? null;
@@ -59,83 +59,57 @@ export default function PatrolPage() {
     (status === "ACTIVE" || status === null);
 
   const config = api.crew.patrolConfig.useQuery(undefined, {
-    enabled: canPatrol && !denied.config,
+    enabled: canPatrol && !deniedState.config,
   });
   const history = api.crew.myPatrols.useQuery(undefined, {
-    enabled: canPatrol && !denied.history,
+    enabled: canPatrol && !deniedState.history,
   });
-  const configDenied = unauthorized(config.error);
-  const historyDenied = unauthorized(history.error);
-  const configHidden = statusHidden || denied.config || configDenied;
-  const historyHidden = statusHidden || denied.history || historyDenied;
+  const configDenied = useSessionAccessDenied({
+    ...config,
+    denialKey: "patrol-config",
+    queryKey: trpcQueryKey(api.crew.patrolConfig, ["crew", "patrolConfig"]),
+  });
+  const historyDenied = useSessionAccessDenied({
+    ...history,
+    denialKey: "patrol-history",
+    queryKey: trpcQueryKey(api.crew.myPatrols, ["crew", "myPatrols"]),
+  });
+  const configHidden = statusHidden || configDenied;
+  const historyHidden = statusHidden || historyDenied;
   const canEditPatrol =
     canPatrol &&
     !myStatus.error &&
     config.data !== undefined &&
     !configHidden &&
     !config.error;
-  // Each reader keeps its denial until a completed authorized read. Resolve
-  // these local transitions before rendering; evict external caches separately.
-  const sources = [
-    {
-      name: "status" as const,
-      revoked: statusDenied,
-      query: myStatus,
-    },
-    {
-      name: "config" as const,
-      revoked: configDenied || statusDenied,
-      query: config,
-    },
-    {
-      name: "history" as const,
-      revoked: historyDenied || statusDenied,
-      query: history,
-    },
-  ];
-  const next = { ...denied };
-  for (const source of sources) {
-    if (source.revoked) {
-      next[source.name] = true;
-    } else if (
-      source.query.isSuccess &&
-      !source.query.isFetching &&
-      !statusHidden
-    )
-      next[source.name] = false;
-    // An explicit status Retry is the only way to establish authority after revocation.
-    if (
-      source.name === "status" &&
-      myStatus.isSuccess &&
-      !myStatus.isFetching &&
-      !statusDenied
-    )
-      next.status = false;
-  }
   if (
-    Object.keys(next).some(
-      (key) =>
-        next[key as keyof typeof next] !== denied[key as keyof typeof denied],
-    )
-  )
-    setDenied(next);
+    deniedState.status !== statusHidden ||
+    deniedState.config !== configHidden ||
+    deniedState.history !== historyHidden
+  ) {
+    setDeniedState({
+      status: statusHidden,
+      config: configHidden,
+      history: historyHidden,
+    });
+  }
   useEffect(() => {
-    if (statusDenied)
+    if (statusHidden)
       queryClient.removeQueries({
-        queryKey: getQueryKey(api.crew.myStatus, undefined, "query"),
+        queryKey: trpcQueryKey(api.crew.myStatus, ["crew", "myStatus"]),
         exact: true,
       });
-    if (configDenied || statusDenied)
+    if (configHidden)
       queryClient.removeQueries({
-        queryKey: getQueryKey(api.crew.patrolConfig, undefined, "query"),
+        queryKey: trpcQueryKey(api.crew.patrolConfig, ["crew", "patrolConfig"]),
         exact: true,
       });
-    if (historyDenied || statusDenied)
+    if (historyHidden)
       queryClient.removeQueries({
-        queryKey: getQueryKey(api.crew.myPatrols, undefined, "query"),
+        queryKey: trpcQueryKey(api.crew.myPatrols, ["crew", "myPatrols"]),
         exact: true,
       });
-  }, [statusDenied, configDenied, historyDenied, queryClient]);
+  }, [statusHidden, configHidden, historyHidden, queryClient]);
   // Keep a submitted intent intact across uncertain network outcomes. A changed payload gets
   // a new key; an unchanged retry reuses the original observations, timestamps and request.
   const lastSubmission = useRef<{
@@ -155,7 +129,7 @@ export default function PatrolPage() {
   const [showOptOut, setShowOptOut] = useState(false);
   const optOutReview = useActionReview();
   const optOutKey = "crew-membership:opt-out";
-  const draftRevoked = statusDenied || configDenied;
+  const draftRevoked = statusHidden || configHidden;
   const [wasDraftRevoked, setWasDraftRevoked] = useState(draftRevoked);
   if (draftRevoked !== wasDraftRevoked) {
     setWasDraftRevoked(draftRevoked);
@@ -248,10 +222,17 @@ export default function PatrolPage() {
   const pick = (roomId: string, headcount: Headcount) => {
     if (!canEditPatrol || submissionInFlight.current || submit.isPending)
       return;
-    setCounts((c) => ({
-      ...c,
-      [roomId]: { headcount, at: new Date().toISOString() },
-    }));
+    setCounts((c) => {
+      if (c[roomId]?.headcount === headcount) {
+        const next = { ...c };
+        delete next[roomId];
+        return next;
+      }
+      return {
+        ...c,
+        [roomId]: { headcount, at: new Date().toISOString() },
+      };
+    });
   };
 
   const rooms = configHidden ? [] : (config.data?.rooms ?? []);
@@ -450,9 +431,14 @@ export default function PatrolPage() {
 
       {/* Opted-out / paused notice (no patrolling) */}
       {!statusHidden && status === "OPTED_OUT" && (
-        <section className="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-amber-800">
+        <section
+          data-tone="warning"
+          className="card warning-surface px-5 py-4 text-slate-900"
+        >
           <p className="font-semibold">{t("crew.patrol.optedOut.title")}</p>
-          <p className="mt-1 text-sm">{t("crew.patrol.optedOut.body")}</p>
+          <p className="mt-1 text-sm text-slate-700">
+            {t("crew.patrol.optedOut.body")}
+          </p>
           <div className="mt-3">
             {pending?.kind === "REENTRY" ? (
               <span className="text-sm">
@@ -702,6 +688,11 @@ export default function PatrolPage() {
                               </span>
                             ))}
                           </div>
+                          {p.note && (
+                            <p className="text-xs break-words whitespace-pre-wrap text-slate-600">
+                              {p.note}
+                            </p>
+                          )}
                         </div>
                       ))}
                     </div>

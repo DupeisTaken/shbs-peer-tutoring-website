@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { env } from "../../env";
 import { sessionIdentity } from "../../lib/session-identity";
+import {
+  extractPendingTwoFactorFromHeader,
+  parsePendingTwoFactorCookie,
+  PENDING_2FA_COOKIE,
+  serializePendingTwoFactorCookie,
+} from "../auth/pending-two-factor";
 import {
   readNextApplicationSession,
   readNextJsonObject,
   nextQueueDifferences,
+  signPendingTwoFactorCookie,
   type NextQueueSnapshot,
 } from "./operator-next";
 
@@ -283,4 +291,34 @@ describe("non-session Next JSON responses", () => {
       );
     },
   );
+});
+
+describe("pending 2FA cookie signing parity", () => {
+  it("matches the production pending-2FA verifier and rejects wrong secrets", () => {
+    const issuedAt = Date.now();
+    const sample = {
+      userId: "otp-login",
+      sessionVersion: 0,
+      codeRowId: "email-proof",
+      expiresAt: issuedAt + 10 * 60_000,
+      issuedAt,
+      resendCount: 0,
+    };
+    const activeSecret = env.AUTH_SECRET ?? "dev-insecure-pending-2fa-secret";
+    const probeCookie = signPendingTwoFactorCookie(activeSecret, sample);
+    expect(probeCookie).toBe(serializePendingTwoFactorCookie(sample));
+    const extracted = extractPendingTwoFactorFromHeader(
+      `${PENDING_2FA_COOKIE}=${probeCookie}; authjs.csrf-token=synthetic`,
+    );
+    expect(parsePendingTwoFactorCookie(extracted, issuedAt + 1_000)).toEqual(
+      sample,
+    );
+    const wrongSecretCookie = signPendingTwoFactorCookie(
+      `${activeSecret}-rotated`,
+      sample,
+    );
+    expect(
+      parsePendingTwoFactorCookie(wrongSecretCookie, issuedAt + 1_000),
+    ).toBeNull();
+  });
 });

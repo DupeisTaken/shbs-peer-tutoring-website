@@ -196,6 +196,7 @@ export function SessionAgenda({
   const [editor, setEditor] = useState<Editor | null>(null);
   const [attendance, setAttendance] = useState<AgendaCohort | null>(null);
   const [attendanceOpen, setAttendanceOpen] = useState(false);
+  const [attendanceSaved, setAttendanceSaved] = useState(false);
   const [attendanceGeneration, setAttendanceGeneration] = useState(0);
   const [nextAttendance, setNextAttendance] = useState<AgendaCohort | null>(
     null,
@@ -428,9 +429,12 @@ export function SessionAgenda({
   }
   function openAttendance(cohort: AgendaCohort) {
     if (blocked || attendanceBusy || !cohort.canRecordAttendance) return;
-    if (attendance && attendance.id !== cohort.id) {
+    if (attendance && !attendanceSaved && attendance.id !== cohort.id) {
       setNextAttendance(cohort);
       return;
+    }
+    if (attendance?.id !== cohort.id || attendanceSaved) {
+      setAttendanceSaved(false);
     }
     setAttendance(cohort);
     setAttendanceOpen(true);
@@ -444,6 +448,7 @@ export function SessionAgenda({
       );
       if (latest?.canRecordAttendance) {
         setAttendance(latest);
+        setAttendanceSaved(false);
         setAttendanceGeneration((value) => value + 1);
       }
     } catch {
@@ -1666,7 +1671,16 @@ export function SessionAgenda({
             occurrence={attendance}
             open={attendanceOpen}
             readBlocked={blocked}
-            onClose={() => setAttendanceOpen(false)}
+            onClose={() => {
+              setAttendanceOpen(false);
+              if (attendanceSaved) {
+                // Completed attendance is no longer an unfinished draft; clear it
+                // so opening another session does not prompt to discard it.
+                setAttendance(null);
+                setAttendanceSaved(false);
+              }
+            }}
+            onSaved={() => setAttendanceSaved(true)}
             onBusyChange={setAttendanceBusy}
             onRetry={() => void agenda.refetch()}
             onReload={() => void reloadAttendance()}

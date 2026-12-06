@@ -107,3 +107,34 @@ it("keeps a parent editor open when a nested reader is cancelled", () => {
   expect(parentClose).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(opener);
 });
+
+it("falls back to the first non-empty policy translation when active and English copies are absent", () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <CurrentPolicyDialog
+        documents={[
+          {
+            locale: "en",
+            title: "Empty English",
+            body: "   ",
+            version: "3",
+          },
+          {
+            locale: "zh",
+            title: "现行项目政策",
+            body: "仅发布中文版本的政策内容。",
+            version: "3",
+          },
+        ]}
+        loading={false}
+        error={false}
+        onRetry={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByRole("heading", { name: "现行项目政策" }),
+  ).toBeTruthy();
+  expect(screen.getByText("仅发布中文版本的政策内容。")).toBeTruthy();
+});

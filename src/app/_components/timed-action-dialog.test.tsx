@@ -918,3 +918,11 @@ it("honors suppressErrorAlert and reports active error alerts via onAlertStateCh
   view.unmount();
   expect(onAlertStateChange).toHaveBeenLastCalledWith(false);
 });
+
+it("uses accessible slate-600 eyebrow contrast on both warning and neutral dialog surfaces", async () => {
+  show();
+  await flush();
+  const eyebrow = screen.getByText(en.workflow.pleaseReview);
+  expect(eyebrow.className).toContain("text-slate-600");
+  expect(eyebrow.className).not.toContain("text-slate-500");
+});

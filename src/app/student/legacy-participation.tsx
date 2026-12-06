@@ -1,10 +1,11 @@
 "use client";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
 import { useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
+import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
@@ -15,32 +16,29 @@ type Enrollment =
 export function LegacyParticipation() {
   const recovery = useTranslations("participantRecovery");
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [deniedState, setDeniedState] = useState(false);
   const query = api.studentWorkflow.legacyParticipation.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !deniedState,
   });
-  const authorizationDenied =
-    query.error?.data?.code === "FORBIDDEN" ||
-    query.error?.data?.code === "UNAUTHORIZED";
+  const denied = useSessionAccessDenied({
+    ...query,
+    denialKey: "legacy-participation",
+    queryKey: trpcQueryKey(api.studentWorkflow.legacyParticipation, [
+      "studentWorkflow",
+      "legacyParticipation",
+    ]),
+  });
+  if (deniedState !== denied) setDeniedState(denied);
   useEffect(() => {
-    if (!authorizationDenied) return;
+    if (!denied) return;
     // A transport failure preserves drafts; an authoritative denial revokes this private cache.
     queryClient.removeQueries({
-      queryKey: getQueryKey(
-        api.studentWorkflow.legacyParticipation,
-        undefined,
-        "query",
-      ),
+      queryKey: trpcQueryKey(api.studentWorkflow.legacyParticipation, [
+        "studentWorkflow",
+        "legacyParticipation",
+      ]),
     });
-  }, [authorizationDenied, queryClient]);
-  // Reconcile authority before rendering children; removing cached queries must
-  // not release the latch before a fresh successful read.
-  const nextDenied = authorizationDenied
-    ? true
-    : query.isSuccess && !query.isFetching && !query.error
-      ? false
-      : denied;
-  if (nextDenied !== denied) setDenied(nextDenied);
+  }, [denied, queryClient]);
   const retry = () => {
     void query.refetch();
   };
@@ -56,7 +54,7 @@ export function LegacyParticipation() {
       onRetry={retry}
     />
   );
-  if (denied || authorizationDenied)
+  if (denied)
     return (
       <StatePanel
         kind="denied"
