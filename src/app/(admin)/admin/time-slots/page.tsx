@@ -2,7 +2,10 @@
 import { invalidateWorkloads } from "~/lib/workload-cache";
 
 import { DismissibleNotice } from "~/app/_components/dismissible-notice";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -55,30 +58,35 @@ export default function TimeSlotsPage() {
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const slots = api.admin.timeSlots.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
-    enabled: !denied,
+    enabled: !accessDenied,
   });
-  const accessDenied =
-    slots.error?.data?.code === "FORBIDDEN" ||
-    slots.error?.data?.code === "UNAUTHORIZED";
-  // Latch denial before committing any cached private content. Effects only evict.
-  if (accessDenied && !denied) setDenied(true);
-  else if (denied && !accessDenied && slots.isSuccess && !slots.isFetching)
-    setDenied(false);
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
+  });
+  const denied = useSessionAccessDenied(accessState(slots));
+  if (accessDenied !== denied) setAccessDenied(denied);
   useEffect(() => {
-    if (accessDenied) {
+    if (denied) {
       queryClient.removeQueries({
         queryKey: getQueryKey(api.admin.timeSlots, undefined, "query"),
       });
     }
-  }, [accessDenied, queryClient]);
+  }, [denied, queryClient]);
   const readBlocked = slots.data === undefined || !!slots.error;
   useSessionPageScroll({
     id: "time-slots-v1",
     ready: slots.data !== undefined,
-    enabled: !denied && !accessDenied,
+    enabled: !denied,
   });
   const section = t("admin.timeslots.title");
   const readFeedback = (
@@ -182,7 +190,7 @@ export default function TimeSlotsPage() {
       {t("roomAllocation.savedRefreshFailed")}
     </InlineNotice>
   );
-  if (denied || accessDenied)
+  if (denied)
     return (
       <div className="space-y-6">
         <h1 className="page-title">{section}</h1>
@@ -218,9 +226,7 @@ export default function TimeSlotsPage() {
             </Button>
           )}
         </div>
-        <p className="muted mt-1">
-          {t("admin.timeslots.description")}
-        </p>
+        <p className="muted mt-1">{t("admin.timeslots.description")}</p>
       </div>
       {!createOpen && !editing && syncFeedback}
 
@@ -411,7 +417,7 @@ export default function TimeSlotsPage() {
                           {t("admin.timeslots.edit")}
                         </TableAction>
                         <TableAction
-                          className="text-red-700"
+                          variant="danger"
                           disabled={blocked || review.blocked(s.id)}
                           onClick={() => {
                             if (

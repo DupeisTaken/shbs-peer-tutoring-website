@@ -1,5 +1,6 @@
 "use client";
 import {
+  useSessionAccessDenied,
   useSessionPageScroll,
   useSessionViewState,
 } from "~/app/_components/session-view-state";
@@ -68,11 +69,13 @@ export default function RegistrationCodesPage() {
   const utils = api.useUtils();
   const fieldId = useId();
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [denialLatch, setDenialLatch] = useState(false);
   const codes = api.admin.registrationCodes.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !denialLatch,
   });
-  const identity = api.account.me.useQuery(undefined, { enabled: !denied });
+  const identity = api.account.me.useQuery(undefined, {
+    enabled: !denialLatch,
+  });
   const codesDenied =
     codes.error?.data?.code === "FORBIDDEN" ||
     codes.error?.data?.code === "UNAUTHORIZED";
@@ -80,13 +83,8 @@ export default function RegistrationCodesPage() {
     identity.error?.data?.code === "FORBIDDEN" ||
     identity.error?.data?.code === "UNAUTHORIZED";
   const authorizationDenied = codesDenied || identityDenied;
-  const readsSucceeded =
-    codes.isSuccess &&
-    identity.isSuccess &&
-    !codes.isFetching &&
-    !identity.isFetching;
-  if (authorizationDenied && !denied) setDenied(true);
-  else if (denied && !authorizationDenied && readsSucceeded) setDenied(false);
+  const denied = useSessionAccessDenied(codes, identity);
+  if (denialLatch !== denied) setDenialLatch(denied);
   useEffect(() => {
     if (authorizationDenied) {
       if (codesDenied)

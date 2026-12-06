@@ -409,7 +409,11 @@ vi.mock("~/trpc/react", async () => {
           },
         },
         backfillStudentUsernames: {
-          useMutation: () => ({ mutate: fixture.assign, isPending: false }),
+          useMutation: () => ({
+            mutate: fixture.assign,
+            mutateAsync: fixture.assign,
+            isPending: false,
+          }),
         },
         deleteUser: {
           useMutation: (options: DeleteCallbacks) => {
@@ -1675,13 +1679,18 @@ it("lets Head review one verified student's missing username before assignment",
   });
   expect(buttons).toHaveLength(1);
   fireEvent.click(buttons[0]!);
+  const dialog = screen.getByRole("dialog", {
+    name: "Assign a Username to Verified student",
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: messages.identityUsername.assign,
+    }),
+  );
   await waitFor(() =>
     expect(fixture.assign).toHaveBeenCalledWith({
       userIds: ["synthetic-student"],
     }),
-  );
-  expect(fixture.confirm).toHaveBeenCalledWith(
-    expect.objectContaining({ title: "Assign a Username to Verified student" }),
   );
 });
 it("hides student username backfill from Coordinators", () => {

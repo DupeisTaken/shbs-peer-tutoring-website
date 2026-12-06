@@ -111,13 +111,17 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       deletePolicyLocale: {
-        useMutation: (options: { onSuccess: () => Promise<void> }) => ({
-          mutate: (input: unknown, callbacks: { onSuccess: () => void }) => {
+        useMutation: () => ({
+          mutate: (input: unknown) => {
             state.remove(input);
-            state.deleteCompletion = async () => {
-              await options.onSuccess();
-              callbacks.onSuccess();
-            };
+          },
+          mutateAsync: (input: unknown) => {
+            state.remove(input);
+            return new Promise<void>((resolve) => {
+              state.deleteCompletion = async () => {
+                resolve();
+              };
+            });
           },
         }),
       },
@@ -145,12 +149,19 @@ beforeEach(() => {
   });
   state.role = "HEAD";
   state.accountId = "head";
-  state.identityRefetch.mockReset().mockImplementation(async () => ({ data: { id: state.accountId, role: state.role }, error: state.identityError }));
+  state.identityRefetch
+    .mockReset()
+    .mockImplementation(async () => ({
+      data: { id: state.accountId, role: state.role },
+      error: state.identityError,
+    }));
   state.identityError = null;
   state.data = [];
   state.readOnly = false;
   state.save.mockClear();
-  state.refetch.mockReset().mockImplementation(async () => ({ data: state.data, error: state.error }));
+  state.refetch
+    .mockReset()
+    .mockImplementation(async () => ({ data: state.data, error: state.error }));
   state.refresh.mockReset().mockResolvedValue(undefined);
   state.error = null;
   state.saveError = null;
@@ -272,10 +283,25 @@ it("offers Coordinator policy proposals while retaining unapplied drafts", () =>
   expect(
     screen.queryByRole("button", { name: messages.admin.policies.editor.save }),
   ).toBeNull();
-  fireEvent.change(screen.getAllByRole("textbox", { name: "Document title" })[0]!, { target: { value: "Proposed policy" } });
-  fireEvent.change(screen.getAllByRole("textbox", { name: "Policy text (Markdown)" })[0]!, { target: { value: "Proposed policy body" } });
-  fireEvent.click(screen.getAllByRole("button", { name: messages.approvals.requestAdmin })[0]!);
-  expect(state.save).toHaveBeenCalledWith(expect.objectContaining({ title: "Proposed policy", body: "Proposed policy body" }));
+  fireEvent.change(
+    screen.getAllByRole("textbox", { name: "Document title" })[0]!,
+    { target: { value: "Proposed policy" } },
+  );
+  fireEvent.change(
+    screen.getAllByRole("textbox", { name: "Policy text (Markdown)" })[0]!,
+    { target: { value: "Proposed policy body" } },
+  );
+  fireEvent.click(
+    screen.getAllByRole("button", {
+      name: messages.approvals.requestAdmin,
+    })[0]!,
+  );
+  expect(state.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      title: "Proposed policy",
+      body: "Proposed policy body",
+    }),
+  );
   expect(screen.getByDisplayValue("Proposed policy")).toBeTruthy();
   expect(state.refresh).not.toHaveBeenCalled();
 });
@@ -408,11 +434,15 @@ it("recovers an accepted locale removal without repeating Delete", async () => {
   fireEvent.change(screen.getAllByRole("combobox", { name: "Language" })[0]!, {
     target: { value: "zh" },
   });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.policies.removeLanguage,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
   await act(async () => {
     fireEvent.click(
-      screen.getByRole("button", {
-        name: messages.admin.policies.removeLanguage,
-      }),
+      within(dialog).getByRole("button", { name: messages.common.delete }),
     );
   });
   expect(state.remove).toHaveBeenCalledExactlyOnceWith({
@@ -501,11 +531,16 @@ it("retains read-only recovery when denial removes an accepted policy editor", a
   state.data = [policy("en", "English policy")];
   state.refresh.mockRejectedValue(new Error("Synthetic refresh failure"));
   const page = render(<PoliciesPage />, { wrapper });
-  fireEvent.change(screen.getAllByRole("textbox", { name: "Document title" })[0]!, {
-    target: { value: "Accepted revised title" },
-  });
+  fireEvent.change(
+    screen.getAllByRole("textbox", { name: "Document title" })[0]!,
+    {
+      target: { value: "Accepted revised title" },
+    },
+  );
   fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]!);
-  await act(async () => { await state.completion?.(); });
+  await act(async () => {
+    await state.completion?.();
+  });
   state.error = { message: "Denied", data: { code: "FORBIDDEN" } };
   page.rerender(<PoliciesPage />);
   expect(screen.queryByRole("textbox")).toBeNull();
@@ -515,42 +550,64 @@ it("retains read-only recovery when denial removes an accepted policy editor", a
   expect(screen.queryByRole("textbox")).toBeNull();
   state.error = null;
   page.rerender(<PoliciesPage />);
-  expect(screen.getAllByRole("textbox", { name: "Document title" })[0]!.matches(":disabled")).toBe(true);
+  expect(
+    screen
+      .getAllByRole("textbox", { name: "Document title" })[0]!
+      .matches(":disabled"),
+  ).toBe(true);
   state.refresh.mockResolvedValue(undefined);
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
   });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(state.save).toHaveBeenCalledOnce();
-  expect(screen.getAllByRole("textbox", { name: "Document title" })[0]!.matches(":disabled")).toBe(false);
+  expect(
+    screen
+      .getAllByRole("textbox", { name: "Document title" })[0]!
+      .matches(":disabled"),
+  ).toBe(false);
 });
-
 
 it("does not release a late accepted save after denial until explicit owned reads succeed", async () => {
   state.data = [policy("en", "English policy")];
   const page = render(<PoliciesPage />, { wrapper });
-  fireEvent.change(screen.getAllByRole("textbox", { name: "Document title" })[0]!, {
-    target: { value: "Accepted after denial" },
-  });
+  fireEvent.change(
+    screen.getAllByRole("textbox", { name: "Document title" })[0]!,
+    {
+      target: { value: "Accepted after denial" },
+    },
+  );
   fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]!);
   state.error = { message: "Denied", data: { code: "FORBIDDEN" } };
   page.rerender(<PoliciesPage />);
   // A disabled/removed query can report successful invalidation without fetching.
-  await act(async () => { await state.completion?.(); });
+  await act(async () => {
+    await state.completion?.();
+  });
   expect(state.refresh).toHaveBeenCalledTimes(2);
   expect(state.refetch).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Retry refresh" })).toBeTruthy();
   state.error = null;
   page.rerender(<PoliciesPage />);
-  expect(screen.getAllByRole("textbox", { name: "Document title" })[0]!.matches(":disabled")).toBe(true);
+  expect(
+    screen
+      .getAllByRole("textbox", { name: "Document title" })[0]!
+      .matches(":disabled"),
+  ).toBe(true);
   state.refetch.mockResolvedValue({ data: undefined, error: null });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry refresh" })); });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+  });
   expect(screen.getByRole("button", { name: "Retry refresh" })).toBeTruthy();
-  expect(state.identityRefetch).toHaveBeenCalledExactlyOnceWith({ throwOnError: true });
+  expect(state.identityRefetch).toHaveBeenCalledExactlyOnceWith({
+    throwOnError: true,
+  });
   expect(state.refetch).toHaveBeenCalledTimes(2);
   expect(state.refetch).toHaveBeenCalledWith({ throwOnError: true });
   state.refetch.mockResolvedValue({ data: state.data, error: null });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry refresh" })); });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+  });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(state.refresh).toHaveBeenCalledTimes(2);
   expect(state.save).toHaveBeenCalledOnce();
@@ -559,9 +616,12 @@ it("does not release a late accepted save after denial until explicit owned read
 it("does not carry an existing policy draft into a changed account identity", () => {
   state.data = [policy("en", "English policy")];
   const page = render(<PoliciesPage />, { wrapper });
-  fireEvent.change(screen.getAllByRole("textbox", { name: "Document title" })[0]!, {
-    target: { value: "First account draft" },
-  });
+  fireEvent.change(
+    screen.getAllByRole("textbox", { name: "Document title" })[0]!,
+    {
+      target: { value: "First account draft" },
+    },
+  );
   state.accountId = "other-head";
   page.rerender(<PoliciesPage />);
   expect(screen.queryByDisplayValue("First account draft")).toBeNull();

@@ -57,8 +57,13 @@ export async function managementNotificationRecipients(client: TransactionDb, ev
   if ((event && managementReviewEvents.has(event)) || opts?.headOnly)
     return managementReviewers(client, opts);
   return client.user.findMany({
-    where: { role: { in: ["ADMIN", "HEAD"] }, suspendedAt: null, mergedIntoId: null,
-      ...(opts?.exclude ? { id: { not: opts.exclude } } : {}) },
+    where: {
+      role: { in: ["ADMIN", "HEAD"] },
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      ...(opts?.exclude ? { id: { not: opts.exclude } } : {}),
+    },
     select: { id: true, role: true },
   });
 }
@@ -71,7 +76,12 @@ export async function notifyAdmins(data: NotificationInput, opts: ManagementNoti
 
 export async function managementReviewers(client: TransactionDb, opts?: ManagementReviewerOptions) {
   const candidates = await client.user.findMany({
-    where: { role: { in: opts?.headOnly ? ["HEAD"] : ["HEAD", "ADMIN"] }, suspendedAt: null, mergedIntoId: null },
+    where: {
+      role: { in: opts?.headOnly ? ["HEAD"] : ["HEAD", "ADMIN"] },
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    },
     select: { id: true, role: true },
   });
   return selectManagementReviewers(candidates, opts);

@@ -17,11 +17,18 @@ export default async function AcademicCorrectionsPage({
   if (!session?.user) redirect("/signin");
   const user = await db.user.findUnique({
     where: { id: session.user.id },
-    select: { role: true, suspendedAt: true },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
   });
   if (
     !user ||
     user.suspendedAt ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt ||
     !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role)
   )
     redirect("/admin");

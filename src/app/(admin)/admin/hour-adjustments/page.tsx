@@ -4,6 +4,7 @@ import {
   useSessionAccessDenied,
 } from "~/app/_components/session-view-state";
 import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
+import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { ParticipantName } from "~/app/_components/participant-name";
 
 import { useTranslations } from "next-intl";
@@ -331,12 +332,26 @@ export default function AdjustmentsPage() {
         </ProfileDialog>
       )}
 
-      {list.isLoading && <p role="status">{t("common.loading")}</p>}
-      {list.error && (
-        <p role="alert" className="text-sm text-red-600">
-          {list.error.message}
-        </p>
-      )}
+      <QueryFeedback
+        hasData={list.data !== undefined}
+        loading={list.isLoading}
+        error={!!list.error}
+        retrying={list.isFetching}
+        loadingTitle={t("managementRecovery.loading", {
+          section: t("admin.adjustments.title"),
+        })}
+        errorTitle={t(
+          list.data === undefined
+            ? "managementRecovery.loadFailed"
+            : "managementRecovery.refreshFailed",
+          { section: t("admin.adjustments.title") },
+        )}
+        errorDetail={list.error?.message}
+        retryLabel={t("managementRecovery.retry", {
+          section: t("admin.adjustments.title"),
+        })}
+        onRetry={() => void list.refetch()}
+      />
 
       <div className="card">
         {/* Free-form reasons belong to the detail dialog; the month and amount stay easy to scan. */}
@@ -392,7 +407,10 @@ export default function AdjustmentsPage() {
                   </span>
                 </td>
                 <TableActions>
-                  <TableDetails title={`${a.tutor.englishName} · ${a.month}`}>
+                  <TableDetails
+                    longReader
+                    title={`${a.tutor.englishName} · ${a.month}`}
+                  >
                     <dl className="space-y-2">
                       <dt className="font-semibold">
                         {t("admin.adjustments.table.type")}
@@ -467,7 +485,7 @@ export default function AdjustmentsPage() {
                         review.blocked(a.id) || !!list.error || list.isLoading
                       }
                       aria-label={`${t("admin.adjustments.table.delete")}: ${a.tutor.englishName}, ${a.month}`}
-                      className="text-red-700"
+                      variant="danger"
                     >
                       {t("admin.adjustments.table.delete")}
                     </TableAction>

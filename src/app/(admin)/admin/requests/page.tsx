@@ -52,6 +52,10 @@ import { REFERENCE_STALE_TIME } from "~/lib/query";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
+import { StatePanel } from "~/app/_components/ui/patterns";
+import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 
 type SlotLite = {
   id: string;
@@ -157,8 +161,12 @@ function RequestCard({
       if (data.fulfilled) onFulfilled(tutee.id);
       return onChanged();
     },
-    onError: () => onChanged(), // refresh on a stale-write conflict
+    onError: (error) => {
+      if (queuedApprovalId(error)) setConfirmCourse(null);
+      return onChanged(); // refresh on a stale-write conflict
+    },
   });
+  const assignApprovalId = queuedApprovalId(assign.error);
 
   const detailsId = useId();
   const choicesId = useId();
@@ -214,7 +222,7 @@ function RequestCard({
           onCancel={() => setConfirmCourse(null)}
           busy={assign.isPending}
           tutorId={picks[confirmCourse!.name] ?? ""}
-          error={assign.error?.message}
+          error={assignApprovalId ? undefined : assign.error?.message}
           onConfirm={(overrideTicket) =>
             assign.mutateAsync({ ...assignmentPayload, overrideTicket })
           }
@@ -468,8 +476,14 @@ function RequestCard({
                 </div>
               );
             })}
-            {assign.error && (
-              <p className="text-sm text-red-600">{assign.error.message}</p>
+            {assignApprovalId ? (
+              <QueuedApprovalNotice approvalId={assignApprovalId} />
+            ) : (
+              assign.error && (
+                <p role="alert" className="text-sm text-red-600">
+                  {assign.error.message}
+                </p>
+              )
             )}
           </div>
         )}
@@ -622,16 +636,20 @@ function RequestsPageContent() {
 
   if (denied)
     return (
-      <p role="alert">
+      <StatePanel
+        kind="denied"
+        title={t("managementRecovery.denied", {
+          section: t("admin.requests.title"),
+        })}
+      >
         {tutees.error?.message ??
           tutors.error?.message ??
           currentPeriod.error?.message ??
           pairings.error?.message ??
           managed.error?.message ??
           legacyReviews.error?.message ??
-          account.error?.message ??
-          t("uiPatterns.loadFailed")}
-      </p>
+          account.error?.message}
+      </StatePanel>
     );
   return (
     <div className="space-y-6">
@@ -646,19 +664,28 @@ function RequestsPageContent() {
         <p className="text-sm text-red-600">{t("admin.requests.noTerm")}</p>
       )}
 
-      {tutees.error && (
-        <p role="alert" className="text-red-700">
-          {tutees.error.message}
-        </p>
-      )}
-      {currentPeriod.error && (
-        <p role="alert" className="text-red-700">
-          {currentPeriod.error.message}{" "}
-          <Button size="compact" onClick={() => void currentPeriod.refetch()}>
-            {t("uiPatterns.retry")}
-          </Button>
-        </p>
-      )}
+      <QueryFeedback
+        hasData={tutees.data !== undefined && currentPeriod.data !== undefined}
+        loading={tutees.isLoading || currentPeriod.isLoading}
+        error={!!tutees.error || !!currentPeriod.error}
+        retrying={tutees.isFetching || currentPeriod.isFetching}
+        loadingTitle={t("managementRecovery.loading", {
+          section: t("admin.requests.title"),
+        })}
+        errorTitle={
+          tutees.error?.message ??
+          currentPeriod.error?.message ??
+          t("managementRecovery.loadFailed", {
+            section: t("admin.requests.title"),
+          })
+        }
+        retryLabel={t("uiPatterns.retry")}
+        onRetry={() => {
+          if (tutees.error || tutees.data === undefined) void tutees.refetch();
+          if (currentPeriod.error || currentPeriod.data === undefined)
+            void currentPeriod.refetch();
+        }}
+      />
       {!readOnly ? (
         <StudentRequestBoard
           viewScope={viewScope}

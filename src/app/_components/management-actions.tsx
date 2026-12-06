@@ -33,7 +33,8 @@ import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
 import { ApprovalReviewDetails } from "./approval-review-details";
 import { ReviewDisclosure } from "./review-disclosure";
 import { Button, ChoiceButton } from "./ui/button";
-import { FilterToolbar } from "./ui/patterns";
+import { FilterToolbar, InlineNotice, StatePanel } from "./ui/patterns";
+import { QueryFeedback } from "./ui/query-feedback";
 import { TranslationReviewError } from "./translation-review-error";
 
 type Request = RouterOutputs["approval"]["list"]["rows"][number];
@@ -46,11 +47,13 @@ function RequestCard({
   canReview,
   canCancel,
   onChanged,
+  onEmailRetryNeeded,
 }: {
   request: Request;
   canReview: boolean;
   canCancel: boolean;
   onChanged: (operation?: string) => Promise<void>;
+  onEmailRetryNeeded: () => void;
 }) {
   const t = useTranslations("approvals");
   const titles = useTranslations();
@@ -68,7 +71,8 @@ function RequestCard({
     ticket?: string;
   } | null>(null);
   const decision = api.approval.decide.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      if (result?.emailSent === false) onEmailRetryNeeded();
       setConfirming(false);
       setPassword("");
       setOverrideReview(null);
@@ -296,15 +300,15 @@ function RequestCard({
                 >
                   {t("approve")}
                 </button>
-                <button
-                  className="btn-secondary min-h-11 text-red-700 lg:min-h-10"
+                <Button
+                  variant="danger"
                   disabled={busy || !note.trim()}
                   onClick={() =>
                     decision.mutate({ id: request.id, approve: false, note })
                   }
                 >
                   {t("reject")}
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -335,11 +339,6 @@ function RequestCard({
               />
             </p>
           )}
-          {decision.data?.emailSent === false && (
-            <p role="status" className="text-sm text-amber-800">
-              {t("emailRetry")}
-            </p>
-          )}
           {canReview && (
             <Link
               href={`/admin/audit?approval=${request.id}`}
@@ -364,8 +363,10 @@ function ApprovalQueue({
   allStatuses: boolean;
 }) {
   const t = useTranslations("approvals");
-  const ui = useTranslations("uiPatterns");
+  const recovery = useTranslations("managementRecovery");
+  const common = useTranslations("common");
   const router = useRouter();
+  const [emailRetryNotice, setEmailRetryNotice] = useState(false);
   const params = useSearchParams();
   const selectedStatus = params.get("status");
   const selectedPage = Number(params.get("page") ?? 0);
@@ -509,25 +510,94 @@ function ApprovalQueue({
     enabled: !denied,
   });
   const refresh = async (operation?: string) => {
-    const reads = [
+    const reads: (() => Promise<unknown>)[] = [
       async () => {
         await queue.refetch();
       },
     ];
-    // An applied/rejected/cancelled application proposal changes the same evidence
-    // used by tutor history and task counts, even while those pages are inactive.
-    if (operation && APPROVAL_OPERATIONS[operation] === "TutorApplication") {
-      reads.push(
-        () => utils.tutor.myInterviews.invalidate(),
-        () => utils.interviewManagement.options.invalidate(),
-        () => utils.admin.tutorApplications.invalidate(),
-        () => utils.admin.registrationCodes.invalidate(),
-      );
+    const add = (target?: { invalidate?: () => Promise<unknown> }) => {
+      if (target?.invalidate) reads.push(() => target.invalidate!());
+    };
+    add(utils.admin?.navQueueCounts);
+    add(utils.admin?.activitySummary);
+    add(utils.admin?.auditLog);
+    add(utils.notification);
+    // An applied/rejected/cancelled proposal changes domain caches and task counts
+    // across inactive tabs as well as the current approval queue.
+    const entity = operation ? APPROVAL_OPERATIONS[operation] : undefined;
+    if (entity === "TutorApplication") {
+      add(utils.tutor?.myInterviews);
+      add(utils.interviewManagement?.options);
+      add(utils.admin?.tutorApplications);
+      add(utils.admin?.registrationCodes);
+    } else if (entity === "Room" || entity === "RoomUnavailability") {
+      add(utils.admin?.rooms);
+      add(utils.admin?.patrolOrder);
+    } else if (entity === "Tutor" || entity === "TutorStatusRequest") {
+      add(utils.admin?.tutors);
+      add(utils.admin?.tutorRequests);
+    } else if (
+      entity === "Tutee" ||
+      entity === "StudentSurvey" ||
+      entity === "TuteeRemovalRequest" ||
+      entity === "StudentRequestReview"
+    ) {
+      add(utils.admin?.tutees);
+      add(utils.admin?.tuteeRemovalRequests);
+      add(utils.admin?.pendingSignupCount);
+      add(utils.studentWorkflow);
+    } else if (entity === "Pairing" || entity === "PairingGroup") {
+      add(utils.admin?.pairings);
+    } else if (entity === "TutorMeeting" || entity === "MeetingAttendance") {
+      add(utils.admin?.meetings);
+      add(utils.admin?.meetingPeriods);
+    } else if (entity === "ServiceHourAdjustment") {
+      add(utils.admin?.adjustments);
+      add(utils.admin?.periodSummary);
+    } else if (entity === "Announcement") {
+      add(utils.admin?.announcements);
+    } else if (entity === "TimeSlot") {
+      add(utils.admin?.timeSlots);
+    } else if (
+      entity === "Subject" ||
+      entity === "SubjectLevel" ||
+      entity === "CourseGroup"
+    ) {
+      add(utils.admin?.subjects);
+      add(utils.admin?.courseGroups);
+      add(utils.admin?.subjectLevels);
+    } else if (entity === "PolicyDocument") {
+      add(utils.admin?.policies);
+      add(utils.admin?.policyArchives);
+    } else if (entity === "DisciplinaryCard" || entity === "StudentAppeal") {
+      add(utils.admin?.disciplinaryCards);
+    } else if (
+      entity === "User" ||
+      entity === "CrewStatusRequest" ||
+      entity === "CrewApplication"
+    ) {
+      add(utils.admin?.accounts);
+      add(utils.admin?.crewRoster);
+      add(utils.admin?.crewRequests);
+      add(utils.admin?.crewApplications);
+      add(utils.admin?.crewSummary);
+    } else if (entity === "ProgramSettings" || entity === "Term") {
+      add(utils.program);
+      add(utils.admin?.terms);
+      add(utils.admin?.currentPeriod);
     }
     await settleRefreshes(reads);
   };
   if (denied)
-    return <p role="alert">{queue.error?.message ?? ui("loadFailed")}</p>;
+    return (
+      <StatePanel
+        kind="denied"
+        as="h1"
+        title={recovery("denied", { section: t("title") })}
+      >
+        {queue.error?.message}
+      </StatePanel>
+    );
   return (
     <div className="space-y-6">
       <header>
@@ -614,16 +684,33 @@ function ApprovalQueue({
           )}
         </FilterToolbar>
       </div>
-      {queue.isLoading && (
-        <p role="status" className="muted">
-          {t("loading")}
-        </p>
+      {emailRetryNotice && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              size="compact"
+              onClick={() => setEmailRetryNotice(false)}
+            >
+              {common("dismiss")}
+            </Button>
+          }
+        >
+          <p>{t("emailRetry")}</p>
+        </InlineNotice>
       )}
-      {queue.error && (
-        <p role="alert" className="text-red-700">
-          {queue.error.message}
-        </p>
-      )}
+      <QueryFeedback
+        hasData={queue.data !== undefined}
+        loading={queue.isLoading}
+        error={!!queue.error}
+        retrying={queue.isFetching}
+        loadingTitle={t("loading")}
+        errorTitle={recovery("loadFailed", { section: t("title") })}
+        errorDetail={queue.error?.message}
+        retryLabel={recovery("retry", { section: t("title") })}
+        onRetry={() => void refresh()}
+      />
       {queue.data?.rows.map((request) => (
         <RequestCard
           key={request.id}
@@ -639,6 +726,7 @@ function ApprovalQueue({
           }
           canCancel={request.requesterId === queue.data.viewerId}
           onChanged={refresh}
+          onEmailRetryNeeded={() => setEmailRetryNotice(true)}
         />
       ))}
       {queue.data?.total === 0 && (
