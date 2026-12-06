@@ -17,7 +17,6 @@ import {
 } from "./student-signup-answers";
 import { synchronizeStudentSignupAnswers } from "./student-signup-revisions";
 import { lockCatalogue } from "./qualifications";
-import { lockSessionPlanning } from "./session-planning";
 import { withRecoveryDeliverySource, type RecoveryDeliverySource } from "./recovery/delivery-effects";
 import {
   assertRequestProcessable,
@@ -486,7 +485,8 @@ export async function recallStudentRequest(
       { adapter: "STUDENT_WORKFLOW", sourceId: id },
       { id: userId },
       async () => {
-        await lockSessionPlanning(tx);
+        // studentWorkflowCheckpointAdapter.lock already acquires session-planning
+        // before student-survey:<email> and signup-fields in canonical order.
         const row = await ownedRequest(tx, userId, id);
         await consumeStudentAction(tx, ticket, userId, "RECALL", id);
         if ((await studentRequestExecutionAssignments(tx, row)).length)
@@ -1059,7 +1059,8 @@ export async function resolveStudentReview(
           );
           return { ok: true };
         }
-        await lockSessionPlanning(tx);
+        // studentWorkflowCheckpointAdapter.lock already acquires session-planning
+        // before student-survey:<email> and signup-fields in canonical order.
         const row = await lockedRequest(tx, initial.surveyId);
         const review = await tx.studentRequestReview.findUniqueOrThrow({
           where: { id },

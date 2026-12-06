@@ -1,5 +1,8 @@
 "use client";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
 import {
   useNotificationRecordReveal,
   type NotificationRecordArrival,
@@ -16,10 +19,14 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { AcademicError } from "~/app/_components/academic-error";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { useReadOnly } from "~/app/_components/read-only";
+import { useActionReview } from "~/app/_components/ui/action-review";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { queuedApprovalId } from "~/lib/approval-outcome";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
 
 /**
  * Admin review of tutor lifecycle requests (opt-out / reentry). Opt-out approvals are gated until
@@ -32,36 +39,51 @@ export default function TutorRequestsPage() {
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
-  const [denied, setDenied] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   const requests = api.admin.tutorRequests.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !accessDenied,
   });
-  const accessDenied =
-    requests.error?.data?.code === "FORBIDDEN" ||
-    requests.error?.data?.code === "UNAUTHORIZED";
-  // Retain denial across cache eviction and transport failures; only a settled
-  // authorized read releases it, before private children can render again.
-  const recovered = requests.isSuccess && !requests.isFetching && !requests.error;
-  if (accessDenied && !denied) setDenied(true);
-  else if (!accessDenied && recovered && denied) setDenied(false);
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
+  });
+  const denied = useSessionAccessDenied(accessState(requests));
+  if (accessDenied !== denied) setAccessDenied(denied);
+  const review = useActionReview();
+  const revokeReview = review.revoke;
   useEffect(() => {
-    if (accessDenied) {
+    if (denied) {
+      revokeReview();
       queryClient.removeQueries({
         queryKey: getQueryKey(api.admin.tutorRequests, undefined, "query"),
       });
     }
-  }, [accessDenied, queryClient]);
+  }, [denied, revokeReview, queryClient]);
   const readBlocked = requests.data === undefined || !!requests.error;
-  const [arrival, setArrival] = useState<NotificationRecordArrival | null>(null);
+  const [arrival, setArrival] = useState<NotificationRecordArrival | null>(
+    null,
+  );
   const arrivalSequence = useRef(0);
   // The authorized queue read resolves delayed source links without a second
   // navigation, and the shared waiter relinquishes focus after user interaction.
   useEffect(() => {
     const reveal = () => {
       const hash = window.location.hash;
-      setArrival(/^#request-[a-zA-Z0-9_-]{1,128}$/.test(hash) ? {
-        hash, pathname: window.location.pathname, sequence: ++arrivalSequence.current,
-      } : null);
+      setArrival(
+        /^#request-[a-zA-Z0-9_-]{1,128}$/.test(hash)
+          ? {
+              hash,
+              pathname: window.location.pathname,
+              sequence: ++arrivalSequence.current,
+            }
+          : null,
+      );
     };
     reveal();
     window.addEventListener("hashchange", reveal);
@@ -73,15 +95,23 @@ export default function TutorRequestsPage() {
   }, []);
   useNotificationRecordReveal(
     arrival,
-    !!arrival && !readBlocked && !denied && !accessDenied && !requests.isFetching &&
-      !!requests.data?.some((request) => `#request-${request.id}` === arrival.hash),
-    (cancelled) => setArrival((current) => current?.sequence === cancelled.sequence ? null : current),
+    !!arrival &&
+      !readBlocked &&
+      !denied &&
+      !requests.isFetching &&
+      !!requests.data?.some(
+        (request) => `#request-${request.id}` === arrival.hash,
+      ),
+    (cancelled) =>
+      setArrival((current) =>
+        current?.sequence === cancelled.sequence ? null : current,
+      ),
   );
   const section = t("admin.tutorRequests.title");
   useSessionPageScroll({
     id: "tutor-requests-v1",
-    ready: requests.data !== undefined && !denied && !accessDenied,
-    enabled: !denied && !accessDenied,
+    ready: requests.data !== undefined && !denied,
+    enabled: !denied,
   });
   const retry = () => {
     void requests.refetch();
@@ -94,42 +124,63 @@ export default function TutorRequestsPage() {
     count: number;
   } | null>(null);
 
-  const invalidate = () => utils.admin.tutorRequests.invalidate();
-  const decide = api.admin.decideTutorRequest.useMutation({
-    onSuccess: invalidate,
-  });
+  const decide = api.admin.decideTutorRequest.useMutation();
   const requeueTutees = api.admin.requeueTutorTutees.useMutation({
     onSuccess: () => setRequeue(null),
   });
+  const requeueApprovalId = queuedApprovalId(requeueTutees.error);
 
   const onDecide = (
     req: {
       id: string;
       kind: string;
+      reason: string | null;
       tutor: { id: string; englishName: string };
       affectedTutees: number;
     },
     approve: boolean,
   ) => {
-    if (readBlocked || readOnly || decide.isPending) return;
-    decide.mutate(
-      { requestId: req.id, approve },
-      {
-        onSuccess: () => {
-          if (approve && req.kind === "OPT_OUT" && req.affectedTutees > 0) {
-            setRequeue({
-              tutorId: req.tutor.id,
-              name: req.tutor.englishName,
-              count: req.affectedTutees,
-            });
-          }
-        },
-      },
+    if (readBlocked || readOnly || review.blocked(req.id)) return;
+    const tutorLabel = participantNameLabel(
+      req.tutor.englishName,
+      undefined,
+      t("participantNames.unnamed"),
     );
+    const kindLabel = t(`admin.tutorRequests.kind.${req.kind}`);
+    const actionLabel = t(
+      approve ? "admin.tutorRequests.approve" : "admin.tutorRequests.deny",
+    );
+    review.open({
+      key: req.id,
+      title: `${actionLabel} · ${tutorLabel}`,
+      description: `${tutorLabel} (${kindLabel})`,
+      confirmLabel: actionLabel,
+      confirmVariant: approve ? "primary" : "danger",
+      tone: approve ? "default" : "warning",
+      details: req.reason ? (
+        <p className="text-sm whitespace-pre-wrap text-slate-700">
+          {req.reason}
+        </p>
+      ) : undefined,
+      commit: async () => {
+        const result = await decide.mutateAsync({ requestId: req.id, approve });
+        if (approve && req.kind === "OPT_OUT" && req.affectedTutees > 0) {
+          setRequeue({
+            tutorId: req.tutor.id,
+            name: req.tutor.englishName,
+            count: req.affectedTutees,
+          });
+        }
+        return result;
+      },
+      refresh: () => invalidateAndReport(utils.admin.tutorRequests),
+      approvalId: queuedApprovalId,
+      renderError: (message) => <AcademicError message={message} />,
+    });
   };
 
   const list = requests.data ?? [];
-  if (denied || accessDenied)
+  if (denied)
     return (
       <div className="space-y-6">
         <h1 className="page-title">{section}</h1>
@@ -151,6 +202,7 @@ export default function TutorRequestsPage() {
 
   return (
     <div className="space-y-6">
+      {!readOnly && review.dialog}
       <div>
         <h1 className="page-title">{t("admin.tutorRequests.title")}</h1>
         <p className="muted mt-1">{t("admin.tutorRequests.help")}</p>
@@ -173,7 +225,7 @@ export default function TutorRequestsPage() {
       />
 
       {requeue && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+        <div className="card warning-surface px-4 py-3">
           <p className="text-sm text-amber-900">
             {t("admin.tutorRequests.requeuePrompt", {
               name: participantNameLabel(
@@ -199,13 +251,18 @@ export default function TutorRequestsPage() {
               {t("admin.tutorRequests.requeueDismiss")}
             </button>
           </div>
+          {requeueApprovalId ? (
+            <div className="mt-3">
+              <QueuedApprovalNotice approvalId={requeueApprovalId} />
+            </div>
+          ) : (
+            requeueTutees.error && (
+              <p role="alert" className="mt-2 text-sm text-red-600">
+                <AcademicError message={requeueTutees.error.message} />
+              </p>
+            )
+          )}
         </div>
-      )}
-
-      {decide.error && (
-        <p role="alert" className="text-sm text-red-600">
-          <AcademicError message={decide.error.message} />
-        </p>
       )}
 
       <div className="space-y-3">
@@ -246,7 +303,12 @@ export default function TutorRequestsPage() {
               <div className="flex gap-2">
                 <button
                   className="btn-primary btn-sm"
-                  disabled={readBlocked || !req.approvable || decide.isPending}
+                  disabled={
+                    readBlocked ||
+                    !req.approvable ||
+                    review.busy ||
+                    review.blocked(req.id)
+                  }
                   title={
                     !req.approvable
                       ? t("admin.tutorRequests.notYet")
@@ -257,8 +319,10 @@ export default function TutorRequestsPage() {
                   {t("admin.tutorRequests.approve")}
                 </button>
                 <button
-                  className="btn-secondary btn-sm"
-                  disabled={readBlocked || decide.isPending}
+                  className="btn-danger btn-sm"
+                  disabled={
+                    readBlocked || review.busy || review.blocked(req.id)
+                  }
                   onClick={() => onDecide(req, false)}
                 >
                   {t("admin.tutorRequests.deny")}

@@ -30,7 +30,8 @@ export function CurrentPolicyDialog({
   const titleId = useId();
   const document =
     documents?.find((doc) => doc.locale === locale && doc.body.trim()) ??
-    documents?.find((doc) => doc.locale === "en" && doc.body.trim());
+    documents?.find((doc) => doc.locale === "en" && doc.body.trim()) ??
+    documents?.find((doc) => doc.body.trim());
 
   // Hide cached content while refreshing or on failure rather than label it latest.
   const ready = !loading && !error && document;

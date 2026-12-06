@@ -2,7 +2,7 @@ import "server-only";
 import { createHmac, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import type { PrismaClient } from "../../generated/prisma";
-import { applicationClientIp } from "./public-application-intake";
+import { trustedClientIp } from "~/server/auth/client-ip";
 import { lockEntity } from "./transactions";
 
 export type SignupLane = "mail" | "complete" | "read";
@@ -59,13 +59,7 @@ export function signupConfig(
 /** Trust exactly the header Caddy overwrites, only when the private proxy boundary is enabled.
  * X-Forwarded-For and X-Real-IP from the public client are never used by signup. */
 export function signupNetwork(headers: Headers) {
-  const address =
-    process.env.SIGNUP_TRUST_PROXY === "true"
-      ? headers.get("x-signup-client-ip")
-      : null;
-  return address && !address.includes(",")
-    ? applicationClientIp(new Headers({ "x-real-ip": address }))
-    : "unknown";
+  return trustedClientIp(headers);
 }
 
 export function signupKey(value: string) {

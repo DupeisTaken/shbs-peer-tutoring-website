@@ -152,6 +152,11 @@ it.each(["en", "zh"] as const)(
     });
     fireEvent.click(screen.getByRole("button", { name: t.close }));
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen
+        .getByRole("link", { name: t.continueSignup })
+        .getAttribute("href"),
+    ).toBe("/register?invitation=receipt123&code=AB3D7");
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: t.showCode }),

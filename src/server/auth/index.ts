@@ -8,11 +8,22 @@ import { cache } from "react";
 import { z } from "zod";
 
 import { env } from "~/env";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { lockEntity } from "~/server/transactions";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
+import { rateLimit } from "~/server/rate-limit";
 import { authConfig } from "./config";
-import { clientIpFromRequest, verifySigninPassword } from "./credentials";
+import {
+  SIGNIN_MAX_PER_IP,
+  SIGNIN_WINDOW_MS,
+  clientIpFromRequest,
+  verifySigninPassword,
+} from "./credentials";
+import {
+  extractPendingTwoFactorFromHeader,
+  parsePendingTwoFactorCookie,
+} from "./pending-two-factor";
 import { verifyLoginCode } from "./two-factor";
 import { ensureUserUsername, lockUsernameNamespace } from "./username";
 import { ensureNameFallbackForRole } from "~/server/program/name-fields";
@@ -28,14 +39,13 @@ function bootstrapAdminEmails(): string[] {
 
 const credentialsSchema = z.object({
   // Username or email — resolved against User.email or the linked Tutor.username.
-  identifier: z.string().min(1),
-  password: z.string().min(1),
+  identifier: z.string().min(1).max(320),
+  password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
 });
 
 const loginCodeSchema = z.object({
   intent: z.literal("login_2fa"),
-  userId: z.string().min(1),
-  code: z.string().min(1),
+  code: z.string().min(1).max(30),
 });
 
 /**
@@ -70,7 +80,6 @@ const {
         identifier: { label: "Username or email", type: "text" },
         password: { label: "Password", type: "password" },
         intent: { label: "Intent", type: "text" },
-        userId: { label: "User ID", type: "text" },
         code: { label: "Verification code", type: "text" },
         invitationId: { label: "Invitation", type: "text" },
         proof: { label: "Recipient proof", type: "text" },
@@ -97,8 +106,26 @@ const {
         }
         const loginCode = loginCodeSchema.safeParse(raw);
         if (loginCode.success) {
+          // Bind 2FA completion exclusively to the server-signed HttpOnly pending challenge cookie.
+          const pending = parsePendingTwoFactorCookie(
+            extractPendingTwoFactorFromHeader(request?.headers.get("cookie")),
+          );
+          if (!pending) return null;
+
+          const ip = clientIpFromRequest(request);
+          const withinLimit =
+            rateLimit(`signin-2fa:ip:${ip}`, {
+              max: SIGNIN_MAX_PER_IP,
+              windowMs: SIGNIN_WINDOW_MS,
+            }).ok &&
+            rateLimit(`signin-2fa:user:${pending.userId}`, {
+              max: 20,
+              windowMs: SIGNIN_WINDOW_MS,
+            }).ok;
+          if (!withinLimit) throw new RateLimitedSignin();
+
           const user = await db.user.findUnique({
-            where: { id: loginCode.data.userId },
+            where: { id: pending.userId },
             select: {
               id: true,
               name: true,
@@ -111,16 +138,26 @@ const {
             },
           });
           // Suspended users still prove both factors before entering the appeal-only area.
-          if (!user?.twoFactorEnabled || user.mergedIntoId || user.recoveryVoidedAt) return null;
+          if (
+            !user?.twoFactorEnabled ||
+            user.mergedIntoId ||
+            user.recoveryVoidedAt ||
+            user.sessionVersion !== pending.sessionVersion
+          )
+            return null;
           const features = await getFeatures(db);
           if (!features.EMAIL_2FA) return null;
-          const ok = await verifyLoginCode(user.id, loginCode.data.code);
+          const ok = await verifyLoginCode(
+            user.id,
+            loginCode.data.code,
+            pending.codeRowId,
+          );
           return ok
             ? {
                 id: user.id,
                 name: user.name,
                 email: user.email,
-                sessionVersion: user.sessionVersion,
+                sessionVersion: pending.sessionVersion,
               }
             : null;
         }

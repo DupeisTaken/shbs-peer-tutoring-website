@@ -243,7 +243,7 @@ it("composes source-request edges from both row versions with scoped continuatio
   await rollbackFixture(async (tx) => {
     const { prefix, own, overlap, unrelated } = await fixture(tx);
     const tutor = await tx.tutor.create({ data: { englishName: "Synthetic continuation tutor" } });
-    const term = await tx.term.create({ data: { name: prefix, schoolYear: "26-27", quarter: "Q2" } });
+    const term = await tx.term.create({ data: { name: prefix, schoolYear: prefix, quarter: "Q2" } });
     const plan = await tx.sessionPlan.create({ data: { generationKey: prefix, tutorId: tutor.id,
       termId: term.id, originalDate: "2026-11-02", timeZone: "Asia/Shanghai", sourceFingerprint: prefix } });
     const beforeSurvey = `${prefix}-original-request`;

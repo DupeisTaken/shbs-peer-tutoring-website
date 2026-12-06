@@ -246,6 +246,7 @@ const IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "admin.deleteRoom",
   "admin.reorderRooms",
   "admin.setPatrolOrder",
+  "admin.updateRoomAvailability",
   "admin.createRoomUnavailability",
   "admin.updateRoomUnavailability",
   "admin.deleteRoomUnavailability",

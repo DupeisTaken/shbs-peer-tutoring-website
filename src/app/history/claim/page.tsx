@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { pageMetadata } from "~/server/branding-metadata";
 import Link from "next/link";
 import { getTranslations } from "next-intl/server";
@@ -9,8 +10,13 @@ import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspac
 import { SUPPORT_EMAIL } from "~/lib/branding";
 import { switchHistoryAccount } from "./actions";
 
-export async function generateMetadata() {
-  return pageMetadata("tuteeHistory.claimTitle");
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    ...(await pageMetadata("tuteeHistory.claimTitle")),
+    robots: { index: false, follow: false },
+    // The URL carries a history-claim capability token; never forward it as a referrer.
+    referrer: "no-referrer",
+  };
 }
 
 export default async function HistoryClaimPage({

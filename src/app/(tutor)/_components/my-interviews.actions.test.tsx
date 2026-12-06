@@ -386,6 +386,7 @@ it("does not silently adopt a refreshed application version and preserves drafts
     screen.getByRole("button", { name: messages.tutor.tasks.reloadDecision }),
   );
   await waitFor(() => expect(input.value).toBe(""));
+  expect(state.fetch).toHaveBeenCalledWith(undefined, { staleTime: 0 });
   expect(state.reset).toHaveBeenCalledOnce();
 });
 

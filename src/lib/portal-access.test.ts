@@ -58,6 +58,18 @@ it("prioritizes suspension and observer/tutor revocation without misusing tutor 
     portalAccess({ ...account, mergedIntoId: "survivor" }).canReadManagement,
   ).toBe(false);
   expect(
+    portalAccess({ ...account, recoveryVoidedAt: new Date() }),
+  ).toMatchObject({
+    canReadManagement: false,
+    canParticipate: false,
+  });
+  expect(
+    portalAccess({ role: "HEAD", recoveryVoidedAt: new Date() }),
+  ).toMatchObject({
+    canReadManagement: false,
+    canParticipate: false,
+  });
+  expect(
     portalAccess({ ...account, tutorAccessRevoked: true }).canReadManagement,
   ).toBe(false);
   expect(

@@ -15,7 +15,11 @@ import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
 import { MyInterviews } from "./my-interviews";
 
-type ScheduleInput = { applicationId: string; interviewAt: Date | null };
+type ScheduleInput = {
+  applicationId: string;
+  interviewAt: Date | null;
+  expectedUpdatedAt?: Date;
+};
 const remote = vi.hoisted(() => ({
   load: vi.fn<() => Promise<unknown[]>>(),
   schedule: vi.fn<(input: ScheduleInput) => Promise<unknown>>(),
@@ -149,6 +153,7 @@ it.each(["en", "zh"] as const)(
     expect(remote.schedule.mock.calls[0]?.[0]).toEqual({
       applicationId: "application",
       interviewAt: new Date("2026-11-22T06:40:00Z"),
+      expectedUpdatedAt: new Date("2026-11-21T00:00:00Z"),
     });
 
     // An unrelated field has its own draft; only changing the schedule resets it.
@@ -177,6 +182,7 @@ it.each(["en", "zh"] as const)(
     expect(remote.schedule.mock.calls[1]?.[0]).toEqual({
       applicationId: "application",
       interviewAt: new Date("2026-11-22T06:50:00Z"),
+      expectedUpdatedAt: new Date("2026-11-21T00:00:00Z"),
     });
     fireEvent.change(input, { target: { value: "2026-11-22T15:00" } });
     fireEvent.click(cancel);

@@ -219,13 +219,14 @@ export const crewRouter = createTRPCRouter({
           ),
         );
         const dayStart = new Date(Math.min(...dates));
-        const dayEnd = new Date(Math.max(...dates));
+        const nextDayStart = new Date(Math.max(...dates) + 24 * 60 * 60 * 1000);
         const sessions = await tx.session.findMany({
           where: {
             actualRoomId: { in: roomIds },
             online: false,
-            date: { gte: dayStart, lte: dayEnd },
+            date: { gte: dayStart, lt: nextDayStart },
           },
+          orderBy: { id: "asc" },
           select: { id: true },
         });
         for (const s of sessions) await syncSessionFlag(tx, s.id);

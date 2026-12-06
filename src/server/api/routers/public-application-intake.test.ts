@@ -30,7 +30,7 @@ const client = (ip = "192.0.2.1") =>
   createCaller({
     db,
     session: null,
-    headers: new Headers({ "x-forwarded-for": ip }),
+    headers: new Headers({ "x-signup-client-ip": ip }),
   });
 const tutorInput = async (email = "applicant@example.test") => ({
   name: "Original applicant",
@@ -51,7 +51,7 @@ async function verifiedCrew(input: ReturnType<typeof crewInput>, ip = "192.0.2.1
   await stageCrewVerification(db, input.email, input);
   const code = mail.send.mock.calls.filter(([message]) => message.to === input.email.toLowerCase()).at(-1)?.[0].presentation?.code;
   if (!code) throw Error("Expected crew mailbox challenge");
-  await verifyCrewApplication(db, { email: input.email, code }, new Headers({ "x-forwarded-for": ip }));
+  await verifyCrewApplication(db, { email: input.email, code }, new Headers({ "x-signup-client-ip": ip }));
   return { ok: true };
 }
 const bucket = (
@@ -81,7 +81,10 @@ async function expectReviewerNotifications(roles: readonly string[], copies = 1)
   expect(notifications.every(row => !row.user.suspendedAt && !row.user.mergedIntoId)).toBe(true);
 }
 
+const originalTrustProxy = process.env.SIGNUP_TRUST_PROXY;
+
 beforeEach(async () => {
+  process.env.SIGNUP_TRUST_PROXY = "true";
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use shbs_shipping_test");
@@ -118,7 +121,11 @@ beforeEach(async () => {
   });
   await db.subject.create({ data: { id: "intake-math", name: "Math" } });
 });
-afterAll(() => db.$disconnect());
+afterAll(async () => {
+  if (originalTrustProxy === undefined) delete process.env.SIGNUP_TRUST_PROXY;
+  else process.env.SIGNUP_TRUST_PROXY = originalTrustProxy;
+  await db.$disconnect();
+});
 
 it("serializes concurrent tutor retries across address casing and networks without extra notices", async () => {
   const input = await tutorInput();
@@ -156,7 +163,7 @@ it("serializes crew retries, preserves answers and does not disclose the earlier
       verifyCrewApplication(db, {
         email: i % 2 ? input.email.toUpperCase() : input.email,
         code,
-      }, new Headers({ "x-forwarded-for": "192.0.2.1" })),
+      }, new Headers({ "x-signup-client-ip": "192.0.2.1" })),
     ),
   );
   expect(await db.crewApplication.count()).toBe(1);
@@ -323,16 +330,25 @@ it("does not reserve capacity while crew is disabled or tutor recruitment is clo
   expect(await db.publicApplicationRateLimit.count()).toBe(0);
 });
 
-it("canonicalizes IPv6 networks and mapped IPv4, and safely groups missing or invalid headers", () => {
+it("canonicalizes trusted IPv6 networks and mapped IPv4, ignores spoofable forwarding headers, and fails closed without SIGNUP_TRUST_PROXY", () => {
+  process.env.SIGNUP_TRUST_PROXY = "true";
   const ip = (value: string) =>
-    applicationClientIp(new Headers({ "x-forwarded-for": value }));
+    applicationClientIp(new Headers({ "x-signup-client-ip": value }));
   expect(ip("2001:0DB8:0001:0002::abcd")).toBe(ip("2001:db8:1:2::ffff"));
   expect(ip("::ffff:192.0.2.1")).toBe(ip("192.0.2.1"));
-  expect(ip("192.0.2.1, 198.51.100.1")).toBe("192.0.2.1");
+  expect(ip("192.0.2.1, 198.51.100.1")).toBe("unknown");
   expect(ip("not an address")).toBe("unknown");
   expect(ip("fe80::1%en0")).toBe("unknown");
   expect(applicationClientIp(new Headers())).toBe("unknown");
-  expect(applicationClientIp(new Headers({ "x-real-ip": "192.0.2.2" }))).toBe(
-    "192.0.2.2",
-  );
+  expect(
+    applicationClientIp(
+      new Headers({
+        "x-forwarded-for": "192.0.2.1",
+        "x-real-ip": "192.0.2.2",
+      }),
+    ),
+  ).toBe("unknown");
+
+  delete process.env.SIGNUP_TRUST_PROXY;
+  expect(ip("192.0.2.1")).toBe("unknown");
 });

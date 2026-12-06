@@ -193,7 +193,10 @@ export function MembershipEditor({
           )}
       </div>
       {transfer && (
-        <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-4">
+        <div
+          data-tone="warning"
+          className="card warning-surface space-y-3 p-4"
+        >
           <p className="text-sm">{t("transferHelp")}</p>
           <button
             type="button"

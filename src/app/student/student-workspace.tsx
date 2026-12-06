@@ -11,15 +11,18 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { Button } from "~/app/_components/ui/button";
 import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
 import { ParticipantName } from "~/app/_components/participant-name";
 import { StudentSignupEditor } from "~/app/_components/student-signup-editor";
 import { getSessionReadReceipts } from "~/lib/session-read-receipts";
@@ -50,19 +53,32 @@ export function StudentWorkspace({
     readReceipts?.getSnapshot ?? emptyReadSnapshot,
     emptyReadSnapshot,
   );
-  const [denied, setDenied] = useState(false);
+  const [deniedState, setDeniedState] = useState(false);
   const query = api.studentWorkflow.mine.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !deniedState,
   });
   const legacy = api.studentWorkflow.legacyParticipation.useQuery(undefined, {
-    enabled: !denied,
+    enabled: !deniedState,
   });
-  const requestDenied =
-    query.error?.data?.code === "FORBIDDEN" ||
-    query.error?.data?.code === "UNAUTHORIZED";
-  const legacyDenied =
-    legacy.error?.data?.code === "FORBIDDEN" ||
-    legacy.error?.data?.code === "UNAUTHORIZED";
+  const denied = useSessionAccessDenied(
+    {
+      ...query,
+      denialKey: "student-workspace-mine",
+      queryKey: trpcQueryKey(api.studentWorkflow.mine, [
+        "studentWorkflow",
+        "mine",
+      ]),
+    },
+    {
+      ...legacy,
+      denialKey: "student-workspace-legacy",
+      queryKey: trpcQueryKey(api.studentWorkflow.legacyParticipation, [
+        "studentWorkflow",
+        "legacyParticipation",
+      ]),
+    },
+  );
+  if (deniedState !== denied) setDeniedState(denied);
   // Hide creation guidance before painting freshly read source rows; the
   // restriction still comes from its independent authoritative read.
   useLayoutEffect(() => {
@@ -73,8 +89,7 @@ export function StudentWorkspace({
       !legacy.error &&
       !query.isFetching &&
       !legacy.isFetching &&
-      !requestDenied &&
-      !legacyDenied
+      !denied
     )
       void refreshRestriction?.();
   }, [
@@ -86,44 +101,30 @@ export function StudentWorkspace({
     legacy.error,
     query.isFetching,
     legacy.isFetching,
-    requestDenied,
-    legacyDenied,
+    denied,
     refreshRestriction,
   ]);
   useSessionPageScroll({
     id: "student-requests-v1",
     scope: viewScope,
     ready: !!query.data && !!legacy.data,
-    enabled: !denied && !requestDenied && !legacyDenied,
+    enabled: !denied,
   });
   useEffect(() => {
-    if (!requestDenied && !legacyDenied) return;
-    if (requestDenied)
-      queryClient.removeQueries({
-        queryKey: getQueryKey(api.studentWorkflow.mine, undefined, "query"),
-      });
-    if (legacyDenied)
-      queryClient.removeQueries({
-        queryKey: getQueryKey(
-          api.studentWorkflow.legacyParticipation,
-          undefined,
-          "query",
-        ),
-      });
-  }, [requestDenied, legacyDenied, queryClient]);
-  // Both owned reads must recover before cached request children can return.
-  const nextDenied =
-    requestDenied || legacyDenied
-      ? true
-      : query.isSuccess &&
-          legacy.isSuccess &&
-          !query.isFetching &&
-          !legacy.isFetching &&
-          !query.error &&
-          !legacy.error
-        ? false
-        : denied;
-  if (nextDenied !== denied) setDenied(nextDenied);
+    if (!denied) return;
+    queryClient.removeQueries({
+      queryKey: trpcQueryKey(api.studentWorkflow.mine, [
+        "studentWorkflow",
+        "mine",
+      ]),
+    });
+    queryClient.removeQueries({
+      queryKey: trpcQueryKey(api.studentWorkflow.legacyParticipation, [
+        "studentWorkflow",
+        "legacyParticipation",
+      ]),
+    });
+  }, [denied, queryClient]);
   const retry = () => {
     void query.refetch();
     void legacy.refetch();
@@ -131,7 +132,10 @@ export function StudentWorkspace({
   const readBlocked =
     !!query.error || !!legacy.error || !query.data || !legacy.data;
   const sourceQuery = queryClient.getQueryCache().find({
-    queryKey: getQueryKey(api.studentWorkflow.mine, undefined, "query"),
+    queryKey: trpcQueryKey(api.studentWorkflow.mine, [
+      "studentWorkflow",
+      "mine",
+    ]),
     exact: true,
   });
   const sourceProof = sourceQuery && readReceipts?.read(sourceQuery).proof;
@@ -175,7 +179,7 @@ export function StudentWorkspace({
     readBlocked,
     readVerified,
     readFeedback,
-    concealed: denied || requestDenied || legacyDenied,
+    concealed: denied,
     focusFallback: (id) =>
       query.data?.find((row) => row.id === id)?.state === "OPEN"
         ? currentHeading.current
@@ -187,7 +191,7 @@ export function StudentWorkspace({
       return fresh.data;
     },
   });
-  if (denied || requestDenied || legacyDenied)
+  if (denied)
     return (
       <StatePanel
         kind="denied"
@@ -889,12 +893,26 @@ function CurrentRequest({
           })}
         </p>
         {(row.canAppeal || row.appeal) && (
-          <div
-            role="status"
-            className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm"
+          <InlineNotice
+            tone="warning"
+            announcement="status"
+            action={
+              <Button
+                variant="secondary"
+                size="compact"
+                disabled={readBlocked}
+                aria-label={
+                  multiple ? `${appeals("staffTitle")} · ${context}` : undefined
+                }
+                aria-describedby={`${headingId} ${submissionId}`}
+                onClick={onEdit}
+              >
+                {appeals("action")}
+              </Button>
+            }
           >
             <p className="font-semibold">{appeals("title")}</p>
-            <p>
+            <p className="mt-1">
               {row.appeal
                 ? appeals(
                     row.appeal.state === "PENDING"
@@ -905,19 +923,7 @@ function CurrentRequest({
                   )
                 : appeals("help")}
             </p>
-            <Button
-              variant="secondary"
-              size="compact"
-              disabled={readBlocked}
-              aria-label={
-                multiple ? `${appeals("staffTitle")} · ${context}` : undefined
-              }
-              aria-describedby={`${headingId} ${submissionId}`}
-              onClick={onEdit}
-            >
-              {appeals("action")}
-            </Button>
-          </div>
+          </InlineNotice>
         )}
         <div className="border-t border-slate-100 pt-4">
           <h4 className="font-semibold">{t("assignments")}</h4>
@@ -963,7 +969,7 @@ function CurrentRequest({
           ))}
         </ul>
       </section>
-      <section className="rounded-xl border border-amber-200 bg-amber-50 p-6">
+      <section data-tone="warning" className="card warning-surface p-6">
         <h4 className="font-semibold">{t("participation")}</h4>
         <p className="mt-2 text-sm text-slate-600">
           {t(row.pairings.length ? "abortHelp" : "recallHelp")}

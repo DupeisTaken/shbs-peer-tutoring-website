@@ -200,7 +200,11 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
         adminOnly: true,
       },
       { href: "/admin/records", labelKey: "recordTransfer.title", adminOnly: true },
-      { href: "/admin/academic-corrections", labelKey: "historicalAcademics.title" },
+      {
+        href: "/admin/academic-corrections",
+        labelKey: "historicalAcademics.title",
+        elevatedOnly: true,
+      },
       { href: "/admin/recovery", labelKey: "recovery.title", elevatedOnly: true },
       { href: "/admin/database", labelKey: "recordInspector.nav", adminOnly: true },
     ],

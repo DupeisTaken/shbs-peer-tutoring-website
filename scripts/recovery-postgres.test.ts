@@ -146,7 +146,7 @@ void test(
       schoolReportToken: `${reportPayload}.${createHmac("sha256", checkpointAuthSecret).update(`shbs:school-hours-report-link:v1\n${reportPayload}`).digest("base64url")}`,
       viewer: { email: "viewer@example.test", code: "1947" },
       crew: { email: "crew@example.test", code: "2958" },
-      loginCode: { userId: "otp-login", code: "3961" },
+      loginCode: { userId: "otp-login", code: "3961", codeRowId: "email-proof" },
     };
     const oldIndependentPassword = "Synthetic-original-login-493!";
     const dir = await mkdtemp(join(tmpdir(), "shbs-recovery-pg-"));

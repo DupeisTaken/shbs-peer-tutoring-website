@@ -424,7 +424,7 @@ it("keeps membership and recall-window requests discoverable for inactive tutors
       .getByRole("link", { name: messages.dashboard.pairings.title })
       .getAttribute("href"),
   ).toBe("#tutor-pairings");
-  expect(screen.getByText(/Opt-outs in recall window \(1\)/)).toBeTruthy();
+  expect(screen.getByText(/Withdrawals in recall window \(1\)/)).toBeTruthy();
 });
 it("announces unknown/loading tasks and retries a failed read without hiding cached records", () => {
   state.loading = true;

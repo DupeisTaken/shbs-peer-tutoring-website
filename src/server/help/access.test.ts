@@ -69,3 +69,38 @@ it("removes crew guidance after module disablement and treats deleted accounts a
     canDownload: false,
   });
 });
+
+it("treats recoveryVoidedAt and stale historyAccessRevision accounts as guests", async () => {
+  mock.auth.mockResolvedValue({
+    user: { id: "synthetic-account" },
+    role: "HEAD",
+    historyAccessRevision: 1,
+  });
+  mock.findUnique
+    .mockResolvedValueOnce({
+      role: "HEAD",
+      recoveryVoidedAt: new Date(),
+      historyAccessRevision: 1,
+    })
+    .mockResolvedValueOnce({
+      role: "HEAD",
+      recoveryVoidedAt: null,
+      historyAccessRevision: 2,
+    })
+    .mockResolvedValueOnce({
+      role: "HEAD",
+      recoveryVoidedAt: null,
+      historyAccessRevision: 1,
+    });
+  expect(await getHelpAccess()).toEqual({
+    audiences: ["public"],
+    downloadableAudiences: ["public"],
+    canDownload: false,
+  });
+  expect(await getHelpAccess()).toEqual({
+    audiences: ["public"],
+    downloadableAudiences: ["public"],
+    canDownload: false,
+  });
+  expect((await getHelpAccess()).audiences).toContain("head");
+});

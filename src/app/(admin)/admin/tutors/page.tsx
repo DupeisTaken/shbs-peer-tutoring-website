@@ -8,6 +8,9 @@ import { useRosterSort } from "~/app/_components/roster-view-state";
 import { viewSearch } from "~/lib/session-view-state";
 import { Button } from "~/app/_components/ui/button";
 import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { matchesPersonSearch } from "~/lib/person-search";
@@ -104,6 +107,7 @@ export default function TutorsPage() {
       await invalidate();
     },
   });
+  const createApprovalId = queuedApprovalId(create.error);
   useEffect(() => {
     // Success can close the dialog while invalidation still keeps its trigger disabled.
     if (!createOpen && !create.isPending && restoreCreateFocus.current) {
@@ -286,10 +290,16 @@ export default function TutorsPage() {
                 </button>
               </div>
             </fieldset>
-            {create.error && (
-              <p role="alert" className="mt-4 text-sm text-red-600">
-                <ProfilePolicyError message={create.error.message} />
-              </p>
+            {createApprovalId ? (
+              <div className="mt-4">
+                <QueuedApprovalNotice approvalId={createApprovalId} />
+              </div>
+            ) : (
+              create.error && (
+                <p role="alert" className="mt-4 text-sm text-red-600">
+                  <ProfilePolicyError message={create.error.message} />
+                </p>
+              )
             )}
           </form>
         </ProfileDialog>
@@ -336,22 +346,17 @@ export default function TutorsPage() {
         />
       )}
       {/* A failed refresh keeps cached rows available; only a cold load replaces the rows. */}
-      {tutors.error && (
-        <StatePanel
-          kind="error"
-          title={t("uiPatterns.loadFailed")}
-          action={
-            <Button
-              size="compact"
-              disabled={tutors.isFetching}
-              onClick={() => void tutors.refetch()}
-            >
-              {t("uiPatterns.retry")}
-            </Button>
-          }
-        />
-      )}
-      {tutors.data && tutors.isFetching && (
+      <QueryFeedback
+        hasData={tutors.data !== undefined}
+        loading={tutors.data === undefined && !tutors.error}
+        error={!!tutors.error}
+        retrying={tutors.isFetching}
+        loadingTitle={t("common.loading")}
+        errorTitle={t("uiPatterns.loadFailed")}
+        retryLabel={t("uiPatterns.retry")}
+        onRetry={() => void tutors.refetch()}
+      />
+      {tutors.data && tutors.isFetching && !tutors.error && (
         <p role="status" className="muted text-sm">
           {t("common.loading")}
         </p>
@@ -375,13 +380,6 @@ export default function TutorsPage() {
             </tr>
           </thead>
           <tbody>
-            {!tutors.data && !tutors.error && (
-              <tr>
-                <td colSpan={4}>
-                  <StatePanel kind="loading" title={t("common.loading")} />
-                </td>
-              </tr>
-            )}
             {tutors.data && rows.length === 0 && (
               <tr>
                 <td colSpan={4}>

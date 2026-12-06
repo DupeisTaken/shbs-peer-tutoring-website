@@ -1,29 +1,60 @@
 "use server";
 
 import { AuthError, CredentialsSignin } from "next-auth";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
 
 import { db } from "~/server/db";
 import { signIn } from "~/server/auth";
+import { trustedClientIp } from "~/server/auth/client-ip";
 import {
   findSigninTwoFactorUser,
   verifySigninPassword,
 } from "~/server/auth/credentials";
 import { maskEmail } from "~/server/auth/mask";
-import { issueLoginCode } from "~/server/auth/two-factor";
+import {
+  PENDING_2FA_COOKIE,
+  PENDING_2FA_MAX_LIFETIME_MS,
+  PENDING_2FA_MAX_RESENDS,
+  parsePendingTwoFactorCookie,
+  pendingTwoFactorCookieOptions,
+  serializePendingTwoFactorCookie,
+} from "~/server/auth/pending-two-factor";
+import {
+  issueLoginCode,
+  LoginTwoFactorExpiredError,
+} from "~/server/auth/two-factor";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { getFeatures } from "~/server/program/features";
+import { rateLimit } from "~/server/rate-limit";
 import { returnDestination } from "~/lib/return-destination";
+
+const TWO_FACTOR_RESEND_COOLDOWN_MS = 30_000;
+const TWO_FACTOR_RESEND_IP_MAX = 30;
+const TWO_FACTOR_RESEND_IP_WINDOW_MS = 15 * 60_000;
 
 export type SignInState =
   | { step: "password"; error?: string }
-  | { step: "code"; userId: string; email: string; error?: string };
+  | {
+      step: "code";
+      email: string;
+      error?: string;
+      notice?: string;
+      resendsRemaining?: number;
+      resendCooldownSeconds?: number;
+      resendToken?: number;
+    };
 
 async function clientIp(): Promise<string> {
-  const h = await headers();
-  const fwd = h.get("x-forwarded-for");
-  return fwd?.split(",")[0]?.trim() ?? h.get("x-real-ip") ?? "unknown";
+  return trustedClientIp(await headers());
+}
+
+async function clearPendingTwoFactorCookie(): Promise<void> {
+  (await cookies()).set(
+    PENDING_2FA_COOKIE,
+    "",
+    pendingTwoFactorCookieOptions(0),
+  );
 }
 
 /**
@@ -49,37 +80,180 @@ export async function signInAction(
   // Hidden fields are untrusted: validate again at the server-action boundary.
   const redirectTo = returnDestination(formData.get("callbackUrl"));
 
+  if (step === "resend") {
+    const cookieStore = await cookies();
+    const pending = parsePendingTwoFactorCookie(
+      cookieStore.get(PENDING_2FA_COOKIE)?.value,
+    );
+    if (!pending) {
+      await clearPendingTwoFactorCookie();
+      return {
+        step: "password",
+        error: await authError("twoFactor.expired"),
+      };
+    }
+
+    const prevEmail = prevState.step === "code" ? prevState.email : "";
+    const resendsRemaining = Math.max(
+      0,
+      PENDING_2FA_MAX_RESENDS - pending.resendCount,
+    );
+    if (pending.resendCount >= PENDING_2FA_MAX_RESENDS) {
+      return {
+        step: "code",
+        email: prevEmail,
+        error: await authError("twoFactor.resendLimitReached"),
+        resendsRemaining: 0,
+      };
+    }
+
+    const features = await getFeatures(db);
+    if (!features.EMAIL_2FA) {
+      await clearPendingTwoFactorCookie();
+      return {
+        step: "password",
+        error: await authError("twoFactor.unavailable"),
+      };
+    }
+    if (!isEmailDeliveryAvailable("SECURITY")) {
+      return {
+        step: "code",
+        email: prevEmail,
+        error: await authError("twoFactor.unavailable"),
+        resendsRemaining,
+      };
+    }
+
+    const ip = await clientIp();
+    const ipLimit = rateLimit(`signin-2fa-resend:ip:${ip}`, {
+      max: TWO_FACTOR_RESEND_IP_MAX,
+      windowMs: TWO_FACTOR_RESEND_IP_WINDOW_MS,
+    });
+    if (!ipLimit.ok) {
+      return {
+        step: "code",
+        email: prevEmail,
+        error: await authError("tooManyAttempts"),
+        resendsRemaining,
+      };
+    }
+    const cooldown = rateLimit(`signin-2fa-resend:user:${pending.userId}`, {
+      max: 1,
+      windowMs: TWO_FACTOR_RESEND_COOLDOWN_MS,
+    });
+    if (!cooldown.ok) {
+      return {
+        step: "code",
+        email: prevEmail,
+        error: await authError("twoFactor.resendCooldownError"),
+        resendsRemaining,
+        resendCooldownSeconds: Math.max(
+          1,
+          Math.ceil(cooldown.retryAfterMs / 1000),
+        ),
+        resendToken: Date.now(),
+      };
+    }
+
+    try {
+      const { email, codeRowId, expiresAt } = await issueLoginCode(
+        pending.userId,
+        pending.sessionVersion,
+        {
+          expectedCodeRowId: pending.codeRowId,
+          maxExpiresAt: new Date(
+            pending.issuedAt + PENDING_2FA_MAX_LIFETIME_MS,
+          ),
+        },
+      );
+      const nextResendCount = pending.resendCount + 1;
+      const now = Date.now();
+      const maxAgeSeconds = Math.max(
+        1,
+        Math.ceil((expiresAt.getTime() - now) / 1000),
+      );
+      cookieStore.set(
+        PENDING_2FA_COOKIE,
+        serializePendingTwoFactorCookie({
+          userId: pending.userId,
+          sessionVersion: pending.sessionVersion,
+          codeRowId,
+          expiresAt: expiresAt.getTime(),
+          issuedAt: pending.issuedAt,
+          resendCount: nextResendCount,
+        }),
+        pendingTwoFactorCookieOptions(maxAgeSeconds),
+      );
+      return {
+        step: "code",
+        email: maskEmail(email),
+        notice: await authError("twoFactor.resent"),
+        resendsRemaining: Math.max(
+          0,
+          PENDING_2FA_MAX_RESENDS - nextResendCount,
+        ),
+        resendCooldownSeconds: Math.ceil(TWO_FACTOR_RESEND_COOLDOWN_MS / 1000),
+        resendToken: now,
+      };
+    } catch (error) {
+      await clearPendingTwoFactorCookie();
+      if (error instanceof LoginTwoFactorExpiredError) {
+        return {
+          step: "password",
+          error: await authError("twoFactor.expired"),
+        };
+      }
+      return {
+        step: "password",
+        error: await authError("twoFactor.unavailable"),
+      };
+    }
+  }
+
   if (step === "code") {
-    const userIdRaw = formData.get("userId");
-    const emailRaw = formData.get("email");
-    const userId =
-      typeof userIdRaw === "string"
-        ? userIdRaw
-        : prevState.step === "code"
-          ? prevState.userId
-          : "";
-    const email =
-      typeof emailRaw === "string"
-        ? emailRaw
-        : prevState.step === "code"
-          ? prevState.email
-          : "";
+    const cookieStore = await cookies();
+    const pending = parsePendingTwoFactorCookie(
+      cookieStore.get(PENDING_2FA_COOKIE)?.value,
+    );
+    if (!pending) {
+      await clearPendingTwoFactorCookie();
+      return {
+        step: "password",
+        error: await authError("twoFactor.expired"),
+      };
+    }
+
+    const email = prevState.step === "code" ? prevState.email : "";
+    const resendsRemaining = Math.max(
+      0,
+      PENDING_2FA_MAX_RESENDS - pending.resendCount,
+    );
     try {
       await signIn("credentials", {
         intent: "login_2fa",
-        userId,
         code: formData.get("code"),
         redirectTo,
       });
+      await clearPendingTwoFactorCookie();
     } catch (error) {
+      if (error instanceof CredentialsSignin && error.code === "rate_limited") {
+        return {
+          step: "code",
+          email,
+          error: await authError("tooManyAttempts"),
+          resendsRemaining,
+        };
+      }
       if (error instanceof AuthError) {
         return {
           step: "code",
-          userId,
           email,
           error: await authError("twoFactor.invalid"),
+          resendsRemaining,
         };
       }
+      // Clear the single-use pending 2FA cookie when Auth.js succeeds and triggers NEXT_REDIRECT.
+      await clearPendingTwoFactorCookie();
       throw error; // re-throw the success redirect (NEXT_REDIRECT)
     }
     return prevState;
@@ -115,14 +289,34 @@ export async function signInAction(
         };
       }
       try {
-        const { email } = await issueLoginCode(
+        const now = Date.now();
+        const { email, codeRowId, expiresAt } = await issueLoginCode(
           verified.user.id,
           verified.user.sessionVersion,
+          {
+            maxExpiresAt: new Date(now + PENDING_2FA_MAX_LIFETIME_MS),
+          },
+        );
+        const maxAgeSeconds = Math.max(
+          1,
+          Math.ceil((expiresAt.getTime() - now) / 1000),
+        );
+        (await cookies()).set(
+          PENDING_2FA_COOKIE,
+          serializePendingTwoFactorCookie({
+            userId: verified.user.id,
+            sessionVersion: verified.user.sessionVersion,
+            codeRowId,
+            expiresAt: expiresAt.getTime(),
+            issuedAt: now,
+            resendCount: 0,
+          }),
+          pendingTwoFactorCookieOptions(maxAgeSeconds),
         );
         return {
           step: "code",
-          userId: verified.user.id,
           email: maskEmail(email),
+          resendsRemaining: PENDING_2FA_MAX_RESENDS,
         };
       } catch {
         return {

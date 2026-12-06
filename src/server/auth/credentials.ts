@@ -1,7 +1,9 @@
 import { cache } from "react";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { signinIdentifiers } from "./signin-identifiers";
 import { db } from "~/server/db";
 import { rateLimit } from "~/server/rate-limit";
+import { trustedClientIp } from "./client-ip";
 import { verifyPasswordAsync } from "./password";
 
 export const SIGNIN_WINDOW_MS = 15 * 60_000;
@@ -22,11 +24,9 @@ export type SigninPasswordResult =
     }
   | { ok: false; reason: "invalid" | "rate_limited" };
 
-/** Best-effort client IP from proxy headers. */
+/** Resolve client IP exclusively from the trusted reverse-proxy boundary. */
 export function clientIpFromRequest(request: Request | undefined): string {
-  const xff = request?.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0]!.trim();
-  return request?.headers.get("x-real-ip")?.trim() ?? "unknown";
+  return trustedClientIp(request?.headers);
 }
 
 /**
@@ -77,7 +77,8 @@ export async function verifySigninPassword(
   ip: string,
 ): Promise<SigninPasswordResult> {
   const identifier = identifierInput.trim().toLowerCase();
-  if (!identifier || !password) return { ok: false, reason: "invalid" };
+  if (!identifier || !password || password.length > PASSWORD_MAX_LENGTH)
+    return { ok: false, reason: "invalid" };
 
   const withinLimit =
     rateLimit(`signin:ip:${ip}`, {

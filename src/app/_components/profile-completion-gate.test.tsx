@@ -409,3 +409,43 @@ it("skips bypass routes, deferred state, and already-complete accounts", () => {
   );
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("maintains selected time-slot contrast and uses shared warning notice / access denial handling", () => {
+  mocks.queryData = incompleteTutorSnapshot({ missing: ["availability"] });
+  const view = renderGate();
+  const slotButton = screen.getByRole("button", { name: /Mon block A/ });
+  const timeSpan = within(slotButton).getByText(/15:30–16:30/);
+  expect(timeSpan.className).toContain("text-slate-600");
+  fireEvent.click(slotButton);
+  expect(timeSpan.className).toContain("text-current");
+  expect(timeSpan.className).not.toContain("text-slate-500");
+
+  mocks.queryData = null;
+  mocks.queryError = {
+    message: "Temporary failure",
+    data: { code: "INTERNAL_SERVER_ERROR" },
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ProfileCompletionGate deferred={false} />
+    </NextIntlClientProvider>,
+  );
+  const notice = screen.getByRole("status");
+  expect(notice.closest("aside")).toBeTruthy();
+  expect(notice.className).toContain("text-amber-900");
+  expect(notice.textContent).toContain(en.profileCompletion.loadError);
+  fireEvent.click(screen.getByRole("button", { name: en.profileCompletion.retry }));
+  expect(mocks.refetch).toHaveBeenCalledOnce();
+
+  mocks.queryError = {
+    message: "Access denied",
+    data: { code: "FORBIDDEN" },
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ProfileCompletionGate deferred={false} />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

@@ -33,6 +33,8 @@ import {
 } from "~/server/transactions";
 import { withTranslationWrite } from "~/server/translation-destination";
 import {
+  approvalScope,
+  auditActorScope,
   databaseScope,
   isTranslationPublication,
   translationPublicationScope,
@@ -719,6 +721,35 @@ export const protectedProcedure = t.procedure
       },
       });
     };
+    // Run eager student-request deadline expiry BEFORE opening the outer audited
+    // mutation transaction so it never checks out a second pooled DB connection
+    // while holding an active transaction.
+    if (
+      type === "mutation" &&
+      !databaseScope.getStore() &&
+      !approvalScope.getStore() &&
+      (path === "studentWorkflow.editAvailability" ||
+        path === "studentWorkflow.recall" ||
+        path === "studentWorkflow.applyAbort" ||
+        (path === "studentWorkflow.rejectSchedule" &&
+          !!account.tutorId &&
+          !account.tutorAccessRevoked) ||
+        (["studentWorkflow.assign", "studentWorkflow.resolveReview", "studentWorkflow.resend"].includes(
+          path,
+        ) &&
+          isElevated(account.role)))
+    ) {
+      const { expireStudentRequests } =
+        await import("~/server/student-request-state");
+      await auditActorScope.run(
+        {
+          id: ctx.session.user.id,
+          name: account.name ?? account.username ?? null,
+          role: account.role,
+        },
+        () => expireStudentRequests(ctx.db),
+      );
+    }
     // Successful changes and safe before/after evidence share a transaction. Queued
     // proposals have already stopped above, so their durable submission is retained.
     if (type === "mutation") return runAuditedMutation(ctx.db, { id: ctx.session.user.id,

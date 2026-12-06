@@ -49,23 +49,26 @@ export default async function AdminLayout({
       tutorAccessRevoked: true,
       suspendedAt: true,
       mergedIntoId: true,
+      recoveryVoidedAt: true,
       schoolDeparture: true,
       tutor: { select: { username: true, status: true } },
     },
   });
+  if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
   // A suspended viewer keeps their login but is routed to the suspension/appeal screen.
-  if (me?.suspendedAt) redirect("/suspended");
+  if (me.suspendedAt) redirect("/suspended");
   const features = await getFeatures(db);
   const nav = resolveWorkspaceNavigation({
     account: {
-      role: me?.role ?? session.role,
-      suspendedAt: me?.suspendedAt ?? null,
-      mergedIntoId: me?.mergedIntoId ?? null,
-      crewStatus: me?.crewStatus ?? null,
-      tutorAccessRevoked: me?.tutorAccessRevoked ?? false,
-      canTranslate: me?.canTranslate ?? false,
-      schoolDeparture: me?.schoolDeparture ?? null,
-      tutor: me?.tutor ?? null,
+      role: me.role ?? session.role,
+      suspendedAt: me.suspendedAt ?? null,
+      mergedIntoId: me.mergedIntoId ?? null,
+      recoveryVoidedAt: me.recoveryVoidedAt ?? null,
+      crewStatus: me.crewStatus ?? null,
+      tutorAccessRevoked: me.tutorAccessRevoked ?? false,
+      canTranslate: me.canTranslate ?? false,
+      schoolDeparture: me.schoolDeparture ?? null,
+      tutor: me.tutor ?? null,
     },
     crewEnabled: features.CREW,
     currentArea: "management",

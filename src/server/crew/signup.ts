@@ -47,6 +47,7 @@ import {
 import { acceptPublicApplication } from "~/server/public-application-intake";
 import {
   inTransaction,
+  safeErrorMeta,
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
@@ -122,7 +123,9 @@ export async function stageCrewVerification(
       message: "SIGNUP_MAIL_FAILED",
     });
   const email = normalizedEmail(emailInput);
-  return inTransaction(client, async (tx) => {
+  // Commit the staged challenge and release lockUsernameNamespace BEFORE SMTP I/O
+  // so public mail delivery never holds the global username-namespace lock.
+  const staged = await inTransaction(client, async (tx) => {
     await lockUsernameNamespace(tx);
     await assertEnabled(tx);
     const prior = await tx.crewSignupVerification.findUnique({
@@ -189,6 +192,7 @@ export async function stageCrewVerification(
       prior?.codeHash,
       ...keys.map((key) => (key.code ? hashCode(key.code) : null)),
     ]);
+    const codeHash = hashCode(code);
     const data = {
       emailLocale: locale,
       applicationId: application?.id ?? null,
@@ -198,7 +202,7 @@ export async function stageCrewVerification(
               JSON.stringify(crewApplicationInput.parse(stagedDraft)),
             ) as Prisma.InputJsonValue)
           : Prisma.DbNull,
-      codeHash: hashCode(code),
+      codeHash,
       codeExpiresAt: new Date(Date.now() + CREW_CODE_TTL_MINUTES * 60_000),
       verifiedAt: null,
       attempts: 0,
@@ -213,33 +217,74 @@ export async function stageCrewVerification(
       SELECT id FROM "CrewSignupVerification" WHERE "codeExpiresAt" < ${new Date(Date.now() - 7 * 24 * 60 * 60_000)}
       LIMIT 100 FOR UPDATE SKIP LOCKED
     )`;
+    return { locale, code, codeHash, prior };
+  });
+
+  try {
     await emailSender.send({
       category: "SECURITY",
       signup: true,
       to: email,
       ...codeEmailCopy({
-        locale,
-        preview: emailText(locale, {
+        locale: staged.locale,
+        preview: emailText(staged.locale, {
           en: `Enter this 4-digit code within ${CREW_CODE_TTL_MINUTES} minutes to verify your crew application.`,
           zh: `请在 ${CREW_CODE_TTL_MINUTES} 分钟内输入 4 位验证码以验证巡查队申请。`,
         }),
-        subject: emailText(locale, {
+        subject: emailText(staged.locale, {
           en: "Verify your crew application",
           zh: "验证巡查队申请",
         }),
-        code,
-        eyebrow: emailText(locale, {
+        code: staged.code,
+        eyebrow: emailText(staged.locale, {
           en: "EMAIL VERIFICATION",
           zh: "邮箱验证",
         }),
-        body: emailText(locale, {
+        body: emailText(staged.locale, {
           en: `Enter this 4-digit code to submit your crew application for review. It expires in ${CREW_CODE_TTL_MINUTES} minutes.\n\nDidn't apply? Ignore this email.`,
           zh: `输入此 4 位验证码以提交你的巡查队申请等待审核，${CREW_CODE_TTL_MINUTES} 分钟内有效。\n\n如非本人申请，忽略此邮件即可。`,
         }),
       }),
     });
-    return { ok: true as const };
-  });
+  } catch (deliveryError) {
+    // Compensate only if our exact staged challenge is still current so a concurrent
+    // newer resend or verification is never overwritten.
+    try {
+      await inTransaction(client, async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "CrewSignupVerification" WHERE email = ${email} FOR UPDATE`;
+        const current = await tx.crewSignupVerification.findUnique({
+          where: { email },
+        });
+        if (current?.codeHash !== staged.codeHash) return;
+        if (staged.prior) {
+          await tx.crewSignupVerification.update({
+            where: { email },
+            data: {
+              emailLocale: staged.prior.emailLocale,
+              applicationId: staged.prior.applicationId,
+              draft:
+                staged.prior.draft === null
+                  ? Prisma.DbNull
+                  : (staged.prior.draft as Prisma.InputJsonValue),
+              codeHash: staged.prior.codeHash,
+              codeExpiresAt: staged.prior.codeExpiresAt,
+              verifiedAt: staged.prior.verifiedAt,
+              attempts: staged.prior.attempts,
+            },
+          });
+        } else {
+          await tx.crewSignupVerification.delete({ where: { email } });
+        }
+      });
+    } catch (cleanupError) {
+      console.error(
+        "[crew-signup] failed to revert staged verification after delivery failure",
+        safeErrorMeta(cleanupError),
+      );
+    }
+    throw deliveryError;
+  }
+  return { ok: true as const };
 }
 
 /** A verified draft joins the original idempotent intake transaction. Name/grade

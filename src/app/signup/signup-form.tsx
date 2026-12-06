@@ -53,6 +53,37 @@ import {
 } from "~/lib/public-signup-transition";
 import type { RecoverySignupDraft } from "~/lib/recovery-workflow";
 
+const DETERMINISTIC_REJECTION_CODES = new Set([
+  "BAD_REQUEST",
+  "UNAUTHORIZED",
+  "FORBIDDEN",
+  "NOT_FOUND",
+  "METHOD_NOT_SUPPORTED",
+  "CONFLICT",
+  "PRECONDITION_FAILED",
+  "PAYLOAD_TOO_LARGE",
+  "UNPROCESSABLE_CONTENT",
+  "TOO_MANY_REQUESTS",
+  "PARSE_ERROR",
+]);
+
+function isDeterministicClientRejection(error: unknown): boolean {
+  const data = (
+    error as { data?: { code?: string; httpStatus?: number } } | null
+  )?.data;
+  if (!data) return false;
+  if (
+    typeof data.httpStatus === "number" &&
+    data.httpStatus >= 400 &&
+    data.httpStatus < 500
+  ) {
+    return true;
+  }
+  return (
+    typeof data.code === "string" && DETERMINISTIC_REJECTION_CODES.has(data.code)
+  );
+}
+
 export function SignupForm({
   initialTransition,
   recoveryDraft,
@@ -194,8 +225,15 @@ export function SignupForm({
         setAcknowledgement({ ...saved, email: submission.answers.email });
         return saved;
       });
-    } catch {
-      // Keep the captured snapshot and key, including when a committed response was lost.
+    } catch (err) {
+      // Deterministic 4xx server rejections did not commit; release the held draft so the user
+      // can correct fields and submit a fresh intent without getting trapped in a frozen fieldset.
+      // Ambiguous failures (network drop / 5xx) keep the captured snapshot and key for receipt recovery.
+      if (isDeterministicClientRejection(err)) {
+        attempt.current = null;
+        setHeld(false);
+        setDispatched(false);
+      }
     } finally {
       admitted.current = false;
       setWorking(false);
@@ -217,6 +255,15 @@ export function SignupForm({
     admitted.current = true;
     setWorking(true);
     const captured = attempt.current;
+    const clearHeldState = () => {
+      attempt.current = null;
+      setHeld(false);
+      setDispatched(false);
+      submit.reset?.();
+      submitSignedIn.reset?.();
+      recoverReceipt.reset?.();
+      recoverSignedInReceipt.reset?.();
+    };
     try {
       if (captured.mode === "signedIn") {
         const saved = await recoverSignedInReceipt.mutateAsync({
@@ -231,9 +278,7 @@ export function SignupForm({
             confirmed: true,
           });
         } else {
-          attempt.current = null;
-          setHeld(false);
-          setDispatched(false);
+          clearHeldState();
         }
         return;
       }
@@ -244,9 +289,7 @@ export function SignupForm({
       if (saved)
         setAcknowledgement({ ...saved, email: captured.answers.email });
       else {
-        attempt.current = null;
-        setHeld(false);
-        setDispatched(false);
+        clearHeldState();
       }
     } catch {
       /* Ambiguous recovery must not abandon a possibly committed intent. */
@@ -438,6 +481,7 @@ export function SignupForm({
           <button
             type="button"
             className="btn-secondary"
+            disabled={options.isFetching || policy.isFetching}
             onClick={() => {
               void options.refetch();
               void policy.refetch();
@@ -570,6 +614,7 @@ export function SignupForm({
           announcement="alert"
           action={
             <Button
+              disabled={options.isFetching || policy.isFetching}
               onClick={() => {
                 void options.refetch();
                 void policy.refetch();
@@ -915,12 +960,6 @@ export function SignupForm({
             )}
           </FormSection>
 
-          {submitError && (
-            <p role="alert" className="text-sm text-red-600">
-              <CaptchaError error={submitError} />
-            </p>
-          )}
-
           <FormActions>
             <Button
               type="submit"
@@ -936,6 +975,11 @@ export function SignupForm({
             </Button>
           </FormActions>
         </fieldset>
+        {submitError && (
+          <p role="alert" className="text-sm text-red-700">
+            <CaptchaError error={submitError} />
+          </p>
+        )}
         {/* Freeze the captured application draft, but keep the challenge's own
             Verify/Cancel/Retry controls outside the disabled form controls. */}
         {captcha.panel}

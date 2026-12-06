@@ -4,8 +4,11 @@ import { useEffect, useId, useRef, useState } from "react";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { api, useIdentityFocus } from "~/trpc/react";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { Markdown } from "./markdown";
 import { TimedActionDialog } from "./timed-action-dialog";
+import { InlineNotice } from "./ui/patterns";
 import { policyActionTarget, type PolicySlug } from "~/lib/policy-evidence";
 
 /** The root layout persists across navigation. Refresh on visits and focus, and
@@ -108,52 +111,61 @@ export function StudentPolicyGate({
   // Setup is successful query data, so it needs neither retries nor a consent dialog.
   if (!status.error && status.data?.state === "setup")
     return (
-      <aside
-        role="status"
-        className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl rounded-lg border border-amber-200 bg-amber-50 p-4 text-slate-900"
-      >
-        <p className="font-semibold">{t("policySetupTitle")}</p>
-        <p className="mt-1 text-sm">
-          {t(
-            status.data.canManagePolicies
-              ? "policySetupManager"
-              : "policySetupParticipant",
-          )}
-        </p>
-        {status.data.canManagePolicies && (
-          <Link
-            className="btn-secondary mt-3 min-h-11 lg:min-h-9"
-            href="/admin/policies"
-          >
-            {t("policySetupAction")}
-          </Link>
-        )}
+      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            status.data.canManagePolicies ? (
+              <Link
+                className="btn-secondary min-h-11 lg:min-h-9"
+                href="/admin/policies"
+              >
+                {t("policySetupAction")}
+              </Link>
+            ) : undefined
+          }
+        >
+          <p className="font-semibold">{t("policySetupTitle")}</p>
+          <p className="mt-1 text-sm">
+            {t(
+              status.data.canManagePolicies
+                ? "policySetupManager"
+                : "policySetupParticipant",
+            )}
+          </p>
+        </InlineNotice>
       </aside>
     );
   if (status.error || isDismissed)
     return (
-      <aside
-        className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl rounded-lg border border-amber-200 bg-amber-50 p-4"
-        role="status"
-      >
-        <p className="text-sm">
-          {t(status.error ? "policyLoadError" : "policyHistoryAccess")}
-        </p>
-        <button
-          className="btn-secondary mt-3"
-          onClick={() => {
-            if (status.error) void refetch();
-            else setDismissed(null);
-          }}
+      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <button
+              type="button"
+              className="btn-secondary min-h-11 lg:min-h-9"
+              disabled={status.isFetching}
+              onClick={() => {
+                if (status.error) void refetch();
+                else setDismissed(null);
+              }}
+            >
+              {t(status.error ? "retry" : "policyTitle")}
+            </button>
+          }
         >
-          {t(status.error ? "retry" : "policyTitle")}
-        </button>
+          {t(status.error ? "policyLoadError" : "policyHistoryAccess")}
+        </InlineNotice>
       </aside>
     );
   return policy ? (
     <PolicyPrompt
       key={`${policy.slug}:${policy.revision}`}
       policy={policy}
+      onRetryLoad={() => void refetch()}
       onDismiss={() =>
         setDismissed({
           policy: `${policy.slug}:${policy.revision}`,
@@ -167,6 +179,7 @@ export function StudentPolicyGate({
 
 function PolicyPrompt({
   policy,
+  onRetryLoad,
   onDismiss,
 }: {
   policy: {
@@ -179,12 +192,36 @@ function PolicyPrompt({
       version?: string | null;
     }[];
   };
+  onRetryLoad: () => void;
   onDismiss: () => void;
 }) {
+  const t = useTranslations("workflow");
   const locale = useLocale();
   const doc =
     policy.documents.find((d) => d.locale === locale) ??
-    policy.documents.find((d) => d.locale === "en")!;
+    policy.documents.find((d) => d.locale === "en") ??
+    policy.documents[0];
+  if (!doc) {
+    return (
+      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <button
+              type="button"
+              className="btn-secondary min-h-11 lg:min-h-9"
+              onClick={onRetryLoad}
+            >
+              {t("retry")}
+            </button>
+          }
+        >
+          {t("policyLoadError")}
+        </InlineNotice>
+      </aside>
+    );
+  }
   // Remount the review when the displayed document changes, including translations.
   // Refetching the same content must not discard an in-progress review.
   return (
@@ -222,11 +259,16 @@ function PolicyReview({
   const [agreed, setAgreed] = useState(false);
   const [hasRead, setHasRead] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [accepted, setAccepted] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<"saved" | "manual" | null>(
+    null,
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const hintId = useId();
   const titleId = useId();
-  const canAccept = hasRead && agreed;
+  const canAccept = hasRead && agreed && !accepted && !refreshing;
 
   useEffect(() => {
     const container = scrollRef.current;
@@ -253,15 +295,44 @@ function PolicyReview({
       observer.disconnect();
     };
   }, [attempt]);
+  const refreshAfterAccept = async () => {
+    setRefreshing(true);
+    try {
+      // Refresh both the global popup and local participation forms.
+      await settleRefreshes([
+        () => invalidateAndReport(utils.studentWorkflow.policyStatus),
+        () => invalidateAndReport(utils.student.policy),
+        () => invalidateAndReport(utils.account.me),
+      ]);
+      setRefreshError(null);
+      router.refresh();
+    } catch {
+      setRefreshError("saved");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  const refreshPolicy = async () => {
+    // Refresh preserves the original recovery semantics: renew the ticket,
+    // reset read/consent evidence, and reread the published revision.
+    accept.reset();
+    setAgreed(false);
+    setHasRead(false);
+    setAttempt((value) => value + 1);
+    setRefreshing(true);
+    try {
+      await invalidateAndReport(utils.studentWorkflow.policyStatus);
+      setRefreshError(null);
+    } catch {
+      setRefreshError("manual");
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const accept = api.studentWorkflow.acceptPolicy.useMutation({
     onSuccess: async () => {
-      // Refresh both the global popup and local participation forms.
-      await Promise.all([
-        utils.studentWorkflow.policyStatus.invalidate(),
-        utils.student.policy.invalidate(),
-        utils.account.me.invalidate(),
-      ]);
-      router.refresh();
+      setAccepted(true);
+      await refreshAfterAccept();
     },
   });
   return (
@@ -272,25 +343,28 @@ function PolicyReview({
       title={t("policyTitle")}
       message={t("policyConsequences")}
       canConfirm={canAccept}
-      busy={accept.isPending}
+      busy={accept.isPending || (accepted && refreshing)}
       error={accept.error?.message}
       footerActions={
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={accept.isPending}
-          onClick={() => {
-            // Refresh preserves the original recovery semantics: renew the ticket,
-            // reset read/consent evidence, and reread the published revision.
-            accept.reset();
-            setAgreed(false);
-            setHasRead(false);
-            setAttempt((value) => value + 1);
-            void utils.studentWorkflow.policyStatus.invalidate();
-          }}
-        >
-          {t("policyRefresh")}
-        </button>
+        accepted ? (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={refreshing}
+            onClick={() => void refreshAfterAccept()}
+          >
+            {t("retry")}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={accept.isPending || refreshing}
+            onClick={() => void refreshPolicy()}
+          >
+            {t("policyRefresh")}
+          </button>
+        )
       }
       onCancel={onDismiss}
       onConfirm={(ticket) => {
@@ -304,6 +378,28 @@ function PolicyReview({
       }}
     >
       <p className="text-sm text-slate-600">{t("policyHistoryAccess")}</p>
+      {refreshError && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled={refreshing}
+              onClick={() =>
+                void (refreshError === "saved"
+                  ? refreshAfterAccept()
+                  : refreshPolicy())
+              }
+            >
+              {t("retry")}
+            </button>
+          }
+        >
+          {t("policyLoadError")}
+        </InlineNotice>
+      )}
       <div
         ref={scrollRef}
         role="region"
@@ -323,7 +419,7 @@ function PolicyReview({
         </div>
       </div>
       {!hasRead && (
-        <p id={hintId} className="text-sm text-slate-500">
+        <p id={hintId} className="text-sm text-slate-600">
           {t("policyScrollHint")}
         </p>
       )}
@@ -331,14 +427,14 @@ function PolicyReview({
         <input
           type="checkbox"
           checked={agreed}
-          disabled={!hasRead}
+          disabled={!hasRead || accepted}
           aria-describedby={!hasRead ? hintId : undefined}
           onChange={(e) => {
-            if (hasRead) setAgreed(e.target.checked);
+            if (hasRead && !accepted) setAgreed(e.target.checked);
           }}
           className="mt-1"
         />
-        <span className={hasRead ? "text-slate-900" : "text-slate-400"}>
+        <span className={hasRead ? "text-slate-900" : "text-slate-600"}>
           {t("policyAgree")}
         </span>
       </label>

@@ -1,10 +1,17 @@
 "use client";
 import Link from "next/link";
+import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { Button } from "~/app/_components/ui/button";
+import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
-import { useSessionPageScroll } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+} from "~/app/_components/session-view-state";
 import { ProgramCalendarNotice } from "~/app/_components/program-calendar";
 import { SchoolCalendarNotice } from "~/app/_components/school-calendar-notice";
 import { SessionAgenda } from "~/app/_components/session-agenda";
@@ -15,18 +22,57 @@ export function TuteeOverview({ viewScope = "" }: { viewScope?: string }) {
   const locale = useLocale();
   const scheduling = useTranslations("scheduling");
   const recovery = useTranslations("participantRecovery");
-  const personal = api.student.me.useQuery({ page: 0 });
-  const requests = api.studentWorkflow.mine.useQuery();
+  const [deniedState, setDeniedState] = useState(false);
+  const personalInput = { page: 0 };
+  const personal = api.student.me.useQuery(personalInput, {
+    enabled: !deniedState,
+  });
+  const requests = api.studentWorkflow.mine.useQuery(undefined, {
+    enabled: !deniedState,
+  });
+  const denied = useSessionAccessDenied(
+    {
+      ...personal,
+      denialKey: "tutee-overview-personal",
+      queryKey: trpcQueryKey(api.student.me, ["student", "me"], personalInput),
+    },
+    {
+      ...requests,
+      denialKey: "tutee-overview-requests",
+      queryKey: trpcQueryKey(api.studentWorkflow.mine, [
+        "studentWorkflow",
+        "mine",
+      ]),
+    },
+  );
+  if (deniedState !== denied) setDeniedState(denied);
   useSessionPageScroll({
     id: "student-dashboard-v1",
     scope: viewScope,
     ready: !!personal.data && !!requests.data,
-    enabled: ![personal, requests].some(
-      (query) =>
-        query.error?.data?.code === "FORBIDDEN" ||
-        query.error?.data?.code === "UNAUTHORIZED",
-    ),
+    enabled: !denied,
   });
+  if (denied)
+    return (
+      <StatePanel
+        kind="denied"
+        title={recovery("accessDenied")}
+        action={
+          <Button
+            size="compact"
+            disabled={personal.isFetching || requests.isFetching}
+            onClick={() => {
+              void personal.refetch();
+              void requests.refetch();
+            }}
+          >
+            {recovery("retry")}
+          </Button>
+        }
+      >
+        {recovery("accessDeniedHelp")}
+      </StatePanel>
+    );
   const open = requests.data?.filter((row) => row.state === "OPEN");
   return (
     <div className="space-y-6">

@@ -1,5 +1,5 @@
 /** Real Next/Auth.js smoke on an owned disposable writable clone, never the target. */
-import { randomBytes, createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer as createNetServer, type Socket } from "node:net";
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
@@ -21,7 +21,7 @@ export interface NextCapabilityProofs {
   resetToken?: string;
   viewer?: { email: string; code: string };
   crew?: { email: string; code: string };
-  loginCode?: { userId: string; code: string };
+  loginCode?: { userId: string; code: string; codeRowId?: string };
 }
 export interface NextCloneRequest {
   templateDatabase: string;
@@ -333,8 +333,50 @@ export async function readNextApplicationSession(response: Response) {
   operatorAssert(parsed.success, "NEXT_ACCEPTANCE_INVALID_RESPONSE");
   return parsed.data;
 }
-async function signin(origin: string, input: Record<string, string>) {
+const PENDING_2FA_COOKIE = "shbs-pending-2fa";
+const PENDING_2FA_TTL_MS = 10 * 60_000;
+
+/** Sign a pending-2FA challenge cookie matching src/server/auth/pending-two-factor.ts
+ * using the isolated clone's AUTH_SECRET without importing app env validation. */
+export function signPendingTwoFactorCookie(
+  secret: string,
+  payload: {
+    userId: string;
+    sessionVersion: number;
+    codeRowId: string;
+    issuedAt?: number;
+    expiresAt?: number;
+    resendCount?: number;
+  },
+): string {
+  const issuedAt = payload.issuedAt ?? Date.now();
+  const encoded = Buffer.from(
+    JSON.stringify({
+      userId: payload.userId,
+      sessionVersion: payload.sessionVersion,
+      codeRowId: payload.codeRowId,
+      expiresAt: payload.expiresAt ?? issuedAt + PENDING_2FA_TTL_MS,
+      issuedAt,
+      resendCount: payload.resendCount ?? 0,
+    }),
+    "utf8",
+  ).toString("base64url");
+  const sig = createHmac("sha256", secret)
+    .update(`pending-2fa:${encoded}`)
+    .digest("base64url");
+  return `${encoded}.${sig}`;
+}
+
+async function signin(
+  origin: string,
+  input: Record<string, string>,
+  initialCookies?: Record<string, string>,
+) {
   const jar = new Cookies();
+  if (initialCookies) {
+    for (const [name, value] of Object.entries(initialCookies))
+      jar.values.set(name, value);
+  }
   const csrf = await fetch(`${origin}/api/auth/csrf`, {
     signal: AbortSignal.timeout(15000),
   });
@@ -493,6 +535,8 @@ async function checkCapabilities(
   expected: boolean,
   jar: Cookies,
   db: OperatorSql,
+  authSecret: string,
+  checkpointAuthSecret?: string,
 ) {
   const checks: string[] = [];
   const check = (name: string, actual: boolean) => {
@@ -583,11 +627,64 @@ async function checkCapabilities(
       ),
     );
   if (proofs.loginCode) {
-    const result = await signin(origin, {
-      intent: "login_2fa",
-      ...proofs.loginCode,
-    });
-    check("LOGIN_OTP", result.userId === proofs.loginCode.userId);
+    const account = (
+      await db.query(
+        'SELECT "sessionVersion" FROM public."User" WHERE id=$1',
+        [proofs.loginCode.userId],
+      )
+    ).rows[0];
+    let codeRowId = proofs.loginCode.codeRowId ?? "";
+    if (!codeRowId) {
+      const codeRow = (
+        await db.query(
+          `SELECT id FROM public."EmailVerificationCode"
+           WHERE "userId"=$1 AND purpose='LOGIN_2FA'
+           ORDER BY "createdAt" DESC LIMIT 1`,
+          [proofs.loginCode.userId],
+        )
+      ).rows[0];
+      if (typeof codeRow?.id === "string") codeRowId = codeRow.id;
+    }
+    const sessionVersion =
+      account && Number.isSafeInteger(account.sessionVersion)
+        ? Number(account.sessionVersion)
+        : 0;
+    const currentCookie = codeRowId
+      ? signPendingTwoFactorCookie(authSecret, {
+          userId: proofs.loginCode.userId,
+          sessionVersion,
+          codeRowId,
+        })
+      : undefined;
+    const result = await signin(
+      origin,
+      {
+        intent: "login_2fa",
+        code: proofs.loginCode.code,
+      },
+      currentCookie ? { [PENDING_2FA_COOKIE]: currentCookie } : undefined,
+    );
+    let accepted = result.userId === proofs.loginCode.userId;
+    if (!expected && !accepted && checkpointAuthSecret && codeRowId) {
+      const preRecoveryCookie = signPendingTwoFactorCookie(
+        checkpointAuthSecret,
+        {
+          userId: proofs.loginCode.userId,
+          sessionVersion: 0,
+          codeRowId,
+        },
+      );
+      const replay = await signin(
+        origin,
+        {
+          intent: "login_2fa",
+          code: proofs.loginCode.code,
+        },
+        { [PENDING_2FA_COOKIE]: preRecoveryCookie },
+      );
+      accepted = replay.userId === proofs.loginCode.userId;
+    }
+    check("LOGIN_OTP", accepted);
   }
   if (proofs.resetToken)
     check(
@@ -891,6 +988,8 @@ export async function runIsolatedNextClone(
           request.mode === "before-recovery",
           login.jar,
           clone,
+          request.authSecret,
+          request.checkpointAuthSecret,
         )),
       );
     // The history revision is server-owned. Exercise its protected-query and

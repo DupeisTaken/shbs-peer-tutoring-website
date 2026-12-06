@@ -216,11 +216,14 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
     },
   );
 
-  it("maintains >= 4.5:1 WCAG AA contrast for semantic badges and .muted text against white and slate-50", () => {
+  it("maintains >= 4.5:1 WCAG AA contrast for semantic badges, .muted text, and table headers against white, slate-50, and slate-100", () => {
     const scopes = [tailwindVars];
     const white = 1;
     const slate50 = oklchToRelativeLuminance(
       resolveVar("--color-slate-50", scopes),
+    );
+    const slate100 = oklchToRelativeLuminance(
+      resolveVar("--color-slate-100", scopes),
     );
 
     const resolveTokenLum = (token: string) =>
@@ -251,6 +254,18 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
     const mutedLum = resolveTokenLum(mutedToken!);
     expect(contrastRatio(mutedLum, white)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(mutedLum, slate50)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(mutedLum, slate100)).toBeGreaterThanOrEqual(4.5);
+
+    const tableHeadBlock = extractBlock(
+      globalsCss,
+      /\.data-table\s+thead\s+th\s*\{/,
+    );
+    const tableHeadToken = /\btext-([a-z]+-\d+)\b/.exec(tableHeadBlock)?.[1];
+    expect(tableHeadToken).toBeDefined();
+    const tableHeadLum = resolveTokenLum(tableHeadToken!);
+    expect(contrastRatio(tableHeadLum, white)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(tableHeadLum, slate50)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(tableHeadLum, slate100)).toBeGreaterThanOrEqual(4.5);
   });
 
   it("preserves WHCM forced-colors styling and system focus outlines on controls, tabs, and active nav", () => {

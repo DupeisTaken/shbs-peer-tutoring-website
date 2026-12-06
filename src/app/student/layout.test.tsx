@@ -349,6 +349,7 @@ it.each([
       crewStatus: "ACTIVE",
       emailVerifiedAt: new Date(),
       mustChangePassword: false,
+      tutorId: "tutor",
       tutor: { status: "ACTIVE", username: "alice" },
     });
     mocks.tutor.mockResolvedValue({ id: "tutor", status: "ACTIVE" });
@@ -844,6 +845,7 @@ for (const [area, Layout] of [
         role,
         tuteeMember: true,
         emailVerifiedAt: new Date(),
+        tutorId: "tutor",
         tutor: { status: "ACTIVE" },
       });
       mocks.tutor.mockResolvedValue({ id: "tutor", status: "ACTIVE" });
@@ -891,7 +893,11 @@ it("keeps archived pure-tutor history accessible without management access", asy
     tutorId: "tutor",
   });
   mocks.tutor.mockResolvedValue({ id: "tutor", status: "ARCHIVED" });
-  mocks.user.mockResolvedValue({ emailVerifiedAt: new Date(), role: "TUTOR" });
+  mocks.user.mockResolvedValue({
+    emailVerifiedAt: new Date(),
+    role: "TUTOR",
+    tutorId: "tutor",
+  });
   render(await TutorLayout({ children: <p>Tutor history</p> }));
   expect(screen.getByText("Tutor history")).toBeTruthy();
   expect(screen.getByText("components.workspaceTitles.tutor")).toBeTruthy();

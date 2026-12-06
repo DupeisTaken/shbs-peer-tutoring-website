@@ -37,6 +37,9 @@ import {
 import { AccountDeletion } from "~/app/_components/account-deletion";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { useActionReview } from "~/app/_components/ui/action-review";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { useReadOnly } from "~/app/_components/read-only";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -160,13 +163,15 @@ export default function UsersPage() {
   );
   const invalidate = () => utils.admin.accounts.invalidate();
 
-  // Designed confirm/prompt dialog (replaces native window.prompt for the suspension reason).
-  const { promptText, confirm: confirmUsername, dialog } = useDialog();
+  // Designed prompt dialog (replaces native window.prompt for the suspension reason).
+  const { promptText, dialog } = useDialog();
+  const usernameReview = useActionReview();
   const assignUsername = api.admin.backfillStudentUsernames.useMutation({
     onSuccess: async () => {
       await Promise.all([invalidate(), utils.account.me.invalidate()]);
     },
   });
+  const assignUsernameApprovalId = queuedApprovalId(assignUsername.error);
 
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
@@ -244,6 +249,9 @@ export default function UsersPage() {
       appealAdmission.current = false;
     },
   });
+  const decideAppealApprovalId = queuedApprovalId(decideAppeal.error);
+  const suspensionApprovalId =
+    queuedApprovalId(suspendUser.error) ?? queuedApprovalId(reinstateUser.error);
   const appealAccessDenied = [
     appeals.error?.data?.code,
     accounts.error?.data?.code,
@@ -540,11 +548,19 @@ export default function UsersPage() {
           onClose={() => setEditingTutorId(null)}
         />
       )}
-      {editingTutorId && tutorProfiles.isLoading && (
-        <p role="status">{t("common.loading")}</p>
-      )}
-      {editingTutorId && tutorProfiles.error && (
-        <p role="alert">{tutorProfiles.error.message}</p>
+      {editingTutorId && (
+        <QueryFeedback
+          hasData={tutorProfiles.data !== undefined}
+          loading={tutorProfiles.isLoading}
+          error={!!tutorProfiles.error}
+          retrying={tutorProfiles.isFetching}
+          loadingTitle={t("common.loading")}
+          errorTitle={
+            tutorProfiles.error?.message ?? t("uiPatterns.loadFailed")
+          }
+          retryLabel={t("uiPatterns.retry")}
+          onRetry={() => void tutorProfiles.refetch()}
+        />
       )}
       {canEditProfiles &&
         editingProfile?.userId &&
@@ -1149,10 +1165,14 @@ export default function UsersPage() {
                 </Button>
               ))}
             </FormActions>
-            {decideAppeal.error && (
-              <p role="alert" className="text-sm text-red-700">
-                {decideAppeal.error.message}
-              </p>
+            {decideAppealApprovalId ? (
+              <QueuedApprovalNotice approvalId={decideAppealApprovalId} />
+            ) : (
+              decideAppeal.error && (
+                <p role="alert" className="text-sm text-red-700">
+                  {decideAppeal.error.message}
+                </p>
+              )
             )}
             {appealRefreshFailed && (
               <InlineNotice
@@ -1203,27 +1223,29 @@ export default function UsersPage() {
           </InlineNotice>
         )}
 
-      {assignUsername.error && (
-        <p role="alert" className="text-sm text-red-600">
-          {assignUsername.error.message}
-        </p>
+      {suspensionApprovalId && (
+        <QueuedApprovalNotice approvalId={suspensionApprovalId} />
       )}
-      {accounts.error && (
-        <StatePanel
-          kind="error"
-          title={t("uiPatterns.loadFailed")}
-          action={
-            <Button
-              size="compact"
-              disabled={accounts.isFetching}
-              onClick={() => void accounts.refetch()}
-            >
-              {t("uiPatterns.retry")}
-            </Button>
-          }
-        />
+      {assignUsernameApprovalId ? (
+        <QueuedApprovalNotice approvalId={assignUsernameApprovalId} />
+      ) : (
+        assignUsername.error && (
+          <p role="alert" className="text-sm text-red-600">
+            {assignUsername.error.message}
+          </p>
+        )
       )}
-      {accounts.data && accounts.isFetching && (
+      <QueryFeedback
+        hasData={accounts.data !== undefined}
+        loading={accounts.data === undefined && !accounts.error}
+        error={!!accounts.error}
+        retrying={accounts.isFetching}
+        loadingTitle={t("common.loading")}
+        errorTitle={t("uiPatterns.loadFailed")}
+        retryLabel={t("uiPatterns.retry")}
+        onRetry={() => void accounts.refetch()}
+      />
+      {accounts.data && accounts.isFetching && !accounts.error && (
         <p role="status" className="muted text-sm">
           {t("common.loading")}
         </p>
@@ -1356,13 +1378,6 @@ export default function UsersPage() {
             </tr>
           </thead>
           <tbody>
-            {!accounts.data && !accounts.error && (
-              <tr>
-                <td colSpan={4}>
-                  <StatePanel kind="loading" title={t("common.loading")} />
-                </td>
-              </tr>
-            )}
             {rows.map((u) => {
               const key =
                 u.personId ??
@@ -1502,20 +1517,33 @@ export default function UsersPage() {
                       u.emailVerifiedAt &&
                       !u.username && (
                         <TableAction
-                          disabled={assignUsername.isPending}
-                          onClick={async () => {
-                            if (!u.userId) return;
-                            if (
-                              await confirmUsername({
-                                title: t("identityUsername.assignTitle", {
-                                  name: nameFor(u.name, u.username),
+                          disabled={
+                            assignUsername.isPending ||
+                            usernameReview.blocked(`username:${u.userId}`)
+                          }
+                          onClick={() => {
+                            const userId = u.userId;
+                            if (!userId) return;
+                            usernameReview.open({
+                              key: `username:${userId}`,
+                              title: t("identityUsername.assignTitle", {
+                                name: nameFor(u.name, u.username),
+                              }),
+                              description: t("identityUsername.assignHelp"),
+                              confirmLabel: t("identityUsername.assign"),
+                              confirmVariant: "primary",
+                              tone: "default",
+                              approvalId: queuedApprovalId,
+                              commit: () =>
+                                assignUsername.mutateAsync({
+                                  userIds: [userId],
                                 }),
-                                message: t("identityUsername.assignHelp"),
-                                confirmLabel: t("identityUsername.assign"),
-                                cancelLabel: t("common.cancel"),
-                              })
-                            )
-                              assignUsername.mutate({ userIds: [u.userId] });
+                              refresh: () =>
+                                Promise.all([
+                                  invalidate(),
+                                  utils.account.me.invalidate(),
+                                ]),
+                            });
                           }}
                         >
                           {t("identityUsername.assign")}
@@ -1570,6 +1598,7 @@ export default function UsersPage() {
         />
       )}
       {dialog}
+      {usernameReview.dialog}
     </div>
   );
   return (

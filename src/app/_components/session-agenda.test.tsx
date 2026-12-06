@@ -132,14 +132,17 @@ vi.mock("~/app/(tutor)/_components/attendance-form", () => ({
     occurrence,
     open,
     onClose,
+    onSaved,
   }: {
     occurrence: { id: string };
     open: boolean;
     onClose: () => void;
+    onSaved?: () => void;
   }) =>
     open ? (
       <div role="dialog">
         <p>{occurrence.id}</p>
+        <button onClick={() => onSaved?.()}>Save attendance mock</button>
         <button onClick={onClose}>Close attendance</button>
       </div>
     ) : null,
@@ -1884,4 +1887,28 @@ it("surfaces server errors when refresh scheduling fails", async () => {
     screen.getByText("Only this active tutor can file the formal request."),
   ).toBeTruthy();
   expect(screen.queryByText(messages.refreshed)).toBeNull();
+});
+
+it("clears the completed attendance draft guard after save so opening another session does not prompt to discard", () => {
+  state.data!.cohorts.push({
+    ...attendanceOccurrence,
+    id: "second-cohort",
+    subjects: ["Second subject"],
+  });
+  show();
+  const recordButtons = screen.getAllByRole("button", {
+    name: messages.record,
+  });
+
+  fireEvent.click(recordButtons[0]!);
+  expect(screen.getByRole("dialog").textContent).toContain("cohort-synthetic");
+  fireEvent.click(screen.getByRole("button", { name: "Save attendance mock" }));
+  fireEvent.click(screen.getByRole("button", { name: "Close attendance" }));
+
+  // Opening the second session after saving the first must not trigger discard confirmation.
+  fireEvent.click(recordButtons[1]!);
+  expect(screen.getByRole("dialog").textContent).not.toContain(
+    messages.switchHelp,
+  );
+  expect(screen.getByRole("dialog").textContent).toContain("second-cohort");
 });

@@ -412,7 +412,6 @@ export const studentWorkflowRouter = createTRPCRouter({
   resend: adminProcedure
     .input(z.object({ id }))
     .mutation(async ({ ctx, input }) => {
-      await expireStudentRequests(ctx.db);
       const row = await ctx.db.studentSurvey.findUniqueOrThrow({
         where: { id: input.id },
       });
@@ -420,7 +419,12 @@ export const studentWorkflowRouter = createTRPCRouter({
       const term = await ctx.db.term.findUnique({
         where: { id: row.intakeTermId },
       });
-      if (row.state !== "OPEN" || row.confirmedAt || !term?.active)
+      if (
+        row.state !== "OPEN" ||
+        row.confirmedAt ||
+        !term?.active ||
+        (row.verificationDueAt && row.verificationDueAt <= new Date())
+      )
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
           message:

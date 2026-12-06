@@ -165,7 +165,7 @@ it.each(["tutor-policy", "tutee-policy"])(
     expect(checkbox.disabled).toBe(true);
     expect(checkbox.checked).toBe(false);
     expect(screen.getByText("policyAgree").className).toContain(
-      "text-slate-400",
+      "text-slate-600",
     );
     expect(checkbox.getAttribute("aria-describedby")).toBe(
       screen.getByText("policyScrollHint").id,
@@ -544,4 +544,59 @@ it("preserves an active review across verified focus with unchanged policy", asy
   view.rerender(<StudentPolicyGate />);
   expect(screen.getByRole<HTMLInputElement>("checkbox").checked).toBe(true);
   expect(mocks.prepare).toHaveBeenCalledTimes(1);
+});
+
+it("handles empty documents safely and falls back to documents[0] when English is absent", () => {
+  mocks.status.mockReturnValue({
+    data: { ...policy(), documents: [] },
+    refetch: mocks.refetch,
+  });
+  const view = render(<StudentPolicyGate />);
+  expect(screen.getByRole("alert").textContent).toContain("policyLoadError");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  mocks.status.mockReturnValue({
+    data: {
+      ...policy(),
+      documents: [{ locale: "zh", title: "中文规则", body: "规则正文" }],
+    },
+    refetch: mocks.refetch,
+  });
+  view.rerender(<StudentPolicyGate />);
+  expect(screen.getByRole("region", { name: "中文规则" })).toBeTruthy();
+});
+
+it("recovers post-accept refresh failure without replaying acceptPolicy and surfaces manual refresh errors", async () => {
+  mocks.invalidate.mockRejectedValueOnce(new Error("Refresh offline"));
+  render(<StudentPolicyGate />);
+  await act(async () => undefined);
+  fireEvent.click(screen.getByRole("button", { name: "policyRefresh" }));
+  await act(async () => undefined);
+  expect(screen.getByRole("alert").textContent).toContain("policyLoadError");
+
+  mocks.invalidate.mockResolvedValue(undefined);
+  fireEvent.click(screen.getByRole("button", { name: "retry" }));
+  await act(async () => undefined);
+  expect(screen.queryByText("policyLoadError")).toBeNull();
+  await act(async () => {
+    vi.advanceTimersByTime(5000);
+  });
+
+  fireEvent.click(screen.getByRole("checkbox"));
+  mocks.invalidate.mockRejectedValueOnce(new Error("Post-accept refresh down"));
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "confirm" }));
+  });
+  await act(async () => {
+    await mocks.onSuccess?.();
+  });
+  expect(mocks.accept).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("alert").textContent).toContain("policyLoadError");
+
+  mocks.invalidate.mockResolvedValue(undefined);
+  await act(async () => {
+    fireEvent.click(screen.getAllByRole("button", { name: "retry" })[0]!);
+  });
+  expect(mocks.accept).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("policyLoadError")).toBeNull();
 });

@@ -158,14 +158,21 @@ it("titles the queue group 'Action Queue' for staff and 'Requests' for read-only
   ).toBe("Configuration");
 
   // Read-only observers see only the non-elevated, non-admin links and no badge countKeys.
-  expect(viewerSections.flatMap((s) => s.items)).toHaveLength(20);
+  expect(viewerSections.flatMap((s) => s.items)).toHaveLength(19);
+  expect(
+    viewerSections
+      .flatMap((s) => s.items)
+      .some((i) => i.href === "/admin/academic-corrections"),
+  ).toBe(false);
   expect(viewerToDo?.items.map((i) => i.href)).toEqual([
     "/admin/activity",
     "/admin/requests",
     "/admin/applications",
   ]);
   expect(
-    viewerSections.flatMap((s) => s.items).every((i) => i.countKey === undefined),
+    viewerSections
+      .flatMap((s) => s.items)
+      .every((i) => i.countKey === undefined),
   ).toBe(true);
   expect(
     departureObserverSections

@@ -145,9 +145,24 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
       </div>
 
       {current.isLoading ? (
-        <p className="muted">{t("admin.program.loading")}</p>
+        <QueryFeedback
+          hasData={!!period}
+          loading={current.isLoading}
+          error={!!current.error}
+          retrying={current.isFetching}
+          loadingTitle={t("admin.program.loading")}
+          errorTitle={t("managementRecovery.loadFailed", {
+            section: t("admin.program.currentPeriod"),
+          })}
+          retryLabel={t("managementRecovery.retry", {
+            section: t("admin.program.currentPeriod"),
+          })}
+          onRetry={() => void current.refetch()}
+        />
       ) : !period ? (
-        <p className="text-sm text-red-600">{t("admin.program.noPeriod")}</p>
+        !current.error && (
+          <p className="text-sm text-red-600">{t("admin.program.noPeriod")}</p>
+        )
       ) : (
         <section className="card p-5">
           <p className="muted text-xs">{t("admin.program.currentPeriod")}</p>

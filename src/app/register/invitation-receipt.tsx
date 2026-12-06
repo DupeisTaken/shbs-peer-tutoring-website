@@ -77,7 +77,6 @@ export function InvitationReceipt({
       <p className="muted text-sm">{help}</p>
       {/* Closing a receipt must leave the actual next step reachable, not only its code. */}
       {!open &&
-        tuteeSignup &&
         (ready && !send.isPending ? (
           <Link className="btn-primary w-full text-center" href={href}>
             {continueLabel}
