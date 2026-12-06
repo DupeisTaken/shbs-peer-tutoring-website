@@ -207,6 +207,37 @@ it.each(["en", "zh"])(
     expect(screen.getByText(copy.pageRecovery.body)).toBeTruthy();
   },
 );
+it("applies WorkspaceHeaderFrame scroll-padding-top only when sticky is true", () => {
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.tagName === "HEADER"
+        ? new DOMRect(0, 0, 1280, 64)
+        : new DOMRect(0, 0, 0, 0);
+    });
+  try {
+    const view = render(
+      <BrandingProvider branding={resolveBranding({})}>
+        <PublicHeader sticky />
+      </BrandingProvider>,
+    );
+    expect(document.documentElement.style.scrollPaddingTop).toBe("72px");
+
+    view.rerender(
+      <BrandingProvider branding={resolveBranding({})}>
+        <PublicHeader sticky={false} />
+      </BrandingProvider>,
+    );
+    expect(document.documentElement.style.scrollPaddingTop).toBe("");
+    expect(screen.getByRole("banner").hasAttribute("data-sticky-header")).toBe(
+      false,
+    );
+  } finally {
+    rect.mockRestore();
+    document.documentElement.style.removeProperty("scroll-padding-top");
+  }
+});
+
 it("keeps embedded markdown titles below the owning page H1", () => {
   render(
     <>

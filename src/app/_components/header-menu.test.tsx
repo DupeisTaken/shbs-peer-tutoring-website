@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { HeaderMenu, HeaderMenuGroup } from "./header-menu";
@@ -63,15 +63,49 @@ describe("HeaderMenu", () => {
     expect(screen.getByRole("dialog", { name: "Second" })).toBeTruthy();
   });
 
-  it("restores trigger focus when Escape dismisses the menu", () => {
+  it("restores trigger focus when Escape dismisses the menu and calls preventDefault/stopPropagation", () => {
     render(<HeaderMenu label="Menu" items={items} />);
     const trigger = screen.getByRole("button", { name: "Menu" });
 
     fireEvent.click(trigger);
-    fireEvent.keyDown(document, { key: "Escape" });
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    const stopPropagation = vi.spyOn(escape, "stopPropagation");
+    fireEvent(document, escape);
 
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(escape.defaultPrevented).toBe(true);
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("ignores Escape when defaultPrevented or when an open native dialog sits above it", () => {
+    render(
+      <div>
+        <HeaderMenu label="Header Menu" items={items} />
+        <dialog open>
+          <button type="button">Modal control</button>
+        </dialog>
+      </div>,
+    );
+    const trigger = screen.getByRole("button", { name: "Header Menu" });
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+    const modalControl = screen.getByRole("button", { name: "Modal control" });
+    modalControl.focus();
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent(modalControl, escape);
+
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(escape.defaultPrevented).toBe(false);
   });
 
   it("renders an optional item description beneath the menu link label", () => {

@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import { ChevronDownIcon } from "~/app/_components/icons";
+import { shouldIgnorePopoverEscape } from "~/app/_components/popover-escape";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 
 export type HeaderMenuItem = {
@@ -105,7 +106,9 @@ export function HeaderMenu({
       if (!rootRef.current?.contains(event.target as Node)) close();
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (shouldIgnorePopoverEscape(rootRef.current, event)) return;
+      event.preventDefault();
+      event.stopPropagation();
       close();
       triggerRef.current?.focus();
     };

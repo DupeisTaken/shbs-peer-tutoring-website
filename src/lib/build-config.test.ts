@@ -51,3 +51,24 @@ it("allows bounded local builds to bypass stale cache without deleting it", asyn
     turbopackFileSystemCacheForBuild: false,
   });
 });
+
+it.each([
+  { raw: "2", expected: 2 },
+  { raw: " 4 ", expected: 4 },
+  { raw: "16", expected: 16 },
+])("parses positive integer SHBS_BUILD_CPUS=$raw as cpus=$expected", async ({ raw, expected }) => {
+  vi.stubEnv("SHBS_BUILD_CPUS", raw);
+  vi.stubEnv("SHBS_DISABLE_BUILD_CACHE", "");
+  const { default: config } = await import("../../next.config.js");
+  expect(config.experimental).toEqual({ cpus: expected });
+});
+
+it.each(["0", "-1", "1.5", "2abc", "NaN", "01", "Infinity"])(
+  "ignores invalid SHBS_BUILD_CPUS value %s",
+  async (raw) => {
+    vi.stubEnv("SHBS_BUILD_CPUS", raw);
+    vi.stubEnv("SHBS_DISABLE_BUILD_CACHE", "");
+    const { default: config } = await import("../../next.config.js");
+    expect(config.experimental).toEqual({});
+  },
+);

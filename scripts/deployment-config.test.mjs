@@ -197,7 +197,8 @@ function runDatabase(t, options = {}) {
   );
   writeFileSync(
     path.join(dir, ".env"),
-    'DATABASE_URL="postgresql://postgres:synthetic-test-secret@localhost:55432/shbs_binding_test"\n',
+    options.envContent ??
+      'DATABASE_URL="postgresql://postgres:synthetic-test-secret@localhost:55432/shbs_binding_test"\n',
   );
   const engine = `#!/usr/bin/env bash
 printf '%s\\t' "$@" >> calls.log
@@ -278,9 +279,33 @@ for (const engine of ["docker", "podman"]) {
     assert.ok(run.includes("POSTGRES_PASSWORD=synthetic-test-secret"));
     assert.ok(run.includes("POSTGRES_USER=postgres"));
     assert.ok(run.includes("POSTGRES_DB=shbs_binding_test"));
+    assert.equal(run[run.length - 1], "docker.io/postgres:16-alpine");
     assert.ok(!run.some((arg) => /trust|host-network|publish-all/.test(arg)));
   });
 }
+
+test("start-database.sh parses .env safely without shell execution and handles query params and special password characters", (t) => {
+  const sentinel = path.join(tmpdir(), `shbs-env-exec-${process.pid}-${Date.now()}`);
+  t.after(() => rmSync(sentinel, { force: true }));
+  const result = runDatabase(t, {
+    envContent: [
+      `UNRELATED=$(touch "${sentinel}")`,
+      `touch "${sentinel}"`,
+      `DATABASE_URL="postgresql://shbs_user:p:a@ss#1@localhost:55432/shbs_query_db?schema=public&sslmode=disable"`,
+      "",
+    ].join("\n"),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.throws(() => readFileSync(sentinel));
+  const run = result.calls.find((call) => call[0] === "run");
+  assert.ok(run);
+  assert.ok(run.includes("POSTGRES_USER=shbs_user"));
+  assert.ok(run.includes("POSTGRES_PASSWORD=p:a@ss#1"));
+  assert.ok(run.includes("POSTGRES_DB=shbs_query_db"));
+  assert.equal(run[run.indexOf("--name") + 1], "shbs_query_db-postgres");
+  assert.equal(run[run.indexOf("-p") + 1], "127.0.0.1:55432:5432");
+  assert.equal(run[run.length - 1], "docker.io/postgres:16-alpine");
+});
 
 for (const address of ["192.0.2.10", "0.0.0.0"]) {
   test(`remote publishing requires explicit ${address} opt-in`, (t) => {
