@@ -61,8 +61,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Open management", "进入管理区"),
         t(
-          "Choose Back to Management from the header or account menu, or Enter management when that label is offered. On a phone, open the menu below the brand to reveal the same groups.",
-          "从页首或账号菜单选择返回管理；入口显示进入管理区时，选择该项。手机上打开品牌下方的菜单，即可看到相同分组。",
+          "Choose Management from the top-bar workspace switcher. On a phone, open the menu button beside the centered workspace switcher to reveal the same navigation groups.",
+          "从顶部工作区切换菜单选择“管理区”。手机上打开顶部工作区切换器旁的菜单按钮，即可看到相同导航分组。",
         ),
       ],
       [
@@ -472,15 +472,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Arrange the interview", "安排面试"),
         t(
-          "The assigned chair opens Interviews to Conduct in Tutor Schedule and chooses Set Time. Enter the date and time in the program time zone. Each panelist submits their own vote.",
-          "指定主席在辅导伙伴“课表”中打开“待进行的面试”，选择“设置时间”。按项目时区输入日期与时间。每位评委各自提交投票。",
+          "The assigned chair opens the Interview Chair tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—casts their own vote from the Schedule tab.",
+          "指定组长在辅导伙伴工作区打开“面试组长”页签（#chair-interviews），在“待进行的面试”中选择“设置时间”。按项目时区输入日期与时间。包括组长在内的每位评委均在“日程”页签提交个人投票。",
         ),
       ],
       [
         t("Record the decision", "记录决定"),
         t(
-          "Open Votes & Decision in Tutor Applications to read the tally. After all panelists vote, an eligible chair follows the displayed majority or tie rules in Interviews to Conduct and confirms the decision from there.",
-          "在“辅导伙伴申请”中打开“投票与决定”查看票数。全体评委投票后，符合资格的主席在“待进行的面试”中按页面显示的多数或平票规则确认决定。",
+          "Open Votes & Decision in Tutor Applications or review the panel tally in the Interview Chair tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.",
+          "在“辅导伙伴申请”中打开“投票与决定”，或在“面试组长”页签查看评委票数。全体评委投票后，符合资格的组长在“待进行的面试”中按页面显示的多数或平票规则确认决定。",
         ),
       ],
       [

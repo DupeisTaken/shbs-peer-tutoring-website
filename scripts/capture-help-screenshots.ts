@@ -249,9 +249,9 @@ const STEP_CAPTURE_OVERRIDES: Record<string, CaptureOverride> = {
     readySelector: "main",
   },
   "tutor-program-information-step-2": {
-    route: "/dashboard#tutor-pairings",
-    cropSelector: "#tutor-pairings",
-    readySelector: "#tutor-pairings",
+    route: "/dashboard#room-schedule",
+    cropSelector: "#room-schedule",
+    readySelector: "#room-schedule",
   },
 };
 

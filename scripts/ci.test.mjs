@@ -1107,6 +1107,16 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     releaseStep.if,
     "github.ref == 'refs/heads/main' && inputs.publish_release == true",
   );
+  // Prevent GitHub Actions script injection: pass workflow_dispatch inputs via env:, never inline in run:.
+  for (const step of helpWorkflow.jobs.bake.steps) {
+    if (typeof step.run === "string") {
+      assert.doesNotMatch(
+        step.run,
+        /\$\{\{\s*inputs\./,
+        `help-assets.yml step "${step.name}" must pass inputs via env: instead of inline shell interpolation`,
+      );
+    }
+  }
 });
 
 test("unpack-help-assets enforces strict tar paths, checksums, and graceful missing-release fallback", () => {

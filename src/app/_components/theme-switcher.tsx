@@ -12,6 +12,7 @@ import {
 } from "~/lib/theme";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 import { useHeaderMenuClose } from "~/app/_components/header-menu";
+import { shouldIgnorePopoverEscape } from "~/app/_components/popover-escape";
 
 /**
  * Swatch per theme: a circle split diagonally ("/") into two true shades of the theme — a lighter
@@ -88,10 +89,11 @@ export function ThemeSwitcher({
         setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-        triggerRef.current?.focus();
-      }
+      if (shouldIgnorePopoverEscape(ref.current, e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus();
     };
     document.addEventListener("pointerdown", onDown);
     document.addEventListener("keydown", onKey);
@@ -120,14 +122,14 @@ export function ThemeSwitcher({
             aria-pressed={selected}
             title={t(`components.theme.names.${th}`)}
             onClick={() => apply(th)}
-            className={`focus-visible:ring-accent-500 flex h-11 w-11 items-center justify-center justify-self-center rounded-full ring-2 transition focus-visible:ring-offset-2 focus-visible:outline-hidden ${SWATCH[th]} ${
+            className={`focus-visible:ring-accent-500 flex h-11 w-11 items-center justify-center justify-self-center rounded-full border-2 border-transparent ring-2 transition focus-visible:ring-offset-2 focus-visible:outline-hidden forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[CanvasText] ${SWATCH[th]} ${
               selected
-                ? "ring-slate-800"
-                : "ring-transparent hover:ring-slate-300"
+                ? "ring-slate-800 forced-colors:border-[Highlight] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] forced-colors:outline-2 forced-colors:outline-offset-2 forced-colors:outline-[Highlight]"
+                : "ring-transparent hover:ring-slate-300 forced-colors:border-[ButtonText] forced-colors:hover:border-[Highlight]"
             }`}
           >
             {selected && (
-              <span className="text-xs font-bold text-white drop-shadow-sm">
+              <span className="text-xs font-bold text-white drop-shadow-sm forced-colors:text-[HighlightText] forced-colors:drop-shadow-none">
                 ✓
               </span>
             )}
@@ -158,7 +160,7 @@ export function ThemeSwitcher({
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className={`group/theme focus-visible:ring-accent-500 flex items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden ${
+        className={`group/theme focus-visible:ring-accent-500 flex items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[CanvasText] ${
           compact
             ? "h-8 w-8"
             : compactAtDesktop
@@ -166,9 +168,9 @@ export function ThemeSwitcher({
               : "h-11 w-11"
         }`}
       >
-        <span className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-slate-100/80 transition group-hover/theme:border-slate-300 group-hover/theme:bg-slate-200/70 lg:h-8 lg:w-8">
+        <span className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-slate-100/80 transition group-hover/theme:border-slate-300 group-hover/theme:bg-slate-200/70 forced-colors:border-[ButtonText] forced-colors:bg-[ButtonFace] lg:h-8 lg:w-8">
           <span
-            className={`h-[17px] w-[17px] rounded-full ring-1 ring-slate-900/15 ${SWATCH[theme]}`}
+            className={`h-[17px] w-[17px] rounded-full border border-transparent ring-1 ring-slate-900/15 forced-colors:border-[ButtonText] forced-colors:bg-[Highlight] ${SWATCH[theme]}`}
           />
         </span>
       </button>

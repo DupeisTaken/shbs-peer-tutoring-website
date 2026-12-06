@@ -620,7 +620,7 @@ export function RecipeGallery({
             <label className="min-w-0 flex-1 space-y-2 text-sm font-medium">
               {t.search}
               <input
-                className="input lg:min-h-8 lg:py-1"
+                className="input control-compact"
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
