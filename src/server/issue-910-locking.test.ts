@@ -330,6 +330,9 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
         findUnique: vi.fn().mockResolvedValue(viewerUser),
         update: vi.fn(),
       },
+      studentContinuationReceipt: {
+        findUnique: vi.fn().mockResolvedValue(null),
+      },
     };
     const db = {
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) =>
@@ -348,6 +351,8 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(queryRawCalls.some((sql) => sql.includes("FOR SHARE"))).toBe(true);
 
+    // Fresh joinContinuation rejects VIEWER immediately without locking User FOR UPDATE
+    // ahead of lockStudentRequestReview (preserving deadlock-free ordering with legacy writers).
     queryRawCalls.length = 0;
     await expect(
       joinContinuation(db as never, "viewer-1", {
@@ -359,8 +364,25 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
         signatureName: "Viewer Name",
       }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    // joinContinuation acquires FOR UPDATE on User via lockAccountProfile before reading actor.
-    expect(queryRawCalls.some((sql) => sql.includes("FOR UPDATE"))).toBe(true);
+    expect(tx.user.update).not.toHaveBeenCalled();
+
+    // Cached receipt replay takes User FOR SHARE before rejecting VIEWER.
+    queryRawCalls.length = 0;
+    tx.studentContinuationReceipt.findUnique.mockResolvedValueOnce({
+      inputHash: "any",
+      result: { requestId: "req-1", version: 1, results: [] },
+    });
+    await expect(
+      joinContinuation(db as never, "viewer-1", {
+        clientKey: "client-key-1",
+        revision: "rev-1",
+        sourcePairingIds: ["pairing-1"],
+        policyRevision: "rev-1",
+        agreed: true,
+        signatureName: "Viewer Name",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(queryRawCalls.some((sql) => sql.includes("FOR SHARE"))).toBe(true);
     expect(tx.user.update).not.toHaveBeenCalled();
   });
 });

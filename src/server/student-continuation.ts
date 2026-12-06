@@ -529,26 +529,27 @@ export async function joinContinuation(
   return inTransaction(db, async (tx) => {
     await lockContinuation(tx);
     await lockEntity(tx, `student-continuation:${userId}:${input.clientKey}`);
-    // Lock account-profile and User FOR UPDATE before reading actor authority so
-    // role/suspension/departure checks are serialized without FOR SHARE -> FOR UPDATE upgrade.
-    await lockAccountProfile(tx, userId);
-    await currentActor(tx, userId, false);
     const inputHash = studentSignupIntentDigest(input);
     const receipt = await tx.studentContinuationReceipt.findUnique({
       where: { userId_clientKey: { userId, clientKey: input.clientKey } },
     });
     if (receipt) {
+      await currentActor(tx, userId, true);
       if (receipt.inputHash !== inputHash) throw conflict();
       return receiptSchema.parse(receipt.result);
     }
+    await currentActor(tx, userId, false);
     await lockEntity(tx, "policy:tutee-policy");
     await lockEntity(tx, "signup-fields");
-    // Legacy request actions lock the request before sharing its term row. Discover
-    // ownership first without a term write lock, then follow that same row order.
+    // Legacy request actions lock the request before sharing its term row and
+    // writing user notifications (User FOR KEY SHARE). Discover ownership and
+    // lock the request BEFORE acquiring lockAccountProfile (User FOR UPDATE) so
+    // we neither deadlock with legacy writers nor upgrade FOR SHARE -> FOR UPDATE.
     let ctx = await continuationContext(tx, userId, "en", false, false);
     if (ctx.request) {
       await lockStudentRequestReview(tx, ctx.request);
     }
+    await lockAccountProfile(tx, userId);
     ctx = await continuationContext(tx, userId, "en", true, false);
     if (ctx.public.status !== "eligible" || !ctx.term || !ctx.source)
       throw new TRPCError({
