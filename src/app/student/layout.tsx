@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { portalAccess } from "~/lib/portal-access";
+import { messageDestination } from "~/lib/messaging";
 import {
   resolveWorkspaceNavigation,
   workspaceNavLabels,
@@ -57,7 +58,7 @@ export default async function TuteeLayout({
   if (me.suspendedAt) redirect("/suspended");
   if (me.mustChangePassword === true || me.emailVerifiedAt === null)
     redirect("/onboarding/email");
-  if (me.role === "VIEWER") redirect("/admin/account");
+  if (me.role === "VIEWER") redirect("/my-account");
   // Visiting offers onboarding, never silently grants participation. The root policy gate
   // records an exact revision and refreshes this server boundary after acceptance.
   const policy = await currentPolicy(db, "tutee-policy").catch(
@@ -91,12 +92,12 @@ export default async function TuteeLayout({
   });
   const items = [
     {
-      href: "/student?view=messages",
+      href: messageDestination(me.role),
       label: t("tuteePortal.messages"),
       group: "tools" as const,
     },
     {
-      href: "/student?view=account",
+      href: "/my-account",
       label: t("tuteePortal.account"),
       group: "account" as const,
     },

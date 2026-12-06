@@ -6,7 +6,6 @@ import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
 import { UserAvatar } from "~/app/_components/user-avatar";
-import { portalAccess } from "~/lib/portal-access";
 import { translationAccess } from "~/lib/translation-access";
 import {
   resolveWorkspaceNavigation,
@@ -61,7 +60,6 @@ export default async function LocalizationLayout({
   );
   const elevated = access.publish || access.request;
   const elevatedOrViewer = elevated || me.role === "VIEWER";
-  const portal = portalAccess(me);
 
   const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
   const nav = resolveWorkspaceNavigation({
@@ -74,15 +72,6 @@ export default async function LocalizationLayout({
     !me.tutorAccessRevoked &&
     Boolean(me.tutorId ?? me.tutor) &&
     (!elevatedOrViewer || me.tutor?.status !== "ARCHIVED");
-  const canTutee =
-    me.role !== "VIEWER" && (portal.canParticipate || portal.departed);
-  const accountHref = elevatedOrViewer
-    ? "/admin/account"
-    : canTutor
-      ? "/settings"
-      : canTutee
-        ? "/student?view=account"
-        : "/my-account";
   const accountItems = [
     {
       href: elevated ? "/admin/messages" : "/messages",
@@ -116,7 +105,7 @@ export default async function LocalizationLayout({
         ]
       : []),
     {
-      href: accountHref,
+      href: "/my-account",
       label: t(
         elevatedOrViewer ? "account.title" : "components.userMenu.settings",
       ),

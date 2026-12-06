@@ -1,12 +1,11 @@
 import { Suspense } from "react";
+import { redirect } from "next/navigation";
 import { pageMetadata } from "~/server/branding-metadata";
 import { auth } from "~/server/auth";
 import { randomUUID } from "node:crypto";
 import { accountPortalAccess } from "~/server/portal-access";
 import Link from "next/link";
 import { DepartureBanner } from "~/app/_components/school-departure";
-import { MessageInbox } from "~/app/_components/message-inbox";
-import { AccountSettings } from "~/app/_components/account-settings";
 import { getTranslations } from "next-intl/server";
 import { StudentPortal } from "~/app/_components/student-portal";
 import { LegacyParticipation } from "./legacy-participation";
@@ -19,7 +18,7 @@ import { db } from "~/server/db";
 import { getActivePeriodOrNull } from "~/server/period";
 import { getFeatures } from "~/server/program/features";
 import { getPeriodDisplay } from "~/lib/period";
-import { SessionPagePosition } from "~/app/_components/session-view-state";
+import { messageDestination } from "~/lib/messaging";
 import { inTransaction } from "~/server/transactions";
 import { readStudentSignupRestriction } from "~/server/student-intake-restriction";
 import {
@@ -39,9 +38,13 @@ export default async function StudentPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const session = await auth();
-  const [params, t, signup, intake, workflows] = await Promise.all([
-    searchParams,
+  const [session, params] = await Promise.all([auth(), searchParams]);
+  // Legacy deep links: redirect before resolving the 5-tab tutee workspace (#928).
+  if (params.view === "account") redirect("/my-account");
+  if (params.view === "messages") {
+    redirect(session?.role ? messageDestination(session.role) : "/messages");
+  }
+  const [t, signup, intake, workflows] = await Promise.all([
     getTranslations("tuteePortal"),
     getTranslations("public.signup"),
     // A read snapshot binds the displayed period and restriction without taking
@@ -83,9 +86,6 @@ export default async function StudentPage({
         canOpenWorkspace: restriction?.canOpenWorkspace ?? false,
       }}
     >
-      {view === "account" && (
-        <SessionPagePosition id="student-account-v1" scope={viewScope} ready />
-      )}
       {/* Non-sticky Tier-2 masthead mirroring Tutor: title + period + action above flush tabs. */}
       <div className="border-b border-slate-200 bg-slate-50">
         <div className="mx-auto max-w-6xl px-4 pt-5 sm:pt-6 lg:px-6">
@@ -102,12 +102,10 @@ export default async function StudentPage({
                 </p>
               )}
             </div>
-            {view !== "account" && (
-              <StudentSignupAction
-                initiallyBlocked={restriction?.blocked ?? false}
-                departed={access?.departed ?? false}
-              />
-            )}
+            <StudentSignupAction
+              initiallyBlocked={restriction?.blocked ?? false}
+              departed={access?.departed ?? false}
+            />
           </div>
           <Suspense
             fallback={<div className="h-11 lg:h-8" aria-hidden="true" />}
@@ -123,8 +121,6 @@ export default async function StudentPage({
           <LegacyContinuation key={viewScope} />
         )}
         {view === "dashboard" && <TuteeOverview viewScope={viewScope} />}
-        {view === "messages" && <MessageInbox viewScope={viewScope} />}
-        {view === "account" && <AccountSettings embedded />}
         {view === "requests" && (
           <>
             <StudentWorkspace
@@ -138,7 +134,12 @@ export default async function StudentPage({
           <section className="card space-y-3 p-5">
             <p className="muted text-sm">{t("supportHelp")}</p>
             <div className="flex flex-wrap items-center gap-3">
-              <Link href="/student?view=messages" className="btn-secondary">
+              <Link
+                href={
+                  session?.role ? messageDestination(session.role) : "/messages"
+                }
+                className="btn-secondary"
+              >
                 {t("messages")}
               </Link>
               <Link

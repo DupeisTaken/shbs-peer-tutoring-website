@@ -40,12 +40,6 @@ export async function WorkflowShell({
   ]);
   const t = (key: string) => rootT(`workflows.${key}`);
   const common = (key: string) => rootT(`common.${key}`);
-  const elevated = staff || user.role === "VIEWER";
-  // Match participant-shell entry semantics; an archived elevated link preserves history only.
-  const canTutor =
-    !user.tutorAccessRevoked &&
-    !!user.tutor &&
-    (!elevated || user.tutor.status !== "ARCHIVED");
   const nav = resolveWorkspaceNavigation({
     account: user,
     crewEnabled: features.CREW,
@@ -60,22 +54,13 @@ export async function WorkflowShell({
       ? [{ href: "/admin/student-support", label: t("support") }]
       : []),
   ];
-  // Messages and Tutee Support are already in SectionLinks; keep the avatar menu focused on account destinations.
+  // Messages and Tutee Support are already in SectionLinks; keep the avatar menu focused on the canonical account destination.
   const avatarItems = [
     {
       href: "/my-account",
       label: t("settings"),
       group: "account" as const,
     },
-    ...(canTutor
-      ? [
-          {
-            href: "/settings",
-            label: rootT("account.tutorSettings"),
-            group: "account" as const,
-          },
-        ]
-      : []),
   ];
   return (
     <div className="min-h-screen">

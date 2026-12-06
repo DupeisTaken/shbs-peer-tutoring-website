@@ -33,18 +33,31 @@ it("recalls a bare workspace return only after verifying the current identity", 
     scroll: false,
   });
 });
-it.each(["account", "unknown"])(
+it.each(["support", "unknown"])(
   "lets explicit %s destination override a remembered selection",
   (destination) => {
     writeViewState(window.sessionStorage, key, "attendance");
     route.query = "view=" + destination;
     render(view());
     expect(route.replace).not.toHaveBeenCalled();
-    const expected = destination === "unknown" ? "dashboard" : "account";
+    const expected = destination === "unknown" ? "dashboard" : "support";
     expect(
       screen.getByRole("link", { name: expected }).getAttribute("aria-current"),
     ).toBe("page");
     expect(window.sessionStorage.getItem(key)).toBe(JSON.stringify(expected));
+  },
+);
+it.each(["messages", "account"])(
+  "falls back to dashboard when session storage holds a stale removed %s view",
+  (staleView) => {
+    writeViewState(window.sessionStorage, key, staleView);
+    render(view());
+    expect(route.replace).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getByRole("link", { name: "dashboard" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
   },
 );
 it("keeps an explicit hash destination instead of recalling the previous view", () => {

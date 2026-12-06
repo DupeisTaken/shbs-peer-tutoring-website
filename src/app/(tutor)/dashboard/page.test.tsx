@@ -303,3 +303,13 @@ it.each([
     expect(screen.queryByText(messages.tutor.dashboard.crew.title)).toBeNull();
   },
 );
+
+it("surfaces a visible local Handbook link in the Tutor workspace masthead", async () => {
+  mocks.features.mockResolvedValue({ SERVICE_HOURS: false });
+  render(await TutorDashboard());
+  const handbook = screen.getByRole("link", {
+    name: messages.tutor.nav.handbook,
+  });
+  expect(handbook.getAttribute("href")).toBe("/handbook");
+  expect(handbook.className).toContain("btn-secondary");
+});

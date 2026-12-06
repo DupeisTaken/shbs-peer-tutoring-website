@@ -4,8 +4,6 @@ export const tuteeViews = [
   "requests",
   "attendance",
   "support",
-  "messages",
-  "account",
 ] as const;
 export type TuteeView = (typeof tuteeViews)[number];
 /** Unrecognized links fall back to the overview; no URL value becomes an API input. */

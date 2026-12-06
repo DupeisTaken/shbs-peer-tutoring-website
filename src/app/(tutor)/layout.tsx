@@ -126,7 +126,7 @@ export default async function TutorLayout({
       group: "tools" as const,
     },
     {
-      href: "/settings",
+      href: "/my-account",
       label: t("components.userMenu.settings"),
       group: "account" as const,
     },

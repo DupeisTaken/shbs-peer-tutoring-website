@@ -122,7 +122,6 @@ vi.mock("~/trpc/react", async () => {
   };
 });
 import { AccountSettings } from "./account-settings";
-import TutorSettings from "../(tutor)/settings/page";
 
 beforeEach(() => {
   mocks.redirect.mockReset();
@@ -182,7 +181,7 @@ it("preserves an unsaved name draft and its original version when academic chang
 });
 
 // Submit the actual rendered two-step form. Only a successful server response leaves the workspace.
-it.each([AccountSettings, TutorSettings])(
+it.each([AccountSettings])(
   "returns to sign-in after a successful password change (%s)",
   (Component) => {
     render(
@@ -235,7 +234,7 @@ it.each([AccountSettings, TutorSettings])(
   },
 );
 
-it.each([AccountSettings, TutorSettings])(
+it.each([AccountSettings])(
   "rejects >1024-char new passwords locally without requesting a code or submitting (%s)",
   (Component) => {
     render(
@@ -279,8 +278,6 @@ it.each([AccountSettings, TutorSettings])(
 it.each([
   ["AccountSettings", AccountSettings, "en", en],
   ["AccountSettings", AccountSettings, "zh", zh],
-  ["TutorSettings", TutorSettings, "en", en],
-  ["TutorSettings", TutorSettings, "zh", zh],
 ] as const)(
   "localizes typed email delivery failure feedback on %s in %s without matching English text (#749)",
   (_name, Component, locale, messages) => {

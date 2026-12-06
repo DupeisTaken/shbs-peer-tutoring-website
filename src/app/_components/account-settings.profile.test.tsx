@@ -66,6 +66,13 @@ vi.mock("./school-departure", () => ({ SchoolDepartureAction: () => null }));
 vi.mock("./membership-editor", () => ({
   MembershipEditor: () => <input aria-label="Membership draft" />,
 }));
+vi.mock("./tutor-membership-section", () => ({
+  TutorMembershipSection: ({ hidden }: { hidden?: boolean }) => (
+    <section hidden={hidden} data-testid="tutor-membership-section">
+      Tutor membership controls
+    </section>
+  ),
+}));
 vi.mock("./account-emails", () => ({
   AccountEmails: () => null,
   EmailPreferences: () => null,
@@ -371,7 +378,7 @@ it("never carries a name draft into another account identity", () => {
   );
 });
 
-it("only links to tutor settings when the account can enter the tutor workspace", () => {
+it("only mounts tutor membership controls when the account has an eligible linked tutor record", () => {
   state.account = {
     ...state.account,
     role: "ADMIN",
@@ -379,11 +386,7 @@ it("only links to tutor settings when the account can enter the tutor workspace"
     tutor: { id: "archived-tutor", status: "ARCHIVED" },
   };
   const view = render(ui());
-  expect(
-    screen.queryByRole("link", {
-      name: new RegExp(en.account.openTutorSettings),
-    }),
-  ).toBeNull();
+  expect(screen.queryByTestId("tutor-membership-section")).toBeNull();
 
   state.account = {
     ...state.account,
@@ -392,11 +395,7 @@ it("only links to tutor settings when the account can enter the tutor workspace"
     tutor: { id: "revoked-tutor", status: "ACTIVE" },
   };
   view.rerender(ui());
-  expect(
-    screen.queryByRole("link", {
-      name: new RegExp(en.account.openTutorSettings),
-    }),
-  ).toBeNull();
+  expect(screen.queryByTestId("tutor-membership-section")).toBeNull();
 
   state.account = {
     ...state.account,
@@ -405,11 +404,5 @@ it("only links to tutor settings when the account can enter the tutor workspace"
     tutor: { id: "active-tutor", status: "ACTIVE" },
   };
   view.rerender(ui());
-  expect(
-    screen
-      .getByRole("link", {
-        name: new RegExp(en.account.openTutorSettings),
-      })
-      .getAttribute("href"),
-  ).toBe("/settings");
+  expect(screen.getByTestId("tutor-membership-section")).toBeTruthy();
 });

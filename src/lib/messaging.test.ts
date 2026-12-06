@@ -7,13 +7,10 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"])(
     expect(defaultMessageGroups(role)).toEqual(["ALL_USERS"]);
   },
 );
-it.each(["TUTOR", "CREW", "VIEWER"])(
+it.each(["STUDENT", "TUTOR", "CREW", "VIEWER"])(
   "retains the standalone destination for %s",
   (role) => {
     expect(messageDestination(role)).toBe("/messages");
     expect(defaultMessageGroups(role)).toEqual(["MANAGEMENT"]);
   },
 );
-it("keeps tutee message navigation inside the tutee workspace", () => {
-  expect(messageDestination("STUDENT")).toBe("/student?view=messages");
-});

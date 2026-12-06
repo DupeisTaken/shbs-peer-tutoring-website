@@ -196,7 +196,7 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"])(
   },
 );
 
-it("routes VIEWER translators to /admin/account even with an archived linked tutor", async () => {
+it("routes VIEWER translators to /my-account even with an archived linked tutor", async () => {
   fixture.account.mockResolvedValue({
     role: "VIEWER",
     name: "Viewer Person",
@@ -209,10 +209,10 @@ it("routes VIEWER translators to /admin/account even with an archived linked tut
   render(await LocalizationLayout({ children: <PrivateEditor /> }));
   expect(
     screen.getByRole("link", { name: "account.title" }).getAttribute("href"),
-  ).toBe("/admin/account");
+  ).toBe("/my-account");
 });
 
-it("routes active STUDENT translators to /student?view=account", async () => {
+it("routes active STUDENT translators to /my-account", async () => {
   fixture.account.mockResolvedValue({
     role: "STUDENT",
     name: "Student Translator",
@@ -228,5 +228,5 @@ it("routes active STUDENT translators to /student?view=account", async () => {
     screen
       .getByRole("link", { name: "components.userMenu.settings" })
       .getAttribute("href"),
-  ).toBe("/student?view=account");
+  ).toBe("/my-account");
 });

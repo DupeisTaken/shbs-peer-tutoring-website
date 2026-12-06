@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 
@@ -32,27 +31,14 @@ export function NotificationBell({
 }: {
   settingsHref?: string;
 } = {}) {
-  const pathname = usePathname();
   const programFormat = useFormatter();
   const t = useTranslations();
   const eventText = useTranslations("notificationEvents");
   const locale = useLocale();
   const [open, setOpen] = useState(false);
   const panelRef = useClampedPopover<HTMLDivElement>(open);
-  const isTutorWorkspace =
-    pathname === "/dashboard" ||
-    pathname === "/schedule" ||
-    pathname === "/settings" ||
-    pathname === "/handbook" ||
-    pathname?.startsWith("/dashboard/") ||
-    pathname?.startsWith("/schedule/") ||
-    pathname?.startsWith("/settings/") ||
-    pathname?.startsWith("/handbook/");
   const resolvedSettingsHref =
-    settingsHref ??
-    (isTutorWorkspace
-      ? "/settings#notification-preferences"
-      : "/my-account#notification-preferences");
+    settingsHref ?? "/my-account#notification-preferences";
   const utils = api.useUtils();
   const queryClient = useContext(QueryClientContext);
   const [accessDenied, setAccessDenied] = useState(false);

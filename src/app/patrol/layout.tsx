@@ -76,15 +76,6 @@ export default async function PatrolLayout({
     currentArea: "crew",
     labels: workspaceNavLabels(t),
   });
-  const canTutor =
-    !me?.tutorAccessRevoked &&
-    !!me?.tutor &&
-    (!elevated || me.tutor.status !== "ARCHIVED");
-  const accountHref = elevated
-    ? "/admin/account"
-    : canTutor
-      ? "/settings"
-      : "/my-account";
   const accountLabel = t(
     elevated ? "account.title" : "components.userMenu.settings",
   );
@@ -95,7 +86,7 @@ export default async function PatrolLayout({
       group: "tools" as const,
     },
     {
-      href: accountHref,
+      href: "/my-account",
       label: accountLabel,
       group: "account" as const,
     },

@@ -127,7 +127,7 @@ export function TuteeOverview({ viewScope = "" }: { viewScope?: string }) {
             key={view}
             href={
               view === "account"
-                ? "/student?view=account"
+                ? "/my-account"
                 : `/student?view=${view}`
             }
             className="card group hover:border-accent-300 focus-visible:ring-accent-500 flex flex-col space-y-2 p-4 transition hover:shadow-xs focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden sm:p-5"

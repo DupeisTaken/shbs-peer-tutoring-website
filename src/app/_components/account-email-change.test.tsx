@@ -143,7 +143,6 @@ vi.mock("~/trpc/react", async () => {
 });
 
 import { AccountSettings } from "./account-settings";
-import TutorSettingsPage from "../(tutor)/settings/page";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -154,10 +153,6 @@ it.each([
   {
     surface: "AccountSettings (/my-account)",
     node: () => <AccountSettings embedded />,
-  },
-  {
-    surface: "TutorSettingsPage (/settings)",
-    node: () => <TutorSettingsPage />,
   },
 ])(
   "exposes primary-email replacement for a primary-only account when secondary binding is disabled ($surface)",

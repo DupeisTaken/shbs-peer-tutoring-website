@@ -361,7 +361,7 @@ The first three unexcused tutor-meeting absences per semester have no automatic 
 
 Request or recall membership changes, relay eligible departures and inspect separate credit sources.
 
-Open: `/settings`
+Open: `/my-account#tutor-membership`
 
 ### Before you start
 
@@ -369,7 +369,7 @@ Open: `/settings`
 
 ### Walkthrough
 
-1. **Request or recall your opt-out** In Account Settings open opt-out, enter an optional reason, review the named request and confirm after its three-second pause. Participation continues until staff approval, allowed only after seven days. Use the separate recall control to withdraw a pending request.
+1. **Request or recall your opt-out** In Account Settings open Access & Membership, enter an optional reason, review the named request and confirm after its three-second pause. Participation continues until staff approval, allowed only after seven days. Use the separate recall control to withdraw a pending request.
 
    Look for: Tutor participation request and pending state
 

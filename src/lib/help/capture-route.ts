@@ -8,10 +8,12 @@ const accountPages = new Set([
 ]);
 const accountAnchors = new Set([
   "academic-details",
+  "account-access",
   "account-password",
   "account-twofactor",
   "associated-emails",
   "notification-preferences",
+  "tutor-membership",
 ]);
 const tutorAnchors = new Set([
   "sessions",

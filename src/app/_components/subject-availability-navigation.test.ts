@@ -183,3 +183,24 @@ it("titles the queue group 'Action Queue' for staff and 'Requests' for read-only
     "approvals",
   ]);
 });
+
+it("shows Program Settings (/admin/program) to Coordinators while keeping it hidden from Viewers and preserving admin-only gates (#928)", () => {
+  const hrefsFor = (role: string, readOnly = false) =>
+    buildNavSections({
+      role,
+      readOnly,
+      features: ALL_FEATURES,
+      t: translateEn,
+    }).flatMap((section) => section.items.map((item) => item.href));
+
+  for (const role of ["HEAD", "ADMIN", "COORDINATOR"]) {
+    expect(hrefsFor(role)).toContain("/admin/program");
+  }
+  const coordinatorHrefs = hrefsFor("COORDINATOR");
+  expect(coordinatorHrefs).not.toContain("/admin/messages/supervision");
+  expect(coordinatorHrefs).not.toContain("/admin/records");
+  expect(coordinatorHrefs).not.toContain("/admin/database");
+
+  expect(hrefsFor("VIEWER", true)).not.toContain("/admin/program");
+  expect(hrefsFor("USER", true)).not.toContain("/admin/program");
+});

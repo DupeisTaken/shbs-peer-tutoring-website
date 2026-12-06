@@ -4,9 +4,10 @@ import { validatePublishedCaptureRoute } from "./capture-route";
 it.each([
   "/admin",
   "/student?view=schedule",
-  "/student?view=account",
+  "/student?view=support",
   "/localization?view=review",
   "/my-account#academic-details",
+  "/my-account#tutor-membership",
   "/dashboard#tutor-pairings",
   "/help/request-tutoring#step-2",
   "/help/request-tutoring/screenshots/2?view=3",

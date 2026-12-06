@@ -1087,15 +1087,11 @@ export function buildApprovalDecisionNotification(params: {
   const event = approve ? "management_approved" : "management_rejected";
   const link = isStaffRequester
     ? `/admin/approvals?request=${encodeURIComponent(request.id)}`
-    : request.operation === "departure.setState" && isSelfService
-      ? requester.tutorId && !requester.tutorAccessRevoked
-        ? "/settings"
-        : "/student?view=account"
-      : request.operation === "admin.setMemberships" &&
-          isSelfService &&
-          requester.role === "VIEWER"
-        ? "/my-account#account-access"
-        : "/my-account";
+    : request.operation === "admin.setMemberships" &&
+        isSelfService &&
+        requester.role === "VIEWER"
+      ? "/my-account#account-access"
+      : "/my-account";
 
   return {
     userId: request.requesterId,

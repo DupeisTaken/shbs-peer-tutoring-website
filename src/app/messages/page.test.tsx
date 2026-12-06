@@ -50,13 +50,7 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"])(
     expect(await ManagementMessages()).toBeTruthy();
   },
 );
-it("resolves student links into the embedded inbox", async () => {
-  mocks.role = "STUDENT";
-  await expect(PublicMessages()).rejects.toThrow(
-    "redirect:/student?view=messages",
-  );
-});
-it.each(["TUTOR", "CREW", "VIEWER"])(
+it.each(["STUDENT", "TUTOR", "CREW", "VIEWER"])(
   "retains standalone message access for %s",
   async (role) => {
     mocks.role = role;

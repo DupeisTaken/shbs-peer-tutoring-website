@@ -88,7 +88,7 @@ export default async function AdminLayout({
         ]
       : []),
     {
-      href: "/admin/account",
+      href: "/my-account",
       label: t("account.title"),
       group: "account" as const,
     },

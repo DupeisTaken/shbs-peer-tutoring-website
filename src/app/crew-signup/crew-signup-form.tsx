@@ -130,7 +130,7 @@ function SignedInCrewSignup() {
       <InlineNotice
         announcement="status"
         action={
-          <Link href="/student?view=account" className="btn-primary">
+          <Link href="/my-account" className="btn-primary">
             {signedInCopy("openAccountSettings")}
           </Link>
         }

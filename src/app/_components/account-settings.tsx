@@ -26,6 +26,8 @@ import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
 import { SectionTabs } from "./ui/section-tabs";
 import { QueryFeedback } from "./ui/query-feedback";
 import { MembershipEditor } from "./membership-editor";
+import { TutorMembershipSection } from "./tutor-membership-section";
+import { useSessionPageScroll } from "./session-view-state";
 import { SchoolDepartureAction } from "~/app/_components/school-departure";
 import { AcademicPanel } from "./academic-profile";
 import { accountMembership } from "~/lib/account-membership";
@@ -69,6 +71,7 @@ function sectionForAccountHash(hash: string): AccountSection | null {
       return "security";
     case "account-access":
     case "account-roles":
+    case "tutor-membership":
       return "access";
     case "academic-details":
       return "profile";
@@ -78,9 +81,10 @@ function sectionForAccountHash(hash: string): AccountSection | null {
 }
 
 /**
- * Shared self-service account controls for every role. Reachable
- * by clicking your name in the top bar. Edit your display name and change your password; for an
- * account that also tutors, a link through to the tutor settings is shown.
+ * Unified self-service account settings for every role at `/my-account`.
+ * Combines Profile, Security & Emails, Notifications, and Access & Membership
+ * (including Tutor opt-out / recall / reentry when the account has an eligible
+ * linked Tutor record).
  */
 export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const t = useTranslations();
@@ -120,6 +124,11 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const deniedNow =
     me.error?.data?.code === "FORBIDDEN" ||
     me.error?.data?.code === "UNAUTHORIZED";
+  useSessionPageScroll({
+    id: "account-settings-v1",
+    ready: !!me.data && !!features.data,
+    enabled: !identityDenied && !deniedNow,
+  });
   if (deniedNow && !identityDenied) setIdentityDenied(true);
   const denialEvicted = useRef(false);
   useEffect(() => {
@@ -329,6 +338,11 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const roleBadge = role === "HEAD" ? "badge-green" : "badge-slate";
   const initials = initialsOf(me.data?.name, me.data?.username, me.data?.email);
   const passwordBusy = requestCode.isPending || changePassword.isPending;
+  const hasEligibleTutor =
+    !!me.data?.tutor &&
+    !me.data.tutorAccessRevoked &&
+    (!["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(me.data.role) ||
+      me.data.tutor.status !== "ARCHIVED");
 
   return (
     // A VIEWER may still manage their OWN login here — this self-service page is intentionally
@@ -546,20 +560,6 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                   )}
                 </InlineNotice>
               )}
-
-              {me.data?.tutor &&
-                !me.data.tutorAccessRevoked &&
-                (!["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(
-                  me.data.role,
-                ) ||
-                  me.data.tutor.status !== "ARCHIVED") && (
-                  <p className="muted flex items-center gap-1.5 border-t border-slate-100 pt-4 text-sm">
-                    <span>{t("account.tutorNote")}</span>
-                    <Link href="/settings" className="link">
-                      {t("account.openTutorSettings")} →
-                    </Link>
-                  </p>
-                )}
             </div>
           </>
         )}
@@ -753,21 +753,28 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
 
         <div
           id="account-access"
-          hidden={section !== "access"}
-          className="scroll-mt-24 space-y-6"
+          className={section === "access" ? "scroll-mt-24 space-y-6" : ""}
         >
           {/* Participant badge requests cannot carry a management rank. Staff edits use Users & Roles. */}
           {me.data &&
             !identityDenied &&
             !deniedNow &&
             accountMembership(me.data).rank === "NONE" && (
-              <MembershipEditor
-                userId={me.data.id}
-                initial={accountMembership(me.data)}
-                selfService
-              />
+              <div hidden={section !== "access"}>
+                <MembershipEditor
+                  userId={me.data.id}
+                  initial={accountMembership(me.data)}
+                  selfService
+                />
+              </div>
             )}
-          <section className="card space-y-3 p-5 sm:p-6">
+          {hasEligibleTutor && !identityDenied && !deniedNow && (
+            <TutorMembershipSection hidden={section !== "access"} />
+          )}
+          <section
+            hidden={section !== "access"}
+            className="card space-y-3 p-5 sm:p-6"
+          >
             <h2 className="section-title">
               {t("accountInvitation.addAccess")}
             </h2>
