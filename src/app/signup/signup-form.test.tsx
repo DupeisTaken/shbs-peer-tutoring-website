@@ -52,9 +52,14 @@ const mocks = vi.hoisted(() => ({
   policy: vi.fn(),
   retry: vi.fn(),
   mutate: vi.fn(),
+  submitError: null as { message: string } | null,
+  submitReset: vi.fn(),
   submitSignedIn: vi.fn(),
+  submitSignedInReset: vi.fn(),
   receipt: vi.fn(),
+  receiptReset: vi.fn(),
   signedInReceipt: vi.fn(),
+  signedInReceiptReset: vi.fn(),
   captchaRun: vi.fn(),
   captchaPending: false,
 }));
@@ -81,9 +86,17 @@ vi.mock("~/trpc/react", async () => ({
       },
     },
     tutee: {
-      signupReceipt: { useMutation: () => ({ mutateAsync: mocks.receipt }) },
+      signupReceipt: {
+        useMutation: () => ({
+          mutateAsync: mocks.receipt,
+          reset: mocks.receiptReset,
+        }),
+      },
       signedInSignupReceipt: {
-        useMutation: () => ({ mutateAsync: mocks.signedInReceipt }),
+        useMutation: () => ({
+          mutateAsync: mocks.signedInReceipt,
+          reset: mocks.signedInReceiptReset,
+        }),
       },
       signupOptions: {
         useQuery: (...args: unknown[]) => {
@@ -104,12 +117,15 @@ vi.mock("~/trpc/react", async () => ({
         useMutation: () => ({
           mutateAsync: mocks.mutate,
           mutate: mocks.mutate,
+          error: mocks.submitError,
+          reset: mocks.submitReset,
         }),
       },
       submitSignedInSurvey: {
         useMutation: () => ({
           mutateAsync: mocks.submitSignedIn,
           mutate: mocks.submitSignedIn,
+          reset: mocks.submitSignedInReset,
         }),
       },
     },
@@ -158,6 +174,7 @@ vi.mock("./survey-verification", () => ({
 vi.mock("./survey-resend", () => ({ SurveyResend: () => null }));
 beforeEach(() => {
   mocks.locale = "en";
+  mocks.submitError = null;
   vi.clearAllMocks();
   mocks.retry.mockReset();
   mocks.mutate.mockResolvedValue({
@@ -434,26 +451,20 @@ it("retries an unsaved submission using exactly the same intent and snapshot, wi
   await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(2));
   expect(mocks.mutate.mock.calls[1]?.[0]).toEqual(first);
 });
-it("a definitive policy rejection can recover an absent receipt and return to the retained draft with a fresh corrected intent", async () => {
+it("releases the draft immediately on deterministic 4xx rejection and starts a fresh corrected intent", async () => {
   mocks.mutate.mockRejectedValueOnce(
     Object.assign(new Error("Policy changed"), { data: { code: "CONFLICT" } }),
   );
   completeMinimalSubmission();
   fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
-  await waitFor(() =>
-    expect(
-      screen
-        .getByRole("button", { name: "returnToEditing" })
-        .hasAttribute("disabled"),
-    ).toBe(false),
-  );
-  const first = mocks.mutate.mock.calls[0]?.[0] as Record<string, unknown>;
-  fireEvent.click(screen.getByRole("button", { name: "returnToEditing" }));
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
   await waitFor(() =>
     expect(screen.getByDisplayValue("Student").matches(":disabled")).toBe(
       false,
     ),
   );
+  expect(screen.queryByRole("button", { name: "returnToEditing" })).toBeNull();
+  const first = mocks.mutate.mock.calls[0]?.[0] as Record<string, unknown>;
   fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
     target: { value: "Corrected" },
   });
@@ -464,6 +475,45 @@ it("a definitive policy rejection can recover an absent receipt and return to th
   });
   const second = mocks.mutate.mock.calls[1]?.[0] as Record<string, unknown>;
   expect(second.clientKey).not.toBe(first.clientKey);
+});
+
+it("resets mutation errors in returnToEditing, renders submitError outside the disabled fieldset with red-700, and disables Retry while fetching", async () => {
+  mocks.mutate.mockRejectedValueOnce(new Error("Response lost"));
+  mocks.submitError = { message: "Temporary failure" };
+  const mounted = completeMinimalSubmission();
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  await waitFor(() =>
+    expect(
+      screen
+        .getByRole("button", { name: "returnToEditing" })
+        .hasAttribute("disabled"),
+    ).toBe(false),
+  );
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toBe("Temporary failure");
+  expect(alert.className).toContain("text-red-700");
+  expect(alert.closest("fieldset")).toBeNull();
+
+  mocks.receipt.mockResolvedValueOnce(null);
+  fireEvent.click(screen.getByRole("button", { name: "returnToEditing" }));
+  await waitFor(() =>
+    expect(screen.getByDisplayValue("Student").matches(":disabled")).toBe(false),
+  );
+  expect(mocks.submitReset).toHaveBeenCalledOnce();
+  expect(mocks.receiptReset).toHaveBeenCalledOnce();
+
+  // Disable Retry button while prerequisite refetch is in flight.
+  const current = mocks.options() as OptionsMockResult;
+  mocks.options.mockReturnValue({
+    ...current,
+    isError: true,
+    isFetching: true,
+  });
+  mounted.rerender(<SignupForm />);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "survey.retry" })
+      .disabled,
+  ).toBe(true);
 });
 it("a cancelled initial CAPTCHA reopens editing immediately without a receipt read or clearing the form", async () => {
   mocks.captchaRun.mockImplementationOnce(async () => {

@@ -17,6 +17,8 @@ export async function getHelpAccess() {
         role: true,
         suspendedAt: true,
         mergedIntoId: true,
+        recoveryVoidedAt: true,
+        historyAccessRevision: true,
         tutorAccessRevoked: true,
         tutor: { select: { status: true } },
         crewStatus: true,
@@ -26,5 +28,5 @@ export async function getHelpAccess() {
     }),
     getFeatures(db),
   ]);
-  return helpAccess(account, features.CREW);
+  return helpAccess(account, features.CREW, session.historyAccessRevision ?? 0);
 }

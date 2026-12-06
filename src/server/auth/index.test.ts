@@ -1,6 +1,12 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { User } from "next-auth";
 import type { JWT } from "next-auth/jwt";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  PENDING_2FA_COOKIE,
+  serializePendingTwoFactorCookie,
+} from "./pending-two-factor";
 
 type JwtCallback = (args: { token: JWT; user?: User }) => Promise<JWT | null>;
 type Authorize = (raw: object, request: Request) => Promise<object | null>;
@@ -50,6 +56,8 @@ vi.mock("./username", () => ({
   lockUsernameNamespace: mocks.lockUsernameNamespace,
 }));
 vi.mock("./credentials", () => ({
+  SIGNIN_MAX_PER_IP: 1000,
+  SIGNIN_WINDOW_MS: 15 * 60_000,
   clientIpFromRequest: () => "test-ip",
   verifySigninPassword: mocks.verifyPassword,
 }));
@@ -88,6 +96,7 @@ vi.mock("next-auth", () => ({
 import "./index";
 
 beforeEach(() => {
+  resetRateLimitsForTest();
   mocks.findUser.mockReset();
   mocks.verifyPassword.mockReset();
   mocks.verifyCode.mockReset();
@@ -148,21 +157,81 @@ it("revokes tutor session access while retaining historical identity links", asy
   ).toMatchObject({ role: "VIEWER", tutorId: null });
 });
 
-it("allows suspended 2FA users to authenticate for appeal only after a valid emailed code", async () => {
+it("allows suspended 2FA users to authenticate for appeal only with a valid signed pending cookie and emailed code", async () => {
+  const now = Date.now();
+  const cookie = serializePendingTwoFactorCookie({
+    userId: "suspended",
+    sessionVersion: 2,
+    codeRowId: "row-1",
+    issuedAt: now,
+    expiresAt: now + 10 * 60_000,
+    resendCount: 0,
+  });
   mocks.findUser.mockResolvedValue({
     id: "suspended",
     email: "suspended@example.test",
     twoFactorEnabled: true,
+    sessionVersion: 2,
     suspendedAt: new Date(),
   });
   mocks.verifyCode.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-  const input = { intent: "login_2fa", userId: "suspended", code: "ABCDE" };
-  const request = new Request("http://localhost/api/auth/callback/credentials");
-  expect(await mocks.authorize!(input, request)).toBeNull();
-  expect(await mocks.authorize!(input, request)).toMatchObject({
+  const input = { intent: "login_2fa", code: "1234" };
+  const requestWithCookie = new Request(
+    "http://localhost/api/auth/callback/credentials",
+    { headers: { cookie: `${PENDING_2FA_COOKIE}=${encodeURIComponent(cookie)}` } },
+  );
+  // Missing signed cookie is rejected even if a client tries to forge userId.
+  expect(
+    await mocks.authorize!(
+      { intent: "login_2fa", userId: "suspended", code: "1234" },
+      new Request("http://localhost/api/auth/callback/credentials"),
+    ),
+  ).toBeNull();
+  expect(mocks.verifyCode).not.toHaveBeenCalled();
+
+  expect(await mocks.authorize!(input, requestWithCookie)).toBeNull();
+  expect(await mocks.authorize!(input, requestWithCookie)).toMatchObject({
     id: "suspended",
+    sessionVersion: 2,
   });
   expect(mocks.verifyCode).toHaveBeenCalledTimes(2);
+  expect(mocks.verifyCode).toHaveBeenCalledWith("suspended", "1234", "row-1");
+});
+
+it("rejects login_2fa when sessionVersion rotated after the pending cookie was issued", async () => {
+  const now = Date.now();
+  const cookie = serializePendingTwoFactorCookie({
+    userId: "user-1",
+    sessionVersion: 1,
+    codeRowId: "row-2",
+    issuedAt: now,
+    expiresAt: now + 10 * 60_000,
+    resendCount: 0,
+  });
+  mocks.findUser.mockResolvedValue({
+    id: "user-1",
+    email: "user-1@example.test",
+    twoFactorEnabled: true,
+    sessionVersion: 2,
+  });
+  const request = new Request("http://localhost/api/auth/callback/credentials", {
+    headers: { cookie: `${PENDING_2FA_COOKIE}=${encodeURIComponent(cookie)}` },
+  });
+  expect(await mocks.authorize!({ intent: "login_2fa", code: "1234" }, request)).toBeNull();
+  expect(mocks.verifyCode).not.toHaveBeenCalled();
+});
+
+it("rejects passwords exceeding PASSWORD_MAX_LENGTH in credentialsSchema before verifySigninPassword", async () => {
+  expect(
+    await mocks.authorize!(
+      {
+        identifier: "user@example.test",
+        password: "p".repeat(PASSWORD_MAX_LENGTH + 1),
+      },
+      new Request("http://localhost"),
+    ),
+  ).toBeNull();
+  expect(mocks.verifyPassword).not.toHaveBeenCalled();
 });
 
 it("does not let a suspended 2FA user bypass the emailed code with a password-only POST", async () => {

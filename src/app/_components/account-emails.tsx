@@ -24,21 +24,40 @@ import {
 export function AccountEmails() {
   const t = useTranslations("accountEmails");
   const primary = useTranslations("emailChange");
+  const recovery = useTranslations("participantRecovery");
+  const ui = useTranslations("uiPatterns");
   const router = useRouter();
   const utils = api.useUtils();
   const settings = api.account.emailSettings.useQuery();
+  const denied = useSessionAccessDenied(settings);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [selected, setSelected] = useState("");
   const [code, setCode] = useState("");
   const [notice, setNotice] = useState("");
-  const refresh = async () => {
-    await Promise.all([
-      utils.account.emailSettings.invalidate(),
-      utils.account.me.invalidate(),
-      utils.tutor.myProfile.invalidate(),
-    ]);
-    router.refresh();
+  const [committed, setCommitted] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshSaved = async () => {
+    setRefreshing(true);
+    try {
+      const result = await settings.refetch({ throwOnError: true });
+      if (!result.data || !result.isSuccess)
+        throw new Error("Email settings refresh failed");
+      void Promise.allSettled([
+        utils.account.me.invalidate(),
+        utils.tutor.myProfile.invalidate(),
+      ]);
+      router.refresh();
+      setCommitted(false);
+      setRefreshFailed(false);
+      return true;
+    } catch {
+      setRefreshFailed(true);
+      return false;
+    } finally {
+      setRefreshing(false);
+    }
   };
   const request = api.account.requestSecondaryEmail.useMutation({
     onSuccess: async (_, input) => {
@@ -47,7 +66,8 @@ export function AccountEmails() {
       setEmail("");
       setPassword("");
       setNotice(t("sent"));
-      await refresh();
+      setCommitted(true);
+      await refreshSaved();
     },
   });
   const confirm = api.account.confirmSecondaryEmail.useMutation({
@@ -55,7 +75,8 @@ export function AccountEmails() {
       setSelected("");
       setCode("");
       setNotice(t("verifiedNotice"));
-      await refresh();
+      setCommitted(true);
+      await refreshSaved();
     },
   });
   const manage = api.account.manageSecondaryEmail.useMutation({
@@ -64,12 +85,48 @@ export function AccountEmails() {
       setSelected("");
       setCode("");
       setNotice(t("saved"));
-      await refresh();
+      setCommitted(true);
+      await refreshSaved();
     },
   });
-  const busy = request.isPending || confirm.isPending || manage.isPending;
-  const error =
-    request.error ?? confirm.error ?? manage.error ?? settings.error;
+  const retry = () => {
+    if (committed) void refreshSaved();
+    else void settings.refetch();
+  };
+  const feedback = (
+    <QueryFeedback
+      hasData={!!settings.data}
+      loading={!settings.data && !settings.error}
+      error={!!settings.error && !committed}
+      retrying={settings.isFetching}
+      loadingTitle={recovery("loading")}
+      errorTitle={recovery(settings.data ? "refreshFailed" : "loadFailed")}
+      retryLabel={ui("retry")}
+      onRetry={retry}
+    />
+  );
+  if (denied)
+    return (
+      <StatePanel
+        kind="denied"
+        title={recovery("accessDenied")}
+        action={
+          <Button onClick={retry} disabled={settings.isFetching || refreshing}>
+            {ui("retry")}
+          </Button>
+        }
+      />
+    );
+  if (!settings.data) return feedback;
+  const busy =
+    request.isPending ||
+    confirm.isPending ||
+    manage.isPending ||
+    committed ||
+    refreshing ||
+    refreshFailed ||
+    !!settings.error;
+  const error = request.error ?? confirm.error ?? manage.error;
   const clear = () => {
     request.reset();
     confirm.reset();
@@ -91,9 +148,8 @@ export function AccountEmails() {
         <p className="muted mt-1 text-sm">{t("help")}</p>
       </div>
       <div className="space-y-5 p-5 sm:p-6">
-        {settings.isLoading && <p className="muted">{t("loading")}</p>}
-        {data && (
-          <>
+        {feedback}
+        <>
             <p className="muted text-sm">{t("optional")}</p>
             {!data.secondaryEmailBindingEnabled && (
               <p
@@ -282,8 +338,7 @@ export function AccountEmails() {
                 </div>
               </form>
             )}
-          </>
-        )}
+        </>
         {/* Primary replacement has independent password/mailbox proof and does
          * not depend on the optional secondary-address binding gate. */}
         <DisclosureSection title={primary("title")} lifetime="retained">
@@ -293,6 +348,19 @@ export function AccountEmails() {
           <p role="status" className="text-sm text-green-700">
             {notice}
           </p>
+        )}
+        {refreshFailed && (
+          <InlineNotice
+            tone="warning"
+            announcement="alert"
+            action={
+              <Button disabled={refreshing} onClick={() => void refreshSaved()}>
+                {ui("retry")}
+              </Button>
+            }
+          >
+            {recovery("refreshFailed")}
+          </InlineNotice>
         )}
         {error && (
           <p

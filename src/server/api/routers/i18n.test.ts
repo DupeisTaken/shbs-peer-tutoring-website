@@ -238,4 +238,14 @@ describe("language publishing", () => {
       admin().i18n.setLanguageEnabled({ code: "en", enabled: false }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
+
+  it("blocks reordering arbitrary unknown language codes without creating rows", async () => {
+    await db.user.update({ where: { id: adminSession.user.id }, data: { role: "HEAD" } });
+    await expect(
+      admin().i18n.reorderLanguages({ codes: ["en", "arbitrary-code"] }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(
+      await db.language.findUnique({ where: { code: "arbitrary-code" } }),
+    ).toBeNull();
+  });
 });

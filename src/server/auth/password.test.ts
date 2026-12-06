@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 
 import {
   hashPassword,
@@ -25,4 +26,11 @@ it("rejects malformed stored hashes without throwing", async () => {
     expect(verifyPassword("Password123!", invalid)).toBe(false);
     expect(await verifyPasswordAsync("Password123!", invalid)).toBe(false);
   }
+});
+
+it("rejects oversized passwords exceeding PASSWORD_MAX_LENGTH before scrypt", async () => {
+  const stored = hashPassword("Password123!");
+  const oversized = "x".repeat(PASSWORD_MAX_LENGTH + 1);
+  expect(verifyPassword(oversized, stored)).toBe(false);
+  expect(await verifyPasswordAsync(oversized, stored)).toBe(false);
 });

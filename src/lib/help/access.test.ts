@@ -15,6 +15,23 @@ describe("help audiences follow live, independent account capabilities", () => {
       downloadableAudiences: ["public"],
       canDownload: false,
     });
+    expect(
+      helpAccess({ role: "HEAD", recoveryVoidedAt: new Date() }),
+    ).toEqual({
+      audiences: ["public"],
+      downloadableAudiences: ["public"],
+      canDownload: false,
+    });
+    expect(
+      helpAccess({ role: "HEAD", historyAccessRevision: 2 }, true, 1),
+    ).toEqual({
+      audiences: ["public"],
+      downloadableAudiences: ["public"],
+      canDownload: false,
+    });
+    expect(
+      helpAccess({ role: "HEAD", historyAccessRevision: 2 }, true, 2).audiences,
+    ).toContain("head");
   });
 
   it("keeps account recovery readable during suspension without workspaces or staff downloads", () => {

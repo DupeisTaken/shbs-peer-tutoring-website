@@ -59,6 +59,7 @@ import {
   setStudentRequestInvalidity,
 } from "~/server/request-invalidity";
 import * as transactions from "~/server/transactions";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 
 const email = "recipient@example.test";
 const password = "Existing-password-268!";
@@ -81,6 +82,7 @@ const code = () => {
   return value;
 };
 beforeEach(async () => {
+  resetRateLimitsForTest();
   const url = new URL(process.env.DATABASE_URL!);
   if (
     !["localhost", "127.0.0.1"].includes(url.hostname) ||

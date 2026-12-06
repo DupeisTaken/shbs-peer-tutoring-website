@@ -6,6 +6,8 @@ export type HelpAccessAccount = {
   role: string;
   suspendedAt?: Date | null;
   mergedIntoId?: string | null;
+  recoveryVoidedAt?: Date | null;
+  historyAccessRevision?: number;
   tutorAccessRevoked?: boolean;
   tutor?: { status: string } | null;
   crewStatus?: string | null;
@@ -45,9 +47,16 @@ const ALL_AUDIENCES: readonly HelpAudience[] = [
 export function helpAccess(
   account: HelpAccessAccount | null,
   crewEnabled = true,
+  sessionHistoryAccessRevision?: number,
 ): HelpAccess {
   const audiences: HelpAudience[] = ["public"];
-  if (!account || account.mergedIntoId)
+  if (
+    !account ||
+    account.mergedIntoId ||
+    account.recoveryVoidedAt ||
+    (sessionHistoryAccessRevision !== undefined &&
+      (account.historyAccessRevision ?? 0) !== sessionHistoryAccessRevision)
+  )
     return {
       audiences,
       downloadableAudiences: [...audiences],

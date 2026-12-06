@@ -1,14 +1,39 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type * as TwoFactorModule from "~/server/auth/two-factor";
+import {
+  PENDING_2FA_COOKIE,
+  PENDING_2FA_MAX_RESENDS,
+  parsePendingTwoFactorCookie,
+  serializePendingTwoFactorCookie,
+} from "~/server/auth/pending-two-factor";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+
 const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
   candidate: vi.fn(),
   verify: vi.fn(),
   issue: vi.fn(),
+  headers: new Headers(),
+  cookies: new Map<string, string>(),
+  setCookie: vi.fn(),
   getTranslations: vi.fn(async () => (key: string) => key),
 }));
 vi.mock("~/server/auth", () => ({ signIn: mocks.signIn }));
 vi.mock("~/server/db", () => ({ db: {} }));
-vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
+vi.mock("next/headers", () => ({
+  headers: async () => mocks.headers,
+  cookies: async () => ({
+    get: (name: string) => {
+      const value = mocks.cookies.get(name);
+      return value !== undefined ? { name, value } : undefined;
+    },
+    set: (name: string, value: string, options?: unknown) => {
+      mocks.setCookie(name, value, options);
+      if (!value) mocks.cookies.delete(name);
+      else mocks.cookies.set(name, value);
+    },
+  }),
+}));
 vi.mock("next-intl/server", () => ({
   getTranslations: mocks.getTranslations,
 }));
@@ -19,20 +44,54 @@ vi.mock("~/server/auth/credentials", () => ({
   findSigninTwoFactorUser: mocks.candidate,
   verifySigninPassword: mocks.verify,
 }));
-vi.mock("~/server/auth/two-factor", () => ({ issueLoginCode: mocks.issue }));
+vi.mock("~/server/auth/two-factor", async (importOriginal) => {
+  const actual = await importOriginal<typeof TwoFactorModule>();
+  return {
+    LoginTwoFactorExpiredError: actual.LoginTwoFactorExpiredError,
+    issueLoginCode: mocks.issue,
+  };
+});
 vi.mock("~/server/email/sender", () => ({
   isEmailDeliveryAvailable: () => true,
 }));
+import { LoginTwoFactorExpiredError } from "~/server/auth/two-factor";
 import { signInAction } from "./actions";
+
+const originalTrustProxy = process.env.SIGNUP_TRUST_PROXY;
+
+function seedPendingCookie(overrides?: Partial<Parameters<typeof serializePendingTwoFactorCookie>[0]>) {
+  const now = Date.now();
+  const raw = serializePendingTwoFactorCookie({
+    userId: "synthetic",
+    sessionVersion: 1,
+    codeRowId: "row-1",
+    issuedAt: now,
+    expiresAt: now + 10 * 60_000,
+    resendCount: 0,
+    ...overrides,
+  });
+  mocks.cookies.set(PENDING_2FA_COOKIE, raw);
+  return raw;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest();
+  mocks.headers = new Headers();
+  mocks.cookies.clear();
   mocks.candidate.mockResolvedValue(null);
   mocks.signIn.mockRejectedValue(new Error("NEXT_REDIRECT"));
+});
+
+afterEach(() => {
+  if (originalTrustProxy === undefined) delete process.env.SIGNUP_TRUST_PROXY;
+  else process.env.SIGNUP_TRUST_PROXY = originalTrustProxy;
 });
 
 it.each(["password", "code"])(
   "retains query and fragment on the %s step",
   async (step) => {
+    if (step === "code") seedPendingCookie();
     const form = new FormData();
     form.set("step", step);
     form.set("callbackUrl", "/admin/approvals?request=one#details");
@@ -50,6 +109,7 @@ it.each(["password", "code"])(
 it.each(["password", "code"])(
   "rejects a tampered callback on the %s step",
   async (step) => {
+    if (step === "code") seedPendingCookie();
     const form = new FormData();
     form.set("step", step);
     form.set("callbackUrl", "//evil.example");
@@ -62,31 +122,132 @@ it.each(["password", "code"])(
     );
   },
 );
-it("issues a code before redirecting and preserves the destination on completion", async () => {
+it("sets the signed pending 2FA cookie on password verify, completes without client userId, and clears the cookie on redirect", async () => {
   mocks.candidate.mockResolvedValue({ twoFactorEnabled: true });
   mocks.verify.mockResolvedValue({
     ok: true,
     user: { id: "synthetic", sessionVersion: 1 },
   });
-  mocks.issue.mockResolvedValue({ email: "synthetic@example.test" });
+  mocks.issue.mockResolvedValue({
+    email: "synthetic@example.test",
+    codeRowId: "row-issued",
+    expiresAt: new Date(Date.now() + 10 * 60_000),
+  });
   const form = new FormData();
   form.set("step", "password");
   form.set("callbackUrl", "/messages");
   const state = await signInAction({ step: "password" }, form);
-  expect(state.step).toBe("code");
+  expect(state).toEqual({
+    step: "code",
+    email: "s********@example.test",
+    resendsRemaining: PENDING_2FA_MAX_RESENDS,
+  });
   expect(mocks.signIn).not.toHaveBeenCalled();
+
+  const stored = parsePendingTwoFactorCookie(mocks.cookies.get(PENDING_2FA_COOKIE));
+  expect(stored).toMatchObject({
+    userId: "synthetic",
+    sessionVersion: 1,
+    codeRowId: "row-issued",
+    resendCount: 0,
+  });
+
   form.set("step", "code");
-  form.set("code", "AB234");
+  form.set("code", "0123");
   await expect(signInAction(state, form)).rejects.toThrow("NEXT_REDIRECT");
-  expect(mocks.signIn).toHaveBeenCalledWith(
-    "credentials",
-    expect.objectContaining({
-      userId: "synthetic",
-      code: "AB234",
-      redirectTo: "/messages",
-    }),
-  );
+  expect(mocks.signIn).toHaveBeenCalledWith("credentials", {
+    intent: "login_2fa",
+    code: "0123",
+    redirectTo: "/messages",
+  });
+  expect(mocks.cookies.has(PENDING_2FA_COOKIE)).toBe(false);
   expect(mocks.getTranslations).not.toHaveBeenCalled();
+});
+
+it("returns to password step when pending 2FA cookie is missing or expired", async () => {
+  const form = new FormData();
+  form.set("step", "code");
+  form.set("code", "1234");
+  const state = await signInAction({ step: "code", email: "s***@example.test" }, form);
+  expect(state).toEqual({ step: "password", error: "twoFactor.expired" });
+  expect(mocks.signIn).not.toHaveBeenCalled();
+});
+
+it("rotates the signed cookie on resend, enforces cooldown and max resends, and resets on expired challenge", async () => {
+  seedPendingCookie({ codeRowId: "row-1", resendCount: 0 });
+  mocks.issue.mockResolvedValueOnce({
+    email: "synthetic@example.test",
+    codeRowId: "row-2",
+    expiresAt: new Date(Date.now() + 10 * 60_000),
+  });
+  const form = new FormData();
+  form.set("step", "resend");
+  const resent = await signInAction({ step: "code", email: "s********@example.test" }, form);
+  expect(resent).toMatchObject({
+    step: "code",
+    email: "s********@example.test",
+    notice: "twoFactor.resent",
+    resendsRemaining: PENDING_2FA_MAX_RESENDS - 1,
+    resendCooldownSeconds: 30,
+  });
+  expect(mocks.issue).toHaveBeenCalledWith(
+    "synthetic",
+    1,
+    expect.objectContaining({ expectedCodeRowId: "row-1" }),
+  );
+  expect(parsePendingTwoFactorCookie(mocks.cookies.get(PENDING_2FA_COOKIE))).toMatchObject({
+    codeRowId: "row-2",
+    resendCount: 1,
+  });
+
+  // Immediate second resend hits the cooldown rate limit.
+  const throttled = await signInAction(resent, form);
+  expect(throttled).toMatchObject({
+    step: "code",
+    error: "twoFactor.resendCooldownError",
+  });
+  expect(mocks.issue).toHaveBeenCalledTimes(1);
+
+  // Exhausted resend cap blocks without calling issueLoginCode.
+  resetRateLimitsForTest();
+  seedPendingCookie({ codeRowId: "row-2", resendCount: PENDING_2FA_MAX_RESENDS });
+  const capped = await signInAction(resent, form);
+  expect(capped).toEqual({
+    step: "code",
+    email: "s********@example.test",
+    error: "twoFactor.resendLimitReached",
+    resendsRemaining: 0,
+  });
+
+  // Expired/superseded DB challenge clears cookie and returns to password step.
+  resetRateLimitsForTest();
+  seedPendingCookie({ codeRowId: "row-stale", resendCount: 0 });
+  mocks.issue.mockRejectedValueOnce(new LoginTwoFactorExpiredError("expired"));
+  const expired = await signInAction(resent, form);
+  expect(expired).toEqual({ step: "password", error: "twoFactor.expired" });
+  expect(mocks.cookies.has(PENDING_2FA_COOKIE)).toBe(false);
+});
+
+it("uses trustedClientIp instead of spoofable forwarded headers for 2FA password checks", async () => {
+  delete process.env.SIGNUP_TRUST_PROXY;
+  mocks.headers = new Headers({
+    "x-forwarded-for": "198.51.100.1",
+    "x-real-ip": "198.51.100.2",
+    "x-signup-client-ip": "192.0.2.9",
+  });
+  mocks.candidate.mockResolvedValue({ twoFactorEnabled: true });
+  mocks.verify.mockResolvedValue({ ok: false, reason: "invalid" });
+
+  const form = new FormData();
+  form.set("step", "password");
+  form.set("identifier", "student@example.test");
+  form.set("password", "wrong");
+  await signInAction({ step: "password" }, form);
+  expect(mocks.verify).toHaveBeenLastCalledWith("student@example.test", "wrong", "unknown");
+
+  process.env.SIGNUP_TRUST_PROXY = "true";
+  await signInAction({ step: "password" }, form);
+  expect(mocks.verify).toHaveBeenLastCalledWith("student@example.test", "wrong", "192.0.2.9");
 });
 
 it("loads auth translations lazily only when returning an error state", async () => {

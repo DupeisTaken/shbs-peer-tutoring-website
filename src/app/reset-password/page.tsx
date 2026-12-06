@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import {
   PublicFormPage,
   PublicFormCard,
@@ -9,8 +10,13 @@ import { getTranslations } from "next-intl/server";
 import { pageMetadata } from "~/server/branding-metadata";
 import { ResetPasswordForm } from "./reset-password-form";
 
-export async function generateMetadata() {
-  return pageMetadata("auth.reset.title");
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    ...(await pageMetadata("auth.reset.title")),
+    robots: { index: false, follow: false },
+    // The URL carries a password-reset capability token; never forward it as a referrer.
+    referrer: "no-referrer",
+  };
 }
 
 export default async function ResetPasswordPage({

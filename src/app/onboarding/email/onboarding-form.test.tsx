@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
@@ -24,10 +24,25 @@ it.each(["en", "zh"])("explains mailbox proof and sends only the setup request i
   expect(send).toHaveBeenCalledOnce();
 });
 
-it("explains delivery failure and leaves a retry action available", async () => {
-  send.mockResolvedValue({ sent: false });
+it("explains delivery failure and rate-limit cooldown with accessible contrast", async () => {
+  send.mockResolvedValueOnce({ sent: false }).mockResolvedValueOnce({
+    sent: false,
+    reason: "rate_limited",
+    retryAfterSeconds: 42,
+  });
   render(<NextIntlClientProvider locale="en" messages={en}><OnboardingForm defaultEmail="owner@example.test" /></NextIntlClientProvider>);
-  fireEvent.submit(screen.getByRole("button", { name: en.auth.onboarding.sendLink }).closest("form")!);
-  expect((await screen.findByRole("alert")).textContent).toBe(en.auth.onboarding.linkFailed);
+  const form = screen.getByRole("button", { name: en.auth.onboarding.sendLink }).closest("form")!;
+  fireEvent.submit(form);
+  const failedAlert = await screen.findByRole("alert");
+  expect(failedAlert.textContent).toBe(en.auth.onboarding.linkFailed);
+  expect(failedAlert.className).toContain("text-red-700");
   expect(screen.getByRole<HTMLButtonElement>("button", { name: en.auth.onboarding.sendLink }).disabled).toBe(false);
+
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.auth.onboarding.rateLimited.replace("{seconds}", "42"),
+    ),
+  );
+  expect(screen.getByRole("alert").className).toContain("text-red-700");
 });

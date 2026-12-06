@@ -278,7 +278,7 @@ it("moves the current RoomCard once while retaining its open blocked-period draf
     within(science).getByRole("button", { name: en.admin.rooms.addPeriod }),
   );
   const reason =
-    within(science).getByLabelText<HTMLTextAreaElement>("Reason (optional)");
+    within(science).getByLabelText<HTMLTextAreaElement>("Reason");
   fireEvent.change(reason, {
     target: { value: "Keep this independent room draft" },
   });
@@ -293,7 +293,7 @@ it("moves the current RoomCard once while retaining its open blocked-period draf
       .map((node) => node.getAttribute("aria-label")),
   ).toEqual(["Library", "Science room"]);
   expect(screen.getByRole("article", { name: "Science room" })).toBe(science);
-  expect(within(science).getByLabelText("Reason (optional)")).toBe(reason);
+  expect(within(science).getByLabelText("Reason")).toBe(reason);
   expect(reason.value).toBe("Keep this independent room draft");
   expect(document.activeElement).toBe(
     within(science).getByRole("button", {
@@ -392,7 +392,7 @@ it("edits an existing midnight-ending block without losing fields", async () => 
   fireEvent.change(screen.getByLabelText("Start time"), {
     target: { value: "22:00" },
   });
-  fireEvent.change(screen.getByLabelText("Reason (optional)"), {
+  fireEvent.change(screen.getByLabelText("Reason"), {
     target: { value: "  New maintenance time  " },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save blocked period" }));
@@ -433,13 +433,13 @@ it("retains an invalid or conflicting draft and only sends a valid corrected ran
   fireEvent.change(screen.getByLabelText("End time"), {
     target: { value: "13:00" },
   });
-  fireEvent.change(screen.getByLabelText("Reason (optional)"), {
+  fireEvent.change(screen.getByLabelText("Reason"), {
     target: { value: "Keep my draft" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Save blocked period" }));
   expect(screen.getByRole("alert").textContent).toContain("overlaps");
   expect(
-    screen.getByLabelText<HTMLInputElement>("Reason (optional)").value,
+    screen.getByLabelText<HTMLInputElement>("Reason").value,
   ).toBe("Keep my draft");
   expect(mocks.calls).toEqual([
     {
@@ -486,7 +486,7 @@ it("labels coordinator requests and shows the review link without reporting a li
   fireEvent.click(
     screen.getByRole("button", { name: "Request edit: Monday 23:00" }),
   );
-  fireEvent.change(screen.getByLabelText("Reason (optional)"), {
+  fireEvent.change(screen.getByLabelText("Reason"), {
     target: { value: "Proposed reason" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Submit request" }));

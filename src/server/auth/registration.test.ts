@@ -24,6 +24,7 @@ import {
   type RegistrationKind,
 } from "~/lib/registration-kind";
 import { setApplicationInvalidity } from "~/server/request-invalidity";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 let ip = 0;
 
@@ -59,6 +60,7 @@ const publicCaller = () =>
     session: null,
   });
 beforeEach(async () => {
+  resetRateLimitsForTest();
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw Error("Dedicated local test database required");
@@ -309,9 +311,11 @@ it.each([
     expect(inviteMail.presentation?.action?.url).toContain(
       `/register?code=${issued.code}`,
     );
-    expect(
-      await client.registration.check({ code: issued.code }),
-    ).toMatchObject({ kind, emailVerified: false });
+    const checked = await client.registration.check({ code: issued.code });
+    expect(checked).toEqual({ ok: true, emailVerified: false });
+    expect(checked).not.toHaveProperty("kind");
+    expect(checked).not.toHaveProperty("boundEmail");
+    expect(checked).not.toHaveProperty("firstName");
     await expect(
       client.registration.complete({
         code: issued.code,
@@ -561,7 +565,10 @@ it.each(REGISTRATION_KINDS)(
     const row = await verified(kind);
     const attacker = publicCaller();
     const inspected = await attacker.registration.check({ code: row.code });
+    expect(inspected).toEqual({ ok: true, emailVerified: true });
     expect(inspected).not.toHaveProperty("completionProof");
+    expect(inspected).not.toHaveProperty("kind");
+    expect(inspected).not.toHaveProperty("pendingEmail");
     await expect(
       attacker.registration.complete({
         code: row.code,
