@@ -1,0 +1,413 @@
+import type { Session } from "next-auth";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { db as database } from "~/server/db";
+import type * as TransactionsModule from "~/server/transactions";
+import type * as UsernameModule from "~/server/auth/username";
+import type * as UsernameNamespaceModule from "~/server/auth/username-namespace";
+import type { DomainDb } from "~/server/transactions";
+
+vi.mock("~/server/auth", () => ({ auth: async () => null }));
+vi.mock("~/server/db", () => ({ db: {} }));
+
+const lockOrder: string[] = [];
+
+vi.mock("~/server/transactions", async (importOriginal) => {
+  const actual = await importOriginal<typeof TransactionsModule>();
+  return {
+    ...actual,
+    inTransaction: async <T>(
+      client: DomainDb,
+      work: (tx: DomainDb) => Promise<T>,
+    ) => work(client),
+    lockEntity: vi.fn().mockImplementation(async (_tx: unknown, key: string) => {
+      lockOrder.push(`entity:${key}`);
+    }),
+  };
+});
+
+vi.mock("~/server/auth/username", async (importOriginal) => {
+  const actual = await importOriginal<typeof UsernameModule>();
+  return {
+    ...actual,
+    lockUsernameNamespace: vi.fn().mockImplementation(async () => {
+      lockOrder.push("username-namespace");
+    }),
+  };
+});
+
+vi.mock("~/server/auth/username-namespace", async (importOriginal) => {
+  const actual = await importOriginal<typeof UsernameNamespaceModule>();
+  return {
+    ...actual,
+    lockUsernameNamespace: vi.fn().mockImplementation(async () => {
+      lockOrder.push("username-namespace");
+    }),
+  };
+});
+
+import { createCaller } from "~/server/api/root";
+import { isIdentityApprovalOperation } from "~/server/api/routers/approval";
+import { buildNavSections } from "~/app/_components/admin-nav";
+import { deleteAccount } from "~/server/delete-account";
+import { updateAccountUsername } from "~/server/account-username";
+import { DEFAULT_FEATURES, type Features } from "~/server/program/features";
+
+const allFeatures: Features = { ...DEFAULT_FEATURES };
+
+function makeSession(role: Session["role"] = "ADMIN", id = "c000000000000000000000911"): Session {
+  return {
+    user: { id, name: "Actor", email: "actor@example.test" },
+    role,
+    tutorId: null,
+    historyAccessRevision: 1,
+    expires: "2099-01-01",
+  };
+}
+
+function activeActor(role: Session["role"] = "ADMIN", id = "c000000000000000000000911") {
+  return {
+    id,
+    role,
+    name: "Actor",
+    username: "actor",
+    email: "actor@example.test",
+    tutorId: null,
+    studentId: null,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null as Date | null,
+    historyAccessRevision: 1,
+    schoolDeparture: null,
+    crewStatus: null,
+    canTranslate: false,
+    tutorAccessRevoked: false,
+    passwordHash: null,
+  };
+}
+
+beforeEach(() => {
+  lockOrder.length = 0;
+  vi.clearAllMocks();
+});
+
+describe("Issue #911 governance & compliance guards", () => {
+  it("marks admin.updateRoomAvailability as an identity approval operation", () => {
+    expect(isIdentityApprovalOperation("admin.updateRoomAvailability")).toBe(true);
+  });
+
+  it("hides /admin/academic-corrections from Viewers while preserving /admin/program adminOnly (#928)", () => {
+    const t = (key: string) => key;
+    const hrefsFor = (role: string) =>
+      buildNavSections({ role, features: allFeatures, t }).flatMap((s) =>
+        s.items.map((i) => i.href),
+      );
+    expect(hrefsFor("VIEWER")).not.toContain("/admin/academic-corrections");
+    expect(hrefsFor("COORDINATOR")).toContain("/admin/academic-corrections");
+    expect(hrefsFor("ADMIN")).toContain("/admin/academic-corrections");
+    expect(hrefsFor("HEAD")).toContain("/admin/academic-corrections");
+    // Product decision boundary (#928): /admin/program stays adminOnly for now.
+    expect(hrefsFor("COORDINATOR")).not.toContain("/admin/program");
+    expect(hrefsFor("ADMIN")).toContain("/admin/program");
+  });
+
+  it("acquires username-namespace before program:profile-policy in program.setProfilePolicy", async () => {
+    const actor = activeActor("ADMIN");
+    const policy = {
+      requireLatinNames: true,
+      requireLatinLegalNames: false,
+      usePreferredNames: true,
+      showAlternateNames: true,
+      offeredGrades: [9, 10, 11, 12],
+    };
+    const dbMock = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue(actor),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      tutor: { findMany: vi.fn().mockResolvedValue([]) },
+      tutee: { findMany: vi.fn().mockResolvedValue([]) },
+      programSettings: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "program",
+          ...policy,
+          nameFieldPolicy: null,
+          nameFieldsVersion: 1,
+        }),
+        upsert: vi.fn().mockResolvedValue({ id: "program", ...policy }),
+      },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "a1" }) },
+      $executeRaw: vi.fn().mockImplementation(async () => {
+        lockOrder.push("table-lock");
+        return 0;
+      }),
+      $queryRaw: vi.fn().mockResolvedValue([]),
+    };
+    const caller = createCaller({
+      db: dbMock as unknown as typeof database,
+      headers: new Headers(),
+      session: makeSession("ADMIN"),
+    });
+    await caller.program.setProfilePolicy({
+      ...policy,
+      expectedPolicy: policy,
+    });
+    const nsIdx = lockOrder.indexOf("username-namespace");
+    const policyIdx = lockOrder.indexOf("entity:program:profile-policy");
+    const tableIdx = lockOrder.indexOf("table-lock");
+    expect(nsIdx).toBeGreaterThanOrEqual(0);
+    expect(policyIdx).toBeGreaterThan(nsIdx);
+    expect(tableIdx).toBeGreaterThan(policyIdx);
+  });
+
+  it("restricts admin.auditFilterOptions User enumeration for masked observers", async () => {
+    const viewer = activeActor("VIEWER");
+    const findManyUsers = vi
+      .fn()
+      .mockResolvedValue([{ id: "u-audit", name: "Audit Actor", username: "auditactor" }]);
+    const dbMock = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue(viewer),
+        findMany: findManyUsers,
+      },
+      auditLog: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([{ userId: "u-audit", userName: "Audit Actor" }])
+          .mockResolvedValueOnce([{ operation: "admin.updateRoom" }])
+          .mockResolvedValueOnce([{ entity: "Room" }]),
+      },
+    };
+    const caller = createCaller({
+      db: dbMock as unknown as typeof database,
+      headers: new Headers(),
+      session: makeSession("VIEWER"),
+    });
+    const options = await caller.admin.auditFilterOptions();
+    expect(findManyUsers).toHaveBeenCalledWith({
+      where: { id: { in: ["u-audit"] } },
+      select: { id: true, name: true, username: true },
+      orderBy: { name: "asc" },
+    });
+    expect(options.users).toEqual([
+      { id: "u-audit", label: "Audit Actor", username: "auditactor", former: false },
+    ]);
+  });
+
+  it("locks program:period in admin.createAdjustment before reading active period", async () => {
+    const actor = activeActor("ADMIN");
+    const dbMock = {
+      user: { findUnique: vi.fn().mockResolvedValue(actor) },
+      programFeature: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([{ key: "SERVICE_HOURS", enabled: true }]),
+      },
+      term: {
+        findFirst: vi.fn().mockImplementation(async () => {
+          lockOrder.push("read-active-period");
+          return { schoolYear: "26-27", quarter: "Q2", active: true };
+        }),
+      },
+      serviceHourAdjustment: {
+        create: vi.fn().mockResolvedValue({ id: "adj-1" }),
+      },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "a1" }) },
+    };
+    const caller = createCaller({
+      db: dbMock as unknown as typeof database,
+      headers: new Headers(),
+      session: makeSession("ADMIN"),
+    });
+    await caller.admin.createAdjustment({
+      tutorId: "c000000000000000000000912",
+      month: "2026-11",
+      type: "EXTRA",
+      amount: 1,
+      reason: "Test",
+    });
+    const periodLockIdx = lockOrder.indexOf("entity:program:period");
+    const readPeriodIdx = lockOrder.indexOf("read-active-period");
+    expect(periodLockIdx).toBeGreaterThanOrEqual(0);
+    expect(readPeriodIdx).toBeGreaterThan(periodLockIdx);
+  });
+
+  it("enforces CREW feature and school participation in admin.setCrewStatus when activating", async () => {
+    const actor = activeActor("ADMIN");
+    const targetId = "c000000000000000000000913";
+    const dbDisabled = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue(actor),
+        update: vi.fn(),
+      },
+      programFeature: {
+        findMany: vi.fn().mockResolvedValue([{ key: "CREW", enabled: false }]),
+      },
+      schoolDeparture: { findUnique: vi.fn().mockResolvedValue(null) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "a1" }) },
+    };
+    const callerDisabled = createCaller({
+      db: dbDisabled as unknown as typeof database,
+      headers: new Headers(),
+      session: makeSession("ADMIN"),
+    });
+    await expect(
+      callerDisabled.admin.setCrewStatus({ userId: targetId, status: "ACTIVE" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(dbDisabled.user.update).not.toHaveBeenCalled();
+
+    const dbDeparted = {
+      ...dbDisabled,
+      programFeature: {
+        findMany: vi.fn().mockResolvedValue([{ key: "CREW", enabled: true }]),
+      },
+      schoolDeparture: {
+        findUnique: vi.fn().mockResolvedValue({ reason: "GRADUATED" }),
+      },
+    };
+    const callerDeparted = createCaller({
+      db: dbDeparted as unknown as typeof database,
+      headers: new Headers(),
+      session: makeSession("ADMIN"),
+    });
+    await expect(
+      callerDeparted.admin.setCrewStatus({ userId: targetId, status: "ACTIVE" }),
+    ).rejects.toThrow(/School departure/i);
+    expect(dbDeparted.user.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects recoveryVoidedAt actors in deleteAccount and updateAccountUsername", async () => {
+    const voidedActor = { ...activeActor("ADMIN"), recoveryVoidedAt: new Date() };
+    const dbMock = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue(voidedActor),
+      },
+      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: vi.fn().mockResolvedValue([]),
+    } as unknown as DomainDb;
+
+    await expect(
+      deleteAccount(dbMock, voidedActor.id, {
+        userId: "c000000000000000000000914",
+        fingerprint: "a".repeat(64),
+        confirmPassword: "Password123!",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await expect(
+      updateAccountUsername(dbMock, voidedActor.id, {
+        userId: "c000000000000000000000914",
+        username: "newuser",
+        expectedProfileVersion: 1,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("enforces delete-account invariants and lock ordering in admin.deleteCrewMember", async () => {
+    const actor = activeActor("ADMIN");
+    const targetId = "c000000000000000000000915";
+    const studentActionDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
+    const personUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const userDelete = vi.fn().mockResolvedValue({ id: targetId });
+    const baseDb = (overrides?: {
+      studentOwnership?: number;
+      unconfirmedIntake?: number;
+      personReceipts?: number;
+    }) => ({
+      user: {
+        findUnique: vi.fn().mockResolvedValue(actor),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({
+          id: targetId,
+          role: "CREW",
+          name: "Crew Member",
+          email: "crew@example.test",
+          tutorId: null,
+          studentId: null,
+          personId: "person-1",
+          mergedIntoId: null,
+          emails: [{ email: "crew@example.test" }],
+        }),
+        count: vi.fn().mockResolvedValue(0),
+        update: vi.fn(),
+        delete: userDelete,
+      },
+      person: {
+        findUnique: vi.fn().mockResolvedValue({
+          resolutionState: "RESOLVED",
+          _count: {
+            users: 1,
+            tutors: 0,
+            tutees: 0,
+            receipts: overrides?.personReceipts ?? 0,
+          },
+        }),
+        updateMany: personUpdateMany,
+      },
+      tutorProfileOwnership: { count: vi.fn().mockResolvedValue(0) },
+      studentProfileOwnership: {
+        count: vi.fn().mockResolvedValue(overrides?.studentOwnership ?? 0),
+      },
+      studentSurvey: {
+        count: vi.fn().mockResolvedValue(overrides?.unconfirmedIntake ?? 0),
+      },
+      sessionNotice: { count: vi.fn().mockResolvedValue(0) },
+      studentActionConfirmation: { deleteMany: studentActionDeleteMany },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "a1" }) },
+      $executeRaw: vi.fn().mockImplementation(async () => {
+        lockOrder.push("table-fence");
+        return 0;
+      }),
+      $queryRaw: vi.fn().mockResolvedValue([]),
+    });
+
+    // Blocks when retained student ownership exists
+    await expect(
+      createCaller({
+        db: baseDb({ studentOwnership: 1 }) as unknown as typeof database,
+        headers: new Headers(),
+        session: makeSession("ADMIN"),
+      }).admin.deleteCrewMember({ userId: targetId }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(userDelete).not.toHaveBeenCalled();
+
+    // Blocks when unconfirmed intake exists
+    await expect(
+      createCaller({
+        db: baseDb({ unconfirmedIntake: 1 }) as unknown as typeof database,
+        headers: new Headers(),
+        session: makeSession("ADMIN"),
+      }).admin.deleteCrewMember({ userId: targetId }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(userDelete).not.toHaveBeenCalled();
+
+    // Blocks when Person has combined receipts
+    await expect(
+      createCaller({
+        db: baseDb({ personReceipts: 1 }) as unknown as typeof database,
+        headers: new Headers(),
+        session: makeSession("ADMIN"),
+      }).admin.deleteCrewMember({ userId: targetId }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(userDelete).not.toHaveBeenCalled();
+
+    // Clean delete clears person.primaryUserId, deletes studentActionConfirmation, and holds leadership + table fence
+    lockOrder.length = 0;
+    await createCaller({
+      db: baseDb() as unknown as typeof database,
+      headers: new Headers(),
+      session: makeSession("ADMIN"),
+    }).admin.deleteCrewMember({ userId: targetId });
+    expect(lockOrder).toContain("entity:program:period");
+    expect(lockOrder).toContain("username-namespace");
+    expect(lockOrder).toContain("entity:program:leadership");
+    expect(lockOrder).toContain("table-fence");
+    expect(studentActionDeleteMany).toHaveBeenCalledWith({
+      where: { userId: targetId },
+    });
+    expect(personUpdateMany).toHaveBeenCalledWith({
+      where: { primaryUserId: targetId },
+      data: { primaryUserId: null },
+    });
+    expect(userDelete).toHaveBeenCalledWith({ where: { id: targetId } });
+  });
+});

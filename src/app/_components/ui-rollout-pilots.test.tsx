@@ -196,7 +196,11 @@ vi.mock("~/trpc/react", async () => ({
         useMutation: () => ({ mutate: mocks.createMeeting, isPending: false }),
       },
       deleteMeeting: {
-        useMutation: () => ({ mutate: mocks.deleteMeeting, isPending: false }),
+        useMutation: () => ({
+          mutate: mocks.deleteMeeting,
+          mutateAsync: mocks.deleteMeeting,
+          isPending: false,
+        }),
       },
       recordMeetingAttendance: {
         useMutation: () => ({

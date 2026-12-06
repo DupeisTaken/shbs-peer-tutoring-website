@@ -39,6 +39,7 @@ import { useReadOnly } from "~/app/_components/read-only";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { InvalidityBadge } from "~/app/_components/request-invalidity";
 import { TuteeEditor } from "~/app/_components/tutee-editor";
 import {
@@ -734,23 +735,22 @@ export default function TuteesPage() {
                 )}
               </FilterToolbar>
             </div>
-            {(Boolean(tutors.error) || Boolean(pairings.error)) && (
-              <StatePanel
-                kind="error"
-                title={t("uiPatterns.loadFailed")}
-                action={
-                  <Button
-                    size="compact"
-                    disabled={tutors.isFetching || pairings.isFetching}
-                    onClick={() =>
-                      void Promise.all([tutors.refetch(), pairings.refetch()])
-                    }
-                  >
-                    {t("uiPatterns.retry")}
-                  </Button>
-                }
-              />
-            )}
+            <QueryFeedback
+              hasData={tutors.data !== undefined && pairings.data !== undefined}
+              loading={
+                (tutors.data === undefined || pairings.data === undefined) &&
+                !tutors.error &&
+                !pairings.error
+              }
+              error={Boolean(tutors.error) || Boolean(pairings.error)}
+              retrying={tutors.isFetching || pairings.isFetching}
+              loadingTitle={t("common.loading")}
+              errorTitle={t("uiPatterns.loadFailed")}
+              retryLabel={t("uiPatterns.retry")}
+              onRetry={() =>
+                void Promise.all([tutors.refetch(), pairings.refetch()])
+              }
+            />
             <p className="muted text-xs lg:hidden">{h("scrollHint")}</p>
             <section className="card">
               <SummaryTable
@@ -770,18 +770,6 @@ export default function TuteesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(!tutors.data || !pairings.data) &&
-                    !tutors.error &&
-                    !pairings.error && (
-                      <tr>
-                        <td colSpan={5}>
-                          <StatePanel
-                            kind="loading"
-                            title={t("common.loading")}
-                          />
-                        </td>
-                      </tr>
-                    )}
                   {tutors.data &&
                     pairings.data &&
                     pairingRows.length === 0 && (
@@ -957,25 +945,20 @@ export default function TuteesPage() {
               </FilterToolbar>
               <p className="muted text-xs">{h("historyHelp")}</p>
             </div>
-            {tutees.error && (
-              <StatePanel
-                kind="error"
-                title={
-                  h.has(tutees.error.message)
-                    ? h(tutees.error.message)
-                    : h("failed")
-                }
-                action={
-                  <Button
-                    size="compact"
-                    disabled={tutees.isFetching}
-                    onClick={() => void tutees.refetch()}
-                  >
-                    {t("uiPatterns.retry")}
-                  </Button>
-                }
-              />
-            )}
+            <QueryFeedback
+              hasData={tutees.data !== undefined}
+              loading={rosterLoading}
+              error={!!tutees.error}
+              retrying={tutees.isFetching}
+              loadingTitle={h("loading")}
+              errorTitle={
+                tutees.error && h.has(tutees.error.message)
+                  ? h(tutees.error.message)
+                  : h("failed")
+              }
+              retryLabel={t("uiPatterns.retry")}
+              onRetry={() => void tutees.refetch()}
+            />
             <p className="muted text-xs lg:hidden">{h("scrollHint")}</p>
           </section>
         )}

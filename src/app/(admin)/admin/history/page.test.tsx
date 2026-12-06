@@ -363,7 +363,7 @@ it("keeps report CSV quantities numeric with the existing two-decimal export pre
     [
       expect.any(String),
       "Quarter-hour Tutor",
-      "EXTRA",
+      "Extra",
       0.02,
       "One-minute interview credit",
     ],
@@ -493,4 +493,200 @@ it("evicts periods when a report-denial recovery subsequently loses prerequisite
   );
   expect(screen.getByText(title)).toBeTruthy();
   expect(screen.queryAllByText(/Recorded report/)).toHaveLength(0);
+});
+
+it("localizes enum columns and CSV exports across detailed and full report tables", async () => {
+  const enumReport = {
+    ...report,
+    cards: [
+      {
+        id: "card-1",
+        date: new Date("2026-09-12T00:00:00Z"),
+        tutee: "Tutee A",
+        color: "RED",
+        source: "AUTO",
+        reviewStatus: "PENDING",
+        issuedBy: "System",
+        reason: "Missed two sessions",
+      },
+    ],
+    adjustments: [
+      {
+        id: "adj-1",
+        date: new Date("2026-09-12T00:00:00Z"),
+        tutor: "Tutor A",
+        type: "PUNISHMENT",
+        amount: 1,
+        reason: "Late cancellation",
+      },
+    ],
+    applications: [
+      {
+        id: "app-1",
+        date: new Date("2026-09-12T00:00:00Z"),
+        name: "Applicant A",
+        status: "INTERVIEW",
+        contact: "applicant@example.test",
+      },
+    ],
+    signups: [
+      {
+        id: "sig-1",
+        date: new Date("2026-09-12T00:00:00Z"),
+        name: "Tutee A",
+        grade: "10",
+        status: "PENDING",
+        firstChoice: "Math",
+        secondChoice: null,
+        contact: "tutee@example.test",
+      },
+    ],
+    removals: [
+      {
+        id: "rem-1",
+        date: new Date("2026-09-12T00:00:00Z"),
+        tutee: "Tutee A",
+        kind: "VOLUNTARY",
+        state: "REINSTATED",
+      },
+    ],
+    statusRequests: [
+      {
+        id: "treq-1",
+        date: new Date("2026-09-12T00:00:00Z"),
+        tutor: "Tutor A",
+        kind: "OPT_OUT",
+        state: "APPROVED",
+      },
+    ],
+  };
+  remote.report.mockResolvedValue(enumReport);
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn(() => "blob:report");
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+    () => undefined,
+  );
+  mount("en");
+  await screen.findByRole("table", { name: en.admin.reports.sections.perTutor });
+  fireEvent.change(
+    screen.getByRole("combobox", { name: en.admin.reports.depth }),
+    { target: { value: "full" } },
+  );
+
+  const exportTable = (table: HTMLElement) =>
+    fireEvent.click(
+      within(table.closest("section")!).getByRole("button", {
+        name: en.admin.reports.csv,
+      }),
+    );
+
+  const cardsTable = await screen.findByRole("table", {
+    name: en.admin.reports.sections.cards,
+  });
+  expect(cardsTable.textContent).toContain(en.admin.cards.auto);
+  expect(cardsTable.textContent).toContain(en.admin.cards.reviewStatus.PENDING);
+  expect(cardsTable.textContent).not.toContain("PENDING");
+  exportTable(cardsTable);
+  expect(toCsv).toHaveBeenLastCalledWith([
+    expect.any(Array),
+    [
+      expect.any(String),
+      "Tutee A",
+      "RED",
+      en.admin.cards.auto,
+      en.admin.cards.reviewStatus.PENDING,
+      "System",
+      "Missed two sessions",
+    ],
+  ]);
+
+  const adjustmentsTable = screen.getByRole("table", {
+    name: en.admin.reports.sections.adjustments,
+  });
+  expect(adjustmentsTable.textContent).toContain(
+    en.admin.adjustments.typeLabel.PUNISHMENT,
+  );
+  expect(adjustmentsTable.textContent).not.toContain("PUNISHMENT");
+  exportTable(adjustmentsTable);
+  expect(toCsv).toHaveBeenLastCalledWith([
+    expect.any(Array),
+    [
+      expect.any(String),
+      "Tutor A",
+      en.admin.adjustments.typeLabel.PUNISHMENT,
+      1,
+      "Late cancellation",
+    ],
+  ]);
+
+  const appsTable = screen.getByRole("table", {
+    name: en.admin.reports.sections.applications,
+  });
+  expect(appsTable.textContent).toContain(en.admin.applications.status.INTERVIEW);
+  expect(appsTable.textContent).not.toContain("INTERVIEW");
+  exportTable(appsTable);
+  expect(toCsv).toHaveBeenLastCalledWith([
+    expect.any(Array),
+    [
+      expect.any(String),
+      "Applicant A",
+      en.admin.applications.status.INTERVIEW,
+      "applicant@example.test",
+    ],
+  ]);
+
+  const signupsTable = screen.getByRole("table", {
+    name: en.admin.reports.sections.signups,
+  });
+  expect(signupsTable.textContent).toContain(en.admin.tutees.status.PENDING);
+  exportTable(signupsTable);
+  expect(toCsv).toHaveBeenLastCalledWith([
+    expect.any(Array),
+    [
+      expect.any(String),
+      "Tutee A",
+      "10",
+      en.admin.tutees.status.PENDING,
+      "Math",
+      null,
+      "tutee@example.test",
+    ],
+  ]);
+
+  const removalsTable = screen.getByRole("table", {
+    name: en.admin.reports.sections.removals,
+  });
+  expect(removalsTable.textContent).toContain(en.admin.tuteeRequests.kind.VOLUNTARY);
+  expect(removalsTable.textContent).not.toContain("VOLUNTARY");
+  exportTable(removalsTable);
+  expect(toCsv).toHaveBeenLastCalledWith([
+    expect.any(Array),
+    [
+      expect.any(String),
+      "Tutee A",
+      en.admin.tuteeRequests.kind.VOLUNTARY,
+      en.auditEventDetails.presentation.enums.TuteeRequestState.REINSTATED,
+    ],
+  ]);
+
+  const tutorReqTable = screen.getByRole("table", {
+    name: en.admin.reports.sections.statusRequests,
+  });
+  expect(tutorReqTable.textContent).toContain(en.admin.tutorRequests.kind.OPT_OUT);
+  expect(tutorReqTable.textContent).not.toContain("OPT_OUT");
+  exportTable(tutorReqTable);
+  expect(toCsv).toHaveBeenLastCalledWith([
+    expect.any(Array),
+    [
+      expect.any(String),
+      "Tutor A",
+      en.admin.tutorRequests.kind.OPT_OUT,
+      en.auditEventDetails.presentation.enums.TutorRequestState.APPROVED,
+    ],
+  ]);
 });

@@ -15,6 +15,7 @@ import { useReadOnly } from "./read-only";
 import { Button, ChoiceButton } from "./ui/button";
 import { Modal } from "./ui/modal";
 import { FilterToolbar, InlineNotice, StatePanel } from "./ui/patterns";
+import { QueryFeedback } from "./ui/query-feedback";
 import { TableDetails } from "./ui/summary-table";
 import {
   useSessionAccessDenied,
@@ -175,12 +176,9 @@ export function SessionFlagBoard() {
         </div>
       </FilterToolbar>
       {/* Denial can evict the failed query; its missing data is not a new load. */}
-      {!denied && !flags.data && !flags.error && (
-        <StatePanel kind="loading" title={common("loading")} />
-      )}
-      {(!!flags.error || denied) && (
+      {denied ? (
         <StatePanel
-          kind={denied ? "denied" : "error"}
+          kind="denied"
           title={flags.error?.message ?? ui("loadFailed")}
           action={
             <Button
@@ -191,6 +189,17 @@ export function SessionFlagBoard() {
               {ui("retry")}
             </Button>
           }
+        />
+      ) : (
+        <QueryFeedback
+          hasData={flags.data !== undefined}
+          loading={flags.data === undefined && !flags.error}
+          error={!!flags.error}
+          retrying={pending || flags.isFetching}
+          loadingTitle={common("loading")}
+          errorTitle={flags.error?.message ?? ui("loadFailed")}
+          retryLabel={ui("retry")}
+          onRetry={() => void flags.refetch()}
         />
       )}
       {refreshFailed && (
@@ -244,7 +253,10 @@ export function SessionFlagBoard() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <TableDetails title={`${tutorLabel(flag)} · ${flag.subject}`}>
+                <TableDetails
+                  longReader
+                  title={`${tutorLabel(flag)} · ${flag.subject}`}
+                >
                   <p>
                     {flag.expected < 0
                       ? (flag.decisionNote ?? t("submissionWarningFallback"))

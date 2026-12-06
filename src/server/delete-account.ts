@@ -242,7 +242,8 @@ export async function deleteAccount(
       !actor ||
       !["ADMIN", "HEAD"].includes(actor.role) ||
       actor.suspendedAt ||
-      actor.mergedIntoId
+      actor.mergedIntoId ||
+      actor.recoveryVoidedAt
     )
       throw new TRPCError({
         code: "FORBIDDEN",

@@ -12,7 +12,11 @@ import {
   useNotificationRecordReveal,
   type NotificationRecordArrival,
 } from "~/app/_components/use-notification-record-reveal";
-import { InlineNotice } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
+import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { useActionReview } from "~/app/_components/ui/action-review";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -27,7 +31,6 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
-import { useDialog } from "~/app/_components/confirm-dialog";
 import { InterviewManagement } from "~/app/_components/interview-management";
 
 import { ApplicationFilters } from "~/app/_components/application-filters";
@@ -150,7 +153,7 @@ function ApplicationCard({
         ["ADMIN", "HEAD"].includes(account.role) &&
         account.tutorId !== app.requestedTutorId &&
         ["PENDING", "INTERVIEW"].includes(app.status)));
-  const { confirm, dialog } = useDialog();
+  const review = useActionReview();
   // Mount details lazily, then retain the editor while collapsed so panel drafts
   // survive reopening without fetching qualifications for every unopened card.
   const [disclosure, setDisclosure] = useState<"new" | "open" | "closed">(
@@ -177,6 +180,7 @@ function ApplicationCard({
   const del = api.admin.deleteApplication.useMutation({
     onSuccess: () => onChanged(),
   });
+  const statusApprovalId = queuedApprovalId(setStatus.error);
 
   const accepts = app.votes.filter((v) => v.accept).length;
   // Counts describe recorded decisions independently of the assigned panel size.
@@ -316,25 +320,40 @@ function ApplicationCard({
             <Button
               size="compact"
               variant="danger"
-              onClick={async () => {
-                if (
-                  await confirm({
-                    title: t("admin.applications.confirmDelete", {
-                      name: displayName,
-                    }),
-                    confirmLabel: t("common.delete"),
-                    cancelLabel: t("common.cancel"),
-                    danger: true,
-                  })
-                )
-                  del.mutate({ id: app.id });
-              }}
+              disabled={review.blocked(`delete:${app.id}`)}
+              onClick={() =>
+                review.open({
+                  key: `delete:${app.id}`,
+                  title: t("admin.applications.delete"),
+                  description: t("admin.applications.confirmDelete", {
+                    name: displayName,
+                  }),
+                  confirmLabel: t("common.delete"),
+                  confirmVariant: "danger",
+                  approvalId: queuedApprovalId,
+                  commit: () => del.mutateAsync({ id: app.id }),
+                  refresh: async () => {
+                    await onChanged();
+                  },
+                })
+              }
             >
               {t("admin.applications.delete")}
             </Button>
           )}
         </div>
       </div>
+      {statusApprovalId ? (
+        <div className="mt-3">
+          <QueuedApprovalNotice approvalId={statusApprovalId} />
+        </div>
+      ) : (
+        setStatus.error && (
+          <p role="alert" className="mt-3 text-sm text-red-600">
+            {setStatus.error.message}
+          </p>
+        )
+      )}
       {app.isInvalid && (
         <div className="mt-3">
           <InvalidityNotice />
@@ -541,7 +560,7 @@ function ApplicationCard({
           )}
         </div>
       )}
-      {dialog}
+      {review.dialog}
     </div>
   );
 }
@@ -744,12 +763,12 @@ export default function ApplicationsPage() {
 
   if (denied)
     return (
-      <p role="alert">
-        {apps.error?.message ??
-          tutors.error?.message ??
-          features.error?.message ??
-          t("uiPatterns.loadFailed")}
-      </p>
+      <StatePanel
+        kind="denied"
+        title={t("managementRecovery.denied", {
+          section: t("admin.applications.title"),
+        })}
+      />
     );
   return (
     <RequestInvalidityHost>
@@ -789,9 +808,26 @@ export default function ApplicationsPage() {
           />
         )}
         <div className="space-y-3">
-          {apps.isLoading && <p role="status">{t("workflows.loading")}</p>}
-          {apps.error && <p role="alert">{apps.error.message}</p>}
-          {tutors.error && <p role="alert">{tutors.error.message}</p>}
+          <QueryFeedback
+            hasData={apps.data !== undefined}
+            loading={apps.isLoading}
+            error={!!apps.error || !!tutors.error}
+            retrying={apps.isFetching || tutors.isFetching}
+            loadingTitle={t("workflows.loading")}
+            errorTitle={
+              apps.error?.message ??
+              tutors.error?.message ??
+              t("managementRecovery.loadFailed", {
+                section: t("admin.applications.title"),
+              })
+            }
+            retryLabel={t("uiPatterns.retry")}
+            onRetry={() => {
+              if (apps.error || apps.data === undefined) void apps.refetch();
+              if (tutors.error || tutors.data === undefined)
+                void tutors.refetch();
+            }}
+          />
           {visible.map((app) => (
             <ApplicationCard
               key={app.id}

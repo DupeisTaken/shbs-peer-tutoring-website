@@ -19,7 +19,10 @@ import {
   InlineNotice,
   StatePanel,
 } from "~/app/_components/ui/patterns";
-import { useDialog } from "~/app/_components/confirm-dialog";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { useActionReview } from "~/app/_components/ui/action-review";
+import { queuedApprovalId } from "~/lib/approval-outcome";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import {
   useCallback,
   useEffect,
@@ -216,7 +219,11 @@ function CreateMeetingCard({
       setCreatedBanner({ title: createdTitle, periodLabel });
       await invalidate();
     },
+    onError: (error) => {
+      if (queuedApprovalId(error)) setTitle("");
+    },
   });
+  const createApprovalId = queuedApprovalId(create.error);
 
   useMeetingPeriodBusy(create.isPending);
 
@@ -341,10 +348,14 @@ function CreateMeetingCard({
           {inputError}
         </p>
       )}
-      {create.error && (
-        <p role="alert" className="text-sm text-red-700">
-          {create.error.message}
-        </p>
+      {createApprovalId ? (
+        <QueuedApprovalNotice approvalId={createApprovalId} />
+      ) : (
+        create.error && (
+          <p role="alert" className="text-sm text-red-700">
+            {create.error.message}
+          </p>
+        )
       )}
       {createdBanner && (
         <InlineNotice tone="success" announcement="status">
@@ -374,10 +385,14 @@ function MeetingPeriodPanel({
   // history group; this overview must not create a competing attendance draft.
   const readOnly = useReadOnly() || period === "upcomingOutside";
   const utils = api.useUtils();
-  const { confirm, dialog } = useDialog();
+  const review = useActionReview();
   const meetings = api.admin.meetings.useQuery({ period, outsideCurrent });
   const tutors = api.admin.tutors.useQuery();
   const denied = useSessionAccessDenied(meetings, tutors);
+  const revokeReview = review.revoke;
+  useEffect(() => {
+    if (denied) revokeReview();
+  }, [denied, revokeReview]);
   const [view, setView] = useSessionViewState<MeetingView>({
     id: "meeting-panels-v1",
     scope: period,
@@ -394,12 +409,12 @@ function MeetingPeriodPanel({
       showSummary: change(previous.showSummary),
     }));
   const invalidate = () =>
-    Promise.all([
-      utils.admin.meetings.invalidate(),
-      utils.admin.meetingPeriods.invalidate(),
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.meetings),
+      () => invalidateAndReport(utils.admin.meetingPeriods),
     ]);
-  const del = api.admin.deleteMeeting.useMutation({ onSuccess: invalidate });
-  useMeetingPeriodBusy(del.isPending);
+  const del = api.admin.deleteMeeting.useMutation();
+  useMeetingPeriodBusy(del.isPending || review.busy);
 
   const [selected, setSelected] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
@@ -469,22 +484,9 @@ function MeetingPeriodPanel({
 
   return (
     <div className="space-y-5">
-      {dialog}
+      {!readOnly && review.dialog}
       {period === "upcomingOutside" && (
         <p className="muted text-sm">{t("meetingPeriods.outsideStaffHelp")}</p>
-      )}
-      {meetings.error && (
-        <StatePanel
-          kind="error"
-          title={t("uiPatterns.loadFailed")}
-          action={
-            <Button onClick={() => void meetings.refetch()}>
-              {t("uiPatterns.retry")}
-            </Button>
-          }
-        >
-          {meetings.error.message}
-        </StatePanel>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -523,18 +525,14 @@ function MeetingPeriodPanel({
         <MeetingSummary meetings={meetingList} tutors={tutorOpts} now={now} />
       )}
 
-      {del.error && (
-        <p role="alert" className="text-sm text-red-700">
-          {del.error.message}
-        </p>
-      )}
-
       <QueryFeedback
         hasData={meetings.data !== undefined}
         loading={meetings.isLoading}
-        error={false}
+        error={!!meetings.error}
+        retrying={meetings.isFetching}
         loadingTitle={t("tutor.tasks.loading")}
         errorTitle={t("uiPatterns.loadFailed")}
+        errorDetail={meetings.error?.message}
         retryLabel={t("uiPatterns.retry")}
         onRetry={() => void meetings.refetch()}
       />
@@ -720,21 +718,25 @@ function MeetingPeriodPanel({
                         {!readOnly && (
                           <TableAction
                             variant="danger"
-                            disabled={del.isPending || busyMeetings.has(m.id)}
-                            onClick={async () => {
-                              if (
-                                await confirm({
-                                  title: t("uiPatterns.deleteMeeting"),
-                                  message: t("uiPatterns.deleteMeetingHelp", {
-                                    title: m.title,
-                                  }),
-                                  confirmLabel: t("admin.meetings.delete"),
-                                  cancelLabel: t("uiPatterns.cancel"),
-                                  danger: true,
-                                })
-                              )
-                                del.mutate({ id: m.id });
-                            }}
+                            disabled={
+                              review.busy ||
+                              review.blocked(m.id) ||
+                              busyMeetings.has(m.id)
+                            }
+                            onClick={() =>
+                              review.open({
+                                key: m.id,
+                                title: t("uiPatterns.deleteMeeting"),
+                                description: t("uiPatterns.deleteMeetingHelp", {
+                                  title: m.title,
+                                }),
+                                confirmLabel: t("admin.meetings.delete"),
+                                confirmVariant: "danger",
+                                commit: () => del.mutateAsync({ id: m.id }),
+                                refresh: invalidate,
+                                approvalId: queuedApprovalId,
+                              })
+                            }
                           >
                             {t("admin.meetings.delete")}
                           </TableAction>
