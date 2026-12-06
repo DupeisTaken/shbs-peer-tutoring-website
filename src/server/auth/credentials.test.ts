@@ -1,4 +1,5 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   verifyPassword: vi.fn(),
@@ -7,7 +8,14 @@ vi.mock("~/server/db", () => ({
   db: { user: { findFirst: mocks.findFirst } },
 }));
 vi.mock("./password", () => ({ verifyPasswordAsync: mocks.verifyPassword }));
-import { verifySigninPassword } from "./credentials";
+import { clientIpFromRequest, verifySigninPassword } from "./credentials";
+
+const originalTrustProxy = process.env.SIGNUP_TRUST_PROXY;
+
+afterEach(() => {
+  if (originalTrustProxy === undefined) delete process.env.SIGNUP_TRUST_PROXY;
+  else process.env.SIGNUP_TRUST_PROXY = originalTrustProxy;
+});
 
 beforeEach(() => {
   mocks.verifyPassword.mockReset().mockReturnValue(true);
@@ -100,4 +108,38 @@ it("rejects a voided admission account even if a credential read contains an old
     where: { recoveryVoidedAt: Date | null };
   };
   expect(query.where.recoveryVoidedAt).toBeNull();
+});
+
+it("rejects passwords exceeding PASSWORD_MAX_LENGTH before querying or hashing", async () => {
+  expect(
+    await verifySigninPassword(
+      "long@example.test",
+      "x".repeat(PASSWORD_MAX_LENGTH + 1),
+      "192.0.2.1",
+    ),
+  ).toEqual({ ok: false, reason: "invalid" });
+  expect(mocks.findFirst).not.toHaveBeenCalled();
+  expect(mocks.verifyPassword).not.toHaveBeenCalled();
+});
+
+it("resolves client IP only through trustedClientIp when SIGNUP_TRUST_PROXY=true", () => {
+  delete process.env.SIGNUP_TRUST_PROXY;
+  const spoofed = new Request("http://localhost/api/auth/callback/credentials", {
+    headers: {
+      "x-forwarded-for": "198.51.100.10",
+      "x-real-ip": "198.51.100.11",
+      "x-signup-client-ip": "192.0.2.5",
+    },
+  });
+  expect(clientIpFromRequest(spoofed)).toBe("unknown");
+
+  process.env.SIGNUP_TRUST_PROXY = "true";
+  expect(clientIpFromRequest(spoofed)).toBe("192.0.2.5");
+  expect(
+    clientIpFromRequest(
+      new Request("http://localhost/api/auth/callback/credentials", {
+        headers: { "x-forwarded-for": "198.51.100.10", "x-real-ip": "198.51.100.11" },
+      }),
+    ),
+  ).toBe("unknown");
 });

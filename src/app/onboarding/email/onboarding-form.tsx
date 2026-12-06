@@ -14,9 +14,22 @@ export function OnboardingForm({ defaultEmail }: { defaultEmail: string }) {
         <span className="label">{t("auth.onboarding.fields.email")}</span>
         <input type="email" readOnly value={defaultEmail} autoComplete="email" className="input" />
       </label>
-      {state && <p role={state.sent ? "status" : "alert"} className={state.sent ? "text-sm text-green-700" : "text-sm text-red-600"}>
-        {t(state.sent ? "auth.onboarding.linkSent" : "auth.onboarding.linkFailed")}
-      </p>}
+      {state && (
+        <p
+          role={state.sent ? "status" : "alert"}
+          className={
+            state.sent ? "text-sm text-green-700" : "text-sm text-red-700"
+          }
+        >
+          {state.sent
+            ? t("auth.onboarding.linkSent")
+            : state.reason === "rate_limited"
+              ? t("auth.onboarding.rateLimited", {
+                  seconds: state.retryAfterSeconds ?? 60,
+                })
+              : t("auth.onboarding.linkFailed")}
+        </p>
+      )}
       <button type="submit" disabled={pending} className="btn-primary mt-1 w-full">
         {pending ? t("account.password.sending") : t("auth.onboarding.sendLink")}
       </button>

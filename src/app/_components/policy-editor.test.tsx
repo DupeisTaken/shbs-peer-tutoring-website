@@ -354,7 +354,7 @@ it("gives filled fields persistent names and preserves their draft while a write
   view.rerender(<PoliciesPage />);
   expect(title.matches(":disabled")).toBe(true);
   expect(
-    screen.getAllByRole("textbox", { name: "Version (optional)" }),
+    screen.getAllByRole("textbox", { name: "Version" }),
   ).toHaveLength(2);
   expect(
     screen.getAllByRole("textbox", { name: "Policy text (Markdown)" }),

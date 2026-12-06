@@ -7,6 +7,7 @@
  * Stored format: `scrypt$<salt-hex>$<hash-hex>`.
  */
 import { randomBytes, scrypt, scryptSync, timingSafeEqual } from "crypto";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 
 const KEY_LENGTH = 64;
 const SCHEME = "scrypt";
@@ -44,6 +45,7 @@ export async function hashPasswordAsync(password: string): Promise<string> {
 
 /** Constant-time verify of a plaintext password against a stored hash (synchronous). */
 export function verifyPassword(password: string, stored: string): boolean {
+  if (password.length > PASSWORD_MAX_LENGTH) return false;
   const parsed = parseStoredHash(stored);
   if (!parsed) return false;
 
@@ -60,6 +62,7 @@ export async function verifyPasswordAsync(
   password: string,
   stored: string,
 ): Promise<boolean> {
+  if (password.length > PASSWORD_MAX_LENGTH) return false;
   const parsed = parseStoredHash(stored);
   if (!parsed) return false;
 

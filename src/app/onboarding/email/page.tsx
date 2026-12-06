@@ -6,6 +6,7 @@ import { auth } from "~/server/auth";
 import { db } from "~/server/db";
 import { APP_TITLE } from "~/lib/branding";
 import { hasReadyCredentials } from "~/lib/account-readiness";
+import { SignOutButton } from "~/app/_components/sign-out-button";
 import { OnboardingForm } from "./onboarding-form";
 import {
   PublicFormPage,
@@ -76,7 +77,12 @@ export default async function OnboardingEmailPage() {
       }
     >
       <PublicFormCard>
-        <OnboardingForm defaultEmail={user?.email ?? ""} />
+        <div className="space-y-4">
+          <OnboardingForm defaultEmail={user?.email ?? ""} />
+          <div className="border-t border-slate-100 pt-3">
+            <SignOutButton />
+          </div>
+        </div>
       </PublicFormCard>
     </PublicFormPage>
   );

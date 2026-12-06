@@ -145,22 +145,50 @@ export const i18nRouter = createTRPCRouter({
   reorderLanguages: adminProcedure
     .input(z.object({ codes: z.array(z.string()).min(1) }))
     .mutation(async ({ ctx, input }) => {
-      // Persist the new order; upsert so built-ins get a row the first time they're reordered.
-      await ctx.db.$transaction(
-        input.codes.map((code, i) =>
-          ctx.db.language.upsert({
-            where: { code },
-            update: { sortOrder: i },
-            create: {
-              code,
-              label: isLocale(code) ? (LOCALE_LABELS[code] ?? code) : code,
-              sortOrder: i,
-              builtIn: isLocale(code),
-              enabled: isDefaultEnabledLocale(code),
-            },
-          }),
-        ),
-      );
+      if (new Set(input.codes).size !== input.codes.length) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Duplicate language code.",
+        });
+      }
+      // Only reorder existing Language rows and valid built-in locales; never upsert arbitrary codes.
+      await ctx.db.$transaction(async (tx) => {
+        const existing = await tx.language.findMany({
+          where: { code: { in: input.codes } },
+          select: { code: true },
+        });
+        const existingCodes = new Set(existing.map((row) => row.code));
+        const unknown = input.codes.filter(
+          (code) => !isLocale(code) && !existingCodes.has(code),
+        );
+        if (unknown.length > 0) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Unknown language code.",
+          });
+        }
+        for (let i = 0; i < input.codes.length; i++) {
+          const code = input.codes[i]!;
+          if (existingCodes.has(code)) {
+            await tx.language.update({
+              where: { code },
+              data: { sortOrder: i },
+            });
+          } else if (isLocale(code)) {
+            await tx.language.upsert({
+              where: { code },
+              update: { sortOrder: i },
+              create: {
+                code,
+                label: LOCALE_LABELS[code] ?? code,
+                sortOrder: i,
+                builtIn: true,
+                enabled: isDefaultEnabledLocale(code),
+              },
+            });
+          }
+        }
+      });
       invalidateLanguagesCache();
       return { ok: true };
     }),

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
 import { useTranslations } from "next-intl";
 
 import { resetPasswordAction } from "./actions";
@@ -16,7 +16,6 @@ export function ResetPasswordForm({ token }: { token: string }) {
     resetPasswordAction,
     undefined,
   );
-  const [valid, setValid] = useState(false);
 
   if (state?.ok) {
     return (
@@ -42,7 +41,6 @@ export function ResetPasswordForm({ token }: { token: string }) {
   return (
     <form
       action={formAction}
-      onChange={(e) => setValid(e.currentTarget.checkValidity())}
       className="flex w-full flex-col gap-4"
     >
       <input type="hidden" name="token" value={token} />
@@ -81,19 +79,25 @@ export function ResetPasswordForm({ token }: { token: string }) {
       </label>
 
       {state?.error && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-red-700">
           {state.code === "password-length"
             ? t("auth.reset.passwordLength", {
                 min: NEW_PASSWORD_MIN_LENGTH,
                 max: PASSWORD_MAX_LENGTH,
               })
-            : state.error}
+            : state.code === "mismatch"
+              ? t("auth.reset.errors.mismatch")
+              : state.code === "rate-limited"
+                ? t("auth.reset.errors.rateLimited")
+                : state.code === "invalid-link"
+                  ? t("auth.reset.errors.invalidLink")
+                  : state.error}
         </p>
       )}
 
       <button
         type="submit"
-        disabled={pending || !valid}
+        disabled={pending}
         className="btn-primary mt-1 w-full"
       >
         {pending ? t("auth.reset.saving") : t("auth.reset.submit")}

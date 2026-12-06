@@ -598,7 +598,13 @@
         "refreshing": "Refreshing two-factor settings…",
         "accessDenied": "Two-factor settings are unavailable.",
         "savedRefreshFailed": "Saved, but two-factor settings could not refresh. Try refreshing."
-      }
+      },
+      "resend": "Resend Code",
+      "resendCooldown": "Resend Code ({seconds}s)",
+      "resent": "A new sign-in code has been sent to your email.",
+      "expired": "Your verification session expired. Please sign in again.",
+      "resendLimitReached": "You have reached the resend limit for this sign-in. Please sign in again.",
+      "resendCooldownError": "Please wait a moment before requesting another code."
     },
     "forgotPassword": "Forgot password?",
     "createAccount": "Create Account",
@@ -631,7 +637,12 @@
       },
       "submit": "Set New Password",
       "saving": "Saving…",
-      "passwordLength": "Use {min}–{max} characters."
+      "passwordLength": "Use {min}–{max} characters.",
+      "errors": {
+        "invalidLink": "This reset link is invalid or has expired.",
+        "mismatch": "Passwords do not match.",
+        "rateLimited": "Too many attempts. Please wait a few minutes and try again."
+      }
     },
     "onboarding": {
       "proofRequired": "Open the link sent to your email to confirm your address and set a password. Contact the program team if you cannot access this email.",
@@ -652,7 +663,8 @@
       },
       "enable2fa": "Enable email two-factor authentication (recommended). A one-time code will be emailed at sign-in once email delivery is configured.",
       "submit": "Confirm and Continue",
-      "saving": "Saving…"
+      "saving": "Saving…",
+      "rateLimited": "Please wait {seconds} seconds before requesting another setup link."
     },
     "register": {
       "grantedRole": "Account role: {role}",
@@ -825,7 +837,7 @@
       "slotHelp": "Pick a published time slot — it sets the day and time for this pairing.",
       "tutor": "Tutor",
       "term": "Term",
-      "roomOptional": "Room (Optional)",
+      "roomOptional": "Room",
       "none": "— None —",
       "timeSlot": "Time Slot",
       "selectSlot": "— Select a Time Slot —",
@@ -854,7 +866,7 @@
       "phFirstName": "Preferred first name",
       "phLastName": "Preferred last name",
       "phAltNames": "Name in Another Language",
-      "phEmail": "Email (optional)",
+      "phEmail": "Email",
       "phGrade": "Grade",
       "addTutor": "Add Tutor",
       "colFirstName": "First Name",
@@ -1396,7 +1408,7 @@
       "suspend": "Suspend",
       "reinstate": "Reinstate",
       "suspendTitle": "Suspend This Account?",
-      "suspendPrompt": "Reason for suspension (optional):",
+      "suspendPrompt": "Reason for suspension:",
       "appeals": {
         "heading": "Reinstatement Appeals",
         "approve": "Approve",
@@ -1432,7 +1444,7 @@
       "help": "Create a single-use invite code for a new account. Share only with the intended person—codes expire in 7 days.",
       "labelField": "For (Label)",
       "labelPlaceholder": "e.g. Jane Doe (G11)",
-      "emailField": "Bind to Email (Optional)",
+      "emailField": "Bind to Email",
       "emailPlaceholder": "tutor@school.edu",
       "issue": "Issue Code",
       "issuedTitle": "Registration Code for {who}",
@@ -1628,7 +1640,7 @@
       "day": "Day",
       "start": "Start time",
       "end": "End time",
-      "reasonLabel": "Reason (optional)",
+      "reasonLabel": "Reason",
       "timeHelp": "Use 24-hour times (HH:MM). End may be 24:00 for midnight; overnight periods must be split across days.",
       "invalidRange": "Enter valid times with the end after the start, on the same day.",
       "savePeriod": "Save blocked period",
@@ -1663,7 +1675,7 @@
       "unavailablePeriods": "Unavailable Periods",
       "alwaysAvailable": "Always available.",
       "removePeriod": "Remove Period",
-      "reasonPlaceholder": "Reason (optional)",
+      "reasonPlaceholder": "Reason",
       "block": "Block",
       "namePlaceholder": "New room name",
       "addRoom": "Add Room",
@@ -1856,7 +1868,7 @@
         "save": "Save",
         "saved": "Saved.",
         "titleLabel": "Document title",
-        "versionLabel": "Version (optional)",
+        "versionLabel": "Version",
         "bodyLabel": "Policy text (Markdown)",
         "unsaved": "Unsaved changes",
         "refreshFailed": "The policy was saved, but the policy or version history could not be refreshed. Retry refresh before editing again.",
@@ -1872,7 +1884,7 @@
         "tutorPlaceholder": "Tutor…",
         "typeExtra": "Extra (+)",
         "typePunishment": "Punishment (−)",
-        "reasonPlaceholder": "Reason (optional)",
+        "reasonPlaceholder": "Reason",
         "add": "Add"
       },
       "typeLabel": {
@@ -2020,7 +2032,7 @@
       "issuedBy": "by {name}",
       "tutor": "tutor",
       "auto": "auto",
-      "reviewNotePlaceholder": "Review note (optional)",
+      "reviewNotePlaceholder": "Review note",
       "valid": "Valid",
       "invalid": "Invalid",
       "pendingReview": "Pending Review",
@@ -2054,7 +2066,7 @@
       "title": "Tutee Withdrawals",
       "help": "Review tutee requests to leave tutoring, monitor tutor-relayed withdrawals, and manage removals. Each route keeps its own approval policy.",
       "kind": {
-        "VOLUNTARY": "Opt-Out",
+        "VOLUNTARY": "Withdrawal",
         "PUNISHMENT": "Discipline"
       },
       "pendingHeading": "Tutor-Relayed Withdrawals",
@@ -2063,11 +2075,11 @@
       "relayedBy": "Relayed by {tutor} · {subject}",
       "autoApprovesOn": "auto-approves {date}",
       "cancel": "Cancel",
-      "removedHeading": "Removed & Opted-Out",
+      "removedHeading": "Removed & Withdrawn",
       "removedHelp": "Tutees currently removed. Reinstating returns them to the signup queue for reassignment and lifts any same-quarter signup flag.",
       "removedEmpty": "No removed tutees.",
       "removedDiscipline": "Discipline Removal",
-      "removedOptOut": "Opted Out (Via {tutor})",
+      "removedOptOut": "Withdrawn (via {tutor})",
       "reinstate": "Reinstate",
       "studentHeading": "Tutee Withdrawal Requests",
       "studentHelp": "Submitted from the tutee’s own account. All tutoring for this quarter continues until staff approves the request. Approval ends participation and blocks a new signup for the same quarter.",
@@ -2109,7 +2121,7 @@
         "adjustments": "Hour Adjustments",
         "applications": "Tutor Applications",
         "signups": "Tutee Signups",
-        "removals": "Tutee Removals & Opt-Outs",
+        "removals": "Tutee Removals & Withdrawals",
         "statusRequests": "Tutor Status Requests",
         "meetingStats": "Meeting Attendance by Tutor",
         "crewStats": "Crew Patrols",
@@ -2243,7 +2255,7 @@
       "help": "The crew counted fewer tutees than the tutor marked present. Review each and decide.",
       "discrepancy": "Crew saw {observed}, tutor reported {expected}",
       "context": "{room} · {date} · {start}–{end}",
-      "notePlaceholder": "Note for the record (optional)",
+      "notePlaceholder": "Note for the record",
       "dismiss": "Dismiss as Valid",
       "warn": "Record Warning",
       "penaltyHours": "Penalty Hours",
@@ -2457,7 +2469,7 @@
           "narrow": "Narrow",
           "wide": "Wide",
           "full": "Full",
-          "caption": "Caption (optional)"
+          "caption": "Caption"
         },
         "buttons": {
           "label": "Button text",
@@ -2517,7 +2529,7 @@
   },
   "tutor": {
     "tasks": {
-      "pendingOptOuts": "Opt-outs in recall window ({count})",
+      "pendingOptOuts": "Withdrawals in recall window ({count})",
       "membershipPending": "Participation request awaiting review",
       "reloadDecision": "Reload application and clear decision draft",
       "title": "Your Next Steps",
@@ -2541,7 +2553,7 @@
       "noRoom": "Room not assigned",
       "confirmRemoval": "Relay {name}'s request to leave tutoring, from {subject}? Participation stays active during the 7-day recall window. After that, removal is processed automatically unless you recall it or staff cancel it.",
       "recallRemoval": "Withdraw the pending removal request for {name} in {subject}? Their assignment will remain active.",
-      "removalSubmitted": "Opt-out relayed. Participation stays active during the 7-day recall window, then removal is processed automatically unless recalled or cancelled.",
+      "removalSubmitted": "Withdrawal relayed. Participation stays active during the 7-day recall window, then removal is processed automatically unless recalled or cancelled.",
       "recallDeadline": "Recall window ends: {date}",
       "changeSchedule": "Change Pairing Schedule",
       "confirmSchedule": "Set {subject} to “{slot}”? Choosing a slot updates the pairing's day and time. Removing its slot link retains the confirmed time.",
@@ -2574,7 +2586,7 @@
       "excuseBtn": "Excuse Absence",
       "submitExcuse": "Submit absence excuse",
       "cancelExcuse": "Cancel Excuse",
-      "reasonPlaceholder": "Reason (optional)",
+      "reasonPlaceholder": "Reason",
       "excused": "You've excused this absence.",
       "excusedBadge": "Excused",
       "tooLate": "Too Late to Excuse"
@@ -2638,7 +2650,7 @@
         "5": "Excellent"
       },
       "comments": "Comments",
-      "cardsTitle": "Disciplinary Cards (Optional)",
+      "cardsTitle": "Disciplinary Cards",
       "cardsHelp": "Assign a yellow or red card with a brief reason. The team rechecks each before it counts. (An unexcused absence above auto-issues a red card.)",
       "noCard": "No Card",
       "yellow": "Yellow",
@@ -2678,11 +2690,11 @@
       "mergeSelectPrimary": "Select a session in the attendance form to merge others into it.",
       "mergeNone": "There are no other pairings to add.",
       "roomOnly": "Room {room}",
-      "removalPending": "opt-out pending",
+      "removalPending": "withdrawal pending",
       "removalRecall": "Recall",
-      "requestRemoval": "Relay Opt-Out",
-      "removalHelp": "The tutee asked to leave? Relay their opt-out. There's a 7-day window where you (or an admin) can recall it; after that it's automatic.",
-      "removalReasonPlaceholder": "Reason (optional)",
+      "requestRemoval": "Relay Withdrawal",
+      "removalHelp": "The tutee asked to leave? Relay their withdrawal. There's a 7-day window where you (or an admin) can recall it; after that it's automatic.",
+      "removalReasonPlaceholder": "Reason",
       "removalSubmit": "Relay Opt-Out",
       "removalCancel": "Cancel",
       "availabilityMissing": "Availability has not been recorded."
@@ -2764,8 +2776,8 @@
       "pwMismatch": "The new passwords don't match.",
       "membershipHeading": "Membership",
       "optOutHelp": "Leaving the program? Submit an opt-out request. An admin can process it after a one-week cooldown, during which you can recall it.",
-      "optOutReasonPlaceholder": "Reason (optional)",
-      "optOutReasonLabel": "Reason (optional)",
+      "optOutReasonPlaceholder": "Reason",
+      "optOutReasonLabel": "Reason",
       "optOutReviewHelp": "This submits a request for an admin to review after a one-week cooldown. You remain active until it is approved, and you can recall the request during the cooldown.",
       "optOutSubmitted": "Opt-out request submitted.",
       "optOutBtn": "Request to Opt Out",
@@ -3216,7 +3228,7 @@
       "myHours": "My Crew Hours",
       "patrolCount": "{count, plural, =1 {# patrol} other {# patrols}}",
       "noRooms": "No rooms to patrol yet.",
-      "notePlaceholder": "Note (optional) — anything worth recording about this sweep.",
+      "notePlaceholder": "Note — anything worth recording about this sweep.",
       "submit": "Submit Patrol ({count})",
       "submitting": "Submitting…",
       "submitted": "Patrol recorded.",
@@ -3236,7 +3248,7 @@
       },
       "optOut": {
         "request": "Request to Opt Out",
-        "reason": "Why are you leaving? (optional)",
+        "reason": "Why are you leaving?",
         "submit": "Submit opt-out request",
         "pending": "Opt-out requested — awaiting admin approval.",
         "recall": "Recall request",
@@ -5663,7 +5675,7 @@
     "end": "Set an ending time",
     "noStart": "No scheduled start; open while enabled.",
     "noEnd": "No automatic closing time.",
-    "previewLink": "Additional preview sheet link (optional)",
+    "previewLink": "Additional preview sheet link",
     "previewHelp": "The form itself is always available to preview. For an external sheet, use a link shared with viewer-only permissions.",
     "invalidOrder": "The ending time must be after the starting time.",
     "save": "Save recruitment settings",
@@ -5763,9 +5775,9 @@
     "status": "Academic Status",
     "selectGrade": "Choose a Grade",
     "yearHelp": "The current program period determines the school year automatically.",
-    "rawGrade": "Original Grade (Optional)",
+    "rawGrade": "Original Grade",
     "rawHelp": "Keep an imported grade exactly as recorded. It will not be used to estimate graduation.",
-    "reason": "Correction or Context (Optional)",
+    "reason": "Correction or Context",
     "confirmHelp": "Select your current grade to update your expected graduation year.",
     "confirm": "Confirm Academic Details",
     "cancel": "Cancel",
@@ -6962,13 +6974,13 @@
       "action": "Review participation decision"
     },
     "tutee_optout_requested": {
-      "title": "Tutee Opt-Out Awaiting Review",
-      "body": "A tutor relayed a tutee opt-out request. It will auto-approve after the cooldown unless cancelled.",
+      "title": "Tutee Withdrawal Awaiting Review",
+      "body": "A tutor relayed a tutee withdrawal request. It will auto-approve after the cooldown unless cancelled.",
       "action": "Review tutee requests"
     },
     "tutee_optout_cancelled": {
-      "title": "Tutee Opt-Out Cancelled",
-      "body": "Management cancelled a tutee opt-out request.",
+      "title": "Tutee Withdrawal Cancelled",
+      "body": "Management cancelled a tutee withdrawal request.",
       "action": "Review assignment"
     },
     "tutee_removed": {
@@ -8763,7 +8775,7 @@
     "editRecipient": "Edit",
     "removeRecipient": "Remove",
     "recipientEmail": "Email address",
-    "recipientLabel": "Label (optional)",
+    "recipientLabel": "Label",
     "recipientLabelHelp": "For example, School office or Principal. Labels are internal notes and are not included in emails.",
     "noRecipients": "No recipients yet",
     "noRecipientsHelp": "Add the people who should receive the school report.",
