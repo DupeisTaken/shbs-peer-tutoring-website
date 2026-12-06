@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
+import { QueryClientContext } from "@tanstack/react-query";
 import { signOutAction } from "~/app/_actions/auth";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { PersonNameFields } from "~/app/_components/person-name-fields";
@@ -10,6 +11,7 @@ import {
   OfferedGradeSelect,
   ProfilePolicyError,
 } from "~/app/_components/profile-policy";
+import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { NativeDialog } from "~/app/_components/ui/modal";
 import { InlineNotice } from "~/app/_components/ui/patterns";
@@ -26,6 +28,7 @@ import {
 } from "~/lib/profile-completion";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { formatWeekday, minToHm } from "~/lib/time";
+import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { accountUsernameSchema } from "~/lib/username";
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import { api, type RouterOutputs } from "~/trpc/react";
@@ -107,42 +110,75 @@ export function ProfileCompletionGate({
   const path = usePathname() ?? "";
   const search = useSearchParams()?.toString() ?? "";
   const skipGate = shouldSkipProfileCompletion(path);
+  const queryClient = useContext(QueryClientContext);
+  const [deniedState, setDeniedState] = useState(false);
+  const completionQueryKey = useMemo(
+    () =>
+      trpcQueryKey(api.account.profileCompletion, [
+        "account",
+        "profileCompletion",
+      ]),
+    [],
+  );
 
   const status = api.account.profileCompletion.useQuery(undefined, {
-    enabled: !skipGate,
+    enabled: !skipGate && !deniedState,
     staleTime: 0,
     refetchOnWindowFocus: false,
   });
   const { refetch } = status;
+  const denied = useSessionAccessDenied({
+    ...status,
+    denialKey: "profile-completion-gate",
+    queryKey: completionQueryKey,
+  });
+  if (deniedState !== denied) setDeniedState(denied);
+
+  const denialEvicted = useRef(false);
+  useEffect(() => {
+    if (!denied) {
+      denialEvicted.current = false;
+      return;
+    }
+    if (!denialEvicted.current) {
+      denialEvicted.current = true;
+      queryClient?.removeQueries({ queryKey: completionQueryKey });
+    }
+  }, [denied, queryClient, completionQueryKey]);
 
   const previousVisit = useRef({ path, search });
   useEffect(() => {
     const previous = previousVisit.current;
     previousVisit.current = { path, search };
-    if (!skipGate && previous.path === path && previous.search !== search) {
+    if (
+      !skipGate &&
+      !denied &&
+      previous.path === path &&
+      previous.search !== search
+    ) {
       void refetch({ cancelRefetch: false });
     }
-  }, [path, search, skipGate, refetch]);
+  }, [path, search, skipGate, denied, refetch]);
 
-  if (skipGate || deferred) return null;
+  if (skipGate || deferred || denied) return null;
 
-  const authError =
-    status.error?.data?.code === "FORBIDDEN" ||
-    status.error?.data?.code === "UNAUTHORIZED";
-  if (status.error && !authError) {
+  if (status.error) {
     return (
-      <aside
-        role="status"
-        className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl rounded-lg border border-amber-200 bg-amber-50 p-4 text-slate-900"
-      >
-        <p className="text-sm">{t("loadError")}</p>
-        <Button
-          className="mt-3"
-          disabled={status.isFetching}
-          onClick={() => void refetch()}
+      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              disabled={status.isFetching}
+              onClick={() => void refetch()}
+            >
+              {t("retry")}
+            </Button>
+          }
         >
-          {t("retry")}
-        </Button>
+          {t("loadError")}
+        </InlineNotice>
       </aside>
     );
   }
@@ -614,19 +650,28 @@ export function ProfileCompletionDialog({
                     aria-label={formatWeekday(day, locale)}
                     className="mt-1 flex flex-wrap gap-2"
                   >
-                    {daySlots.map((slot) => (
-                      <ChoiceButton
-                        key={slot.id}
-                        selected={slotIds.includes(slot.id)}
-                        disabled={controlsLocked}
-                        onClick={() => toggleSlot(slot.id)}
-                      >
-                        {slot.label}{" "}
-                        <span className="text-slate-500">
-                          ({minToHm(slot.startMin)}–{minToHm(slot.endMin)})
-                        </span>
-                      </ChoiceButton>
-                    ))}
+                    {daySlots.map((slot) => {
+                      const selected = slotIds.includes(slot.id);
+                      return (
+                        <ChoiceButton
+                          key={slot.id}
+                          selected={selected}
+                          disabled={controlsLocked}
+                          onClick={() => toggleSlot(slot.id)}
+                        >
+                          {slot.label}{" "}
+                          <span
+                            className={
+                              selected
+                                ? "text-current opacity-90 forced-colors:opacity-100"
+                                : "text-slate-600 forced-colors:text-current"
+                            }
+                          >
+                            ({minToHm(slot.startMin)}–{minToHm(slot.endMin)})
+                          </span>
+                        </ChoiceButton>
+                      );
+                    })}
                   </div>
                 </div>
               ))}

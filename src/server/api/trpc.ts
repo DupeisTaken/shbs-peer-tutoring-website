@@ -34,6 +34,7 @@ import {
 import { withTranslationWrite } from "~/server/translation-destination";
 import {
   approvalScope,
+  auditActorScope,
   databaseScope,
   isTranslationPublication,
   translationPublicationScope,
@@ -740,7 +741,14 @@ export const protectedProcedure = t.procedure
     ) {
       const { expireStudentRequests } =
         await import("~/server/student-request-state");
-      await expireStudentRequests(ctx.db);
+      await auditActorScope.run(
+        {
+          id: ctx.session.user.id,
+          name: account.name ?? account.username ?? null,
+          role: account.role,
+        },
+        () => expireStudentRequests(ctx.db),
+      );
     }
     // Successful changes and safe before/after evidence share a transaction. Queued
     // proposals have already stopped above, so their durable submission is retained.

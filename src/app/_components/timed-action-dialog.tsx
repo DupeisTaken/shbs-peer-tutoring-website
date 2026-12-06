@@ -171,7 +171,7 @@ function TimedActionInstance({
                 : t("confirm");
         return (
           <>
-            <p className="mb-2 text-xs font-semibold tracking-widest text-slate-500 uppercase">
+            <p className="mb-2 text-xs font-semibold tracking-widest text-slate-600 uppercase">
               {t("pleaseReview")}
             </p>
             <h2 id={titleId} className="text-xl font-bold">
