@@ -91,7 +91,10 @@ import {
 } from "~/server/request-invalidity";
 import { synchronizeStudentSignupAnswers } from "~/server/student-signup-revisions";
 import { assertHeadDiscretionarySignupChange } from "~/server/student-signup-management";
-import { declineLegacySignup, legacySignupDeclineInput } from "~/server/legacy-signup-decline";
+import {
+  declineLegacySignup,
+  legacySignupDeclineInput,
+} from "~/server/legacy-signup-decline";
 import { legacySignupDeclineView } from "~/lib/legacy-signup-decline";
 import { hasReadyCredentials } from "~/lib/account-readiness";
 import {
@@ -610,22 +613,35 @@ export const adminRouter = createTRPCRouter({
       else if (g.status === "EXCUSED_ABSENT") e.excused += n;
       else e.unexcused += n;
     }
-    const cardExecution = new Map(await Promise.all([...new Set(cardGroups.map((row) => row.tuteeId))].map(async (sourceId) => [sourceId, await executionParticipantId(ctx.db, "TUTEE", sourceId)] as const)));
+    const cardExecution = new Map(
+      await Promise.all(
+        [...new Set(cardGroups.map((row) => row.tuteeId))].map(
+          async (sourceId) =>
+            [
+              sourceId,
+              await executionParticipantId(ctx.db, "TUTEE", sourceId),
+            ] as const,
+        ),
+      ),
+    );
     for (const g of cardGroups) {
       // Attendance stays with its original evidence actor. Current discipline
       // aggregates exact execution sources and retains the source's own display.
       const currentId = cardExecution.get(g.tuteeId)!;
-      const recipients = currentId === g.tuteeId ? [get(g.tuteeId)] : [get(g.tuteeId), get(currentId)];
+      const recipients =
+        currentId === g.tuteeId
+          ? [get(g.tuteeId)]
+          : [get(g.tuteeId), get(currentId)];
       for (const e of recipients) {
-      const n = g._count._all;
-      if (g.reviewStatus === "VALID") {
-        if (g.color === "YELLOW") e.validYellow += n;
-        else e.validRed += n;
-      } else if (g.reviewStatus === "PENDING") {
-        if (g.color === "YELLOW") e.pendingYellow += n;
-        else e.pendingRed += n;
-      }
-      // INVALID cards are ignored (don't count toward standing).
+        const n = g._count._all;
+        if (g.reviewStatus === "VALID") {
+          if (g.color === "YELLOW") e.validYellow += n;
+          else e.validRed += n;
+        } else if (g.reviewStatus === "PENDING") {
+          if (g.color === "YELLOW") e.pendingYellow += n;
+          else e.pendingRed += n;
+        }
+        // INVALID cards are ignored (don't count toward standing).
       }
     }
 
@@ -801,10 +817,14 @@ export const adminRouter = createTRPCRouter({
     );
     // Decision snapshots include private intake and ownership evidence. Observers
     // receive no property or query for this management-only retained lifecycle.
-    const declines = isViewer ? [] : await ctx.db.legacySignupDecline.findMany({
-      where: { tuteeId: { in: tutees.map((row) => row.id) } },
-    });
-    const declinesByTutee = new Map(declines.map((row) => [row.tuteeId, legacySignupDeclineView(row)]));
+    const declines = isViewer
+      ? []
+      : await ctx.db.legacySignupDecline.findMany({
+          where: { tuteeId: { in: tutees.map((row) => row.id) } },
+        });
+    const declinesByTutee = new Map(
+      declines.map((row) => [row.tuteeId, legacySignupDeclineView(row)]),
+    );
     // Only current flag generations can move a legacy signup into Needs review.
     // Observers receive no appeal evidence or pending-review signal.
     const flagged = invalidities.filter((row) => row.invalidatedAt);
@@ -1294,7 +1314,11 @@ export const adminRouter = createTRPCRouter({
         await lockEntity(tx, "program:period");
         await lockPlannedRoomSchedule(tx);
         const pairing = await tx.pairing.findFirst({
-          where: { id: input.id, AND: [{ id: { notIn: await supersededPairingIds(tx) } }], term: { active: true } },
+          where: {
+            id: input.id,
+            AND: [{ id: { notIn: await supersededPairingIds(tx) } }],
+            term: { active: true },
+          },
           include: roomUnitInclude,
         });
         if (!pairing)
@@ -1319,7 +1343,11 @@ export const adminRouter = createTRPCRouter({
         await lockEntity(tx, "program:period");
         await lockPlannedRoomSchedule(tx);
         const pairing = await tx.pairing.findFirst({
-          where: { id: input.id, AND: [{ id: { notIn: await supersededPairingIds(tx) } }], term: { active: true } },
+          where: {
+            id: input.id,
+            AND: [{ id: { notIn: await supersededPairingIds(tx) } }],
+            term: { active: true },
+          },
           include: roomUnitInclude,
         });
         if (!pairing)
@@ -1616,7 +1644,12 @@ export const adminRouter = createTRPCRouter({
         }),
         ctx.db.session.findMany({
           where: periodWhere,
-          select: { id: true, tutorId: true, mergeGroupId: true, shCount: true },
+          select: {
+            id: true,
+            tutorId: true,
+            mergeGroupId: true,
+            shCount: true,
+          },
         }),
         ctx.db.serviceHourAdjustment.groupBy({
           by: ["tutorId", "type"],
@@ -1671,7 +1704,8 @@ export const adminRouter = createTRPCRouter({
         excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,
         unexcused: attendanceCounts.get("UNEXCUSED_ABSENT") ?? 0,
       };
-      const servedCount = new Set(attendanceRows.map((row) => row.tuteeId)).size;
+      const servedCount = new Set(attendanceRows.map((row) => row.tuteeId))
+        .size;
       const hours = tutorRows.reduce(
         (acc, r) => ({
           earned: acc.earned + r.earned,
@@ -2233,6 +2267,35 @@ export const adminRouter = createTRPCRouter({
           code: "BAD_REQUEST",
           message: "Graduated cannot have a current grade.",
         });
+      // Compatibility preflight for legacy roster drafts: reject intentional
+      // grade changes on linked accounts before checkpoint capture while letting
+      // concurrent canonical academic confirmations preserve their mirror under lock.
+      const preAccount = await ctx.db.user.findUnique({
+        where: { tutorId: input.id },
+        select: { id: true },
+      });
+      const roster = await ctx.db.tutor.findUniqueOrThrow({
+        where: { id: input.id },
+        select: { gradeLevel: true, academicallyGraduated: true },
+      });
+      if (
+        preAccount &&
+        input.gradeLevel !== undefined &&
+        input.gradeLevel !== roster.gradeLevel
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
+        });
+      if (
+        preAccount &&
+        input.academicallyGraduated !== undefined &&
+        input.academicallyGraduated !== roster.academicallyGraduated
+      )
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
+        });
       const updated = await inTransaction(ctx.db, async (tx) => {
         const { withParticipantLifecycleCheckpoint } =
           await import("~/server/recovery/checkpoint");
@@ -2252,6 +2315,8 @@ export const adminRouter = createTRPCRouter({
               where: { tutorId: input.id },
               select: { id: true, email: true },
             });
+            if ((account?.id ?? null) !== (preAccount?.id ?? null))
+              staleConflict();
             if (account) await lockAccountProfile(tx, account.id);
             await lockEntity(tx, `tutor:${input.id}`);
             const before = await tx.tutor.findUniqueOrThrow({
@@ -2268,24 +2333,6 @@ export const adminRouter = createTRPCRouter({
                   "Change a linked account email through verified account settings.",
               });
             }
-            if (
-              account &&
-              input.gradeLevel !== undefined &&
-              input.gradeLevel !== before.gradeLevel
-            )
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
-              });
-            if (
-              account &&
-              input.academicallyGraduated !== undefined &&
-              input.academicallyGraduated !== before.academicallyGraduated
-            )
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message: "ACADEMIC_SHARED_EDITOR_REQUIRED",
-              });
             if (
               account &&
               input.username !== undefined &&
@@ -2461,7 +2508,11 @@ export const adminRouter = createTRPCRouter({
               before.status !== input.status &&
               ["ACTIVE", "PENDING"].includes(input.status)
             )
-              await requireParticipantSourceParticipation(tx, "TUTOR", input.id);
+              await requireParticipantSourceParticipation(
+                tx,
+                "TUTOR",
+                input.id,
+              );
             if (account && before.status !== input.status) {
               if (["ACTIVE", "PENDING"].includes(input.status))
                 await requireSchoolParticipation(tx, account.id);
@@ -3285,7 +3336,9 @@ export const adminRouter = createTRPCRouter({
 
   declineSignup: adminProcedure
     .input(legacySignupDeclineInput)
-    .mutation(({ ctx, input }) => declineLegacySignup(ctx.db, ctx.session.user.id, input)),
+    .mutation(({ ctx, input }) =>
+      declineLegacySignup(ctx.db, ctx.session.user.id, input),
+    ),
 
   deleteTutee: adminProcedure
     .input(z.object({ id: cuid }))
@@ -3300,8 +3353,16 @@ export const adminRouter = createTRPCRouter({
           input,
         );
         await assertTuteeInvalidityCleared(tx, input.id);
-        if (await tx.legacySignupDecline.findUnique({ where: { tuteeId: input.id } }))
-          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This signup has a retained decline decision and cannot be deleted." });
+        if (
+          await tx.legacySignupDecline.findUnique({
+            where: { tuteeId: input.id },
+          })
+        )
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "This signup has a retained decline decision and cannot be deleted.",
+          });
         await assertNoPublishedTuteeDeletion(tx, input.id);
         const sessions = await tx.sessionTutee.count({
           where: { tuteeId: input.id },
@@ -3506,7 +3567,12 @@ export const adminRouter = createTRPCRouter({
         await lockSessionPlanning(tx);
         const current = await tx.timeSlot.findUniqueOrThrow({
           where: { id },
-          select: { dayOfWeek: true, startMin: true, endMin: true, active: true },
+          select: {
+            dayOfWeek: true,
+            startMin: true,
+            endMin: true,
+            active: true,
+          },
         });
         const scheduleChanged =
           current.dayOfWeek !== data.dayOfWeek ||
@@ -3553,7 +3619,9 @@ export const adminRouter = createTRPCRouter({
             },
             select: { id: true, tutorId: true },
           });
-          for (const tutorId of new Set(moved.map((pairing) => pairing.tutorId)))
+          for (const tutorId of new Set(
+            moved.map((pairing) => pairing.tutorId),
+          ))
             await reconcileTutorContinuations(tx, tutorId, new Date(), {
               targetPairingIds: moved
                 .filter((pairing) => pairing.tutorId === tutorId)
@@ -5110,8 +5178,11 @@ export const adminRouter = createTRPCRouter({
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        const accountIds = [...new Set([ctx.session.user.id, input.userId])].sort();
-        for (const id of accountIds) await lockEntity(tx, `account-profile:${id}`);
+        const accountIds = [
+          ...new Set([ctx.session.user.id, input.userId]),
+        ].sort();
+        for (const id of accountIds)
+          await lockEntity(tx, `account-profile:${id}`);
         // Take table fences before row locks, matching delete-account.ts so concurrent
         // ownership/intake/notice writers cannot race past retention checks.
         await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "AuditLog", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey" IN SHARE ROW EXCLUSIVE MODE`;
@@ -5131,13 +5202,6 @@ export const adminRouter = createTRPCRouter({
             emails: { select: { email: true } },
           },
         });
-        if (target.role !== "CREW") {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "Only crew-only logins can be deleted here. Use Users & Roles for other accounts.",
-          });
-        }
         const [
           combinedCount,
           person,
@@ -5196,6 +5260,13 @@ export const adminRouter = createTRPCRouter({
             message:
               "Combined account history must be retained. Change the surviving account's crew status instead.",
           });
+        if (target.role !== "CREW") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "Only crew-only logins can be deleted here. Use Users & Roles for other accounts.",
+          });
+        }
         if (tutorOwnershipCount > 0)
           throw new TRPCError({
             code: "CONFLICT",
@@ -5873,7 +5944,9 @@ export const adminRouter = createTRPCRouter({
         label: c.label,
         issuedByName: c.issuedByName,
         issuedByEmail:
-          canSee && c.issuedById ? (issuerEmail.get(c.issuedById) ?? null) : null,
+          canSee && c.issuedById
+            ? (issuerEmail.get(c.issuedById) ?? null)
+            : null,
         tutorName: c.tutor?.englishName ?? null,
         fromApplication: !!c.applicationId,
         source,

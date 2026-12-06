@@ -229,6 +229,7 @@ describe("removal notification audience", () => {
           role: { in: ["ADMIN", "HEAD"] },
           suspendedAt: null,
           mergedIntoId: null,
+          recoveryVoidedAt: null,
         },
         select: { id: true, role: true },
       });

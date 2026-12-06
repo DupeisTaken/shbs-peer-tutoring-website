@@ -3,7 +3,6 @@ import {
   useSessionAccessDenied,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
 import {
   ParticipantName,
   participantNameLabel,
@@ -47,14 +46,17 @@ export default function TuteeRequestsPage() {
   const data = api.admin.tuteeRemovalRequests.useQuery(undefined, {
     enabled: !accessDenied,
   });
-  const denied = useSessionAccessDenied({
-    ...data,
-    denialKey: "tutee-requests",
-    queryKey: trpcQueryKey(api.admin.tuteeRemovalRequests, [
-      "admin",
-      "tuteeRemovalRequests",
-    ]),
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
   });
+  const denied = useSessionAccessDenied(accessState(data));
   if (accessDenied !== denied) setAccessDenied(denied);
   const review = useActionReview();
   const revokeReview = review.revoke;
@@ -75,9 +77,7 @@ export default function TuteeRequestsPage() {
   useSessionPageScroll({
     id: "tutee-requests-v1",
     ready:
-      data.data !== undefined &&
-      !denied &&
-      (readOnly || withdrawalRead.ready),
+      data.data !== undefined && !denied && (readOnly || withdrawalRead.ready),
     enabled: !denied && (readOnly || !withdrawalRead.denied),
   });
   const section = t("admin.tuteeRequests.title");
@@ -189,10 +189,13 @@ export default function TuteeRequestsPage() {
                     <button
                       className="btn-danger btn-sm"
                       disabled={
-                        readBlocked || review.busy || review.blocked(`cancel:${req.id}`)
+                        readBlocked ||
+                        review.busy ||
+                        review.blocked(`cancel:${req.id}`)
                       }
                       onClick={() => {
-                        if (readBlocked || review.blocked(`cancel:${req.id}`)) return;
+                        if (readBlocked || review.blocked(`cancel:${req.id}`))
+                          return;
                         const label = participantNameLabel(
                           req.tutee.englishName,
                           undefined,
@@ -209,7 +212,8 @@ export default function TuteeRequestsPage() {
                               {req.reason}
                             </p>
                           ) : undefined,
-                          commit: () => cancel.mutateAsync({ requestId: req.id }),
+                          commit: () =>
+                            cancel.mutateAsync({ requestId: req.id }),
                           refresh: invalidate,
                           approvalId: queuedApprovalId,
                         });
@@ -275,7 +279,10 @@ export default function TuteeRequestsPage() {
                         review.blocked(`reinstate:${req.id}`)
                       }
                       onClick={() => {
-                        if (readBlocked || review.blocked(`reinstate:${req.id}`))
+                        if (
+                          readBlocked ||
+                          review.blocked(`reinstate:${req.id}`)
+                        )
                           return;
                         const label = participantNameLabel(
                           req.tutee.englishName,

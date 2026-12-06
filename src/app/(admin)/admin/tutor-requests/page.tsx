@@ -3,7 +3,6 @@ import {
   useSessionAccessDenied,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
 import {
   useNotificationRecordReveal,
   type NotificationRecordArrival,
@@ -44,11 +43,17 @@ export default function TutorRequestsPage() {
   const requests = api.admin.tutorRequests.useQuery(undefined, {
     enabled: !accessDenied,
   });
-  const denied = useSessionAccessDenied({
-    ...requests,
-    denialKey: "tutor-requests",
-    queryKey: trpcQueryKey(api.admin.tutorRequests, ["admin", "tutorRequests"]),
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
   });
+  const denied = useSessionAccessDenied(accessState(requests));
   if (accessDenied !== denied) setAccessDenied(denied);
   const review = useActionReview();
   const revokeReview = review.revoke;
@@ -61,16 +66,24 @@ export default function TutorRequestsPage() {
     }
   }, [denied, revokeReview, queryClient]);
   const readBlocked = requests.data === undefined || !!requests.error;
-  const [arrival, setArrival] = useState<NotificationRecordArrival | null>(null);
+  const [arrival, setArrival] = useState<NotificationRecordArrival | null>(
+    null,
+  );
   const arrivalSequence = useRef(0);
   // The authorized queue read resolves delayed source links without a second
   // navigation, and the shared waiter relinquishes focus after user interaction.
   useEffect(() => {
     const reveal = () => {
       const hash = window.location.hash;
-      setArrival(/^#request-[a-zA-Z0-9_-]{1,128}$/.test(hash) ? {
-        hash, pathname: window.location.pathname, sequence: ++arrivalSequence.current,
-      } : null);
+      setArrival(
+        /^#request-[a-zA-Z0-9_-]{1,128}$/.test(hash)
+          ? {
+              hash,
+              pathname: window.location.pathname,
+              sequence: ++arrivalSequence.current,
+            }
+          : null,
+      );
     };
     reveal();
     window.addEventListener("hashchange", reveal);
@@ -82,9 +95,17 @@ export default function TutorRequestsPage() {
   }, []);
   useNotificationRecordReveal(
     arrival,
-    !!arrival && !readBlocked && !denied && !requests.isFetching &&
-      !!requests.data?.some((request) => `#request-${request.id}` === arrival.hash),
-    (cancelled) => setArrival((current) => current?.sequence === cancelled.sequence ? null : current),
+    !!arrival &&
+      !readBlocked &&
+      !denied &&
+      !requests.isFetching &&
+      !!requests.data?.some(
+        (request) => `#request-${request.id}` === arrival.hash,
+      ),
+    (cancelled) =>
+      setArrival((current) =>
+        current?.sequence === cancelled.sequence ? null : current,
+      ),
   );
   const section = t("admin.tutorRequests.title");
   useSessionPageScroll({
@@ -299,7 +320,9 @@ export default function TutorRequestsPage() {
                 </button>
                 <button
                   className="btn-danger btn-sm"
-                  disabled={readBlocked || review.busy || review.blocked(req.id)}
+                  disabled={
+                    readBlocked || review.busy || review.blocked(req.id)
+                  }
                   onClick={() => onDecide(req, false)}
                 >
                   {t("admin.tutorRequests.deny")}

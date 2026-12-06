@@ -3,7 +3,6 @@ import {
   useSessionAccessDenied,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 
@@ -155,7 +154,8 @@ function AnnouncementCard({
             </button>
           )}
           <span className="muted text-xs">
-            {t("admin.announcements.card.dismissed", { count: a._count.acks })} ·{" "}
+            {t("admin.announcements.card.dismissed", { count: a._count.acks })}{" "}
+            ·{" "}
             {format.dateTime(new Date(a.createdAt), {
               year: "numeric",
               month: "short",
@@ -224,19 +224,20 @@ export default function AnnouncementsPage() {
   const candidates = api.admin.announcementCandidates.useQuery(undefined, {
     enabled: !readOnly && !denied.candidates,
   });
-  const announcementsHidden = useSessionAccessDenied({
-    ...announcements,
-    denialKey: "announcements-list",
-    queryKey: trpcQueryKey(api.admin.announcements, ["admin", "announcements"]),
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
   });
-  const candidatesHidden = useSessionAccessDenied({
-    ...candidates,
-    denialKey: "announcements-candidates",
-    queryKey: trpcQueryKey(api.admin.announcementCandidates, [
-      "admin",
-      "announcementCandidates",
-    ]),
-  });
+  const announcementsHidden = useSessionAccessDenied(
+    accessState(announcements),
+  );
+  const candidatesHidden = useSessionAccessDenied(accessState(candidates));
   if (
     denied.announcements !== announcementsHidden ||
     denied.candidates !== candidatesHidden
@@ -310,9 +311,7 @@ export default function AnnouncementsPage() {
             </Button>
           )}
         </div>
-        <p className="muted mt-1">
-          {t("admin.announcements.subtitle")}
-        </p>
+        <p className="muted mt-1">{t("admin.announcements.subtitle")}</p>
       </div>
 
       {!readOnly && !announcementsHidden && createOpen && (

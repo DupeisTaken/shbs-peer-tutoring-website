@@ -641,7 +641,15 @@ function RequestsPageContent() {
         title={t("managementRecovery.denied", {
           section: t("admin.requests.title"),
         })}
-      />
+      >
+        {tutees.error?.message ??
+          tutors.error?.message ??
+          currentPeriod.error?.message ??
+          pairings.error?.message ??
+          managed.error?.message ??
+          legacyReviews.error?.message ??
+          account.error?.message}
+      </StatePanel>
     );
   return (
     <div className="space-y-6">

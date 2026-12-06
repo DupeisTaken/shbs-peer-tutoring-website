@@ -3,7 +3,6 @@ import {
   useSessionAccessDenied,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
 import {
   ParticipantName,
   participantNameLabel,
@@ -215,14 +214,17 @@ export default function CardsPage() {
   const cards = api.admin.disciplinaryCards.useQuery(undefined, {
     enabled: !accessDenied,
   });
-  const denied = useSessionAccessDenied({
-    ...cards,
-    denialKey: "discipline",
-    queryKey: trpcQueryKey(api.admin.disciplinaryCards, [
-      "admin",
-      "disciplinaryCards",
-    ]),
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
   });
+  const denied = useSessionAccessDenied(accessState(cards));
   if (accessDenied !== denied) setAccessDenied(denied);
   useEffect(() => {
     if (denied) {

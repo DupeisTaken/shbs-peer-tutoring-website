@@ -25,7 +25,6 @@ import {
   useSessionPageScroll,
   useSessionViewState,
 } from "~/app/_components/session-view-state";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { getQueryKey } from "@trpc/react-query";
 
 import { api } from "~/trpc/react";
@@ -417,9 +416,7 @@ function PolicyCard({
       setDeleteRefreshing(false);
     }
   };
-  const del = api.admin.deletePolicyLocale.useMutation({
-    onSuccess: refreshDeleted,
-  });
+  const del = api.admin.deletePolicyLocale.useMutation();
 
   const codes = languages.map((l) => l.code);
   const labelFor = (code: string) =>
@@ -442,18 +439,25 @@ function PolicyCard({
   ];
   const notAdded = codes.filter((c) => !available.includes(c));
 
-  const [active, setActive] = useState<string>(() =>
-    rememberedLocale ?? (byLocale.has(DEFAULT_LOCALE)
-      ? DEFAULT_LOCALE
-      : (existing.find((locale) => byLocale.has(locale)) ?? DEFAULT_LOCALE)),
+  const [active, setActive] = useState<string>(
+    () =>
+      rememberedLocale ??
+      (byLocale.has(DEFAULT_LOCALE)
+        ? DEFAULT_LOCALE
+        : (existing.find((locale) => byLocale.has(locale)) ?? DEFAULT_LOCALE)),
   );
-  const [previousRememberedLocale, setPreviousRememberedLocale] = useState(rememberedLocale);
+  const [previousRememberedLocale, setPreviousRememberedLocale] =
+    useState(rememberedLocale);
   if (previousRememberedLocale !== rememberedLocale) {
     setPreviousRememberedLocale(rememberedLocale);
     // A changed/restored navigation scope selects only its own remembered locale.
-    setActive(rememberedLocale ?? (byLocale.has(DEFAULT_LOCALE)
-      ? DEFAULT_LOCALE
-      : (existing.find((locale) => byLocale.has(locale)) ?? DEFAULT_LOCALE)));
+    setActive(
+      rememberedLocale ??
+        (byLocale.has(DEFAULT_LOCALE)
+          ? DEFAULT_LOCALE
+          : (existing.find((locale) => byLocale.has(locale)) ??
+            DEFAULT_LOCALE)),
+    );
   }
   const [visited, setVisited] = useState<string[]>([]);
   const [busyLocales, setBusyLocales] = useState<ReadonlySet<string>>(
@@ -607,7 +611,7 @@ function PolicyCard({
                     setActive(DEFAULT_LOCALE);
                     return result;
                   },
-                  refresh: onSaved,
+                  refresh: refreshDeleted,
                   approvalId: queuedApprovalId,
                   repeatAfterRefresh: true,
                 });
@@ -658,7 +662,8 @@ export default function PoliciesPage() {
   // A temporary identity read failure disables editing without deleting already
   // opened seed-free form owners. A definitive access denial still hides them.
   const canSeedPolicies =
-    !viewerReadOnly && ["HEAD", "ADMIN", "COORDINATOR"].includes(identity.data?.role ?? "");
+    !viewerReadOnly &&
+    ["HEAD", "ADMIN", "COORDINATOR"].includes(identity.data?.role ?? "");
   const queryClient = useQueryClient();
   const [denied, setDenied] = useState({ policies: false, archives: false });
   const utils = api.useUtils();
@@ -673,14 +678,23 @@ export default function PoliciesPage() {
   // fails must still have a read-only recovery path after those children unmount.
   const refreshGeneration = useRef(0);
   const [recovery, setRecovery] = useState({
-    required: false, orphaned: false, pending: false, denied: false, accessEpoch: 0,
+    required: false,
+    orphaned: false,
+    pending: false,
+    denied: false,
+    accessEpoch: 0,
   });
   const invalidate = async () => {
     const generation = ++refreshGeneration.current;
     const ownerEpoch = recovery.accessEpoch;
     setRecovery((current) => ({
-      ...current, pending: true, required: true,
-      orphaned: current.orphaned || current.denied || current.accessEpoch !== ownerEpoch,
+      ...current,
+      pending: true,
+      required: true,
+      orphaned:
+        current.orphaned ||
+        current.denied ||
+        current.accessEpoch !== ownerEpoch,
     }));
     try {
       await settleRefreshes([
@@ -709,15 +723,30 @@ export default function PoliciesPage() {
     setRecovery((current) => ({ ...current, pending: true }));
     try {
       const results = await settleRefreshes([
-        () => identity.refetch({ throwOnError: true }).then((result) => !result.error && result.data !== undefined),
-        () => policies.refetch({ throwOnError: true }).then((result) => !result.error && result.data !== undefined),
-        () => archives.refetch({ throwOnError: true }).then((result) => !result.error && result.data !== undefined),
+        () =>
+          identity
+            .refetch({ throwOnError: true })
+            .then((result) => !result.error && result.data !== undefined),
+        () =>
+          policies
+            .refetch({ throwOnError: true })
+            .then((result) => !result.error && result.data !== undefined),
+        () =>
+          archives
+            .refetch({ throwOnError: true })
+            .then((result) => !result.error && result.data !== undefined),
       ]);
       if (results.some((success) => !success)) {
-        throw new Error("Policy recovery requires successful identity and policy reads.");
+        throw new Error(
+          "Policy recovery requires successful identity and policy reads.",
+        );
       }
       if (generation === refreshGeneration.current) {
-        setRecovery((current) => ({ ...current, required: false, orphaned: false }));
+        setRecovery((current) => ({
+          ...current,
+          required: false,
+          orphaned: false,
+        }));
       }
     } catch {
       // Keep the accepted-write latch; this action never repeats a mutation.
@@ -727,32 +756,24 @@ export default function PoliciesPage() {
       }
     }
   };
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
+  });
+  const identityAccess = accessState(identity);
   const policyDenied = useSessionAccessDenied(
-    {
-      ...identity,
-      denialKey: "policies-identity",
-      queryKey: trpcQueryKey(api.account.me, ["account", "me"]),
-    },
-    {
-      ...policies,
-      denialKey: "policies-list",
-      queryKey: trpcQueryKey(api.admin.policies, ["admin", "policies"]),
-    },
+    identityAccess,
+    accessState(policies),
   );
   const archiveDenied = useSessionAccessDenied(
-    {
-      ...identity,
-      denialKey: "policies-archive-identity",
-      queryKey: trpcQueryKey(api.account.me, ["account", "me"]),
-    },
-    {
-      ...archives,
-      denialKey: "policies-archives",
-      queryKey: trpcQueryKey(api.admin.policyArchives, [
-        "admin",
-        "policyArchives",
-      ]),
-    },
+    identityAccess,
+    accessState(archives),
   );
   if (recovery.denied !== policyDenied) {
     setRecovery({
@@ -814,8 +835,12 @@ export default function PoliciesPage() {
     return m;
   }, [archives.data]);
 
-  const [rememberedLocales, setRememberedLocales] = useSessionViewState<Record<string, string>>({
-    id: "policies.locales.v1", initialState: {}, enabled: !policyDenied,
+  const [rememberedLocales, setRememberedLocales] = useSessionViewState<
+    Record<string, string>
+  >({
+    id: "policies.locales.v1",
+    initialState: {},
+    enabled: !policyDenied,
     restoreReady: policies.data !== undefined && languages.data !== undefined,
     parse: (value) => {
       if (!value || typeof value !== "object" || Array.isArray(value)) return;
@@ -823,14 +848,25 @@ export default function PoliciesPage() {
       for (const [slug, candidate] of Object.entries(value).slice(-20)) {
         const locale: unknown = candidate;
         const policy = groups.get(slug);
-        if (policy && typeof locale === "string" && (locale === DEFAULT_LOCALE || policy.has(locale))) result[slug] = locale;
+        if (
+          policy &&
+          typeof locale === "string" &&
+          (locale === DEFAULT_LOCALE || policy.has(locale))
+        )
+          result[slug] = locale;
       }
       return result;
     },
   });
-  useSessionPageScroll({ id: "policies", scope: JSON.stringify(rememberedLocales),
-    ready: policies.data !== undefined && archives.data !== undefined && languages.data !== undefined,
-    enabled: !policyDenied && !archiveDenied });
+  useSessionPageScroll({
+    id: "policies",
+    scope: JSON.stringify(rememberedLocales),
+    ready:
+      policies.data !== undefined &&
+      archives.data !== undefined &&
+      languages.data !== undefined,
+    enabled: !policyDenied && !archiveDenied,
+  });
 
   return (
     <div className="space-y-6">
@@ -844,12 +880,17 @@ export default function PoliciesPage() {
           tone="warning"
           announcement="alert"
           action={
-            <Button disabled={recovery.pending} onClick={() => void recoverOrphanedWrite()}>
+            <Button
+              disabled={recovery.pending}
+              onClick={() => void recoverOrphanedWrite()}
+            >
               {t("admin.policies.editor.retryRefresh")}
             </Button>
           }
         >
-          {t("managementRecovery.refreshFailed", { section: t("admin.policies.title") })}
+          {t("managementRecovery.refreshFailed", {
+            section: t("admin.policies.title"),
+          })}
         </InlineNotice>
       )}
       {policyDenied ? (
@@ -962,7 +1003,12 @@ export default function PoliciesPage() {
           onSaved={invalidate}
           archivesReady={archives.data !== undefined && !archiveDenied}
           rememberedLocale={rememberedLocales[slug]}
-          onRememberLocale={(locale) => setRememberedLocales((previous) => ({ ...previous, [slug]: locale }))}
+          onRememberLocale={(locale) =>
+            setRememberedLocales((previous) => ({
+              ...previous,
+              [slug]: locale,
+            }))
+          }
         />
       ))}
       {groups.size === 0 &&

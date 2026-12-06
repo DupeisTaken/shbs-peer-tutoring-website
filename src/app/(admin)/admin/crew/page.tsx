@@ -4,7 +4,6 @@ import {
   useSessionViewState,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
 import {
@@ -86,37 +85,21 @@ export default function CrewPage() {
   const issuedCodes = api.admin.crewIssuedCodes.useQuery(undefined, {
     enabled: !denied.has("codes"),
   });
-  const orderDenied = useSessionAccessDenied({
-    ...order,
-    denialKey: "crew-order",
-    queryKey: trpcQueryKey(api.admin.patrolOrder, ["admin", "patrolOrder"]),
+  const accessView = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
   });
-  const rosterDenied = useSessionAccessDenied({
-    ...roster,
-    denialKey: "crew-roster",
-    queryKey: trpcQueryKey(api.admin.crewRoster, ["admin", "crewRoster"]),
-  });
-  const applicationsDenied = useSessionAccessDenied({
-    ...applications,
-    denialKey: "crew-applications",
-    queryKey: trpcQueryKey(api.admin.crewApplications, [
-      "admin",
-      "crewApplications",
-    ]),
-  });
-  const requestsDenied = useSessionAccessDenied({
-    ...requests,
-    denialKey: "crew-requests",
-    queryKey: trpcQueryKey(api.admin.crewRequests, ["admin", "crewRequests"]),
-  });
-  const codesDenied = useSessionAccessDenied({
-    ...issuedCodes,
-    denialKey: "crew-codes",
-    queryKey: trpcQueryKey(api.admin.crewIssuedCodes, [
-      "admin",
-      "crewIssuedCodes",
-    ]),
-  });
+  const orderDenied = useSessionAccessDenied(accessView(order));
+  const rosterDenied = useSessionAccessDenied(accessView(roster));
+  const applicationsDenied = useSessionAccessDenied(accessView(applications));
+  const requestsDenied = useSessionAccessDenied(accessView(requests));
+  const codesDenied = useSessionAccessDenied(accessView(issuedCodes));
   const sources = useMemo(
     () => ({
       order: {
@@ -318,23 +301,32 @@ export default function CrewPage() {
     enabled: availablePanels.length > 0,
   });
   const [recoveryPanel, setRecoveryPanel] = useState<CrewPanel | null>(null);
-  const [arrival, setArrival] = useState<(NotificationRecordArrival & {
-    scope: "applications" | "requests";
-    recordId: string;
-  }) | null>(null);
+  const [arrival, setArrival] = useState<
+    | (NotificationRecordArrival & {
+        scope: "applications" | "requests";
+        recordId: string;
+      })
+    | null
+  >(null);
   const arrivalSequence = useRef(0);
   // Source links select their review pane temporarily, preserving the ordinary
   // visit's remembered tab. Only this page's authorized reads can reveal a row.
   useEffect(() => {
     const reveal = () => {
-      const target = /^#(application|request)-([a-zA-Z0-9_-]{1,128})$/.exec(window.location.hash);
-      setArrival(target ? {
-        hash: window.location.hash,
-        pathname: window.location.pathname,
-        sequence: ++arrivalSequence.current,
-        scope: target[1] === "application" ? "applications" : "requests",
-        recordId: target[2]!,
-      } : null);
+      const target = /^#(application|request)-([a-zA-Z0-9_-]{1,128})$/.exec(
+        window.location.hash,
+      );
+      setArrival(
+        target
+          ? {
+              hash: window.location.hash,
+              pathname: window.location.pathname,
+              sequence: ++arrivalSequence.current,
+              scope: target[1] === "application" ? "applications" : "requests",
+              recordId: target[2]!,
+            }
+          : null,
+      );
     };
     reveal();
     window.addEventListener("hashchange", reveal);
@@ -344,7 +336,7 @@ export default function CrewPage() {
       window.removeEventListener("popstate", reveal);
     };
   }, []);
-  const panel = arrival ? "review" : recoveryPanel ?? rememberedPanel;
+  const panel = arrival ? "review" : (recoveryPanel ?? rememberedPanel);
   const setPanel = (next: CrewPanel) => {
     setArrival(null);
     if (availablePanels.includes(next)) {
@@ -370,10 +362,18 @@ export default function CrewPage() {
   const arrivalSource = arrival ? sources[arrival.scope].query : null;
   useNotificationRecordReveal(
     arrival,
-    !!arrival && panel === "review" && !hidden(arrival.scope) &&
-      !arrivalSource?.error && !arrivalSource?.isFetching &&
-      !!(arrival.scope === "applications" ? apps : reqs).find((row) => row.id === arrival.recordId),
-    (cancelled) => setArrival((current) => current?.sequence === cancelled.sequence ? null : current),
+    !!arrival &&
+      panel === "review" &&
+      !hidden(arrival.scope) &&
+      !arrivalSource?.error &&
+      !arrivalSource?.isFetching &&
+      !!(arrival.scope === "applications" ? apps : reqs).find(
+        (row) => row.id === arrival.recordId,
+      ),
+    (cancelled) =>
+      setArrival((current) =>
+        current?.sequence === cancelled.sequence ? null : current,
+      ),
   );
   return (
     <div className="space-y-6">
@@ -413,9 +413,7 @@ export default function CrewPage() {
             !applications.error &&
             !hidden("applications") &&
             apps.length === 0 ? (
-              <p className="muted mt-2">
-                {t("admin.crew.applicationsEmpty")}
-              </p>
+              <p className="muted mt-2">{t("admin.crew.applicationsEmpty")}</p>
             ) : (
               apps.length > 0 && (
                 <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
@@ -466,95 +464,95 @@ export default function CrewPage() {
                       ) : (
                         !readOnly && (
                           <span className="flex flex-wrap gap-2 sm:ms-auto">
-                          <button
-                            className="btn-primary btn-sm"
-                            disabled={
-                              busy ||
-                              !!applications.error ||
-                              review.blocked(a.id + ":application")
-                            }
-                            onClick={() =>
-                              openReview("applications", {
-                                key: a.id + ":application",
-                                title:
-                                  t("admin.crew.accept") +
-                                  " · " +
-                                  nameFor(a.name),
-                                description: t(
-                                  "actionReview.crewApplicationHelp",
-                                ),
-                                details: (
-                                  <div className="space-y-2">
-                                    <h3 className="font-semibold">
-                                      {t("admin.crew.originalApplication")}
-                                    </h3>
-                                    <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
-                                      {a.message ?? "—"}
-                                    </p>
-                                  </div>
-                                ),
-                                confirmLabel: t("admin.crew.accept"),
-                                commit: () =>
-                                  decideApp.mutateAsync({
-                                    applicationId: a.id,
-                                    action: "ACCEPT",
-                                  }),
-                                refresh: refreshReviewed,
-                                approvalId: queuedApprovalId,
-                                renderError: (message) => (
-                                  <AcademicError message={message} />
-                                ),
-                              })
-                            }
-                          >
-                            {t("admin.crew.accept")}
-                          </button>
-                          <button
-                            className="btn-secondary btn-sm"
-                            disabled={
-                              busy ||
-                              !!applications.error ||
-                              review.blocked(a.id + ":application")
-                            }
-                            onClick={() =>
-                              openReview("applications", {
-                                key: a.id + ":application",
-                                title:
-                                  t("admin.crew.reject") +
-                                  " · " +
-                                  nameFor(a.name),
-                                description: t(
-                                  "actionReview.crewApplicationHelp",
-                                ),
-                                details: (
-                                  <div className="space-y-2">
-                                    <h3 className="font-semibold">
-                                      {t("admin.crew.originalApplication")}
-                                    </h3>
-                                    <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
-                                      {a.message ?? "—"}
-                                    </p>
-                                  </div>
-                                ),
-                                confirmLabel: t("admin.crew.reject"),
-                                commit: () =>
-                                  decideApp.mutateAsync({
-                                    applicationId: a.id,
-                                    action: "REJECT",
-                                  }),
-                                refresh: refreshReviewed,
-                                approvalId: queuedApprovalId,
-                                renderError: (message) => (
-                                  <AcademicError message={message} />
-                                ),
-                              })
-                            }
-                          >
-                            {t("admin.crew.reject")}
-                          </button>
-                        </span>
-                      )
-                    )}
+                            <button
+                              className="btn-primary btn-sm"
+                              disabled={
+                                busy ||
+                                !!applications.error ||
+                                review.blocked(a.id + ":application")
+                              }
+                              onClick={() =>
+                                openReview("applications", {
+                                  key: a.id + ":application",
+                                  title:
+                                    t("admin.crew.accept") +
+                                    " · " +
+                                    nameFor(a.name),
+                                  description: t(
+                                    "actionReview.crewApplicationHelp",
+                                  ),
+                                  details: (
+                                    <div className="space-y-2">
+                                      <h3 className="font-semibold">
+                                        {t("admin.crew.originalApplication")}
+                                      </h3>
+                                      <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                                        {a.message ?? "—"}
+                                      </p>
+                                    </div>
+                                  ),
+                                  confirmLabel: t("admin.crew.accept"),
+                                  commit: () =>
+                                    decideApp.mutateAsync({
+                                      applicationId: a.id,
+                                      action: "ACCEPT",
+                                    }),
+                                  refresh: refreshReviewed,
+                                  approvalId: queuedApprovalId,
+                                  renderError: (message) => (
+                                    <AcademicError message={message} />
+                                  ),
+                                })
+                              }
+                            >
+                              {t("admin.crew.accept")}
+                            </button>
+                            <button
+                              className="btn-secondary btn-sm"
+                              disabled={
+                                busy ||
+                                !!applications.error ||
+                                review.blocked(a.id + ":application")
+                              }
+                              onClick={() =>
+                                openReview("applications", {
+                                  key: a.id + ":application",
+                                  title:
+                                    t("admin.crew.reject") +
+                                    " · " +
+                                    nameFor(a.name),
+                                  description: t(
+                                    "actionReview.crewApplicationHelp",
+                                  ),
+                                  details: (
+                                    <div className="space-y-2">
+                                      <h3 className="font-semibold">
+                                        {t("admin.crew.originalApplication")}
+                                      </h3>
+                                      <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                                        {a.message ?? "—"}
+                                      </p>
+                                    </div>
+                                  ),
+                                  confirmLabel: t("admin.crew.reject"),
+                                  commit: () =>
+                                    decideApp.mutateAsync({
+                                      applicationId: a.id,
+                                      action: "REJECT",
+                                    }),
+                                  refresh: refreshReviewed,
+                                  approvalId: queuedApprovalId,
+                                  renderError: (message) => (
+                                    <AcademicError message={message} />
+                                  ),
+                                })
+                              }
+                            >
+                              {t("admin.crew.reject")}
+                            </button>
+                          </span>
+                        )
+                      )}
                     </div>
                   ))}
                 </div>
@@ -567,12 +565,8 @@ export default function CrewPage() {
           {feedback("codes")}
           {!hidden("codes") && (issuedCodes.data ?? []).length > 0 && (
             <section className="card p-5">
-              <h2 className="section-title">
-                {t("admin.crew.issuedHeading")}
-              </h2>
-              <p className="muted mt-1 text-xs">
-                {t("admin.crew.issuedHint")}
-              </p>
+              <h2 className="section-title">{t("admin.crew.issuedHeading")}</h2>
+              <p className="muted mt-1 text-xs">{t("admin.crew.issuedHint")}</p>
               <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
                 {(issuedCodes.data ?? []).map((c) => (
                   <div
@@ -580,7 +574,9 @@ export default function CrewPage() {
                     className="flex flex-col gap-2 py-3.5 text-sm last:pb-0 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                   >
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                      <span className="font-medium text-slate-800">{c.name}</span>
+                      <span className="font-medium text-slate-800">
+                        {c.name}
+                      </span>
                       {/* Keep the clipped absolute code label inside its own surface. */}
                       {c.code && (
                         <span
@@ -609,9 +605,7 @@ export default function CrewPage() {
 
           {/* Opt-out / reentry requests */}
           <section className="card p-5">
-            <h2 className="section-title">
-              {t("admin.crew.requestsHeading")}
-            </h2>
+            <h2 className="section-title">{t("admin.crew.requestsHeading")}</h2>
             <div className="mt-3 empty:hidden">{feedback("requests")}</div>
             {requests.data !== undefined &&
             !requests.error &&
@@ -671,103 +665,107 @@ export default function CrewPage() {
                         </span>
                         {!readOnly && (
                           <span className="flex gap-2">
-                        <button
-                          className="btn-primary btn-sm"
-                          disabled={
-                            busy ||
-                            !!requests.error ||
-                            !r.approvable ||
-                            review.blocked(r.id + ":request")
-                          }
-                          onClick={() =>
-                            openReview("requests", {
-                              key: r.id + ":request",
-                              title:
-                                t("admin.crew.approve") +
-                                " · " +
-                                nameFor(
-                                  r.canonicalName === undefined
-                                    ? r.member
-                                    : r.canonicalName,
-                                  r.username,
-                                ),
-                              description: t("actionReview.crewRequestHelp"),
-                              details: (
-                                <div className="space-y-2">
-                                  <p>{t(`admin.crew.reqKind.${r.kind}`)}</p>
-                                  <h3 className="font-semibold">
-                                    {t("admin.crew.originalRequest")}
-                                  </h3>
-                                  <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
-                                    {r.reason ?? "—"}
-                                  </p>
-                                </div>
-                              ),
-                              confirmLabel: t("admin.crew.approve"),
-                              commit: () =>
-                                decideReq.mutateAsync({
-                                  requestId: r.id,
-                                  action: "APPROVE",
-                                }),
-                              refresh: refreshReviewed,
-                              approvalId: queuedApprovalId,
-                              renderError: (message) => (
-                                <AcademicError message={message} />
-                              ),
-                            })
-                          }
-                        >
-                          {t("admin.crew.approve")}
-                        </button>
-                        <button
-                          className="btn-secondary btn-sm"
-                          disabled={
-                            busy ||
-                            !!requests.error ||
-                            review.blocked(r.id + ":request")
-                          }
-                          onClick={() =>
-                            openReview("requests", {
-                              key: r.id + ":request",
-                              title:
-                                t("admin.crew.deny") +
-                                " · " +
-                                nameFor(
-                                  r.canonicalName === undefined
-                                    ? r.member
-                                    : r.canonicalName,
-                                  r.username,
-                                ),
-                              description: t("actionReview.crewRequestHelp"),
-                              details: (
-                                <div className="space-y-2">
-                                  <p>{t(`admin.crew.reqKind.${r.kind}`)}</p>
-                                  <h3 className="font-semibold">
-                                    {t("admin.crew.originalRequest")}
-                                  </h3>
-                                  <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
-                                    {r.reason ?? "—"}
-                                  </p>
-                                </div>
-                              ),
-                              confirmLabel: t("admin.crew.deny"),
-                              commit: () =>
-                                decideReq.mutateAsync({
-                                  requestId: r.id,
-                                  action: "DENY",
-                                }),
-                              refresh: refreshReviewed,
-                              approvalId: queuedApprovalId,
-                              renderError: (message) => (
-                                <AcademicError message={message} />
-                              ),
-                            })
-                          }
-                        >
-                          {t("admin.crew.deny")}
-                        </button>
-                      </span>
-                    )}
+                            <button
+                              className="btn-primary btn-sm"
+                              disabled={
+                                busy ||
+                                !!requests.error ||
+                                !r.approvable ||
+                                review.blocked(r.id + ":request")
+                              }
+                              onClick={() =>
+                                openReview("requests", {
+                                  key: r.id + ":request",
+                                  title:
+                                    t("admin.crew.approve") +
+                                    " · " +
+                                    nameFor(
+                                      r.canonicalName === undefined
+                                        ? r.member
+                                        : r.canonicalName,
+                                      r.username,
+                                    ),
+                                  description: t(
+                                    "actionReview.crewRequestHelp",
+                                  ),
+                                  details: (
+                                    <div className="space-y-2">
+                                      <p>{t(`admin.crew.reqKind.${r.kind}`)}</p>
+                                      <h3 className="font-semibold">
+                                        {t("admin.crew.originalRequest")}
+                                      </h3>
+                                      <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                                        {r.reason ?? "—"}
+                                      </p>
+                                    </div>
+                                  ),
+                                  confirmLabel: t("admin.crew.approve"),
+                                  commit: () =>
+                                    decideReq.mutateAsync({
+                                      requestId: r.id,
+                                      action: "APPROVE",
+                                    }),
+                                  refresh: refreshReviewed,
+                                  approvalId: queuedApprovalId,
+                                  renderError: (message) => (
+                                    <AcademicError message={message} />
+                                  ),
+                                })
+                              }
+                            >
+                              {t("admin.crew.approve")}
+                            </button>
+                            <button
+                              className="btn-secondary btn-sm"
+                              disabled={
+                                busy ||
+                                !!requests.error ||
+                                review.blocked(r.id + ":request")
+                              }
+                              onClick={() =>
+                                openReview("requests", {
+                                  key: r.id + ":request",
+                                  title:
+                                    t("admin.crew.deny") +
+                                    " · " +
+                                    nameFor(
+                                      r.canonicalName === undefined
+                                        ? r.member
+                                        : r.canonicalName,
+                                      r.username,
+                                    ),
+                                  description: t(
+                                    "actionReview.crewRequestHelp",
+                                  ),
+                                  details: (
+                                    <div className="space-y-2">
+                                      <p>{t(`admin.crew.reqKind.${r.kind}`)}</p>
+                                      <h3 className="font-semibold">
+                                        {t("admin.crew.originalRequest")}
+                                      </h3>
+                                      <p className="[overflow-wrap:anywhere] whitespace-pre-wrap">
+                                        {r.reason ?? "—"}
+                                      </p>
+                                    </div>
+                                  ),
+                                  confirmLabel: t("admin.crew.deny"),
+                                  commit: () =>
+                                    decideReq.mutateAsync({
+                                      requestId: r.id,
+                                      action: "DENY",
+                                    }),
+                                  refresh: refreshReviewed,
+                                  approvalId: queuedApprovalId,
+                                  renderError: (message) => (
+                                    <AcademicError message={message} />
+                                  ),
+                                })
+                              }
+                            >
+                              {t("admin.crew.deny")}
+                            </button>
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}

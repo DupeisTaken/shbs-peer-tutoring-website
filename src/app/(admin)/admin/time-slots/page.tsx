@@ -6,7 +6,6 @@ import {
   useSessionAccessDenied,
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
-import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -64,11 +63,17 @@ export default function TimeSlotsPage() {
     staleTime: REFERENCE_STALE_TIME,
     enabled: !accessDenied,
   });
-  const denied = useSessionAccessDenied({
-    ...slots,
-    denialKey: "time-slots",
-    queryKey: trpcQueryKey(api.admin.timeSlots, ["admin", "timeSlots"]),
+  const accessState = (query: {
+    error: unknown;
+    isSuccess?: boolean;
+    isFetching?: boolean;
+    data: unknown;
+  }) => ({
+    error: query.error,
+    isSuccess: query.isSuccess ?? (!query.error && query.data !== undefined),
+    isFetching: query.isFetching,
   });
+  const denied = useSessionAccessDenied(accessState(slots));
   if (accessDenied !== denied) setAccessDenied(denied);
   useEffect(() => {
     if (denied) {
@@ -221,9 +226,7 @@ export default function TimeSlotsPage() {
             </Button>
           )}
         </div>
-        <p className="muted mt-1">
-          {t("admin.timeslots.description")}
-        </p>
+        <p className="muted mt-1">{t("admin.timeslots.description")}</p>
       </div>
       {!createOpen && !editing && syncFeedback}
 
