@@ -55,6 +55,12 @@ describe("SelectorRecipe", () => {
         name: zh ? "示例工作区菜单" : "Example workspace menu",
       });
       expect(nav.classList.contains("popover-surface")).toBe(true);
+      expect(
+        within(nav).getByRole("button", { name: zh ? "辅导伙伴" : "Tutor" }),
+      ).toBeTruthy();
+      expect(
+        within(nav).getByRole("button", { name: zh ? "学习伙伴" : "Tutee" }),
+      ).toBeTruthy();
       fireEvent.click(
         within(nav).getByRole("button", {
           name: zh ? "帮助中心" : "Help Center",

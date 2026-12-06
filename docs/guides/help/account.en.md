@@ -33,11 +33,11 @@ Open: `/my-account`
 
 ### Walkthrough
 
-1. **Open the grouped account menu** Use the header shortcuts or open your avatar menu to see links grouped under Workspaces, Tools and Account: Enter Tutor Page, Enter Tutee Page, Patrol, Translations or Back to Management. Use the top-bar Help Center button on any page for task guides. A shortcut does not grant a missing membership.
+1. **Use the workspace switcher and account menu** Select the brand and current area title in the top bar to switch between the other areas your account can access: Management (or Program Overview for read-only observers), Tutor, Tutee, Crew, Translations, Program Home and Help Center. Open your account menu at the far right for Account Settings, My Tutoring History and Sign Out, or use the top-bar Help Center (?) button on any page. A shortcut does not grant a missing membership.
 
-   Look for: Grouped account menu and top-bar Help Center button
+   Look for: Top-bar workspace switcher, account menu and Help Center button
 
-2. **Use mobile and language controls** On narrow screens use Menu to open management navigation; choose a link, Close or Escape to dismiss it. Use the language selector and theme control in the header. Scroll wide tables inside their own region.
+2. **Use mobile and language controls** On narrow screens use the menu button beside the centered workspace switcher to open management navigation; choose a link, Close or Escape to dismiss it. Use the language selector and theme control in the second header row. Scroll wide tables inside their own region.
 
 3. **Follow your notifications** Open the bell, select a notice to its related task, mark individual notices read or choose Mark all as read. Use Notification preferences to control badges and optional email separately.
 
@@ -171,7 +171,7 @@ Open: `/my-account#academic-details`
 
    Look for: School Departure review, departure type and reason
 
-2. **Wait for the decision** Check the departure request and history. Admin/Head review it; submitting alone does not confirm departure. After confirmation, eligible Enter Viewers Portal opens masked read-only summaries.
+2. **Wait for the decision** Check the departure request and history. Admin/Head review it; submitting alone does not confirm departure. After confirmation, Program Overview in the workspace switcher opens masked read-only summaries.
 
 3. **Request return when circumstances change** In School Departure choose Return to school under Change, enter Reason for review and choose Request change. Read Review departure change and Confirm change to submit the return request. After approval, restore tutor activation or learning enrollment through their normal workflows.
 

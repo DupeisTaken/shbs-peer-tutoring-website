@@ -461,7 +461,7 @@ export function PairingCardRecipe({ locale }: { locale: "en" | "zh" }) {
                                 [card.id]: event.target.value,
                               }))
                             }
-                            className="select control-compact field-auto-bounded [--field-min-width:11rem] lg:min-h-8 lg:py-1"
+                            className="select control-compact field-auto-bounded [--field-min-width:11rem]"
                           >
                             <option value="">{c.noSlot}</option>
                             <optgroup label={c.mutualGroup}>

@@ -22,7 +22,7 @@ Open: `/admin`
 
 ### Walkthrough
 
-1. **Enter the read-only portal** Use the management area or Enter Viewers Portal offered for your account. On mobile open Menu; available pages reflect enabled modules and your permission.
+1. **Enter the read-only portal** Open Program Overview from the top-bar workspace switcher. On mobile open the navigation menu beside the centered workspace switcher; available pages reflect enabled modules and your permission.
 
    Look for: Read-only navigation and permitted summaries
 

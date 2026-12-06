@@ -103,6 +103,10 @@ jobs:
       - name: Install Playwright Chromium runtime
         run: npx --yes playwright@1.52.0 install chromium --with-deps
       - name: Bake cropped screenshots, manifest and Geist PDF handbooks
+        env:
+          INPUT_RENDER_PDFS: ${{ inputs.render_pdfs }}
+          INPUT_LOCALES: ${{ inputs.locales }}
+          INPUT_CROP_MODE: ${{ inputs.crop_mode }}
         run: |
           npx next start --hostname 127.0.0.1 --port 3027 > /tmp/next-help.log 2>&1 &
           SERVER_PID=$!
@@ -116,15 +120,17 @@ jobs:
             cat /tmp/next-help.log
             exit 1
           fi
-          PDF_FLAG=""
-          if [ "${{ inputs.render_pdfs }}" = "true" ]; then PDF_FLAG="--render-pdfs"; fi
-          npx --yes -p playwright@1.52.0 tsx --conditions=react-server scripts/capture-help-screenshots.ts \
-            --base-url=http://127.0.0.1:3027 \
-            --locales="${{ inputs.locales }}" \
-            --crop-mode="${{ inputs.crop_mode }}" \
-            --write-manifest \
-            --pdf-out=.validation/help-handbooks-pdf \
-            $PDF_FLAG
+          CAPTURE_ARGS=(
+            --base-url=http://127.0.0.1:3027
+            --locales="$INPUT_LOCALES"
+            --crop-mode="$INPUT_CROP_MODE"
+            --write-manifest
+            --pdf-out=.validation/help-handbooks-pdf
+          )
+          if [ "$INPUT_RENDER_PDFS" = "true" ]; then
+            CAPTURE_ARGS+=(--render-pdfs)
+          fi
+          npx --yes -p playwright@1.52.0 tsx --conditions=react-server scripts/capture-help-screenshots.ts "${CAPTURE_ARGS[@]}"
       - name: Verify baked screenshot manifest, asset checksums and catalogue bindings
         run: |
           npx tsx scripts/check-help-captures.ts --require-captures
@@ -175,9 +181,12 @@ jobs:
         if: github.ref == 'refs/heads/main' && inputs.publish_release == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_CROP_MODE: ${{ inputs.crop_mode }}
+          INPUT_MAX_IMAGE_KB: ${{ inputs.max_image_kb }}
+          INPUT_QUALITY: ${{ inputs.quality }}
         run: |
           TAG="help-assets-latest"
-          NOTES="Automatically baked Help screenshots and Geist PDF handbooks from \`${GITHUB_SHA:0:12}\` (crop_mode=${{ inputs.crop_mode }}, max_image_kb=${{ inputs.max_image_kb }}, quality=${{ inputs.quality }})."
+          NOTES="Automatically baked Help screenshots and Geist PDF handbooks from \`${GITHUB_SHA:0:12}\` (crop_mode=${INPUT_CROP_MODE}, max_image_kb=${INPUT_MAX_IMAGE_KB}, quality=${INPUT_QUALITY})."
           FILES=(
             .validation/help-assets-bundle/help-assets-baked.tar.gz
             .validation/help-assets-bundle/help-assets-baked.tar.gz.sha256
