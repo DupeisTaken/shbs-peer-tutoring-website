@@ -17,10 +17,13 @@ export async function WorkflowShell({
   title,
   children,
   management = false,
+  width = "default",
 }: {
   title: string;
   children: React.ReactNode;
   management?: boolean;
+  /** Use "narrow" (max-w-3xl) for centered single-column forms such as Account Settings. */
+  width?: "default" | "narrow";
 }) {
   const session = await auth();
   if (!session?.user) redirect("/signin");
@@ -82,7 +85,7 @@ export async function WorkflowShell({
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto max-w-5xl space-y-6 px-4 py-6 lg:px-6"
+        className={`mx-auto ${width === "narrow" ? "max-w-3xl" : "max-w-5xl"} space-y-6 px-4 py-6 lg:px-6`}
       >
         <div className="space-y-3">
           <h1 className="page-title">{title}</h1>

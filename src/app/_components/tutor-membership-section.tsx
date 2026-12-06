@@ -279,7 +279,7 @@ export function TutorMembershipSection({
         id="tutor-membership"
         hidden={hidden}
         data-tone={showWarningSurface ? "warning" : undefined}
-        className={`card scroll-mt-24 space-y-4 p-5 sm:p-6 ${showWarningSurface ? "warning-surface" : ""}`}
+        className={`card scroll-mt-24 space-y-3 p-4 sm:p-5 ${showWarningSurface ? "warning-surface" : ""}`}
       >
         <h2 className="section-title">
           {t("tutor.settings.membershipHeading")}
@@ -332,7 +332,7 @@ export function TutorMembershipSection({
                 </p>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary control-standard"
                   disabled={membershipBlocked}
                   onClick={() => {
                     if (
@@ -354,11 +354,11 @@ export function TutorMembershipSection({
             ) : me.data.status === "ACTIVE" ? (
               // Active tutor — offer opt-out (with optional reason).
               <div className="space-y-3">
-                <p id="tutor-opt-out-help" className="muted text-sm">
+                <p id="tutor-opt-out-help" className="muted max-w-prose text-sm">
                   {t("tutor.settings.optOutHelp")}
                 </p>
                 <label
-                  className="block space-y-1"
+                  className="block max-w-xl space-y-1"
                   htmlFor="tutor-opt-out-reason"
                 >
                   <span className="label">
@@ -377,7 +377,7 @@ export function TutorMembershipSection({
                 </label>
                 <button
                   type="button"
-                  className="btn-danger"
+                  className="btn-danger control-standard"
                   disabled={membershipBlocked}
                   onClick={reviewOptOut}
                 >
@@ -387,12 +387,12 @@ export function TutorMembershipSection({
             ) : me.data.status === "OPTED_OUT" ? (
               // Opted out — offer reentry.
               <div className="space-y-3">
-                <p className="muted text-sm">
+                <p className="muted max-w-prose text-sm">
                   {t("tutor.settings.reentryHelp")}
                 </p>
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="btn-primary control-standard"
                   disabled={membershipBlocked}
                   onClick={() => {
                     if (membershipBlocked || membershipAdmission.current)

@@ -133,6 +133,20 @@ it.each([
   },
 );
 
+it("centers narrow standalone form workflows at max-w-3xl when requested", async () => {
+  state.role = "TUTOR";
+  const view = render(
+    await WorkflowShell({
+      title: "Account Settings",
+      width: "narrow",
+      children: <div>Settings</div>,
+    }),
+  );
+  const mainClass = view.container.querySelector("main")?.className ?? "";
+  expect(mainClass).toContain("max-w-3xl");
+  expect(mainClass).not.toContain("max-w-5xl");
+});
+
 it("provides the read-only Program Overview entry for a departed observer", async () => {
   state.role = "STUDENT";
   state.departure = {

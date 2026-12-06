@@ -181,7 +181,7 @@ export function TwoFactorSettings({
   return (
     <section
       id="account-twofactor"
-      className="card scroll-mt-24 space-y-4 p-5 sm:p-6"
+      className="card scroll-mt-24 space-y-4 p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -255,7 +255,7 @@ export function TwoFactorSettings({
               {canToggle && (
                 <form
                   aria-busy={update.isPending || refreshing}
-                  className="space-y-3 border-t border-slate-100 pt-4"
+                  className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-end"
                   onSubmit={(event) => {
                     event.preventDefault();
                     // The ref also closes the same-turn gap before mutation state renders.
@@ -266,7 +266,7 @@ export function TwoFactorSettings({
                     update.mutate({ enabled: !enabled, currentPassword });
                   }}
                 >
-                  <label className="block space-y-1">
+                  <label className="block min-w-0 flex-1 space-y-1 sm:max-w-sm">
                     <span className="label">{t("currentPassword")}</span>
                     <input
                       value={currentPassword}
@@ -285,12 +285,13 @@ export function TwoFactorSettings({
                       aria-describedby={
                         update.error ? "two-factor-error" : undefined
                       }
-                      className="input"
+                      className="input min-h-11 lg:min-h-10"
                     />
                   </label>
                   <Button
                     type="submit"
                     variant={enabled ? "secondary" : "primary"}
+                    className="shrink-0"
                     disabled={!canSubmit}
                   >
                     {update.isPending
