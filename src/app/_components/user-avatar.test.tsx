@@ -43,10 +43,17 @@ it("uses a text-only trigger on desktop and retains the circular initials avatar
   const summary = container.querySelector("summary");
   expect(summary).toBeTruthy();
 
-  // Mobile circular initials badge is hidden at lg+.
+  // Mobile circular initials badge uses --action-background for WCAG AA contrast across all 6 themes.
   const mobileAvatar = summary!.querySelector("span.rounded-full");
   expect(mobileAvatar?.textContent).toBe("AU");
   expect(mobileAvatar?.className).toContain("lg:hidden");
+  expect(mobileAvatar?.className).toContain("bg-[var(--action-background)]");
+  expect(mobileAvatar?.className).not.toContain("bg-accent-600");
+
+  // WCAG 2.5.3 Label-in-Name: summary does not override visible text with aria-label.
+  expect(summary!.getAttribute("aria-label")).toBeNull();
+  expect(summary!.textContent).toContain("Admin User");
+  expect(summary!.textContent).toContain("Account");
 
   // Desktop trigger shows the two-line account identity + chevron (hidden below lg).
   const desktopIdentity = summary!.querySelector("span.hidden.lg\\:block");

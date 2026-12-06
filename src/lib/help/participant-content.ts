@@ -250,8 +250,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Check the confirmed request", "查看确认后的申请"),
         body: t(
-          "Open Enter Tutee Page → Requests. Check request confirmation separately from tutor assignment and schedule status. You may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.",
-          "打开“进入学习伙伴页面”→“申请”。分别查看申请确认、辅导伙伴分配和排课状态。在邀请仍有效时，可以关闭并重新打开邀请回执，无需重复邮箱验证。",
+          "Open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. You may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.",
+          "从顶部工作区切换菜单打开“学习伙伴”→“申请”。分别查看申请确认、辅导伙伴分配和排课状态。在邀请仍有效时，可以关闭并重新打开邀请回执，无需重复邮箱验证。",
         ),
       },
     ],
@@ -744,22 +744,22 @@ export const participantArticles: HelpArticle[] = [
     ],
     steps: [
       {
-        title: t("Open the grouped account menu", "打开分组账号菜单"),
+        title: t("Use the workspace switcher and account menu", "使用工作区切换菜单与账号菜单"),
         body: t(
-          "Use the header shortcuts or open your avatar menu to see links grouped under Workspaces, Tools and Account: Enter Tutor Page, Enter Tutee Page, Patrol, Translations or Back to Management. Use the top-bar Help Center button on any page for task guides. A shortcut does not grant a missing membership.",
-          "使用顶部快捷入口或打开头像菜单查看按“工作区”“常用功能”“账号”分组的入口：进入辅导伙伴主页、进入学习伙伴主页、巡查、翻译或返回管理主页。任意页面顶部栏均可打开“帮助中心”。快捷入口不会授予缺失的参与资格。",
+          "Select the brand and current area title in the top bar to switch between the other areas your account can access: Management (or Program Overview for read-only observers), Tutor, Tutee, Crew, Translations, Program Home and Help Center. Open your account menu at the far right for Account Settings, My Tutoring History and Sign Out, or use the top-bar Help Center (?) button on any page. A shortcut does not grant a missing membership.",
+          "点击顶部栏的标志与当前工作区名称，可切换至本人有权限的其他区域：管理区（只读观察员显示项目概览）、辅导伙伴、学习伙伴、巡查队、翻译、项目主页和帮助中心。点击最右侧账号菜单可打开账号设置、我的辅导历史与退出登录；任意页面顶部栏均提供帮助中心（?）按钮。快捷入口不会授予缺失的参与资格。",
         ),
         screenshot: "account",
         focus: t(
-          "Grouped account menu and top-bar Help Center button",
-          "分组账号菜单与顶部帮助中心按钮",
+          "Top-bar workspace switcher, account menu and Help Center button",
+          "顶部工作区切换菜单、账号菜单与帮助中心按钮",
         ),
       },
       {
         title: t("Use mobile and language controls", "使用手机与语言控件"),
         body: t(
-          "On narrow screens use Menu to open management navigation; choose a link, Close or Escape to dismiss it. Use the language selector and theme control in the header. Scroll wide tables inside their own region.",
-          "窄屏下使用“菜单”打开管理导航；选择链接、关闭或按Escape即可收起。页头可切换语言和主题。宽表格请在表格自身区域内横向滚动。",
+          "On narrow screens use the menu button beside the centered workspace switcher to open management navigation; choose a link, Close or Escape to dismiss it. Use the language selector and theme control in the second header row. Scroll wide tables inside their own region.",
+          "窄屏下使用顶部工作区切换器旁的菜单按钮打开管理导航；选择链接、关闭或按Escape即可收起。页头第二行可切换语言和主题。宽表格请在表格自身区域内横向滚动。",
         ),
       },
       {
@@ -799,7 +799,7 @@ export const participantArticles: HelpArticle[] = [
     related: ["notification-preferences", "read-recover-save"],
     sources: [
       "src/app/_components/workspace-header.tsx",
-      "src/app/_components/workspace-links.tsx",
+      "src/app/_components/workspace-switcher.tsx",
       "src/app/_components/admin-nav.tsx",
       "src/app/_components/ui/table-sorting.tsx",
     ],
@@ -1104,8 +1104,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Wait for the decision", "等待决定"),
         body: t(
-          "Check the departure request and history. Admin/Head review it; submitting alone does not confirm departure. After confirmation, eligible Enter Viewers Portal opens masked read-only summaries.",
-          "查看离校申请和历史。由管理员／负责人审核；仅提交不代表离校已确认。确认后，符合条件的“进入观察员门户”可打开脱敏只读概览。",
+          "Check the departure request and history. Admin/Head review it; submitting alone does not confirm departure. After confirmation, Program Overview in the workspace switcher opens masked read-only summaries.",
+          "查看离校申请和历史。由管理员／负责人审核；仅提交不代表离校已确认。确认后，工作区切换菜单中的“项目概览”可打开脱敏只读概览。",
         ),
       },
       {
@@ -1808,8 +1808,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Start with Dashboard", "从概览开始"),
         body: t(
-          "Read current session and request summaries. Use Request a Tutor in the header for a new eligible request. Choose My Tutors & Schedule for the complete current assignment list.",
-          "阅读当前课次及申请概览。新的符合条件申请可用页头的申请辅导。选择我的辅导伙伴与课表，查看完整当前分配。",
+          "Open Tutee from the top-bar workspace switcher and read current session and request summaries. Use Request a Tutor beside the workspace title for a new eligible request, or choose My Tutors & Schedule for the complete current assignment list.",
+          "从顶部工作区切换菜单打开“学习伙伴”，阅读当前课次及申请概览。新的符合条件申请可使用工作区标题旁的申请辅导，或选择我的辅导伙伴与课表查看完整当前分配。",
         ),
         screenshot: "student-dashboard",
         focus: t(
@@ -2510,8 +2510,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Check activation and policy notices", "检查激活与政策提示"),
         body: t(
-          "Open Enter Tutor Page. If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.",
-          "打开进入辅导伙伴页面。待确认时，通过页面选项和审核确认是否参与。进行参与操作前，阅读并接受当前辅导政策。",
+          "Open Tutor from the top-bar workspace switcher (or visit /dashboard). If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.",
+          "从顶部工作区切换菜单打开“辅导伙伴”（或访问/dashboard）。待确认时，通过页面选项和审核确认是否参与。进行参与操作前，阅读并接受当前辅导政策。",
         ),
         screenshot: "tutor-overview",
         focus: t(
@@ -2520,10 +2520,10 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
       {
-        title: t("Use the four task panels", "使用四个任务页签"),
+        title: t("Use the workspace tabs", "使用工作区页签"),
         body: t(
-          "Schedule holds dated tutoring, interviews and meetings. Pairings holds recurring assignments. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local panels retains visited editors during the visit.",
-          "课表包含日期辅导、面试和会议；配对包含每周分配；偏好包含可用时间、期望课次数和科目选择；历史与时数包含保留证据。在本次访问中切换这些本地页签会保留已打开编辑器。",
+          "Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Admin/Head interview chairs also see an Interview Chair tab for scheduling interviews, reviewing panel votes and recording final decisions. Switching these local tabs retains visited editors during the visit.",
+          "日程包含日期辅导、已分配面试、会议及折叠的教室课表；配对包含每周分配；偏好设置包含可用时间、期望课次数和科目选择；历史与服务时数包含保留证据。担任面试组长的管理员或负责人还会看到“面试组长”页签，用于安排面试、查看评委投票并记录最终决定。在本次访问中切换这些本地页签会保留已打开编辑器。",
         ),
       },
       {
@@ -3774,8 +3774,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Enter the read-only portal", "进入只读门户"),
         body: t(
-          "Use the management area or Enter Viewers Portal offered for your account. On mobile open Menu; available pages reflect enabled modules and your permission.",
-          "使用账号提供的管理区或进入观察员门户。手机端打开菜单；可用页面随模块及权限变化。",
+          "Open Program Overview from the top-bar workspace switcher. On mobile open the navigation menu beside the centered workspace switcher; available pages reflect enabled modules and your permission.",
+          "从顶部工作区切换菜单打开“项目概览”。手机端打开顶部工作区切换器旁的导航菜单；可用页面随模块及权限变化。",
         ),
         screenshot: "observer",
         focus: t(
@@ -3958,13 +3958,13 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Inspect the shared room schedule", "查看共享教室课表"),
         body: t(
-          "Use the shared room-schedule view in the tutor workspace to read planned public room commitments. Read the exact time and room details, and close the reader when finished. It does not display private interview evidence or reserve a room for you.",
-          "在辅导伙伴页面使用共享教室课表，查看公开计划教室安排。核对具体时间及教室详情，完成后关闭阅读器。此视图不会显示私人面试证据，也不会为本人预订教室。",
+          "In the Schedule tab of your Tutor workspace, expand the Room Schedule section (#room-schedule) to read planned public room commitments. Read the exact time and room details, and collapse the disclosure when finished. It does not display private interview evidence or reserve a room for you.",
+          "在辅导伙伴工作区的“日程”页签中展开教室课表区域（#room-schedule），查看公开计划教室安排。核对具体时间及教室详情，完成后收起区域。此视图不会显示私人面试证据，也不会为本人预订教室。",
         ),
         screenshot: "tutor-pairings",
         focus: t(
-          "Shared room schedule beside pairing tools when offered",
-          "提供时配对工具旁的共享教室课表",
+          "Shared Room Schedule disclosure in the Schedule tab",
+          "日程页签中的共享教室课表区域",
         ),
       },
       {

@@ -308,7 +308,7 @@ export function UIGallery() {
             <label className="space-y-2 text-sm font-medium">
               {t.locale}
               <select
-                className="select"
+                className="select control-compact"
                 value={locale}
                 onChange={(event) =>
                   setLocale(event.target.value === "zh" ? "zh" : "en")
@@ -321,7 +321,7 @@ export function UIGallery() {
             <label className="space-y-2 text-sm font-medium">
               {t.theme}
               <select
-                className="select capitalize"
+                className="select control-compact capitalize"
                 value={theme}
                 onChange={(event) => {
                   if (isTheme(event.target.value)) setTheme(event.target.value);
@@ -337,7 +337,7 @@ export function UIGallery() {
             <label className="space-y-2 text-sm font-medium">
               {t.state}
               <select
-                className="select"
+                className="select control-compact"
                 value={state}
                 onChange={(event) => {
                   setState(event.target.value as ExampleState);

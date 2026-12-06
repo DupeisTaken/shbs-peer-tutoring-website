@@ -231,13 +231,17 @@ weight, not an arbitrary height difference.
 
 - In this project, `lg` starts at 1024 CSS pixels. Check sizes with
   `getBoundingClientRect()` in the running application, not just class names.
-- Use the shared compact size for all controls in a filter toolbar, including
-  Refresh and native selects. Native `.input` padding/min-height can override
-  `control-compact`; the approval queue uses `lg:min-h-8 lg:py-1` to retain its
-  32 px baseline. Measure the result and preserve at least 44 px below `lg`.
-- Header text buttons must match the language selector's rendered height.
-  `WorkspaceLinks` uses `min-h-11 lg:min-h-8 lg:py-0`; the compact desktop
-  `LanguageSwitcher` uses `h-11 lg:h-8`.
+- Use the shared compact size (`.control-compact`) for all controls in a filter
+  toolbar, including Refresh, search inputs (`.input.control-compact`) and
+  native selects (`.select.control-compact`). In [global styles](../../src/styles/globals.css),
+  `.control-compact` is declared after `.input` / `.select` / `.textarea` so it
+  applies the 32 px desktop baseline and >=44 px mobile target directly without
+  per-caller `lg:min-h-8 lg:py-1` overrides. Measure the result and preserve at
+  least 44 px below `lg`.
+- Header triggers must match the language selector's rendered height.
+  `WorkspaceSwitcher`, `PublicHeader` brand links, and compact `HeaderMenu`
+  triggers use `min-h-11 lg:min-h-8`; the compact desktop `LanguageSwitcher`
+  uses `h-11 lg:h-8`.
 - Header identity text stays vertically centered. Avatar and icon artwork may
   be smaller than their hit area; do not enlarge artwork to fill a touch target.
 - Let groups wrap on narrow screens. Long translations or enlarged text may
@@ -303,7 +307,8 @@ so keyboard navigation, screen-reader announcements and OS mobile pickers stay i
 - In `PublicHeader`, mobile (`<lg`) uses the same 2-row structure across Program Home and public subpages: row 1 centers `[PT] <Title>` above a full-width hairline (preventing title truncation in any language); on browsable public subpages (signed-out Help Center, About, Privacy, custom pages, Sign In and signup forms), desktop (`lg+`) integrates a subtle `<` chevron directly into the `[ < [PT] <Title> ]` brand lockup as one borderless hoverable back button (mirroring the signed-in `[PT] <Title> ⌄` workspace switcher, stepping back to the previous in-app page or falling back safely to `backHref`/`href` while preserving Cmd/Ctrl/middle-click), and mobile (`<lg`) places a compact circular `<` back button (`BackButton`, `36px` inside a `44px` touch target, matching `?` and `Theme`) in the leading `2.75rem` track of row 1 balanced symmetrically with a `2.75rem` trailing track while clicking the centered `[PT] <Title>` routes to `href`. Row 2 puts `? · Theme` (left) + `Language · Sign In & Join` (right) on Program Home and standalone pages.
 - Preserve 44 px mobile touch targets. At desktop widths retain a single compact ~56 px row with 32 px utility controls and one instance of each interactive control.
 
-`WorkspaceHeaderFrame` measures the rendered header for native document scroll
+`WorkspaceHeaderFrame` (shared by both `WorkspaceHeader` and sticky
+`PublicHeader`) measures the rendered header for native document scroll
 padding, including translated wrapping and enlarged text. After ordinary focus
 scrolling, it reveals a covered control through its actual vertical scroll owner
 without focusing it again. Management's desktop content pane already starts below

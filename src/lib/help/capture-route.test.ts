@@ -8,6 +8,8 @@ it.each([
   "/localization?view=review",
   "/my-account#academic-details",
   "/dashboard#tutor-pairings",
+  "/dashboard#chair-interviews",
+  "/dashboard#room-schedule",
   "/help/request-tutoring#step-2",
   "/help/request-tutoring/screenshots/2?view=3",
   "/reports/service-hours/[private-link]",
