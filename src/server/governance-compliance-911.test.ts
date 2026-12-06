@@ -95,7 +95,7 @@ describe("Issue #911 governance & compliance guards", () => {
     expect(isIdentityApprovalOperation("admin.updateRoomAvailability")).toBe(true);
   });
 
-  it("hides /admin/academic-corrections from Viewers while preserving /admin/program adminOnly (#928)", () => {
+  it("hides /admin/academic-corrections and /admin/program from Viewers while exposing them to elevated staff (#928)", () => {
     const t = (key: string) => key;
     const hrefsFor = (role: string) =>
       buildNavSections({ role, features: allFeatures, t }).flatMap((s) =>
@@ -105,9 +105,11 @@ describe("Issue #911 governance & compliance guards", () => {
     expect(hrefsFor("COORDINATOR")).toContain("/admin/academic-corrections");
     expect(hrefsFor("ADMIN")).toContain("/admin/academic-corrections");
     expect(hrefsFor("HEAD")).toContain("/admin/academic-corrections");
-    // Product decision boundary (#928): /admin/program stays adminOnly for now.
-    expect(hrefsFor("COORDINATOR")).not.toContain("/admin/program");
+    // Confirmed product decision (#928): /admin/program is elevatedOnly (visible to Coordinators, hidden from Viewers).
+    expect(hrefsFor("VIEWER")).not.toContain("/admin/program");
+    expect(hrefsFor("COORDINATOR")).toContain("/admin/program");
     expect(hrefsFor("ADMIN")).toContain("/admin/program");
+    expect(hrefsFor("HEAD")).toContain("/admin/program");
   });
 
   it("acquires username-namespace before program:profile-policy in program.setProfilePolicy", async () => {
