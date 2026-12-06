@@ -2,7 +2,6 @@
 import {
   act,
   cleanup,
-  fireEvent,
   render,
   screen,
   within,
@@ -433,7 +432,7 @@ it("keeps Viewer participation unavailable and shows Program Overview instead of
     screen.queryByRole("link", { name: "components.workspaceTitles.tutor" }),
   ).toBeNull();
   await expect(TuteeLayout({ children: null })).rejects.toThrow(
-    "redirect:/admin/account",
+    "redirect:/my-account",
   );
   await expect(TutorLayout({ children: null })).rejects.toThrow("redirect:/");
   expect(mocks.currentPolicy).not.toHaveBeenCalled();
@@ -484,19 +483,6 @@ function navigateTo(href: string) {
     mocks.routeVersion += 1;
     for (const listener of mocks.routeListeners) listener();
   });
-}
-function followShellLink(link: HTMLElement) {
-  const href = link.getAttribute("href");
-  if (!href) throw new Error("Expected a shell navigation link");
-  link.addEventListener(
-    "click",
-    (event) => {
-      event.preventDefault();
-      navigateTo(href);
-    },
-    { once: true },
-  );
-  fireEvent.click(link);
 }
 function expectParticipationBlocked() {
   expect(screen.queryByText("Private tutee content")).toBeNull();
@@ -586,7 +572,7 @@ for (const view of ["account", "messages"] as const) {
     }
   });
 }
-it("follows the rendered account-menu links as the cached layout's URL changes", async () => {
+it("links the tutee avatar menu to canonical Account and Messages destinations while preserving legacy personal URL fallback", async () => {
   mocks.pathname = "/student";
   mocks.user.mockResolvedValue({
     name: "Synthetic Head",
@@ -595,44 +581,64 @@ it("follows the rendered account-menu links as the cached layout's URL changes",
     tuteeMember: false,
   });
   mocks.acceptance.mockResolvedValue(null);
-  render(await TuteeLayout({ children: <PrivateStudentContent /> }));
+  const headView = render(
+    await TuteeLayout({ children: <PrivateStudentContent /> }),
+  );
   expect(screen.getByText("workflow.policyTitle")).toBeTruthy();
   expect(screen.getByText("Synthetic Head")).toBeTruthy();
   const menu = screen.getByRole("navigation", { name: "Account destinations" });
   const accountLink = within(menu).getByRole("link", {
     name: "tuteePortal.account",
   });
-  expect(accountLink.getAttribute("href")).toBe("/student?view=account");
-  followShellLink(accountLink);
+  expect(accountLink.getAttribute("href")).toBe("/my-account");
+  const messages = within(menu).getByRole("link", {
+    name: "tuteePortal.messages",
+  });
+  expect(messages.getAttribute("href")).toBe("/admin/messages");
+
+  navigateTo("/student?view=account");
   expect(
     screen.getByRole("region", { name: "Own account controls" }),
   ).toBeTruthy();
   expectParticipationBlocked();
 
-  const messages = within(menu).getByRole("link", {
-    name: "tuteePortal.messages",
-  });
-  expect(messages.getAttribute("href")).toBe("/student?view=messages");
-  followShellLink(messages);
+  navigateTo("/student?view=messages");
   expect(screen.getByRole("region", { name: "Own messages" })).toBeTruthy();
   expect(
     screen.queryByRole("region", { name: "Own account controls" }),
   ).toBeNull();
   expectParticipationBlocked();
 
-  followShellLink(
-    within(menu).getByRole("link", { name: "tuteePortal.account" }),
-  );
-  expect(
-    screen.getByRole("region", { name: "Own account controls" }),
-  ).toBeTruthy();
-  expect(screen.queryByRole("region", { name: "Own messages" })).toBeNull();
   navigateTo("/student?view=requests");
   expect(screen.getByText("workflow.policyTitle")).toBeTruthy();
   expect(
     screen.queryByRole("region", { name: "Own account controls" }),
   ).toBeNull();
   expectParticipationBlocked();
+  headView.unmount();
+
+  mocks.pathname = "/student";
+  mocks.search = "";
+  mocks.user.mockResolvedValue({
+    name: "Synthetic Student",
+    role: "STUDENT",
+    tutor: null,
+    tuteeMember: true,
+  });
+  render(await TuteeLayout({ children: <PrivateStudentContent /> }));
+  const studentMenu = screen.getByRole("navigation", {
+    name: "Account destinations",
+  });
+  expect(
+    within(studentMenu)
+      .getByRole("link", { name: "tuteePortal.account" })
+      .getAttribute("href"),
+  ).toBe("/my-account");
+  expect(
+    within(studentMenu)
+      .getByRole("link", { name: "tuteePortal.messages" })
+      .getAttribute("href"),
+  ).toBe("/messages");
 });
 it.each([
   "/student",

@@ -75,18 +75,20 @@ export function MembershipEditor({
     <section
       className={
         selfService
-          ? "card space-y-4 p-5 sm:p-6"
+          ? "card space-y-4 p-4 sm:p-5"
           : "mt-5 space-y-4 border-t border-slate-200 pt-5"
       }
     >
-      <h3 className="section-title">{t("title")}</h3>
-      <p className="muted text-sm">
-        {t(canApply && !selfService ? "headHelp" : "requestHelp")}
-      </p>
-      <label className="block">
+      <div>
+        <h3 className="section-title">{t("title")}</h3>
+        <p className="muted mt-1 text-sm">
+          {t(canApply && !selfService ? "headHelp" : "requestHelp")}
+        </p>
+      </div>
+      <label className="block space-y-1">
         <span className="label">{t("rank")}</span>
         <select
-          className="select min-h-11 w-full lg:min-h-10"
+          className="select min-h-11 w-full sm:max-w-xs lg:min-h-10"
           value={value.rank}
           disabled={selfService || !canApply || initial.rank === "HEAD" || pending}
           onChange={(event) =>
@@ -110,22 +112,23 @@ export function MembershipEditor({
           ))}
         </select>
       </label>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex flex-wrap gap-2">
         {(["tutor", "tutee", "viewer", "translator", "crew"] as const).map(
           (key) => (
             <label
               key={key}
-              className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm"
+              className="has-[:checked]:border-accent-300 has-[:checked]:bg-accent-50/50 inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm transition-colors hover:border-slate-300 hover:bg-slate-50 lg:min-h-9 lg:py-1.5"
             >
               <input
                 type="checkbox"
+                className="accent-accent-600 h-4 w-4 shrink-0"
                 checked={value[key]}
                 disabled={pending}
                 onChange={(event) =>
                   setValue({ ...value, [key]: event.target.checked })
                 }
               />
-              {t(key)}
+              <span>{t(key)}</span>
             </label>
           ),
         )}

@@ -3,7 +3,6 @@ import { getTranslations } from "next-intl/server";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
-import { portalAccess } from "~/lib/portal-access";
 import {
   resolveWorkspaceNavigation,
   workspaceNavLabels,
@@ -43,15 +42,12 @@ export default async function HelpLayout({
 
   if (me && !me.suspendedAt && !me.mergedIntoId) {
     const features = await getFeatures(db);
-    const access = portalAccess(me);
     const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(me.role);
     const elevated = staff || me.role === "VIEWER";
     const canTutor =
       !me.tutorAccessRevoked &&
       !!me.tutor &&
       (!elevated || me.tutor.status !== "ARCHIVED");
-    const canTutee =
-      me.role !== "VIEWER" && (access.canParticipate || access.departed);
 
     const nav = resolveWorkspaceNavigation({
       account: me,
@@ -59,14 +55,6 @@ export default async function HelpLayout({
       currentArea: "help",
       labels: workspaceNavLabels(t),
     });
-
-    const accountHref = elevated
-      ? "/admin/account"
-      : canTutor
-        ? "/settings"
-        : canTutee
-          ? "/student?view=account"
-          : "/my-account";
 
     const accountItems = [
       {
@@ -101,7 +89,7 @@ export default async function HelpLayout({
           ]
         : []),
       {
-        href: accountHref,
+        href: "/my-account",
         label: t(elevated ? "account.title" : "components.userMenu.settings"),
         group: "account" as const,
       },

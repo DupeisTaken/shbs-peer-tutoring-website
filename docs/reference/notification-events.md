@@ -514,7 +514,7 @@ authorized decision interfaces and policy rules.
 
 - Recipient: Proposal requester, if that account still exists.
 - Trigger: Approval applies the underlying management action in the decision transaction. [Emitter](../../src/server/api/routers/approval.ts).
-- Authorized destination: /admin/approvals?request={proposalId}; departure proposals use /student?view=account.
+- Authorized destination: /admin/approvals?request={proposalId}; self-service departure proposals use /my-account.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
@@ -525,7 +525,7 @@ authorized decision interfaces and policy rules.
 
 - Recipient: Proposal requester, if that account still exists.
 - Trigger: Reviewer rejects the proposal without applying its underlying action. [Emitter](../../src/server/api/routers/approval.ts).
-- Authorized destination: /admin/approvals?request={proposalId}; departure proposals use /student?view=account.
+- Authorized destination: /admin/approvals?request={proposalId}; self-service departure proposals use /my-account.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
@@ -1011,7 +1011,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 - Recipient: Affected account.
 - Trigger: Authorized school departure/return decision commits. [Emitter](../../src/server/school-departure.ts).
-- Authorized destination: Eligible linked tutor: /settings; otherwise /student?view=account.
+- Authorized destination: /my-account.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |

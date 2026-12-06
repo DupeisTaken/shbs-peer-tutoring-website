@@ -5,7 +5,6 @@ import type { Session } from "next-auth";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
-import { portalAccess } from "~/lib/portal-access";
 import {
   resolveWorkspaceNavigation,
   workspaceNavLabels,
@@ -77,15 +76,12 @@ export function renderSignedInWorkspaceHeader({
   currentArea?: WorkspaceArea | null;
   containerClassName?: string;
 }): ReactNode {
-  const access = portalAccess(account);
   const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(account.role);
   const elevated = staff || account.role === "VIEWER";
   const canTutor =
     !account.tutorAccessRevoked &&
     !!account.tutor &&
     (!elevated || account.tutor.status !== "ARCHIVED");
-  const canTutee =
-    account.role !== "VIEWER" && (access.canParticipate || access.departed);
 
   const nav = resolveWorkspaceNavigation({
     account,
@@ -93,14 +89,6 @@ export function renderSignedInWorkspaceHeader({
     currentArea,
     labels: workspaceNavLabels(t),
   });
-
-  const accountHref = elevated
-    ? "/admin/account"
-    : canTutor
-      ? "/settings"
-      : canTutee
-        ? "/student?view=account"
-        : "/my-account";
 
   const accountItems = [
     {
@@ -135,7 +123,7 @@ export function renderSignedInWorkspaceHeader({
         ]
       : []),
     {
-      href: accountHref,
+      href: "/my-account",
       label: t(elevated ? "account.title" : "components.userMenu.settings"),
       group: "account" as const,
     },

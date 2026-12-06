@@ -7,6 +7,7 @@ import { tuteeViews } from "./views";
 const state = vi.hoisted(() => ({
   quarters: true,
   departed: false,
+  role: "STUDENT",
   shareFeedbackWithTutors: false,
   liveAccount: {
     role: "STUDENT",
@@ -19,8 +20,13 @@ const mocks = vi.hoisted(() => ({
   workspace: vi.fn((_props: unknown) => null),
   transaction: vi.fn(),
 }));
+vi.mock("next/navigation", () => ({
+  redirect: (path: string) => {
+    throw new Error(`redirect:${path}`);
+  },
+}));
 vi.mock("~/server/auth", () => ({
-  auth: async () => ({ user: { id: "student" } }),
+  auth: async () => ({ user: { id: "student" }, role: state.role }),
 }));
 vi.mock("~/server/portal-access", () => ({
   accountPortalAccess: async () => ({ departed: state.departed }),
@@ -85,6 +91,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.quarters = true;
   state.departed = false;
+  state.role = "STUDENT";
   state.shareFeedbackWithTutors = false;
   state.liveAccount = {
     role: "STUDENT",
@@ -147,23 +154,48 @@ it.each([false, true])(
     }
   },
 );
-it.each(["messages", "account"])(
-  "renders the %s controls in the focused workspace",
-  async (view) => {
+it("redirects legacy ?view=account to /my-account without querying workspace intake", async () => {
+  await expect(
+    StudentPage({ searchParams: Promise.resolve({ view: "account" }) }),
+  ).rejects.toThrow("redirect:/my-account");
+  expect(mocks.transaction).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["STUDENT", "/messages"],
+  ["TUTOR", "/messages"],
+  ["COORDINATOR", "/admin/messages"],
+  ["ADMIN", "/admin/messages"],
+  ["HEAD", "/admin/messages"],
+] as const)(
+  "redirects legacy ?view=messages for %s to %s",
+  async (role, destination) => {
+    state.role = role;
+    await expect(
+      StudentPage({ searchParams: Promise.resolve({ view: "messages" }) }),
+    ).rejects.toThrow(`redirect:${destination}`);
+    expect(mocks.transaction).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ["STUDENT", "/messages", "/student?view=attendance"],
+  ["ADMIN", "/admin/messages", "/admin/student-support"],
+] as const)(
+  "links the Support tab Messages and Feedback actions for %s to %s and %s",
+  async (role, messagesHref, supportHref) => {
+    state.role = role;
+    state.liveAccount = {
+      role,
+      tutorId: null,
+      tutorAccessRevoked: false,
+    };
     const html = renderToStaticMarkup(
-      await StudentPage({ searchParams: Promise.resolve({ view }) }),
+      await StudentPage({ searchParams: Promise.resolve({ view: "support" }) }),
     );
-    expect(html.match(/<h1\b/g)).toHaveLength(1);
-    expect(html).toContain(
-      view === "messages"
-        ? 'data-testid="inbox"'
-        : 'data-testid="settings" data-embedded="true"',
-    );
-    expect(html).not.toContain(
-      view === "messages" ? 'data-testid="settings"' : 'data-testid="inbox"',
-    );
-    if (view === "account") expect(html).not.toContain('href="/tutee"');
-    else expect(html).toContain('href="/tutee"');
+    expect(html).toContain(`href="${messagesHref}"`);
+    expect(html).toContain(`href="${supportHref}"`);
+    expect(html).not.toContain('href="/student?view=messages"');
   },
 );
 

@@ -820,4 +820,16 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       ).toContain("26-27");
     }
   });
+
+  it("uses Access & Membership as the 4th unified account section label across all bundled locales (#928)", () => {
+    expect(en.account.sections.access).toBe("Access & Membership");
+    expect(zh.account.sections.access).toBe("权限与成员资格");
+    for (const locale of LOCALES) {
+      const sections = bundledMessages[locale].account.sections;
+      expect(sections.profile.trim()).not.toBe("");
+      expect(sections.security.trim()).not.toBe("");
+      expect(sections.notifications.trim()).not.toBe("");
+      expect(sections.access.trim()).not.toBe("");
+    }
+  });
 });

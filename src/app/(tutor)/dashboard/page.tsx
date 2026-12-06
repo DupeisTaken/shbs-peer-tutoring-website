@@ -1,5 +1,6 @@
 import { DepartureBanner } from "~/app/_components/school-departure";
 import { PolicyConsent } from "~/app/_components/policy-consent";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { auth } from "~/server/auth";
@@ -75,11 +76,18 @@ export default async function TutorDashboard() {
       <TutorWorkspace
         header={
           <div className="flex flex-col gap-4 pb-4 sm:flex-row sm:items-end sm:justify-between sm:pb-5">
-            <div className="min-w-0">
-              <h1 className="page-title">
-                {t("dashboard.greeting", { name: session?.user?.name ?? "" })}
-              </h1>
-              <p className="muted mt-1 text-sm">{t("dashboard.subtitle")}</p>
+            <div className="min-w-0 space-y-2.5">
+              <div>
+                <h1 className="page-title">
+                  {t("dashboard.greeting", { name: session?.user?.name ?? "" })}
+                </h1>
+                <p className="muted mt-1 text-sm">{t("dashboard.subtitle")}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link href="/handbook" className="btn-secondary">
+                  {t("tutor.nav.handbook")}
+                </Link>
+              </div>
             </div>
             {features.SERVICE_HOURS && (
               <section

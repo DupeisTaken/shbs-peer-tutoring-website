@@ -97,7 +97,7 @@ Open: `/my-account`
 
 ### Before you start
 
-- Sign in and open Account Settings; tutors can use Account Settings at /settings.
+- Sign in and open Account Settings at /my-account.
 
 ### Walkthrough
 
@@ -105,7 +105,7 @@ Open: `/my-account`
 
    Look for: Profile fields followed by this section's save and Cancel controls
 
-2. **Save this section** Choose Save Changes in tutor Settings, or Save profile in shared Account Settings, to save the name fields together. Cancel restores the last loaded values. Password, emails, academics and membership each have their own actions and are not saved by this button.
+2. **Save this section** Choose Save Profile in Account Settings to save the name fields together. Cancel restores the last loaded values. Password, emails, academics and membership each have their own actions and are not saved by this button.
 
 3. **Review participation or an invitation** Use the membership controls to request eligible participation, or Add access to review a supplied invitation. A participant request cannot grant a management rank; check its pending decision before assuming access changed.
 

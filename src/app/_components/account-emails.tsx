@@ -141,13 +141,13 @@ export function AccountEmails() {
       className="card scroll-mt-24 overflow-hidden"
       aria-labelledby="account-emails-heading"
     >
-      <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-4 sm:px-6">
+      <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3.5 sm:px-5">
         <h2 id="account-emails-heading" className="section-title">
           {t("title")}
         </h2>
         <p className="muted mt-1 text-sm">{t("help")}</p>
       </div>
-      <div className="space-y-5 p-5 sm:p-6">
+      <div className="space-y-4 p-4 sm:p-5">
         {feedback}
         <>
             <p className="muted text-sm">{t("optional")}</p>
@@ -171,7 +171,7 @@ export function AccountEmails() {
                   maxLength={PASSWORD_MAX_LENGTH}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="input min-h-11 lg:min-h-10"
+                  className="input min-h-11 sm:max-w-sm lg:min-h-10"
                 />
                 <span
                   id="associated-email-password-help"
@@ -261,38 +261,43 @@ export function AccountEmails() {
             )}
             {data.secondaryEmailBindingEnabled && (
               <form
-                className="space-y-2"
+                className="space-y-1.5"
                 onSubmit={(e) => {
                   e.preventDefault();
                   clear();
                   request.mutate({ email, currentPassword: password });
                 }}
               >
-                <label className="block space-y-1">
-                  <span className="label">{t("addLabel")}</span>
-                  <input
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    maxLength={254}
-                    required
-                    className="input min-h-11 lg:min-h-10"
-                  />
-                </label>
-                <button
-                  className="btn-primary min-h-11 lg:min-h-10"
-                  disabled={
-                    busy ||
-                    !password ||
-                    !email.trim() ||
-                    !data.deliveryAvailable ||
-                    data.emails.length >= 6
-                  }
-                >
-                  {t(busy ? "working" : "add")}
-                </button>
-                <p className="muted text-xs">{t("limit")}</p>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                  <label className="block min-w-0 flex-1 space-y-1 sm:max-w-sm">
+                    <span className="label">{t("addLabel")}</span>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      aria-describedby="associated-email-add-limit"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      maxLength={254}
+                      required
+                      className="input min-h-11 lg:min-h-10"
+                    />
+                  </label>
+                  <button
+                    className="btn-primary min-h-11 shrink-0 lg:min-h-10"
+                    disabled={
+                      busy ||
+                      !password ||
+                      !email.trim() ||
+                      !data.deliveryAvailable ||
+                      data.emails.length >= 6
+                    }
+                  >
+                    {t(busy ? "working" : "add")}
+                  </button>
+                </div>
+                <p id="associated-email-add-limit" className="muted text-xs">
+                  {t("limit")}
+                </p>
               </form>
             )}
             {selected && data.secondaryEmailBindingEnabled && (
@@ -488,7 +493,7 @@ export function EmailPreferences() {
   return (
     <section
       id="notification-preferences"
-      className="card scroll-mt-24 space-y-4 p-5 sm:p-6"
+      className="card scroll-mt-24 space-y-4 p-4 sm:p-5"
     >
       <div>
         <h2 className="section-title">{t("title")}</h2>

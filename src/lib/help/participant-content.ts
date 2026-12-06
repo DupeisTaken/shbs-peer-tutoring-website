@@ -913,8 +913,8 @@ export const participantArticles: HelpArticle[] = [
     route: "/my-account",
     prerequisites: [
       t(
-        "Sign in and open Account Settings; tutors can use Account Settings at /settings.",
-        "登录并打开账号设置；辅导伙伴也可使用/settings的账号设置。",
+        "Sign in and open Account Settings at /my-account.",
+        "登录并在 /my-account 打开账号设置。",
       ),
     ],
     steps: [
@@ -933,8 +933,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Save this section", "保存当前区域"),
         body: t(
-          "Choose Save Changes in tutor Settings, or Save profile in shared Account Settings, to save the name fields together. Cancel restores the last loaded values. Password, emails, academics and membership each have their own actions and are not saved by this button.",
-          "在辅导伙伴设置中选择“保存更改”，或在通用账号设置中选择“保存个人资料”，一起保存姓名字段。“取消”恢复上次读取值。密码、邮箱、学业和参与资格各有独立操作，不会由此按钮保存。",
+          "Choose Save Profile in Account Settings to save the name fields together. Cancel restores the last loaded values. Password, emails, academics and membership each have their own actions and are not saved by this button.",
+          "在账号设置中选择“保存个人资料”，一起保存姓名字段。“取消”恢复上次读取值。密码、邮箱、学业和参与资格各有独立操作，不会由此按钮保存。",
         ),
       },
       {
@@ -3485,7 +3485,7 @@ export const participantArticles: HelpArticle[] = [
       "Request or recall membership changes, relay eligible departures and inspect separate credit sources.",
       "申请或撤回资格变更、转达符合条件的退出，并分别检查时数来源。",
     ),
-    route: "/settings",
+    route: "/my-account#tutor-membership",
     prerequisites: [
       t(
         "You have a linked tutor profile; actions depend on current participation and existing pending requests.",
@@ -3496,8 +3496,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Request or recall your opt-out", "申请或撤回本人退出"),
         body: t(
-          "In Account Settings open opt-out, enter an optional reason, review the named request and confirm after its three-second pause. Participation continues until staff approval, allowed only after seven days. Use the separate recall control to withdraw a pending request.",
-          "在账号设置打开退出，填写可选原因，核对申请并在三秒暂停后确认。工作人员获准在七天后批准；批准前继续参与。待审申请可通过独立撤回控件取消。",
+          "In Account Settings open Access & Membership, enter an optional reason, review the named request and confirm after its three-second pause. Participation continues until staff approval, allowed only after seven days. Use the separate recall control to withdraw a pending request.",
+          "在账号设置打开“权限与成员资格”，填写可选原因，核对申请并在三秒暂停后确认。工作人员获准在七天后批准；批准前继续参与。待审申请可通过独立撤回控件取消。",
         ),
         screenshot: "tutor-membership",
         focus: t(
@@ -3562,7 +3562,8 @@ export const participantArticles: HelpArticle[] = [
     ],
     related: ["record-attendance", "tutor-meetings", "find-own-history"],
     sources: [
-      "src/app/(tutor)/settings/page.tsx",
+      "src/app/_components/account-settings.tsx",
+      "src/app/_components/tutor-membership-section.tsx",
       "src/app/(tutor)/_components/pairing-tutee-details.tsx",
       "src/app/(tutor)/dashboard/page.tsx",
     ],

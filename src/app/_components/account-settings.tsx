@@ -27,6 +27,8 @@ import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
 import { SectionTabs } from "./ui/section-tabs";
 import { QueryFeedback } from "./ui/query-feedback";
 import { MembershipEditor } from "./membership-editor";
+import { TutorMembershipSection } from "./tutor-membership-section";
+import { useSessionPageScroll } from "./session-view-state";
 import { SchoolDepartureAction } from "~/app/_components/school-departure";
 import { AcademicPanel } from "./academic-profile";
 import { accountMembership } from "~/lib/account-membership";
@@ -70,6 +72,7 @@ function sectionForAccountHash(hash: string): AccountSection | null {
       return "security";
     case "account-access":
     case "account-roles":
+    case "tutor-membership":
       return "access";
     case "academic-details":
       return "profile";
@@ -79,9 +82,10 @@ function sectionForAccountHash(hash: string): AccountSection | null {
 }
 
 /**
- * Shared self-service account controls for every role. Reachable
- * by clicking your name in the top bar. Edit your display name and change your password; for an
- * account that also tutors, a link through to the tutor settings is shown.
+ * Unified self-service account settings for every role at `/my-account`.
+ * Combines Profile, Security & Emails, Notifications, and Access & Membership
+ * (including Tutor opt-out / recall / reentry when the account has an eligible
+ * linked Tutor record).
  */
 export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const t = useTranslations();
@@ -128,6 +132,11 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   });
   if (identityDeniedState !== identityDenied)
     setIdentityDeniedState(identityDenied);
+  useSessionPageScroll({
+    id: "account-settings-v1",
+    ready: !!me.data && !!features.data,
+    enabled: !identityDenied,
+  });
   const denialEvicted = useRef(false);
   useEffect(() => {
     // Sibling academic/security owners subscribe to this query. Evict once per denial
@@ -334,12 +343,17 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const roleBadge = role === "HEAD" ? "badge-green" : "badge-slate";
   const initials = initialsOf(me.data?.name, me.data?.username, me.data?.email);
   const passwordBusy = requestCode.isPending || changePassword.isPending;
+  const hasEligibleTutor =
+    !!me.data?.tutor &&
+    !me.data.tutorAccessRevoked &&
+    (!["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(me.data.role) ||
+      me.data.tutor.status !== "ARCHIVED");
 
   return (
     // A VIEWER may still manage their OWN login here — this self-service page is intentionally
     // interactive for everyone (the read-only treatment hides cross-program mutation panels, not
     // your own account controls).
-    <div className="max-w-3xl space-y-6">
+    <div className="max-w-3xl space-y-5">
       {/* Embedded workspaces own the page title and navigation; the security flows are shared. */}
       {!embedded && (
         <div>
@@ -363,11 +377,11 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
         ]}
       >
         {/* Hidden panels stay mounted so switching sections never discards unsaved drafts. */}
-        <div hidden={section !== "profile"} className="space-y-6">
+        <div hidden={section !== "profile"} className="space-y-5">
           {/* Identity pass — the account's monogram, name, @handle (its call-sign) and role. */}
           <section className="card overflow-hidden">
         {(identityDenied || !me.data || me.error) && (
-          <div className="px-5 py-5 sm:px-6">
+          <div className="p-4 sm:p-5">
             {identityDenied ? (
               <StatePanel
                 kind="denied"
@@ -399,17 +413,17 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
         )}
         {me.data && !identityDenied && (
           <>
-            <div className="from-accent-50 bg-gradient-to-br to-white px-5 py-5 sm:px-6">
-              <div className="flex items-start gap-4">
+            <div className="from-accent-50 bg-gradient-to-br to-white px-4 py-4 sm:px-5">
+              <div className="flex items-center gap-3.5">
                 <div
                   aria-hidden
-                  className="bg-accent-600 grid h-14 w-14 shrink-0 place-items-center rounded-full text-lg font-bold text-white shadow-sm ring-2 ring-white"
+                  className="bg-accent-600 grid h-12 w-12 shrink-0 place-items-center rounded-full text-base font-bold text-white shadow-sm ring-2 ring-white"
                 >
                   {initials}
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    <h2 className="truncate text-xl font-bold tracking-tight text-slate-900">
+                    <h2 className="truncate text-lg font-bold tracking-tight text-slate-900">
                       {me.data?.name ?? "—"}
                     </h2>
                     {role && (
@@ -418,7 +432,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+                  <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
                     <span className="text-accent-700 font-mono font-medium">
                       {me.data?.username
                         ? `@${me.data.username}`
@@ -440,7 +454,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
             </div>
 
             {/* Identity uses one deliberate commit; security and membership retain independent authority. */}
-            <div className="space-y-4 border-t border-slate-100 px-5 py-5 sm:px-6">
+            <div className="space-y-4 border-t border-slate-100 p-4 sm:p-5">
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -551,20 +565,6 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                   )}
                 </InlineNotice>
               )}
-
-              {me.data?.tutor &&
-                !me.data.tutorAccessRevoked &&
-                (!["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(
-                  me.data.role,
-                ) ||
-                  me.data.tutor.status !== "ARCHIVED") && (
-                  <p className="muted flex items-center gap-1.5 border-t border-slate-100 pt-4 text-sm">
-                    <span>{t("account.tutorNote")}</span>
-                    <Link href="/settings" className="link">
-                      {t("account.openTutorSettings")} →
-                    </Link>
-                  </p>
-                )}
             </div>
           </>
         )}
@@ -573,11 +573,11 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           <AcademicPanel actions={<SchoolDepartureAction />} />
         </div>
 
-        <div hidden={section !== "security"} className="space-y-6">
+        <div hidden={section !== "security"} className="space-y-5">
           {/* Password — two-step: verify current password to email a code, then submit code + new pw. */}
           <section
             id="account-password"
-            className="card scroll-mt-24 space-y-4 p-5 sm:p-6"
+            className="card scroll-mt-24 space-y-4 p-4 sm:p-5"
           >
         <div>
           <h2 className="section-title">
@@ -604,7 +604,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           disabled={passwordBusy || email2fa === undefined || !!features.error}
           className="min-w-0 space-y-4"
         >
-          <label className="block space-y-1">
+          <label className="block space-y-1 sm:max-w-[calc(50%-0.5rem)]">
             <span className="label">{t("tutor.settings.currentPassword")}</span>
             <input
               value={current}
@@ -612,7 +612,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
               type="password"
               autoComplete="current-password"
               disabled={!!sentTo}
-              className="input"
+              className="input min-h-11 lg:min-h-10"
             />
           </label>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -626,7 +626,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                 minLength={NEW_PASSWORD_MIN_LENGTH}
                 maxLength={PASSWORD_MAX_LENGTH}
                 disabled={!!sentTo}
-                className="input"
+                className="input min-h-11 lg:min-h-10"
               />
               <span className="muted text-xs">
                 {t("tutor.settings.pwHelp")}
@@ -644,7 +644,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                 minLength={NEW_PASSWORD_MIN_LENGTH}
                 maxLength={PASSWORD_MAX_LENGTH}
                 disabled={!!sentTo}
-                className="input"
+                className="input min-h-11 lg:min-h-10"
               />
             </label>
           </div>
@@ -686,7 +686,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-4">
             {!sentTo ? (
               <button
-                className="btn-primary"
+                className="btn-primary control-standard"
                 disabled={
                   (email2fa
                     ? requestCode.isPending
@@ -708,7 +708,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
             ) : (
               <>
                 <button
-                  className="btn-primary"
+                  className="btn-primary control-standard"
                   disabled={changePassword.isPending || !code.trim()}
                   onClick={submitPassword}
                 >
@@ -718,7 +718,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                 </button>
                 <button
                   type="button"
-                  className="btn-secondary"
+                  className="btn-secondary control-standard"
                   onClick={resetPasswordForm}
                   disabled={passwordBusy}
                 >
@@ -752,35 +752,49 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           <TwoFactorSettings />
         </div>
 
-        <div hidden={section !== "notifications"} className="space-y-6">
+        <div hidden={section !== "notifications"} className="space-y-5">
           <EmailPreferences />
         </div>
 
         <div
           id="account-access"
-          hidden={section !== "access"}
-          className="scroll-mt-24 space-y-6"
+          className={section === "access" ? "scroll-mt-24 space-y-5" : ""}
         >
           {/* Participant badge requests cannot carry a management rank. Staff edits use Users & Roles. */}
           {me.data &&
             !identityDenied &&
             accountMembership(me.data).rank === "NONE" && (
-              <MembershipEditor
-                userId={me.data.id}
-                initial={accountMembership(me.data)}
-                selfService
-              />
+              <div hidden={section !== "access"}>
+                <MembershipEditor
+                  userId={me.data.id}
+                  initial={accountMembership(me.data)}
+                  selfService
+                />
+              </div>
             )}
-          <section className="card space-y-3 p-5 sm:p-6">
-            <h2 className="section-title">
-              {t("accountInvitation.addAccess")}
-            </h2>
-            <p className="muted text-sm">
-              {t("accountInvitation.addAccessHelp")}
-            </p>
-            <Link className="btn-secondary" href="/register">
-              {t("accountInvitation.code")}
-            </Link>
+          {hasEligibleTutor && !identityDenied && (
+            <TutorMembershipSection hidden={section !== "access"} />
+          )}
+          <section
+            hidden={section !== "access"}
+            className="card p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 flex-1">
+                <h2 className="section-title">
+                  {t("accountInvitation.addAccess")}
+                </h2>
+                <p className="muted mt-1 text-sm">
+                  {t("accountInvitation.addAccessHelp")}
+                </p>
+              </div>
+              <Link
+                className="btn-secondary control-standard shrink-0"
+                href="/register"
+              >
+                {t("accountInvitation.code")}
+              </Link>
+            </div>
           </section>
         </div>
       </SectionTabs>

@@ -343,7 +343,7 @@ export function AcademicPanel({
   return (
     <section
       id="academic-details"
-      className="card scroll-mt-24 space-y-4 p-5 sm:p-6"
+      className="card scroll-mt-24 space-y-3.5 p-4 sm:p-5"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

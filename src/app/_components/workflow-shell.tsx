@@ -17,10 +17,13 @@ export async function WorkflowShell({
   title,
   children,
   management = false,
+  width = "default",
 }: {
   title: string;
   children: React.ReactNode;
   management?: boolean;
+  /** Use "narrow" (max-w-3xl) for centered single-column forms such as Account Settings. */
+  width?: "default" | "narrow";
 }) {
   const session = await auth();
   if (!session?.user) redirect("/signin");
@@ -40,12 +43,6 @@ export async function WorkflowShell({
   ]);
   const t = (key: string) => rootT(`workflows.${key}`);
   const common = (key: string) => rootT(`common.${key}`);
-  const elevated = staff || user.role === "VIEWER";
-  // Match participant-shell entry semantics; an archived elevated link preserves history only.
-  const canTutor =
-    !user.tutorAccessRevoked &&
-    !!user.tutor &&
-    (!elevated || user.tutor.status !== "ARCHIVED");
   const nav = resolveWorkspaceNavigation({
     account: user,
     crewEnabled: features.CREW,
@@ -60,22 +57,13 @@ export async function WorkflowShell({
       ? [{ href: "/admin/student-support", label: t("support") }]
       : []),
   ];
-  // Messages and Tutee Support are already in SectionLinks; keep the avatar menu focused on account destinations.
+  // Messages and Tutee Support are already in SectionLinks; keep the avatar menu focused on the canonical account destination.
   const avatarItems = [
     {
       href: "/my-account",
       label: t("settings"),
       group: "account" as const,
     },
-    ...(canTutor
-      ? [
-          {
-            href: "/settings",
-            label: rootT("account.tutorSettings"),
-            group: "account" as const,
-          },
-        ]
-      : []),
   ];
   return (
     <div className="min-h-screen">
@@ -97,7 +85,7 @@ export async function WorkflowShell({
       <main
         id="main-content"
         tabIndex={-1}
-        className="mx-auto max-w-5xl space-y-6 px-4 py-6 lg:px-6"
+        className={`mx-auto ${width === "narrow" ? "max-w-3xl" : "max-w-5xl"} space-y-6 px-4 py-6 lg:px-6`}
       >
         <div className="space-y-3">
           <h1 className="page-title">{title}</h1>

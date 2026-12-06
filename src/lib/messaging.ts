@@ -25,9 +25,5 @@ export function defaultMessageGroups(role: string): MessageGroup[] {
 }
 /** Stable public destinations also resolve old notification links using the current role. */
 export function messageDestination(role: string) {
-  return isMessageManager(role)
-    ? "/admin/messages"
-    : role === "STUDENT"
-      ? "/student?view=messages"
-      : "/messages";
+  return isMessageManager(role) ? "/admin/messages" : "/messages";
 }

@@ -171,9 +171,9 @@ After an official **Q1 → Q2** or **Q3 → Q4** refresh (quarter mode only), el
 | My Tutors & Schedule | View current sessions, tutors, times, rooms, and program no-tutoring notices |
 | Requests | Edit owned open requests, manage participation/withdrawals, appeal invalid requests, and view closed history |
 | Attendance | Review recorded sessions across intakes and submit feedback |
-| Support | View disciplinary cards, submit appeals, or start a private conversation |
-| Messages | Read and send messages within the tutee workspace |
-| Account | Manage your shared profile, emails, password, and 2FA |
+| Support | View disciplinary cards, submit appeals, or jump to **Messages** (`/messages`) and support |
+
+**Messages** (`/messages`) and **Account Settings** (`/my-account`) live in the top-right account menu (legacy `/student?view=messages` and `/student?view=account` links redirect there automatically).
 
 **Request a Tutor** stays in the workspace header while you are eligible (hidden after an approved whole-period withdrawal for that period; pending/declined withdrawals do not hide it). Newly assigned tutors show **Awaiting schedule** until a time slot is chosen. Period wording automatically matches **Quarter** or **Semester** mode.
 
@@ -215,7 +215,7 @@ See the [tutee policy draft](../../prisma/policies/tutee-policy.en.md) or [中�
 
 ## Tutors
 
-`/dashboard` and `/schedule` open the same tabbed **Tutor Workspace**, starting on **Schedule** with four local tabs (plus **Interview Chair** when chairing):
+`/dashboard` and `/schedule` open the same tabbed **Tutor Workspace**, starting on **Schedule** with four local tabs (plus **Interview Chair** when chairing) and a **Handbook** (`/handbook`) link in the header:
 
 | Tab | What it holds |
 | --- | --- |
@@ -546,12 +546,12 @@ Policy translations follow the separate [policy review process](policies/README.
 
 ## Account settings and private support
 
-Use **Account Settings** (or tutor **Account Settings**) to edit your visible name fields (**Save profile**), change your password, manage verified email addresses, configure 2FA, update **Academic Details**, or manage notifications.
+Use **Account Settings** (`/my-account`, reached from the top-right account menu across every workspace) to edit your visible name fields (**Save Profile**), change your password, manage verified email addresses, configure 2FA, update **Academic Details**, manage notifications, or open **Access & Membership** (for role/invitation access and eligible Tutor opt-out/reentry). Legacy `/settings`, `/admin/account`, and `/student?view=account` links redirect to `/my-account`.
 
 - **Academic Details:** select your offered grade (the current school year fills automatically) and confirm—grades never auto-advance across school years. **Expected graduation** is computed from grade + reference school year (e.g., Grade 10 in `26-27` → `2029`). Use **Unknown**, **Graduated** (academic detail only—does not change tutor status), or **Not Applicable** as appropriate. For historical period-specific fixes, staff use **Reports & Data → Academic Corrections** (see [historical corrections](historical-participant-transition.md#correct-historical-academics)).
 - **Passwords & security:** new or replacement passwords use **8–1,024** characters (account setup and invitation forms keep **8–200**; passwords are never trimmed or shortened automatically, and oversized resets fail without consuming the reset link). Changing or resetting a password signs out every active session and returns you to Sign In. Signed-in password confirmations share a limit of **10 checks per 15 minutes per account** (up to 1,024 characters; use **Forgot Password** to replace longer legacy passwords). Legacy accounts receive a private setup link at their existing email.
 - **Two-factor authentication:** distinguishes loading/failed reads from **Disabled**. You can still disable an already-enabled account with your current password when the program switch is off or email delivery is unavailable. Denied access conceals cached settings until a fresh read confirms access.
-- **Private Messages:** send separate deliveries to up to **20** allowed recipients (recipients cannot see each other or each other's replies; notifications omit message bodies). New messages may be reviewed or reversibly hidden by Admin/Head under **Reports & Data → Message Supervision**; older participant-only messages show **Earlier message · Participants only**. **Reply** opens an inline composer with independent draft retention. Management accounts open **Messages** in the management shell at `/admin/messages` (while the tutee workspace **Messages** tab stays in the tutee shell). Contact rules are configured in [Program Settings](program-configuration.md#message-permissions-and-supervision).
+- **Private Messages:** send separate deliveries to up to **20** allowed recipients (recipients cannot see each other or each other's replies; notifications omit message bodies). New messages may be reviewed or reversibly hidden by Admin/Head under **Reports & Data → Message Supervision**; older participant-only messages show **Earlier message · Participants only**. **Reply** opens an inline composer with independent draft retention. Participants open **Messages** at `/messages`, while management staff use **Home → Messages** at `/admin/messages`. Contact rules are configured in [Program Settings](program-configuration.md#message-permissions-and-supervision).
 - **Notifications bell:** shows recent notices and unread counts with deep links to the affected record. Proposed assignments are labeled as proposed; applied assignments note whether their schedule awaits confirmation. See the [notification event inventory](../reference/notification-events.md).
 
 ### Associated email addresses

@@ -133,6 +133,20 @@ it.each([
   },
 );
 
+it("centers narrow standalone form workflows at max-w-3xl when requested", async () => {
+  state.role = "TUTOR";
+  const view = render(
+    await WorkflowShell({
+      title: "Account Settings",
+      width: "narrow",
+      children: <div>Settings</div>,
+    }),
+  );
+  const mainClass = view.container.querySelector("main")?.className ?? "";
+  expect(mainClass).toContain("max-w-3xl");
+  expect(mainClass).not.toContain("max-w-5xl");
+});
+
 it("provides the read-only Program Overview entry for a departed observer", async () => {
   state.role = "STUDENT";
   state.departure = {
@@ -155,7 +169,7 @@ it("provides the read-only Program Overview entry for a departed observer", asyn
   ).toBe("/student");
 });
 
-it("keeps Account Settings and Tutor Settings distinctly labeled in UserAvatar without duplicating header or tab links", async () => {
+it("keeps a single canonical Account Settings entry in UserAvatar without duplicating Tutor Settings or header links", async () => {
   state.role = "ADMIN";
   state.tutor = { status: "ACTIVE" };
   render(
@@ -164,7 +178,6 @@ it("keeps Account Settings and Tutor Settings distinctly labeled in UserAvatar w
   const items = avatarCalls.at(-1)?.items ?? [];
   expect(items).toEqual([
     { href: "/my-account", label: "workflows.settings", group: "account" },
-    { href: "/settings", label: "account.tutorSettings", group: "account" },
   ]);
   expect(
     screen.getByRole("link", { name: "workflows.messages" }).getAttribute("href"),

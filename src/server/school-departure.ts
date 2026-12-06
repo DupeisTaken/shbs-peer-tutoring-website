@@ -342,10 +342,7 @@ export async function changeSchoolDeparture(
                 }[input.action],
               }),
               body: input.action,
-              link:
-                user.tutorId && !user.tutorAccessRevoked
-                  ? "/settings"
-                  : "/student?view=account",
+              link: "/my-account",
             },
           }),
       );

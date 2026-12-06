@@ -273,7 +273,7 @@ export function DashboardTasks({
         {membership.data && (
           <Link
             className="btn-secondary btn-sm"
-            href="/settings#tutor-membership"
+            href="/my-account#tutor-membership"
           >
             {t("membershipPending")}
           </Link>

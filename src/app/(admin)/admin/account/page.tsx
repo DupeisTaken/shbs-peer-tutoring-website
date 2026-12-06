@@ -1,10 +1,6 @@
-import { pageMetadata } from "~/server/branding-metadata";
-import { AdminAccountView } from "~/app/_components/admin-account-view";
+import { redirect } from "next/navigation";
 
-export async function generateMetadata() {
-  return pageMetadata("account.title");
-}
-
+/** Legacy management account route — consolidated onto canonical /my-account (#928). */
 export default function AccountPage() {
-  return <AdminAccountView />;
+  redirect("/my-account");
 }

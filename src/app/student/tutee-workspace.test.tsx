@@ -119,7 +119,7 @@ it("reads bounded school-date facts beside the weekly overview without displayin
     screen.getByRole("link", { name: /schedule 0 scheduledSubjects/ }),
   ).toBeTruthy();
 });
-it("leaves the route-owned intake action singular and retains account navigation without enrollment", () => {
+it("leaves the route-owned intake action singular and links the overview Account card to /my-account", () => {
   render(<TuteeOverview />);
   expect(screen.queryByRole("link", { name: "requestTutor" })).toBeNull();
   expect(screen.queryByText("formHelp")).toBeNull();
@@ -127,42 +127,36 @@ it("leaves the route-owned intake action singular and retains account navigation
     screen
       .getByRole("link", { name: /account accountHelp/ })
       .getAttribute("href"),
-  ).toBe("/student?view=account");
+  ).toBe("/my-account");
 });
-it("links to focused views with a single active navigation item and handles unknown deep links", () => {
+it("renders strictly the 5 tutee tabs with a single active navigation item and falls back for unknown or legacy views", () => {
   mocks.view = "attendance";
   const { rerender } = render(<TuteeNavigation />);
+  expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual([
+    "dashboard",
+    "schedule",
+    "requests",
+    "attendance",
+    "support",
+  ]);
   expect(
     screen
       .getByRole("link", { name: "attendance" })
       .getAttribute("aria-current"),
   ).toBe("page");
-  expect(
-    screen.getByRole("link", { name: "messages" }).getAttribute("href"),
-  ).toBe("/student?view=messages");
-  mocks.view = "not-a-view";
-  rerender(<TuteeNavigation />);
-  expect(
-    screen
-      .getByRole("link", { name: "dashboard" })
-      .getAttribute("aria-current"),
-  ).toBe("page");
-  expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
-});
-it.each(["messages", "account"])(
-  "keeps the %s tab in the tutee workspace",
-  (view) => {
-    mocks.view = view;
-    render(<TuteeNavigation />);
-    const tab = screen.getByRole("link", { name: view });
-    expect(tab.getAttribute("href")).toBe(`/student?view=${view}`);
-    expect(tab.getAttribute("aria-current")).toBe("page");
-    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  expect(screen.queryByRole("link", { name: "messages" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "account" })).toBeNull();
+  for (const fallbackView of ["not-a-view", "messages", "account"]) {
+    mocks.view = fallbackView;
+    rerender(<TuteeNavigation />);
     expect(
-      document.querySelector('a[href="/my-account"], a[href="/messages"]'),
-    ).toBeNull();
-  },
-);
+      screen
+        .getByRole("link", { name: "dashboard" })
+        .getAttribute("aria-current"),
+    ).toBe("page");
+    expect(document.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  }
+});
 it("keeps unavailable data distinct from a genuine empty overview", () => {
   mocks.personal.mockReturnValue({
     error: { message: "Connection interrupted" },

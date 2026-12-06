@@ -170,7 +170,7 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
       {
         href: "/admin/program",
         labelKey: "admin.nav.links.program",
-        adminOnly: true,
+        elevatedOnly: true,
       },
       { href: "/admin/time-slots", labelKey: "admin.nav.links.timeSlots" },
       { href: "/admin/subjects", labelKey: "admin.nav.links.coursesLevels" },

@@ -138,7 +138,7 @@ it("renders WorkspaceHeader with direct staff destinations and Program Overview 
   ).toBe("/admin/student-support");
   expect(
     screen.getByRole("link", { name: "account.title" }).getAttribute("href"),
-  ).toBe("/admin/account");
+  ).toBe("/my-account");
   unmount();
 
   mocks.user.mockResolvedValue({
@@ -169,5 +169,5 @@ it("renders WorkspaceHeader with direct staff destinations and Program Overview 
   ).toBe("/admin");
   expect(
     screen.getByRole("link", { name: "account.title" }).getAttribute("href"),
-  ).toBe("/admin/account");
+  ).toBe("/my-account");
 });

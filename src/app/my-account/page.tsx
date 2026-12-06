@@ -9,7 +9,7 @@ export async function generateMetadata() {
 export default async function Page() {
   const t = await getTranslations("workflows");
   return (
-    <WorkflowShell title={t("settings")}>
+    <WorkflowShell title={t("settings")} width="narrow">
       <AccountSettings embedded />
     </WorkflowShell>
   );
