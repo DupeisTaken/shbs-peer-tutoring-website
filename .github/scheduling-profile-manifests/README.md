@@ -129,6 +129,18 @@ no per-room allowlists; allowlist and recurring-only restriction behavior have
 separate candidate regression evidence. Hashes come from immutable Git blob
 bytes.
 
+PR #964 pins its integrated main base `4984ae7b318e13ebecca77b0734c864d4c162162`
+for all existing scheduling scenarios. Its scoped manifest binds both complete
+schema hashes, the unchanged dependency lock, all 149 historical migrations and
+the sole `20261207150000_pairing_schedule_effective_from` addition. That
+migration adds a nullable `Pairing.scheduleEffectiveFrom` (`YYYY-MM-DD`) column
+with format CHECK validation, extends `enforce_pairing_group_owner` to keep
+group members aligned on `scheduleEffectiveFrom`, and exposes the column in
+`public.recovery_safe_row`. Existing ordinary scheduling fixtures leave
+`scheduleEffectiveFrom` null; end-of-week cutoff deferral, pre-cutover session
+preservation, and `applyNewSchedule` have separate candidate regression
+evidence. Hashes come from immutable Git blob bytes.
+
 Update these inputs only after reviewing every additional migration and schema
 change. Missing, changed or unlisted inputs fail comparison. Manual workflow inputs
 take precedence; a baseline override requires an explicit selected manifest.
