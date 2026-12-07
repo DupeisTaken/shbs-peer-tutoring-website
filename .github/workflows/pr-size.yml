@@ -34,13 +34,14 @@ jobs:
       # The privileged job only reads PR commits as git data. Never check out or
       # execute PR code, install its dependencies, or restore its caches here.
       - name: Checkout base repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync PR size label
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           # Retry transient 5xx GitHub API failures (4xx errors stay exempt by default).
           retries: 3
@@ -48,9 +49,16 @@ jobs:
             const { execFileSync } = require("node:child_process");
             const repo = context.repo;
             const issue_number = context.payload.pull_request.number;
+            if (!Number.isSafeInteger(issue_number) || issue_number <= 0) {
+              throw new Error(`Invalid pull request number: ${String(issue_number)}`);
+            }
             const pullParams = { ...repo, pull_number: issue_number };
             const { data: pr } = await github.rest.pulls.get(pullParams);
             if (pr.state !== "open") return;
+            const shaPattern = /^[0-9a-f]{40}$/;
+            if (!shaPattern.test(pr.base?.sha ?? "") || !shaPattern.test(pr.head?.sha ?? "")) {
+              throw new Error("Pull request base/head SHA must be a lowercase 40-character commit SHA.");
+            }
 
             // Match pingdotgg/t3code's effective-line thresholds and colors.
             const sizes = [
@@ -104,7 +112,8 @@ jobs:
             // Three-dot diff measures this PR from its merge base, including stacked
             // branches. Whitespace, blank lines, and binary files add no line count.
             const diffArgs = [
-              "diff", "--numstat", "--ignore-all-space", "--ignore-blank-lines",
+              "diff", "--no-ext-diff", "--no-textconv",
+              "--numstat", "--ignore-all-space", "--ignore-blank-lines",
               `${pr.base.sha}...${pr.head.sha}`,
             ];
             const testExclusions = [

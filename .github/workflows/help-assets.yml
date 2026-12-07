@@ -57,8 +57,9 @@ jobs:
   bake:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: write
+    outputs:
+      bundle-artifact-id: ${{ steps.upload-bundle.outputs.artifact-id }}
+      pdf-artifact-id: ${{ steps.upload-pdfs.outputs.artifact-id }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -81,9 +82,20 @@ jobs:
       HELP_IMAGE_QUALITY: ${{ inputs.quality }}
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate workflow inputs
+        env:
+          INPUT_LOCALES: ${{ inputs.locales }}
+          INPUT_CROP_MODE: ${{ inputs.crop_mode }}
+        run: |
+          [[ "$INPUT_LOCALES" =~ ^[a-z]{2}(,[a-z]{2})*$ ]]
+          [[ "$INPUT_CROP_MODE" == "focused" || "$INPUT_CROP_MODE" == "full-viewport" ]]
+          [[ "$HELP_IMAGE_MAX_KB" =~ ^[1-9][0-9]{0,3}$ ]]
+          [[ "$HELP_IMAGE_QUALITY" =~ ^[1-9][0-9]?$ ]] && (( HELP_IMAGE_QUALITY >= 50 && HELP_IMAGE_QUALITY <= 98 ))
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -163,28 +175,79 @@ jobs:
             console.log(`Verified baked archive integrity (${count} screenshots).`);
           '
       - name: Upload Geist PDF handbooks
+        id: upload-pdfs
         if: ${{ inputs.render_pdfs }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: help-handbooks-pdf-${{ github.run_number }}
           retention-days: 30
           path: .validation/help-handbooks-pdf
           if-no-files-found: error
       - name: Upload baked screenshot bundle
-        uses: actions/upload-artifact@v4
+        id: upload-bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: help-assets-bundle-${{ github.run_number }}
           retention-days: 30
           path: .validation/help-assets-bundle
           if-no-files-found: error
+
+  publish:
+    # Isolate contents:write strictly to release publication; build, Playwright,
+    # and server execution stay read-only in `bake`.
+    needs: bake
+    if: github.ref == 'refs/heads/main' && inputs.publish_release == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node for archive verification
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Download verified screenshot bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bake.outputs.bundle-artifact-id }}
+          merge-multiple: true
+          path: .validation/help-assets-bundle
+      - name: Download Geist PDF handbooks
+        if: ${{ inputs.render_pdfs }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.bake.outputs.pdf-artifact-id }}
+          merge-multiple: true
+          path: .validation/help-handbooks-pdf
+      - name: Re-verify bundle integrity before release publication
+        run: |
+          node --input-type=module -e '
+            import { execFileSync } from "node:child_process";
+            import { readFileSync } from "node:fs";
+            import { validateTarListing, verifyArchiveChecksum } from "./scripts/unpack-help-assets.mjs";
+            verifyArchiveChecksum(
+              readFileSync(".validation/help-assets-bundle/help-assets-baked.tar.gz"),
+              readFileSync(".validation/help-assets-bundle/help-assets-baked.tar.gz.sha256", "utf8"),
+            );
+            validateTarListing(
+              execFileSync("tar", ["-tvzf", ".validation/help-assets-bundle/help-assets-baked.tar.gz"], { encoding: "utf8" }),
+            );
+            console.log("Re-verified baked archive checksum and tar allowlist.");
+          '
       - name: Publish rolling help-assets-latest release (main only)
-        if: github.ref == 'refs/heads/main' && inputs.publish_release == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_CROP_MODE: ${{ inputs.crop_mode }}
           INPUT_MAX_IMAGE_KB: ${{ inputs.max_image_kb }}
           INPUT_QUALITY: ${{ inputs.quality }}
         run: |
+          [[ "$INPUT_CROP_MODE" == "focused" || "$INPUT_CROP_MODE" == "full-viewport" ]]
+          [[ "$INPUT_MAX_IMAGE_KB" =~ ^[1-9][0-9]{0,3}$ ]]
+          [[ "$INPUT_QUALITY" =~ ^[1-9][0-9]?$ ]] && (( INPUT_QUALITY >= 50 && INPUT_QUALITY <= 98 ))
           TAG="help-assets-latest"
           NOTES="Automatically baked Help screenshots and Geist PDF handbooks from \`${GITHUB_SHA:0:12}\` (crop_mode=${INPUT_CROP_MODE}, max_image_kb=${INPUT_MAX_IMAGE_KB}, quality=${INPUT_QUALITY})."
           FILES=(

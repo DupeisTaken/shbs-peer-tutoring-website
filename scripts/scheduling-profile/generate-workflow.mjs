@@ -19,9 +19,9 @@ export function workerDefinition() {
   const inputs = Object.fromEntries(names.map((name) => [name, { required: true, type: "string" }]));
   /** @type {Array<{name:string,id?:string,if?:string,run?:string,shell?:string,uses?:string,with?:Record<string,string|number|boolean>,"timeout-minutes"?:number,env?:Record<string,string|number>}>} */
   const steps = [
-    { name: "Checkout immutable candidate control", uses: "actions/checkout@v4",
+    { name: "Checkout immutable candidate control", uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
       with: { ref: input("candidate"), "persist-credentials": false } },
-    { name: "Set up Node", uses: "actions/setup-node@v4", with: { "node-version": 22 } },
+    { name: "Set up Node", uses: "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce", with: { "node-version": 22 } },
   ];
   for (const group of ["preflight", ...profileGroups()]) for (const slot of groupSlots(group)) {
     const id = `prepare_${slot.scenario.replaceAll("-", "_")}_${slot.mode}_${slot.partition}`;
@@ -39,7 +39,8 @@ export function workerDefinition() {
     steps.push({ name: prepareStepName(slot), id,
       if: expression(`!cancelled() && inputs.group == '${group}'`),
       "timeout-minutes": 9,
-      env, run: "node scripts/scheduling-profile/resume-run.mjs prepare", shell: "bash" });
+      env: { ...env, GH_TOKEN: expression("github.token") },
+      run: "node scripts/scheduling-profile/resume-run.mjs prepare", shell: "bash" });
     steps.push({ name: partitionStepName(slot),
       if: expression(`!cancelled() && inputs.group == '${group}' && steps.${id}.outputs.should_run == 'true'`),
       "timeout-minutes": 9,
@@ -59,7 +60,7 @@ export function workerDefinition() {
         PROFILE_BASELINE_SELECTION_FILE_SHA256: input("baseline-selection-file-sha256"),
         PROFILE_BASELINE_SELECTION_SOURCE: input("baseline-selection-source"),
         PROFILE_CAMPAIGN: input("campaign"), PROFILE_ANCHOR: input("anchor"),
-        PROFILE_NODE_IMAGE: input("node-image"), GH_TOKEN: expression("github.token") },
+        PROFILE_NODE_IMAGE: input("node-image") },
       steps } } };
 }
 

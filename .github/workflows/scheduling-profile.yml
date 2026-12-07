@@ -68,11 +68,11 @@ jobs:
       catalog_file_sha256: ${{ steps.selection.outputs.catalogBaselineSelectionFileSha256 }}
       catalog_source: ${{ steps.selection.outputs.catalogBaselineSelectionSource }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -86,14 +86,14 @@ jobs:
           MANUAL_ADMISSION_MANIFEST: ${{ inputs.admission-manifest || '' }}
         run: node scripts/scheduling-profile/select-comparison.mjs . >> "$GITHUB_OUTPUT"
       - name: Checkout the immutable application control
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.selection.outputs.baseline }}
           path: .profile-baseline
           persist-credentials: false
       - name: Checkout the distinct immutable catalog control
         if: steps.selection.outputs.catalogBaseline != steps.selection.outputs.baseline
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.selection.outputs.catalogBaseline }}
           path: .profile-catalog
@@ -106,7 +106,7 @@ jobs:
         run: node scripts/scheduling-profile/evaluate-admission.mjs
       - name: Preserve the admission decision
         if: always() && (steps.admission.outputs.status == 'NOT_APPLICABLE' || steps.admission.outputs.status == 'BLOCKED')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scheduling-profile-admission-${{ github.run_attempt }}
           retention-days: 7
@@ -131,7 +131,7 @@ jobs:
           fi
       - name: Preserve the deferred decision
         if: steps.admission.outputs.status == 'ELIGIBLE' && steps.clock.outputs.status == 'DEFERRED'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scheduling-profile-deferred-${{ github.run_attempt }}
           retention-days: 7
@@ -225,7 +225,7 @@ jobs:
       PREFLIGHT_RESULT: ${{ needs.preflight.result }}
       PROFILE_RESULT: ${{ needs.profile.result }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           persist-credentials: false
@@ -239,7 +239,7 @@ jobs:
         run: |
           test "$PREFLIGHT_RESULT" = success
           test "$PROFILE_RESULT" = success
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: scheduling-profile-aggregate-${{ github.run_attempt }}

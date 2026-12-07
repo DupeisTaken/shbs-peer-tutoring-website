@@ -24,11 +24,11 @@ jobs:
       clock: ${{ steps.plan.outputs.clock }}
       anchor: ${{ steps.plan.outputs.anchor }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - id: plan
@@ -50,7 +50,7 @@ jobs:
             next=$(jq -er .nextEligibleAt supplement-clock.json)
             echo "DEFERRED. No measurements. Check capacity and rerun this same run after $next." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: supplementary-clock-${{ github.run_attempt }}
           path: supplement-clock.json
@@ -90,17 +90,17 @@ jobs:
       PROFILE_NODE_IMAGE: fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
     steps:
       - run: echo "PROFILE_DEADLINE=$(( $(date +%s) + 420 ))" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           path: head
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.BASELINE_SHA }}
           path: base
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: matrix.scenario != 'two-readers'
         with:
           ref: 7a3c4d0e655bb4dbf0bbc08df77ecbfd88a92347
@@ -155,7 +155,7 @@ jobs:
               -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
               "node@sha256:$PROFILE_NODE_IMAGE" sh -eu scripts/scheduling-concurrency/run-worker.sh 2>&1 | tee "evidence/$arm.log"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: supplementary-${{ matrix.scenario }}-${{ matrix.mode }}-${{ matrix.index }}-${{ github.run_attempt }}
@@ -168,11 +168,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CANDIDATE_SHA }}
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: supplementary-*-*-[0-4]-${{ github.run_attempt }}
           path: parts
@@ -181,7 +181,7 @@ jobs:
         run: |
           node --max-old-space-size=4096 scripts/scheduling-concurrency/concurrent-aggregate.mjs --input parts --baseline 223a1b213a7a5167187b057d08a349d30f0087ad --regression-baseline 7a3c4d0e655bb4dbf0bbc08df77ecbfd88a92347 --candidate "$CANDIDATE_SHA" --output supplemental-results.json --frozen-candidate 7a3c4d0e655bb4dbf0bbc08df77ecbfd88a92347 --frozen-output frozen-results.json
           test "$MEASURE_STATUS" = success
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: supplementary-aggregate-${{ github.run_attempt }}

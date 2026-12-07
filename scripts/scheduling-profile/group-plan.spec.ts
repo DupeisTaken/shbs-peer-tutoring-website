@@ -39,7 +39,9 @@ void test("generated worker journals preparation and execution separately for ev
     assert.ok(partition.if?.includes(`steps.${prepare.id}.outputs.should_run == 'true'`));
     assert.equal(partition.uses, "./.github/actions/scheduling-profile-partition");
     assert.equal(partition["timeout-minutes"], 9);
-    assert.deepEqual(partition.env, prepare.env);
+    assert.equal(Object.hasOwn(workflow.jobs.measure.env, "GH_TOKEN"), false);
+    assert.deepEqual(prepare.env, { ...partition.env, GH_TOKEN: "${{ github.token }}" });
+    assert.equal(partition.env?.GH_TOKEN, undefined);
     assert.equal(partition.env?.PROFILE_SAMPLES, slot.samples);
     assert.equal(partition.env?.PROFILE_PARTITION_COUNT, slot.partitionCount);
     if (slot.scenario === "catalog") assert.equal(partition.env?.BASELINE_SHA, "${{ inputs.catalog-baseline }}");
@@ -66,9 +68,10 @@ void test("each partition owns pristine checkouts, a fresh job database and orig
   };
   assert.equal(action.runs.using, "composite");
   const steps = action.runs.steps;
-  const checkout = steps.filter((step) => step.uses === "actions/checkout@v4");
+  const checkout = steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
   assert.deepEqual(checkout.map((step) => step.with?.path), ["profile-head", "profile-base"]);
   for (const step of checkout) {
+    assert.match(step.uses ?? "", /^actions\/checkout@[a-f0-9]{40}$/);
     assert.equal(step.with?.clean, true);
     assert.equal(step.with?.["persist-credentials"], false);
   }
@@ -82,7 +85,8 @@ void test("each partition owns pristine checkouts, a fresh job database and orig
   assert.match(measurement.run ?? "", /docker run --rm --cpus=2 --memory=4g/);
   assert.match(steps[0]?.run ?? "", /date \+%s\) \+ 420/);
   for (const step of steps.filter((step) => step.run)) assert.equal(step.shell, "bash");
-  const upload = steps.find((step) => step.uses === "actions/upload-artifact@v4");
+  const upload = steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.match(upload?.uses ?? "", /^actions\/upload-artifact@[a-f0-9]{40}$/);
   assert.equal(upload?.with?.["retention-days"], 7);
 });
 
@@ -91,7 +95,7 @@ void test("partition cleanup restores only owned checkout trees after evidence u
     runs: { steps: Array<{ name: string; run?: string; if?: string; uses?: string }> };
   };
   const steps = action.runs.steps;
-  const upload = steps.findIndex((step) => step.uses === "actions/upload-artifact@v4");
+  const upload = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
   const cleanup = steps.findIndex((step) => step.name === "Restore ownership of only the partition checkout trees");
   assert.ok(cleanup > upload && upload >= 0);
   assert.equal(steps[cleanup]?.if, "always()");

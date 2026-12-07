@@ -251,7 +251,7 @@ test("packaging comparison follows image verification and runs only for relevant
   assert.ok(storage.steps.indexOf(graphTools) > storage.steps.indexOf(scope));
   assert.ok(storage.steps.indexOf(graphTools) < storage.steps.indexOf(comparison));
   const evidence = storage.steps.find(
-    (step) => step.uses === "actions/upload-artifact@v4",
+    (step) => step.uses?.startsWith("actions/upload-artifact@"),
   );
   assert.equal(evidence.with["retention-days"], 7);
   assert.ok(
@@ -267,7 +267,7 @@ test("inline comparison builds receive masked runtime cache authentication", () 
       item.name === "Expose cache authentication to the comparison build",
   );
   assert.equal(step.if, "steps.scope.outputs.compare == 'true'");
-  assert.equal(step.uses, "actions/github-script@v7");
+  assert.match(step.uses, /^actions\/github-script@[a-f0-9]{40}$/);
   const env = {
     ACTIONS_RUNTIME_TOKEN: "synthetic-test-token",
     ACTIONS_RESULTS_URL: "https://example.invalid/cache",
@@ -338,19 +338,20 @@ test("parallel jobs retain checks, isolated databases, bounded workers and failu
         step.run.includes("--exit-code"),
     ),
   );
-  const run = tests.steps.find((step) => step.name === "Run test shard").run;
+  const runStep = tests.steps.find((step) => step.name === "Run test shard");
+  assert.equal(runStep.env?.SHARD_INDEX, "${{ matrix.shard }}");
+  assert.equal(runStep.env?.SHARD_TOTAL, "${{ strategy.job-total }}");
+  const run = runStep.run;
   assert.ok(
-    run.includes(
-      "--shard=${{ matrix.shard }}/${{ strategy.job-total }} --maxWorkers=1",
-    ),
-    "the shard denominator must follow the actual matrix size",
+    run.includes('--shard="${SHARD_INDEX}/${SHARD_TOTAL}" --maxWorkers=1'),
+    "the shard denominator must follow the actual matrix size via env binding",
   );
   assert.match(
     run,
     /--reporter=json --outputFile.json=\.validation\/test-results.json/,
   );
   const report = tests.steps.find(
-    (step) => step.uses === "actions/upload-artifact@v4",
+    (step) => step.uses?.startsWith("actions/upload-artifact@"),
   );
   assert.equal(report.if, "${{ !cancelled() }}");
   assert.equal(report.with["include-hidden-files"], true);
@@ -717,7 +718,7 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
     "${{ steps.archive.outputs.artifact-id }}",
   );
   const download = publish.steps.find(
-    (step) => step.uses === "actions/download-artifact@v4",
+    (step) => step.uses?.startsWith("actions/download-artifact@"),
   );
   assert.equal(
     download.with["artifact-ids"],
@@ -734,7 +735,8 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
   );
   const steps = Object.values(workflow.jobs).flatMap((job) => job.steps ?? []);
   assert.equal(
-    steps.filter((step) => step.uses === "docker/build-push-action@v6").length,
+    steps.filter((step) => step.uses?.startsWith("docker/build-push-action@"))
+      .length,
     1,
   );
   assert.ok(!steps.some((step) => step.run === "npm run build"));
@@ -1087,8 +1089,17 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   );
   assert.deepEqual(Object.keys(helpWorkflow.on), ["workflow_dispatch"]);
   assert.deepEqual(helpWorkflow.permissions, { contents: "read" });
-  assert.equal(helpWorkflow.jobs.bake.permissions?.contents, "write");
+  // Keep build/Playwright/server execution strictly read-only; isolate contents:write to publish.
+  assert.equal(helpWorkflow.jobs.bake.permissions, undefined);
   assert.equal(helpWorkflow.jobs.bake.env?.AUTH_TRUST_HOST, "true");
+  assert.equal(
+    helpWorkflow.jobs.bake.outputs?.["bundle-artifact-id"],
+    "${{ steps.upload-bundle.outputs.artifact-id }}",
+  );
+  assert.equal(
+    helpWorkflow.jobs.bake.outputs?.["pdf-artifact-id"],
+    "${{ steps.upload-pdfs.outputs.artifact-id }}",
+  );
   const verifyStep = helpWorkflow.jobs.bake.steps.find((step) =>
     step.name.includes("Verify baked screenshot manifest"),
   );
@@ -1099,23 +1110,127 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   );
   assert.ok(packageStep);
   assert.match(packageStep.run, /--exclude=docs\/guides\/help\/assets\/annotated/);
-  const releaseStep = helpWorkflow.jobs.bake.steps.find((step) =>
-    step.name.includes("Publish rolling help-assets-latest release"),
-  );
-  assert.ok(releaseStep);
+
+  const helpPublish = helpWorkflow.jobs.publish;
+  assert.ok(helpPublish, "help-assets.yml must isolate release publication in a dedicated job");
+  assert.equal(helpPublish.needs, "bake");
   assert.equal(
-    releaseStep.if,
+    helpPublish.if,
     "github.ref == 'refs/heads/main' && inputs.publish_release == true",
   );
-  // Prevent GitHub Actions script injection: pass workflow_dispatch inputs via env:, never inline in run:.
-  for (const step of helpWorkflow.jobs.bake.steps) {
-    if (typeof step.run === "string") {
-      assert.doesNotMatch(
-        step.run,
-        /\$\{\{\s*inputs\./,
-        `help-assets.yml step "${step.name}" must pass inputs via env: instead of inline shell interpolation`,
+  assert.deepEqual(helpPublish.permissions, { contents: "write" });
+  const downloadBundle = helpPublish.steps.find((step) =>
+    step.name?.includes("Download verified screenshot bundle"),
+  );
+  assert.equal(
+    downloadBundle?.with?.["artifact-ids"],
+    "${{ needs.bake.outputs.bundle-artifact-id }}",
+  );
+  const reverifyStep = helpPublish.steps.find((step) =>
+    step.name?.includes("Re-verify bundle integrity"),
+  );
+  assert.ok(reverifyStep);
+  assert.match(reverifyStep.run, /verifyArchiveChecksum/);
+  assert.match(reverifyStep.run, /validateTarListing/);
+  const releaseStep = helpPublish.steps.find((step) =>
+    step.name?.includes("Publish rolling help-assets-latest release"),
+  );
+  assert.ok(releaseStep);
+});
+
+test("all CI workflows and composite actions enforce SHA-pinned actions, non-persisted checkout credentials, explicit permissions, and zero inline expression injection", () => {
+  const workflowDir = path.join(root, ".github/workflows");
+  const workflowFiles = readdirSync(workflowDir)
+    .filter((name) => /\.ya?ml$/.test(name))
+    .sort()
+    .map((name) => path.join(workflowDir, name));
+
+  const actionFiles = [];
+  const actionsDir = path.join(root, ".github/actions");
+  for (const entry of readdirSync(actionsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    for (const candidate of ["action.yml", "action.yaml"]) {
+      const full = path.join(actionsDir, entry.name, candidate);
+      try {
+        readFileSync(full, "utf8");
+        actionFiles.push(full);
+      } catch {
+        // Optional filename variant
+      }
+    }
+  }
+
+  const pinnedUsesPattern = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*@[a-f0-9]{40}$/;
+
+  const inspectSteps = (steps, label) => {
+    for (const [index, step] of (steps ?? []).entries()) {
+      const stepLabel = `${label} step[${index}] (${step.name ?? step.uses ?? "unnamed"})`;
+      if (typeof step.uses === "string" && !step.uses.startsWith("./")) {
+        assert.match(
+          step.uses,
+          pinnedUsesPattern,
+          `${stepLabel} must pin external actions to a 40-character commit SHA`,
+        );
+        if (step.uses.startsWith("actions/checkout@")) {
+          assert.equal(
+            step.with?.["persist-credentials"],
+            false,
+            `${stepLabel} must set persist-credentials: false`,
+          );
+        }
+      }
+      if (typeof step.run === "string") {
+        assert.doesNotMatch(
+          step.run,
+          /\$\{\{/,
+          `${stepLabel} must bind GitHub expressions via env: instead of inline shell interpolation`,
+        );
+      }
+      if (typeof step.with?.script === "string") {
+        assert.doesNotMatch(
+          step.with.script,
+          /\$\{\{/,
+          `${stepLabel} must pass GitHub expressions via env: or context instead of inline script interpolation`,
+        );
+      }
+    }
+  };
+
+  for (const file of workflowFiles) {
+    const rel = path.relative(root, file).replaceAll("\\", "/");
+    const doc = yaml.load(readFileSync(file, "utf8"));
+    assert.ok(
+      doc.permissions && typeof doc.permissions === "object",
+      `${rel} must declare explicit top-level permissions`,
+    );
+    assert.equal(
+      doc.permissions.contents,
+      "read",
+      `${rel} must keep top-level contents permission read-only`,
+    );
+    for (const [perm, level] of Object.entries(doc.permissions)) {
+      assert.equal(
+        level,
+        "read",
+        `${rel} top-level permission "${perm}" must not be writable (scope writes to dedicated jobs)`,
       );
     }
+    for (const [jobId, job] of Object.entries(doc.jobs ?? {})) {
+      if (typeof job.uses === "string" && !job.uses.startsWith("./")) {
+        assert.match(
+          job.uses,
+          pinnedUsesPattern,
+          `${rel} job:${jobId} reusable workflow must be SHA-pinned`,
+        );
+      }
+      inspectSteps(job.steps, `${rel} job:${jobId}`);
+    }
+  }
+
+  for (const file of actionFiles) {
+    const rel = path.relative(root, file).replaceAll("\\", "/");
+    const doc = yaml.load(readFileSync(file, "utf8"));
+    inspectSteps(doc.runs?.steps, rel);
   }
 });
 
