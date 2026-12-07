@@ -72,15 +72,14 @@ jobs:
       PROFILE_CAMPAIGN: ${{ inputs.campaign }}
       PROFILE_ANCHOR: ${{ inputs.anchor }}
       PROFILE_NODE_IMAGE: ${{ inputs.node-image }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Checkout immutable candidate control
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.candidate }}
           persist-credentials: false
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
       - name: prepare (negotiation, diagnostic, 0)
@@ -94,6 +93,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, diagnostic, 0)
@@ -120,6 +120,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, diagnostic, 0)
@@ -150,6 +151,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, diagnostic, 0)
@@ -180,6 +182,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-bulk-first-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention-bulk-first, diagnostic, 0)
@@ -206,6 +209,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-acceptance-first-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention-acceptance-first, diagnostic, 0)
@@ -232,6 +236,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-cold-latency-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (cold, latency, 0)
@@ -258,6 +263,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-cold-latency-1
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (cold, latency, 1)
@@ -284,6 +290,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-cold-latency-2
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (cold, latency, 2)
@@ -310,6 +317,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-cold-latency-3
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (cold, latency, 3)
@@ -336,6 +344,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-cold-latency-4
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (cold, latency, 4)
@@ -362,6 +371,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-cold-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (cold, diagnostic, 0)
@@ -388,6 +398,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 0)
@@ -414,6 +425,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-1
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 1)
@@ -440,6 +452,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-2
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 2)
@@ -466,6 +479,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-3
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 3)
@@ -492,6 +506,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-4
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 4)
@@ -518,6 +533,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-5
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 5)
@@ -544,6 +560,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-6
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 6)
@@ -570,6 +587,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-7
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 7)
@@ -596,6 +614,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-8
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 8)
@@ -622,6 +641,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-latency-9
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, latency, 9)
@@ -648,6 +668,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-warm-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (warm, diagnostic, 0)
@@ -674,6 +695,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-sunday-latency-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (sunday, latency, 0)
@@ -700,6 +722,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-sunday-latency-1
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (sunday, latency, 1)
@@ -726,6 +749,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-sunday-latency-2
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (sunday, latency, 2)
@@ -752,6 +776,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-sunday-latency-3
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (sunday, latency, 3)
@@ -778,6 +803,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 5
           PROFILE_SAMPLES: 20
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-sunday-latency-4
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (sunday, latency, 4)
@@ -804,6 +830,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-sunday-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (sunday, diagnostic, 0)
@@ -830,6 +857,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 0)
@@ -856,6 +884,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-1
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 1)
@@ -882,6 +911,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-2
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 2)
@@ -908,6 +938,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-3
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 3)
@@ -934,6 +965,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-4
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 4)
@@ -960,6 +992,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-5
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 5)
@@ -986,6 +1019,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-6
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 6)
@@ -1012,6 +1046,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-7
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 7)
@@ -1038,6 +1073,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-8
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 8)
@@ -1064,6 +1100,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-negotiation-latency-9
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (negotiation, latency, 9)
@@ -1090,6 +1127,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 0)
@@ -1116,6 +1154,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-1
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 1)
@@ -1142,6 +1181,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-2
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 2)
@@ -1168,6 +1208,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-3
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 3)
@@ -1194,6 +1235,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-4
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 4)
@@ -1220,6 +1262,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-5
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 5)
@@ -1246,6 +1289,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-6
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 6)
@@ -1272,6 +1316,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-7
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 7)
@@ -1298,6 +1343,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-8
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 8)
@@ -1324,6 +1370,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-allocation-latency-9
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (allocation, latency, 9)
@@ -1354,6 +1401,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 0)
@@ -1388,6 +1436,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 1)
@@ -1422,6 +1471,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 2)
@@ -1456,6 +1506,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 3)
@@ -1490,6 +1541,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 4)
@@ -1524,6 +1576,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 5)
@@ -1558,6 +1611,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 6)
@@ -1592,6 +1646,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 7)
@@ -1626,6 +1681,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 8)
@@ -1660,6 +1716,7 @@ jobs:
           PROFILE_BASELINE_SELECTION_PATH: ${{ inputs.catalog-selection-path }}
           PROFILE_BASELINE_SELECTION_FILE_SHA256: ${{ inputs.catalog-selection-file-sha256 }}
           PROFILE_BASELINE_SELECTION_SOURCE: ${{ inputs.catalog-selection-source }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (catalog, latency, 9)
@@ -1690,6 +1747,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 0)
@@ -1716,6 +1774,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-1
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 1)
@@ -1742,6 +1801,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-2
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 2)
@@ -1768,6 +1828,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-3
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 3)
@@ -1794,6 +1855,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-4
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 4)
@@ -1820,6 +1882,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-5
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 5)
@@ -1846,6 +1909,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-6
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 6)
@@ -1872,6 +1936,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-7
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 7)
@@ -1898,6 +1963,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-8
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 8)
@@ -1924,6 +1990,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 10
           PROFILE_SAMPLES: 40
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-latency-9
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, latency, 9)
@@ -1950,6 +2017,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 3
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-contention-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (contention, diagnostic, 0)
@@ -1976,6 +2044,7 @@ jobs:
           PROFILE_PARTITION_COUNT: 1
           PROFILE_SAMPLES: 1
           PROFILE_PARTITION_RUNNER_ID: ${{ github.run_id }}-${{ github.run_attempt }}-backlog-diagnostic-0
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/scheduling-profile/resume-run.mjs prepare
         shell: bash
       - name: partition (backlog, diagnostic, 0)

@@ -96,7 +96,13 @@ main-branch runs, manual campaigns and other repos share the same pool.
   or unexpectedly skipped prerequisite (including `recovery-rehearsal` when
   schema/recovery paths changed).
 - **CI regression tests:** Run `npm run test:ci` after workflow or shard changes.
-  After editing the scheduling group plan, regenerate worker steps with
+  `scripts/ci.test.mjs` also enforces workflow security invariants across every
+  file in `.github/workflows/` and `.github/actions/`: explicit read-only
+  top-level `permissions`, 40-character SHA-pinned external actions (Node 24
+  native), `persist-credentials: false` on every `actions/checkout`, zero inline
+  `${{ ... }}` interpolation in `run:` / `with.script:` blocks, and isolated
+  write jobs for release/image publication. After editing the scheduling group
+  plan, regenerate worker steps with
   `node scripts/scheduling-profile/generate-workflow.mjs` so CI rejects no drift.
 
 ### Shard sizing and dependency/packaging gates

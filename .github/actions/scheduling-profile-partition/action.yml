@@ -18,7 +18,7 @@ runs:
         # Keep the original seven-minute partition command budget inside its nine-minute step cap.
         echo "PROFILE_DEADLINE=$(( $(date +%s) + 420 ))" >> "$GITHUB_ENV"
     - name: Checkout candidate
-      uses: actions/checkout@v4
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ env.CANDIDATE_SHA }}
         path: profile-head
@@ -45,7 +45,7 @@ runs:
             timeoutMs: Number(process.env.PROFILE_DEADLINE) * 1000 - start.getTime(),
           });'
     - name: Checkout baseline
-      uses: actions/checkout@v4
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         ref: ${{ env.BASELINE_SHA }}
         path: profile-base
@@ -110,7 +110,7 @@ runs:
       shell: bash
     - name: Retain raw samples and failure receipts
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: scheduling-profile-${{ env.PROFILE_SCENARIO }}-${{ env.PROFILE_MODE }}-part-${{ env.PROFILE_PARTITION_INDEX }}-${{ github.run_attempt }}
         path: profile-head/outputs/scheduling-profile/

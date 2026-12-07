@@ -26,6 +26,8 @@ const runScript = new AsyncFunction(
 );
 const failure = (status) =>
   Object.assign(new Error(`HTTP ${status}`), { status });
+const DEFAULT_BASE = "1".repeat(40);
+const DEFAULT_HEAD = "2".repeat(40);
 
 async function run({
   total = 0,
@@ -35,8 +37,8 @@ async function run({
   gitDiff,
   gitFetch,
   gitCommand,
-  base = "base",
-  head = "head",
+  base = DEFAULT_BASE,
+  head = DEFAULT_HEAD,
   fetchedHead = head,
   latestHead = head,
   state = "open",
@@ -48,6 +50,7 @@ async function run({
   apiError,
   addError,
   removeError,
+  issueNumber = 7,
   mutations = [],
   commands = [],
 } = {}) {
@@ -131,7 +134,7 @@ async function run({
     github,
     {
       repo: { owner: "example", repo: "repo" },
-      payload: { pull_request: { number: 7 } },
+      payload: { pull_request: { number: issueNumber } },
     },
     { info: (message) => messages.push(message) },
   );
@@ -156,16 +159,43 @@ test("workflow supports forks and base changes without executing PR code", () =>
     "pull-requests": "write",
   });
   assert.equal(workflow.jobs.label.steps.length, 2);
+  assert.match(
+    workflow.jobs.label.steps[0].uses,
+    /^actions\/checkout@[a-f0-9]{40}$/,
+  );
   assert.equal(
     workflow.jobs.label.steps[0].with.ref,
     "${{ github.event.repository.default_branch }}",
   );
   assert.equal(workflow.jobs.label.steps[0].with["fetch-depth"], 0);
+  assert.equal(workflow.jobs.label.steps[0].with["persist-credentials"], false);
+  assert.match(
+    workflow.jobs.label.steps[1].uses,
+    /^actions\/github-script@[a-f0-9]{40}$/,
+  );
   assert.equal(workflow.jobs.label.steps[1].with.retries, 3);
   assert.ok(
     !script.includes("${{"),
     "PR values must enter via context, not script interpolation",
   );
+});
+
+test("malformed PR numbers or non-SHA base/head refs fail closed before any git command or label write", async () => {
+  for (const options of [
+    { issueNumber: 0 },
+    { issueNumber: -1 },
+    { issueNumber: "7" },
+    { base: "--upload-pack=evil" },
+    { head: "--upload-pack=evil" },
+    { base: "not-a-sha" },
+    { head: "A".repeat(40) },
+  ]) {
+    const mutations = [];
+    const commands = [];
+    await assert.rejects(run({ ...options, mutations, commands }));
+    assert.deepEqual(commands, []);
+    assert.deepEqual(mutations, []);
+  }
 });
 
 test("PR build verification runs the actual sizing regression suite", () => {
@@ -360,7 +390,7 @@ test("missing PR ref falls back once to the exact API SHA on origin", async () =
     gitFetch: missingPullRef,
   });
   assert.deepEqual(commands.slice(0, 4), [
-    ["fetch", "--no-tags", "origin", "base"],
+    ["fetch", "--no-tags", "origin", DEFAULT_BASE],
     [
       "fetch",
       "--no-tags",
@@ -370,7 +400,16 @@ test("missing PR ref falls back once to the exact API SHA on origin", async () =
     ["fetch", "--no-tags", "origin", `+${head}:refs/remotes/pr-size/7`],
     ["rev-parse", "refs/remotes/pr-size/7"],
   ]);
-  assert.ok(commands.slice(4).every((args) => args[0] === "diff"));
+  assert.ok(
+    commands
+      .slice(4)
+      .every(
+        (args) =>
+          args[0] === "diff" &&
+          args.includes("--no-ext-diff") &&
+          args.includes("--no-textconv"),
+      ),
+  );
   assert.deepEqual(
     mutations.find(([action]) => action === "add"),
     ["add", ["code:M"]],
@@ -696,7 +735,7 @@ test("real Git diffs handle merge bases, test paths, whitespace, deletions, rena
   const gitDiff = (args) =>
     git(
       ...args.map((arg) =>
-        arg === `base...${head}` ? `${advancedBase}...${head}` : arg,
+        arg === `${DEFAULT_BASE}...${head}` ? `${advancedBase}...${head}` : arg,
       ),
     );
   const { mutations, messages } = await run({ head, gitDiff });
@@ -718,7 +757,7 @@ test("real Git diffs handle merge bases, test paths, whitespace, deletions, rena
     gitDiff: (args) =>
       git(
         ...args.map((arg) =>
-          arg === `base...${testHead}` ? `${advancedBase}...${testHead}` : arg,
+          arg === `${DEFAULT_BASE}...${testHead}` ? `${advancedBase}...${testHead}` : arg,
         ),
       ),
   });
@@ -825,7 +864,7 @@ test("real Git excludes docs, catalogs and colocated TSX tests while retaining r
       gitDiff: (args) =>
         git(
           ...args.map((arg) =>
-            arg === `base...${head}` ? `${base}...${head}` : arg,
+            arg === `${DEFAULT_BASE}...${head}` ? `${base}...${head}` : arg,
           ),
         ),
     });
@@ -925,7 +964,7 @@ test("real Git documentation boundaries use one scope and keep code and catalogs
       gitDiff: (args) =>
         git(
           ...args.map((arg) =>
-            arg === `base...${head}` ? `${base}...${head}` : arg,
+            arg === `${DEFAULT_BASE}...${head}` ? `${base}...${head}` : arg,
           ),
         ),
     });

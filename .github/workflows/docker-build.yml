@@ -30,11 +30,12 @@ jobs:
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -103,9 +104,11 @@ jobs:
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -116,10 +119,13 @@ jobs:
       - name: Check migration and schema agreement
         run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
       - name: Run test shard
-        run: npm test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }} --maxWorkers=1 --reporter=default --reporter=json --outputFile.json=.validation/test-results.json
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ strategy.job-total }}
+        run: npm test -- --shard="${SHARD_INDEX}/${SHARD_TOTAL}" --maxWorkers=1 --reporter=default --reporter=json --outputFile.json=.validation/test-results.json
       - name: Upload test results and timings
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-${{ matrix.shard }}-${{ github.run_attempt }}
           path: .validation/test-results.json
@@ -153,17 +159,19 @@ jobs:
       AUTH_SECRET: ci-only-secret-that-is-at-least-thirty-two-characters
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Node for smoke scripts
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - name: Set up Docker builder
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Image metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -176,7 +184,7 @@ jobs:
       # This is the production-build gate. No duplicate host build or publish rebuild.
       - name: Build runnable image
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           load: true
@@ -196,11 +204,11 @@ jobs:
       # publishing to this successful job even when only failed jobs are rerun.
       - name: Save tested image
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: docker save --output "${{ runner.temp }}/verified-image.tar" shbs-smoke:local
+        run: docker save --output "$RUNNER_TEMP/verified-image.tar" shbs-smoke:local
       - name: Upload tested image
         id: archive
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-image-${{ github.run_attempt }}
           path: ${{ runner.temp }}/verified-image.tar
@@ -217,11 +225,12 @@ jobs:
       STORAGE_BASE_REF: ${{ inputs.storage-baseline || github.event.pull_request.base.sha || github.event.before }}
     steps:
       - name: Checkout source and immutable baseline
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Node for storage comparison
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Select packaging comparison scope
@@ -232,10 +241,10 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Set up isolated storage comparison builder
         if: steps.scope.outputs.compare == 'true'
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Expose cache authentication to the comparison build
         if: steps.scope.outputs.compare == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             if (!process.env.ACTIONS_RUNTIME_TOKEN || !process.env.ACTIONS_RESULTS_URL) {
@@ -250,7 +259,7 @@ jobs:
         run: node scripts/compare-runtime-images.mjs compare "$RUNNER_TEMP/runtime-storage-comparison"
       - name: Upload storage comparison evidence
         if: ${{ !cancelled() && steps.scope.outputs.compare == 'true' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: runtime-storage-comparison-${{ github.run_attempt }}
           path: ${{ runner.temp }}/runtime-storage-comparison/*.json
@@ -273,7 +282,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Require every verification job to succeed
-        uses: actions/github-script@v8
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
@@ -326,19 +335,21 @@ jobs:
       packages: write
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Node for image promotion
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Download tested image from this run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.image.outputs.artifact-id }}
           merge-multiple: true
           path: ${{ runner.temp }}/verified-image
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
