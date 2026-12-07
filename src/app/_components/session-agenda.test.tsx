@@ -28,6 +28,7 @@ const state = vi.hoisted(() => ({
   refetch: vi.fn(),
   propose: vi.fn(),
   proposeCancellation: vi.fn(),
+  applyNewSchedule: vi.fn(),
   suggest: vi.fn(),
   respond: vi.fn(),
   split: vi.fn(),
@@ -76,6 +77,7 @@ vi.mock("~/trpc/react", () => ({
       },
       propose: { useMutation: () => ({ mutateAsync: state.propose }) },
       proposeCancellation: { useMutation: () => ({ mutateAsync: state.proposeCancellation }) },
+      applyNewSchedule: { useMutation: () => ({ mutateAsync: state.applyNewSchedule }) },
       suggest: { useMutation: () => ({ mutateAsync: state.suggest }) },
       respond: { useMutation: () => ({ mutateAsync: state.respond }) },
       requestSplit: { useMutation: () => ({ mutateAsync: state.split }) },
@@ -1911,4 +1913,111 @@ it("clears the completed attendance draft guard after save so opening another se
     messages.switchHelp,
   );
   expect(screen.getByRole("dialog").textContent).toContain("second-cohort");
+});
+
+it("offers Use New Slot only on eligible tutor cohorts, writes nothing on Cancel, retains idempotent clientKey on error, and recovers read-only on refresh failure", async () => {
+  state.applyNewSchedule.mockReset();
+  state.invalidatePairings.mockResolvedValue(undefined);
+  state.invalidateSchedule.mockResolvedValue(undefined);
+  const futureStart = new Date(Date.now() + 2 * 24 * 60 * 60_000);
+  const futureEnd = new Date(futureStart.getTime() + 45 * 60_000);
+  const nextStart = new Date(futureStart.getTime() + 24 * 60 * 60_000);
+  state.data!.cohorts = [
+    {
+      ...state.data!.cohorts[0]!,
+      id: "kept-cohort",
+      version: 3,
+      date: state.data!.windowStart,
+      startMin: 1090,
+      endMin: 1135,
+      startsAt: futureStart,
+      endsAt: futureEnd,
+      roomId: "room-7",
+      roomName: "Room 7",
+      status: "SCHEDULED",
+      rescheduled: false,
+      unavailable: false,
+      needsAttendance: false,
+      canRecordAttendance: false,
+      newScheduleMove: {
+        date: state.data!.windowEnd,
+        startMin: 970,
+        endMin: 1015,
+        startsAt: nextStart,
+        roomId: "room-7",
+        roomName: "Room 7",
+      },
+    },
+  ];
+
+  // Tutee view never renders Use New Slot.
+  const tuteeView = render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByRole("button", { name: messages.useNewSlot })).toBeNull();
+  tuteeView.unmount();
+
+  // Tutor view renders Use New Slot and Cancel writes nothing.
+  show("tutor");
+  const trigger = screen.getByRole("button", { name: messages.useNewSlot });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: messages.useNewSlotTitle });
+  expect(dialog.textContent).toContain(messages.useNewSlotHelp);
+  fireEvent.click(within(dialog).getByRole("button", { name: messages.cancel }));
+  expect(state.applyNewSchedule).not.toHaveBeenCalled();
+
+  // Reopen, fail first write, confirm retry reuses the same clientKey.
+  fireEvent.click(screen.getByRole("button", { name: messages.useNewSlot }));
+  state.applyNewSchedule.mockRejectedValueOnce(
+    new Error("That time conflicts with another tutor, learner or room commitment."),
+  );
+  const confirmButton = () =>
+    within(
+      screen.getByRole("dialog", { name: messages.useNewSlotTitle }),
+    ).getByRole("button", { name: messages.useNewSlotConfirm });
+  await act(async () => {
+    fireEvent.click(confirmButton());
+  });
+  expect(
+    within(
+      screen.getByRole("dialog", { name: messages.useNewSlotTitle }),
+    ).getByText(
+      "That time conflicts with another tutor, learner or room commitment.",
+    ),
+  ).toBeTruthy();
+  const firstPayload = state.applyNewSchedule.mock.calls[0]?.[0] as
+    | { clientKey: string }
+    | undefined;
+  const firstKey = firstPayload?.clientKey ?? "";
+  expect(firstKey).toBeTruthy();
+
+  // Retry succeeds, but agenda refresh fails -> read-only Retry does not replay write.
+  state.applyNewSchedule.mockResolvedValueOnce({
+    cohortId: "kept-cohort",
+    version: 4,
+    date: "2026-12-10",
+    startMin: 970,
+    endMin: 1015,
+    roomId: "room-7",
+  });
+  state.refetch.mockRejectedValueOnce(new Error("Temporary network error"));
+  await act(async () => {
+    fireEvent.click(confirmButton());
+  });
+  expect(state.applyNewSchedule).toHaveBeenCalledTimes(2);
+  expect(state.applyNewSchedule.mock.calls[1]?.[0]).toEqual({
+    cohortId: "kept-cohort",
+    expectedVersion: 3,
+    clientKey: firstKey,
+  });
+  expect(screen.getByText(messages.savedRefreshFailed)).toBeTruthy();
+
+  state.refetch.mockResolvedValueOnce({ data: state.data });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: messages.retry }));
+  });
+  expect(state.applyNewSchedule).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(messages.saved)).toBeTruthy();
 });

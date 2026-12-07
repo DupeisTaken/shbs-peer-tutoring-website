@@ -15,6 +15,7 @@ export const NORMAL_TUTORING_START_MIN = 6 * 60;
 export const NORMAL_TUTORING_END_MIN = 22 * 60;
 export const SESSION_REFRESH_BOUNDARY_ERROR = "SESSION_REFRESH_BOUNDARY";
 export const RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const RECURRING_CUTOFF_TIME = "22:00";
 
 export type AttendanceSubmissionWarning =
   | "stale_cohort_version"
@@ -106,6 +107,41 @@ export function planningWeeks(now: Date, timeZone: string) {
     end: addPlanningDays(start, 13),
     prepareEnd: addPlanningDays(start, weekday === 7 ? 20 : 13),
   };
+}
+
+/**
+ * Last school day (YYYY-MM-DD) in the Mon–Fri school week starting at `weekMonday`,
+ * falling back to Friday (`weekMonday + 4`) when all Mon–Fri dates are closed.
+ * For example, when Thursday and Friday are non-school days, the cutoff moves to Wednesday.
+ */
+export function weekCutoffDate(
+  weekMonday: string,
+  overrides: readonly SchoolCalendarOverride[] = [],
+): string {
+  for (let offset = 4; offset >= 0; offset--) {
+    const date = addPlanningDays(weekMonday, offset);
+    if (resolveSchoolCalendarDay(date, overrides).isSchoolDay) return date;
+  }
+  return addPlanningDays(weekMonday, 4);
+}
+
+/**
+ * Monday (YYYY-MM-DD) when a recurring schedule change takes effect under the
+ * end-of-week cutoff (22:00 in the program time zone on the last school day
+ * before the weekend). Edits before cutoff keep the current week and start
+ * next Monday; edits at or after cutoff also keep the coming week and start
+ * the Monday after next.
+ */
+export function nextRecurringEffectiveDate(
+  now: Date,
+  timeZone: string,
+  overrides: readonly SchoolCalendarOverride[] = [],
+  parseDateTime: typeof parseProgramDateTime = parseProgramDateTime,
+): string {
+  const { start: thisMonday } = planningWeeks(now, timeZone);
+  const cutoffDate = weekCutoffDate(thisMonday, overrides);
+  const cutoffAt = parseDateTime(`${cutoffDate}T${RECURRING_CUTOFF_TIME}`, timeZone);
+  return addPlanningDays(thisMonday, now >= cutoffAt ? 14 : 7);
 }
 
 export function responseDeadline(deliveredAt: Date, cutoffAt: Date) {

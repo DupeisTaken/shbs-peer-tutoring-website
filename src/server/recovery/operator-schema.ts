@@ -516,6 +516,7 @@ const ROOM_ALLOWED_SLOT_COLUMNS = [
   "RoomAllowedSlot|roomId|text",
   "RoomAllowedSlot|slotId|text",
 ] as const;
+const SCHEDULE_EFFECTIVE_FROM_COLUMN = "Pairing|scheduleEffectiveFrom|text";
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -592,6 +593,10 @@ export function assertReviewedRecoverySchema(
   // Per-room catalog time-slot allowlists are reviewed together as an additive bundle.
   if (ROOM_ALLOWED_SLOT_COLUMNS.every((col) => counts.get(col) === 1)) {
     for (const col of ROOM_ALLOWED_SLOT_COLUMNS) counts.delete(col);
+  }
+  // End-of-week effective start date for recurring schedule switches is an additive Pairing column.
+  if (counts.get(SCHEDULE_EFFECTIVE_FROM_COLUMN) === 1) {
+    counts.delete(SCHEDULE_EFFECTIVE_FROM_COLUMN);
   }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.

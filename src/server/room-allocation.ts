@@ -40,6 +40,8 @@ export type AllocationSchedule = {
   startMin: number;
   endMin: number;
   scheduleConfirmed: boolean;
+  /** Optional YYYY-MM-DD Monday from which this recurring schedule takes effect. */
+  effectiveFrom?: string | null;
 };
 type CurrentAllocation = {
   roomId: string | null;
@@ -391,6 +393,7 @@ export function roomUnitSchedule(
     startMin: primary.startMin,
     endMin: primary.endMin,
     scheduleConfirmed: primary.scheduleConfirmed,
+    effectiveFrom: primary.scheduleEffectiveFrom,
     excludePairingIds: members.map((member) => member.id),
     tuteeIds: [
       ...new Set(
@@ -412,10 +415,12 @@ export async function persistRoomUnit(
     startMin: number;
     endMin: number;
     scheduleConfirmed: boolean;
+    scheduleEffectiveFrom?: string | null;
   } = members[0]!,
 ) {
   if (members[0]!.groupId)
     await releasePairingsInOrder(db, [members.map((member) => member.id)], "group");
+  const hasEffectiveFrom = Object.hasOwn(schedule, "scheduleEffectiveFrom");
   for (const member of members) {
     await db.pairing.update({
       where: { id: member.id },
@@ -426,6 +431,9 @@ export async function persistRoomUnit(
         startMin: schedule.startMin,
         endMin: schedule.endMin,
         scheduleConfirmed: schedule.scheduleConfirmed,
+        ...(hasEffectiveFrom
+          ? { scheduleEffectiveFrom: schedule.scheduleEffectiveFrom ?? null }
+          : {}),
         groupId: member.groupId,
         roomVersion: { increment: 1 },
       },
@@ -444,15 +452,24 @@ export async function allocateAndPersistRoomUnit(
     startMin: number;
     endMin: number;
     scheduleConfirmed: boolean;
+    scheduleEffectiveFrom?: string | null;
   },
 ) {
   await lockPlannedRoomSchedule(db);
   assertRoomVersion(selected, intent.expectedRoomVersion);
   const members = await roomUnitMembers(db, selected);
   const primary = members[0]!;
+  const hasEffectiveFrom =
+    schedule !== undefined && Object.hasOwn(schedule, "scheduleEffectiveFrom");
   const allocation = await allocateRoom(
     db,
-    { ...roomUnitSchedule(members), ...schedule },
+    {
+      ...roomUnitSchedule(members),
+      ...schedule,
+      ...(hasEffectiveFrom
+        ? { effectiveFrom: schedule.scheduleEffectiveFrom ?? null }
+        : {}),
+    },
     { ...intent, expectedRoomVersion: undefined },
     primary,
   );

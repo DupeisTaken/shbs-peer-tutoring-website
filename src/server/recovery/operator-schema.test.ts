@@ -594,4 +594,30 @@ describe("static operator recovery schema review", () => {
       ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
     }
   });
+  it("accepts the additive Pairing.scheduleEffectiveFrom column while rejecting mistyped or duplicated copies", () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    const field = {
+      table_name: "Pairing",
+      column_name: "scheduleEffectiveFrom",
+      udt_name: "text",
+    };
+    for (const base of [
+      metadata.columns,
+      metadata.identityColumns,
+      metadata.legacyDeclineColumns,
+      metadata.identityLegacyDeclineColumns,
+    ]) {
+      expect(assertReviewedRecoverySchema([...base, field], metadata.enums))
+        .toEqual(assertReviewedRecoverySchema(base, metadata.enums));
+      expect(() =>
+        assertReviewedRecoverySchema(
+          [...base, { ...field, udt_name: "date" }],
+          metadata.enums,
+        ),
+      ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      expect(() =>
+        assertReviewedRecoverySchema([...base, field, field], metadata.enums),
+      ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+    }
+  });
 });

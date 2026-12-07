@@ -33,7 +33,11 @@ import {
   roomUnitInclude,
 } from "~/server/room-allocation";
 import { reconcileTutorContinuations } from "~/server/student-continuation-assignment";
-import { lockSessionPlanning } from "~/server/session-planning";
+import {
+  lockSessionPlanning,
+  materializePreCutoverPlansForPairings,
+} from "~/server/session-planning";
+import { nextRecurringEffectiveDate } from "~/lib/session-planning";
 import {
   autoAssignUnassignedRooms,
   bulkRoomAllocationInput,
@@ -1236,6 +1240,45 @@ export const adminRouter = createTRPCRouter({
         await assertPairingGroupsRemainEligible(tx, {
           replacement: { id, subject, tuteeIds, detach: !retainGroup },
         });
+        const existingTuteeIds = [...current.tutees]
+          .map((row) => row.tuteeId)
+          .sort();
+        const nextTuteeIds = [...tuteeIds].sort();
+        const rosterChanged =
+          existingTuteeIds.length !== nextTuteeIds.length ||
+          existingTuteeIds.some((value, idx) => value !== nextTuteeIds[idx]);
+        const identityChanged =
+          tutorId !== current.tutorId ||
+          subject !== current.subject ||
+          rosterChanged ||
+          Boolean(current.groupId && !retainGroup);
+        const scheduleChanged =
+          current.scheduleConfirmed &&
+          (slot.dayOfWeek !== current.dayOfWeek ||
+            slot.startMin !== current.startMin ||
+            slot.endMin !== current.endMin);
+        let scheduleEffectiveFrom = current.scheduleEffectiveFrom;
+        if (identityChanged || !current.scheduleConfirmed) {
+          scheduleEffectiveFrom = null;
+        } else if (scheduleChanged) {
+          const now = new Date();
+          const [timeZone, calendarDays] = await Promise.all([
+            getProgramTimeZone(tx),
+            tx.schoolCalendarDay.findMany(),
+          ]);
+          const effectiveFrom = nextRecurringEffectiveDate(
+            now,
+            timeZone,
+            calendarDays,
+          );
+          await materializePreCutoverPlansForPairings(
+            tx,
+            [id],
+            effectiveFrom,
+            now,
+          );
+          scheduleEffectiveFrom = effectiveFrom;
+        }
         const allocation = retainGroup
           ? { ...current, roomOutcome: "RETAINED" as const }
           : await allocateRoom(
@@ -1246,6 +1289,7 @@ export const adminRouter = createTRPCRouter({
                 tuteeIds,
                 timeSlotId,
                 scheduleConfirmed: true,
+                effectiveFrom: scheduleEffectiveFrom,
                 termId: current.termId,
                 dayOfWeek: slot.dayOfWeek,
                 startMin: slot.startMin,
@@ -1265,6 +1309,7 @@ export const adminRouter = createTRPCRouter({
             ...(current.groupId && !retainGroup ? { groupId: null } : {}),
             roomVersion: { increment: 1 },
             scheduleConfirmed: true,
+            scheduleEffectiveFrom,
             dayOfWeek: slot.dayOfWeek,
             startMin: slot.startMin,
             endMin: slot.endMin,

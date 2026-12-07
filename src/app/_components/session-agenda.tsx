@@ -214,12 +214,21 @@ export function SessionAgenda({
     decision: "ACCEPT" | "REJECT" | "SPLIT" | "FORMALIZE_SPLIT";
     clientKey: string;
   } | null>(null);
+  const [newScheduleReview, setNewScheduleReview] = useState<{
+    cohort: AgendaCohort;
+    move: NonNullable<AgendaCohort["newScheduleMove"]>;
+    clientKey: string;
+  } | null>(null);
+  const [savedRefreshTarget, setSavedRefreshTarget] = useState<
+    "agenda" | "applied"
+  >("agenda");
   const admission = useRef(false);
   const arrivedHash = useRef<string | null>(null);
   const utils = api.useUtils();
   const propose = api.sessionPlanning.propose.useMutation();
   const proposeCancellation =
     api.sessionPlanning.proposeCancellation.useMutation();
+  const applyNewSchedule = api.sessionPlanning.applyNewSchedule.useMutation();
   const suggest = api.sessionPlanning.suggest.useMutation();
   const respond = api.sessionPlanning.respond.useMutation();
   const split = api.sessionPlanning.requestSplit.useMutation();
@@ -326,10 +335,27 @@ export function SessionAgenda({
       /* A failed read preserves the captured editor and its version. */
     }
   }
-  async function refreshAccepted() {
+  async function refreshAccepted(target: "agenda" | "applied" = savedRefreshTarget) {
     setWorking(true);
     try {
-      await agenda.refetch({ throwOnError: true });
+      if (target === "applied") {
+        await settleRefreshes([
+          () => agenda.refetch({ throwOnError: true }).then(() => undefined),
+          ...(onViewChange && view !== "upcoming" && !historyDenied
+            ? [() => history.refetch({ throwOnError: true }).then(() => undefined)]
+            : []),
+          () =>
+            utils?.tutor?.schedule
+              ? invalidateAndReport(utils.tutor.schedule)
+              : Promise.resolve(),
+          () =>
+            utils?.tutor?.myPairings
+              ? invalidateAndReport(utils.tutor.myPairings)
+              : Promise.resolve(),
+        ]);
+      } else {
+        await agenda.refetch({ throwOnError: true });
+      }
       setReceipt("saved");
     } catch {
       setReceipt("savedRefreshFailed");
@@ -398,6 +424,7 @@ export function SessionAgenda({
   async function commit(
     action: () => Promise<unknown>,
     cancellationRequest = false,
+    refreshTarget: "agenda" | "applied" = "agenda",
   ) {
     if (admission.current || blocked) return false;
     admission.current = true;
@@ -409,9 +436,11 @@ export function SessionAgenda({
       // Clear the accepted editor before recovery. A refresh failure cannot replay it.
       setEditor(null);
       setDecisionReview(null);
+      setNewScheduleReview(null);
       setCancellationReceipt(cancellationRequest);
+      setSavedRefreshTarget(refreshTarget);
       setReceipt("saved");
-      await refreshAccepted();
+      await refreshAccepted(refreshTarget);
       return true;
     } catch (failure) {
       setError(
@@ -1016,6 +1045,28 @@ export function SessionAgenda({
                                     : "reschedule",
                                 )}
                               </Button>
+                              {cohort.newScheduleMove && !cohort.tutoringPaused && (
+                                <Button
+                                  size="compact"
+                                  disabled={
+                                    blocked ||
+                                    pendingChange ||
+                                    cohort.startsAt <= now ||
+                                    cohort.newScheduleMove.startsAt <= now ||
+                                    cohort.unavailable
+                                  }
+                                  onClick={() => {
+                                    setError(null);
+                                    setNewScheduleReview({
+                                      cohort,
+                                      move: cohort.newScheduleMove!,
+                                      clientKey: crypto.randomUUID(),
+                                    });
+                                  }}
+                                >
+                                  {t("useNewSlot")}
+                                </Button>
+                              )}
                               {cohort.canArrangeException && !cohort.tutoringPaused && (
                                 <Button size="compact" disabled={blocked || cohort.startsAt <= now || cohort.unavailable}
                                   onClick={() => setEditor({ mode: "propose", cohort: { ...cohort, tutees: cohort.pausedTutees ?? [] }, kind: "RESCHEDULE", pausedOnly: true })}>
@@ -1662,6 +1713,94 @@ export function SessionAgenda({
               >
                 {t("refreshFailed")}
               </InlineNotice>
+            )}
+          </Modal>
+        )}
+        {newScheduleReview && (
+          <Modal
+            title={t("useNewSlotTitle")}
+            busy={working}
+            onClose={() => {
+              if (!working) setNewScheduleReview(null);
+            }}
+            footer={
+              <>
+                <Button
+                  disabled={working}
+                  onClick={() => setNewScheduleReview(null)}
+                >
+                  {t("cancel")}
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={blocked}
+                  onClick={() =>
+                    void commit(
+                      () =>
+                        applyNewSchedule.mutateAsync({
+                          cohortId: newScheduleReview.cohort.id,
+                          expectedVersion: newScheduleReview.cohort.version,
+                          clientKey: newScheduleReview.clientKey,
+                        }),
+                      false,
+                      "applied",
+                    )
+                  }
+                >
+                  {t("useNewSlotConfirm")}
+                </Button>
+              </>
+            }
+          >
+            <p className="font-medium text-slate-900">
+              {newScheduleReview.cohort.subjects.join(" + ")}
+              {newScheduleReview.cohort.tutees.length
+                ? ` · ${newScheduleReview.cohort.tutees.map((person) => person.name).join(", ")}`
+                : ""}
+            </p>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div>
+                <dt className="text-xs font-medium text-slate-600">
+                  {t("useNewSlotCurrent")}
+                </dt>
+                <dd className="text-slate-900">
+                  {format.dateTime(newScheduleReview.cohort.startsAt, {
+                    timeZone: data.timeZone,
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  })}{" "}
+                  {minToHm(newScheduleReview.cohort.startMin)}–
+                  {minToHm(newScheduleReview.cohort.endMin)}
+                  {newScheduleReview.cohort.roomName
+                    ? ` · ${newScheduleReview.cohort.roomName}`
+                    : ""}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-slate-600">
+                  {t("useNewSlotNext")}
+                </dt>
+                <dd className="font-medium text-slate-900">
+                  {format.dateTime(newScheduleReview.move.startsAt, {
+                    timeZone: data.timeZone,
+                    weekday: "short",
+                    month: "short",
+                    day: "numeric",
+                  })}{" "}
+                  {minToHm(newScheduleReview.move.startMin)}–
+                  {minToHm(newScheduleReview.move.endMin)}
+                  {newScheduleReview.move.roomName
+                    ? ` · ${newScheduleReview.move.roomName}`
+                    : ""}
+                </dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-sm text-slate-700">{t("useNewSlotHelp")}</p>
+            {error && (
+              <p role="alert" className="mt-3 text-sm text-red-700">
+                {error}
+              </p>
             )}
           </Modal>
         )}

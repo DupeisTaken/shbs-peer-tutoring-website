@@ -127,6 +127,7 @@ export async function readPublicationValidationSnapshot(
       WHERE NOT EXISTS (SELECT 1 FROM "PairingExecutionSuccessor" successor WHERE successor."sourcePairingId"=p.id)
         AND p."termId"=a."termId" AND p."scheduleConfirmed"=true AND p."startMin"<a."endMin"
         AND p."startMin">a."startMin"-45
+        AND (p."scheduleEffectiveFrom" IS NULL OR p."scheduleEffectiveFrom" <= a.date)
         AND (a."weekdayHint" IS NULL OR (a."weekdayHint" BETWEEN 1 AND 7 AND p."dayOfWeek"=a."weekdayHint"))
     ), recurring_evidence("currentId", "sourceId") AS (
       SELECT id,id FROM potential_recurring

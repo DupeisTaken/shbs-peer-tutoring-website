@@ -170,6 +170,39 @@ publication idempotent. An initial publication does not invent ended lessons.
 Previously published, ended lessons remain available for attendance beyond the
 visible window. Existing attendance and historical durations are not rewritten.
 
+### End-of-week recurring schedule cutoff
+
+Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`
+or `admin.updatePairing`) applies an end-of-week cutoff at **22:00** in the program
+time zone on the **last Mon–Fri school day before the weekend** (resolved through
+`SchoolCalendarDay` overrides; when Thursday and Friday are closed, the cutoff
+shifts automatically to Wednesday 22:00, and an all-closed week falls back to
+Friday 22:00). Confirming a pairing's very first slot (`scheduleConfirmed = false`)
+still takes effect immediately (`scheduleEffectiveFrom = null`).
+
+- Edits submitted before the cutoff keep the current week as scheduled and take
+  effect starting **next Monday** (`Pairing.scheduleEffectiveFrom = nextMonday`).
+- Edits submitted at or after the cutoff also keep the coming week and take effect
+  starting the **Monday after next**.
+- Before overwriting an already-confirmed pairing, any missing upcoming regular
+  session before `scheduleEffectiveFrom` is materialized on the old slot so kept
+  sessions survive the edit. `reconcileOrdinaryPlans` preserves kept pre-cutover
+  cohorts (unless the school day closes or regular tutoring pauses), and
+  `evaluateOrdinaryCohorts` treats them as live so neither their room nor their
+  participants can be double-booked before those dates pass.
+- Weekly conflict validation (`assertSessionPlanningWeeklyAvailable`) and dated
+  room availability (`datedUnavailableRooms`) evaluate dated commitments on or
+  after `scheduleEffectiveFrom`, while dated conflict checks (`validateTarget` and
+  `readPublicationValidationSnapshot`) ignore future recurring schedules whose
+  `scheduleEffectiveFrom` is after the candidate date.
+- For an unpassed, unmoved ordinary session in a kept week (`!rescheduled`, no
+  `scheduleOverride`, no open reschedule request) whose pairing's new recurring
+  slot in that same school week has not yet passed, the tutor agenda exposes
+  **Use New Slot** (`sessionPlanning.applyNewSchedule`). Confirming moves that
+  dated cohort in place after validating participant conflicts and non-binding room
+  availability, and notifies participants via `schedule_updated`. Explicitly agreed
+  one-off reschedules stay protected and are never overwritten by this action.
+
 Personal agendas do not expose the publisher's program-wide `unavailable` counter.
 It mixes invalid assignment groups with failed candidate dates and is not a count
 of a participant's weekly arrangements. Session-specific unavailable guidance

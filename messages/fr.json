@@ -199,7 +199,13 @@
       "overlapping_attendance_detail": "Cette séance chevauche {session}.",
       "unusual_duration": "La durée saisie est inhabituellement longue (plus de 135 minutes, soit 3× une séance régulière de 45 minutes).",
       "roster_mismatch": "La liste d’élèves soumise diffère de la liste active actuelle."
-    }
+    },
+    "useNewSlot": "Utiliser le nouveau créneau",
+    "useNewSlotTitle": "Déplacer la séance vers le nouveau créneau",
+    "useNewSlotCurrent": "Séance actuelle",
+    "useNewSlotNext": "Nouveau créneau",
+    "useNewSlotHelp": "Cette action déplace cette séance vers votre nouveau créneau hebdomadaire et en informe les élèves.",
+    "useNewSlotConfirm": "Déplacer vers le nouveau créneau"
   },
   "nextRecruitment": {
     "savedForTarget": "Ouverture enregistrée pour {name}.",
@@ -375,7 +381,8 @@
     "awaiting": "Horaire en attente",
     "noLinkedSlot": "Aucun créneau du catalogue lié",
     "retained": "Le jour et les heures convenus sont conservés lorsque le créneau du catalogue est dissocié.",
-    "actualTimesRequired": "Cette affectation attend un horaire. Saisissez les heures réelles de début et de fin pour cette présence."
+    "actualTimesRequired": "Cette affectation attend un horaire. Saisissez les heures réelles de début et de fin pour cette présence.",
+    "takesEffectOn": "À partir du {date}"
   },
   "tutorDetails": {
     "open": "Voir les détails de l'utilisateur",
@@ -2571,7 +2578,8 @@
       "interviewSection": "Entretiens",
       "meetingSection": "Réunions",
       "qualificationSection": "Qualifications",
-      "compactHelp": "Consultez ici les tâches en attente. Chaque demande conserve sa vérification et son enregistrement."
+      "compactHelp": "Consultez ici les tâches en attente. Chaque demande conserve sa vérification et son enregistrement.",
+      "confirmScheduleEffective": "Changer {subject} pour « {slot} » ? Les séances prévues avant le {date} restent inchangées et le nouveau créneau prend effet à partir du {date}. Les prochaines séances éligibles peuvent être déplacées depuis l’Emploi du temps."
     },
     "activate": {
       "title": "Confirmez votre disponibilité",
@@ -4781,6 +4789,7 @@
         "roomNeedsAssignment": "Attribution d’une salle nécessaire",
         "roomVersion": "Version de l’attribution de salle",
         "scheduleConfirmed": "Horaire confirmé",
+        "scheduleEffectiveFrom": "Date d'entrée en vigueur de l'horaire",
         "schoolDeparture": "Départ de l’établissement",
         "schoolYear": "Année scolaire",
         "secondaryEmailBindingEnabled": "Association d’une adresse e-mail secondaire activée",

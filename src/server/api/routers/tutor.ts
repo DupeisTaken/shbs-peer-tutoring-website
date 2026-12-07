@@ -9,9 +9,13 @@ import {
   sessionAttendanceContext,
   markSessionCohortRecorded,
   lockSessionPlanning,
+  materializePreCutoverPlansForPairings,
   type AttendanceSubmissionWarning,
 } from "~/server/session-planning";
-import { UNUSUAL_SESSION_DURATION_MAX_MIN } from "~/lib/session-planning";
+import {
+  UNUSUAL_SESSION_DURATION_MAX_MIN,
+  nextRecurringEffectiveDate,
+} from "~/lib/session-planning";
 import { minToHm } from "~/lib/time";
 import {
   lockTutorContinuationRequests,
@@ -1395,7 +1399,7 @@ export const tutorRouter = createTRPCRouter({
 
   /** The active time-slot catalog plus the slot ids the signed-in tutor has selected. */
   myAvailability: tutorProcedure.query(async ({ ctx }) => {
-    const [slots, selected] = await Promise.all([
+    const [slots, selected, timeZone, calendarDays] = await Promise.all([
       ctx.db.timeSlot.findMany({
         where: { active: true },
         orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
@@ -1411,8 +1415,16 @@ export const tutorRouter = createTRPCRouter({
         where: { tutorId: ctx.session.tutorId },
         select: { slotId: true },
       }),
+      getProgramTimeZone(ctx.db),
+      ctx.db.schoolCalendarDay.findMany(),
     ]);
-    return { slots, selectedSlotIds: selected.map((s) => s.slotId) };
+    const now = new Date();
+    return {
+      slots,
+      selectedSlotIds: selected.map((s) => s.slotId),
+      programToday: programDateKey(now, timeZone),
+      nextEffectiveDate: nextRecurringEffectiveDate(now, timeZone, calendarDays),
+    };
   }),
 
   /** Replace the signed-in tutor's availability with the given set of slot ids. */
@@ -1849,11 +1861,47 @@ export const tutorRouter = createTRPCRouter({
             code: "BAD_REQUEST",
             message: "Time slot not found.",
           });
+        const scheduleChanged =
+          pairing.scheduleConfirmed &&
+          (pairing.dayOfWeek !== slot.dayOfWeek ||
+            pairing.startMin !== slot.startMin ||
+            pairing.endMin !== slot.endMin);
+        let scheduleEffectiveFrom: string | null | undefined;
+        if (scheduleChanged) {
+          const now = new Date();
+          const [timeZone, calendarDays] = await Promise.all([
+            getProgramTimeZone(tx),
+            tx.schoolCalendarDay.findMany(),
+          ]);
+          const effectiveFrom = nextRecurringEffectiveDate(
+            now,
+            timeZone,
+            calendarDays,
+          );
+          const members = await roomUnitMembers(tx, pairing);
+          await materializePreCutoverPlansForPairings(
+            tx,
+            members.map((member) => member.id),
+            effectiveFrom,
+            now,
+          );
+          scheduleEffectiveFrom = effectiveFrom;
+        } else if (!pairing.scheduleConfirmed) {
+          // First-time confirmation takes effect immediately (no prior week to keep).
+          scheduleEffectiveFrom = null;
+        }
         return allocateAndPersistRoomUnit(
           tx,
           pairing,
           { expectedRoomVersion: input.expectedRoomVersion },
-          { ...slot, timeSlotId: input.slotId, scheduleConfirmed: true },
+          {
+            ...slot,
+            timeSlotId: input.slotId,
+            scheduleConfirmed: true,
+            ...(scheduleEffectiveFrom !== undefined
+              ? { scheduleEffectiveFrom }
+              : {}),
+          },
         );
       });
     }),
@@ -1902,6 +1950,7 @@ export const tutorRouter = createTRPCRouter({
           termId: true,
           subject: true,
           scheduleConfirmed: true,
+          scheduleEffectiveFrom: true,
           dayOfWeek: true,
           startMin: true,
           endMin: true,
