@@ -6184,7 +6184,7 @@
   "pageRecovery": {
     "title": "Page Introuvable",
     "body": "Cette page a peut-être été déplacée ou n’est plus disponible. Revenez à l’accueil ou connectez-vous pour continuer.",
-    "errorTitle": "Une erreur s’est produite",
+    "errorTitle": "Impossible de charger la page",
     "errorBody": "Impossible de charger cette page. Réessayez ou retournez à l’accueil.",
     "loadingTitle": "Chargement de la page…"
   },
@@ -9011,7 +9011,7 @@
     "badRequest": "Vérifiez les informations saisies puis réessayez.",
     "internal": "Impossible de finaliser cette requête. Réessayez dans un instant.",
     "network": "Impossible de joindre le serveur. Vérifiez votre connexion puis réessayez.",
-    "generic": "Une erreur s’est produite. Réessayez."
+    "generic": "Impossible de terminer cette action. Réessayez."
   },
   "translationIntent": {
     "title": "Récupérer les demandes de traduction",

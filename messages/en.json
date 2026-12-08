@@ -6184,7 +6184,7 @@
   "pageRecovery": {
     "title": "Page Not Found",
     "body": "This page may have moved or is no longer available. Return to the home page or sign in to continue.",
-    "errorTitle": "Something Went Wrong",
+    "errorTitle": "Could Not Load Page",
     "errorBody": "We could not load this page. Try again or return to the home page.",
     "loadingTitle": "Loading Page…"
   },
@@ -9011,7 +9011,7 @@
     "badRequest": "Check the entered details and try again.",
     "internal": "We could not complete that request. Try again in a moment.",
     "network": "Could not reach the server. Check your connection and try again.",
-    "generic": "Something went wrong. Try again."
+    "generic": "We could not complete that action. Try again."
   },
   "translationIntent": {
     "title": "Recover Translation Requests",

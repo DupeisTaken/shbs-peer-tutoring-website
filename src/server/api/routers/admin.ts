@@ -5054,7 +5054,7 @@ export const adminRouter = createTRPCRouter({
         if (req.state !== "PENDING" || req.kind !== "VOLUNTARY") {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "No in-flight opt-out to cancel.",
+            message: "There is no active withdrawal request to cancel.",
           });
         }
         const cancelled = await tx.tuteeRemovalRequest.updateMany({
@@ -5069,7 +5069,7 @@ export const adminRouter = createTRPCRouter({
         if (cancelled.count !== 1) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "No in-flight opt-out to cancel.",
+            message: "There is no active withdrawal request to cancel.",
           });
         }
         if (req.requestedByTutorId) {
@@ -6842,7 +6842,7 @@ export const adminRouter = createTRPCRouter({
       if (target.role !== "VIEWER") {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Only viewer (VIEWER) accounts can be suspended.",
+          message: "Only Viewer accounts can be suspended.",
         });
       }
       await ctx.db.user.update({

@@ -159,7 +159,7 @@ function emailOrigin() {
   } catch {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: "Configure a public HTTPS AUTH_URL before signup opens.",
+      message: "Signup links are temporarily unavailable. Contact the program team.",
     });
   }
 }

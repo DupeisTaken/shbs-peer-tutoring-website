@@ -2070,4 +2070,88 @@ describe("localizeAccountError", () => {
       );
     }
   });
+
+  it("localizes newly added tRPC codes, cleaned server errors, and humanized validation details across all bundled locales", () => {
+    const rawCodes = [
+      "BAD_REQUEST",
+      "TOO_MANY_REQUESTS",
+      "TIMEOUT",
+      "INTERNAL_SERVER_ERROR",
+      "SERVICE_UNAVAILABLE",
+      "ROOM_UNAVAILABLE",
+      "SOURCE_CHANGED",
+      "SCHEDULE_CONFLICT",
+      "GROUP_REVIEW_REQUIRED",
+      "HISTORY_DELIVERY_COMMIT_REQUIRED",
+    ] as const;
+
+    for (const code of rawCodes) {
+      const enText = localizeAccountError(code, "en");
+      expect(enText).not.toBe(code);
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(code, locale);
+        expect(localized).not.toBe(code);
+        expect(localized).not.toBe(enText);
+        expect(localizeAccountError(localized, locale)).toBe(localized);
+      }
+    }
+
+    const cleanedMessages = [
+      "Signup links are temporarily unavailable. Contact the program team.",
+      "Only Viewer accounts can be suspended.",
+      "There is no active withdrawal request to cancel.",
+      "This course group changed before review. Reload and try again.",
+      "Tutor account ownership changed while your request was being processed. Refresh and try again.",
+      "Review one exact decision for every potentially affected original record.",
+      "Too many combine attempts. Wait fifteen minutes before trying again.",
+      "This request's status changed. Reload and try again.",
+      "This request is not currently flagged as invalid.",
+      "This assignment changed. Reload the request and try again.",
+      "Server is shutting down.",
+      "Select a valid request.",
+      "Select a valid pairing.",
+      "Select a valid tutee.",
+      "Select a valid meeting.",
+    ] as const;
+
+    for (const msg of cleanedMessages) {
+      expect(localizeAccountError(msg, "en")).toBe(msg);
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(msg, locale);
+        expect(localized).not.toBe(msg);
+        expect(localizeAccountError(localized, locale)).toBe(localized);
+      }
+    }
+
+    expect(
+      localizeAccountError(
+        "Email delivery is unavailable; refusing to issue a step-up code.",
+        "en",
+      ),
+    ).toBe("Email delivery is unavailable. Contact the program team.");
+
+    const humanizedSummaries = [
+      "Please correct the highlighted field: Invalid selection.",
+      "Please correct the highlighted field: Invalid format.",
+      "Please correct the highlighted field: Choose a valid option.",
+      "Please correct the highlighted field: Enter a whole number.",
+      "Please correct the highlighted field: Enter a valid number.",
+      "Please correct the highlighted field: Enter a valid date and time.",
+      "Please correct the highlighted field: Enter at least 5 characters.",
+      "Please correct the highlighted field: Enter at most 200 characters.",
+      "Please correct the highlighted field: Select at least one item.",
+      "Please correct the highlighted field: Select at most 3 items.",
+      "Please correct the highlighted field: Enter a value of at least 1.",
+      "Please correct the highlighted field: Enter a value less than 10.",
+    ] as const;
+
+    for (const summary of humanizedSummaries) {
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(summary, locale);
+        expect(localized).not.toBe(summary);
+        expect(localized).not.toMatch(/Enter at |Select at |Invalid |Choose a valid/);
+        expect(localizeAccountError(localized, locale)).toBe(localized);
+      }
+    }
+  });
 });

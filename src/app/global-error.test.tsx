@@ -32,7 +32,7 @@ describe("GlobalError", () => {
     const alert = main?.querySelector('[role="alert"]');
     expect(alert).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "Something Went Wrong",
+      "Could Not Load Page",
     );
     expect(screen.getByText("global-digest-99")).toBeTruthy();
     expect(screen.queryByText("internal stack detail")).toBeNull();

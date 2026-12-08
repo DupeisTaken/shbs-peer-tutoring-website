@@ -24,6 +24,12 @@ const wrapperEn = ({ children }: { children: React.ReactNode }) => (
   </NextIntlClientProvider>
 );
 
+const wrapperZh = ({ children }: { children: React.ReactNode }) => (
+  <NextIntlClientProvider locale="zh" messages={zh}>
+    {children}
+  </NextIntlClientProvider>
+);
+
 beforeEach(() => {
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: {
@@ -311,4 +317,34 @@ it("defines top-layer toast viewport, enter/exit animations, reduced-motion, and
   expect(css).toContain("@keyframes toast-progress");
   expect(css).toContain("forced-colors: active");
   expect(css).toContain("prefers-reduced-motion: reduce");
+});
+
+it("localizes raw tRPC codes and known server errors in error-tone StatusToast while keeping unknown strings intact", () => {
+  const { rerender } = render(
+    <StatusToast tone="error">FORBIDDEN</StatusToast>,
+    { wrapper: wrapperEn },
+  );
+  expect(screen.getByRole("alert").textContent).toBe(
+    "You don't have permission to do this.",
+  );
+
+  rerender(
+    <StatusToast tone="error">Current password is incorrect.</StatusToast>,
+  );
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Current password is incorrect.",
+  );
+
+  cleanup();
+  render(
+    <StatusToast tone="error">Current password is incorrect.</StatusToast>,
+    { wrapper: wrapperZh },
+  );
+  expect(screen.getByRole("alert").textContent).toBe("当前密码不正确。");
+
+  cleanup();
+  render(<StatusToast tone="error">Custom failure note</StatusToast>, {
+    wrapper: wrapperEn,
+  });
+  expect(screen.getByRole("alert").textContent).toBe("Custom failure note");
 });

@@ -161,7 +161,7 @@ export async function correctPersonHistory(db: DomainDb, actorId: string, raw: z
     if (planned.preview.fingerprint !== input.fingerprint) throw new TRPCError({ code: "CONFLICT", message: "History or ownership changed. Reload and review the correction again." });
     const choices = new Map(input.decisions.map((row) => [rowKey(row), row]));
     if (choices.size !== input.decisions.length || choices.size !== planned.preview.rows.length || planned.preview.rows.some((row) => !choices.has(rowKey(row))))
-      throw new TRPCError({ code: "BAD_REQUEST", message: "Review one exact decision for every potentially affected original row." });
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Review one exact decision for every potentially affected original record." });
     for (const row of planned.preview.rows) {
       const action = choices.get(rowKey(row))!.action;
       if (row.entity === "EmailDelivery" && action === "ASSIGN")

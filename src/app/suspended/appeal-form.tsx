@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { api } from "~/trpc/react";
 
 /** Appeal form for a suspended account. Hidden once an appeal is pending; re-shown if a prior one
@@ -15,6 +17,7 @@ export function SuspendedAppeal({
   denied: boolean;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const [message, setMessage] = useState("");
   const submit = api.account.submitAppeal.useMutation();
 
@@ -45,7 +48,8 @@ export function SuspendedAppeal({
       />
       {submit.error && (
         <p role="alert" className="text-sm text-red-600">
-          {submit.error.message}
+          {localizeAccountError(submit.error.message, locale) ||
+            t("errorRecovery.generic")}
         </p>
       )}
       <button

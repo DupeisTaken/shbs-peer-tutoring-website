@@ -15,6 +15,8 @@ import { MessageGroupChoices } from "./message-inbox";
 import { Pager } from "./student-portal";
 import Link from "next/link";
 import { useProgramWriteAdmission } from "./program-write-admission";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 
 export function MessageAdmin() {
   const t = useTranslations("messaging");
@@ -296,6 +298,7 @@ function Supervision() {
 /** Account policy belongs to Program Settings; each role/user editor keeps its own draft. */
 export function MessagePermissions() {
   const t = useTranslations("messaging");
+  const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
   const roles = useTranslations("admin.users.roles");
   const settings = api.messaging.settings.useQuery();
@@ -313,7 +316,11 @@ export function MessagePermissions() {
         <h2 className="section-title">{t("rolePermissions")}</h2>
         <p className="muted text-sm">{t("permissionHelp")}</p>
         <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
-        {settings.error && <p role="alert">{settings.error.message}</p>}
+        {settings.error && (
+          <p role="alert">
+            {localizeAccountError(settings.error.message, locale)}
+          </p>
+        )}
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {settings.data?.map((s) => (
             <PermissionEditor
@@ -342,7 +349,11 @@ export function MessagePermissions() {
             }}
           />
         </label>
-        {people.error && <p role="alert">{people.error.message}</p>}
+        {people.error && (
+          <p role="alert">
+            {localizeAccountError(people.error.message, locale)}
+          </p>
+        )}
         {people.isLoading && <p role="status">{t("loading")}</p>}
         <div className="flex max-h-48 flex-wrap gap-2 overflow-y-auto">
           {people.data?.people.map((p) => (
@@ -376,6 +387,7 @@ function UserPermission({
   user: { id: string; name: string | null; username?: string | null };
 }) {
   const t = useTranslations("messaging");
+  const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
   const [reason, setReason] = useState("");
   const permission = api.messaging.userPermission.useQuery({ userId: user.id });
@@ -386,7 +398,9 @@ function UserPermission({
   if (!permission.data)
     return (
       <p role={permission.error ? "alert" : "status"}>
-        {permission.error?.message ?? t("loading")}
+        {permission.error
+          ? localizeAccountError(permission.error.message, locale)
+          : t("loading")}
       </p>
     );
   return (
@@ -438,7 +452,9 @@ function UserPermission({
           </InlineNotice>
         )}
         {restrict.error && !restrict.error.data?.approvalId && (
-          <p role="alert">{restrict.error.message}</p>
+          <p role="alert">
+            {localizeAccountError(restrict.error.message, locale)}
+          </p>
         )}
         {restrict.isSuccess && <p role="status">{t("saved")}</p>}
       </div>
@@ -461,6 +477,7 @@ function PermissionEditor({
   readFailed?: boolean;
 }) {
   const t = useTranslations("messaging");
+  const locale = useSafeLocale();
   const identity = api.account.me.useQuery();
   const canEdit =
     !identity.error && ["HEAD", "ADMIN"].includes(identity.data?.role ?? "");
@@ -525,7 +542,7 @@ function PermissionEditor({
         </InlineNotice>
       )}
       {save.error && !save.error.data?.approvalId && (
-        <p role="alert">{save.error.message}</p>
+        <p role="alert">{localizeAccountError(save.error.message, locale)}</p>
       )}
       {save.isSuccess && <p role="status">{t("saved")}</p>}
     </form>

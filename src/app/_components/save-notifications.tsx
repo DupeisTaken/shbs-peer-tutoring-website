@@ -24,12 +24,113 @@ type Result = { kind: "success" | "error"; message?: string; id: number };
 /** Only settled mutation results enter this live region; both saved and error popups auto-fade when done (pausing on hover/focus). */
 export function SaveNotifications() {
   const t = useTranslations("saveNotifications");
+  const academics = useTranslations("academics");
+  const applicationIdentity = useTranslations("applicationIdentity");
+  const captcha = useTranslations("captcha");
   const historical = useTranslations("historicalAcademics");
+  const tuteeHistory = useTranslations("tuteeHistory");
   const interview = useTranslations("interviewApproval");
   const decline = useTranslations("legacySignupDecline");
   const corrections = useTranslations("corrections");
+  const nextRecruitment = useTranslations("nextRecruitment");
+  const scheduledRefresh = useTranslations("scheduledRefresh");
+  const accountInvitation = useTranslations("accountInvitation");
+  const signupProtection = useTranslations("signupProtection");
+  const crewSignup = useTranslations("public.crewSignup");
+  const signedInSignup = useTranslations("public.signedInSignup");
   const saveErrors = useTranslations("saveErrors");
   const [results, setResults] = useState<Result[]>([]);
+
+  const resolveErrorMessage = (message: string | undefined) => {
+    if (!message) return null;
+    const stale = localizedStaleRecordError(message, saveErrors);
+    if (stale) return stale;
+    const patrol = localizedPatrolCorrectionError(message, corrections);
+    if (patrol) return patrol;
+    const legacyDecline = localizedLegacySignupDeclineError(message, decline);
+    if (legacyDecline) return legacyDecline;
+    if (message === TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE) {
+      return interview("tutoringAccessRevoked");
+    }
+    if (message === TRANSLATION_PAGE_MISSING) {
+      return <TranslationReviewError message={message} />;
+    }
+    if (message === "ACADEMIC_CONFIRMATION_REQUIRED") {
+      return academics("confirmationRequired");
+    }
+    if (message === "ACADEMIC_SHARED_EDITOR_REQUIRED") {
+      return academics("useSharedEditor");
+    }
+    if (message === "CAPTCHA_CHANGED") {
+      return captcha("changed");
+    }
+    if (message === "CAPTCHA_CONFIG") {
+      return captcha("notReady");
+    }
+    if (message === "CAPTCHA_UNAVAILABLE") {
+      return captcha("unavailable");
+    }
+    if (message === "CAPTCHA_REQUIRED") {
+      return captcha("required");
+    }
+    if (message === "CAPTCHA_REJECTED") {
+      return captcha("rejected");
+    }
+    if (message === "SIGNUP_MAIL_FAILED") {
+      return signupProtection("mailFailed");
+    }
+    if (message === "CREW_DISABLED") {
+      return crewSignup("disabled");
+    }
+    if (message === "SIGNUP_CREW_INVALID") {
+      return crewSignup("invalidCode");
+    }
+    if (message === "EMAIL_VERIFICATION_REQUIRED") {
+      return signedInSignup("finishOnboarding");
+    }
+    const invitationKey =
+      message === "INVITATION_INVALID"
+        ? "invalid"
+        : message === "INVITATION_ACCOUNT_CHANGED"
+          ? "accountChanged"
+          : message === "INVITATION_SIGN_IN_REQUIRED"
+            ? "signInRequired"
+            : message === "INVITATION_PARTICIPATION_RESTRICTED"
+              ? "restricted"
+              : message === "INVITATION_PASSWORD_REQUIRED"
+                ? "passwordRequired"
+                : null;
+    if (invitationKey) {
+      return accountInvitation(invitationKey);
+    }
+    if (message.startsWith("HISTORICAL_") && historical.has(message)) {
+      return historical(message);
+    }
+    if (message.startsWith("HISTORY_") && tuteeHistory.has(message)) {
+      return tuteeHistory(message);
+    }
+    if (message.startsWith("APPLICATION_IDENTITY_")) {
+      if (applicationIdentity.has(`errors.${message}`)) {
+        return applicationIdentity(`errors.${message}`);
+      }
+      if (applicationIdentity.has(`ineligible.${message}`)) {
+        return applicationIdentity(`ineligible.${message}`);
+      }
+    }
+    if (
+      message.startsWith("NEXT_RECRUITMENT_") &&
+      nextRecruitment.has(`errors.${message}`)
+    ) {
+      return nextRecruitment(`errors.${message}`);
+    }
+    if (
+      message.startsWith("SCHEDULED_REFRESH_") &&
+      scheduledRefresh.has(`errors.${message}`)
+    ) {
+      return scheduledRefresh(`errors.${message}`);
+    }
+    return <ProfilePolicyError message={message} />;
+  };
 
   useEffect(() => {
     let sequence = 0;
@@ -87,19 +188,7 @@ export function SaveNotifications() {
         <p>
           {/* The page and global notice must describe the same recoverable conflict
               in the active language, never expose a stable server code as UI text. */}
-          {localizedStaleRecordError(result.message, saveErrors) ??
-            localizedPatrolCorrectionError(result.message, corrections) ??
-            localizedLegacySignupDeclineError(result.message, decline) ??
-            (result.message === TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE ? (
-              interview("tutoringAccessRevoked")
-            ) : result.message === TRANSLATION_PAGE_MISSING ? (
-              <TranslationReviewError message={result.message} />
-            ) : result.message?.startsWith("HISTORICAL_") &&
-              historical.has(result.message) ? (
-              historical(result.message)
-            ) : (
-              <ProfilePolicyError message={result.message} />
-            ))}
+          {resolveErrorMessage(result.message)}
         </p>
       </ToastCard>
     ) : (

@@ -111,7 +111,10 @@ async function checkMessageSendIdempotency(
       legacy.recipientId !== recipients[0] ||
       legacy.body !== body
     )
-      throw new TRPCError({ code: "CONFLICT" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This send was already used for a different message.",
+      });
     return { ok: true as const, count: 1 };
   }
   if (!supervisable)
@@ -435,7 +438,10 @@ export const messagingRouter = createTRPCRouter({
           existingLegacy.recipientId !== recipients[0] ||
           existingLegacy.body !== input.body
         )
-          throw new TRPCError({ code: "CONFLICT" });
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This send was already used for a different message.",
+          });
         return { ok: true, count: 1 };
       }
       if (

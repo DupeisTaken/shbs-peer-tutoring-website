@@ -4,7 +4,9 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { MAX_MESSAGE_RECIPIENTS, type MessageGroup } from "~/lib/messaging";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSafeLocale } from "./use-safe-locale";
 import { Pager } from "./student-portal";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
@@ -57,6 +59,7 @@ export function MessageInbox({
   const format = useFormatter();
   const t = useTranslations("workflows");
   const m = useTranslations("messaging");
+  const locale = useSafeLocale();
   const planning = useTranslations("sessionPlanning");
   const recovery = useTranslations("participantRecovery");
   const roleLabel = useTranslations("admin.users.roles");
@@ -370,7 +373,7 @@ export function MessageInbox({
               kind={
                 permission.error.data?.code === "FORBIDDEN" ? "denied" : "error"
               }
-              title={permission.error.message}
+              title={localizeAccountError(permission.error.message, locale)}
               action={
                 <Button onClick={() => void permission.refetch()}>
                   {m("retry")}
@@ -491,7 +494,7 @@ export function MessageInbox({
             </div>
             {contacts.error && (
               <div role="alert">
-                <p>{contacts.error.message}</p>
+                <p>{localizeAccountError(contacts.error.message, locale)}</p>
                 <Button size="compact" onClick={() => void contacts.refetch()}>
                   {m("retry")}
                 </Button>
@@ -575,7 +578,9 @@ export function MessageInbox({
               {planning("savedRefreshFailed")}
             </InlineNotice>
           )}
-          {send.error && <p role="alert">{send.error.message}</p>}
+          {send.error && (
+            <p role="alert">{localizeAccountError(send.error.message, locale)}</p>
+          )}
         </form>
         <section className="min-w-0 space-y-4" aria-label={m("inbox")}>
           <h2 className="section-title">{m("inbox")}</h2>
@@ -585,7 +590,10 @@ export function MessageInbox({
           {(inbox.error ?? read.error) && (
             <StatePanel
               kind="error"
-              title={(inbox.error ?? read.error)!.message}
+              title={localizeAccountError(
+                (inbox.error ?? read.error)!.message,
+                locale,
+              )}
               action={
                 inbox.error ? (
                   <Button size="compact" onClick={() => void inbox.refetch()}>

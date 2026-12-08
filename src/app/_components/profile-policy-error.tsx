@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { localizeAccountError } from "~/lib/account-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 
 const errorKeys = {
   PROFILE_LATIN_NAME_REQUIRED: "latinRequired",
@@ -15,11 +17,13 @@ const errorKeys = {
 /** Share translations between inline errors and global notifications without importing tRPC. */
 export function ProfilePolicyError({ message }: { message?: string }) {
   const t = useTranslations("profilePolicy");
+  const locale = useSafeLocale();
+  if (!message) return null;
   return (
     <>
-      {message && Object.hasOwn(errorKeys, message)
+      {Object.hasOwn(errorKeys, message)
         ? t(errorKeys[message as keyof typeof errorKeys])
-        : message}
+        : localizeAccountError(message, locale)}
     </>
   );
 }

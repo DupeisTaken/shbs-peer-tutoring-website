@@ -6184,7 +6184,7 @@
   "pageRecovery": {
     "title": "Seite Nicht Gefunden",
     "body": "Diese Seite wurde möglicherweise verschoben oder ist nicht mehr verfügbar. Kehren Sie zur Startseite zurück oder melden Sie sich an.",
-    "errorTitle": "Ein Fehler ist aufgetreten",
+    "errorTitle": "Seite konnte nicht geladen werden",
     "errorBody": "Diese Seite konnte nicht geladen werden. Versuchen Sie es erneut oder kehren Sie zur Startseite zurück.",
     "loadingTitle": "Seite wird geladen…"
   },
@@ -9011,7 +9011,7 @@
     "badRequest": "Prüfen Sie die eingegebenen Angaben und versuchen Sie es erneut.",
     "internal": "Die Anfrage konnte nicht abgeschlossen werden. Versuchen Sie es gleich erneut.",
     "network": "Server nicht erreichbar. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
-    "generic": "Etwas ist schiefgelaufen. Versuchen Sie es erneut."
+    "generic": "Diese Aktion konnte nicht abgeschlossen werden. Versuchen Sie es erneut."
   },
   "translationIntent": {
     "title": "Übersetzungsanfragen wiederherstellen",

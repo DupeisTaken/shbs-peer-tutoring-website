@@ -51,6 +51,47 @@ it("uses a useful fallback when Zod reports no message text", () => {
   );
 });
 
+it("humanizes raw Zod v4 developer validation messages without leaking regexes, enums, or cuid/UUID jargon", () => {
+  const regexResult = z.object({ month: z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/) }).safeParse({ month: "bad" });
+  expect(regexResult.success).toBe(false);
+  if (!regexResult.success) {
+    const summary = validationSummary(regexResult.error);
+    expect(summary).toBe("Please correct the highlighted field: Invalid format.");
+    expect(summary).not.toContain("pattern");
+    expect(summary).not.toContain("\\d");
+  }
+
+  const cuidResult = z.object({ id: z.string().cuid() }).safeParse({ id: "bad" });
+  expect(cuidResult.success).toBe(false);
+  if (!cuidResult.success) {
+    const summary = validationSummary(cuidResult.error);
+    expect(summary).toBe("Please correct the highlighted field: Invalid selection.");
+    expect(summary).not.toMatch(/cuid/i);
+  }
+
+  const enumResult = z.object({ role: z.enum(["ADMIN", "HEAD"]) }).safeParse({ role: "OTHER" });
+  expect(enumResult.success).toBe(false);
+  if (!enumResult.success) {
+    const summary = validationSummary(enumResult.error);
+    expect(summary).toBe("Please correct the highlighted field: Choose a valid option.");
+    expect(summary).not.toContain("ADMIN");
+  }
+
+  const boundsResult = z
+    .object({
+      title: z.string().min(1),
+      note: z.string().max(10),
+      rating: z.number().int(),
+    })
+    .safeParse({ title: "", note: "12345678901", rating: 1.5 });
+  expect(boundsResult.success).toBe(false);
+  if (!boundsResult.success) {
+    expect(validationSummary(boundsResult.error)).toBe(
+      "Please correct the highlighted fields: Required; Enter at most 10 characters; Enter a whole number.",
+    );
+  }
+});
+
 it("preserves flattened details and approval metadata in the transport shape", () => {
   const cause = new ZodError([
     { code: "custom", path: ["email"], message: "Use a school email" },

@@ -2583,7 +2583,7 @@ export const tutorRouter = createTRPCRouter({
 
   /** Recall (cancel) the tutor's own open request while it is still PENDING. */
   recallStatusRequest: tutorProcedure
-    .input(z.object({ requestId: z.string().cuid() }))
+    .input(z.object({ requestId: z.string().cuid("Select a valid request.") }))
     .mutation(({ ctx, input }) =>
       recallMembership(
         ctx.db,
@@ -2627,8 +2627,8 @@ export const tutorRouter = createTRPCRouter({
   requestTuteeRemoval: activeTutorProcedure
     .input(
       z.object({
-        pairingId: z.string().cuid(),
-        tuteeId: z.string().cuid(),
+        pairingId: z.string().cuid("Select a valid pairing."),
+        tuteeId: z.string().cuid("Select a valid tutee."),
         reason: z.string().trim().max(1000).optional(),
       }),
     )
@@ -2715,7 +2715,7 @@ export const tutorRouter = createTRPCRouter({
 
   /** Recall (cancel) the caller's own pending opt-out while it's still in the recall window. */
   recallTuteeRemoval: tutorProcedure
-    .input(z.object({ requestId: z.string().cuid() }))
+    .input(z.object({ requestId: z.string().cuid("Select a valid request.") }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         // Take the period fence before the participant, matching finalization
@@ -2925,7 +2925,7 @@ export const tutorRouter = createTRPCRouter({
   excuseMeeting: activeTutorProcedure
     .input(
       z.object({
-        meetingId: z.string().cuid(),
+        meetingId: z.string().cuid("Select a valid meeting."),
         reason: z.string().trim().max(500).optional(),
       }),
     )
@@ -2997,7 +2997,7 @@ export const tutorRouter = createTRPCRouter({
 
   /** Cancel a self-excuse (only one the tutor submitted, and only while still >=45 min out). */
   cancelMeetingExcuse: activeTutorProcedure
-    .input(z.object({ meetingId: z.string().cuid() }))
+    .input(z.object({ meetingId: z.string().cuid("Select a valid meeting.") }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         const meeting = await meetingForTutorExcuse(tx, {
