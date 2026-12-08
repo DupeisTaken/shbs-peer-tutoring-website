@@ -199,7 +199,13 @@
       "overlapping_attendance_detail": "This session overlaps with {session}.",
       "unusual_duration": "The entered session duration is unusually long (over 135 minutes, 3× a regular 45-minute session).",
       "roster_mismatch": "The submitted tutee list differs from the current active roster."
-    }
+    },
+    "useNewSlot": "Use New Slot",
+    "useNewSlotTitle": "Move Session to New Slot",
+    "useNewSlotCurrent": "Current session",
+    "useNewSlotNext": "New slot",
+    "useNewSlotHelp": "This moves this session to your new recurring slot and notifies the tutee(s).",
+    "useNewSlotConfirm": "Move to New Slot"
   },
   "nextRecruitment": {
     "savedForTarget": "Opening saved for {name}.",
@@ -375,7 +381,8 @@
     "awaiting": "Awaiting schedule",
     "noLinkedSlot": "No linked catalog slot",
     "retained": "Your agreed day and time are kept even if the catalog slot is cleared.",
-    "actualTimesRequired": "This pairing has no set schedule yet. Enter the actual start and end times for this session."
+    "actualTimesRequired": "This pairing has no set schedule yet. Enter the actual start and end times for this session.",
+    "takesEffectOn": "Starts {date}"
   },
   "tutorDetails": {
     "open": "View user details",
@@ -2571,7 +2578,8 @@
       "interviewSection": "Interviews",
       "meetingSection": "Meetings",
       "qualificationSection": "Qualifications",
-      "compactHelp": "Review outstanding work here. Each request keeps its own review and save."
+      "compactHelp": "Review outstanding work here. Each request keeps its own review and save.",
+      "confirmScheduleEffective": "Change {subject} to “{slot}”? Existing sessions before {date} remain as scheduled, and the new slot takes effect starting {date}. Eligible upcoming sessions can be moved from Schedule."
     },
     "activate": {
       "title": "Confirm Your Availability",
@@ -4781,6 +4789,7 @@
         "roomNeedsAssignment": "Room assignment needed",
         "roomVersion": "Room assignment version",
         "scheduleConfirmed": "Schedule confirmed",
+        "scheduleEffectiveFrom": "Schedule effective date",
         "schoolDeparture": "School departure",
         "schoolYear": "School year",
         "secondaryEmailBindingEnabled": "Secondary email binding enabled",

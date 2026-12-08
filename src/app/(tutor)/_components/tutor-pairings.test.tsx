@@ -29,6 +29,9 @@ const state = vi.hoisted(() => ({
   pending: false,
   removalPending: false,
   confirmed: true,
+  scheduleEffectiveFrom: null as string | null,
+  programToday: "2026-12-07",
+  nextEffectiveDate: "2026-12-14",
   savedGroup: false,
   sameSubject: false,
   incompleteGroup: false,
@@ -145,6 +148,7 @@ vi.mock("~/trpc/react", () => ({
                   roomVersion: 2,
                   subject: "Maths",
                   scheduleConfirmed: state.confirmed,
+                  scheduleEffectiveFrom: state.scheduleEffectiveFrom,
                   dayOfWeek: 1,
                   startMin: 900,
                   endMin: 960,
@@ -224,6 +228,8 @@ vi.mock("~/trpc/react", () => ({
           refetch: state.availabilityRefetch,
           data: {
             selectedSlotIds: state.selectedSlotIds,
+            programToday: state.programToday,
+            nextEffectiveDate: state.nextEffectiveDate,
             slots: state.slots.length
               ? state.slots
               : [
@@ -274,6 +280,9 @@ afterEach(() => {
   state.pending = false;
   state.removalPending = false;
   state.confirmed = true;
+  state.scheduleEffectiveFrom = null;
+  state.programToday = "2026-12-07";
+  state.nextEffectiveDate = "2026-12-14";
   state.savedGroup = false;
   state.sameSubject = false;
   state.incompleteGroup = false;
@@ -1083,4 +1092,41 @@ it("greys out incompatible sessions and auto-ticks companion sessions to preserv
   expect(box("Biology (Student Y)").checked).toBe(false);
   expect(box("Algebra (Student X)").checked).toBe(true);
   expect(box("Biology (Student X)").checked).toBe(true);
+});
+
+it("explains the end-of-week effective date when changing a confirmed slot and renders the pending Starts badge", async () => {
+  state.slots = [
+    { id: "one", label: "Mon Block A", dayOfWeek: 1, startMin: 900, endMin: 960 },
+    { id: "two", label: "Thu Block T", dayOfWeek: 4, startMin: 970, endMin: 1015 },
+  ];
+  state.confirmed = true;
+  state.scheduleEffectiveFrom = "2026-12-14";
+  state.programToday = "2026-12-07";
+  state.nextEffectiveDate = "2026-12-14";
+
+  render(element());
+  expect(screen.getByText(/Starts Mon, Dec 14/)).toBeTruthy();
+
+  fireEvent.change(screen.getAllByRole("combobox")[0]!, {
+    target: { value: "two" },
+  });
+  await waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(1));
+  expect(state.confirm.mock.calls[0]?.[0]?.message).toContain("Mon, Dec 14");
+  expect(state.confirm.mock.calls[0]?.[0]?.message).toContain("remain as scheduled");
+
+  // Past or null scheduleEffectiveFrom hides the pending badge, and first-time
+  // confirmation uses the standard immediate schedule message.
+  cleanup();
+  state.confirm.mockClear();
+  state.confirmed = false;
+  state.scheduleEffectiveFrom = null;
+  render(element());
+  expect(screen.queryByText(/Starts Mon, Dec 14/)).toBeNull();
+  fireEvent.change(screen.getAllByRole("combobox")[0]!, {
+    target: { value: "two" },
+  });
+  await waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(1));
+  expect(state.confirm.mock.calls[0]?.[0]?.message).not.toContain(
+    "remain as scheduled",
+  );
 });

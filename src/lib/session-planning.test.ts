@@ -4,11 +4,13 @@ import {
   PLANNED_SESSION_MINUTES,
   UNUSUAL_SESSION_DURATION_MAX_MIN,
   isOddSessionTime,
+  nextRecurringEffectiveDate,
   oneNegotiationAction,
   plannedWindow,
   planningWeeks,
   responseDeadline,
   resolvePlanningCalendarDay,
+  weekCutoffDate,
 } from "./session-planning";
 
 describe("dated planning contracts", () => {
@@ -144,5 +146,95 @@ describe("dated planning contracts", () => {
     expect(isOddSessionTime(600, 1330)).toBe(true); // ends after 22:00
     expect(UNUSUAL_SESSION_DURATION_MAX_MIN).toBe(PLANNED_SESSION_MINUTES * 3);
     expect(UNUSUAL_SESSION_DURATION_MAX_MIN).toBe(135);
+  });
+  it("computes the 22:00 end-of-week cutoff on the last Mon–Fri school day before the weekend", () => {
+    // Standard school week Mon 2026-12-07 .. Fri 2026-12-11
+    expect(weekCutoffDate("2026-12-07", [])).toBe("2026-12-11");
+    // Mon Dec 7 14:35 GMT+8 (06:35Z) -> next Monday Dec 14
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-07T06:35:00Z"),
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-12-14");
+    // Fri Dec 11 21:59 GMT+8 (13:59Z) -> next Monday Dec 14
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-11T13:59:00Z"),
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-12-14");
+    // Fri Dec 11 22:00 GMT+8 (14:00Z) -> Monday after next Dec 21
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-11T14:00:00Z"),
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-12-21");
+    // Sat Dec 12 / Sun Dec 13 -> Monday after next Dec 21
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-12T04:00:00Z"),
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-12-21");
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-13T12:00:00Z"),
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-12-21");
+
+    // Short week: Thu Dec 10 and Fri Dec 11 closed -> cutoff shifts to Wed Dec 9 22:00
+    const thuFriClosed = [
+      { date: "2026-12-10", isSchoolDay: false, timetableWeekday: null },
+      { date: "2026-12-11", isSchoolDay: false, timetableWeekday: null },
+    ];
+    expect(weekCutoffDate("2026-12-07", thuFriClosed)).toBe("2026-12-09");
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-09T13:59:00Z"), // Wed 21:59 GMT+8
+        "Asia/Shanghai",
+        thuFriClosed,
+      ),
+    ).toBe("2026-12-14");
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-09T14:00:00Z"), // Wed 22:00 GMT+8
+        "Asia/Shanghai",
+        thuFriClosed,
+      ),
+    ).toBe("2026-12-21");
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-10T04:00:00Z"), // Thu closed day
+        "Asia/Shanghai",
+        thuFriClosed,
+      ),
+    ).toBe("2026-12-21");
+
+    // Entire Mon–Fri week closed -> falls back to Friday 22:00
+    const allClosed = [
+      "2026-12-07",
+      "2026-12-08",
+      "2026-12-09",
+      "2026-12-10",
+      "2026-12-11",
+    ].map((date) => ({ date, isSchoolDay: false, timetableWeekday: null }));
+    expect(weekCutoffDate("2026-12-07", allClosed)).toBe("2026-12-11");
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-11T13:59:00Z"),
+        "Asia/Shanghai",
+        allClosed,
+      ),
+    ).toBe("2026-12-14");
+    expect(
+      nextRecurringEffectiveDate(
+        new Date("2026-12-11T14:00:00Z"),
+        "Asia/Shanghai",
+        allClosed,
+      ),
+    ).toBe("2026-12-21");
   });
 });

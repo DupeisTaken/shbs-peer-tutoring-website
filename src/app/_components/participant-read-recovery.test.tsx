@@ -108,6 +108,7 @@ vi.mock("~/trpc/react", async () => {
         formalizeSplit: write(remote.planningWrite),
         retryNotice: write(remote.planningWrite),
         refreshSchedule: write(remote.planningWrite),
+        applyNewSchedule: write(remote.planningWrite),
         rotateCalendar: write(remote.planningWrite),
         revokeCalendar: write(remote.planningWrite),
       },

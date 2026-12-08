@@ -54,6 +54,7 @@ export async function readPairingGroups(db: DomainDb, tutorId: string) {
           groupId: true,
           group: { select: { primaryPairingId: true } },
           scheduleConfirmed: true,
+          scheduleEffectiveFrom: true,
           dayOfWeek: true,
           startMin: true,
           endMin: true,
@@ -212,7 +213,7 @@ export async function savePairingGroups(
       await tx.pairing.updateMany({
         where: { id: { in: affected } },
         data: {
-          groupId: null, scheduleConfirmed: false, timeSlotId: null,
+          groupId: null, scheduleConfirmed: false, scheduleEffectiveFrom: null, timeSlotId: null,
           roomNeedsAssignment: false, roomShortageKey: null, roomVersion: { increment: 1 },
         },
       });
@@ -222,6 +223,20 @@ export async function savePairingGroups(
     for (const group of input.groups) {
       const primary = fullPairings.get(group.pairingIds[0]!)!;
       const slot = before.slots.find((s) => s.id === group.slotId);
+      const existingGroup = group.id
+        ? before.groups.find((g) => g.id === group.id)
+        : undefined;
+      const unchangedMembership =
+        Boolean(existingGroup) &&
+        existingGroup!.pairingIds.length === group.pairingIds.length &&
+        existingGroup!.pairingIds.every((id) => group.pairingIds.includes(id));
+      const sameExistingSchedule =
+        unchangedMembership &&
+        primary.scheduleConfirmed &&
+        (group.retainSchedule === true ||
+          (slot?.dayOfWeek === primary.dayOfWeek &&
+            slot.startMin === primary.startMin &&
+            slot.endMin === primary.endMin));
       // Placeholder clocks remain storage-only for unscheduled groups. A saved
       // custom interval is retained only through the explicit reviewed choice.
       const schedule = {
@@ -230,6 +245,9 @@ export async function savePairingGroups(
         endMin: slot?.endMin ?? primary.endMin,
         timeSlotId: group.retainSchedule ? primary.timeSlotId : slot?.id ?? null,
         scheduleConfirmed: !!slot || group.retainSchedule === true,
+        scheduleEffectiveFrom: sameExistingSchedule
+          ? primary.scheduleEffectiveFrom
+          : null,
       };
       const saved = group.id
         ? await tx.pairingGroup.update({
@@ -245,7 +263,7 @@ export async function savePairingGroups(
           });
       const members = group.pairingIds.map(id => ({ ...fullPairings.get(id)!, groupId: saved.id }));
       const allocation = await allocateRoom(tx,
-        { ...roomUnitSchedule(members), ...schedule }, {}, primary);
+        { ...roomUnitSchedule(members), ...schedule, effectiveFrom: schedule.scheduleEffectiveFrom }, {}, primary);
       await persistRoomUnit(tx, members, allocation, schedule);
       await notifyRoomShortage(tx, primary.id, allocation, primary.roomShortageKey);
     }

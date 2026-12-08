@@ -199,7 +199,13 @@
       "overlapping_attendance_detail": "이 세션은 {session}과(와) 겹칩니다.",
       "unusual_duration": "입력한 세션 시간이 비정상적으로 깁니다(135분 초과, 정규 45분 세션의 3배).",
       "roster_mismatch": "제출한 학생 명단이 현재 활성 명단과 다릅니다."
-    }
+    },
+    "useNewSlot": "새 시간대 사용",
+    "useNewSlotTitle": "세션을 새 시간대로 이동",
+    "useNewSlotCurrent": "현재 세션",
+    "useNewSlotNext": "새 시간대",
+    "useNewSlotHelp": "이 세션을 새 정기 시간대로 이동하고 학습 파트너에게 알립니다.",
+    "useNewSlotConfirm": "새 시간대로 이동"
   },
   "nextRecruitment": {
     "savedForTarget": "{name}의 시작 시간을 저장했습니다.",
@@ -375,7 +381,8 @@
     "awaiting": "일정 확정 대기",
     "noLinkedSlot": "등록 시간대 연결 없음",
     "retained": "등록 시간대 연결을 해제해도 합의한 요일과 시간은 유지됩니다.",
-    "actualTimesRequired": "이 배정은 일정 확정 대기 중입니다. 이 출석 기록의 실제 시작 및 종료 시간을 입력하세요."
+    "actualTimesRequired": "이 배정은 일정 확정 대기 중입니다. 이 출석 기록의 실제 시작 및 종료 시간을 입력하세요.",
+    "takesEffectOn": "{date}부터 적용"
   },
   "tutorDetails": {
     "open": "사용자 상세 보기",
@@ -2571,7 +2578,8 @@
       "interviewSection": "면접",
       "meetingSection": "회의",
       "qualificationSection": "자격",
-      "compactHelp": "여기에서 미완료 작업을 확인하세요. 각 요청은 개별적으로 검토하고 저장합니다."
+      "compactHelp": "여기에서 미완료 작업을 확인하세요. 각 요청은 개별적으로 검토하고 저장합니다.",
+      "confirmScheduleEffective": "{subject} 일정을 「{slot}」(으)로 변경할까요? {date} 이전의 예정 세션은 그대로 유지되며 새 시간대는 {date}부터 적용됩니다. 대상 예정 세션은 일정에서 이동할 수 있습니다."
     },
     "activate": {
       "title": "참여 여부 확인",
@@ -4781,6 +4789,7 @@
         "roomNeedsAssignment": "교실 배정 필요",
         "roomVersion": "교실 배정 버전",
         "scheduleConfirmed": "일정 확인됨",
+        "scheduleEffectiveFrom": "일정 적용 시작일",
         "schoolDeparture": "학교 이탈",
         "schoolYear": "학년도",
         "secondaryEmailBindingEnabled": "보조 이메일 등록 활성화",
