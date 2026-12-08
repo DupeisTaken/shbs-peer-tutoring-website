@@ -121,8 +121,10 @@ it.each(["en", "zh"] as const)(
       fireEvent.click(submit);
       await waitFor(() =>
         expect(
-          screen.getByText(messages.admin.tutees.addSaved).getAttribute("role"),
-        ).toBe("status"),
+          screen
+            .getByText(messages.admin.tutees.addSaved)
+            .closest("[role='status']"),
+        ).toBeTruthy(),
       );
       expect(panel.hidden).toBe(true);
       expect(document.activeElement).toBe(trigger);

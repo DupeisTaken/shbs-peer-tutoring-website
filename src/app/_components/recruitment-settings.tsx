@@ -1,6 +1,7 @@
 "use client";
 
-import { FormActions, InlineNotice } from "./ui/patterns";
+import { FormActions } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useState } from "react";
 import { useLocale, useTimeZone, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -64,14 +65,14 @@ export function RecruitmentSettings(props: {
         onDirty={() => setSaved(false)}
       />
       {reloadError && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast tone="error" announcement="alert">
           {reloadError}
-        </InlineNotice>
+        </StatusToast>
       )}
       {saved && (
-        <p role="status" className="mt-2 text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </p>
+        </StatusToast>
       )}
     </div>
   );
@@ -248,14 +249,14 @@ function Editor({
             <span className="muted block text-xs">{t("previewHelp")}</span>
           </label>
           {save.error?.data?.approvalId && (
-            <InlineNotice tone="warning" announcement="status">
+            <StatusToast tone="warning" announcement="status">
               {approvals("queuedBody")}
-            </InlineNotice>
+            </StatusToast>
           )}
           {(error || (save.error && !save.error.data?.approvalId)) && (
-            <p role="alert" className="text-sm text-red-700">
+            <StatusToast tone="error" announcement="alert">
               {error || save.error?.message}
-            </p>
+            </StatusToast>
           )}
           <FormActions>
             <button

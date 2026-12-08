@@ -7,6 +7,7 @@ import {
   FormActions,
   StatePanel,
 } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
@@ -277,14 +278,14 @@ export function QualificationRequests({
                   </Button>
                 </FormActions>
                 {submit.error && (
-                  <p role="alert" className="text-sm text-red-700">
+                  <StatusToast tone="error" announcement="alert">
                     {submit.error.message}
-                  </p>
+                  </StatusToast>
                 )}
                 {submit.isSuccess && (
-                  <p role="status" className="text-sm text-green-700">
+                  <StatusToast tone="success" announcement="status">
                     {t("submitted")}
-                  </p>
+                  </StatusToast>
                 )}
               </form>
             </ProfileDialog>
@@ -324,14 +325,14 @@ export function QualificationRequests({
             </p>
           )}
           {recall.error && (
-            <p role="alert" className="mt-2 text-sm text-red-700">
+            <StatusToast tone="error" announcement="alert">
               {recall.error.message}
-            </p>
+            </StatusToast>
           )}
           {recall.isSuccess && (
-            <p role="status" className="mt-2 text-sm text-green-700">
+            <StatusToast tone="success" announcement="status">
               {t("recalled")}
-            </p>
+            </StatusToast>
           )}
           <div id={historyId} hidden={!historyExpanded} className="pt-3">
             <FilterToolbar label={t("historyFilters")}>

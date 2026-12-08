@@ -2,6 +2,7 @@
 import { useProfileReloadFocus } from "./use-profile-reload-focus";
 import { useDialogPending } from "./ui/modal";
 import { InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
 import { ProfileEditSection } from "./profile-edit-section";
 
@@ -157,9 +158,9 @@ export function AccountUsernameEditor({
         </label>
         {save.error?.data?.approvalId && <InlineNotice tone="warning" announcement="status">{approvals("queuedBody")}</InlineNotice>}
         {save.error && !save.error.data?.approvalId && (
-          <p role="alert" className="text-sm text-red-600">
+          <StatusToast tone="error" announcement="alert">
             {save.error.message}
-          </p>
+          </StatusToast>
         )}
         {save.error?.data?.code === "CONFLICT" && (
           <button
@@ -183,9 +184,9 @@ export function AccountUsernameEditor({
           </button>
         )}
         {reloadError && !saved && (
-          <p role="alert" className="text-sm text-red-600">
+          <StatusToast tone="error" announcement="alert">
             {reloadError}
-          </p>
+          </StatusToast>
         )}
       </ProfileEditSection>
     </form>

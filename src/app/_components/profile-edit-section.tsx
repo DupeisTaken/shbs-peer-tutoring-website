@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import { FormSection, InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useDialogBusy } from "./ui/modal";
 import { useTranslations } from "next-intl";
 import { Button } from "./ui/button";
@@ -47,13 +48,13 @@ export function ProfileEditSection({
         <div className={className ?? "space-y-4"}>{children}</div>
       </FormSection>
       {/* Completion belongs to this section. It never closes a sibling's draft or registers work. */}
-      {(saved || refreshFailed || refreshError) && (
+      {saved && (
+        <StatusToast tone="success" announcement="status">
+          {t("sectionSaved")}
+        </StatusToast>
+      )}
+      {(refreshFailed || refreshError) && (
         <div className="mt-4 space-y-3">
-          {saved && (
-            <InlineNotice tone="success" announcement="status">
-              {t("sectionSaved")}
-            </InlineNotice>
-          )}
           {refreshFailed && (
             <InlineNotice tone="warning" announcement="alert">
               {t("sectionRefreshFailed")}

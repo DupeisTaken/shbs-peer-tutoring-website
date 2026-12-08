@@ -13,6 +13,7 @@ import { ErrorRecoveryRecipe } from "./error-recovery-recipe";
 import { NoticeLayoutExamples } from "./notice-layout-examples";
 import { PairingCardRecipe } from "./pairing-card-recipe";
 import { SelectorRecipe } from "./selector-recipe";
+import { TopToastRecipe } from "./top-toast-recipe";
 import { useEffect, useState, type ReactNode } from "react";
 import { NextIntlClientProvider } from "next-intl";
 import enMessages from "../../../messages/en.json";
@@ -862,6 +863,7 @@ export function RecipeGallery({
       </div>
       <AdminSummaryRecipe locale={locale} />
       <WorkloadPreferenceRecipe />
+      <TopToastRecipe locale={locale} />
       <NavigationRecipes locale={locale} />
       {dialog === "editor" && (
         <ProfileDialog

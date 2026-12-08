@@ -10,6 +10,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { Button } from "./ui/button";
 import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useDialogPending } from "./ui/modal";
 import { useSessionAccessDenied } from "./session-view-state";
 
@@ -258,14 +259,14 @@ export function RequestEmailStatus({
         </InlineNotice>
       )}
       {outcome && !needsRead && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t(outcome)}
-        </InlineNotice>
+        </StatusToast>
       )}
       {writeFailed && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast tone="error" announcement="alert">
           {t(writeFailed === "retry" ? "failed" : "declineFailed")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {canApply && retryEligible && (
         <Button

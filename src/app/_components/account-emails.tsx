@@ -10,6 +10,7 @@ import { QueryFeedback } from "./ui/query-feedback";
 import { Button } from "./ui/button";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useSessionAccessDenied } from "./session-view-state";
 import { EmailChange } from "./email-change";
 import { normalizeEmailLocale, type EmailLocale } from "~/lib/email-locale";
@@ -350,9 +351,9 @@ export function AccountEmails() {
           <EmailChange embedded />
         </DisclosureSection>
         {notice && (
-          <p role="status" className="text-sm text-green-700">
+          <StatusToast tone="success" announcement="status">
             {notice}
-          </p>
+          </StatusToast>
         )}
         {refreshFailed && (
           <InlineNotice
@@ -368,13 +369,13 @@ export function AccountEmails() {
           </InlineNotice>
         )}
         {error && (
-          <p
-            role="alert"
+          <StatusToast
             id="account-emails-error"
-            className="text-sm text-red-700"
+            tone="error"
+            announcement="alert"
           >
             {error.message}
-          </p>
+          </StatusToast>
         )}
       </div>
     </section>
@@ -644,9 +645,9 @@ export function EmailPreferences() {
           </Button>
         </FormActions>
         {save.error && (
-          <p role="alert" className="text-sm text-red-700">
+          <StatusToast tone="error" announcement="alert">
             {save.error.message}
-          </p>
+          </StatusToast>
         )}
         {save.error?.data?.code === "CONFLICT" && (
           <Button
@@ -663,9 +664,9 @@ export function EmailPreferences() {
         )}
       </form>
       {saved && (
-        <p role="status" className="text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </p>
+        </StatusToast>
       )}
       {refreshFailed && (
         <InlineNotice

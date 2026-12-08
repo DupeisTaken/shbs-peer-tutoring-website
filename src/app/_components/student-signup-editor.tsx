@@ -22,6 +22,7 @@ import { ConfiguredPersonNameFields as PersonNameFields } from "./person-name-fi
 import { FieldRequirement } from "./field-requirement";
 import { OfferedGradeSelect, useProfilePolicy } from "./profile-policy";
 import { Button } from "./ui/button";
+import { StatusToast } from "./ui/top-toast";
 import {
   FormActions,
   FormSection,
@@ -434,14 +435,14 @@ function SignupEditorForm({
           </InlineNotice>
         )}
         {saved && (
-          <InlineNotice tone="success" announcement="status">
+          <StatusToast tone="success" announcement="status">
             {t("saved")}
-          </InlineNotice>
+          </StatusToast>
         )}
         {failure && (
-          <InlineNotice tone="error" announcement="alert">
+          <StatusToast tone="error" announcement="alert">
             {failure}
-          </InlineNotice>
+          </StatusToast>
         )}
         <fieldset
           className="min-w-0 space-y-6"
@@ -752,14 +753,14 @@ function OwnedSignupAppeal({
         </blockquote>
       )}
       {accepted && !request.appeal && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t("submitted")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {failure && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast tone="error" announcement="alert">
           {failure}
-        </InlineNotice>
+        </StatusToast>
       )}
       {(changed || refreshFailed) && (
         <InlineNotice

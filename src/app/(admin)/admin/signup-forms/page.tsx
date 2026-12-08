@@ -8,6 +8,7 @@ import { FieldDialog } from "~/app/_components/signup-field-dialog";
 import { ProgramNameSettings } from "~/app/_components/program-name-settings";
 import { api } from "~/trpc/react";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
 import {
@@ -153,7 +154,11 @@ export default function SignupFormsPage() {
           </ol>
         </section>
       </SectionTabs>
-      {saved && <p role="status">{t("saved")}</p>}
+      {saved && (
+        <StatusToast tone="success" announcement="status">
+          {t("saved")}
+        </StatusToast>
+      )}
       <ProgramNameSettings />
       {edit && (
         <FieldDialog

@@ -284,7 +284,7 @@ it.each([
   ["en", messages],
   ["zh", zh],
 ] as const)(
-  "retains and deduplicates the known %s refusal until dismissal",
+  "deduplicates the known %s refusal, pauses on hover, and auto-dismisses when done",
   (locale, catalog) => {
     vi.useFakeTimers();
     render(
@@ -305,14 +305,22 @@ it.each([
     });
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     act(() => {
-      vi.advanceTimersByTime(10000);
+      vi.advanceTimersByTime(5000);
     });
-    expect(screen.getByRole("alert").textContent).toContain(
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain(
       catalog.legacySignupDecline.publishedSessionRecords,
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: catalog.saveNotifications.dismiss }),
-    );
+    // Hovering pauses auto-dismiss so users can finish reading.
+    fireEvent.mouseEnter(alert);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(screen.getByRole("alert")).toBe(alert);
+    fireEvent.mouseLeave(alert);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
     expect(screen.queryByRole("alert")).toBeNull();
   },
 );
@@ -396,7 +404,7 @@ it("waits for the server result before announcing success", async () => {
   expect(screen.getByRole("status").textContent).toContain("Changes saved");
   client.clear();
 });
-it("keeps errors until dismissed and clears success when approval is queued", () => {
+it("auto-dismisses errors after reading time and clears success when approval is queued", () => {
   vi.useFakeTimers();
   render(<SaveNotifications />, { wrapper });
   act(() => {
@@ -407,10 +415,12 @@ it("keeps errors until dismissed and clears success when approval is queued", ()
     );
   });
   act(() => {
-    vi.advanceTimersByTime(10000);
+    vi.advanceTimersByTime(5000);
   });
   expect(screen.getByRole("alert").textContent).toContain("Server unavailable");
-  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  act(() => {
+    vi.advanceTimersByTime(2000);
+  });
   expect(screen.queryByRole("alert")).toBeNull();
   act(() => {
     window.dispatchEvent(

@@ -11,6 +11,7 @@ import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { CodeInput } from "./ui/code-field";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import { useSessionAccessDenied } from "./session-view-state";
 
@@ -308,18 +309,18 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
         </>
       )}
       {(request.error ?? confirm.error) && !committed && (
-        <p
-          role="alert"
+        <StatusToast
           id="email-change-error"
-          className="text-sm text-red-700"
+          tone="error"
+          announcement="alert"
         >
           {request.error?.message ?? confirm.error?.message}
-        </p>
+        </StatusToast>
       )}
       {saved && (
-        <p role="status" className="text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("success")}
-        </p>
+        </StatusToast>
       )}
       {refreshFailed && (
         <InlineNotice

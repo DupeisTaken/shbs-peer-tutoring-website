@@ -9,6 +9,7 @@ import { formatWeekday, minToHm } from "~/lib/time";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -229,14 +230,14 @@ export function AvailabilityEditor({
           {t("uiPatterns.cancel")}
         </Button>
         {save.isSuccess && sync.status === "idle" && (
-          <span role="status" className="text-sm text-green-700">
+          <StatusToast tone="success" announcement="status">
             {t("tutor.availability.saved")}
-          </span>
+          </StatusToast>
         )}
         {save.error && (
-          <span role="alert" className="text-sm text-red-700">
+          <StatusToast tone="error" announcement="alert">
             {save.error.message}
-          </span>
+          </StatusToast>
         )}
       </FormActions>
       {sync.status === "failed" && (

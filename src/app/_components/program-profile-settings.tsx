@@ -7,7 +7,8 @@ import { api } from "~/trpc/react";
 import { ALL_GRADES, type ProfilePolicy } from "~/lib/profile-policy";
 import { ProfilePolicyError } from "./profile-policy";
 import { Button } from "./ui/button";
-import { InlineNotice, StatePanel } from "./ui/patterns";
+import { StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useProgramWriteAdmission } from "./program-write-admission";
 
 export function ProgramProfileSettings() {
@@ -219,14 +220,14 @@ export function ProfilePolicyEditor({
           )}
         </fieldset>
         {save.error?.data?.approvalId && (
-          <InlineNotice tone="warning" announcement="status">
+          <StatusToast tone="warning" announcement="status">
             {approvals("queuedBody")}
-          </InlineNotice>
+          </StatusToast>
         )}
         {save.error && !save.error.data?.approvalId && (
-          <p role="alert" className="text-sm text-red-700">
+          <StatusToast tone="error" announcement="alert">
             <ProfilePolicyError message={save.error.message} />
-          </p>
+          </StatusToast>
         )}
         {save.error?.data?.code === "CONFLICT" && (
           <button
@@ -238,9 +239,9 @@ export function ProfilePolicyEditor({
           </button>
         )}
         {saved && (
-          <p role="status" className="text-sm text-green-700">
+          <StatusToast tone="success" announcement="status">
             {t("saved")}
-          </p>
+          </StatusToast>
         )}
       </form>
     </section>

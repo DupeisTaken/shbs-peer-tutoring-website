@@ -13,6 +13,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -254,19 +255,19 @@ function NamePolicyEditor({
         </FormActions>
       </fieldset>
       {saved && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {save.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
+        <StatusToast tone="warning" announcement="status">
           {approvals("queuedBody")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {save.error && !save.error.data?.approvalId && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast tone="error" announcement="alert">
           {save.error.message}
-        </InlineNotice>
+        </StatusToast>
       )}
       {readFailed && (
         <InlineNotice

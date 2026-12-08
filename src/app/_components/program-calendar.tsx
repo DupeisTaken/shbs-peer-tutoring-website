@@ -11,6 +11,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import {
   SummaryTable,
@@ -1062,19 +1063,19 @@ function CalendarEditor({
         </FormActions>
       </fieldset>
       {saved && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {save.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
+        <StatusToast tone="warning" announcement="status">
           {approvals("queuedBody")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {error && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast tone="error" announcement="alert">
           {error}
-        </InlineNotice>
+        </StatusToast>
       )}
       {readFailed && (
         <InlineNotice

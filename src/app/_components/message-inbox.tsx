@@ -8,6 +8,7 @@ import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { Pager } from "./student-portal";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { focusVisibleContext } from "./focus-visible-context";
 import { ProfileDialog } from "./profile-dialog";
 import {
@@ -553,9 +554,9 @@ export function MessageInbox({
             )}
           </FormActions>
           {send.isSuccess && (
-            <p role="status" className="text-emerald-700">
+            <StatusToast tone="success" announcement="status">
               {m("sentCount", { count: send.data.count })}
-            </p>
+            </StatusToast>
           )}
           {sendRefreshFailed && (
             <InlineNotice

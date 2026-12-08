@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 
 type RoomIdentity = { id: string; name: string };
@@ -183,19 +184,19 @@ export function RoomOrderEditor<Room extends RoomIdentity>({
         </Button>
       </FormActions>
       {saved && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {save.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
+        <StatusToast tone="warning" announcement="status">
           {approvals("queuedBody")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {save.error && !save.error.data?.approvalId && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast tone="error" announcement="alert">
           {save.error.message}
-        </InlineNotice>
+        </StatusToast>
       )}
       {(readFailed || reloadError) && (
         <InlineNotice

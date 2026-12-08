@@ -7,6 +7,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { Button } from "./ui/button";
 import { useDialogPending } from "./ui/modal";
 import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import { WorkloadPreferenceChoices } from "./workload-preference-choices";
 
@@ -243,9 +244,9 @@ export function TutorWorkloadPreference({
             </form>
           )}
           {saved && (
-            <p role="status" className="text-sm text-green-700">
+            <StatusToast tone="success" announcement="status">
               {t("saved")}
-            </p>
+            </StatusToast>
           )}
           {mutation.error && (
             <InlineNotice

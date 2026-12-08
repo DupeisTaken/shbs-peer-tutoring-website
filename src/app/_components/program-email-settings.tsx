@@ -4,6 +4,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { Button } from "./ui/button";
 import { InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { ProgramSchoolHoursPreview } from "./school-hours-preview";
 import { SectionTabs } from "./ui/section-tabs";
 import { ProgramNotificationLocks } from "./program-notification-locks";
@@ -159,16 +160,16 @@ export function ProgramEmailSettings({
           )}
           {(save.error?.data?.approvalId ??
             binding.error?.data?.approvalId) && (
-            <InlineNotice tone="warning" announcement="status">
+            <StatusToast tone="warning" announcement="status">
               {approvals("queuedBody")}
-            </InlineNotice>
+            </StatusToast>
           )}
           {(save.isSuccess || binding.isSuccess) &&
             !save.error?.data?.approvalId &&
             !binding.error?.data?.approvalId && (
-              <p role="status" className="text-sm text-green-700">
+              <StatusToast tone="success" announcement="status">
                 {t("saved")}
-              </p>
+              </StatusToast>
             )}
           {settings.error && (
             <InlineNotice
@@ -189,14 +190,14 @@ export function ProgramEmailSettings({
           )}
           {((save.error?.data?.approvalId ? null : save.error) ??
             (binding.error?.data?.approvalId ? null : binding.error)) && (
-            <p role="alert" className="text-sm text-red-700">
+            <StatusToast tone="error" announcement="alert">
               {
                 (
                   (save.error?.data?.approvalId ? null : save.error) ??
                   (binding.error?.data?.approvalId ? null : binding.error)
                 )?.message
               }
-            </p>
+            </StatusToast>
           )}
         </div>
         {/* Retain requirements drafts, pending writes and read recovery across tabs. */}
@@ -401,16 +402,16 @@ function EmailDeliveryStatus({
         </div>
       )}
       {queued !== null && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {queued === 0
             ? t("resendNone")
             : t("resendQueued", { count: queued })}
-        </InlineNotice>
+        </StatusToast>
       )}
       {resendFailed && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast tone="error" announcement="alert">
           {t("resendFailed")}
-        </InlineNotice>
+        </StatusToast>
       )}
     </section>
   );

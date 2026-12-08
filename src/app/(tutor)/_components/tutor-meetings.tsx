@@ -9,6 +9,7 @@ import {
   useMeetingPeriodBusy,
 } from "~/app/_components/meeting-period-sections";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { useServerBoundaryClock } from "~/app/_components/use-server-clock";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -441,9 +442,9 @@ export function useTutorMeetingController() {
         </p>
       )}
       {feedback?.isSuccess && !syncFailed && (
-        <p role="status" className="mt-2 text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("workflows.saved")}
-        </p>
+        </StatusToast>
       )}
     </>
   );
