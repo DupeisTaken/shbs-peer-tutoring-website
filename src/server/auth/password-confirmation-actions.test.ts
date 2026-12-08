@@ -32,7 +32,7 @@ import { assertCallerPassword } from "./reauth";
 import { verifySigninPassword } from "./credentials";
 import { authenticateEmailAction } from "./account-emails";
 import { requestEmailChange } from "./email-change";
-import { combineAccounts } from "~/server/combine-accounts";
+import { deleteAccount } from "~/server/delete-account";
 import type { TransactionDb } from "~/server/transactions";
 import { PASSWORD_CONFIRMATION_WINDOW_MS } from "./password-confirmation";
 
@@ -70,7 +70,7 @@ it("shares failures across every authenticated password-check path, including le
     () => assertCallerPassword(id, "wrong"),
     () => authenticateEmailAction(transaction, id, "wrong"),
     () => requestEmailChange(id, "new@example.test", "wrong"),
-    () => combineAccounts(transaction, id, { survivorId: "a", duplicateId: "b", fingerprint: "unused", confirmPassword: "wrong" }),
+    () => deleteAccount(transaction, id, { userId: "a", fingerprint: "unused", confirmPassword: "wrong" }),
     () => api.account.setTwoFactorEnabled({ enabled: true, currentPassword: "wrong" }),
   ];
   for (const attempt of attempts) await expect(attempt()).rejects.toThrow(/incorrect/);

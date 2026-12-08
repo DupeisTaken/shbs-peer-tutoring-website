@@ -1,17 +1,8 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import {
-  type DomainDb,
-  type TransactionDb,
-  inTransaction,
-  lockEntity,
-} from "./transactions";
-import { lockAccountProfile } from "./account-profile";
-import { lockUsernameNamespace } from "./auth/username";
-import { verifyPasswordConfirmation } from "./auth/password-confirmation";
+import { type DomainDb } from "./transactions";
 import { effectiveMessagePermission } from "./messaging-permissions";
-import { rateLimit } from "./rate-limit";
 
 export const combineInput = z.object({
   survivorId: z.string().min(1).max(128),
@@ -319,34 +310,4 @@ export async function previewCombine(db: DomainDb, input: Pair) {
     },
     retiredEmails: duplicate.emails.map((address) => address.email),
   };
-}
-
-/** Legacy confirmation contains no source list, retirement acknowledgment or
- * durable operation ID. Authenticate its original authority, then require fresh
- * review in the one supported writer; an old fingerprint cannot authorize it. */
-export async function combineAccounts(
-  db: DomainDb,
-  actorId: string,
-  input: Pair & { fingerprint: string; confirmPassword: string },
-) {
-  if (!rateLimit(`combine:${actorId}`, { max: 10, windowMs: 15 * 60_000 }).ok)
-    throw new TRPCError({ code: "TOO_MANY_REQUESTS" });
-  return inTransaction(db, async (tx: TransactionDb) => {
-    await lockEntity(tx, "program:period");
-    await lockUsernameNamespace(tx);
-    await lockEntity(tx, "program:leadership");
-    await lockAccountProfile(tx, actorId);
-    const actor = await tx.user.findUnique({ where: { id: actorId } });
-    if ((!actor || !["ADMIN", "HEAD"].includes(actor.role)) || actor.suspendedAt || actor.mergedIntoId)
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Only a current active Admin or Head can combine accounts.",
-      });
-    if (!verifyPasswordConfirmation(actorId, input.confirmPassword, actor.passwordHash))
-      throw new TRPCError({ code: "FORBIDDEN", message: "Password is incorrect." });
-    throw new TRPCError({
-      code: "PRECONDITION_FAILED",
-      message: "This account-combine review is no longer supported. Open Combine Records and obtain a fresh review with explicit login-retirement acknowledgment.",
-    });
-  });
 }
