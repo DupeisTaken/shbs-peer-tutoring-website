@@ -130,6 +130,7 @@ vi.mock("~/trpc/react", () => ({
         student: { me: read },
         studentWorkflow: { mine: read },
         pairingGroups: { mine: read },
+        sessionPlanning: { agenda: read },
       };
     },
     admin: {

@@ -14,6 +14,19 @@ import {
   pairingScheduleText,
   pairingScheduleSortValue,
 } from "~/lib/pairing-schedule";
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
+import { programDateKey } from "~/lib/program-time";
+
+function formatCalendarDate(date: string, locale: string) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime())) return date;
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(parsed);
+}
 import {
   WorkloadAssignmentConfirmation,
   AssignmentWorkloadFeedback,
@@ -356,6 +369,7 @@ export default function PairingsPage() {
         () => invalidateAndReport(utils.student.me),
         () => invalidateAndReport(utils.studentWorkflow.mine),
         () => invalidateAndReport(utils.pairingGroups.mine),
+        () => invalidateAndReport(utils.sessionPlanning.agenda),
         () => invalidateWorkloads(utils, true),
       ]);
       return true;
@@ -1054,7 +1068,19 @@ export default function PairingsPage() {
         <dl className="space-y-3">
           <div>
             <dt className="label">{t("admin.pairings.colWhen")}</dt>
-            <dd>{pairingScheduleText(p, t("scheduling.awaiting"), locale)}</dd>
+            <dd>
+              {pairingScheduleText(p, t("scheduling.awaiting"), locale)}
+              {p.scheduleConfirmed &&
+                p.scheduleEffectiveFrom &&
+                p.scheduleEffectiveFrom >
+                  programDateKey(new Date(), DEFAULT_TIME_ZONE) && (
+                  <span className="mt-0.5 block text-xs text-slate-600">
+                    {t("scheduling.takesEffectOn", {
+                      date: formatCalendarDate(p.scheduleEffectiveFrom, locale),
+                    })}
+                  </span>
+                )}
+            </dd>
           </div>
           <div>
             <dt className="label">{t("admin.pairings.colSlot")}</dt>
@@ -1452,6 +1478,19 @@ export default function PairingsPage() {
                   <td>{p.subject}</td>
                   <td data-sort-value={pairingScheduleSortValue(p)}>
                     {pairingScheduleText(p, t("scheduling.awaiting"), locale)}
+                    {p.scheduleConfirmed &&
+                      p.scheduleEffectiveFrom &&
+                      p.scheduleEffectiveFrom >
+                        programDateKey(new Date(), DEFAULT_TIME_ZONE) && (
+                        <span className="mt-0.5 block text-xs text-slate-600">
+                          {t("scheduling.takesEffectOn", {
+                            date: formatCalendarDate(
+                              p.scheduleEffectiveFrom,
+                              locale,
+                            ),
+                          })}
+                        </span>
+                      )}
                   </td>
                   <td
                     data-sort-value={

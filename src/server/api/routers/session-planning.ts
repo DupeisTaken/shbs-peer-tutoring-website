@@ -16,6 +16,7 @@ import {
   requestSeparateSession,
   formalizeSeparateSessions,
   previewSessionLocation,
+  applyNewSessionSchedule,
 } from "~/server/session-planning";
 import {
   sessionCalendarStatus,
@@ -170,6 +171,15 @@ export const sessionPlanningRouter = createTRPCRouter({
     .input(requestInput)
     .mutation(({ ctx, input }) =>
       formalizeSeparateSessions(
+        ctx.db,
+        { id: ctx.session.user.id, tutorId: ctx.session.tutorId },
+        input,
+      ),
+    ),
+  applyNewSchedule: activeTutorProcedure
+    .input(versioned.extend({ cohortId: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      applyNewSessionSchedule(
         ctx.db,
         { id: ctx.session.user.id, tutorId: ctx.session.tutorId },
         input,

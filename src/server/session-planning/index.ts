@@ -295,13 +295,13 @@ async function studentOwner(tx: TransactionDb, tuteeId: string) {
   return account;
 }
 
-async function receipt(
+async function receipt<T extends { id: string }>(
   tx: TransactionDb,
   actor: Actor,
   clientKey: string,
   input: unknown,
-  work: () => Promise<{ id: string }>,
-) {
+  work: () => Promise<T>,
+): Promise<T> {
   const hash = fingerprint(input);
   const previous = await tx.sessionPlanningReceipt.findUnique({
     where: { actorId_clientKey: { actorId: actor.id, clientKey } },
@@ -312,7 +312,7 @@ async function receipt(
         "This request key was already used with different choices.",
         "CONFLICT",
       );
-    return previous.result as { id: string };
+    return previous.result as T;
   }
   const result = await work();
   await tx.sessionPlanningReceipt.create({
@@ -956,6 +956,10 @@ async function validateTarget(
             id: { notIn: await supersededPairingIds(tx) },
             termId: plan.termId,
             scheduleConfirmed: true,
+            OR: [
+              { scheduleEffectiveFrom: null },
+              { scheduleEffectiveFrom: { lte: time.date } },
+            ],
             dayOfWeek: timetable.effectiveTimetableWeekday ?? weekday,
             startMin: { lt: window.endMin },
           },
@@ -1459,7 +1463,12 @@ export async function previewProgramCalendarImpact(
 async function reconcileOrdinaryPlans(
   tx: TransactionDb,
   prefix: string,
-  schedule: { dayOfWeek: number; startMin: number; roomId: string | null } | null,
+  schedule: {
+    dayOfWeek: number;
+    startMin: number;
+    roomId: string | null;
+    scheduleEffectiveFrom?: string | null;
+  } | null,
   timeZone: string,
   computation: PlanningComputation,
   now: Date,
@@ -1469,7 +1478,12 @@ async function reconcileOrdinaryPlans(
   const semanticPauses = tutoringPauseSemanticRanges(computation.tutoringPauses ?? []);
   const scheduleHash = fingerprint([
     ...(schedule
-      ? [schedule.dayOfWeek, schedule.startMin, schedule.roomId]
+      ? [
+          schedule.dayOfWeek,
+          schedule.startMin,
+          schedule.roomId,
+          ...(schedule.scheduleEffectiveFrom ? [schedule.scheduleEffectiveFrom] : []),
+        ]
       : ["unconfirmed"]),
     timeZone,
     calendar.semanticDays(),
@@ -1529,7 +1543,7 @@ async function reconcileOrdinaryPlans(
     const cohorts = await tx.sessionPlanCohort.findMany({
       where: {
         planId: plan.id,
-        date: plan.originalDate,
+        OR: [{ date: plan.originalDate }, { rescheduled: false }],
         startsAt: { gt: now },
         status: { in: ["SCHEDULED", "CANCELLED"] },
       },
@@ -1620,11 +1634,20 @@ async function reconcileOrdinaryPlans(
       if (!ordinary.length) continue;
       const ordinaryIds = ordinary.map((person) => person.id);
       const ordinaryTuteeIds = ordinary.map((person) => person.tuteeId);
-      const day = calendar.resolve(plan.originalDate);
+      const effectiveDate = original.date;
+      const day = calendar.resolve(effectiveDate);
+      // Sessions scheduled before a pairing's scheduleEffectiveFrom remain on
+      // their kept slot/room (unless the school day closes or tutoring pauses).
+      const preCutover = Boolean(
+        schedule?.scheduleEffectiveFrom &&
+        plan.originalDate < schedule.scheduleEffectiveFrom &&
+        effectiveDate < schedule.scheduleEffectiveFrom,
+      );
       const applies =
         schedule !== null &&
-        day.isSchoolDay && day.effectiveTimetableWeekday === schedule.dayOfWeek &&
-        !isRegularTutoringPaused(plan.originalDate, computation.tutoringPauses ?? []);
+        day.isSchoolDay &&
+        (preCutover || day.effectiveTimetableWeekday === schedule.dayOfWeek) &&
+        !isRegularTutoringPaused(effectiveDate, computation.tutoringPauses ?? []);
       if (
         hasPending &&
         applies &&
@@ -1638,9 +1661,9 @@ async function reconcileOrdinaryPlans(
         try {
           const target = plannedWindow(
             {
-              date: plan.originalDate,
-              startMin: schedule.startMin,
-              roomId: schedule.roomId,
+              date: effectiveDate,
+              startMin: preCutover ? original.startMin : schedule.startMin,
+              roomId: preCutover ? original.roomId : schedule.roomId,
               online: false,
             },
             plan.timeZone,
@@ -1964,6 +1987,9 @@ async function runSessionPlanningWindow(
       date <= weeks.prepareEnd;
       date = addPlanningDays(date, 1)
     ) {
+      // Do not publish new regular sessions before the recurring slot's effective Monday.
+      if (primary.scheduleEffectiveFrom && date < primary.scheduleEffectiveFrom)
+        continue;
       // The original publication/event identity survives execution transfer,
       // including cancelled or moved commitments. Only later dates publish anew.
       if (inheritedDates.has(date)) continue;
@@ -3649,8 +3675,118 @@ const agendaCohortInclude = {
 type AgendaCohortRow = Prisma.SessionPlanCohortGetPayload<{
   include: typeof agendaCohortInclude;
 }>;
-type RecurringSchedule = Pick<Prisma.PairingGetPayload<Record<string, never>>,
-  "dayOfWeek" | "startMin" | "endMin" | "scheduleConfirmed">;
+type RecurringSchedule = Pick<
+  Prisma.PairingGetPayload<Record<string, never>>,
+  "dayOfWeek" | "startMin" | "endMin" | "scheduleConfirmed"
+>;
+type PairingScheduleDetail = RecurringSchedule & {
+  roomId: string | null;
+  scheduleEffectiveFrom: string | null;
+};
+type NewScheduleMove = {
+  date: string;
+  startMin: number;
+  endMin: number;
+  startsAt: Date;
+  roomId: string | null;
+  roomName: string | null;
+};
+
+/**
+ * Compute whether a kept pre-cutover regular cohort is eligible to move onto its
+ * pairing's new recurring slot within the same school week. Explicitly agreed
+ * reschedules are never eligible so one-off tutee agreements stay protected.
+ */
+function resolveNewScheduleMove(
+  row: Pick<
+    AgendaCohortRow,
+    "date" | "startMin" | "endMin" | "startsAt" | "roomId" | "status" | "rescheduled"
+  > & {
+    plan: Pick<Plan, "kind" | "termId" | "originalDate" | "timeZone" | "term">;
+    participants: readonly { status: string; scheduleOverride: boolean }[];
+  },
+  pairing: PairingScheduleDetail | undefined,
+  calendar: ReturnType<typeof createSchoolCalendarSnapshot>,
+  tutoringPauses: readonly TutoringPauseRange[],
+  refreshSchedules: ReadonlyMap<string, SessionRefreshSchedule>,
+  roomRows: readonly { id: string; name: string }[],
+  now: Date,
+  parseDateTime: ReturnType<typeof createProgramDateTimeParser> = createProgramDateTimeParser(),
+): (NewScheduleMove & { endsAt: Date }) | null {
+  if (
+    !pairing ||
+    !pairing.scheduleConfirmed ||
+    !pairing.scheduleEffectiveFrom ||
+    row.plan.kind !== "REGULAR" ||
+    row.status !== "SCHEDULED" ||
+    row.rescheduled ||
+    row.startsAt <= now ||
+    row.date >= pairing.scheduleEffectiveFrom ||
+    row.plan.originalDate >= pairing.scheduleEffectiveFrom
+  )
+    return null;
+  const scheduledPeople = row.participants.filter((p) => p.status === "SCHEDULED");
+  if (!scheduledPeople.length || scheduledPeople.some((p) => p.scheduleOverride))
+    return null;
+  const origWeekday = new Date(`${row.plan.originalDate}T00:00:00Z`).getUTCDay() || 7;
+  const weekMonday = addPlanningDays(row.plan.originalDate, 1 - origWeekday);
+  let targetDate: string | null = null;
+  for (let offset = 0; offset <= 6; offset++) {
+    const candidate = addPlanningDays(weekMonday, offset);
+    const day = calendar.resolve(candidate);
+    if (
+      day.isSchoolDay &&
+      day.effectiveTimetableWeekday === pairing.dayOfWeek &&
+      !isRegularTutoringPaused(candidate, tutoringPauses)
+    ) {
+      targetDate = candidate;
+      break;
+    }
+  }
+  if (!targetDate) return null;
+  if (
+    (row.plan.term.startDate &&
+      targetDate < programDateKey(row.plan.term.startDate, row.plan.timeZone)) ||
+    (row.plan.term.endDate &&
+      targetDate > programDateKey(row.plan.term.endDate, row.plan.timeZone))
+  )
+    return null;
+  let targetWindow: ReturnType<typeof plannedWindow>;
+  try {
+    targetWindow = plannedWindow(
+      {
+        date: targetDate,
+        startMin: pairing.startMin,
+        roomId: pairing.roomId,
+        online: false,
+      },
+      row.plan.timeZone,
+      parseDateTime,
+    );
+  } catch {
+    return null;
+  }
+  if (
+    targetWindow.startsAt <= now ||
+    sessionExceedsRefresh(targetWindow, refreshSchedules.get(row.plan.termId))
+  )
+    return null;
+  if (
+    row.date === targetWindow.date &&
+    row.startMin === targetWindow.startMin &&
+    row.endMin === targetWindow.endMin
+  )
+    return null;
+  return {
+    date: targetWindow.date,
+    startMin: targetWindow.startMin,
+    endMin: targetWindow.endMin,
+    startsAt: targetWindow.startsAt,
+    endsAt: targetWindow.endsAt,
+    roomId: targetWindow.roomId,
+    roomName: roomRows.find((r) => r.id === targetWindow.roomId)?.name ?? null,
+  };
+}
 
 /** History reads captured planning evidence, never live Pairings or actual attendance.
  * A fully moved/cancelled source can have no remaining cohort joins; its immutable
@@ -3665,6 +3801,7 @@ function projectAgendaCohort(
   history = false,
   tutoringPauses: readonly TutoringPauseRange[] = [],
   recurringSchedule?: RecurringSchedule | null,
+  newScheduleMove?: NewScheduleMove | null,
 ) {
   if (!history && row.refreshSuppressed) return [];
   const roster = row.participants.filter(
@@ -3752,6 +3889,7 @@ function projectAgendaCohort(
       pairingIds: sorted.map((item) => item.pairingId),
       primaryPairingId: sorted[0]?.pairingId ?? null,
       ...(recurringSchedule === undefined ? {} : { recurringSchedule }),
+      ...(newScheduleMove ? { newScheduleMove } : {}),
       tutorId: row.plan.tutorId,
       tutorName: row.plan.tutor.englishName,
       tutees:
@@ -4030,9 +4168,31 @@ export async function readSessionAgenda(
     }))] : [];
     const currentPairings = currentPairingIds.length ? await tx.pairing.findMany({
       where: { id: { in: currentPairingIds } },
-      select: { id: true, dayOfWeek: true, startMin: true, endMin: true, scheduleConfirmed: true },
+      select: {
+        id: true,
+        dayOfWeek: true,
+        startMin: true,
+        endMin: true,
+        scheduleConfirmed: true,
+        roomId: true,
+        scheduleEffectiveFrom: true,
+      },
     }) : [];
-    const recurringSchedules = new Map(currentPairings.map(({ id, ...schedule }) => [id, schedule]));
+    const recurringSchedules = new Map<string, RecurringSchedule>(
+      currentPairings.map(({ id, dayOfWeek, startMin, endMin, scheduleConfirmed }) => [
+        id,
+        { dayOfWeek, startMin, endMin, scheduleConfirmed },
+      ]),
+    );
+    const currentPairingDetails = new Map<string, PairingScheduleDetail>(
+      currentPairings.map(({ id, ...detail }) => [id, detail]),
+    );
+    const agendaCalendarSnapshot = options.includeRecurringSchedule
+      ? createSchoolCalendarSnapshot(calendar)
+      : null;
+    const agendaDateTimeParser = options.includeRecurringSchedule
+      ? createProgramDateTimeParser()
+      : null;
     const executingStudent = new Map(participantExecutions.map((row) => [row.participantId, row.tuteeId]));
     const executionByResponse = new Map(responseExecutions.map((row) => [row.responseId, row]));
     const pendingIds = new Set(currentResponses.filter((response) => response.state === "PENDING").map((response) => response.id));
@@ -4053,8 +4213,18 @@ export async function readSessionAgenda(
     for (const row of rows) {
       if (row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now))) continue;
       const rowContext = role === "tutee" ? { ...context, owned: ownedSources(row.plan) } : context;
-      const projectedRows = projectAgendaCohort(row, role, rowContext, roomRows, calendar, now, false, tutoringPauses,
-        options.includeRecurringSchedule ? null : undefined);
+      const projectedRows = projectAgendaCohort(
+        row,
+        role,
+        rowContext,
+        roomRows,
+        calendar,
+        now,
+        false,
+        tutoringPauses,
+        options.includeRecurringSchedule ? null : undefined,
+        options.includeRecurringSchedule ? null : undefined,
+      );
       if (projectedRows.some((projected) => projected.canArrangeException) && !(await sourceIsCurrent(tx, row.plan, false, undefined, true))) {
         for (const projected of projectedRows) { projected.canArrangeException = false; projected.unavailable = true; }
       }
@@ -4078,8 +4248,47 @@ export async function readSessionAgenda(
         }
       }
       if (options.includeRecurringSchedule)
-        for (const projected of projectedRows)
-          projected.recurringSchedule = projected.primaryPairingId ? recurringSchedules.get(projected.primaryPairingId) ?? null : null;
+        for (const projected of projectedRows) {
+          projected.recurringSchedule = projected.primaryPairingId
+            ? recurringSchedules.get(projected.primaryPairingId) ?? null
+            : null;
+          const hasPendingMoveBlocker = requests.some(
+            (req) =>
+              req.planId === row.planId &&
+              req.kind !== "EXTRA" &&
+              (req.status === "PENDING" || req.status === "SPLIT_REQUESTED"),
+          );
+          if (
+            role === "tutor" &&
+            !projected.tutoringPaused &&
+            !projected.unavailable &&
+            !hasPendingMoveBlocker &&
+            projected.primaryPairingId &&
+            agendaCalendarSnapshot &&
+            agendaDateTimeParser
+          ) {
+            const move = resolveNewScheduleMove(
+              row,
+              currentPairingDetails.get(projected.primaryPairingId),
+              agendaCalendarSnapshot,
+              tutoringPauses,
+              refreshSchedules,
+              roomRows,
+              now,
+              agendaDateTimeParser,
+            );
+            if (move) {
+              projected.newScheduleMove = {
+                date: move.date,
+                startMin: move.startMin,
+                endMin: move.endMin,
+                startsAt: move.startsAt,
+                roomId: move.roomId,
+                roomName: move.roomName,
+              };
+            }
+          }
+        }
       cohorts.push(...projectedRows);
     }
     const projected = [];
@@ -4472,10 +4681,15 @@ export async function syncContinuationPlanMembership(
     if (!input.releasedAt && original && (original.refreshSuppressed || sessionExceedsRefresh(original, refreshSchedules.get(plan.termId)))) continue;
     const day = resolvePlanningTimetableDay(plan.originalDate, calendar);
     const tutoringPaused = !input.releasedAt && isRegularTutoringPaused(plan.originalDate, tutoringPauses);
+    const preCutover = Boolean(
+      sourcePairing?.scheduleEffectiveFrom &&
+        plan.originalDate < sourcePairing.scheduleEffectiveFrom,
+    );
     const suppressed =
       !input.releasedAt &&
       (!day.isSchoolDay ||
-        day.effectiveTimetableWeekday !== sourcePairing?.dayOfWeek);
+        (!preCutover &&
+          day.effectiveTimetableWeekday !== sourcePairing?.dayOfWeek));
     if (!input.releasedAt && !original && sourcePairing) {
       // Peers may already have completed an earlier agreed move. The new
       // learner still receives a future weekly default, never that past move.
@@ -4828,6 +5042,7 @@ export async function assertSessionPlanningWeeklyAvailable(
     excludePairingIds?: readonly string[];
     tuteeIds?: readonly string[];
     preservedPlanIds?: readonly string[];
+    effectiveFrom?: string | null;
   },
   now = new Date(),
 ) {
@@ -4855,6 +5070,7 @@ export async function assertSessionPlanningWeeklyAvailable(
       day.isSchoolDay &&
       !isRegularTutoringPaused(date, tutoringPauses) &&
       day.effectiveTimetableWeekday === schedule.dayOfWeek &&
+      (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
       (!term.startDate ||
         date >= (termStart ??= programDateKey(term.startDate, timeZone))) &&
       (!term.endDate ||
@@ -5029,4 +5245,658 @@ export async function assertSessionPlanningWeeklyAvailable(
         "CONFLICT",
       );
   }
+}
+
+/**
+ * Before an already-confirmed pairing moves to a new recurring slot starting at
+ * `effectiveFrom`, durably materialize any missing upcoming regular sessions on
+ * its current slot before `effectiveFrom` so kept sessions survive the edit and
+ * retain live room/participant occupancy until they pass.
+ *
+ * Caller already holds `program:period` and `planned-room-schedule`; this helper
+ * acquires only `session-planning` (preserving canonical lock order, no User locks).
+ */
+export async function materializePreCutoverPlansForPairings(
+  tx: TransactionDb,
+  pairingIds: readonly string[],
+  effectiveFrom: string,
+  now = new Date(),
+) {
+  if (!pairingIds.length) return;
+  await lockSessionPlanning(tx);
+  const timeZone = await getProgramTimeZone(tx);
+  const weeks = planningWeeks(now, timeZone);
+  const lastKeptDate = addPlanningDays(effectiveFrom, -1);
+  if (lastKeptDate < weeks.start) return;
+
+  const superseded = await supersededPairingIds(tx);
+  const rows = await tx.pairing.findMany({
+    where: {
+      id: { in: [...pairingIds], notIn: superseded },
+      term: { active: true },
+      tutor: { status: "ACTIVE" },
+      scheduleConfirmed: true,
+    },
+    include: {
+      group: { select: { primaryPairingId: true } },
+      term: true,
+      tutees: {
+        where: { tutee: { status: { not: "INACTIVE" } } },
+        select: { tuteeId: true },
+      },
+    },
+    orderBy: { id: "asc" },
+  });
+  if (!rows.length) return;
+
+  const overrides = await tx.schoolCalendarDay.findMany();
+  const computation: PlanningComputation = {
+    calendar: createSchoolCalendarSnapshot(overrides),
+    parseDateTime: createProgramDateTimeParser(),
+    tutoringPauses: await pauseRanges(tx),
+    refreshSchedules: await readSessionRefreshSchedules(tx),
+  };
+  const semanticPauses = tutoringPauseSemanticRanges(
+    computation.tutoringPauses ?? [],
+  );
+  const evidencePairingIds = await pairingEvidenceIds(
+    tx,
+    rows.map((row) => row.id),
+  );
+  const continuationPairingIds = await readContinuationPairingIds(
+    tx,
+    evidencePairingIds,
+  );
+  const successorRows = await tx.pairingExecutionSuccessor.findMany({
+    where: { sourcePairingId: { in: evidencePairingIds } },
+  });
+  for (;;) {
+    const before = continuationPairingIds.size;
+    for (const successor of successorRows)
+      if (continuationPairingIds.has(successor.sourcePairingId))
+        continuationPairingIds.add(successor.targetPairingId);
+    if (before === continuationPairingIds.size) break;
+  }
+
+  for (const entry of pairingEntries(rows)) {
+    const primary = entry.primary;
+    if (
+      entry.groupStatus === "needsRepair" ||
+      entry.groupStatus === "awaiting" ||
+      !primary.scheduleConfirmed ||
+      !primary.tutees.length ||
+      primary.startMin > 1395
+    )
+      continue;
+    const prefix = `regular:${primary.termId}:${entry.id}:`;
+    const scheduleHash = fingerprint([
+      primary.dayOfWeek,
+      primary.startMin,
+      primary.roomId,
+      ...(primary.scheduleEffectiveFrom ? [primary.scheduleEffectiveFrom] : []),
+      timeZone,
+      computation.calendar.semanticDays(),
+      ...(semanticPauses.length ? [semanticPauses] : []),
+    ]);
+    const rosterHash = fingerprint(
+      entry.pairings.map((row) => [
+        row.id,
+        row.subject,
+        row.tutees.map((item) => item.tuteeId).sort(),
+      ]),
+    );
+    const currentPairingIds = entry.pairings.map((row) => row.id);
+    const predecessors = (
+      await pairingEvidenceIds(tx, currentPairingIds)
+    ).filter((id) => !currentPairingIds.includes(id));
+    const inheritedDates = new Set(
+      predecessors.length
+        ? (
+            await tx.sessionPlan.findMany({
+              where: {
+                assignments: { some: { pairingId: { in: predecessors } } },
+                originalDate: { gte: weeks.start, lte: lastKeptDate },
+              },
+              select: { originalDate: true },
+            })
+          ).map((row) => row.originalDate)
+        : [],
+    );
+    const continuing = entry.pairings.every((pairing) =>
+      continuationPairingIds.has(pairing.id),
+    );
+    const publications = continuing
+      ? latestContinuationPublications(
+          await tx.sessionPlan.findMany({
+            where: { generationKey: { startsWith: prefix }, kind: "REGULAR" },
+            include: planInclude,
+          }),
+        )
+      : null;
+    const regularPlans = continuing
+      ? []
+      : await tx.sessionPlan.findMany({
+          where: {
+            generationKey: { startsWith: prefix },
+            originalDate: { gte: weeks.start, lte: lastKeptDate },
+            kind: "REGULAR",
+          },
+          select: { generationKey: true, sourceScheduleFingerprint: true },
+        });
+    const candidates: { date: string; generationKey: string }[] = [];
+    let termStart: string | undefined;
+    let termEnd: string | undefined;
+    for (
+      let date = weeks.start;
+      date <= lastKeptDate;
+      date = addPlanningDays(date, 1)
+    ) {
+      // Never fabricate sessions before an already-pending prior cutover date.
+      if (primary.scheduleEffectiveFrom && date < primary.scheduleEffectiveFrom)
+        continue;
+      if (inheritedDates.has(date)) continue;
+      const day = computation.calendar.resolve(date);
+      const pausedClosedSource =
+        !day.isSchoolDay &&
+        isRegularTutoringPaused(date, computation.tutoringPauses ?? []) &&
+        (new Date(`${date}T00:00:00Z`).getUTCDay() || 7) === primary.dayOfWeek;
+      if (
+        !pausedClosedSource &&
+        (!day.isSchoolDay || day.effectiveTimetableWeekday !== primary.dayOfWeek)
+      )
+        continue;
+      if (
+        (primary.term.startDate &&
+          date <
+            (termStart ??= programDateKey(primary.term.startDate, timeZone))) ||
+        (primary.term.endDate &&
+          date > (termEnd ??= programDateKey(primary.term.endDate, timeZone)))
+      )
+        continue;
+      if (continuing) {
+        const continuationKey = `${prefix}${date}:continuation`;
+        const previous = publications?.get(continuationKey);
+        if (
+          previous &&
+          previous.sourceScheduleFingerprint !==
+            INVALIDATED_SCHEDULE_FINGERPRINT &&
+          (await assignmentSourceMatches(tx, previous, undefined, undefined, false, true))
+        )
+          continue;
+        const generationKey = `${continuationKey}:${previous ? continuationPublication(previous)!.revision + 1 : 0}`;
+        candidates.push({ date, generationKey });
+      } else {
+        const baseKey = `${prefix}${date}:${rosterHash}`;
+        let latestRevision = -1;
+        let latestInvalidated = false;
+        for (const existingPlan of regularPlans) {
+          const revision = regularPublicationRevision(
+            existingPlan.generationKey,
+            baseKey,
+          );
+          if (revision !== null && revision > latestRevision) {
+            latestRevision = revision;
+            latestInvalidated =
+              existingPlan.sourceScheduleFingerprint ===
+              INVALIDATED_SCHEDULE_FINGERPRINT;
+          }
+        }
+        if (latestRevision >= 0 && !latestInvalidated) continue;
+        const generationKey =
+          latestRevision >= 0 ? `${baseKey}:r${latestRevision + 1}` : baseKey;
+        candidates.push({ date, generationKey });
+      }
+    }
+    const existing = new Set(
+      candidates.length
+        ? (
+            await tx.sessionPlan.findMany({
+              where: {
+                generationKey: {
+                  in: candidates.map((row) => row.generationKey),
+                },
+              },
+              select: { generationKey: true },
+            })
+          ).map((row) => row.generationKey)
+        : [],
+    );
+    for (const { date, generationKey } of candidates) {
+      if (existing.has(generationKey)) continue;
+      let window: ReturnType<typeof plannedWindow>;
+      try {
+        window = plannedWindow(
+          {
+            date,
+            startMin: primary.startMin,
+            roomId: primary.roomId,
+            online: false,
+          },
+          timeZone,
+          computation.parseDateTime,
+        );
+      } catch {
+        continue;
+      }
+      if (window.endsAt <= now) continue;
+      if (
+        sessionExceedsRefresh(
+          window,
+          computation.refreshSchedules?.get(primary.termId),
+        )
+      )
+        continue;
+      const planId = randomUUID();
+      const cohortId = randomUUID();
+      const roster = [
+        ...new Set(
+          entry.pairings.flatMap((row) =>
+            row.tutees.map((item) => item.tuteeId),
+          ),
+        ),
+      ];
+      await tx.sessionPlan.createMany({
+        data: {
+          id: planId,
+          generationKey,
+          tutorId: primary.tutorId,
+          termId: primary.termId,
+          originalDate: date,
+          timeZone,
+          sourceScheduleFingerprint: scheduleHash,
+          sourceFingerprint: rosterHash,
+        },
+      });
+      await tx.sessionPlanAssignment.createMany({
+        data: entry.pairings.map((row, index) => ({
+          planId,
+          pairingId: row.id,
+          subject: row.subject,
+          tuteeIds: row.tutees.map((item) => item.tuteeId),
+          primary: index === 0,
+        })),
+      });
+      existing.add(generationKey);
+      const tutoringPaused = isRegularTutoringPaused(
+        date,
+        computation.tutoringPauses ?? [],
+      );
+      const schoolSuppressed = !computation.calendar.resolve(date).isSchoolDay;
+      let available = !tutoringPaused;
+      const plan: ValidationPlan = {
+        id: planId,
+        tutorId: primary.tutorId,
+        termId: primary.termId,
+        originalDate: date,
+        timeZone,
+        term: primary.term,
+        assignments: entry.pairings.map((row) => ({ pairingId: row.id })),
+      };
+      const candidate = {
+        id: cohortId,
+        planId,
+        ...window,
+        rescheduled: false,
+        sourceInvalidated: false,
+        refreshSuppressed: false,
+        status: "SCHEDULED",
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      };
+      try {
+        const publication = await readPublicationValidationSnapshot(tx, {
+          tutorId: plan.tutorId,
+          termId: plan.termId,
+          originalDate: plan.originalDate,
+          participantIds: roster,
+          weekdayHint:
+            computation.calendar.resolve(date).effectiveTimetableWeekday ?? 0,
+          ...window,
+        });
+        if (!tutoringPaused)
+          await validateTarget(
+            tx,
+            plan,
+            window,
+            roster,
+            candidate,
+            "ALL",
+            undefined,
+            now,
+            computation,
+            false,
+            publication,
+          );
+      } catch {
+        available = false;
+      }
+      await tx.sessionPlanCohort.create({
+        data: {
+          id: cohortId,
+          planId,
+          ...window,
+          status: available ? "SCHEDULED" : "CANCELLED",
+          sourceInvalidated:
+            !available && (!tutoringPaused || schoolSuppressed),
+        },
+      });
+      await tx.sessionPlanParticipant.createMany({
+        data: roster.map((tuteeId) => ({
+          planId,
+          tuteeId,
+          cohortId,
+          status: available ? "SCHEDULED" : "CANCELLED",
+          calendarSuppressed: (!available && !tutoringPaused) || schoolSuppressed,
+          tutoringPauseSuppressed: tutoringPaused,
+        })),
+      });
+    }
+  }
+}
+
+/**
+ * Move an unpassed, unmoved pre-cutover regular session in the kept week onto
+ * its pairing's new recurring slot for that same school week.
+ * Explicitly agreed reschedules stay protected and are rejected here.
+ */
+export async function applyNewSessionSchedule(
+  db: DomainDb,
+  actor: Actor,
+  input: Versioned & { cohortId: string },
+  now = new Date(),
+) {
+  return inTransaction(db, async (tx) => {
+    await lockPlanningEntry(tx, [actor.id]);
+    await actorAccount(tx, actor);
+    return receipt(tx, actor, input.clientKey, ["applyNewSchedule", input], async () => {
+      const cohort = await loadCohort(tx, input.cohortId);
+      await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id);
+      await ensureWritable(tx, cohort, input.expectedVersion, now);
+      if (
+        cohort.plan.kind !== "REGULAR" ||
+        cohort.status !== "SCHEDULED" ||
+        cohort.rescheduled ||
+        cohort.startsAt <= now
+      )
+        fail(
+          "This session cannot be moved to the new schedule.",
+          "CONFLICT",
+        );
+      const cohortParticipants = cohort.plan.participants.filter(
+        (person) => person.cohortId === cohort.id && person.status === "SCHEDULED",
+      );
+      if (
+        !cohortParticipants.length ||
+        cohortParticipants.some((person) => person.scheduleOverride)
+      )
+        fail(
+          "This session cannot be moved to the new schedule.",
+          "CONFLICT",
+        );
+      const people = cohortParticipants.map((person) => person.tuteeId).sort();
+      const pending = await tx.sessionPlanningRequest.findMany({
+        where: {
+          planId: cohort.planId,
+          kind: { not: "EXTRA" },
+          status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+        },
+      });
+      if (
+        pending.some((row) =>
+          ids(row.participantIds).some((id) => people.includes(id)),
+        )
+      )
+        fail(
+          "A scheduling request is already open for these learners.",
+          "CONFLICT",
+        );
+      if (!(await sourceIsCurrent(tx, cohort.plan, false)))
+        fail(
+          "The underlying pairing changed. Reload your schedule before moving this session.",
+          "CONFLICT",
+        );
+
+      const execution = await tx.sessionPlanExecution.findUnique({
+        where: { planId: cohort.planId },
+      });
+      const mappings = execution
+        ? new Map(
+            executionAssignments
+              .parse(execution.assignments)
+              .map((row) => [row.sourcePairingId, row.targetPairingId]),
+          )
+        : null;
+      const sortedAssignments = [...cohort.plan.assignments].sort(
+        (a, b) =>
+          Number(b.primary) - Number(a.primary) ||
+          a.pairingId.localeCompare(b.pairingId),
+      );
+      const primarySourceId = sortedAssignments[0]?.pairingId;
+      const primaryPairingId = primarySourceId
+        ? (mappings?.get(primarySourceId) ?? primarySourceId)
+        : null;
+      const pairing = primaryPairingId
+        ? await tx.pairing.findUnique({
+            where: { id: primaryPairingId },
+            select: {
+              dayOfWeek: true,
+              startMin: true,
+              endMin: true,
+              scheduleConfirmed: true,
+              roomId: true,
+              scheduleEffectiveFrom: true,
+            },
+          })
+        : null;
+
+      const [overrides, tutoringPauses, refreshSchedules, rooms] =
+        await Promise.all([
+          tx.schoolCalendarDay.findMany(),
+          pauseRanges(tx),
+          readSessionRefreshSchedules(tx),
+          tx.room.findMany({
+            orderBy: [{ programOrder: "asc" }, { name: "asc" }, { id: "asc" }],
+            select: { id: true, name: true },
+          }),
+        ]);
+      const computation: PlanningComputation = {
+        calendar: createSchoolCalendarSnapshot(overrides),
+        parseDateTime: createProgramDateTimeParser(),
+        tutoringPauses,
+        refreshSchedules,
+      };
+      const move = resolveNewScheduleMove(
+        {
+          ...cohort,
+          participants: cohortParticipants,
+        },
+        pairing ?? undefined,
+        computation.calendar,
+        tutoringPauses,
+        refreshSchedules,
+        rooms,
+        now,
+        computation.parseDateTime,
+      );
+      if (!move)
+        fail(
+          "This session is no longer eligible to move to the new schedule.",
+          "CONFLICT",
+        );
+
+      // Validate time, term, refresh cutoff, and participant overlaps first so
+      // participant conflicts surface directly rather than as room shortages.
+      await validateTarget(
+        tx,
+        cohort.plan,
+        {
+          date: move.date,
+          startMin: move.startMin,
+          roomId: null,
+          online: false,
+        },
+        people,
+        cohort,
+        "ALL",
+        undefined,
+        now,
+        computation,
+        false,
+        undefined,
+        "RESCHEDULE",
+        false,
+      );
+
+      // Resolve non-binding physical room only when the new recurring slot uses a
+      // room: prefer the pairing's allocated room, falling back to another free
+      // room or null if all classrooms are busy. Roomless pairings stay roomless.
+      let resolvedRoomId: string | null = null;
+      if (move.roomId !== null) {
+        const candidates = [
+          ...rooms.filter((room) => room.id === move.roomId),
+          ...rooms.filter((room) => room.id !== move.roomId),
+        ];
+        for (const room of candidates) {
+          try {
+            await validateTarget(
+              tx,
+              cohort.plan,
+              {
+                date: move.date,
+                startMin: move.startMin,
+                roomId: room.id,
+                online: false,
+              },
+              people,
+              cohort,
+              "ALL",
+              undefined,
+              now,
+              computation,
+              false,
+              undefined,
+              "RESCHEDULE",
+              true,
+            );
+            resolvedRoomId = room.id;
+            break;
+          } catch (error) {
+            if (!(error instanceof TRPCError) || error.code !== "CONFLICT")
+              throw error;
+          }
+        }
+      }
+
+      const targetWindow = plannedWindow(
+        {
+          date: move.date,
+          startMin: move.startMin,
+          roomId: resolvedRoomId,
+          online: false,
+        },
+        cohort.plan.timeZone,
+        computation.parseDateTime,
+      );
+      const sourceRoster = cohort.plan.participants.filter(
+        (person) =>
+          person.cohortId === cohort.id &&
+          (person.status === "SCHEDULED" ||
+            person.calendarSuppressed ||
+            person.tutoringPauseSuppressed),
+      );
+      const movesWholeCohort =
+        sourceRoster.length > 0 &&
+        sourceRoster.every((person) => people.includes(person.tuteeId));
+      const shared = await tx.sessionPlanCohort.findFirst({
+        where: {
+          planId: cohort.planId,
+          date: targetWindow.date,
+          startMin: targetWindow.startMin,
+          endMin: targetWindow.endMin,
+          roomId: targetWindow.roomId,
+          online: false,
+          status: "SCHEDULED",
+          id: { not: cohort.id },
+        },
+      });
+      const updated =
+        movesWholeCohort && !shared
+          ? await tx.sessionPlanCohort.update({
+              where: { id: cohort.id },
+              data: {
+                date: targetWindow.date,
+                startMin: targetWindow.startMin,
+                endMin: targetWindow.endMin,
+                startsAt: targetWindow.startsAt,
+                endsAt: targetWindow.endsAt,
+                roomId: targetWindow.roomId,
+                online: false,
+                version: { increment: 1 },
+              },
+            })
+          : shared
+            ? await tx.sessionPlanCohort.update({
+                where: { id: shared.id },
+                data: { version: { increment: 1 } },
+              })
+            : await tx.sessionPlanCohort.create({
+                data: {
+                  planId: cohort.planId,
+                  date: targetWindow.date,
+                  startMin: targetWindow.startMin,
+                  endMin: targetWindow.endMin,
+                  startsAt: targetWindow.startsAt,
+                  endsAt: targetWindow.endsAt,
+                  roomId: targetWindow.roomId,
+                  online: false,
+                  rescheduled: false,
+                },
+              });
+      if (updated.id !== cohort.id) {
+        for (const tuteeId of people) {
+          await tx.sessionPlanParticipant.update({
+            where: { planId_tuteeId: { planId: cohort.planId, tuteeId } },
+            data: {
+              cohortId: updated.id,
+              version: { increment: 1 },
+            },
+          });
+        }
+        if (movesWholeCohort) {
+          await tx.sessionPlanCohort.update({
+            where: { id: cohort.id },
+            data: { status: "CANCELLED", version: { increment: 1 } },
+          });
+        }
+      }
+      const currentPlan = await tx.sessionPlan.findUniqueOrThrow({
+        where: { id: cohort.planId },
+        include: planInclude,
+      });
+      await notifyPlanChange(
+        tx,
+        currentPlan,
+        updated,
+        "schedule_updated",
+        cohort.startsAt,
+        people,
+      );
+      await recordDomainAudit(tx, {
+        operation: "sessionPlanning.appliedNewSchedule",
+        entity: "SessionPlanCohort",
+        entityId: updated.id,
+        action: "Session planning: appliedNewSchedule",
+      });
+      return {
+        id: updated.id,
+        cohortId: updated.id,
+        version: updated.version,
+        date: updated.date,
+        startMin: updated.startMin,
+        endMin: updated.endMin,
+        roomId: updated.roomId,
+      };
+    });
+  });
 }

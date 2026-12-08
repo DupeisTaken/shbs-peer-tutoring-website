@@ -199,7 +199,13 @@
       "overlapping_attendance_detail": "Esta sesión se solapa con {session}.",
       "unusual_duration": "La duración indicada es inusualmente larga (más de 135 minutos, el triple de una sesión regular de 45 minutos).",
       "roster_mismatch": "La lista de estudiantes enviada difiere de la lista activa actual."
-    }
+    },
+    "useNewSlot": "Usar nuevo horario",
+    "useNewSlotTitle": "Mover sesión al nuevo horario",
+    "useNewSlotCurrent": "Sesión actual",
+    "useNewSlotNext": "Nuevo horario",
+    "useNewSlotHelp": "Esto mueve esta sesión a tu nuevo horario semanal y notifica a los estudiantes.",
+    "useNewSlotConfirm": "Mover al nuevo horario"
   },
   "nextRecruitment": {
     "savedForTarget": "Apertura guardada para {name}.",
@@ -375,7 +381,8 @@
     "awaiting": "Horario pendiente",
     "noLinkedSlot": "Sin franja del catálogo vinculada",
     "retained": "El día y las horas acordadas se conservan al desvincular la franja del catálogo.",
-    "actualTimesRequired": "Esta asignación aún no tiene horario. Introduce las horas reales de inicio y fin de esta asistencia."
+    "actualTimesRequired": "Esta asignación aún no tiene horario. Introduce las horas reales de inicio y fin de esta asistencia.",
+    "takesEffectOn": "A partir del {date}"
   },
   "tutorDetails": {
     "open": "Ver detalles del usuario",
@@ -2571,7 +2578,8 @@
       "interviewSection": "Entrevistas",
       "meetingSection": "Reuniones",
       "qualificationSection": "Cualificaciones",
-      "compactHelp": "Revisa aquí las tareas pendientes. Cada solicitud conserva su propia revisión y guardado."
+      "compactHelp": "Revisa aquí las tareas pendientes. Cada solicitud conserva su propia revisión y guardado.",
+      "confirmScheduleEffective": "¿Cambiar {subject} a «{slot}»? Las sesiones programadas antes del {date} se mantienen sin cambios y el nuevo horario entra en vigor a partir del {date}. Las próximas sesiones elegibles se pueden mover desde Horario."
     },
     "activate": {
       "title": "Confirma tu disponibilidad",
@@ -4781,6 +4789,7 @@
         "roomNeedsAssignment": "Se necesita asignar un aula",
         "roomVersion": "Versión de asignación del aula",
         "scheduleConfirmed": "Horario confirmado",
+        "scheduleEffectiveFrom": "Fecha de entrada en vigor del horario",
         "schoolDeparture": "Baja del centro escolar",
         "schoolYear": "Curso escolar",
         "secondaryEmailBindingEnabled": "Vinculación de correo secundario habilitada",

@@ -199,7 +199,13 @@
       "overlapping_attendance_detail": "本次辅导与 {session} 时段重叠。",
       "unusual_duration": "填写的辅导时长异常偏长（超过 135 分钟，即常规 45 分钟辅导的 3 倍）。",
       "roster_mismatch": "提交的学习伙伴名单与当前在册名单不一致。"
-    }
+    },
+    "useNewSlot": "改用新时段",
+    "useNewSlotTitle": "将本次辅导改用新时段",
+    "useNewSlotCurrent": "当前安排",
+    "useNewSlotNext": "新时段",
+    "useNewSlotHelp": "此操作会将本次辅导移至你的新常规时段，并通知学习伙伴。",
+    "useNewSlotConfirm": "确认改用新时段"
   },
   "nextRecruitment": {
     "savedForTarget": "已为 {name} 保存开放时间。",
@@ -375,7 +381,8 @@
     "awaiting": "待安排时间",
     "noLinkedSlot": "未关联预设时段",
     "retained": "清除预设时段后，已约定的星期和时间仍会保留。",
-    "actualTimesRequired": "此配对尚未排定常规时间，请填写本次辅导的实际起止时间。"
+    "actualTimesRequired": "此配对尚未排定常规时间，请填写本次辅导的实际起止时间。",
+    "takesEffectOn": "自{date}起生效"
   },
   "tutorDetails": {
     "open": "查看用户详情",
@@ -2571,7 +2578,8 @@
       "interviewSection": "面试",
       "meetingSection": "会议",
       "qualificationSection": "资格申请",
-      "compactHelp": "在此查看待办事项。各项申请独立审核和保存。"
+      "compactHelp": "在此查看待办事项。各项申请独立审核和保存。",
+      "confirmScheduleEffective": "将{subject}更改为“{slot}”？{date}前已安排的辅导保持不变，新时段将自{date}起生效。你可以在日程中将符合条件的近期辅导改用新时段。"
     },
     "activate": {
       "title": "确认你的参与",
@@ -4781,6 +4789,7 @@
         "roomNeedsAssignment": "需要分配教室",
         "roomVersion": "教室分配版本",
         "scheduleConfirmed": "辅导时间已确认",
+        "scheduleEffectiveFrom": "排课生效日期",
         "schoolDeparture": "离校状态",
         "schoolYear": "学年",
         "secondaryEmailBindingEnabled": "备用邮箱绑定已启用",

@@ -14,6 +14,7 @@ type PlannedTutorWrite = TutorPlannedSchedule & {
   id?: string;
   excludePairingIds?: readonly string[];
   tuteeIds?: readonly string[];
+  effectiveFrom?: string | null;
 };
 
 /** Scheduling shares the existing period → tutor (when needed) → planned-room
@@ -60,6 +61,7 @@ export async function assertTutorScheduleAvailable(
     excludePairingIds: excluded,
     tuteeIds: schedule.tuteeIds,
     preservedPlanIds: schedule.preservedPlanIds,
+    effectiveFrom: schedule.effectiveFrom,
   });
 }
 

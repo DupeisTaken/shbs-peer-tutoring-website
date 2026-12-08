@@ -120,6 +120,7 @@ export async function evaluateOrdinaryCohorts(
         termId: true,
         groupId: true,
         scheduleConfirmed: true,
+        scheduleEffectiveFrom: true,
         dayOfWeek: true,
         startMin: true,
         roomId: true,
@@ -182,6 +183,16 @@ export async function evaluateOrdinaryCohorts(
           rows.every((row) => row.groupId === sharedGroupId) &&
           groupMemberCounts.get(sharedGroupId)?.size === rows.length &&
           rows.every((row) => groupMemberCounts.get(sharedGroupId)!.has(row.id));
+    // A cohort before its pairing's scheduleEffectiveFrom is an intentionally
+    // preserved pre-cutover session from the old slot; keep its live occupancy
+    // (participants and room) until that date passes.
+    const preCutoverPreserved =
+      rows.length === mapped.length &&
+      rows.every(
+        (row) =>
+          row.scheduleEffectiveFrom !== null &&
+          cohort.date < row.scheduleEffectiveFrom,
+      );
     const scheduleLive =
       day.isSchoolDay &&
       rows.length === mapped.length &&
@@ -194,8 +205,9 @@ export async function evaluateOrdinaryCohorts(
           row.tutor.status === "ACTIVE" &&
           row.termId === cohort.plan.termId &&
           (expectedTutorId === undefined || row.tutorId === expectedTutorId) &&
-          row.dayOfWeek === day.effectiveTimetableWeekday &&
-          row.startMin === cohort.startMin,
+          (preCutoverPreserved ||
+            (row.dayOfWeek === day.effectiveTimetableWeekday &&
+              row.startMin === cohort.startMin)),
       ) &&
       rows.some((row) => row.tutees.length > 0);
 
@@ -214,7 +226,9 @@ export async function evaluateOrdinaryCohorts(
     }
 
     const roomLive =
-      scheduleLive && rows.every((row) => row.roomId === cohort.roomId);
+      scheduleLive &&
+      (preCutoverPreserved ||
+        rows.every((row) => row.roomId === cohort.roomId));
 
     result.set(cohort.id, {
       scheduleLive,
@@ -234,6 +248,7 @@ type RoomSchedule = {
   endMin: number;
   excludePairingIds?: readonly string[];
   excludePairingId?: string;
+  effectiveFrom?: string | null;
 };
 
 /** Caller owns planned-room-schedule. This module never imports the allocator or
@@ -304,6 +319,7 @@ export async function datedUnavailableRooms(
       day.effectiveTimetableWeekday === schedule.dayOfWeek &&
       start < schedule.startMin + 45 &&
       end > schedule.startMin &&
+      (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
       (!term.startDate ||
         date >= (termStart ??= programDateKey(term.startDate, timeZone))) &&
       (!term.endDate ||

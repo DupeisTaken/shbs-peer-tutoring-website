@@ -199,7 +199,13 @@
       "overlapping_attendance_detail": "Diese Sitzung überschneidet sich mit {session}.",
       "unusual_duration": "Die angegebene Dauer ist ungewöhnlich lang (über 135 Minuten, das 3-Fache einer regulären 45-Minuten-Sitzung).",
       "roster_mismatch": "Die eingereichte Teilnehmerliste weicht von der aktuellen aktiven Liste ab."
-    }
+    },
+    "useNewSlot": "Neuen Termin nutzen",
+    "useNewSlotTitle": "Sitzung auf neuen Termin verschieben",
+    "useNewSlotCurrent": "Aktuelle Sitzung",
+    "useNewSlotNext": "Neuer Termin",
+    "useNewSlotHelp": "Dadurch wird diese Sitzung auf deinen neuen wöchentlichen Termin verschoben und die Lernenden werden benachrichtigt.",
+    "useNewSlotConfirm": "Auf neuen Termin verschieben"
   },
   "nextRecruitment": {
     "savedForTarget": "Öffnung für {name} gespeichert.",
@@ -375,7 +381,8 @@
     "awaiting": "Termin noch offen",
     "noLinkedSlot": "Kein Katalogzeitfenster verknüpft",
     "retained": "Beim Entfernen der Zeitfensterverknüpfung bleiben der vereinbarte Wochentag und die Uhrzeiten erhalten.",
-    "actualTimesRequired": "Für diese Zuweisung steht der Termin noch aus. Geben Sie die tatsächliche Start- und Endzeit für diesen Anwesenheitseintrag ein."
+    "actualTimesRequired": "Für diese Zuweisung steht der Termin noch aus. Geben Sie die tatsächliche Start- und Endzeit für diesen Anwesenheitseintrag ein.",
+    "takesEffectOn": "Ab {date}"
   },
   "tutorDetails": {
     "open": "Benutzerdetails anzeigen",
@@ -2571,7 +2578,8 @@
       "interviewSection": "Interviews",
       "meetingSection": "Besprechungen",
       "qualificationSection": "Qualifikationen",
-      "compactHelp": "Prüfen Sie hier offene Aufgaben. Jede Anfrage wird separat geprüft und gespeichert."
+      "compactHelp": "Prüfen Sie hier offene Aufgaben. Jede Anfrage wird separat geprüft und gespeichert.",
+      "confirmScheduleEffective": "„{subject}“ auf „{slot}“ ändern? Bestehende Sitzungen vor {date} bleiben wie geplant, und der neue Termin gilt ab {date}. Berechtigte kommende Sitzungen können im Zeitplan verschoben werden."
     },
     "activate": {
       "title": "Bestätigen Sie Ihre Verfügbarkeit",
@@ -4781,6 +4789,7 @@
         "roomNeedsAssignment": "Raumzuweisung erforderlich",
         "roomVersion": "Version der Raumzuweisung",
         "scheduleConfirmed": "Zeitplan bestätigt",
+        "scheduleEffectiveFrom": "Gültigkeitsdatum des Zeitplans",
         "schoolDeparture": "Schulabgang",
         "schoolYear": "Schuljahr",
         "secondaryEmailBindingEnabled": "Verknüpfung weiterer E-Mail-Adressen aktiviert",

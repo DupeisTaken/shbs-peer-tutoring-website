@@ -199,7 +199,13 @@
       "overlapping_attendance_detail": "このセッションは {session} と重複しています。",
       "unusual_duration": "入力されたセッション時間が異常に長くなっています（135分超、通常の45分セッションの3倍）。",
       "roster_mismatch": "提出された受講生リストが現在の在籍名簿と異なります。"
-    }
+    },
+    "useNewSlot": "新しい時間帯に変更",
+    "useNewSlotTitle": "セッションを新しい時間帯に移動",
+    "useNewSlotCurrent": "現在の予定",
+    "useNewSlotNext": "新しい時間帯",
+    "useNewSlotHelp": "このセッションを新しい定期時間帯に移動し、学習パートナーに通知します。",
+    "useNewSlotConfirm": "新しい時間帯に移動"
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -375,7 +381,8 @@
     "awaiting": "日程調整待ち",
     "noLinkedSlot": "登録時間枠の紐付けなし",
     "retained": "登録時間枠の紐付けを解除しても、確定済みの曜日と時刻は保持されます。",
-    "actualTimesRequired": "この担当割り当ては日程調整待ちです。今回の出席記録には実際の開始時刻と終了時刻を入力してください。"
+    "actualTimesRequired": "この担当割り当ては日程調整待ちです。今回の出席記録には実際の開始時刻と終了時刻を入力してください。",
+    "takesEffectOn": "{date}から適用"
   },
   "tutorDetails": {
     "open": "ユーザー詳細を表示",
@@ -2571,7 +2578,8 @@
       "interviewSection": "面接",
       "meetingSection": "ミーティング",
       "qualificationSection": "資格",
-      "compactHelp": "ここで未完了の作業を確認できます。各申請は個別に確認・保存されます。"
+      "compactHelp": "ここで未完了の作業を確認できます。各申請は個別に確認・保存されます。",
+      "confirmScheduleEffective": "{subject}を「{slot}」に変更しますか？{date}より前の予定セッションはそのまま維持され、新しい時間帯は{date}から適用されます。対象の予定セッションはスケジュールから移動できます。"
     },
     "activate": {
       "title": "参加状況の確認",
@@ -4781,6 +4789,7 @@
         "roomNeedsAssignment": "教室の割当てが必要",
         "roomVersion": "教室割当てのバージョン",
         "scheduleConfirmed": "日程確認済み",
+        "scheduleEffectiveFrom": "スケジュール適用開始日",
         "schoolDeparture": "学校からの離籍",
         "schoolYear": "学年度",
         "secondaryEmailBindingEnabled": "予備メールアドレスの登録を有効化",

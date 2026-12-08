@@ -27,8 +27,22 @@ import { useLocale, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
+import { programDateKey } from "~/lib/program-time";
+import { nextRecurringEffectiveDate } from "~/lib/session-planning";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
+
+function formatCalendarDate(date: string, locale: string) {
+  const parsed = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime())) return date;
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(parsed);
+}
 
 /**
  * Unified tutor pairings page: every pairing starts as its own 1-assignment
@@ -179,15 +193,32 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
       version: slotDrafts[p.id]?.version ?? p.roomVersion,
     };
     const slot = availability.data?.slots.find((s) => s.id === slotId);
+    const slotLabel = slot
+      ? `${slot.label} · ${formatWeekday(slot.dayOfWeek, locale)} ${minToHm(slot.startMin)}–${minToHm(slot.endMin)}`
+      : t("scheduling.noLinkedSlot");
+    const changingConfirmedSchedule =
+      slotId !== null &&
+      !!slot &&
+      p.scheduleConfirmed &&
+      (slot.dayOfWeek !== p.dayOfWeek ||
+        slot.startMin !== p.startMin ||
+        slot.endMin !== p.endMin);
+    const effectiveDate =
+      availability.data?.nextEffectiveDate ??
+      nextRecurringEffectiveDate(new Date(), DEFAULT_TIME_ZONE);
     if (
       !(await confirm({
         title: t("tutor.tasks.changeSchedule"),
-        message: t("tutor.tasks.confirmSchedule", {
-          subject: scheduleSubjects(p.id) ?? p.subject,
-          slot: slot
-            ? `${slot.label} · ${formatWeekday(slot.dayOfWeek, locale)} ${minToHm(slot.startMin)}–${minToHm(slot.endMin)}`
-            : t("scheduling.noLinkedSlot"),
-        }),
+        message: changingConfirmedSchedule
+          ? t("tutor.tasks.confirmScheduleEffective", {
+              subject: scheduleSubjects(p.id) ?? p.subject,
+              slot: slotLabel,
+              date: formatCalendarDate(effectiveDate, locale),
+            })
+          : t("tutor.tasks.confirmSchedule", {
+              subject: scheduleSubjects(p.id) ?? p.subject,
+              slot: slotLabel,
+            }),
         confirmLabel: t("common.save"),
         cancelLabel: t("common.cancel"),
       }))
@@ -231,6 +262,9 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
   const feedback = lastAction === "slot" ? setSlot : null;
 
   const slots = availability.data?.slots ?? [];
+  const programToday =
+    availability.data?.programToday ??
+    programDateKey(new Date(), DEFAULT_TIME_ZONE);
   // Pending removal requests keyed by `${pairingId}:${tuteeId}` for quick lookup.
   const pendingByKey = new Map(
     (removalRequests.data ?? []).map((r) => [`${r.pairingId}:${r.tuteeId}`, r]),
@@ -580,6 +614,18 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
                         t("scheduling.awaiting"),
                         locale,
                       )}
+                      {primary.scheduleConfirmed &&
+                        primary.scheduleEffectiveFrom &&
+                        primary.scheduleEffectiveFrom > programToday && (
+                          <span className="mt-1 block text-xs font-normal text-slate-600">
+                            {t("scheduling.takesEffectOn", {
+                              date: formatCalendarDate(
+                                primary.scheduleEffectiveFrom,
+                                locale,
+                              ),
+                            })}
+                          </span>
+                        )}
                     </dd>
                   </div>
                   <div className="min-w-0">

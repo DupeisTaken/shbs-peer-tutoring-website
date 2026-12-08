@@ -46,7 +46,9 @@ import {
   readCurrentSessionReminderCohort,
   assertSessionPlanningWeeklyAvailable,
   releaseSessionLegacyParticipation,
+  applyNewSessionSchedule,
 } from ".";
+import { createCaller } from "~/server/api/root";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const admin = { id: "planning-admin-user" };
@@ -4739,5 +4741,209 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
     await expect(
       refreshTutorSessionPlanning(db, tutor, now),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("applies the end-of-week cutoff for confirmed slot changes, keeps Dora-style agreed reschedules protected, and supports Use New Slot on unmoved kept sessions", async () => {
+    const tutorCaller = createCaller({
+      db,
+      headers: new Headers(),
+      session: {
+        user: {
+          id: tutor.id,
+          name: "Planning Tutor",
+        },
+        role: "TUTOR",
+        tutorId: tutor.tutorId,
+        expires: "2099-01-01T00:00:00.000Z",
+      },
+    });
+
+    // Create Room 7 and enable AUTO room allocation on planning-pairing so we also verify
+    // datedUnavailableRooms ignores the pre-cutover Thu Oct 29 booking on planning-room-a.
+    await db.room.create({
+      data: { id: "planning-room-a", name: "Room 7" },
+    });
+    await db.pairing.update({
+      where: { id: "planning-pairing" },
+      data: { roomMode: "AUTO", roomId: "planning-room-a" },
+    });
+
+    const thuSlot = await db.timeSlot.create({
+      data: { label: "Thu Block T", dayOfWeek: 4, startMin: 970, endMin: 1015, active: true },
+    });
+    const monSlot = await db.timeSlot.create({
+      data: { label: "Mon Block A", dayOfWeek: 1, startMin: 900, endMin: 945, active: true },
+    });
+
+    // 1) Dora/Kiki scenario: Mon Oct 26 is explicitly rescheduled to Thu Oct 29 16:05–16:50.
+    // Switching recurring Mon -> Thu Block T on Mon Oct 26 sets scheduleEffectiveFrom = 2026-11-02,
+    // succeeds, retains planning-room-a, keeps Thu Oct 29 untouched (and ineligible for Use New Slot),
+    // cancels Mon Nov 2, and publishes Thu Nov 5.
+    const monOct26 = await db.sessionPlanCohort.findFirstOrThrow({
+      where: { date: "2026-10-26", plan: { tutorId: tutor.tutorId } },
+    });
+    const rescheduleReq = await proposeSession(db, tutor, {
+      cohortId: monOct26.id,
+      expectedVersion: monOct26.version,
+      clientKey: randomUUID(),
+      scope: "ALL",
+      kind: "RESCHEDULE",
+      date: "2026-10-29",
+      startMin: 965,
+      roomId: "planning-room-a",
+      online: false,
+    });
+    const offer = (await current(rescheduleReq.id)).offer;
+    for (const learner of [one, two]) {
+      const req = await read(rescheduleReq.id);
+      await respondSession(db, learner, {
+        requestId: req.id,
+        expectedVersion: req.version,
+        offerId: offer.id,
+        decision: "ACCEPT",
+        clientKey: randomUUID(),
+      });
+    }
+    const movedPairing = await tutorCaller.tutor.setPairingSlot({
+      pairingId: "planning-pairing",
+      slotId: thuSlot.id,
+    });
+    expect(movedPairing.scheduleEffectiveFrom).toBe("2026-11-02");
+    expect(movedPairing.roomId).toBe("planning-room-a");
+
+    await ensureSessionPlanningWindow(db, now, { force: true });
+    const afterDoraMove = await readSessionAgenda(db, tutor, "tutor", now, {
+      includeRecurringSchedule: true,
+    });
+    const agreedThu = afterDoraMove.cohorts.find(
+      (c) => c.id === monOct26.id && c.status === "SCHEDULED",
+    );
+    expect(agreedThu).toMatchObject({
+      date: "2026-10-29",
+      startMin: 965,
+      rescheduled: true,
+    });
+    expect(agreedThu?.newScheduleMove).toBeUndefined();
+    expect(
+      afterDoraMove.cohorts.some(
+        (c) => c.date === "2026-11-02" && c.status === "SCHEDULED",
+      ),
+    ).toBe(false);
+    expect(
+      afterDoraMove.cohorts.some(
+        (c) =>
+          c.date === "2026-11-05" &&
+          c.startMin === 970 &&
+          c.roomId === "planning-room-a" &&
+          c.status === "SCHEDULED",
+      ),
+    ).toBe(true);
+    await expect(
+      applyNewSessionSchedule(
+        db,
+        tutor,
+        {
+          cohortId: monOct26.id,
+          expectedVersion: agreedThu!.version,
+          clientKey: randomUUID(),
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // 2) First-time confirmation (scheduleConfirmed = false) skips the cutoff.
+    const unconfirmed = await db.pairing.create({
+      data: {
+        subject: "Chemistry",
+        tutorId: tutor.tutorId,
+        termId: "planning-term",
+        dayOfWeek: 2,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: false,
+        roomMode: "AUTO",
+        tutees: { create: [{ tuteeId: "planning-one" }] },
+      },
+    });
+    const wedSlot = await db.timeSlot.create({
+      data: { label: "Wed Block C", dayOfWeek: 3, startMin: 1090, endMin: 1135, active: true },
+    });
+    const firstConfirmed = await tutorCaller.tutor.setPairingSlot({
+      pairingId: unconfirmed.id,
+      slotId: wedSlot.id,
+    });
+    expect(firstConfirmed.scheduleEffectiveFrom).toBeNull();
+
+    // 3) Switching confirmed Wed -> Tue BEFORE agenda refresh materializes Wed Oct 28,
+    // keeps it scheduled, exposes Use New Slot on tutor agenda, and applyNewSessionSchedule
+    // moves Wed Oct 28 -> Tue Oct 27 cleanly (idempotent on clientKey).
+    const tueSlot = await db.timeSlot.create({
+      data: { label: "Tue Block B", dayOfWeek: 2, startMin: 1040, endMin: 1085, active: true },
+    });
+    const switchedToTue = await tutorCaller.tutor.setPairingSlot({
+      pairingId: unconfirmed.id,
+      slotId: tueSlot.id,
+    });
+    expect(switchedToTue.scheduleEffectiveFrom).toBe("2026-11-02");
+    await ensureSessionPlanningWindow(db, now, { force: true });
+
+    const agendaBeforeApply = await readSessionAgenda(db, tutor, "tutor", now, {
+      includeRecurringSchedule: true,
+    });
+    const keptWed = agendaBeforeApply.cohorts.find(
+      (c) =>
+        c.primaryPairingId === unconfirmed.id &&
+        c.date === "2026-10-28" &&
+        c.status === "SCHEDULED",
+    );
+    expect(keptWed?.newScheduleMove).toMatchObject({
+      date: "2026-10-27",
+      startMin: 1040,
+      endMin: 1085,
+    });
+
+    const applyKey = randomUUID();
+    const applied = await applyNewSessionSchedule(
+      db,
+      tutor,
+      { cohortId: keptWed!.id, expectedVersion: keptWed!.version, clientKey: applyKey },
+      now,
+    );
+    expect(applied).toMatchObject({
+      cohortId: keptWed!.id,
+      date: "2026-10-27",
+      startMin: 1040,
+      endMin: 1085,
+    });
+    // Idempotent retry with same clientKey returns the exact receipt.
+    expect(
+      await applyNewSessionSchedule(
+        db,
+        tutor,
+        { cohortId: keptWed!.id, expectedVersion: keptWed!.version, clientKey: applyKey },
+        now,
+      ),
+    ).toEqual(applied);
+
+    const agendaAfterApply = await readSessionAgenda(db, tutor, "tutor", now, {
+      includeRecurringSchedule: true,
+    });
+    expect(
+      agendaAfterApply.cohorts.find((c) => c.id === keptWed!.id)?.newScheduleMove,
+    ).toBeUndefined();
+
+    // 4) Short-week cutoff: closing Thu Oct 29 & Fri Oct 30 shifts cutoff to Wed Oct 28 22:00.
+    // Editing at Wed Oct 28 22:00 GMT+8 sets scheduleEffectiveFrom = 2026-11-09.
+    await saveSchoolCalendarHoliday(
+      db,
+      { from: "2026-10-29", to: "2026-10-30", note: "Break", expectedVersions: [] },
+      admin.id,
+    );
+    vi.setSystemTime(new Date("2026-10-28T14:00:00Z"));
+    const afterCutoff = await tutorCaller.tutor.setPairingSlot({
+      pairingId: unconfirmed.id,
+      slotId: monSlot.id,
+    });
+    expect(afterCutoff.scheduleEffectiveFrom).toBe("2026-11-09");
   });
 });
