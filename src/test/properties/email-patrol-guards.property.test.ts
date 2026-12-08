@@ -1,0 +1,1990 @@
+import { createTRPCReact } from "@trpc/react-query";
+import { TRPCError } from "@trpc/server";
+import * as fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import type { EmailLocale } from "~/lib/email-locale";
+import { notificationEvents } from "~/lib/notification-events";
+import {
+  notificationAttendanceStatus,
+  notificationCard,
+  notificationInstant,
+  notificationLabel,
+  notificationList,
+  notificationSchedule,
+} from "~/lib/notification-facts";
+import { roomBlockReview } from "~/lib/room-block-review";
+import {
+  trpcProcedureKey,
+  trpcQueryKey,
+  trpcRouterPredicate,
+} from "~/lib/trpc-query-key";
+import type { AppRouter } from "~/server/api/root";
+import {
+  UsernameSnapshotConflict,
+  isSerializationFailure,
+  retryUsernameSnapshot,
+} from "~/server/auth/username-snapshot";
+import { assertObservedTimes } from "~/server/crew/observation-time";
+import {
+  PATROL_CREDIT_INTERVAL_MS,
+  isRecentPatrol,
+  patrolEvidenceWindows,
+} from "~/server/crew/patrol-credit";
+import {
+  codeEmailCopy,
+  invitationEmailCopy,
+} from "~/server/email/direct-email-copy";
+import {
+  notificationEmailContent,
+  notificationEmailCopy,
+} from "~/server/email/notification-copy";
+import {
+  accountChangeDetail,
+  detailedEmailEvents,
+  notificationEmailDetail,
+} from "~/server/email/notification-policy";
+import { requestNoticeEmailCopy } from "~/server/email/request-notice-copy";
+import {
+  historyInvitationScope,
+  invitationPurpose,
+} from "~/server/email/required-notice-details";
+import { renderEmail } from "~/server/email/template";
+import {
+  validateReceiptGuardMetadata,
+  type ReceiptGuardMetadata,
+} from "~/server/recovery/receipt-guard-metadata";
+import { receiptGuardFixture } from "~/server/recovery/receipt-guard-metadata.test-fixtures";
+import {
+  PROP_RUNS,
+  boundedDateArb,
+  ianaTimeZoneArb,
+  isoDateKeyArb,
+  permuteWithKeys,
+  prototypeKeyArb,
+  safeIdArb,
+} from "./helpers";
+
+const emailLocaleArb: fc.Arbitrary<EmailLocale> = fc.constantFrom("en", "zh");
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&#39;";
+    }
+  });
+}
+
+function cloneReceiptMetadata(
+  meta: ReceiptGuardMetadata,
+): ReceiptGuardMetadata {
+  return {
+    columns: meta.columns.map((row) => ({ ...row })),
+    constraints: meta.constraints.map((row) => ({
+      ...row,
+      ...(Array.isArray(row.key_columns)
+        ? { key_columns: [...(row.key_columns as unknown[])] }
+        : {}),
+      ...(Array.isArray(row.index_opclasses)
+        ? { index_opclasses: [...(row.index_opclasses as unknown[])] }
+        : {}),
+      ...(Array.isArray(row.index_collations)
+        ? { index_collations: [...(row.index_collations as unknown[])] }
+        : {}),
+    })),
+    triggers: meta.triggers.map((row) => ({ ...row })),
+  };
+}
+
+function traverseTrpcProxy(root: unknown, path: readonly string[]): unknown {
+  let current: unknown = root;
+  for (const segment of path) {
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+describe("Cluster 1: Email HTML escaping, URL/credential guard & code-box tinting (#451 abff79277, #192/#193 02e39c3ec / 24ef7130e)", () => {
+  const htmlHazardCharArb = fc.constantFrom(
+    ..."abc123&<>\"'/= ".split(""),
+  );
+  const singleLineHazardArb = fc
+    .string({ unit: htmlHazardCharArb, minLength: 1, maxLength: 18 })
+    .map((mid) => `x${mid}<script data-q="1">'&'</script>y`);
+
+  it("escapes & < > \" ' across all string fields with zero raw script tags or attribute breakouts", () => {
+    fc.assert(
+      fc.property(
+        singleLineHazardArb,
+        singleLineHazardArb,
+        singleLineHazardArb,
+        singleLineHazardArb,
+        singleLineHazardArb,
+        singleLineHazardArb,
+        singleLineHazardArb,
+        singleLineHazardArb,
+        safeIdArb(1, 12),
+        emailLocaleArb,
+        (
+          brand,
+          subject,
+          body,
+          eyebrow,
+          preview,
+          code,
+          actionLabel,
+          unsubLabel,
+          slug,
+          locale,
+        ) => {
+          const actionUrl = `https://example.com/act/${slug}?a=1&b="x"&c='y'`;
+          const unsubscribeUrl = `https://example.com/unsub/${slug}?k=1&v="z"`;
+          const iconUrl = `https://example.com/icon/${slug}.png?v=1&t='2'`;
+
+          const html = renderEmail({
+            brand,
+            subject,
+            text: `fallback ${body}`,
+            iconUrl,
+            presentation: {
+              locale,
+              body,
+              eyebrow,
+              preview,
+              code,
+              codePurpose: "verification",
+              action: { label: actionLabel, url: actionUrl },
+              unsubscribeUrl,
+              unsubscribeLabel: unsubLabel,
+            },
+          });
+
+          expect(/<script/i.test(html)).toBe(false);
+          expect(html).toContain(escapeHtml(brand));
+          expect(html).toContain(escapeHtml(subject));
+          expect(html).toContain(escapeHtml(body));
+          expect(html).toContain(escapeHtml(eyebrow));
+          expect(html).toContain(escapeHtml(preview));
+          expect(html).toContain(escapeHtml(code));
+          expect(html).toContain(escapeHtml(actionLabel));
+          expect(html).toContain(escapeHtml(unsubLabel));
+          expect(html).toContain(`href="${escapeHtml(actionUrl)}"`);
+          expect(html).toContain(`href="${escapeHtml(unsubscribeUrl)}"`);
+          expect(html).toContain(`src="${escapeHtml(iconUrl)}"`);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("rejects non-HTTP(S) schemes on action.url, unsubscribeUrl, and iconUrl, plus credential-bearing unsubscribeUrl/iconUrl", () => {
+    const badSchemeArb = fc.constantFrom(
+      "javascript:alert(1)",
+      "data:text/html,<script>1</script>",
+      "ftp://example.com/file",
+      "mailto:user@example.com",
+      "file:///etc/passwd",
+      "vbscript:msgbox(1)",
+      "//example.com/path",
+      "/relative/path",
+    );
+
+    fc.assert(
+      fc.property(
+        badSchemeArb,
+        safeIdArb(1, 10),
+        safeIdArb(1, 10),
+        safeIdArb(1, 12),
+        fc.constantFrom("http", "https"),
+        fc.constantFrom("both", "userOnly", "passOnly"),
+        (badScheme, user, pass, path, proto, credMode) => {
+          expect(() =>
+            renderEmail({
+              brand: "SHBS",
+              subject: "Test",
+              text: "Hello",
+              presentation: { action: { label: "Go", url: badScheme } },
+            }),
+          ).toThrow("Email actions require an HTTP(S) URL.");
+
+          expect(() =>
+            renderEmail({
+              brand: "SHBS",
+              subject: "Test",
+              text: "Hello",
+              presentation: { unsubscribeUrl: badScheme },
+            }),
+          ).toThrow(
+            "Email unsubscribe links require an absolute HTTP(S) URL without credentials.",
+          );
+
+          expect(() =>
+            renderEmail({
+              brand: "SHBS",
+              subject: "Test",
+              text: "Hello",
+              iconUrl: badScheme,
+            }),
+          ).toThrow(
+            "Email icons require an absolute HTTP(S) URL without credentials.",
+          );
+
+          const credPart =
+            credMode === "both"
+              ? `${user}:${pass}`
+              : credMode === "userOnly"
+                ? user
+                : `:${pass}`;
+          const credUrl = `${proto}://${credPart}@example.com/${path}`;
+
+          expect(() =>
+            renderEmail({
+              brand: "SHBS",
+              subject: "Test",
+              text: "Hello",
+              presentation: { unsubscribeUrl: credUrl },
+            }),
+          ).toThrow(
+            "Email unsubscribe links require an absolute HTTP(S) URL without credentials.",
+          );
+
+          expect(() =>
+            renderEmail({
+              brand: "SHBS",
+              subject: "Test",
+              text: "Hello",
+              iconUrl: credUrl,
+            }),
+          ).toThrow(
+            "Email icons require an absolute HTTP(S) URL without credentials.",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("deduplicates standalone paragraph matching action.url without corrupting embedded prose", () => {
+    const padArb = fc.string({
+      unit: fc.constantFrom(" ", "\t"),
+      maxLength: 6,
+    });
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        safeIdArb(1, 16),
+        safeIdArb(1, 16),
+        padArb,
+        padArb,
+        (slug, leadToken, trailToken, leftPad, rightPad) => {
+          const actionUrl = `https://example.com/invite/${slug}`;
+          const lead = `Lead ${leadToken}`;
+          const trail = `Trail ${trailToken}`;
+          const pPrefix =
+            '<p style="margin:0 0 20px;line-height:1.7;overflow-wrap:anywhere;word-break:break-word">';
+
+          const dedupedHtml = renderEmail({
+            brand: "SHBS",
+            subject: "Invite",
+            text: `${lead}\n\n${leftPad}${actionUrl}${rightPad}\n\n${trail}`,
+            presentation: {
+              action: { label: "Open", url: actionUrl },
+            },
+          });
+          expect(dedupedHtml).toContain(`${pPrefix}${escapeHtml(lead)}</p>`);
+          expect(dedupedHtml).toContain(`${pPrefix}${escapeHtml(trail)}</p>`);
+          expect(dedupedHtml).not.toContain(
+            `${pPrefix}${escapeHtml(actionUrl)}</p>`,
+          );
+
+          const embedded = `${lead} ${actionUrl} ${trail}`;
+          const embeddedHtml = renderEmail({
+            brand: "SHBS",
+            subject: "Invite",
+            text: embedded,
+            presentation: {
+              action: { label: "Open", url: actionUrl },
+            },
+          });
+          expect(embeddedHtml).toContain(
+            `${pPrefix}${escapeHtml(embedded)}</p>`,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("selects codeBackground strictly by codePurpose (invitation / verification / legacy) regardless of code shape", () => {
+    const purposeArb = fc.constantFrom(
+      "invitation" as const,
+      "verification" as const,
+      undefined,
+    );
+
+    fc.assert(
+      fc.property(
+        fc.oneof(safeIdArb(1, 16), fc.constant(""), fc.constant(undefined)),
+        purposeArb,
+        (code, codePurpose) => {
+          const html = renderEmail({
+            brand: "SHBS",
+            subject: "Code",
+            text: "Use your code.",
+            presentation: {
+              ...(code !== undefined ? { code } : {}),
+              ...(codePurpose !== undefined ? { codePurpose } : {}),
+            },
+          });
+
+          const expectedBg =
+            !code || !codePurpose
+              ? "#22272E"
+              : codePurpose === "invitation"
+                ? "#18342C"
+                : "#172F49";
+
+          expect(html).toContain(`.code{background:${expectedBg}!important;`);
+          if (code) {
+            expect(html).toContain(
+              `<div class="code" style="background:${expectedBg};`,
+            );
+          } else {
+            expect(html).not.toContain('<div class="code"');
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("never derives inbox preview from text, body, code, or subject when presentation.preview is absent or whitespace", () => {
+    const blankPreviewArb = fc.oneof(
+      fc.constant(undefined),
+      fc.string({
+        unit: fc.constantFrom(" ", "\t", "\n", "\r"),
+        maxLength: 8,
+      }),
+    );
+
+    fc.assert(
+      fc.property(
+        safeIdArb(6, 16),
+        safeIdArb(6, 16),
+        safeIdArb(6, 16),
+        safeIdArb(6, 16),
+        blankPreviewArb,
+        emailLocaleArb,
+        (subjSecret, textSecret, bodySecret, codeSecret, preview, locale) => {
+          const html = renderEmail({
+            brand: "SHBS",
+            subject: `SUBJ_${subjSecret}`,
+            text: `TEXT_${textSecret}`,
+            presentation: {
+              locale,
+              body: `BODY_${bodySecret}`,
+              code: `CODE_${codeSecret}`,
+              ...(preview !== undefined ? { preview } : {}),
+            },
+          });
+
+          const preheaderMatch =
+            /<div class="preheader"[^>]*>([^<]*)<\/div>/.exec(html);
+          expect(preheaderMatch).not.toBeNull();
+          const preheader = preheaderMatch?.[1] ?? "";
+
+          const expectedDefault =
+            locale === "zh"
+              ? "打开邮件查看详情和后续步骤。"
+              : "Open this email for details and next steps.";
+          expect(preheader).toBe(expectedDefault);
+          expect(preheader).not.toContain(subjSecret);
+          expect(preheader).not.toContain(textSecret);
+          expect(preheader).not.toContain(bodySecret);
+          expect(preheader).not.toContain(codeSecret);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 2: Request invalidity email non-leakage & appeal-link gating (#331 17abd7f99)", () => {
+  const requestKindArb = fc.constantFrom("application", "signup", "survey", null);
+
+  it("never leaks requestReason when unverified, and includes it in body/text only when verified", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 20),
+        boundedDateArb,
+        requestKindArb,
+        fc.constantFrom(true, false, null),
+        fc.oneof(boundedDateArb, fc.constant(null)),
+        fc.oneof(ianaTimeZoneArb, fc.constant(null)),
+        safeIdArb(6, 20),
+        fc.boolean(),
+        emailLocaleArb,
+        (
+          id,
+          createdAt,
+          requestKind,
+          requestInvalid,
+          requestSubmittedAt,
+          requestTimeZone,
+          reasonToken,
+          verified,
+          locale,
+        ) => {
+          const requestReason = `PRIVATE_REASON_${reasonToken}`;
+          const res = requestNoticeEmailCopy(
+            {
+              id,
+              createdAt,
+              requestKind,
+              requestInvalid,
+              requestSubmittedAt,
+              requestTimeZone,
+              requestReason,
+            },
+            verified,
+            "https://example.com/appeal/modern",
+            locale,
+          );
+
+          expect(res.presentation.preview).not.toContain(requestReason);
+          expect(res.subject).not.toContain(requestReason);
+
+          if (!verified) {
+            expect(res.text).not.toContain(requestReason);
+            expect(res.presentation.body).not.toContain(requestReason);
+          } else {
+            expect(res.text).toContain(requestReason);
+            expect(res.presentation.body).toContain(requestReason);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("never substitutes createdAt when requestSubmittedAt is null", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 20),
+        boundedDateArb,
+        requestKindArb,
+        fc.boolean(),
+        fc.oneof(ianaTimeZoneArb, fc.constant(null)),
+        fc.boolean(),
+        emailLocaleArb,
+        (
+          id,
+          createdAt,
+          requestKind,
+          requestInvalid,
+          requestTimeZone,
+          verified,
+          locale,
+        ) => {
+          const effectiveZone = requestTimeZone ?? "Asia/Shanghai";
+          const formattedCreatedAt = new Intl.DateTimeFormat(locale, {
+            dateStyle: "long",
+            timeStyle: "short",
+            timeZone: effectiveZone,
+          }).format(createdAt);
+
+          const res = requestNoticeEmailCopy(
+            {
+              id,
+              createdAt,
+              requestKind,
+              requestInvalid,
+              requestSubmittedAt: null,
+              requestTimeZone,
+              requestReason: null,
+            },
+            verified,
+            null,
+            locale,
+          );
+
+          const unavailableLabel =
+            locale === "zh"
+              ? "原始提交时间不可用"
+              : "Original submission time unavailable";
+          expect(res.presentation.body).toContain(unavailableLabel);
+          expect(res.text).toContain(unavailableLabel);
+          expect(res.presentation.body).not.toContain(formattedCreatedAt);
+          expect(res.text).not.toContain(formattedCreatedAt);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("gates survey invalidation appeal CTA strictly on modernAppealUrl and never falls back to legacy requestAppealUrl", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 20),
+        boundedDateArb,
+        fc.oneof(ianaTimeZoneArb, fc.constant(null)),
+        fc.boolean(),
+        fc.oneof(
+          fc.constant(undefined),
+          fc.constant(null),
+          fc.constant(""),
+          safeIdArb(4, 16).map((s) => `https://example.com/modern-appeal/${s}`),
+        ),
+        emailLocaleArb,
+        (
+          id,
+          createdAt,
+          requestTimeZone,
+          verified,
+          modernAppealUrl,
+          locale,
+        ) => {
+          const res = requestNoticeEmailCopy(
+            {
+              id,
+              createdAt,
+              requestKind: "survey",
+              requestInvalid: true,
+              requestSubmittedAt: createdAt,
+              requestTimeZone,
+              requestReason: null,
+            },
+            verified,
+            modernAppealUrl,
+            locale,
+          );
+
+          expect(res.presentation.action.url).not.toContain("/request-appeal");
+          expect(res.text).not.toContain("/request-appeal");
+
+          if (modernAppealUrl) {
+            expect(res.presentation.action.url).toBe(modernAppealUrl);
+            expect(res.presentation.action.label).toBe(
+              locale === "zh" ? "对此决定提出申诉" : "Appeal this decision",
+            );
+            expect(res.text.endsWith(`\n\n${modernAppealUrl}`)).toBe(true);
+          } else {
+            expect(
+              res.presentation.action.url.endsWith("/privacy#contact"),
+            ).toBe(true);
+            expect(res.presentation.action.label).toBe(
+              locale === "zh" ? "联系项目团队" : "Contact the program",
+            );
+            expect(res.presentation.body).toContain(
+              locale === "zh"
+                ? "此申诉链接不可用。"
+                : "This appeal link is unavailable.",
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 3: Notification email allowlist, copy & structured facts (#192/#193 02e39c3ec, #651 3d5dddf39)", () => {
+  const securityFields = [
+    "password",
+    "twoFactorEnabled",
+    "twoFactorDisabled",
+  ] as const;
+  const infoFields = [
+    "name",
+    "firstName",
+    "lastName",
+    "preferredName",
+    "username",
+    "alternativeNames",
+    "role",
+    "suspended",
+    "reinstated",
+    "tutorAccessRevoked",
+    "tutorAccessRestored",
+    "tuteeAdded",
+    "tuteeRemoved",
+    "translationEnabled",
+    "translationDisabled",
+    "crewStatus",
+  ] as const;
+
+  const detailedEventSet = new Set<string>(detailedEmailEvents);
+  const nonDetailedEvents = notificationEvents.filter(
+    (e) =>
+      !detailedEventSet.has(e) &&
+      e !== "security_changed" &&
+      e !== "information_changed",
+  );
+
+  it("accountChangeDetail accepts only allowlisted fields, ignores prototype keys, deduplicates, and rejects free-form text", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("security_changed", "information_changed"),
+        fc.array(fc.integer({ min: 0, max: 15 }), {
+          minLength: 0,
+          maxLength: 8,
+        }),
+        fc.array(
+          fc.oneof(
+            prototypeKeyArb,
+            safeIdArb(1, 12).map((s) => `unlisted_${s}`),
+          ),
+          { minLength: 1, maxLength: 6 },
+        ),
+        safeIdArb(6, 16),
+        (event, indices, hostileFields, secret) => {
+          const allowlist =
+            event === "security_changed" ? securityFields : infoFields;
+          const validPicks = indices.map(
+            (i) => allowlist[i % allowlist.length]!,
+          );
+          const uniqueValid = [...new Set(validPicks)];
+          const mixed = [...hostileFields, ...validPicks, ...validPicks];
+
+          const result = accountChangeDetail(event, {
+            changedFields: mixed,
+            emailDetail: { en: `FREE_${secret}`, zh: `自由_${secret}` },
+            inAppDetail: { en: `APP_${secret}`, zh: `应用_${secret}` },
+            body: `BODY_${secret}`,
+          });
+
+          const canonical = accountChangeDetail(event, {
+            changedFields: uniqueValid,
+          });
+          expect(result).toEqual(canonical);
+
+          if (uniqueValid.length === 0) {
+            expect(result).toBeUndefined();
+          } else {
+            expect(result).toBeDefined();
+            expect(result?.en).not.toContain(secret);
+            expect(result?.zh).not.toContain(secret);
+          }
+
+          // Without valid changedFields, both accountChangeDetail and notificationEmailDetail reject free-form text.
+          const hostileOnly = {
+            changedFields: hostileFields,
+            emailDetail: { en: `FREE_${secret}`, zh: `自由_${secret}` },
+            inAppDetail: { en: `APP_${secret}`, zh: `应用_${secret}` },
+          };
+          expect(accountChangeDetail(event, hostileOnly)).toBeUndefined();
+          expect(notificationEmailDetail(event, hostileOnly)).toBeUndefined();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("notificationEmailDetail returns undefined outside detailedEmailEvents and reads only structured emailDetail", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constantFrom(...nonDetailedEvents),
+          safeIdArb(1, 12).map((s) => `unknown_event_${s}`),
+        ),
+        fc.constantFrom(...detailedEmailEvents),
+        safeIdArb(4, 16),
+        safeIdArb(4, 16),
+        (nonDetailedEvent, detailedEvent, emailToken, inAppToken) => {
+          const validPair = {
+            emailDetail: {
+              en: `  Email ${emailToken}  `,
+              zh: `  邮件 ${emailToken}  `,
+            },
+            inAppDetail: {
+              en: `InApp ${inAppToken}`,
+              zh: `站内 ${inAppToken}`,
+            },
+          };
+
+          expect(
+            notificationEmailDetail(nonDetailedEvent, validPair),
+          ).toBeUndefined();
+
+          expect(notificationEmailDetail(detailedEvent, validPair)).toEqual({
+            en: `Email ${emailToken}`,
+            zh: `邮件 ${emailToken}`,
+          });
+
+          // Never reads inAppDetail when emailDetail is omitted or blank.
+          expect(
+            notificationEmailDetail(detailedEvent, {
+              inAppDetail: validPair.inAppDetail,
+              body: `Raw ${inAppToken}`,
+            }),
+          ).toBeUndefined();
+          expect(
+            notificationEmailDetail(detailedEvent, {
+              emailDetail: { en: "   ", zh: `邮件 ${emailToken}` },
+              inAppDetail: validPair.inAppDetail,
+            }),
+          ).toBeUndefined();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("notificationEmailContent keeps generic category preview free of user names/details/URLs, distinguishes requiredByProgram vs optional, and omits opt-out promises on security", () => {
+    const categoryArb = fc.constantFrom(
+      "security",
+      "messages",
+      "review",
+      "reminder",
+      "program",
+      "account",
+    );
+
+    fc.assert(
+      fc.property(
+        categoryArb,
+        fc.boolean(),
+        boundedDateArb,
+        ianaTimeZoneArb,
+        isoDateKeyArb,
+        safeIdArb(6, 14),
+        emailLocaleArb,
+        (
+          category,
+          requiredByProgram,
+          createdAt,
+          timeZone,
+          schoolDate,
+          secret,
+          locale,
+        ) => {
+          const link = `https://example.com/dest/${secret}`;
+          const unsubscribeUrl = `https://example.com/unsub/${secret}`;
+          const context = {
+            actorName: `ACTOR_${secret}`,
+            announcementTitle: `TITLE_${secret}`,
+            announcementAction: "published",
+            schoolDate,
+            isSchoolDay: true,
+            timetableWeekday: 2,
+            calendarRevision: 1,
+            timeZone,
+            emailDetail: { en: `DETAIL_${secret}`, zh: `详情_${secret}` },
+            inAppDetail: { en: `INAPP_${secret}`, zh: `站内_${secret}` },
+          };
+
+          const content = notificationEmailContent({
+            event:
+              category === "security"
+                ? "security_changed"
+                : category === "messages"
+                  ? "message_received"
+                  : "school_calendar_changed",
+            context,
+            createdAt,
+            timeZone,
+            category,
+            link,
+            ...(category === "security" ? {} : { unsubscribeUrl }),
+            locale,
+            requiredByProgram,
+          });
+
+          // Generic category preview never leaks actor names, details, calendar dates, or URLs.
+          expect(content.presentation.preview).not.toContain(secret);
+          expect(content.presentation.preview).not.toContain(schoolDate);
+          expect(content.presentation.preview).not.toContain(link);
+          expect(content.presentation.preview).not.toContain(unsubscribeUrl);
+
+          if (category === "security") {
+            expect(content.presentation.unsubscribeUrl).toBeUndefined();
+            expect(content.presentation.unsubscribeLabel).toBeUndefined();
+            expect(content.text).not.toContain("Unsubscribe");
+            expect(content.text).not.toContain("取消订阅");
+            expect(content.text).not.toContain("Manage email preferences");
+            expect(content.text).not.toContain("管理邮件偏好");
+            expect(content.presentation.body).not.toContain("optional emails");
+            expect(content.presentation.body).not.toContain("可选邮件");
+            expect(content.presentation.body).toContain(
+              locale === "zh"
+                ? "如果这不是你的操作，请尽快联系项目团队。"
+                : "If you didn't make this change, contact the program team right away.",
+            );
+          } else if (requiredByProgram) {
+            expect(content.presentation.unsubscribeLabel).toBe(
+              locale === "zh" ? "管理邮件偏好" : "Manage email preferences",
+            );
+            expect(content.presentation.body).toContain(
+              locale === "zh"
+                ? "此类别邮件为项目必发通知。"
+                : "This notification category is required by the program.",
+            );
+          } else {
+            expect(content.presentation.unsubscribeLabel).toBe(
+              locale === "zh" ? "取消订阅" : "Unsubscribe",
+            );
+            expect(content.presentation.body).not.toContain(
+              "required by the program",
+            );
+            expect(content.presentation.body).not.toContain("项目必发通知");
+          }
+
+          // Unknown legacy events stay generic in notificationEmailCopy without leaking raw context.
+          const legacyCopy = notificationEmailCopy(
+            `unknown_${secret}`,
+            { body: `RAW_${secret}`, emailDetail: context.emailDetail },
+            locale,
+          );
+          expect(legacyCopy.subject).not.toContain(secret);
+          expect(legacyCopy.description).not.toContain(secret);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("notification-facts helpers enforce bounding, deduplication, schedule, card, status, and instant invariants", () => {
+    const knownStatuses = [
+      "PRESENT",
+      "TUTOR_ABSENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    ] as const;
+
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.string({ maxLength: 140 }), fc.constant(null), fc.constant(undefined)),
+        fc.array(fc.string({ maxLength: 30 }), { minLength: 0, maxLength: 12 }),
+        fc.integer({ min: -2, max: 10 }),
+        fc.integer({ min: 0, max: 1439 }),
+        fc.integer({ min: 0, max: 1439 }),
+        fc.oneof(fc.constant("RED"), fc.constant("YELLOW"), safeIdArb(1, 10)),
+        fc.oneof(
+          fc.constantFrom(...knownStatuses),
+          prototypeKeyArb,
+          safeIdArb(1, 12).map((s) => `UNKNOWN_${s}`),
+        ),
+        boundedDateArb,
+        ianaTimeZoneArb,
+        emailLocaleArb,
+        (
+          rawLabel,
+          listValues,
+          dayOfWeek,
+          startMin,
+          endMin,
+          cardColor,
+          status,
+          instant,
+          timeZone,
+          locale,
+        ) => {
+          // notificationLabel
+          const label = notificationLabel(rawLabel);
+          expect(label.length).toBeGreaterThanOrEqual(1);
+          expect(label.length).toBeLessThanOrEqual(80);
+          expect(label).toBe(label.trim());
+          expect(/\s{2,}|[\r\n\t]/.test(label)).toBe(false);
+          expect(notificationLabel(label)).toBe(label);
+          if (!rawLabel?.trim()) {
+            expect(label).toBe("—");
+          }
+
+          // notificationList
+          const uniqueLabels = [...new Set(listValues.map(notificationLabel))];
+          const formattedList = notificationList(listValues);
+          const withDuplicates = notificationList([
+            ...listValues,
+            ...listValues,
+          ]);
+          expect(withDuplicates).toBe(formattedList);
+          if (uniqueLabels.length <= 4) {
+            expect(formattedList).toBe(uniqueLabels.join(", "));
+          } else {
+            expect(formattedList).toBe(
+              `${uniqueLabels.slice(0, 4).join(", ")} (+${uniqueLabels.length - 4})`,
+            );
+          }
+
+          // notificationSchedule
+          const schedule = notificationSchedule(
+            { dayOfWeek, startMin, endMin },
+            locale,
+          );
+          expect(/\d{2}:\d{2}–\d{2}:\d{2}$/.test(schedule)).toBe(true);
+          if (dayOfWeek < 1 || dayOfWeek > 7) {
+            expect(schedule.startsWith("— ")).toBe(true);
+          } else {
+            expect(schedule.startsWith("— ")).toBe(false);
+          }
+
+          // notificationCard
+          const card = notificationCard(cardColor, locale);
+          if (cardColor === "RED") {
+            expect(card).toBe(locale === "zh" ? "红卡" : "red card");
+          } else {
+            expect(card).toBe(locale === "zh" ? "黄卡" : "yellow card");
+          }
+
+          // notificationAttendanceStatus
+          const statusLabel = notificationAttendanceStatus(status, locale);
+          if ((knownStatuses as readonly string[]).includes(status)) {
+            expect(statusLabel).not.toBe("—");
+            expect(statusLabel.length).toBeGreaterThan(0);
+          } else {
+            expect(statusLabel).toBe("—");
+          }
+
+          // notificationInstant
+          const formattedInstant = notificationInstant(
+            instant,
+            timeZone,
+            locale,
+          );
+          expect(formattedInstant.endsWith(` (${timeZone})`)).toBe(true);
+          expect(/\d{2}:\d{2} \(/.test(formattedInstant)).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 4: PG16 vs PG18 receipt guard metadata validator (#881 6d071598d / c55875a73)", () => {
+  const pg16Base = receiptGuardFixture("TranslationIntentReceipt", false);
+  const pg18Base = receiptGuardFixture("TranslationIntentReceipt", true);
+  const canonicalPg16 = validateReceiptGuardMetadata(
+    "TranslationIntentReceipt",
+    cloneReceiptMetadata(pg16Base),
+  );
+  const rejectedCode = "UNREVIEWED_RECEIPT_GUARD_METADATA";
+
+  it("is permutation-invariant over columns & constraints and normalizes valid PG18 NOT NULL sets identically to PG16", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer(), {
+          minLength: pg16Base.columns.length,
+          maxLength: pg16Base.columns.length,
+        }),
+        fc.array(fc.integer(), {
+          minLength: pg18Base.constraints.length,
+          maxLength: pg18Base.constraints.length,
+        }),
+        (colKeys, conKeys) => {
+          const pg16 = cloneReceiptMetadata(pg16Base);
+          pg16.columns = permuteWithKeys(pg16.columns, colKeys);
+          pg16.constraints = permuteWithKeys(pg16.constraints, conKeys);
+          expect(
+            validateReceiptGuardMetadata("TranslationIntentReceipt", pg16),
+          ).toEqual(canonicalPg16);
+
+          const pg18 = cloneReceiptMetadata(pg18Base);
+          pg18.columns = permuteWithKeys(pg18.columns, colKeys);
+          pg18.constraints = permuteWithKeys(pg18.constraints, conKeys);
+          expect(
+            validateReceiptGuardMetadata("TranslationIntentReceipt", pg18),
+          ).toEqual(canonicalPg16);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("rejects partial, duplicate, extra, or mutated PG18 kind === 'n' NOT NULL rows", () => {
+    const nullableCols = [
+      "operation",
+      "mode",
+      "inputHash",
+      "draftId",
+      "cleared",
+    ] as const;
+
+    fc.assert(
+      fc.property(
+        fc
+          .array(fc.boolean(), { minLength: 5, maxLength: 5 })
+          .filter((mask) => {
+            const removed = mask.filter(Boolean).length;
+            return removed >= 1 && removed <= 4;
+          }),
+        fc.integer({ min: 0, max: 4 }),
+        fc.constantFrom(...nullableCols),
+        fc.constantFrom(
+          "name",
+          "validated",
+          "deferrable",
+          "deferred",
+          "local",
+          "inherited",
+          "no_inherit",
+          "builtin_dependencies_only",
+          "expression",
+          "index_valid",
+        ),
+        (removeMask, targetIdx, nullableCol, tamperKey) => {
+          // 1. Partial PG18 NOT NULL set (1..4 of 5 rows removed)
+          const partial = cloneReceiptMetadata(pg18Base);
+          let nSeen = 0;
+          partial.constraints = partial.constraints.filter((row) => {
+            if (row.kind !== "n") return true;
+            const drop = removeMask[nSeen] === true;
+            nSeen++;
+            return !drop;
+          });
+          expect(() =>
+            validateReceiptGuardMetadata("TranslationIntentReceipt", partial),
+          ).toThrow(rejectedCode);
+
+          // 2. Duplicate NOT NULL row
+          const duplicate = cloneReceiptMetadata(pg18Base);
+          const notNullRows = duplicate.constraints.filter(
+            (row) => row.kind === "n",
+          );
+          const chosen = notNullRows[targetIdx];
+          if (chosen) {
+            duplicate.constraints.push({ ...chosen });
+          }
+          expect(() =>
+            validateReceiptGuardMetadata("TranslationIntentReceipt", duplicate),
+          ).toThrow(rejectedCode);
+
+          // 3. Extra NOT NULL row for a nullable column
+          const extra = cloneReceiptMetadata(pg18Base);
+          const templateNotNull = extra.constraints.find(
+            (row) => row.kind === "n",
+          );
+          if (templateNotNull) {
+            extra.constraints.push({
+              ...templateNotNull,
+              name: `TranslationIntentReceipt_${nullableCol}_not_null`,
+              key_columns: [nullableCol],
+            });
+          }
+          expect(() =>
+            validateReceiptGuardMetadata("TranslationIntentReceipt", extra),
+          ).toThrow(rejectedCode);
+
+          // 4. Mutated property on a NOT NULL row
+          const mutated = cloneReceiptMetadata(pg18Base);
+          const mutatedNotNulls = mutated.constraints.filter(
+            (row) => row.kind === "n",
+          );
+          const target = mutatedNotNulls[targetIdx];
+          if (target) {
+            const badValues: Record<string, unknown> = {
+              name: "TranslationIntentReceipt_tampered_not_null",
+              validated: false,
+              deferrable: true,
+              deferred: true,
+              local: false,
+              inherited: 1,
+              no_inherit: true,
+              builtin_dependencies_only: false,
+              expression: "true",
+              index_valid: true,
+            };
+            target[tamperKey] = badValues[tamperKey];
+          }
+          expect(() =>
+            validateReceiptGuardMetadata("TranslationIntentReceipt", mutated),
+          ).toThrow(rejectedCode);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("preserves canonical output under harmless outer CHECK parentheses and rejects altered CHECK predicates or immutability triggers", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 4 }),
+        fc.integer({ min: 1, max: 4 }),
+        fc.constantFrom(
+          "enabled",
+          "type",
+          "security_definer",
+          "when_expression",
+          "body",
+          "missing",
+          "duplicate",
+        ),
+        (checkIdx, parenDepth, triggerTamper) => {
+          // Harmless outer parentheses keep canonical output identical
+          const wrapped = cloneReceiptMetadata(pg16Base);
+          const checkRows = wrapped.constraints.filter(
+            (row) => row.kind === "c",
+          );
+          const checkToWrap = checkRows[checkIdx];
+          if (checkToWrap && typeof checkToWrap.expression === "string") {
+            checkToWrap.expression = `${"(".repeat(parenDepth)}${checkToWrap.expression}${")".repeat(parenDepth)}`;
+          }
+          expect(
+            validateReceiptGuardMetadata("TranslationIntentReceipt", wrapped),
+          ).toEqual(canonicalPg16);
+
+          // Weakened CHECK predicate throws
+          const weakened = cloneReceiptMetadata(pg16Base);
+          const weakenedChecks = weakened.constraints.filter(
+            (row) => row.kind === "c",
+          );
+          const checkToWeaken = weakenedChecks[checkIdx];
+          if (checkToWeaken && typeof checkToWeaken.expression === "string") {
+            checkToWeaken.expression = `(${checkToWeaken.expression}) OR true`;
+          }
+          expect(() =>
+            validateReceiptGuardMetadata("TranslationIntentReceipt", weakened),
+          ).toThrow(rejectedCode);
+
+          // Tampered immutability trigger throws
+          const badTrigger = cloneReceiptMetadata(pg16Base);
+          const trigger = badTrigger.triggers[0];
+          if (triggerTamper === "missing") {
+            badTrigger.triggers = [];
+          } else if (triggerTamper === "duplicate" && trigger) {
+            badTrigger.triggers.push({ ...trigger });
+          } else if (trigger) {
+            const badTriggerValues: Record<string, unknown> = {
+              enabled: "D",
+              type: 19,
+              security_definer: true,
+              when_expression: "false",
+              body: "BEGIN RETURN OLD; END",
+            };
+            trigger[triggerTamper] = badTriggerValues[triggerTamper];
+          }
+          expect(() =>
+            validateReceiptGuardMetadata(
+              "TranslationIntentReceipt",
+              badTrigger,
+            ),
+          ).toThrow(rejectedCode);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 5: Patrol credit UTC bucketing, recency window & observation clock-skew guard (#240 d7b2594ea, #125 2fd3c601e)", () => {
+  it("patrolEvidenceWindows is permutation-invariant, strictly sorted, unique, 20-min UTC aligned, and encloses every observation", () => {
+    fc.assert(
+      fc.property(
+        fc.array(boundedDateArb, { minLength: 0, maxLength: 24 }),
+        fc.array(fc.integer(), { minLength: 24, maxLength: 24 }),
+        (dates, keys) => {
+          const observations = dates.map((observedAt) => ({ observedAt }));
+          const windows = patrolEvidenceWindows(observations);
+          const permutedWindows = patrolEvidenceWindows(
+            permuteWithKeys(observations, keys),
+          );
+
+          expect(permutedWindows).toEqual(windows);
+
+          if (observations.length === 0) {
+            expect(windows).toEqual([]);
+            return;
+          }
+
+          for (let i = 0; i < windows.length; i++) {
+            const current = windows[i];
+            if (!current) continue;
+            expect(current.getTime() % PATROL_CREDIT_INTERVAL_MS).toBe(0);
+            const next = windows[i + 1];
+            if (next) {
+              expect(current.getTime()).toBeLessThan(next.getTime());
+            }
+            const coversAtLeastOne = observations.some(
+              ({ observedAt }) =>
+                observedAt.getTime() >= current.getTime() &&
+                observedAt.getTime() <
+                  current.getTime() + PATROL_CREDIT_INTERVAL_MS,
+            );
+            expect(coversAtLeastOne).toBe(true);
+          }
+
+          for (const { observedAt } of observations) {
+            const covered = windows.some(
+              (w) =>
+                w.getTime() <= observedAt.getTime() &&
+                observedAt.getTime() < w.getTime() + PATROL_CREDIT_INTERVAL_MS,
+            );
+            expect(covered).toBe(true);
+          }
+
+          // Idempotent on emitted bucket boundaries.
+          expect(
+            patrolEvidenceWindows(windows.map((w) => ({ observedAt: w }))),
+          ).toEqual(windows);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isRecentPatrol returns false for [] and enforces exact inclusive [now - 20m, now + 60s] boundaries", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.array(
+          fc.integer({ min: -PATROL_CREDIT_INTERVAL_MS, max: 60_000 }),
+          { minLength: 1, maxLength: 12 },
+        ),
+        fc.integer({ min: 1, max: 600_000 }),
+        (now, inWindowOffsets, breachDelta) => {
+          const nowMs = now.getTime();
+          expect(isRecentPatrol([], now)).toBe(false);
+
+          // Exact inclusive endpoints always pass.
+          expect(
+            isRecentPatrol(
+              [
+                { observedAt: new Date(nowMs - PATROL_CREDIT_INTERVAL_MS) },
+                { observedAt: new Date(nowMs + 60_000) },
+                ...inWindowOffsets.map((offset) => ({
+                  observedAt: new Date(nowMs + offset),
+                })),
+              ],
+              now,
+            ),
+          ).toBe(true);
+
+          // 1ms (or more) past lower bound fails even when all other observations are in window.
+          expect(
+            isRecentPatrol(
+              [
+                ...inWindowOffsets.map((offset) => ({
+                  observedAt: new Date(nowMs + offset),
+                })),
+                {
+                  observedAt: new Date(
+                    nowMs - PATROL_CREDIT_INTERVAL_MS - breachDelta,
+                  ),
+                },
+              ],
+              now,
+            ),
+          ).toBe(false);
+
+          // 1ms (or more) past upper bound fails even when all other observations are in window.
+          expect(
+            isRecentPatrol(
+              [
+                { observedAt: new Date(nowMs + 60_000 + breachDelta) },
+                ...inWindowOffsets.map((offset) => ({
+                  observedAt: new Date(nowMs + offset),
+                })),
+              ],
+              now,
+            ),
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("assertObservedTimes accepts <= now + 60_000 (and omitted) and throws TRPCError(BAD_REQUEST) for any > now + 60_000", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.array(
+          fc.oneof(
+            fc.constant(undefined),
+            fc.integer({ min: -86_400_000, max: 60_000 }),
+          ),
+          { minLength: 0, maxLength: 10 },
+        ),
+        fc.integer({ min: 1, max: 86_400_000 }),
+        (now, validOffsets, futureExcess) => {
+          const nowMs = now.getTime();
+          const accepted = validOffsets.map((offset) =>
+            offset === undefined
+              ? {}
+              : { observedAt: new Date(nowMs + offset) },
+          );
+          accepted.push({ observedAt: new Date(nowMs + 60_000) });
+
+          expect(() => assertObservedTimes(accepted, now)).not.toThrow();
+
+          const rejected = [
+            ...accepted,
+            { observedAt: new Date(nowMs + 60_000 + futureExcess) },
+          ];
+          let thrown: unknown;
+          try {
+            assertObservedTimes(rejected, now);
+          } catch (error) {
+            thrown = error;
+          }
+          expect(thrown).toBeInstanceOf(TRPCError);
+          expect((thrown as TRPCError).code).toBe("BAD_REQUEST");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 6: Immutable room-block approval evidence projection (#67/#81 c567f4973 / 55c598b23)", () => {
+  const validPeriodArb = fc
+    .tuple(
+      fc.integer({ min: 1, max: 7 }),
+      fc.integer({ min: 0, max: 1439 }),
+      fc.oneof(
+        safeIdArb(1, 20),
+        fc.string({ unit: fc.constantFrom(" ", "\t", "\n"), maxLength: 6 }),
+        fc.constant(null),
+        fc.constant(undefined),
+      ),
+    )
+    .chain(([dayOfWeek, startMin, reason]) =>
+      fc.integer({ min: startMin + 1, max: 1440 }).map((endMin) => ({
+        dayOfWeek,
+        startMin,
+        endMin,
+        reason,
+      })),
+    );
+
+  const invalidPeriodArb = fc.oneof(
+    // Inverted or zero-length range
+    fc
+      .tuple(
+        fc.integer({ min: 1, max: 7 }),
+        fc.integer({ min: 0, max: 1440 }),
+        fc.integer({ min: 0, max: 1440 }),
+      )
+      .map(([dayOfWeek, a, b]) => ({
+        dayOfWeek,
+        startMin: Math.max(a, b),
+        endMin: Math.min(a, b),
+        reason: "valid",
+      })),
+    // Out-of-range weekday
+    fc.constantFrom(0, 8, -1, 1.5).map((dayOfWeek) => ({
+      dayOfWeek,
+      startMin: 60,
+      endMin: 120,
+      reason: "valid",
+    })),
+    // Out-of-bounds minutes
+    fc.constantFrom(
+      { dayOfWeek: 1, startMin: -1, endMin: 60, reason: "valid" },
+      { dayOfWeek: 1, startMin: 60, endMin: 1441, reason: "valid" },
+      { dayOfWeek: 1, startMin: 60.5, endMin: 120, reason: "valid" },
+    ),
+  );
+
+  it("returns null for non-room-block operations", () => {
+    const roomBlockOps = new Set([
+      "admin.createRoomUnavailability",
+      "admin.updateRoomUnavailability",
+      "admin.deleteRoomUnavailability",
+    ]);
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          prototypeKeyArb,
+          safeIdArb(1, 30).filter((op) => !roomBlockOps.has(op)),
+        ),
+        validPeriodArb,
+        (operation, period) => {
+          expect(roomBlockReview(operation, period, {})).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("projects create/update/delete cleanly without mutating inputs, normalizes blank reasons, rejects invalid periods, and prefers matching roomBlockContext", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 14),
+        safeIdArb(1, 14),
+        safeIdArb(1, 14),
+        safeIdArb(1, 16),
+        safeIdArb(1, 16),
+        validPeriodArb,
+        validPeriodArb,
+        invalidPeriodArb,
+        fc.boolean(),
+        (
+          blockId,
+          roomId,
+          otherRoomSuffix,
+          contextName,
+          fallbackName,
+          beforePeriod,
+          afterPeriod,
+          badPeriod,
+          wrapRecord,
+        ) => {
+          const otherRoomId = `${roomId}_other_${otherRoomSuffix}`;
+          const expectedReason = (value: string | null | undefined) =>
+            typeof value === "string" && value.trim() ? value : null;
+
+          const originalRow = {
+            id: blockId,
+            roomId,
+            ...beforePeriod,
+          };
+          const targetsWithContext = {
+            roomBlockContext: { id: roomId, name: contextName },
+            Room: [{ id: roomId, name: fallbackName }],
+            RoomUnavailability: [
+              wrapRecord ? { record: originalRow } : originalRow,
+            ],
+          };
+          const targetsWithMismatchedContext = {
+            roomBlockContext: { id: otherRoomId, name: contextName },
+            Room: [
+              wrapRecord
+                ? { record: { id: roomId, name: fallbackName } }
+                : { id: roomId, name: fallbackName },
+            ],
+            RoomUnavailability: [originalRow],
+          };
+
+          // create: before === null, prefers roomBlockContext matching roomId
+          const createPayload = { roomId, ...afterPeriod };
+          const createSnapshot = JSON.stringify({
+            createPayload,
+            targetsWithContext,
+          });
+          const created = roomBlockReview(
+            "admin.createRoomUnavailability",
+            createPayload,
+            targetsWithContext,
+          );
+          expect(
+            JSON.stringify({ createPayload, targetsWithContext }),
+          ).toBe(createSnapshot);
+          expect(created).toEqual({
+            kind: "create",
+            roomName: contextName,
+            before: null,
+            after: {
+              dayOfWeek: afterPeriod.dayOfWeek,
+              startMin: afterPeriod.startMin,
+              endMin: afterPeriod.endMin,
+              reason: expectedReason(afterPeriod.reason),
+            },
+          });
+
+          // delete: after === null, falls back to Room when roomBlockContext.id !== roomId
+          const deletePayload = { id: blockId };
+          const deleted = roomBlockReview(
+            "admin.deleteRoomUnavailability",
+            deletePayload,
+            targetsWithMismatchedContext,
+          );
+          expect(deleted).toEqual({
+            kind: "delete",
+            roomName: fallbackName,
+            before: {
+              dayOfWeek: beforePeriod.dayOfWeek,
+              startMin: beforePeriod.startMin,
+              endMin: beforePeriod.endMin,
+              reason: expectedReason(beforePeriod.reason),
+            },
+            after: null,
+          });
+
+          // update: extracts both before & after without mutating inputs
+          const updatePayload = { id: blockId, ...afterPeriod };
+          const updateSnapshot = JSON.stringify({
+            updatePayload,
+            targetsWithContext,
+          });
+          const updated = roomBlockReview(
+            "admin.updateRoomUnavailability",
+            updatePayload,
+            targetsWithContext,
+          );
+          expect(
+            JSON.stringify({ updatePayload, targetsWithContext }),
+          ).toBe(updateSnapshot);
+          expect(updated).toEqual({
+            kind: "update",
+            roomName: contextName,
+            before: {
+              dayOfWeek: beforePeriod.dayOfWeek,
+              startMin: beforePeriod.startMin,
+              endMin: beforePeriod.endMin,
+              reason: expectedReason(beforePeriod.reason),
+            },
+            after: {
+              dayOfWeek: afterPeriod.dayOfWeek,
+              startMin: afterPeriod.startMin,
+              endMin: afterPeriod.endMin,
+              reason: expectedReason(afterPeriod.reason),
+            },
+          });
+
+          // Invalid / inverted period projects to null
+          const invalidCreate = roomBlockReview(
+            "admin.createRoomUnavailability",
+            { roomId, ...badPeriod },
+            targetsWithContext,
+          );
+          expect(invalidCreate?.after).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 7: Serialization-failure detection & bounded username-snapshot retry (#943 9fb458ebf)", () => {
+  it("isSerializationFailure detects P2034 / 40001 at arbitrary nesting depth across cause, meta, and driverAdapterError, and returns false on primitives/unrelated errors", () => {
+    const wrapperKeyArb = fc.constantFrom(
+      "cause",
+      "meta",
+      "driverAdapterError",
+      "errorCause",
+    );
+    const leafArb = fc.constantFrom<Record<string, unknown>>(
+      { code: "P2034" },
+      { code: "40001" },
+      { originalCode: "40001" },
+    );
+
+    fc.assert(
+      fc.property(
+        leafArb,
+        fc.array(wrapperKeyArb, { minLength: 0, maxLength: 8 }),
+        fc.oneof(
+          fc.constant(null),
+          fc.constant(undefined),
+          fc.boolean(),
+          fc.integer(),
+          fc.string(),
+        ),
+        fc.dictionary(
+          safeIdArb(1, 10),
+          fc.oneof(
+            fc.string().filter((s) => s !== "P2034" && s !== "40001"),
+            fc.integer(),
+            fc.boolean(),
+            fc.constant(null),
+          ),
+          { maxKeys: 5, noNullPrototype: true },
+        ),
+        (leaf, wrappers, primitive, unrelatedObj) => {
+          let wrapped: unknown = { ...leaf };
+          for (const key of wrappers) {
+            if (key === "errorCause") {
+              wrapped = new Error("nested", { cause: wrapped });
+            } else {
+              wrapped = { [key]: wrapped };
+            }
+          }
+
+          expect(isSerializationFailure(wrapped)).toBe(true);
+          expect(isSerializationFailure(primitive)).toBe(false);
+          expect(isSerializationFailure(unrelatedObj)).toBe(false);
+          expect(
+            isSerializationFailure(
+              Object.assign(new Error("other"), { code: "P2002" }),
+            ),
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("retryUsernameSnapshot retries ONLY UsernameSnapshotConflict (including cause-wrapped) up to 3 total attempts, and never retries ordinary errors or raw P2034", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 4 }),
+        fc.integer({ min: 0, max: 4 }),
+        safeIdArb(1, 16),
+        fc.constantFrom("ordinary", "p2034", "sql40001"),
+        async (failCount, wrapDepth, expectedValue, nonRetryKind) => {
+          const makeConflict = (n: number): Error => {
+            let err: Error = new UsernameSnapshotConflict(
+              new Error(`fence-${n}`),
+            );
+            for (let d = 0; d < wrapDepth; d++) {
+              err = new Error(`wrap-${d}`, { cause: err });
+            }
+            return err;
+          };
+
+          // 1. Retries UsernameSnapshotConflict up to 3 total attempts (failCount <= 2 succeeds; >= 3 rejects after 3)
+          let attempts = 0;
+          const thrownConflicts: Error[] = [];
+          const run = () =>
+            retryUsernameSnapshot(async () => {
+              const current = attempts++;
+              if (current < failCount) {
+                const err = makeConflict(current);
+                thrownConflicts.push(err);
+                throw err;
+              }
+              return expectedValue;
+            });
+
+          if (failCount <= 2) {
+            await expect(run()).resolves.toBe(expectedValue);
+            expect(attempts).toBe(failCount + 1);
+          } else {
+            let caught: unknown;
+            try {
+              await run();
+            } catch (err) {
+              caught = err;
+            }
+            expect(attempts).toBe(3);
+            expect(caught).toBe(thrownConflicts[2]);
+          }
+
+          // 2. Ordinary errors and raw P2034/40001 are NEVER retried
+          let nonRetryAttempts = 0;
+          const nonRetryErr =
+            nonRetryKind === "ordinary"
+              ? new Error(`boom-${expectedValue}`)
+              : nonRetryKind === "p2034"
+                ? Object.assign(new Error("tx conflict"), { code: "P2034" })
+                : Object.assign(new Error("serialization"), {
+                    originalCode: "40001",
+                  });
+
+          await expect(
+            retryUsernameSnapshot(async () => {
+              nonRetryAttempts++;
+              throw nonRetryErr;
+            }),
+          ).rejects.toBe(nonRetryErr);
+          expect(nonRetryAttempts).toBe(1);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 8: Direct email copy & prototype-safe invitation purpose labels (#451 abff79277, #859 17a56e23c, #857 5638bd60c)", () => {
+  const knownInvitationKinds = [
+    "HEAD",
+    "ADMIN",
+    "COORDINATOR",
+    "TUTOR",
+    "CREW",
+    "TUTEE",
+    "VIEWER",
+    "HISTORY",
+  ] as const;
+  const knownKindSet = new Set<string>(knownInvitationKinds);
+
+  it("invitationPurpose returns safe fallback { en: 'account', zh: '账号' } for prototype keys and unknown kinds", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          prototypeKeyArb,
+          safeIdArb(1, 20).filter((k) => !knownKindSet.has(k)),
+        ),
+        fc.constantFrom(...knownInvitationKinds),
+        (unknownKind, knownKind) => {
+          expect(invitationPurpose(unknownKind)).toEqual({
+            en: "account",
+            zh: "账号",
+          });
+          const known = invitationPurpose(knownKind);
+          expect(known.en.length).toBeGreaterThan(0);
+          expect(known.zh.length).toBeGreaterThan(0);
+          expect(known).not.toEqual({ en: "account", zh: "账号" });
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("codeEmailCopy and invitationEmailCopy preserve verbatim code & action.url and classify 4-digit verification and mixed 5-char invitation codes", () => {
+    const fourDigitCodeArb = fc
+      .integer({ min: 0, max: 9999 })
+      .map((n) => String(n).padStart(4, "0"));
+    const generalCodeArb = fc.oneof(
+      fc.integer({ min: 0, max: 999 }).map(String),
+      fc.integer({ min: 10_000, max: 99_999_999 }).map(String),
+      safeIdArb(1, 12).filter((s) => !/^\d{4}$/.test(s)),
+    );
+
+    const upperLetters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+    const digits = "0123456789".split("");
+    const upperAlnum = [...upperLetters, ...digits];
+    const mixed5CharCodeArb = fc
+      .tuple(
+        fc.constantFrom(...upperLetters),
+        fc.constantFrom(...digits),
+        fc.constantFrom(...upperAlnum),
+        fc.constantFrom(...upperAlnum),
+        fc.constantFrom(...upperAlnum),
+        fc.array(fc.integer(), { minLength: 5, maxLength: 5 }),
+      )
+      .map(([l, d, c1, c2, c3, keys]) =>
+        permuteWithKeys([l, d, c1, c2, c3], keys).join(""),
+      );
+    const legacyInviteCodeArb = fc.oneof(
+      fc.string({
+        unit: fc.constantFrom(...digits),
+        minLength: 5,
+        maxLength: 5,
+      }),
+      fc.string({
+        unit: fc.constantFrom(...upperLetters),
+        minLength: 5,
+        maxLength: 5,
+      }),
+      safeIdArb(1, 14).filter((s) => s.length !== 5),
+    );
+
+    fc.assert(
+      fc.property(
+        fourDigitCodeArb,
+        generalCodeArb,
+        mixed5CharCodeArb,
+        legacyInviteCodeArb,
+        safeIdArb(4, 14),
+        boundedDateArb,
+        ianaTimeZoneArb,
+        emailLocaleArb,
+        (
+          fourDigit,
+          generalCode,
+          mixedInvite,
+          legacyInvite,
+          slug,
+          deadlineAt,
+          timeZone,
+          locale,
+        ) => {
+          const url = `https://example.com/verify/${slug}`;
+
+          const fourCopy = codeEmailCopy({
+            subject: "Verify",
+            code: fourDigit,
+            body: "Enter code.",
+            locale,
+            action: { label: "Continue", url },
+          });
+          expect(fourCopy.presentation.code).toBe(fourDigit);
+          expect(fourCopy.text).toContain(fourDigit);
+          expect(fourCopy.text).toContain(url);
+          expect(fourCopy.text).toContain(
+            locale === "zh"
+              ? `邮箱验证码（4 位数字）：${fourDigit}`
+              : `Your email verification code (4 digits) is ${fourDigit}.`,
+          );
+
+          const genCopy = codeEmailCopy({
+            subject: "Verify",
+            code: generalCode,
+            body: "Enter code.",
+            locale,
+            action: { label: "Continue", url },
+          });
+          expect(genCopy.presentation.code).toBe(generalCode);
+          expect(genCopy.text).toContain(generalCode);
+          expect(genCopy.text).toContain(url);
+          expect(genCopy.text).not.toContain("(4 digits)");
+          expect(genCopy.text).not.toContain("（4 位数字）");
+
+          const mixedCopy = invitationEmailCopy({
+            code: mixedInvite,
+            purpose: invitationPurpose("TUTOR"),
+            deadline: { at: deadlineAt, timeZone },
+            url,
+            locale,
+          });
+          expect(mixedCopy.presentation.code).toBe(mixedInvite);
+          expect(mixedCopy.presentation.codePurpose).toBe("invitation");
+          expect(mixedCopy.text).toContain(mixedInvite);
+          expect(mixedCopy.text).toContain(url);
+          expect(mixedCopy.presentation.body).toContain(
+            locale === "zh"
+              ? "请完整输入 5 位字母与数字。"
+              : "Enter all 5 letters and numbers.",
+          );
+
+          const legacyCopy = invitationEmailCopy({
+            code: legacyInvite,
+            purpose: invitationPurpose("TUTOR"),
+            deadline: { at: deadlineAt, timeZone },
+            url,
+            locale,
+          });
+          expect(legacyCopy.presentation.code).toBe(legacyInvite);
+          expect(legacyCopy.presentation.codePurpose).toBe("invitation");
+          expect(legacyCopy.text).toContain(legacyInvite);
+          expect(legacyCopy.text).toContain(url);
+          expect(legacyCopy.presentation.body).toContain(
+            locale === "zh"
+              ? "此为此前签发的邀请码，请按显示内容完整输入。"
+              : "Previously issued code: enter the complete code as shown.",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("historyInvitationScope produces exact permutation-invariant singular/plural counts for all tutor/tutee combinations", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.constantFrom(
+            { kind: "TUTOR" as const },
+            { kind: "TUTEE" as const },
+          ),
+          { minLength: 0, maxLength: 24 },
+        ),
+        fc.array(fc.integer(), { minLength: 24, maxLength: 24 }),
+        (sources, keys) => {
+          const scope = historyInvitationScope(sources);
+          expect(historyInvitationScope(permuteWithKeys(sources, keys))).toEqual(
+            scope,
+          );
+
+          const tutors = sources.filter((s) => s.kind === "TUTOR").length;
+          const tutees = sources.filter((s) => s.kind === "TUTEE").length;
+          const tutorWord = tutors === 1 ? "profile" : "profiles";
+          const tuteeWord = tutees === 1 ? "profile" : "profiles";
+
+          if (tutors > 0 && tutees === 0) {
+            expect(scope).toEqual({
+              en: `Records ready to link: ${tutors} past tutor ${tutorWord} and related history.`,
+              zh: `待关联记录：${tutors} 份往期辅导伙伴档案及相关记录。`,
+            });
+          } else if (tutees > 0 && tutors === 0) {
+            expect(scope).toEqual({
+              en: `Records ready to link: ${tutees} past tutee ${tuteeWord} and related history.`,
+              zh: `待关联记录：${tutees} 份往期学习伙伴档案及相关记录。`,
+            });
+          } else {
+            expect(scope).toEqual({
+              en: `Records ready to link: ${tutors} past tutor ${tutorWord} and ${tutees} past tutee ${tuteeWord}, with related history.`,
+              zh: `待关联记录：${tutors} 份往期辅导伙伴档案、${tutees} 份往期学习伙伴档案及相关记录。`,
+            });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 9: tRPC query-key fallback & router eviction predicate (#935 b365cb96b, #875 46ca5b594)", () => {
+  it("trpcQueryKey and trpcProcedureKey produce canonical tRPC v11 tuple shapes for real proxies and plain-object mocks", () => {
+    const trpc = createTRPCReact<AppRouter>();
+    const safeSegmentArb = safeIdArb(1, 12).map((s) => `seg_${s}`);
+    const definedInputArb = fc.oneof(
+      fc.constant(0),
+      fc.constant(""),
+      fc.constant(false),
+      fc.constant(null),
+      fc.dictionary(safeIdArb(1, 8), fc.oneof(fc.string(), fc.integer()), {
+        maxKeys: 3,
+        noNullPrototype: true,
+      }),
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(safeSegmentArb, { minLength: 1, maxLength: 4 }),
+        definedInputArb,
+        fc.constantFrom<unknown>(undefined, null, {}, { useQuery: () => null }),
+        (path, input, mockProc) => {
+          const realProc = traverseTrpcProxy(trpc, path);
+
+          expect(trpcQueryKey(mockProc, path)).toEqual([
+            path,
+            { type: "query" },
+          ]);
+          expect(trpcQueryKey(realProc, path)).toEqual([
+            path,
+            { type: "query" },
+          ]);
+
+          expect(trpcQueryKey(mockProc, path, input)).toEqual([
+            path,
+            { input, type: "query" },
+          ]);
+          expect(trpcQueryKey(realProc, path, input)).toEqual([
+            path,
+            { input, type: "query" },
+          ]);
+
+          expect(trpcProcedureKey(mockProc, path)).toEqual([path]);
+          expect(trpcProcedureKey(realProc, path)).toEqual([path]);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("trpcRouterPredicate matches iff Array.isArray(queryKey[0]) && queryKey[0][0] === router with zero prefix collisions or crashes on malformed keys", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 14),
+        safeIdArb(1, 8),
+        fc.array(safeIdArb(1, 12), { minLength: 0, maxLength: 3 }),
+        fc.option(fc.integer(), { nil: undefined }),
+        (router, suffix, rest, input) => {
+          const match = trpcRouterPredicate(router);
+
+          // Exact router matches query keys and procedure keys at any nesting depth.
+          expect(
+            match({ queryKey: trpcQueryKey({}, [router, ...rest], input) }),
+          ).toBe(true);
+          expect(
+            match({ queryKey: trpcProcedureKey({}, [router, ...rest]) }),
+          ).toBe(true);
+
+          // Prefix collision never matches.
+          expect(
+            match({
+              queryKey: trpcQueryKey({}, [`${router}${suffix}`, ...rest]),
+            }),
+          ).toBe(false);
+
+          // Router name in a non-leading segment never matches.
+          expect(
+            match({
+              queryKey: trpcQueryKey({}, [`other_${router}`, router, ...rest]),
+            }),
+          ).toBe(false);
+
+          // Malformed keys never throw and always return false.
+          const malformedKeys: readonly (readonly unknown[])[] = [
+            [],
+            [router, ...rest],
+            [null],
+            [undefined],
+            [42],
+            [{ router }],
+            router as unknown as readonly unknown[],
+            {} as unknown as readonly unknown[],
+          ];
+          for (const queryKey of malformedKeys) {
+            expect(match({ queryKey })).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});

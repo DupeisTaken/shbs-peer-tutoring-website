@@ -215,12 +215,15 @@ Follow the [UI pattern gallery and verification matrix](verification.md#ui-patte
 ```bash
 npm run check       # next typegen + eslint . --max-warnings=0 + tsc --noEmit
 npm run docs:check  # links, headings, discoverability, issue forms, help:check
+npx vitest run src/test/properties --maxWorkers=1  # zero-DB fast-check property suites
 npm test            # full Vitest suite (one-shot)
 npm run test:watch  # Vitest watch mode
 ```
 
-Application tests (`src/**/*.test.{ts,tsx}`) include pure unit tests, jsdom UI
-tests, and serial PostgreSQL integration tests (`fileParallelism: false`).
+Application tests (`src/**/*.test.{ts,tsx}`) include pure unit tests, zero-DB
+`fast-check` [property-based regression suites](verification.md#property-based-regression-suites)
+(`src/test/properties/*.property.test.ts`), jsdom UI tests, and serial
+PostgreSQL integration tests (`fileParallelism: false`).
 
 ### Isolated integration-test database
 

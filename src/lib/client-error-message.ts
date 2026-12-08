@@ -25,7 +25,7 @@ export type KnownErrorCode = keyof typeof CODE_KEYS;
 
 export function errorRecoveryKey(error: ClientErrorLike): string {
   const code = error?.data?.code;
-  if (code && code in CODE_KEYS) {
+  if (code && Object.hasOwn(CODE_KEYS, code)) {
     return CODE_KEYS[code as KnownErrorCode];
   }
   const msg = error?.message ?? "";

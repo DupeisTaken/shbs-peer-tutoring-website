@@ -19,7 +19,9 @@ operate it. Proposed designs stay in issues until reviewed and delivered.
    and the [extension recipe](implementation.md#add-an-action-or-feature). Inspect
    the real caller and [gallery recipe](ui-recipes.md) before broadening a component.
 4. Implement the focused change, document its core ideas, add behavior coverage
-   after a feature, and run the [required checks](verification.md#required-checks).
+   after a feature, consider adding or updating [property-based regression tests](verification.md#property-based-regression-suites)
+   when fixing bugs or changing domain invariants, and run the
+   [required checks](verification.md#required-checks).
    UI changes also need screenshots of the gallery and affected real pages.
 5. Update the owning documentation and prepare a [PR](pull-requests.md) with its
    linked issue, source revision, checked cases, results and unverified scope.
@@ -43,7 +45,9 @@ operate it. Proposed designs stay in issues until reviewed and delivered.
   Give each a distinct scope and acceptance criteria. The lead reviews and
   integrates their work before pushing under the [CI capacity budget](verification.md#ci-capacity-and-queue-discipline).
 - Test the affected behavior and record what was actually verified. A screenshot,
-  mocked write and database transaction establish different things.
+  mocked write and database transaction establish different things. For
+  pure-logic and state-machine bug fixes, add or extend a `fast-check` invariant
+  in the [property-based regression suites](verification.md#property-based-regression-suites).
 
 ## Find the right guidance
 

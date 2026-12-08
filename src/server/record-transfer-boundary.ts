@@ -66,7 +66,9 @@ export function historicalImportError(
     return "Historical tutors require an explicit inactive status (GRADUATED, OPTED_OUT, ARCHIVED or TRANSFERRED). Use the tutor workflow for current participation.";
   if (table === "Tutee" && row.status !== "INACTIVE")
     return "Historical tutees require status=INACTIVE. Use the signup or roster workflow for current participation.";
-  const terminal = terminalStates[table];
+  const terminal = Object.hasOwn(terminalStates, table)
+    ? terminalStates[table]
+    : undefined;
   if (terminal && !terminal.values.includes(String(row[terminal.field])))
     return `Historical ${table} records require an explicit completed ${terminal.field} (${terminal.values.join(", ")}). Use the current workflow for pending work.`;
   if (table === "TutorMeeting" && timestamp(row.date) > now.getTime())

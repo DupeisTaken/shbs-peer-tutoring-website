@@ -85,6 +85,7 @@
     "@types/react-dom": "^19.0.0",
     "eslint": "^9.39.4",
     "eslint-config-next": "16.4.6",
+    "fast-check": "^4.11.0",
     "fast-glob": "file:tools/next-lint-glob",
     "js-yaml": "^4.3.2",
     "jsdom": "^30.0.1",

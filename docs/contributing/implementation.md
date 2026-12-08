@@ -81,6 +81,9 @@ components and domain tests before extending them.
    Update this inventory when introducing another action family. Add a gallery
    example and behavior tests only when introducing or extending a reusable contract;
    a feature-only composition still needs its own behavior and permission tests.
+   When adding or changing pure domain rules, parsers, permissions, formatting or
+   state transitions, consider adding or updating the owning
+   [property-based regression suite](verification.md#property-based-regression-suites).
 
 For a named deletion, this adapter follows the existing
 [Announcements integration](<../../src/app/(admin)/admin/announcements/page.tsx>).

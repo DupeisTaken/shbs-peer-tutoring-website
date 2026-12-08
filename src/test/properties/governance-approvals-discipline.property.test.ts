@@ -1,0 +1,3075 @@
+import * as fc from "fast-check";
+import { TRPCError } from "@trpc/server";
+import { describe, expect, it } from "vitest";
+import {
+  APPROVAL_OPERATIONS,
+  COORDINATOR_DIRECT_OPERATIONS,
+  HEAD_APPROVAL_OPERATIONS,
+  classifyApproval,
+  proposalConfirmation,
+  type ApprovalAuthority,
+} from "~/lib/approval-policy";
+import { queuedApprovalId } from "~/lib/approval-outcome";
+import { canRequestProposal, fingerprint } from "~/server/approvals";
+import { approvalReview, reviewTechnicalFields } from "~/lib/approval-review";
+import {
+  reviewCollection,
+  reviewCollectionFieldEqual,
+} from "~/lib/approval-review-collections";
+import {
+  approvalReferences,
+  approvalSummary,
+  approvalSummaryContexts,
+  isReviewReference,
+} from "~/lib/approval-summary";
+import { approvalPresentation } from "~/lib/approval-presentation";
+import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
+import { requesterLabels } from "~/lib/requester-labels";
+import { reviewInstant, reviewInstantValue } from "~/lib/review-instant";
+import { isInterviewChairRole } from "~/lib/interview-chair";
+import { isOpenInterview, orderInterviews } from "~/lib/interview-order";
+import {
+  validateInterviewDecision,
+  validatePanel,
+} from "~/server/interviews";
+import type { TransactionDb } from "~/server/transactions";
+import {
+  assignmentIdentity,
+  assignmentOperations,
+  groupAssignmentTutors,
+  isAssignableTutor,
+} from "~/lib/assignment-qualification";
+import { overrideTarget } from "~/server/assignment-qualification";
+import {
+  inheritedSubjectIds,
+  sortCourseChoices,
+} from "~/lib/course-catalogue";
+import {
+  filterTutorQualifications,
+  groupTutorQualifications,
+} from "~/lib/interview-groups";
+import { qualificationSnapshot } from "~/lib/qualification-applications";
+import { assertQualificationReviewer } from "~/server/qualification-applications";
+import {
+  REDS_FOR_REMOVAL,
+  YELLOW_PER_RED,
+  disciplineStanding,
+  standingFromCounts,
+  type CardColor,
+  type CardLike,
+  type CardReviewStatus,
+} from "~/lib/discipline";
+import {
+  evidenceChildPath,
+  recordedEvidenceDiff,
+} from "~/lib/recorded-evidence-diff";
+import { auditChangeSummary } from "~/lib/audit-change-summary";
+import { auditDirectField } from "~/lib/audit-review-presentation";
+import { auditActorLabel, auditActors } from "~/lib/audit-actors";
+import {
+  auditEnumLabelKey,
+  auditFieldLabelKey,
+  auditReferenceEntity,
+} from "~/lib/review-vocabulary";
+import { checkpointEvidenceText } from "~/lib/checkpoint-evidence";
+import { safeAuditSnapshot } from "~/server/audit/evidence";
+import { auditFilters, auditWhere } from "~/server/audit/filters";
+import { projectManagementRead } from "~/server/management-read-models";
+import {
+  preservedRecoveryChange,
+  preservedRecoveryEvent,
+} from "~/server/recovery/independent-changes";
+import { recoveryDeliveryDisposition } from "~/server/recovery/delivery-effects";
+import {
+  effectiveNotificationPreference,
+  notificationCategories,
+  notificationCategoryGroups,
+  notificationLockCategories,
+  notificationLockFor,
+  type NotificationCategory,
+} from "~/lib/notification-categories";
+import {
+  notificationEvent,
+  notificationEvents,
+} from "~/lib/notification-events";
+import { notificationInAppEvent } from "~/lib/notification-details";
+import {
+  isNotificationRecordDestination,
+  schoolCalendarHashDate,
+} from "~/lib/notification-navigation";
+import { selectManagementReviewers } from "~/server/notifications/core";
+import {
+  isValidUnsubscribeCategoryList,
+  optionalEmailCategory,
+} from "~/server/email/unsubscribe";
+import {
+  REMINDER_LATE_MS,
+  REMINDER_LEADS,
+  reminderIsDue,
+} from "~/server/email/event-reminders";
+import {
+  ReminderSourceBusy,
+  isReminderSourceBusy,
+} from "~/server/email/reminder-source-locks";
+import {
+  assertRequestProcessable,
+  requestInvalidity,
+} from "~/server/request-review";
+import {
+  defaultAnnouncementAudience,
+  selectAnnouncementRecipients,
+  type AnnouncementCandidate,
+} from "~/lib/announcement-recipients";
+import {
+  defaultMessageGroups,
+  isMessageManager,
+  isMessageSupervisor,
+  messageDestination,
+} from "~/lib/messaging";
+import {
+  applicablePolicySlugs,
+  localizedSnapshot,
+  policyActionTarget,
+  policySnapshotDocuments,
+} from "~/lib/policy-evidence";
+import {
+  PROP_RUNS,
+  boundedDateArb,
+  hexStringArb,
+  ianaTimeZoneArb,
+  isoDateKeyArb,
+  permuteWithKeys,
+  prototypeKeyArb,
+  reverseObjectKeys,
+  safeIdArb,
+} from "./helpers";
+
+const ALL_ROLES = [
+  "HEAD",
+  "ADMIN",
+  "COORDINATOR",
+  "VIEWER",
+  "CREW",
+  "TUTOR",
+  "STUDENT",
+] as const;
+
+const NON_MANAGEMENT_ROLES = ["VIEWER", "CREW", "TUTOR", "STUDENT"] as const;
+
+const ALL_APPROVAL_OP_KEYS = Object.keys(APPROVAL_OPERATIONS);
+
+const approvalOpArb = fc.constantFrom(...ALL_APPROVAL_OP_KEYS);
+
+const safePlainTextArb = (minLength = 1, maxLength = 24): fc.Arbitrary<string> =>
+  fc.string({
+    unit: fc.constantFrom(
+      ..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ".split(
+        "",
+      ),
+    ),
+    minLength,
+    maxLength,
+  });
+
+/** Bounded JSON-like value with safe non-prototype keys for key-order invariance properties. */
+const safeJsonValueArb: fc.Arbitrary<unknown> = fc.letrec((tie) => ({
+  scalar: fc.oneof(
+    fc.constant(null),
+    fc.boolean(),
+    fc.integer({ min: -10_000, max: 10_000 }),
+    safePlainTextArb(0, 16),
+  ),
+  array: fc.array(tie("node"), { maxLength: 4 }),
+  object: fc.dictionary(safeIdArb(1, 10), tie("node"), {
+    maxKeys: 5,
+    noNullPrototype: true,
+  }),
+  node: fc.oneof(
+    { depthSize: "small", withCrossShrink: true },
+    tie("scalar"),
+    tie("array"),
+    tie("object"),
+  ),
+})).node;
+
+const safeJsonObjectArb: fc.Arbitrary<Record<string, unknown>> = fc.dictionary(
+  safeIdArb(1, 10),
+  safeJsonValueArb,
+  { minKeys: 1, maxKeys: 6, noNullPrototype: true },
+);
+
+function expectTrpcErrorCode(fn: () => unknown, code: TRPCError["code"]): void {
+  try {
+    fn();
+    expect.unreachable(`Expected TRPCError(${code}) to be thrown`);
+  } catch (error: unknown) {
+    expect(error).toBeInstanceOf(TRPCError);
+    expect((error as TRPCError).code).toBe(code);
+  }
+}
+
+async function expectAsyncTrpcErrorCode(
+  fn: () => Promise<unknown>,
+  code: TRPCError["code"],
+): Promise<void> {
+  try {
+    await fn();
+    expect.unreachable(`Expected TRPCError(${code}) to reject`);
+  } catch (error: unknown) {
+    expect(error).toBeInstanceOf(TRPCError);
+    expect((error as TRPCError).code).toBe(code);
+  }
+}
+
+// ============================================================================
+// 1. Approval authority, policy classification, self-service fences & fingerprint
+// ============================================================================
+describe("Cluster 1: Approval authority, policy classification, self-service fences & JSONB fingerprint (d73fa11f5, 55c598b23, 2c16627a0, 7bb2f30e1, 0ab2bc355, dd49b9a48, 66f7697bc)", () => {
+  it("fails closed on unknown and prototype operations and keeps COORDINATOR_DIRECT_OPERATIONS disjoint from APPROVAL_OPERATIONS", () => {
+    for (const op of COORDINATOR_DIRECT_OPERATIONS) {
+      expect(Object.hasOwn(APPROVAL_OPERATIONS, op)).toBe(false);
+      expect(classifyApproval(op)).toBeNull();
+    }
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          prototypeKeyArb,
+          fc
+            .string({ minLength: 0, maxLength: 40 })
+            .filter((s) => !Object.hasOwn(APPROVAL_OPERATIONS, s)),
+        ),
+        safeJsonObjectArb,
+        (unknownOp, payload) => {
+          expect(classifyApproval(unknownOp, payload)).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("maintains Head universal authority, forbids Coordinator direct/reviewer roles, and isolates Head-only operations", () => {
+    const contextArb = fc.record(
+      {
+        currentTutorStatus: fc.constantFrom("ACTIVE", "PENDING", "OPTED_OUT"),
+        currentCardReviewStatus: fc.constantFrom("PENDING", "VALID", "INVALID"),
+        currentTuteeStatus: fc.constantFrom("ACTIVE", "INACTIVE", "PENDING"),
+        currentNewsStatus: fc.constantFrom("DRAFT", "PUBLISHED", "ARCHIVED"),
+        currentAnnouncementActive: fc.boolean(),
+        interviewCompleted: fc.boolean(),
+        changesRecordedMeetingAttendance: fc.boolean(),
+        meetingHasAttendance: fc.boolean(),
+        changesRecordedSlotAttendance: fc.boolean(),
+        currentRegistrationKind: fc.constantFrom(
+          "TUTOR",
+          "CREW",
+          "COORDINATOR",
+          "ADMIN",
+        ),
+        currentAccountRole: fc.constantFrom(...ALL_ROLES),
+        restoresArchivedRecord: fc.boolean(),
+        discretionarySignupChange: fc.boolean(),
+        checkpointRequiresHead: fc.boolean(),
+      },
+      { requiredKeys: [] },
+    );
+
+    fc.assert(
+      fc.property(approvalOpArb, safeJsonObjectArb, contextArb, (op, input, ctx) => {
+        const auth = classifyApproval(op, input, ctx);
+        expect(auth).not.toBeNull();
+        if (!auth) return;
+
+        expect(auth.directRoles).toContain("HEAD");
+        expect(auth.requesterRoles).toContain("HEAD");
+        expect(auth.reviewerRoles).toContain("HEAD");
+        expect(auth.directRoles).not.toContain("COORDINATOR");
+        expect(auth.reviewerRoles).not.toContain("COORDINATOR");
+
+        if (HEAD_APPROVAL_OPERATIONS.has(op)) {
+          expect(auth.directRoles).toEqual(["HEAD"]);
+          expect(auth.reviewerRoles).toEqual(["HEAD"]);
+          expect(auth.requesterRoles).not.toContain("COORDINATOR");
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(fc.boolean(), safeJsonObjectArb, (requiresHead, input) => {
+        const auth = classifyApproval("recovery.restoreCheckpoint", input, {
+          checkpointRequiresHead: requiresHead,
+        });
+        expect(auth).not.toBeNull();
+        expect(auth?.category).toBe("REVERSAL");
+        if (requiresHead) {
+          expect(auth?.directRoles).toEqual(["HEAD"]);
+          expect(auth?.reviewerRoles).toEqual(["HEAD"]);
+          expect(auth?.requesterRoles).not.toContain("COORDINATOR");
+        } else {
+          expect(auth?.directRoles).toContain("ADMIN");
+          expect(auth?.reviewerRoles).toContain("ADMIN");
+          expect(auth?.requesterRoles).toContain("COORDINATOR");
+        }
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("escalates every reversal condition to category REVERSAL", () => {
+    const archivableOps = fc.constantFrom(
+      "admin.updateSubject",
+      "admin.batchUpdateSubjects",
+      "admin.updateSubjectLevel",
+      "admin.saveCourseGroup",
+      "admin.updateTimeSlot",
+    );
+
+    fc.assert(
+      fc.property(archivableOps, safeJsonObjectArb, (op, input) => {
+        const auth = classifyApproval(op, input, {
+          restoresArchivedRecord: true,
+        });
+        expect(auth?.category).toBe("REVERSAL");
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("VALID", "INVALID", "UNKNOWN", undefined),
+        fc.constantFrom("ACTIVE", "PENDING", "OPTED_OUT"),
+        fc.constantFrom("DRAFT", "PUBLISHED"),
+        (cardStatus, nextTuteeStatus, nextNewsStatus) => {
+          expect(
+            classifyApproval("messaging.moderate", { hide: false })?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval("messaging.moderate", { hide: true })?.category,
+          ).toBe("DAILY_OPERATION");
+          expect(
+            classifyApproval("messaging.restrict", { restricted: false })
+              ?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval("messaging.restrict", { restricted: true })
+              ?.category,
+          ).toBe("DAILY_OPERATION");
+          expect(
+            classifyApproval("admin.decideAppeal", { action: "APPROVE" })
+              ?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval("student.decideAppeal", { overturn: true })
+              ?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval("admin.reviewCard", {}, {
+              currentCardReviewStatus: cardStatus,
+            })?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval("admin.reviewCard", {}, {
+              currentCardReviewStatus: "PENDING",
+            })?.category,
+          ).toBe("DAILY_OPERATION");
+          expect(
+            classifyApproval("interviewManagement.qualify", {
+              qualified: false,
+            })?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval("interviewManagement.complete", {}, {
+              interviewCompleted: true,
+            })?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval(
+              "admin.setTuteeStatus",
+              { status: nextTuteeStatus },
+              { currentTuteeStatus: "INACTIVE" },
+            )?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval(
+              "home.updateNews",
+              { status: nextNewsStatus },
+              { currentNewsStatus: "ARCHIVED" },
+            )?.category,
+          ).toBe("REVERSAL");
+          expect(
+            classifyApproval(
+              "admin.updateAnnouncement",
+              { active: true },
+              { currentAnnouncementActive: false },
+            )?.category,
+          ).toBe("REVERSAL");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("forbids Coordinator requesterRoles on notification locks, messaging, user roles, management codes, and interview acceptance", () => {
+    const messagingOps = ALL_APPROVAL_OP_KEYS.filter((op) =>
+      op.startsWith("messaging."),
+    );
+    expect(messagingOps.length).toBeGreaterThan(0);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...messagingOps),
+        fc.constantFrom("ADMIN", "COORDINATOR"),
+        fc.constantFrom("HEAD", "ADMIN", "COORDINATOR"),
+        safeJsonObjectArb,
+        (msgOp, mgmtCodeKind, mgmtRole, extra) => {
+          expect(
+            classifyApproval("program.setNotificationLocks", extra)
+              ?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval(msgOp, { ...extra, hide: false, restricted: false })
+              ?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval(msgOp, { ...extra, hide: true, restricted: true })
+              ?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval("admin.setUserRole", extra)?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval("admin.issueRegistrationCode", {
+              ...extra,
+              kind: mgmtCodeKind,
+            })?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval("admin.revokeRegistrationCode", extra, {
+              currentRegistrationKind: mgmtCodeKind,
+            })?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval("tutor.decideInterview", {
+              ...extra,
+              accept: true,
+            })?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval("admin.setMemberships", {
+              ...extra,
+              membership: { rank: mgmtRole },
+            })?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+          expect(
+            classifyApproval("admin.setMemberships", extra, {
+              currentAccountRole: mgmtRole,
+            })?.requesterRoles,
+          ).not.toContain("COORDINATOR");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces canRequestProposal self-service fences for tutoring access, departure state, and memberships", () => {
+    const strictAuth: ApprovalAuthority = {
+      category: "ACCOUNT_ACCESS",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    };
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        fc.boolean(),
+        safeIdArb(1, 16),
+        fc.constantFrom(...NON_MANAGEMENT_ROLES),
+        fc.constantFrom(
+          "GRADUATED",
+          "TRANSFERRED",
+          "RETURN",
+          "REVOKE",
+          "RESTORE",
+        ),
+        fc.constantFrom("NONE", "COORDINATOR", "ADMIN", "HEAD"),
+        fc.boolean(),
+        (
+          actorId,
+          sameActor,
+          otherId,
+          nonMgmtRole,
+          departureAction,
+          rank,
+          selfService,
+        ) => {
+          const targetId = sameActor
+            ? actorId
+            : otherId === actorId
+              ? `${otherId}_x`
+              : otherId;
+          const canTutorAuth = classifyApproval("admin.setUserCanTutor", {
+            userId: targetId,
+          });
+          expect(canTutorAuth).not.toBeNull();
+          if (canTutorAuth) {
+            expect(
+              canRequestProposal(
+                canTutorAuth,
+                "COORDINATOR",
+                actorId,
+                "admin.setUserCanTutor",
+                { userId: targetId },
+              ),
+            ).toBe(actorId === targetId);
+          }
+
+          const departureAllowed = canRequestProposal(
+            strictAuth,
+            nonMgmtRole,
+            actorId,
+            "departure.setState",
+            { userId: targetId, action: departureAction },
+          );
+          const isSelfDeparture =
+            actorId === targetId &&
+            (departureAction === "GRADUATED" ||
+              departureAction === "TRANSFERRED" ||
+              departureAction === "RETURN");
+          expect(departureAllowed).toBe(isSelfDeparture);
+
+          const membershipAllowed = canRequestProposal(
+            strictAuth,
+            nonMgmtRole,
+            actorId,
+            "admin.setMemberships",
+            { userId: targetId, membership: { rank } },
+            selfService,
+          );
+          expect(membershipAllowed).toBe(
+            selfService && actorId === targetId && rank === "NONE",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("binds proposalConfirmation targets to exact operation inputs and rejects invalid shapes", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        safeIdArb(1, 16),
+        fc.boolean(),
+        (id, pairingId, approve) => {
+          expect(
+            proposalConfirmation("studentWorkflow.headEditSignup", { id }),
+          ).toEqual({ action: "SIGNUP_EDIT", target: id });
+          expect(
+            proposalConfirmation("studentWorkflow.headUnassign", {
+              id,
+              pairingId,
+            }),
+          ).toEqual({
+            action: "SIGNUP_UNASSIGN",
+            target: `${id}:${pairingId}`,
+          });
+          expect(
+            proposalConfirmation("studentWorkflow.headUnassign", { id }),
+          ).toBeNull();
+          expect(
+            proposalConfirmation("studentWorkflow.resolveSignupAppeal", {
+              id,
+              approve,
+            }),
+          ).toEqual({
+            action: "SIGNUP_APPEAL",
+            target: `${id}:${String(approve)}`,
+          });
+          expect(
+            proposalConfirmation("studentWorkflow.assign", { id }),
+          ).toEqual({ action: "ASSIGN", target: id });
+          expect(
+            proposalConfirmation("studentWorkflow.resolveReview", {
+              id,
+              approve,
+            }),
+          ).toEqual({
+            action: approve ? "APPROVE" : "DENY",
+            target: id,
+          });
+          expect(proposalConfirmation("admin.updateTutor", { id })).toBeNull();
+          expect(
+            proposalConfirmation("studentWorkflow.assign", { id: 123 }),
+          ).toBeNull();
+          expect(
+            proposalConfirmation("studentWorkflow.assign", null),
+          ).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("computes key-order-invariant SHA-256 fingerprints on modern authority envelopes", () => {
+    fc.assert(
+      fc.property(
+        safeJsonObjectArb,
+        fc.constantFrom("authorityContext", "reviewAuthority"),
+        safeIdArb(1, 12),
+        (body, markerKey, mutationTag) => {
+          const envelope: Record<string, unknown> = {
+            ...body,
+            [markerKey]: { version: 2, nested: { b: 2, a: 1 } },
+          };
+          const reversed = reverseObjectKeys(envelope);
+          const digest = fingerprint(envelope);
+          expect(digest).toMatch(/^[0-9a-f]{64}$/);
+          expect(fingerprint(reversed)).toBe(digest);
+
+          const mutated: Record<string, unknown> = {
+            ...envelope,
+            __mutatedLeaf__: mutationTag,
+          };
+          expect(fingerprint(mutated)).not.toBe(digest);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("extracts queuedApprovalId safely on arbitrary unknown inputs", () => {
+    fc.assert(
+      fc.property(fc.anything(), (value) => {
+        const result = queuedApprovalId(value);
+        if (result !== undefined) {
+          expect(typeof result).toBe("string");
+          expect(result.length).toBeGreaterThan(0);
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(safeIdArb(1, 24), (approvalId) => {
+        expect(queuedApprovalId({ data: { approvalId } })).toBe(approvalId);
+        expect(queuedApprovalId({ data: { approvalId: "" } })).toBeUndefined();
+        expect(queuedApprovalId({ data: null })).toBeUndefined();
+        expect(queuedApprovalId(null)).toBeUndefined();
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ============================================================================
+// 2. Approval review, collections, references, presentation & notification detail
+// ============================================================================
+describe("Cluster 2: Approval review, collection diffing, reference disambiguation, presentation & notification privacy (2c16627a0, 57b30ae04, f20ba9dd9, 0ab2bc355, 865a9096b, f6f4e3aa4)", () => {
+  it("never exposes reviewTechnicalFields and never mutates input payloads or targets", () => {
+    const techKeyArb = fc.constantFrom(...reviewTechnicalFields);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "admin.updateTutor",
+          "admin.updateRoom",
+          "admin.deleteRoom",
+          "admin.updateTutee",
+        ),
+        safeIdArb(1, 12),
+        safePlainTextArb(1, 16),
+        fc.array(techKeyArb, { minLength: 1, maxLength: 6 }),
+        (operation, id, nextName, techKeys) => {
+          const payload: Record<string, unknown> = {
+            id,
+            name: nextName,
+            englishName: nextName,
+          };
+          const primaryRow: Record<string, unknown> = {
+            id,
+            name: "Original",
+            englishName: "Original",
+          };
+          for (const key of techKeys) {
+            payload[key] = `tech-${key}`;
+            primaryRow[key] = `old-${key}`;
+          }
+          const table = APPROVAL_OPERATIONS[operation] ?? "Room";
+          const targets: Record<string, unknown> = {
+            [table]: [{ record: primaryRow }],
+          };
+          const payloadBefore = JSON.stringify(payload);
+          const targetsBefore = JSON.stringify(targets);
+
+          const model = approvalReview(operation, payload, targets);
+
+          expect(JSON.stringify(payload)).toBe(payloadBefore);
+          expect(JSON.stringify(targets)).toBe(targetsBefore);
+
+          for (const field of [...model.changes, ...model.unchanged]) {
+            expect(reviewTechnicalFields.has(field.key)).toBe(false);
+          }
+          for (const entry of model.context) {
+            expect(reviewTechnicalFields.has(entry.key)).toBe(false);
+          }
+          for (const [removedKey] of model.removed) {
+            expect(reviewTechnicalFields.has(removedKey)).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("maps every APPROVAL_OPERATIONS key in approvalSummaryContexts and preserves noChange invariant", () => {
+    for (const op of ALL_APPROVAL_OP_KEYS) {
+      expect(Object.hasOwn(approvalSummaryContexts, op)).toBe(true);
+    }
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 12),
+        safePlainTextArb(1, 16),
+        safePlainTextArb(1, 16),
+        fc.boolean(),
+        (id, beforeName, requestedName, keepSame) => {
+          const targetName = keepSame ? beforeName : requestedName;
+          const payload = { id, name: targetName };
+          const targets = { Room: [{ record: { id, name: beforeName } }] };
+          const presentation = approvalPresentation(
+            "admin.updateRoom",
+            payload,
+            targets,
+          );
+          expect(presentation.summary.known).toBe(true);
+          expect(presentation.summary.noChange).toBe(
+            presentation.summary.changes.length === 0 &&
+              presentation.summary.unchangedCount > 0,
+          );
+          if (presentation.summary.noChange) {
+            expect(presentation.summary.changes).toHaveLength(0);
+            expect(presentation.summary.unchangedCount).toBeGreaterThan(0);
+          }
+
+          const directSummary = approvalSummary({
+            operation: "admin.updateRoom",
+            payload,
+            facts: presentation.facts,
+            changes: presentation.changes,
+            unchanged: presentation.unchanged,
+            referenceFor: presentation.referenceFor,
+          });
+          expect(directSummary.noChange).toBe(
+            directSummary.changes.length === 0 &&
+              directSummary.unchangedCount > 0,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces reviewCollection accounting, duplicate/missing ID rejection, undoData invisibility, and Date/naive-ISO equality", () => {
+    const rowArb = fc.record({
+      id: safeIdArb(1, 10),
+      status: fc.constantFrom("PRESENT", "EXCUSED", "ABSENT"),
+      note: safePlainTextArb(0, 10),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(rowArb, { selector: (r) => r.id, maxLength: 8 }),
+        fc.uniqueArray(rowArb, { selector: (r) => r.id, maxLength: 8 }),
+        (before, requested) => {
+          const result = reviewCollection(before, requested, "id");
+          expect(result).not.toBeNull();
+          if (!result) return;
+
+          const sum =
+            result.counts.added +
+            result.counts.removed +
+            result.counts.changed +
+            result.counts.unchanged;
+          expect(sum).toBe(result.rows.length);
+          expect(result.counts.added).toBe(
+            result.rows.filter((r) => r.state === "added").length,
+          );
+          expect(result.counts.removed).toBe(
+            result.rows.filter((r) => r.state === "removed").length,
+          );
+          expect(result.counts.changed).toBe(
+            result.rows.filter((r) => r.state === "changed").length,
+          );
+          expect(result.counts.unchanged).toBe(
+            result.rows.filter((r) => r.state === "unchanged").length,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 10),
+        boundedDateArb,
+        safePlainTextArb(1, 12),
+        (id, instant, secretUndo) => {
+          // Duplicate IDs return null
+          expect(
+            reviewCollection([{ id }, { id }], [{ id }], "id"),
+          ).toBeNull();
+          expect(
+            reviewCollection([{ id }], [{ id }, { id }], "id"),
+          ).toBeNull();
+          // Missing / empty IDs return null
+          expect(reviewCollection([{ id: "" }], [{ id }], "id")).toBeNull();
+          expect(reviewCollection([{}], [{ id }], "id")).toBeNull();
+
+          // undoData ignored & Date vs naive PG ISO equal on dateFields
+          const naivePgIso = instant.toISOString().slice(0, -1);
+          const beforeRow = {
+            id,
+            observedAt: naivePgIso,
+            undoData: { old: secretUndo },
+          };
+          const requestedRow = {
+            id,
+            observedAt: instant,
+            undoData: { replaced: true },
+          };
+          const diff = reviewCollection(
+            [beforeRow],
+            [requestedRow],
+            "id",
+            ["observedAt"],
+          );
+          expect(diff?.counts.unchanged).toBe(1);
+          expect(diff?.counts.changed).toBe(0);
+          expect(
+            reviewCollectionFieldEqual(
+              naivePgIso,
+              instant,
+              "observedAt",
+              ["observedAt"],
+            ),
+          ).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("rejects forged ReviewReferences, isolates cross-entity same-IDs, flags conflicting names as ambiguous, and terminates on cyclic FKs", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 12),
+        safePlainTextArb(1, 14).filter((s) => s.trim().length > 0),
+        safePlainTextArb(1, 14).filter((s) => s.trim().length > 0),
+        (sharedId, nameA, nameB) => {
+          const forged = {
+            kind: "reviewReference" as const,
+            entity: "Tutor",
+            id: sharedId,
+            name: nameA,
+            state: "recorded" as const,
+            facts: [],
+          };
+          expect(isReviewReference(forged)).toBe(false);
+
+          // Cross-entity same-ID isolation
+          const refFor = approvalReferences(
+            "admin.assignTuteeToTutor",
+            { tuteeId: sharedId, tutorId: sharedId },
+            {
+              Tutor: [{ id: sharedId, englishName: nameA }],
+              Tutee: [{ id: sharedId, englishName: nameB }],
+            },
+          );
+          const tutorRef = refFor("tutorId", sharedId);
+          const tuteeRef = refFor("tuteeId", sharedId);
+          expect(isReviewReference(tutorRef)).toBe(true);
+          expect(isReviewReference(tuteeRef)).toBe(true);
+          expect(tutorRef?.entity).toBe("Tutor");
+          expect(tutorRef?.name).toBe(nameA);
+          expect(tuteeRef?.entity).toBe("Tutee");
+          expect(tuteeRef?.name).toBe(nameB);
+
+          // Conflicting names for the same entity+ID mark ambiguous without arbitrary pick
+          if (nameA !== nameB) {
+            const conflictingRef = approvalReferences(
+              "admin.updateTutor",
+              { id: sharedId },
+              {
+                Tutor: [{ id: sharedId, englishName: nameA }],
+                reviewReferences: {
+                  version: 1,
+                  entities: {
+                    Tutor: [{ id: sharedId, englishName: nameB }],
+                  },
+                },
+              },
+            )("id", sharedId);
+            expect(isReviewReference(conflictingRef)).toBe(true);
+            expect(conflictingRef?.state).toBe("ambiguous");
+            expect(conflictingRef?.name).toBeUndefined();
+          }
+
+          // Cyclic / self-referential FK graphs terminate cleanly
+          const cyclicRefFor = approvalReferences(
+            "admin.updatePairing",
+            { id: sharedId },
+            {
+              PairingGroup: [
+                {
+                  id: sharedId,
+                  tutorId: sharedId,
+                  termId: sharedId,
+                  primaryPairingId: sharedId,
+                },
+              ],
+              Pairing: [
+                {
+                  id: sharedId,
+                  tutorId: sharedId,
+                  subject: "Math",
+                  roomId: sharedId,
+                  termId: sharedId,
+                },
+              ],
+              "Pairing.PairingTutee": [
+                { pairingId: sharedId, tuteeId: sharedId },
+              ],
+              Tutee: [{ id: sharedId, englishName: nameB }],
+              DirectMessage: [
+                {
+                  id: sharedId,
+                  senderId: sharedId,
+                  recipientId: sharedId,
+                },
+              ],
+              User: [{ id: sharedId, name: nameA }],
+            },
+          );
+          const resolvedPairing = cyclicRefFor("id", sharedId);
+          const resolvedMessage = cyclicRefFor("id", sharedId, "DirectMessage");
+          expect(isReviewReference(resolvedPairing)).toBe(true);
+          expect(isReviewReference(resolvedMessage)).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("never leaks sensitive reason/note/body/password/email payloads in approvalNotificationDetail", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "admin.updateTutor",
+          "admin.updateTutee",
+          "admin.updateAnnouncement",
+          "admin.reviewCard",
+          "recovery.voidAdmission",
+        ),
+        fc.constantFrom("pending", "approved", "rejected", "withdrawn"),
+        hexStringArb(12),
+        (operation, outcome, token) => {
+          const secrets = {
+            reason: `SECRET_REASON_${token}`,
+            note: `SECRET_NOTE_${token}`,
+            body: `SECRET_BODY_${token}`,
+            password: `SECRET_PASS_${token}`,
+            email: `secret_${token}@private.invalid`,
+          };
+          const payload = {
+            id: `rec_${token}`,
+            actionId: `act_${token}`,
+            ...secrets,
+          };
+          const targets =
+            operation === "recovery.voidAdmission"
+              ? {
+                  applicantName: "Pat Applicant",
+                  reason: secrets.reason,
+                  actionId: `act_${token}`,
+                }
+              : {
+                  Tutor: [{ id: `rec_${token}`, englishName: "Alex Tutor" }],
+                  Tutee: [{ id: `rec_${token}`, englishName: "Sam Tutee" }],
+                };
+
+          const detail = approvalNotificationDetail(
+            operation,
+            payload,
+            targets,
+            outcome,
+          );
+          expect(detail.en.length).toBeGreaterThan(0);
+          expect(detail.zh.length).toBeGreaterThan(0);
+          for (const secret of Object.values(secrets)) {
+            expect(detail.en).not.toContain(secret);
+            expect(detail.zh).not.toContain(secret);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("sorts requesterLabels, never leaks raw requesterId, and disambiguates duplicate names", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(
+          fc.record({
+            requesterId: hexStringArb(16).map((h) => `usr_${h}`),
+            displayName: fc.option(
+              fc.constantFrom("Alex Chen", "Jordan Lee", "Taylor Kim"),
+              { nil: null },
+            ),
+            username: fc.option(safeIdArb(3, 10), { nil: null }),
+            email: fc.option(
+              safeIdArb(3, 8).map((u) => `${u}@school.edu`),
+              { nil: null },
+            ),
+            rawIdAsName: fc.boolean(),
+          }),
+          { selector: (r) => r.requesterId, minLength: 1, maxLength: 8 },
+        ),
+        (entries) => {
+          const requests = entries.map((e) => ({
+            requesterId: e.requesterId,
+            requesterName: e.rawIdAsName
+              ? e.requesterId
+              : (e.displayName ?? "Historical Staff"),
+          }));
+          const users = entries
+            .filter((e) => !e.rawIdAsName)
+            .map((e) => ({
+              id: e.requesterId,
+              name: e.displayName,
+              username: e.username,
+              email: e.email,
+            }));
+
+          const labels = requesterLabels(requests, users);
+          expect(labels).toHaveLength(requests.length);
+
+          // Sorted by localeCompare
+          for (let i = 1; i < labels.length; i++) {
+            const prev = labels[i - 1];
+            const curr = labels[i];
+            expect(prev).toBeDefined();
+            expect(curr).toBeDefined();
+            if (prev && curr) {
+              expect(prev.label.localeCompare(curr.label)).toBeLessThanOrEqual(
+                0,
+              );
+            }
+          }
+
+          // Raw requesterId never leaks as the label
+          for (const item of labels) {
+            expect(item.label).not.toBe(item.id);
+            expect(item.label).not.toContain(item.id);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Explicit duplicate-name disambiguation property
+    fc.assert(
+      fc.property(
+        safePlainTextArb(2, 12).filter((s) => s.trim().length > 0),
+        safeIdArb(3, 8),
+        safeIdArb(3, 8),
+        (sharedName, u1, u2) => {
+          fc.pre(u1 !== u2);
+          const labels = requesterLabels(
+            [
+              { requesterId: "id-1", requesterName: sharedName },
+              { requesterId: "id-2", requesterName: sharedName },
+            ],
+            [
+              {
+                id: "id-1",
+                name: sharedName,
+                username: u1,
+                email: `${u1}@example.com`,
+              },
+              {
+                id: "id-2",
+                name: sharedName,
+                username: u2,
+                email: null,
+              },
+            ],
+          );
+          expect(labels).toHaveLength(2);
+          const byId = new Map(labels.map((row) => [row.id, row.label]));
+          expect(byId.get("id-1")).toBe(`${sharedName.trim()} (${u1}@example.com)`);
+          expect(byId.get("id-2")).toBe(`${sharedName.trim()} (${u2})`);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("interprets naive PG ISO timestamps as UTC in reviewInstant/reviewInstantValue and preserves date-only strings verbatim", () => {
+    fc.assert(
+      fc.property(boundedDateArb, isoDateKeyArb, (instant, dateOnly) => {
+        const iso = instant.toISOString();
+        const naivePg = iso.slice(0, -1); // strips trailing Z
+        expect(reviewInstant(naivePg).getTime()).toBe(instant.getTime());
+        expect(reviewInstant(instant).getTime()).toBe(instant.getTime());
+        expect(reviewInstantValue(naivePg)).toBe(iso);
+        expect(reviewInstantValue(instant)).toBe(iso);
+        expect(reviewInstantValue(dateOnly)).toBe(dateOnly);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 3. Interviews, chair eligibility, ordering & panel/decision validation
+// ============================================================================
+describe("Cluster 3: Interviews, chair eligibility, ordering & panel/decision validation (453b435d1, 14b2f80e6, ddb827b7b, 17abd7f99, 7bb2f30e1)", () => {
+  it("restricts isInterviewChairRole strictly to ADMIN and HEAD", () => {
+    expect(isInterviewChairRole("ADMIN")).toBe(true);
+    expect(isInterviewChairRole("HEAD")).toBe(true);
+    expect(isInterviewChairRole("COORDINATOR")).toBe(false);
+    expect(isInterviewChairRole(null)).toBe(false);
+    expect(isInterviewChairRole(undefined)).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.constantFrom(...ALL_ROLES), fc.string({ maxLength: 24 })),
+        (role) => {
+          expect(isInterviewChairRole(role)).toBe(
+            role === "ADMIN" || role === "HEAD",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("orders interviews with non-mutation, permutation, idempotence, exact 3-group partition, and tie-breaking", () => {
+    const interviewRowArb = fc.record({
+      id: safeIdArb(1, 12),
+      status: fc.constantFrom(
+        "PENDING",
+        "INTERVIEW",
+        "ACCEPTED",
+        "REJECTED",
+        "RECALLED",
+      ),
+      isInvalid: fc.boolean(),
+      interviewAt: fc.option(boundedDateArb, { nil: null }),
+      decidedAt: fc.option(boundedDateArb, { nil: null }),
+      updatedAt: boundedDateArb,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(interviewRowArb, { selector: (r) => r.id, maxLength: 14 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 14,
+          maxLength: 14,
+        }),
+        (rows, permKeys) => {
+          const snapshot = rows.map((r) => ({ ...r }));
+          const ordered = orderInterviews(rows);
+
+          // Non-mutation
+          expect(rows).toEqual(snapshot);
+          // Permutation
+          expect(ordered).toHaveLength(rows.length);
+          expect(ordered.map((r) => r.id).sort()).toEqual(
+            rows.map((r) => r.id).sort(),
+          );
+          // Idempotence & permutation invariance
+          expect(orderInterviews(ordered)).toEqual(ordered);
+          expect(orderInterviews(permuteWithKeys(rows, permKeys))).toEqual(
+            ordered,
+          );
+
+          const groupOf = (r: (typeof ordered)[number]) =>
+            isOpenInterview(r) ? (r.isInvalid ? 1 : 0) : 2;
+
+          for (let i = 1; i < ordered.length; i++) {
+            const a = ordered[i - 1];
+            const b = ordered[i];
+            if (!a || !b) continue;
+            const ga = groupOf(a);
+            const gb = groupOf(b);
+            expect(ga).toBeLessThanOrEqual(gb);
+            if (ga === gb) {
+              if (isOpenInterview(a)) {
+                const ta = a.interviewAt?.getTime() ?? Infinity;
+                const tb = b.interviewAt?.getTime() ?? Infinity;
+                expect(ta).toBeLessThanOrEqual(tb);
+                if (ta === tb) {
+                  expect(a.id < b.id).toBe(true);
+                }
+              } else {
+                const da = (a.decidedAt ?? a.updatedAt).getTime();
+                const db = (b.decidedAt ?? b.updatedAt).getTime();
+                expect(da).toBeGreaterThanOrEqual(db);
+                if (da === db) {
+                  expect(a.id < b.id).toBe(true);
+                }
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces validatePanel requirements via mock TransactionDb", async () => {
+    interface MockTutorRow {
+      id: string;
+      status: string;
+      user: {
+        role: string;
+        suspendedAt: Date | null;
+        tutorAccessRevoked: boolean;
+        mergedIntoId: string | null;
+      } | null;
+    }
+
+    const buildPanelTx = (config: {
+      tutors: MockTutorRow[];
+      subjectIds: string[];
+      qualifiedCount: number;
+    }): TransactionDb => {
+      const mock = {
+        $executeRaw: async () => 0,
+        tutor: {
+          findMany: async (args: {
+            where: { id: { in: string[] }; status: string };
+          }) =>
+            config.tutors.filter(
+              (t) =>
+                args.where.id.in.includes(t.id) &&
+                t.status === args.where.status,
+            ),
+        },
+        applicationSubjectIntent: {
+          findMany: async () =>
+            config.subjectIds.map((subjectId) => ({ subjectId })),
+        },
+        qualificationGrant: {
+          count: async () => config.qualifiedCount,
+        },
+      };
+      return mock as unknown as TransactionDb;
+    };
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(safeIdArb(2, 10), { minLength: 1, maxLength: 6 }),
+        fc.constantFrom(...ALL_ROLES),
+        fc.constantFrom(
+          "OK",
+          "INACTIVE_TUTOR",
+          "NO_USER",
+          "SUSPENDED",
+          "REVOKED",
+          "MERGED",
+        ),
+        fc.integer({ min: 0, max: 3 }),
+        fc.boolean(),
+        async (
+          tutorIds,
+          chairRole,
+          memberDefect,
+          qualifiedCount,
+          chairOutsidePanel,
+        ) => {
+          const chairId = chairOutsidePanel
+            ? "outside-chair"
+            : (tutorIds[0] ?? "chair");
+          const tutors: MockTutorRow[] = tutorIds.map((id, idx) => {
+            const isDefective = idx === tutorIds.length - 1 && memberDefect !== "OK";
+            return {
+              id,
+              status:
+                isDefective && memberDefect === "INACTIVE_TUTOR"
+                  ? "OPTED_OUT"
+                  : "ACTIVE",
+              user:
+                isDefective && memberDefect === "NO_USER"
+                  ? null
+                  : {
+                      role: idx === 0 ? chairRole : "TUTOR",
+                      suspendedAt:
+                        isDefective && memberDefect === "SUSPENDED"
+                          ? new Date("2025-01-01T00:00:00Z")
+                          : null,
+                      tutorAccessRevoked:
+                        isDefective && memberDefect === "REVOKED",
+                      mergedIntoId:
+                        isDefective && memberDefect === "MERGED"
+                          ? "other-user"
+                          : null,
+                    },
+            };
+          });
+          const tx = buildPanelTx({
+            tutors,
+            subjectIds: ["subj-1"],
+            qualifiedCount,
+          });
+
+          const shouldPass =
+            tutorIds.length >= 3 &&
+            memberDefect === "OK" &&
+            !chairOutsidePanel &&
+            isInterviewChairRole(chairRole) &&
+            qualifiedCount > 0;
+
+          if (shouldPass) {
+            await expect(
+              validatePanel(tx, "app-1", tutorIds, chairId),
+            ).resolves.toBeUndefined();
+          } else {
+            await expectAsyncTrpcErrorCode(
+              () => validatePanel(tx, "app-1", tutorIds, chairId),
+              "BAD_REQUEST",
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces validateInterviewDecision invalidity, full vote count, majority agreement, and chair-only tie-break", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 3, max: 6 }),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 6 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        async (
+          panelSize,
+          isInvalidated,
+          rawYesCount,
+          missingVote,
+          proposedAccept,
+          actorIsChair,
+        ) => {
+          const panelIds = Array.from(
+            { length: panelSize },
+            (_, idx) => `tutor-${String(idx)}`,
+          );
+          const chairId = panelIds[0] ?? "tutor-0";
+          const nonChairId = panelIds[1] ?? "tutor-1";
+          const yesCount = Math.min(rawYesCount, panelSize);
+          const voteCount = missingVote ? panelSize - 1 : panelSize;
+          const votes = panelIds.slice(0, voteCount).map((tutorId, idx) => ({
+            applicationId: "app-1",
+            tutorId,
+            accept: idx < yesCount,
+          }));
+
+          const mockTx = {
+            $executeRaw: async () => 0,
+            tutorApplication: {
+              findUniqueOrThrow: async () => ({
+                invalidatedAt: isInvalidated
+                  ? new Date("2025-05-01T00:00:00Z")
+                  : null,
+              }),
+            },
+            interviewAssignment: {
+              findMany: async () =>
+                panelIds.map((tutorId) => ({
+                  applicationId: "app-1",
+                  tutorId,
+                  isHead: tutorId === chairId,
+                })),
+            },
+            tutor: {
+              findMany: async () =>
+                panelIds.map((id) => ({
+                  id,
+                  status: "ACTIVE",
+                  user: {
+                    role: id === chairId ? "ADMIN" : "TUTOR",
+                    suspendedAt: null,
+                    tutorAccessRevoked: false,
+                    mergedIntoId: null,
+                  },
+                })),
+            },
+            applicationSubjectIntent: {
+              findMany: async () => [{ subjectId: "subj-1" }],
+            },
+            qualificationGrant: {
+              count: async () => 1,
+            },
+            interviewVote: {
+              findMany: async () => votes,
+            },
+          } as unknown as TransactionDb;
+
+          const actorTutorId = actorIsChair ? chairId : nonChairId;
+
+          if (isInvalidated || missingVote) {
+            await expectAsyncTrpcErrorCode(
+              () =>
+                validateInterviewDecision(
+                  mockTx,
+                  "app-1",
+                  proposedAccept,
+                  actorTutorId,
+                ),
+              "PRECONDITION_FAILED",
+            );
+            return;
+          }
+
+          const isTie = yesCount * 2 === panelSize;
+          if (isTie) {
+            if (actorIsChair) {
+              await expect(
+                validateInterviewDecision(
+                  mockTx,
+                  "app-1",
+                  proposedAccept,
+                  actorTutorId,
+                ),
+              ).resolves.toBeUndefined();
+            } else {
+              await expectAsyncTrpcErrorCode(
+                () =>
+                  validateInterviewDecision(
+                    mockTx,
+                    "app-1",
+                    proposedAccept,
+                    actorTutorId,
+                  ),
+                "FORBIDDEN",
+              );
+            }
+            return;
+          }
+
+          const majorityAccept = yesCount * 2 > panelSize;
+          if (proposedAccept === majorityAccept) {
+            await expect(
+              validateInterviewDecision(
+                mockTx,
+                "app-1",
+                proposedAccept,
+                actorTutorId,
+              ),
+            ).resolves.toBeUndefined();
+          } else {
+            await expectAsyncTrpcErrorCode(
+              () =>
+                validateInterviewDecision(
+                  mockTx,
+                  "app-1",
+                  proposedAccept,
+                  actorTutorId,
+                ),
+              "BAD_REQUEST",
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 4. Qualifications, course catalogue ordering, inheritance & assignment overrides
+// ============================================================================
+describe("Cluster 4: Qualifications, course catalogue ordering, inheritance & assignment overrides (8561a93ce, 84187e537, cfebb89eb, 9205c8fe2, 2dca03a12)", () => {
+  it("enforces isAssignableTutor and order-preserving disjoint partition in groupAssignmentTutors", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"),
+        fc.option(fc.boolean(), { nil: null }),
+        (status, revoked) => {
+          const tutor = {
+            status,
+            user: revoked === null ? null : { tutorAccessRevoked: revoked },
+          };
+          expect(isAssignableTutor(tutor)).toBe(
+            status === "ACTIVE" && revoked !== true,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(
+          fc.record({ id: safeIdArb(1, 10), englishName: safePlainTextArb(1, 12) }),
+          { selector: (t) => t.id, maxLength: 10 },
+        ),
+        fc.uniqueArray(safeIdArb(1, 8), { minLength: 1, maxLength: 4 }),
+        fc.array(
+          fc.record({
+            tutorId: safeIdArb(1, 10),
+            subjectId: safeIdArb(1, 8),
+          }),
+          { maxLength: 12 },
+        ),
+        (tutors, subjectIds, rawGrants) => {
+          const grants = [
+            ...rawGrants,
+            ...(tutors[0] && subjectIds[0]
+              ? [{ tutorId: tutors[0].id, subjectId: subjectIds[0] }]
+              : []),
+          ];
+          const { qualified, unqualified } = groupAssignmentTutors(
+            tutors,
+            subjectIds,
+            grants,
+          );
+
+          expect(qualified.length + unqualified.length).toBe(tutors.length);
+          const qIds = new Set(qualified.map((t) => t.id));
+          const uIds = new Set(unqualified.map((t) => t.id));
+          for (const id of qIds) {
+            expect(uIds.has(id)).toBe(false);
+          }
+
+          // Order preservation
+          const orderIndex = new Map(tutors.map((t, idx) => [t.id, idx]));
+          for (const bucket of [qualified, unqualified]) {
+            for (let i = 1; i < bucket.length; i++) {
+              const prev = bucket[i - 1];
+              const curr = bucket[i];
+              if (prev && curr) {
+                expect(orderIndex.get(prev.id) ?? 0).toBeLessThan(
+                  orderIndex.get(curr.id) ?? 0,
+                );
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("keeps assignmentIdentity and overrideTarget invariant to key order and ticket stripping", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...assignmentOperations),
+        safeJsonObjectArb,
+        safeIdArb(4, 16),
+        safeIdArb(4, 16),
+        (operation, baseInput, ticketA, ticketB) => {
+          const clean: Record<string, unknown> = { ...baseInput };
+          delete clean.ticket;
+          delete clean.overrideTicket;
+
+          const withTickets: Record<string, unknown> = {
+            ...clean,
+            ticket: ticketA,
+            overrideTicket: ticketB,
+          };
+          const reversed = reverseObjectKeys(clean);
+
+          expect(assignmentIdentity(withTickets)).toBe(
+            assignmentIdentity(clean),
+          );
+          expect(assignmentIdentity(reversed)).toBe(assignmentIdentity(clean));
+
+          const targetClean = overrideTarget(operation, clean);
+          expect(targetClean).toMatch(/^[0-9a-f]{64}$/);
+          expect(overrideTarget(operation, withTickets)).toBe(targetClean);
+          expect(overrideTarget(operation, reversed)).toBe(targetClean);
+
+          const otherOp =
+            operation === "admin.createPairing"
+              ? "admin.updatePairing"
+              : "admin.createPairing";
+          expect(overrideTarget(otherOp, clean)).not.toBe(targetClean);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("sorts course choices idempotently with permutation invariance and non-decreasing tier rank", () => {
+    const levelArb = fc.record({
+      id: safeIdArb(1, 8),
+      rank: fc.integer({ min: 0, max: 5 }),
+      prefix: fc.constantFrom("", "Honors", "AP", "IB"),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(levelArb, {
+          selector: (l) => l.id,
+          minLength: 1,
+          maxLength: 5,
+        }),
+        fc.uniqueArray(
+          fc.record({
+            id: safeIdArb(1, 10),
+            baseName: safePlainTextArb(1, 12),
+            levelIndex: fc.integer({ min: -1, max: 4 }),
+          }),
+          { selector: (s) => s.id, maxLength: 12 },
+        ),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 12,
+          maxLength: 12,
+        }),
+        (levels, rawSubjects, permKeys) => {
+          const subjects = rawSubjects.map((s) => {
+            const level =
+              s.levelIndex >= 0 ? (levels[s.levelIndex % levels.length] ?? null) : null;
+            return {
+              id: s.id,
+              name: level ? `${level.prefix} ${s.baseName}`.trim() : s.baseName,
+              baseName: s.baseName,
+              level,
+            };
+          });
+          const before = subjects.map((s) => s.id);
+          const sorted = sortCourseChoices(subjects, levels);
+
+          expect(subjects.map((s) => s.id)).toEqual(before);
+          expect(sorted.map((s) => s.id).sort()).toEqual([...before].sort());
+          expect(sortCourseChoices(sorted, levels)).toEqual(sorted);
+          expect(
+            sortCourseChoices(permuteWithKeys(subjects, permKeys), levels),
+          ).toEqual(sorted);
+
+          const orderedLevels = [...levels].sort(
+            (a, b) => a.rank - b.rank || a.id.localeCompare(b.id),
+          );
+          const regular =
+            orderedLevels.find((l) => !l.prefix.trim()) ?? orderedLevels[0];
+          const tierRank = (s: (typeof sorted)[number]) =>
+            (s.level ?? regular)?.rank ?? 0;
+
+          for (let i = 1; i < sorted.length; i++) {
+            const prev = sorted[i - 1];
+            const curr = sorted[i];
+            if (prev && curr) {
+              expect(tierRank(prev)).toBeLessThanOrEqual(tierRank(curr));
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("computes inheritedSubjectIds including self and only same-group active lower-or-equal rank offerings", () => {
+    const offeringArb = fc.record({
+      id: safeIdArb(1, 10),
+      groupId: fc.option(fc.constantFrom("grp-math", "grp-sci", "grp-eng"), {
+        nil: null,
+      }),
+      active: fc.boolean(),
+      level: fc.option(
+        fc.record({
+          id: safeIdArb(1, 8),
+          rank: fc.integer({ min: 0, max: 5 }),
+          name: fc.constantFrom("Regular", "Honors", "AP"),
+          active: fc.boolean(),
+        }),
+        { nil: null },
+      ),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(offeringArb, {
+          selector: (o) => o.id,
+          minLength: 1,
+          maxLength: 12,
+        }),
+        (offerings) => {
+          const source = offerings[0];
+          if (!source) return;
+          const inherited = inheritedSubjectIds(source, offerings);
+          expect(inherited).toContain(source.id);
+
+          if (!source.groupId || !source.level) {
+            expect(inherited).toEqual([source.id]);
+            return;
+          }
+
+          const byId = new Map(offerings.map((o) => [o.id, o]));
+          for (const id of inherited) {
+            if (id === source.id) continue;
+            const candidate = byId.get(id);
+            expect(candidate).toBeDefined();
+            if (!candidate) continue;
+            expect(candidate.groupId).toBe(source.groupId);
+            expect(candidate.active).toBe(true);
+            expect(candidate.level?.active).toBe(true);
+            const lvl = candidate.level;
+            if (lvl) {
+              expect(
+                lvl.rank < source.level.rank ||
+                  (lvl.rank === source.level.rank && lvl.id <= source.level.id),
+              ).toBe(true);
+            }
+          }
+
+          // Completeness: every eligible same-group offering must be included
+          const inheritedSet = new Set(inherited);
+          for (const candidate of offerings) {
+            if (
+              candidate.id !== source.id &&
+              candidate.groupId === source.groupId &&
+              candidate.active &&
+              candidate.level?.active === true &&
+              (candidate.level.rank < source.level.rank ||
+                (candidate.level.rank === source.level.rank &&
+                  candidate.level.id <= source.level.id))
+            ) {
+              expect(inheritedSet.has(candidate.id)).toBe(true);
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("keeps same-name tutors distinct in groupTutorQualifications and partitions ALL into QUALIFIED and NONE", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(
+          fc.record({
+            id: safeIdArb(1, 10),
+            englishName: fc.constantFrom("Alex Lin", "Sam Wu", "Chris Park"),
+            status: fc.constantFrom("ACTIVE", "OPTED_OUT", "GRADUATED"),
+          }),
+          { selector: (t) => t.id, maxLength: 10 },
+        ),
+        fc.array(
+          fc.record({
+            tutorIdx: fc.integer({ min: 0, max: 9 }),
+            subjectId: fc.constantFrom("sub-1", "sub-2", "sub-3"),
+          }),
+          { maxLength: 10 },
+        ),
+        fc.constantFrom("", "alex", "math", "wu", "none-match"),
+        (tutors, rawQuals, search) => {
+          const subjects = [
+            { id: "sub-1", name: "Math" },
+            { id: "sub-2", name: "Physics" },
+            { id: "sub-3", name: "Chemistry" },
+          ];
+          const quals = rawQuals.flatMap((q) => {
+            const tutor = tutors[q.tutorIdx];
+            return tutor
+              ? [{ tutorId: tutor.id, subjectId: q.subjectId }]
+              : [];
+          });
+
+          const grouped = groupTutorQualifications(tutors, subjects, quals);
+          // Every returned row has a unique tutor ID (same-name tutors never merged)
+          expect(new Set(grouped.map((g) => g.id)).size).toBe(grouped.length);
+
+          // Every ACTIVE tutor is included; inactive tutors only if they have quals
+          const qualTutorIds = new Set(quals.map((q) => q.tutorId));
+          const expectedIds = tutors
+            .filter((t) => t.status === "ACTIVE" || qualTutorIds.has(t.id))
+            .map((t) => t.id);
+          expect(grouped.map((g) => g.id)).toEqual(expectedIds);
+
+          const all = filterTutorQualifications(grouped, search, "ALL");
+          const qualified = filterTutorQualifications(
+            grouped,
+            search,
+            "QUALIFIED",
+          );
+          const none = filterTutorQualifications(grouped, search, "NONE");
+
+          expect(qualified.length + none.length).toBe(all.length);
+          expect(
+            [...qualified.map((g) => g.id), ...none.map((g) => g.id)].sort(),
+          ).toEqual(all.map((g) => g.id).sort());
+          expect(qualified.every((g) => g.subjects.length > 0)).toBe(true);
+          expect(none.every((g) => g.subjects.length === 0)).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("ensures qualificationSnapshot totality and assertQualificationReviewer strictly ADMIN | HEAD", () => {
+    fc.assert(
+      fc.property(fc.anything(), (value) => {
+        const parsed = qualificationSnapshot(value);
+        expect(Array.isArray(parsed)).toBe(true);
+        for (const item of parsed) {
+          expect(typeof item.id).toBe("string");
+          expect(typeof item.name).toBe("string");
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.constantFrom(...ALL_ROLES), fc.string({ maxLength: 20 })),
+        (role) => {
+          if (role === "ADMIN" || role === "HEAD") {
+            expect(() => assertQualificationReviewer(role)).not.toThrow();
+          } else {
+            expectTrpcErrorCode(
+              () => assertQualificationReviewer(role),
+              "FORBIDDEN",
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 5. Discipline card escalation
+// ============================================================================
+describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
+  const cardArb: fc.Arbitrary<CardLike> = fc.record({
+    color: fc.constantFrom<CardColor>("YELLOW", "RED"),
+    reviewStatus: fc.constantFrom<CardReviewStatus>(
+      "PENDING",
+      "VALID",
+      "INVALID",
+    ),
+  });
+
+  it("satisfies permutation invariance, INVALID irrelevance, PENDING isolation, exact arithmetic, monotonicity, and standingFromCounts equivalence", () => {
+    fc.assert(
+      fc.property(
+        fc.array(cardArb, { maxLength: 20 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 20,
+          maxLength: 20,
+        }),
+        fc.array(fc.constantFrom<CardColor>("YELLOW", "RED"), { maxLength: 5 }),
+        fc.array(fc.constantFrom<CardColor>("YELLOW", "RED"), { maxLength: 5 }),
+        fc.constantFrom<CardColor>("YELLOW", "RED"),
+        (cards, permKeys, invalidColors, pendingColors, extraValidColor) => {
+          const standing = disciplineStanding(cards);
+
+          // Permutation invariance
+          expect(disciplineStanding(permuteWithKeys(cards, permKeys))).toEqual(
+            standing,
+          );
+
+          // Exact arithmetic
+          expect(standing.effectiveReds).toBe(
+            standing.validRed +
+              Math.floor(standing.validYellow / YELLOW_PER_RED),
+          );
+          expect(standing.yellowsTowardNextRed).toBe(
+            standing.validYellow % YELLOW_PER_RED,
+          );
+          expect(standing.yellowsTowardNextRed).toBeGreaterThanOrEqual(0);
+          expect(standing.yellowsTowardNextRed).toBeLessThan(YELLOW_PER_RED);
+          expect(standing.removalPending).toBe(
+            standing.effectiveReds >= REDS_FOR_REMOVAL,
+          );
+
+          // Equivalence with standingFromCounts
+          const counts = {
+            validYellow: cards.filter(
+              (c) => c.reviewStatus === "VALID" && c.color === "YELLOW",
+            ).length,
+            validRed: cards.filter(
+              (c) => c.reviewStatus === "VALID" && c.color === "RED",
+            ).length,
+            pendingYellow: cards.filter(
+              (c) => c.reviewStatus === "PENDING" && c.color === "YELLOW",
+            ).length,
+            pendingRed: cards.filter(
+              (c) => c.reviewStatus === "PENDING" && c.color === "RED",
+            ).length,
+          };
+          expect(standingFromCounts(counts)).toEqual(standing);
+
+          // INVALID irrelevance
+          const withInvalid: CardLike[] = [
+            ...cards,
+            ...invalidColors.map((color) => ({
+              color,
+              reviewStatus: "INVALID" as const,
+            })),
+          ];
+          expect(disciplineStanding(withInvalid)).toEqual(standing);
+
+          // PENDING isolation from effectiveReds & removalPending
+          const withPending: CardLike[] = [
+            ...cards,
+            ...pendingColors.map((color) => ({
+              color,
+              reviewStatus: "PENDING" as const,
+            })),
+          ];
+          const pendingStanding = disciplineStanding(withPending);
+          expect(pendingStanding.effectiveReds).toBe(standing.effectiveReds);
+          expect(pendingStanding.removalPending).toBe(standing.removalPending);
+          expect(pendingStanding.yellowsTowardNextRed).toBe(
+            standing.yellowsTowardNextRed,
+          );
+
+          // Monotonicity on adding a VALID card
+          const afterValid = disciplineStanding([
+            ...cards,
+            { color: extraValidColor, reviewStatus: "VALID" },
+          ]);
+          expect(afterValid.effectiveReds).toBeGreaterThanOrEqual(
+            standing.effectiveReds,
+          );
+          if (standing.removalPending) {
+            expect(afterValid.removalPending).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 6. Audit evidence, diffing, observer privacy, management read models & recovery
+// ============================================================================
+describe("Cluster 6: Audit evidence, diffing, observer privacy, management read models & recovery rules (d3a98dad2, 2c16627a0, e99f8c11d, 9a176a9f4, a9dddd0cf, dc5367f01, 5cec90d3a)", () => {
+  it("verifies recordedEvidenceDiff reflexivity, key-order invariance, undoData invisibility, swap duality, and RFC 6901 pointer round-trip", () => {
+    fc.assert(
+      fc.property(
+        safeJsonObjectArb,
+        safeJsonObjectArb,
+        safeJsonValueArb,
+        (left, right, undoPayload) => {
+          // Reflexivity
+          expect(recordedEvidenceDiff(left, left).size).toBe(0);
+          // Key-order invariance
+          expect(
+            recordedEvidenceDiff(left, reverseObjectKeys(left)).size,
+          ).toBe(0);
+          // undoData invisibility
+          const withUndo = { ...left, undoData: undoPayload };
+          const withoutUndo = { ...left };
+          delete withoutUndo.undoData;
+          expect(recordedEvidenceDiff(withUndo, withoutUndo).size).toBe(0);
+
+          // Swap duality
+          const forward = recordedEvidenceDiff(left, right);
+          const backward = recordedEvidenceDiff(right, left);
+          expect([...forward.keys()].sort()).toEqual(
+            [...backward.keys()].sort(),
+          );
+          for (const [path, change] of forward) {
+            const inverse = backward.get(path);
+            if (change === "added") expect(inverse).toBe("removed");
+            else if (change === "removed") expect(inverse).toBe("added");
+            else expect(inverse).toBe("changed");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const rfc6901KeyArb = fc.string({
+      unit: fc.constantFrom(..."abc01~/".split("")),
+      minLength: 1,
+      maxLength: 12,
+    });
+    fc.assert(
+      fc.property(rfc6901KeyArb, rfc6901KeyArb, (k1, k2) => {
+        const topPath = evidenceChildPath("", k1);
+        expect(auditDirectField(topPath)).toBe(k1);
+        expect(auditDirectField(evidenceChildPath(topPath, k2))).toBeNull();
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("summarizes auditChangeSummary envelopes with exact count sum and zero undoData leakage", () => {
+    fc.assert(
+      fc.property(
+        safeJsonObjectArb,
+        safeJsonObjectArb,
+        hexStringArb(8),
+        (before, after, secretHex) => {
+          const envelope = {
+            evidenceVersion: 1,
+            before: { ...before, undoData: { token: `UNDO_${secretHex}` } },
+            after: { ...after, undoData: { token: `UNDO2_${secretHex}` } },
+          };
+          const summary = auditChangeSummary(envelope, "Tutor");
+          expect(summary).not.toBeNull();
+          if (!summary) return;
+
+          const fieldTotal = summary.comparisons.reduce(
+            (acc, c) => acc + c.fields.length,
+            0,
+          );
+          expect(
+            summary.counts.added +
+              summary.counts.removed +
+              summary.counts.changed,
+          ).toBe(fieldTotal);
+          expect(JSON.stringify(summary)).not.toContain(`UNDO_${secretHex}`);
+          expect(JSON.stringify(summary)).not.toContain(`UNDO2_${secretHex}`);
+          expect(JSON.stringify(summary)).not.toContain('"undoData"');
+
+          // Unknown future evidenceVersion fails closed to null
+          expect(
+            auditChangeSummary({ evidenceVersion: 2, before, after }),
+          ).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces safeAuditSnapshot positive allowlist, patrolOrder preservation, MeetingAttendance excusedAt gating, and contactModels scoping", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 12),
+        fc.option(fc.integer({ min: 0, max: 100 }), { nil: null }),
+        safePlainTextArb(1, 16),
+        fc.boolean(),
+        fc.constantFrom("User", "Tutor", "Tutee", "AccountEmail"),
+        fc.constantFrom("Room", "Session", "TutorApplication", "Patrol"),
+        (id, patrolOrder, reason, isExcused, contactModel, nonContactModel) => {
+          const raw = {
+            id,
+            patrolOrder,
+            passwordHash: "hash_secret",
+            tokenHash: "tok_secret",
+            codeHash: "code_secret",
+            body: "private body",
+            undoData: { raw: 1 },
+            name: { nestedObject: "should-strip" },
+            email: "user@school.edu",
+            phone: "555-0100",
+            preferredContact: "wechat",
+          };
+
+          const contactSnap = safeAuditSnapshot(raw, contactModel);
+          expect(contactSnap.id).toBe(id);
+          expect(contactSnap.patrolOrder).toBe(patrolOrder);
+          expect(contactSnap.email).toBe("user@school.edu");
+          expect(contactSnap.phone).toBe("555-0100");
+          expect(contactSnap.preferredContact).toBe("wechat");
+          expect("passwordHash" in contactSnap).toBe(false);
+          expect("tokenHash" in contactSnap).toBe(false);
+          expect("codeHash" in contactSnap).toBe(false);
+          expect("body" in contactSnap).toBe(false);
+          expect("undoData" in contactSnap).toBe(false);
+          expect("name" in contactSnap).toBe(false);
+
+          const nonContactSnap = safeAuditSnapshot(raw, nonContactModel);
+          expect("email" in nonContactSnap).toBe(false);
+          expect("phone" in nonContactSnap).toBe(false);
+          expect("preferredContact" in nonContactSnap).toBe(false);
+
+          // Missing patrolOrder stays absent
+          const withoutPatrol = safeAuditSnapshot({ id }, "Room");
+          expect("patrolOrder" in withoutPatrol).toBe(false);
+
+          // MeetingAttendance.reason stripped whenever excusedAt !== null
+          const attendanceSnap = safeAuditSnapshot(
+            {
+              id,
+              reason,
+              excusedAt: isExcused ? new Date("2025-02-01T00:00:00Z") : null,
+            },
+            "MeetingAttendance",
+          );
+          if (isExcused) {
+            expect("reason" in attendanceSnap).toBe(false);
+          } else {
+            expect(attendanceSnap.reason).toBe(reason);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("validates auditFilters date bounds and prevents observer auditWhere from searching raw action", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        boundedDateArb,
+        safePlainTextArb(1, 20).filter((s) => s.trim().length > 0),
+        (d1, d2, search) => {
+          const parsed = auditFilters.safeParse({ from: d1, until: d2 });
+          expect(parsed.success).toBe(d1.getTime() < d2.getTime());
+
+          const observerWhere = auditWhere({ search }, true);
+          expect("action" in observerWhere).toBe(false);
+          expect(Array.isArray(observerWhere.OR)).toBe(true);
+
+          const staffWhere = auditWhere({ search }, false);
+          expect("action" in staffWhere).toBe(true);
+
+          expect(auditWhere({ userId: "__system__" }).userId).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces projectManagementRead FORBIDDEN on unknown/prototype paths, observer auditLog bucketing, and redacted null normalization", () => {
+    const fixedAuditActions = new Set([
+      "Management decision",
+      "Management submission",
+      "Management cancellation",
+      "Management action",
+    ]);
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          prototypeKeyArb,
+          fc
+            .string({ minLength: 1, maxLength: 30 })
+            .filter((p) => !p.startsWith("admin.") && !p.startsWith("corrections.")),
+        ),
+        (badPath) => {
+          expectTrpcErrorCode(
+            () => projectManagementRead(badPath, []),
+            "FORBIDDEN",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 12),
+        fc.constantFrom(
+          "ACTION",
+          "DECISION",
+          "SUBMISSION",
+          "CANCELLATION",
+          "ATTEMPT",
+          "REVERSAL",
+        ),
+        hexStringArb(10),
+        fc.boolean(),
+        (id, kind, secretHex, omitRedacted) => {
+          const rawRow: Record<string, unknown> = {
+            id,
+            createdAt: new Date("2025-03-01T00:00:00Z"),
+            userId: "u-1",
+            userName: "Staff",
+            kind,
+            operation: "admin.updateTutor",
+            entity: "Tutor",
+            entityId: "t-1",
+            approvalId: null,
+            undone: false,
+            action: `PRIVATE_APPEAL_TEXT_${secretHex}`,
+            ...(omitRedacted
+              ? {}
+              : {
+                  details: { privateReason: secretHex },
+                  undoData: { rawSecret: secretHex },
+                }),
+          };
+
+          const projected = projectManagementRead(
+            "admin.auditLog",
+            [rawRow],
+          ) as Array<Record<string, unknown>>;
+          expect(projected).toHaveLength(1);
+          const row = projected[0];
+          expect(row).toBeDefined();
+          if (!row) return;
+
+          expect(row.details).toBeNull();
+          expect(row.undoData).toBeNull();
+          expect(typeof row.action).toBe("string");
+          expect(fixedAuditActions.has(row.action as string)).toBe(true);
+          expect(JSON.stringify(row)).not.toContain(secretHex);
+
+          // Verify omitted vs present redacted fields normalize identically to null on admin.tutors
+          const tutorRow: Record<string, unknown> = {
+            id,
+            englishName: "Tutor One",
+            status: "ACTIVE",
+            ...(omitRedacted ? {} : { email: `secret_${secretHex}@school.edu` }),
+          };
+          const projectedTutors = projectManagementRead("admin.tutors", [
+            tutorRow,
+          ]) as Array<Record<string, unknown>>;
+          expect(projectedTutors[0]?.email).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("hides all privateIdentityFields in review-vocabulary and handles prototype keys safely", () => {
+    const privatePairs: ReadonlyArray<readonly [string, string]> = [
+      ["RecoveryCheckpoint", "sourceId"],
+      ["RecoveryCheckpoint", "capturedById"],
+      ["RecoveryCheckpoint", "captureTransactionId"],
+      ["RecoveryCheckpoint", "scope"],
+      ["RecoveryWorkflowDraft", "sourceSurveyId"],
+      ["RecoveryWorkflowDraft", "ownerUserId"],
+      ["RecoveryWorkflowDraft", "ownerBindingHash"],
+      ["RecoveryWorkflowDraft", "answers"],
+      ["LegacySignupDecline", "intakeSnapshot"],
+      ["LegacySignupDecline", "clientKey"],
+      ["LegacySignupDecline", "inputHash"],
+      ["SchedulingMaintenanceState", "settlementCursor"],
+      ["SchedulingDirtyEvent", "sourceTable"],
+      ["User", "historyAccessRevision"],
+      ["Tutor", "historyIdentityRevision"],
+      ["Tutee", "historyIdentityRevision"],
+      ["EmailDelivery", "sourceNotificationId"],
+      ["PersonCombineReceipt", "inputHash"],
+      ["PersonPartitionReceipt", "sources"],
+      ["PersonHistoryCorrectionReceipt", "before"],
+      ["PersonParticipationTransferReceipt", "result"],
+      ["RetiredHistoryOwnership", "readerUserId"],
+      ["HistoryRowOwnership", "quarantineUserIds"],
+      ["ParticipantConsolidation", "sourceId"],
+      ["SessionPlanExecution", "assignments"],
+      ["SessionParticipantExecution", "sourceSurveyIds"],
+      ["SessionResponseExecution", "profileId"],
+      ["TranslationIntentReceipt", "actorId"],
+      ["TranslationIntentReceipt", "inputHash"],
+    ];
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...privatePairs),
+        fc.constantFrom("PENDING", "ASSIGNED", "en", "zh", "other"),
+        ([entity, field], val) => {
+          expect(auditFieldLabelKey(entity, field)).toBeNull();
+          expect(auditEnumLabelKey(entity, field, val)).toBeNull();
+          expect(auditReferenceEntity(entity, field)).toBeUndefined();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(prototypeKeyArb, prototypeKeyArb, (k1, k2) => {
+        expect(auditFieldLabelKey(k1, k2)).toBeNull();
+        expect(auditEnumLabelKey(k1, k2, k1)).toBeNull();
+        expect(auditReferenceEntity(k1, k2)).toBeUndefined();
+        expect(auditFieldLabelKey("User", k2)).toBeNull();
+        expect(auditEnumLabelKey("User", "emailLocale", k2)).toBeNull();
+        expect(auditReferenceEntity("User", k2)).toBeUndefined();
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("prioritizes current accounts over historical snapshots in auditActors and never leaks raw IDs as labels", () => {
+    fc.assert(
+      fc.property(
+        hexStringArb(12).map((h) => `uid_${h}`),
+        safePlainTextArb(2, 12).filter((s) => s.trim().length > 0),
+        safePlainTextArb(2, 12).filter((s) => s.trim().length > 0),
+        safeIdArb(3, 10),
+        (id, currentName, oldName, username) => {
+          const actors = auditActors(
+            [{ id, name: currentName, username }],
+            [{ userId: id, userName: oldName }],
+          );
+          expect(actors).toHaveLength(1);
+          expect(actors[0]?.former).toBe(false);
+          expect(actors[0]?.label).toBe(currentName.trim());
+
+          // Raw ID never leaks as label even when userName === userId
+          const formerOnly = auditActors([], [{ userId: id, userName: id }]);
+          expect(formerOnly).toHaveLength(1);
+          expect(formerOnly[0]?.former).toBe(true);
+          expect(formerOnly[0]?.label).toBeNull();
+          if (formerOnly[0]) {
+            const formatted = auditActorLabel(formerOnly[0], {
+              unnamed: "Unnamed",
+              former: "Former",
+            });
+            expect(formatted).not.toContain(id);
+            expect(formatted).toContain("Unnamed");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    // checkpointEvidenceText keeps non-zh and unknown zh strings verbatim
+    fc.assert(
+      fc.property(safePlainTextArb(1, 24), (msg) => {
+        expect(checkpointEvidenceText(msg, "en")).toBe(msg);
+        expect(checkpointEvidenceText(`UNKNOWN_DIAG_${msg}`, "zh")).toBe(
+          `UNKNOWN_DIAG_${msg}`,
+        );
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("enforces preservedRecoveryChange and preservedRecoveryEvent rules", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("INSERT", "UPDATE", "DELETE"),
+        fc.subarray(
+          ["userId", "category", "badgeEnabled", "emailEnabled", "extraField"],
+          { minLength: 0, maxLength: 5 },
+        ),
+        (operation, changedFields) => {
+          const ok = preservedRecoveryChange({
+            entity: "NotificationPreference",
+            operation,
+            changedFields,
+            before: null,
+            after: null,
+          });
+          const allowed =
+            operation === "UPDATE"
+              ? ["badgeEnabled", "emailEnabled"]
+              : ["userId", "category", "badgeEnabled", "emailEnabled"];
+          const expected =
+            changedFields.length > 0 &&
+            changedFields.every((f) => allowed.includes(f));
+          expect(ok).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...ALL_ROLES),
+        boundedDateArb,
+        boundedDateArb,
+        (nextRole, beforeExpiry, afterExpiry) => {
+          // Standalone refreshAuthorityRevision is rejected
+          expect(
+            preservedRecoveryChange({
+              entity: "User",
+              operation: "UPDATE",
+              changedFields: ["refreshAuthorityRevision"],
+              before: {},
+              after: {},
+            }),
+          ).toBe(false);
+
+          // Coupled with suspendedAt is preserved
+          expect(
+            preservedRecoveryChange({
+              entity: "User",
+              operation: "UPDATE",
+              changedFields: ["refreshAuthorityRevision", "suspendedAt"],
+              before: {},
+              after: {},
+            }),
+          ).toBe(true);
+
+          // Role changes to TUTOR or STUDENT are rejected
+          const rolePreserved = preservedRecoveryChange({
+            entity: "User",
+            operation: "UPDATE",
+            changedFields: ["role"],
+            before: {},
+            after: { role: nextRole },
+          });
+          expect(rolePreserved).toBe(
+            nextRole !== "TUTOR" && nextRole !== "STUDENT",
+          );
+
+          // RegistrationCode.expiresAt must be non-increasing
+          const codePreserved = preservedRecoveryChange({
+            entity: "RegistrationCode",
+            operation: "UPDATE",
+            changedFields: ["expiresAt"],
+            before: { expiresAt: beforeExpiry.toISOString() },
+            after: { expiresAt: afterExpiry.toISOString() },
+          });
+          expect(codePreserved).toBe(
+            afterExpiry.getTime() <= beforeExpiry.getTime(),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Empty event list is never preserved
+    expect(preservedRecoveryEvent([])).toBe(false);
+  });
+
+  it("classifies recoveryDeliveryDisposition with SENT precedence, in-flight detection, and prior-attempt protection", () => {
+    type EffectRow = Parameters<typeof recoveryDeliveryDisposition>[0];
+    const deliveryStatuses = [
+      "SENT",
+      "SENDING",
+      "UNCERTAIN",
+      "UNCERTAIN_RECOVERY",
+      "CANCELLED",
+      "CANCELLED_RECOVERY",
+      "SKIPPED",
+      "SUPERSEDED",
+      "BLOCKED",
+      "PENDING",
+      "FAILED",
+      "OTHER",
+      null,
+    ] as const;
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...deliveryStatuses),
+        fc.integer({ min: 0, max: 5 }),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        (status, attempts, attemptStartedAt, leaseUntil) => {
+          const effect: EffectRow = {
+            id: "eff-1",
+            actionId: "act-1",
+            eventId: "evt-1",
+            notificationId: null,
+            deliveryId: "del-1",
+            status,
+            category: "info",
+            attempts,
+            leaseUntil,
+            attemptId: null,
+            attemptStartedAt,
+            readAt: null,
+            notificationExists: false,
+            withdrawnAt: null,
+            cancellation: null,
+          };
+          const disp = recoveryDeliveryDisposition(effect);
+          if (status === "SENT") {
+            expect(disp).toBe("SENT");
+          } else if (
+            status === "SENDING" ||
+            status === "UNCERTAIN" ||
+            status === "UNCERTAIN_RECOVERY" ||
+            attemptStartedAt !== null
+          ) {
+            expect(disp).toBe("IN_FLIGHT_OR_UNKNOWN");
+          } else if (
+            status === "CANCELLED" ||
+            status === "CANCELLED_RECOVERY" ||
+            status === "SKIPPED" ||
+            status === "SUPERSEDED" ||
+            status === "BLOCKED"
+          ) {
+            expect(disp).toBe(attempts > 0 ? "PRIOR_ATTEMPT_UNKNOWN" : "STOPPED");
+          } else if (status === "PENDING" || status === "FAILED") {
+            expect(disp).toBe(
+              attempts > 0
+                ? "PRIOR_ATTEMPT_UNKNOWN"
+                : leaseUntil !== null
+                  ? "LEASED"
+                  : "PENDING",
+            );
+          } else {
+            expect(disp).toBe("UNKNOWN");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Notification-only branch
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        (notificationExists, readAt, withdrawnAt) => {
+          const disp = recoveryDeliveryDisposition({
+            id: "eff-2",
+            actionId: "act-1",
+            eventId: "evt-1",
+            notificationId: "notif-1",
+            deliveryId: null,
+            status: null,
+            category: null,
+            attempts: null,
+            leaseUntil: null,
+            attemptId: null,
+            attemptStartedAt: null,
+            readAt,
+            notificationExists,
+            withdrawnAt,
+            cancellation: null,
+          });
+          if (!notificationExists) expect(disp).toBe("UNKNOWN");
+          else if (readAt !== null) expect(disp).toBe("OBSERVED_NOTICE");
+          else if (withdrawnAt !== null) expect(disp).toBe("STOPPED");
+          else expect(disp).toBe("IN_APP_VISIBLE");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ============================================================================
+// 7. Notifications, reviewer delegation, reminders, unsubscribe, requests, announcements, messaging & policy
+// ============================================================================
+describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe, request invalidity, announcements, messaging & policy evidence (a60bc9738, 7bb2f30e1, dc5367f01, 8d74c21ac, 17abd7f99)", () => {
+  it("partitions notificationCategories in notificationCategoryGroups, keeps reminders badgeLocked false, and enforces lock overrides", () => {
+    const grouped = notificationCategoryGroups.flatMap((g) => g.categories);
+    expect(grouped).toHaveLength(notificationCategories.length);
+    expect(new Set(grouped).size).toBe(notificationCategories.length);
+    expect([...grouped].sort()).toEqual([...notificationCategories].sort());
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom<NotificationCategory>(...notificationCategories),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (category, badgeLocked, emailLocked, savedBadge, savedEmail) => {
+          const locks = {
+            [category]: { badgeLocked, emailLocked },
+            reminders: { badgeLocked: true, emailLocked },
+          };
+          expect(notificationLockFor(locks, "reminders").badgeLocked).toBe(
+            false,
+          );
+          expect(
+            notificationLockCategories(locks).find(
+              (row) => row.category === "reminders",
+            )?.badgeLocked,
+          ).toBe(false);
+
+          const effective = effectiveNotificationPreference(
+            {
+              emailMessages: false,
+              emailInfo: false,
+              emailReviewRequests: false,
+              emailEventReminders: false,
+            },
+            category,
+            [
+              {
+                category,
+                badgeEnabled: savedBadge,
+                emailEnabled: savedEmail,
+              },
+            ],
+            locks,
+          );
+
+          if (emailLocked) {
+            expect(effective.emailEnabled).toBe(true);
+          }
+          if (badgeLocked && category !== "reminders") {
+            expect(effective.badgeEnabled).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("excludes actor before Admin-first / Head-fallback delegation in selectManagementReviewers", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(
+          fc.record({
+            id: safeIdArb(1, 10),
+            role: fc.constantFrom("HEAD", "ADMIN", "COORDINATOR", "TUTOR"),
+          }),
+          { selector: (u) => u.id, maxLength: 10 },
+        ),
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 9 }),
+        (candidates, headOnly, allowHeadSelfReview, excludeIdx) => {
+          const exclude = candidates[excludeIdx]?.id;
+          const selected = selectManagementReviewers(candidates, {
+            exclude,
+            headOnly,
+            allowHeadSelfReview,
+          });
+
+          for (const user of selected) {
+            expect(user.role === "ADMIN" || user.role === "HEAD").toBe(true);
+            if (headOnly) {
+              expect(user.role).toBe("HEAD");
+            }
+            if (user.id === exclude) {
+              expect(allowHeadSelfReview && user.role === "HEAD").toBe(true);
+            }
+          }
+
+          const eligibleAdmins = candidates.filter(
+            (u) => !headOnly && u.role === "ADMIN" && u.id !== exclude,
+          );
+          if (eligibleAdmins.length > 0) {
+            expect(selected).toEqual(eligibleAdmins);
+          } else {
+            const eligibleHeads = candidates.filter(
+              (u) =>
+                u.role === "HEAD" &&
+                (u.id !== exclude || allowHeadSelfReview),
+            );
+            expect(selected).toEqual(eligibleHeads);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("strips private unlisted keys in notificationEvent and validates calendar hashes & record destinations", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...notificationEvents),
+        hexStringArb(10),
+        (event, token) => {
+          const payload = {
+            body: `SECRET_BODY_${token}`,
+            reason: `SECRET_REASON_${token}`,
+            email: `secret_${token}@example.com`,
+            password: `SECRET_PW_${token}`,
+            note: `SECRET_NOTE_${token}`,
+            unlistedCustomField: `SECRET_CUSTOM_${token}`,
+          };
+          const out = notificationEvent(event, payload);
+          const serialized = JSON.stringify(out.context);
+          expect(serialized).not.toContain(token);
+          expect("body" in out.context).toBe(false);
+          expect("reason" in out.context).toBe(false);
+          expect("email" in out.context).toBe(false);
+          expect("password" in out.context).toBe(false);
+          expect("unlistedCustomField" in out.context).toBe(false);
+
+          const inApp = notificationInAppEvent(event, payload);
+          expect(JSON.stringify(inApp.context)).not.toContain(token);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.constantFrom("/dashboard", "/schedule", "/student"),
+        safeIdArb(1, 20),
+        ianaTimeZoneArb,
+        (dateKey, page, recordId, timeZone) => {
+          expect(schoolCalendarHashDate(`#school-calendar/${dateKey}`)).toBe(
+            dateKey,
+          );
+          expect(schoolCalendarHashDate("#school-calendar/2025-02-30")).toBeNull();
+          expect(schoolCalendarHashDate(`#other/${dateKey}`)).toBeNull();
+
+          expect(
+            isNotificationRecordDestination(
+              `${page}#school-calendar/${dateKey}`,
+            ),
+          ).toBe(true);
+          expect(
+            isNotificationRecordDestination(
+              `/admin/applications#application-${recordId}`,
+            ),
+          ).toBe(true);
+          expect(
+            isNotificationRecordDestination(
+              `/admin/requests#request-survey-${recordId}`,
+            ),
+          ).toBe(true);
+          // External URLs, protocol-relative, and invalid calendar dates rejected
+          expect(
+            isNotificationRecordDestination(
+              `https://evil.example${page}#school-calendar/${dateKey}`,
+            ),
+          ).toBe(false);
+          expect(
+            isNotificationRecordDestination(
+              `//evil.example/admin/applications#application-${recordId}`,
+            ),
+          ).toBe(false);
+          expect(
+            isNotificationRecordDestination(
+              `${page}#school-calendar/2025-02-30`,
+            ),
+          ).toBe(false);
+
+          // Valid school calendar notification context passes timezone check
+          const cal = notificationEvent("school_calendar_changed", {
+            schoolDate: dateKey,
+            isSchoolDay: true,
+            timetableWeekday: 3,
+            calendarRevision: 1,
+            timeZone,
+            secretNote: "must-strip",
+          });
+          expect(cal.context.schoolDate).toBe(dateKey);
+          expect("secretNote" in cal.context).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces exact reminderIsDue window bounds and recursive PostgreSQL code detection in isReminderSourceBusy", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.constantFrom(...REMINDER_LEADS),
+        fc.integer({ min: -REMINDER_LATE_MS * 2, max: REMINDER_LATE_MS * 3 }),
+        (startsAt, leadMinutes, offsetFromDueMs) => {
+          const dueMs = startsAt.getTime() - leadMinutes * 60_000;
+          const now = new Date(dueMs + offsetFromDueMs);
+          const expected =
+            startsAt.getTime() > now.getTime() &&
+            offsetFromDueMs >= 0 &&
+            offsetFromDueMs <= REMINDER_LATE_MS;
+          expect(reminderIsDue(startsAt, leadMinutes, now)).toBe(expected);
+
+          // Exact boundaries
+          expect(reminderIsDue(startsAt, leadMinutes, new Date(dueMs - 1))).toBe(
+            false,
+          );
+          expect(reminderIsDue(startsAt, leadMinutes, new Date(dueMs))).toBe(
+            true,
+          );
+          expect(
+            reminderIsDue(
+              startsAt,
+              leadMinutes,
+              new Date(dueMs + REMINDER_LATE_MS),
+            ),
+          ).toBe(true);
+          expect(
+            reminderIsDue(
+              startsAt,
+              leadMinutes,
+              new Date(dueMs + REMINDER_LATE_MS + 1),
+            ),
+          ).toBe(false);
+          expect(reminderIsDue(startsAt, leadMinutes, startsAt)).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("55P03", "40P01", "40001", "P2034"),
+        fc.array(fc.constantFrom("cause", "meta", "driverAdapterError"), {
+          minLength: 0,
+          maxLength: 5,
+        }),
+        (code, wrapperKeys) => {
+          expect(isReminderSourceBusy(new ReminderSourceBusy())).toBe(true);
+
+          let err: Record<string, unknown> = { code };
+          for (const key of wrapperKeys) {
+            err = { [key]: err };
+          }
+          expect(isReminderSourceBusy(err)).toBe(true);
+
+          let benign: Record<string, unknown> = { code: "23505" };
+          for (const key of wrapperKeys) {
+            benign = { [key]: benign };
+          }
+          expect(isReminderSourceBusy(benign)).toBe(false);
+          expect(isReminderSourceBusy(null)).toBe(false);
+          expect(isReminderSourceBusy("55P03")).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("fails closed on isValidUnsubscribeCategoryList and optionalEmailCategory", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom(...notificationCategories), {
+          minLength: 1,
+          maxLength: notificationCategories.length,
+        }),
+        (validList) => {
+          expect(isValidUnsubscribeCategoryList(validList)).toBe(true);
+          // Duplicate fails
+          const first = validList[0];
+          if (first) {
+            expect(
+              isValidUnsubscribeCategoryList([...validList, first]),
+            ).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    expect(isValidUnsubscribeCategoryList([])).toBe(false);
+    expect(isValidUnsubscribeCategoryList(null)).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          prototypeKeyArb,
+          fc.constantFrom(
+            "messages",
+            "review",
+            "reminder",
+            "info",
+            "information",
+            "monthly_hours",
+            "security",
+            "request_service",
+          ),
+          fc.string({ maxLength: 24 }),
+        ),
+        (cat) => {
+          const result = optionalEmailCategory(cat);
+          if (cat === "messages" || cat === "review" || cat === "reminder") {
+            expect(result).toBe(cat);
+          } else if (
+            cat === "info" ||
+            cat === "information" ||
+            cat === "monthly_hours"
+          ) {
+            expect(result).toBe("info");
+          } else {
+            expect(result).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("redacts private invalidity fields when privateDetails=false and enforces assertRequestProcessable", () => {
+    fc.assert(
+      fc.property(
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(safePlainTextArb(1, 20), { nil: null }),
+        fc.option(safeIdArb(1, 12), { nil: null }),
+        fc.option(safePlainTextArb(1, 16), { nil: null }),
+        fc.integer({ min: 0, max: 50 }),
+        (
+          invalidatedAt,
+          invalidReason,
+          invalidatedById,
+          invalidatedByName,
+          invalidityVersion,
+        ) => {
+          const row = {
+            invalidReason,
+            invalidatedAt,
+            invalidatedById,
+            invalidatedByName,
+            invalidityVersion,
+          };
+
+          const redacted = requestInvalidity(row, false);
+          expect(redacted).toEqual({
+            isInvalid: invalidatedAt !== null,
+            invalidReason: null,
+            invalidatedAt: null,
+            invalidatedById: null,
+            invalidatedByName: null,
+            invalidityVersion: 0,
+          });
+
+          const full = requestInvalidity(row, true);
+          expect(full.isInvalid).toBe(invalidatedAt !== null);
+          expect(full.invalidReason).toBe(invalidReason);
+          expect(full.invalidatedAt).toBe(invalidatedAt);
+          expect(full.invalidatedById).toBe(invalidatedById);
+          expect(full.invalidatedByName).toBe(invalidatedByName);
+          expect(full.invalidityVersion).toBe(invalidityVersion);
+
+          if (invalidatedAt !== null) {
+            expectTrpcErrorCode(
+              () => assertRequestProcessable({ invalidatedAt }),
+              "PRECONDITION_FAILED",
+            );
+          } else {
+            expect(() =>
+              assertRequestProcessable({ invalidatedAt }),
+            ).not.toThrow();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces excludeTutorIds dominance and exact mode=specific set difference in selectAnnouncementRecipients", () => {
+    const candidateArb: fc.Arbitrary<AnnouncementCandidate> = fc.record({
+      id: safeIdArb(1, 8),
+      name: safePlainTextArb(1, 12),
+      gradeLevel: fc.option(fc.integer({ min: 9, max: 12 }), { nil: null }),
+      status: fc.constantFrom("ACTIVE", "PENDING", "OPTED_OUT"),
+      subjects: fc.subarray(["Math", "Physics", "English"]),
+      activeTutees: fc.integer({ min: 0, max: 4 }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(candidateArb, { selector: (c) => c.id, maxLength: 10 }),
+        fc.constantFrom("all", "filtered", "specific"),
+        fc.subarray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        fc.subarray([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+        (candidates, mode, includeIdxs, excludeIdxs) => {
+          const includeTutorIds = includeIdxs
+            .map((i) => candidates[i]?.id)
+            .filter((id): id is string => id !== undefined);
+          const excludeTutorIds = excludeIdxs
+            .map((i) => candidates[i]?.id)
+            .filter((id): id is string => id !== undefined);
+          const excludeSet = new Set(excludeTutorIds);
+          const includeSet = new Set(includeTutorIds);
+
+          const audience = {
+            ...defaultAnnouncementAudience(),
+            mode,
+            includeTutorIds,
+            excludeTutorIds,
+          };
+          const selected = selectAnnouncementRecipients(candidates, audience);
+          const selectedIds = selected.map((c) => c.id);
+
+          // Exclusion always dominates include and mode
+          for (const id of selectedIds) {
+            expect(excludeSet.has(id)).toBe(false);
+          }
+
+          if (mode === "specific") {
+            const expected = candidates
+              .filter((c) => includeSet.has(c.id) && !excludeSet.has(c.id))
+              .map((c) => c.id);
+            expect(selectedIds).toEqual(expected);
+          } else if (mode === "all") {
+            const expected = candidates
+              .filter((c) => !excludeSet.has(c.id))
+              .map((c) => c.id);
+            expect(selectedIds).toEqual(expected);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("maintains messaging role hierarchy and policy-evidence target namespacing, applicability, and locale fallback", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.constantFrom(...ALL_ROLES), fc.string({ maxLength: 16 })),
+        (role) => {
+          if (isMessageSupervisor(role)) {
+            expect(isMessageManager(role)).toBe(true);
+          }
+          expect(defaultMessageGroups(role)).toEqual(
+            isMessageManager(role) ? ["ALL_USERS"] : ["MANAGEMENT"],
+          );
+          expect(messageDestination(role)).toBe(
+            isMessageManager(role) ? "/admin/messages" : "/messages",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 14),
+        safeIdArb(1, 14),
+        fc.option(safeIdArb(1, 10), { nil: null }),
+        fc.option(safeIdArb(1, 10), { nil: null }),
+        fc.boolean(),
+        (slug, revision, studentId, tutorId, tuteeMember) => {
+          // Collision-free policyActionTarget for colon-free revisions
+          expect(policyActionTarget("tutee-policy", revision)).toBe(revision);
+          expect(policyActionTarget("tutor-policy", revision)).toBe(
+            `tutor-policy:${revision}`,
+          );
+          expect(policyActionTarget("tutor-policy", revision)).not.toBe(
+            policyActionTarget("tutee-policy", revision),
+          );
+          if (slug !== "tutee-policy") {
+            expect(policyActionTarget(slug, revision)).toBe(
+              `${slug}:${revision}`,
+            );
+          }
+
+          // applicablePolicySlugs
+          const slugs = applicablePolicySlugs({
+            studentId,
+            tutorId,
+            tuteeMember,
+          });
+          expect(slugs.includes("tutee-policy")).toBe(
+            Boolean(studentId ?? tuteeMember),
+          );
+          expect(slugs.includes("tutor-policy")).toBe(Boolean(tutorId));
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(fc.anything(), (raw) => {
+        const docs = policySnapshotDocuments(raw);
+        expect(Array.isArray(docs)).toBe(true);
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom("en", "zh", "fr", "es"), {
+          minLength: 1,
+          maxLength: 4,
+        }),
+        fc.constantFrom("en", "zh", "fr", "es", "de"),
+        (locales, requestedLocale) => {
+          const docs = locales.map((locale) => ({
+            locale,
+            title: `Title-${locale}`,
+            body: `Body-${locale}`,
+            version: "1",
+          }));
+          const chosen = localizedSnapshot(docs, requestedLocale);
+          expect(chosen).toBeDefined();
+          if ((locales as readonly string[]).includes(requestedLocale)) {
+            expect(chosen?.locale).toBe(requestedLocale);
+          } else if (locales.includes("en")) {
+            expect(chosen?.locale).toBe("en");
+          } else {
+            expect(chosen?.locale).toBe(locales[0]);
+          }
+          expect(localizedSnapshot([], requestedLocale)).toBeUndefined();
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
