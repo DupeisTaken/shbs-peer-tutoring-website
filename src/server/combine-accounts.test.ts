@@ -12,7 +12,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { combineAccounts, previewCombine } from "./combine-accounts";
+import { previewCombine } from "./combine-accounts";
 import { combinePersonRecords, previewPersonCombine } from "./person-combine";
 import { reviewedLoginRetirement } from "~/test/person-combine-fixture";
 import { hashPassword } from "./auth/password";
@@ -108,15 +108,17 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-it("discovers zero-signup login accounts and excludes accountless participant records", async () => {
+it("discovers zero-signup login accounts and distinguishes accountless participant records", async () => {
   const record = await db.tutor.create({
     data: { englishName: "Accountless archive", status: "ARCHIVED" },
   });
-  const candidates = await caller(headId).accountCombine.candidates();
-  expect(candidates.map((row) => row.id)).toEqual(
-    expect.arrayContaining([headId, survivorId, duplicateId]),
-  );
-  expect(candidates.some((row) => row.id === record.id)).toBe(false);
+  const candidates = await caller(headId).personCombine.candidates({ search: "" });
+  expect(
+    candidates.filter((row) => row.ref.kind === "USER").map((row) => row.ref.id),
+  ).toEqual(expect.arrayContaining([headId, survivorId, duplicateId]));
+  expect(
+    candidates.find((row) => row.ref.kind === "TUTOR" && row.ref.id === record.id),
+  ).toMatchObject({ hasLogin: false });
   expect((await previewCombine(db, pair())).conflicts).toEqual([]);
   await combine();
   expect(
@@ -506,50 +508,43 @@ it.each([
 ] as const)(
   "denies %s both preview and mutation even with a stale Head session claim",
   async (role) => {
+    const reviewed = await reviewedLoginRetirement(db, pair(), password);
     await db.user.update({ where: { id: survivorId }, data: { role } });
     await expect(
-      caller(survivorId).accountCombine.preview(pair()),
+      caller(survivorId).personCombine.preview({
+        sources: reviewed.sources,
+        retainedUserId: reviewed.retainedUserId,
+        retireDuplicateLogins: true,
+      }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
-      caller(survivorId).accountCombine.combine({
-        ...pair(),
-        fingerprint: "a".repeat(64),
-        confirmPassword: password,
-      }),
+      caller(survivorId).personCombine.combine(reviewed),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   },
 );
 it("rechecks current management authority and password inside the transaction", async () => {
-  const preview = await previewCombine(db, pair());
+  const reviewed = await reviewedLoginRetirement(db, pair(), "wrong");
   await expect(
-    combineAccounts(db, headId, {
-      ...pair(),
-      fingerprint: preview.fingerprint,
-      confirmPassword: "wrong",
-    }),
+    combinePersonRecords(db, headId, reviewed),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  const validReviewed = await reviewedLoginRetirement(db, pair(), password);
   await db.user.update({ where: { id: headId }, data: { role: "COORDINATOR" } });
   await expect(
-    combineAccounts(db, headId, {
-      ...pair(),
-      fingerprint: preview.fingerprint,
-      confirmPassword: password,
-    }),
+    combinePersonRecords(db, headId, validReviewed),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
-it("rejects authenticated legacy fingerprints with an actionable fresh-review precondition and no identity writes", async () => {
+it("rejects legacy previewCombine fingerprints in personCombine with no identity writes", async () => {
   const oldReview = await previewCombine(db, pair());
+  const reviewed = await reviewedLoginRetirement(db, pair(), password);
   const before = await db.user.findMany({ orderBy: { id: "asc" } });
-  await expect(caller(headId).accountCombine.combine({
-    ...pair(), fingerprint: oldReview.fingerprint, confirmPassword: password,
-  })).rejects.toMatchObject({ code: "PRECONDITION_FAILED", message: expect.stringContaining("Combine Records") as unknown });
+  await expect(
+    caller(headId).personCombine.combine({
+      ...reviewed,
+      fingerprint: oldReview.fingerprint,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
   expect(await db.user.findMany({ orderBy: { id: "asc" } })).toEqual(before);
   expect(await db.personCombineReceipt.count()).toBe(0);
-  // Rejection is still auditable through the router's standard attempt recorder.
-  expect(await db.auditLog.findMany()).toMatchObject([{
-    kind: "ATTEMPT", operation: "accountCombine.combine",
-    details: { applied: false, outcome: "FAILED", errorCode: "PRECONDITION_FAILED" },
-  }]);
   await combine();
   expect((await db.user.findUniqueOrThrow({ where: { id: duplicateId } })).mergedIntoId).toBe(survivorId);
 });

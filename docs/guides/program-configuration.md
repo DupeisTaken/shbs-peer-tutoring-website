@@ -124,7 +124,7 @@ and mutations without erasing historical records. See
 | Policy versions | Published database revisions in **Policy Documents**; repo drafts never auto-publish |
 | Holidays, pauses & weekday overrides | Unified **Holidays & Tutoring Pauses** and **Weekday Overrides** ([details](#school-calendar-and-timetable-dates)) |
 | Feedback visibility | Management-only by default; enabling sharing to the session's tutor also exposes earlier feedback |
-| Language visibility | English and Chinese visible by default; six hidden catalogs carry English fallbacks |
+| Language visibility | English and Chinese visible by default; six additional bundled translations start hidden until enabled |
 
 ## Optional email notifications
 

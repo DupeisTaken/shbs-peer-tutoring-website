@@ -507,7 +507,6 @@ const independentlyAudited = new Set([
   "recovery",
   "approval",
   "recordTransfer",
-  "accountCombine",
   "historicalAcademics",
   "tutorHistory",
 ]);

@@ -6,7 +6,6 @@ import { accountInvitationRouter } from "./routers/account-invitation";
 import { historicalAcademicsRouter } from "./routers/historical-academics";
 import { assignmentRouter } from "./routers/assignment";
 import { tuteeHistoryRouter } from "./routers/tutee-history";
-import { accountCombineRouter } from "./routers/account-combine";
 import { personCombineRouter } from "./routers/person-combine";
 import { tutorHistoryRouter } from "./routers/tutor-history";
 import { recordTransferRouter } from "./routers/record-transfer";
@@ -162,7 +161,6 @@ export const appRouter = createTRPCRouter({
   historicalAcademics: historicalAcademicsRouter,
   tuteeHistory: tuteeHistoryRouter,
   departure: departureRouter,
-  accountCombine: accountCombineRouter,
   personCombine: personCombineRouter,
   tutorHistory: tutorHistoryRouter,
   recordTransfer: recordTransferRouter,
