@@ -84,6 +84,22 @@ keep a caller's nested action groups wrapping. A short message may also stack
 when the remaining space is below that basis. Preserve control targets and full
 labels rather than truncating recovery or changing global button styles.
 
+For transient save confirmations and mutation errors (such as `"Saved"`,
+`"Changes saved"`, queued approvals, and failed-save messages), use
+`StatusToast` (`src/app/_components/ui/top-toast.tsx`), which portals into the
+single top-center `NotificationViewport` promoted via `popover="manual"` above
+headers and modal `<dialog>` backdrops without shifting page layout. Keep
+`StatusToast` surfaces opaque white with subtle semantic tinting (`green-700`,
+`red-600`, `amber-700`, `slate-600` icon medallions independent of the runtime
+accent) so popups remain crisp over light pages and darkened modal backdrops
+alike. Auto-fade transient confirmations after 4 seconds and plain error popups
+after 6.5 seconds (pausing on hover or keyboard focus) while retaining queued
+approvals and notices with interactive recovery actions until explicitly
+dismissed (using distinct localized `Dismiss notification` / `关闭通知` labels
+so modal `Close` controls stay unambiguous). Reserve `InlineNotice` for
+persistent contextual banners, in-flow read-recovery controls (`QueryFeedback`),
+and permanent workflow gates.
+
 Start a page with its task title and only the context needed to act, followed by
 local navigation/filters and the working content. Use specific section names such
 as “Availability” or “Email addresses” instead of generic “Management” or “Details”

@@ -8,6 +8,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { useDialogPending } from "./ui/modal";
 import { AcademicDetails } from "./academic-profile";
 import { InlineNotice, ScrollTable } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import { HistoricalAcademicEvidence } from "./historical-academic-evidence";
 import { Button } from "./ui/button";
@@ -490,9 +491,9 @@ export function TuteeHistoryLinkForm({
     >
       <legend className="sr-only">{t("linkTitle")}</legend>
       {linkAccepted && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t("linkSaved")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {linkRefreshFailed && (
         <InlineNotice

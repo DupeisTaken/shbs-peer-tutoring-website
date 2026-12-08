@@ -14,6 +14,7 @@ import {
 } from "./profile-policy";
 import { academicInput, type AcademicSummary } from "~/lib/academics";
 import { useDialogBusy, useDialogPending } from "./ui/modal";
+import { StatusToast } from "./ui/top-toast";
 
 /** Grade and graduation share one reference year; participation never determines academics. */
 export function AcademicDetails({
@@ -445,19 +446,19 @@ export function AcademicPanel({
         </button>
       )}
       {snapshot && reloadFailed && (
-        <p role="alert" className="text-sm text-red-700">
+        <StatusToast tone="error" announcement="alert">
           {t("reloadFailed")}
-        </p>
+        </StatusToast>
       )}
       {saved && (
-        <p role="status" className="text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </p>
+        </StatusToast>
       )}
       {mutation.error?.data?.approvalId && (
-        <p role="status" className="text-sm text-amber-800">
+        <StatusToast tone="warning" announcement="status">
           {t("requested")}
-        </p>
+        </StatusToast>
       )}
       {data?.academic.confirmedAt && (
         <p className="muted text-xs">

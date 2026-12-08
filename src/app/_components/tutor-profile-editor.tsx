@@ -16,6 +16,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { AcademicPanel } from "./academic-profile";
 import { InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { AcademicError } from "./academic-error";
 import {
   useProfilePolicy,
@@ -321,9 +322,9 @@ function TutorProfileForm({
             </InlineNotice>
           )}
           {save.error && !save.error.data?.approvalId && (
-            <p role="alert" className="text-sm text-red-600 sm:col-span-2">
+            <StatusToast tone="error" announcement="alert">
               <AcademicError message={save.error.message} />
-            </p>
+            </StatusToast>
           )}
         </ProfileEditSection>
       </form>

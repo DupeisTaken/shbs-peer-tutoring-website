@@ -17,6 +17,7 @@ import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { Button } from "~/app/_components/ui/button";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import {
   InterviewApprovalDialog,
@@ -221,12 +222,20 @@ function HeadScheduler({
           {t("tutor.tasks.retry")}
         </button>
       )}
-      {inputError && <p role="alert">{inputError}</p>}
-      {save.error && <p role="alert">{save.error.message}</p>}
+      {inputError && (
+        <StatusToast tone="error" announcement="alert">
+          {inputError}
+        </StatusToast>
+      )}
+      {save.error && (
+        <StatusToast tone="error" announcement="alert">
+          {save.error.message}
+        </StatusToast>
+      )}
       {save.isSuccess && (
-        <span role="status" className="text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("tutor.interviews.saved")}
-        </span>
+        </StatusToast>
       )}
     </div>
   );
@@ -354,16 +363,20 @@ function VoteForm({
         )}
       </div>
       {cast.error && (
-        <p role="alert" className="text-sm text-red-700">
+        <StatusToast tone="error" announcement="alert">
           {cast.error.message}
-        </p>
+        </StatusToast>
       )}
       {accepted && (
-        <p role="status" className="text-sm text-green-700">
+        <StatusToast
+          tone="success"
+          announcement="status"
+          autoDismiss={!syncing}
+        >
           {t(
             syncing ? "tutor.interviews.voteSyncing" : "tutor.interviews.saved",
           )}
-        </p>
+        </StatusToast>
       )}
       {syncFailed && (
         <InlineNotice
@@ -582,16 +595,20 @@ function HeadDecision({
             {t("tutor.tasks.reloadDecision")}
           </button>
         )}
-        {reloadError && <p role="alert">{reloadError}</p>}
+        {reloadError && (
+          <StatusToast tone="error" announcement="alert">
+            {reloadError}
+          </StatusToast>
+        )}
         {queued && (
-          <p role="status" className="text-sm text-amber-800">
+          <StatusToast tone="warning" announcement="status">
             {t("approvals.queuedBody")}
-          </p>
+          </StatusToast>
         )}
         {decide.isSuccess && (
-          <p role="status" className="text-sm text-green-700">
+          <StatusToast tone="success" announcement="status">
             {t("tutor.interviews.saved")}
-          </p>
+          </StatusToast>
         )}
       </div>
     </div>
@@ -989,9 +1006,13 @@ export function MyInterviews({
         {t(chairOnly ? "tutor.interviews.chairHelp" : "tutor.interviews.help")}
       </p>
       {approvalSaved && (
-        <p role="status" className="mb-3 text-sm text-green-700">
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setApprovalSaved(false)}
+        >
           {t("interviewApproval.saved")}
-        </p>
+        </StatusToast>
       )}
       {approval && (
         <TutorInterviewApproval

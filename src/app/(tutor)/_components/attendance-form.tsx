@@ -16,6 +16,7 @@ import { programDateTimeInput } from "~/lib/program-time";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Modal } from "~/app/_components/ui/modal";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import {
@@ -747,14 +748,14 @@ export function AttendanceForm({
                 : t("tutor.attendance.submit")}
             </button>
             {submit.isSuccess && (
-              <span role="status" className="text-sm text-green-600">
+              <StatusToast tone="success" announcement="status">
                 {t("tutor.attendance.saved")}
-              </span>
+              </StatusToast>
             )}
             {(formError ?? submit.error) && (
-              <span role="alert" className="text-sm text-red-600">
+              <StatusToast tone="error" announcement="alert">
                 {formError ?? submit.error?.message}
-              </span>
+              </StatusToast>
             )}
           </div>
         </fieldset>

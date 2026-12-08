@@ -1,5 +1,6 @@
 "use client";
 import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -656,9 +657,9 @@ export default function TuteesPage() {
             </fieldset>
           </form>
           {create.error && (
-            <p
-              role={creationApprovalId ? "status" : "alert"}
-              className={`mt-3 text-sm ${creationApprovalId ? "text-emerald-700" : "text-red-600"}`}
+            <StatusToast
+              tone={creationApprovalId ? "warning" : "error"}
+              announcement={creationApprovalId ? "status" : "alert"}
             >
               {/* Queued approval is an expected outcome, not a failed save. */}
               {creationApprovalId ? (
@@ -666,15 +667,15 @@ export default function TuteesPage() {
               ) : (
                 <ProfilePolicyError message={create.error.message} />
               )}
-            </p>
+            </StatusToast>
           )}
         </section>
       )}
 
       {!readOnly && create.isSuccess && !creationOpen && (
-        <p role="status" className="text-sm text-green-800">
+        <StatusToast tone="success" announcement="status">
           {t("admin.tutees.addSaved")}
-        </p>
+        </StatusToast>
       )}
 
       {/* Bottom table — toggled between the tutee list and the tutor/pairings view */}

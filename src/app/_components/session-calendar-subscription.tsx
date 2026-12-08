@@ -7,6 +7,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { Button } from "./ui/button";
 import { Modal } from "./ui/modal";
 import { InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 
 /** The bearer URL is displayed only for this opening, never stored in navigation state. */
@@ -90,14 +91,14 @@ export function SessionCalendarSubscription() {
               onRetry={() => void refresh()}
             />
             {error && (
-              <InlineNotice tone="error" announcement="alert">
+              <StatusToast tone="error" announcement="alert">
                 {error}
-              </InlineNotice>
+              </StatusToast>
             )}
             {saved && (
-              <InlineNotice tone="success" announcement="status">
+              <StatusToast tone="success" announcement="status">
                 {t("calendarSaved")}
-              </InlineNotice>
+              </StatusToast>
             )}
             {refreshFailed && (
               <InlineNotice

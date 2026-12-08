@@ -11,6 +11,7 @@ import {
   InlineNotice,
   StatePanel,
 } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useDialogPending } from "./ui/modal";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -210,9 +211,9 @@ export function TutorHistoryLinkForm({
   return (
     <div className="space-y-4">
       {saved && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {refreshFailed && (
         <InlineNotice

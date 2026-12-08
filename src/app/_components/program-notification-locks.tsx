@@ -11,6 +11,7 @@ import {
   SettingRow,
   StatePanel,
 } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 import { useSessionAccessDenied } from "./session-view-state";
 
@@ -258,16 +259,16 @@ export function ProgramNotificationLocks() {
             </FormActions>
           )}
           {save.error && (
-            <p role="alert" className="mt-3 text-sm text-red-700">
+            <StatusToast tone="error" announcement="alert">
               {save.error.message}
-            </p>
+            </StatusToast>
           )}
         </form>
       )}
       {(accepted || save.isSuccess) && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {refreshFailed && (
         <InlineNotice

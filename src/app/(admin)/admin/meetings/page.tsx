@@ -19,6 +19,7 @@ import {
   InlineNotice,
   StatePanel,
 } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { queuedApprovalId } from "~/lib/approval-outcome";
@@ -352,20 +353,20 @@ function CreateMeetingCard({
         <QueuedApprovalNotice approvalId={createApprovalId} />
       ) : (
         create.error && (
-          <p role="alert" className="text-sm text-red-700">
+          <StatusToast tone="error" announcement="alert">
             {create.error.message}
-          </p>
+          </StatusToast>
         )
       )}
       {createdBanner && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {createdBanner.periodLabel
             ? t("admin.meetings.createdInPeriod", {
                 title: createdBanner.title,
                 period: createdBanner.periodLabel,
               })
             : t("admin.meetings.createdNotice", { title: createdBanner.title })}
-        </InlineNotice>
+        </StatusToast>
       )}
     </section>
   );
@@ -1478,19 +1479,19 @@ function AttendanceEditor({
         </InlineNotice>
       )}
       {save.isSuccess && (
-        <span role="status" className="text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("admin.meetings.saved")}
-        </span>
+        </StatusToast>
       )}
       {save.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
+        <StatusToast tone="warning" announcement="status">
           {t("approvals.queuedBody")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {save.error && !save.error.data?.approvalId && (
-        <span role="alert" className="text-sm text-red-700">
+        <StatusToast tone="error" announcement="alert">
           {save.error.message}
-        </span>
+        </StatusToast>
       )}
     </div>
   );

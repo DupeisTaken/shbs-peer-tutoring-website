@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
+import { ToastCard } from "./ui/top-toast";
 
 /** Queued proposals are deliberately not mutation successes: existing editors keep their
  * values instead of navigating away or pretending a live record was saved. */
@@ -17,28 +18,23 @@ export function ApprovalNotice() {
   }, []);
   if (!requestId) return null;
   return (
-    <aside
+    <ToastCard
+      tone="warning"
       role="status"
-      className="pointer-events-auto w-full rounded-xl border border-emerald-300 bg-white p-5 shadow-xl"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <strong className="text-emerald-900">{t("queued")}</strong>
-        <button
-          className="btn-ghost btn-sm"
-          aria-label={t("dismiss")}
+      title={t("queued")}
+      dismissLabel={t("dismiss")}
+      onDismiss={() => setRequestId(null)}
+      action={
+        <Link
+          className="link text-xs font-semibold"
+          href={`/admin/approvals?request=${requestId}`}
           onClick={() => setRequestId(null)}
         >
-          ×
-        </button>
-      </div>
-      <p className="mt-2 text-sm text-slate-600">{t("queuedBody")}</p>
-      <Link
-        className="link mt-3 inline-block"
-        href={`/admin/approvals?request=${requestId}`}
-        onClick={() => setRequestId(null)}
-      >
-        {t("viewRequest")}
-      </Link>
-    </aside>
+          {t("viewRequest")}
+        </Link>
+      }
+    >
+      <p>{t("queuedBody")}</p>
+    </ToastCard>
   );
 }

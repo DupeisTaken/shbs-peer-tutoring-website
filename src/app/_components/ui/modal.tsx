@@ -16,6 +16,7 @@ import {
 import { createPortal } from "react-dom";
 import * as nextIntl from "next-intl";
 import { useIdentityChecking } from "../identity-curtain";
+import { promoteTopNotifications } from "./top-toast";
 
 const FOOTER_ACTIONS_LABELS: Record<string, string> = {
   en: "Dialog actions",
@@ -253,6 +254,8 @@ export function NativeDialog({
     const parentDialog = trigger?.closest<HTMLDialogElement>("dialog");
     const dialog = ref.current;
     dialog?.showModal();
+    // Keep top-layer notifications stacked above the newly opened modal dialog.
+    promoteTopNotifications();
     const autofocus = dialog?.querySelector<HTMLElement>(
       "[data-dialog-autofocus]:not(:disabled)",
     );

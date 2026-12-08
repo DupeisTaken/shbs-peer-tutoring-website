@@ -1,5 +1,6 @@
 "use client";
 import { CodeInput } from "~/app/_components/ui/code-field";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 
 import { useActionState, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -69,19 +70,19 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
           />
 
           {state.notice && (
-            <p role="status" className="text-sm text-green-700">
+            <StatusToast tone="success" announcement="status">
               {state.notice}
-            </p>
+            </StatusToast>
           )}
 
           {state.error && (
-            <p
+            <StatusToast
               id="signin-code-error"
-              role="alert"
-              className="text-sm text-red-700"
+              tone="error"
+              announcement="alert"
             >
               {state.error}
-            </p>
+            </StatusToast>
           )}
 
           <button

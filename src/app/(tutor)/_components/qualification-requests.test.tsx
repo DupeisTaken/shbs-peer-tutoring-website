@@ -374,9 +374,7 @@ it("prevents duplicate clicks and reports mutation failure/success", async () =>
   mocks.recallSuccess = true;
   mocks.status = "RECALLED";
   show();
-  expect(screen.getByText(/Request recalled/).getAttribute("role")).toBe(
-    "status",
-  );
+  expect(screen.getByText(/Request recalled/).closest("[role='status']")).toBeTruthy();
 });
 
 it("hides recall for inactive tutors even with an open request", () => {

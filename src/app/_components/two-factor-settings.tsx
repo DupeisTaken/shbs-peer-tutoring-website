@@ -11,6 +11,7 @@ import { api } from "~/trpc/react";
 import { useSessionAccessDenied } from "./session-view-state";
 import { Button } from "./ui/button";
 import { InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
 
 function settleRefetch<T>(
@@ -303,24 +304,24 @@ export function TwoFactorSettings({
                 </form>
               )}
               {update.error && (
-                <p
+                <StatusToast
                   id="two-factor-error"
-                  role={alertOwner === "update" ? "alert" : undefined}
-                  className="text-sm text-red-700"
+                  tone="error"
+                  announcement={alertOwner === "update" ? "alert" : "none"}
                 >
                   {localizeAccountErrorOrFallback(
                     update.error.message,
                     locale,
                     actionReview("failed"),
                   )}
-                </p>
+                </StatusToast>
               )}
             </>
           )}
           {saved && (
-            <p role="status" className="text-sm text-green-700">
+            <StatusToast tone="success" announcement="status">
               {t("saved")}
-            </p>
+            </StatusToast>
           )}
           {syncFailed && (
             <InlineNotice

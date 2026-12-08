@@ -24,6 +24,7 @@ import { useSessionAccessDenied } from "./session-view-state";
 
 import { Button } from "./ui/button";
 import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { SectionTabs } from "./ui/section-tabs";
 import { QueryFeedback } from "./ui/query-feedback";
 import { MembershipEditor } from "./membership-editor";
@@ -529,14 +530,14 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                     originalValue={originalNames}
                   />
                   {updateName.isSuccess && (
-                    <p role="status" className="text-sm text-green-700">
+                    <StatusToast tone="success" announcement="status">
                       {t("tutor.settings.saved")}
-                    </p>
+                    </StatusToast>
                   )}
                   {updateName.error && (
-                    <p role="alert" className="text-sm text-red-600">
+                    <StatusToast tone="error" announcement="alert">
                       <ProfilePolicyError message={updateName.error.message} />
-                    </p>
+                    </StatusToast>
                   )}
                   {updateName.error?.data?.code === "CONFLICT" && (
                     <Button onClick={() => void refreshIdentity()}>
@@ -727,22 +728,22 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
               </>
             )}
             {changePassword.isSuccess && (
-              <span className="text-sm text-green-700">
+              <StatusToast tone="success" announcement="status">
                 {t("tutor.settings.passwordChanged")}
-              </span>
+              </StatusToast>
             )}
             {(pwError ?? changePassword.error ?? requestCode.error) && (
-              <span
+              <StatusToast
                 id="account-password-error"
-                role="alert"
-                className="text-sm text-red-600"
+                tone="error"
+                announcement="alert"
               >
                 {pwError ??
                   changePassword.error?.message ??
                   (requestCode.error?.data?.emailDeliveryFailed
                     ? t("account.password.deliveryFailed")
                     : requestCode.error?.message)}
-              </span>
+              </StatusToast>
             )}
           </div>
         </fieldset>

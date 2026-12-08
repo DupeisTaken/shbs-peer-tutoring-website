@@ -10,6 +10,7 @@ import { Button } from "~/app/_components/ui/button";
 import { AcademicError } from "~/app/_components/academic-error";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -635,18 +636,18 @@ export default function PatrolPage() {
                         : t("crew.patrol.submit", { count: recorded })}
                     </button>
                     {submit.isSuccess && (
-                      <p role="status" className="text-sm text-green-700">
+                      <StatusToast tone="success" announcement="status">
                         {t(
                           submit.data?.hours === 0
                             ? "crew.patrol.recordedWithoutCredit"
                             : "crew.patrol.submitted",
                         )}
-                      </p>
+                      </StatusToast>
                     )}
                     {submit.error && (
-                      <p role="alert" className="text-sm text-red-600">
+                      <StatusToast tone="error" announcement="alert">
                         {submit.error.message}
-                      </p>
+                      </StatusToast>
                     )}
                   </div>
                 </section>

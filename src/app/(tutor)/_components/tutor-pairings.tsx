@@ -20,6 +20,7 @@ import { plannedIntervalsOverlap } from "~/lib/planned-scheduling";
 import { PairingTuteeDetails } from "./pairing-tutee-details";
 import { useLayoutEffect, useRef, useState } from "react";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -1012,14 +1013,14 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
         </InlineNotice>
       )}
       {feedback?.error && (
-        <p role="alert" className="text-sm text-red-700">
+        <StatusToast tone="error" announcement="alert">
           {feedback.error.message}
-        </p>
+        </StatusToast>
       )}
       {feedback?.isSuccess && lastAction !== "slot" && (
-        <p role="status" className="text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("workflows.saved")}
-        </p>
+        </StatusToast>
       )}
     </>
   );

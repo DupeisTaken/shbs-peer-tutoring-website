@@ -10,6 +10,7 @@ import { queuedApprovalId } from "~/lib/approval-outcome";
 import type { RecruitmentAudience } from "~/lib/recruitment";
 import { sameNextRecruitmentTarget, type NextRecruitmentPreparationEvidence } from "~/lib/next-recruitment";
 import { InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { NextRecruitmentReview } from "./next-recruitment-review";
@@ -304,17 +305,17 @@ export function NextRecruitmentEditor({ audience, data, readFailed = false, embe
             </InlineNotice>
           )}
           {error && (
-            <InlineNotice tone="error" announcement="alert">
+            <StatusToast tone="error" announcement="alert">
               <NextRecruitmentError message={error} />
-            </InlineNotice>
+            </StatusToast>
           )}
           {saved && (
-            <div role="status" className="text-xs text-green-700">
+            <StatusToast tone="success" announcement="status">
               <p>
                 {t("savedForTarget", { name: savedTarget })}{" "}
                 {t(needsRead ? "savedPendingRead" : "saved")}
               </p>
-            </div>
+            </StatusToast>
           )}
           <div className="flex flex-wrap items-center gap-2 pt-1">
             {data.canEdit && (
@@ -377,8 +378,19 @@ export function NextRecruitmentEditor({ audience, data, readFailed = false, embe
           {data.canEdit && <button className="btn-primary min-h-11 lg:min-h-10">{busy ? t("saving") : !data.canApply ? approvalText("requestAdmin") : hasOpening ? t("save") : t("clear")}</button>}
         </fieldset>
         {approvalId && <InlineNotice tone="warning" announcement="status"><p>{t("queued")}</p><Link className="link inline-flex min-h-11 items-center lg:min-h-10" href={`/admin/approvals?request=${encodeURIComponent(approvalId)}`}>{t("viewRequest")}</Link></InlineNotice>}
-        {error && <InlineNotice tone="error" announcement="alert"><NextRecruitmentError message={error} /></InlineNotice>}
-        {saved && <div role="status" className="space-y-1 text-sm text-green-700"><p>{t("savedForTarget", { name: savedTarget })}</p><p>{t(needsRead ? "savedPendingRead" : "saved")}</p></div>}
+        {error && (
+          <StatusToast tone="error" announcement="alert">
+            <NextRecruitmentError message={error} />
+          </StatusToast>
+        )}
+        {saved && (
+          <StatusToast tone="success" announcement="status">
+            <div className="space-y-1">
+              <p>{t("savedForTarget", { name: savedTarget })}</p>
+              <p>{t(needsRead ? "savedPendingRead" : "saved")}</p>
+            </div>
+          </StatusToast>
+        )}
         <button type="button" className="btn-secondary min-h-11 lg:min-h-10" disabled={busy} onClick={() => void reload()}>{t(approvalId ? "checkApproval" : needsRead && !readChanged ? "retryRead" : "reload")}</button>
         <p className="muted text-xs">{t(approvalId ? "pendingReloadHelp" : "reloadHelp")}</p>
       </form>

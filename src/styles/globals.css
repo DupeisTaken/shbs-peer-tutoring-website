@@ -560,6 +560,125 @@
     @apply badge bg-red-100 text-red-700;
   }
 
+  /* Top-layer floating notifications --------------------------------------- */
+  @keyframes toast-enter {
+    from {
+      opacity: 0;
+      transform: translateY(-0.75rem) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes toast-exit {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(-0.625rem) scale(0.97);
+    }
+  }
+  @keyframes toast-progress {
+    from {
+      transform: scaleX(1);
+    }
+    to {
+      transform: scaleX(0);
+    }
+  }
+
+  /* Native popover="manual" viewport promotes notifications into the browser's
+     top layer above sticky headers, popovers, and modal <dialog> elements without
+     stealing focus or blocking pointer events outside individual cards. */
+  .toast-viewport {
+    position: fixed;
+    inset-block-start: 0;
+    inset-inline: 0;
+    z-index: 100;
+    width: 100%;
+    max-width: none;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    overflow: visible;
+    pointer-events: none;
+  }
+  /* Hidden by default only when browser supports [popover] and it is not open;
+     keep visible in environments without Popover API support. */
+  .toast-viewport[popover]:not(:popover-open) {
+    display: none;
+  }
+  .toast-viewport:not([popover]) {
+    display: block;
+  }
+
+  .toast-card {
+    @apply pointer-events-auto relative overflow-hidden rounded-xl border bg-white text-slate-900;
+    box-shadow:
+      0 14px 32px -10px rgb(15 23 42 / 0.22),
+      0 4px 12px -4px rgb(15 23 42 / 0.1),
+      0 0 0 1px rgb(15 23 42 / 0.04);
+    animation: toast-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .toast-card[data-exiting="true"] {
+    animation: toast-exit 200ms cubic-bezier(0.4, 0, 1, 1) forwards;
+    pointer-events: none;
+  }
+  /* Solid white base with a subtle opaque bottom whisper so toasts remain crisp
+     over light pages and darkened modal backdrops alike. */
+  .toast-tone-success {
+    border-color: var(--color-green-200);
+    background: linear-gradient(180deg, #ffffff 0%, #f6fef9 100%);
+  }
+  .toast-tone-error {
+    border-color: var(--color-red-200);
+    background: linear-gradient(180deg, #ffffff 0%, #fff8f8 100%);
+  }
+  .toast-tone-warning {
+    border-color: var(--color-amber-200);
+    background: linear-gradient(180deg, #ffffff 0%, #fffdf4 100%);
+  }
+  .toast-tone-info {
+    border-color: var(--color-slate-200);
+    background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  }
+  .toast-tone-accent {
+    border-color: var(--accent-200);
+    background: linear-gradient(180deg, #ffffff 0%, var(--accent-50) 100%);
+  }
+  .toast-progress-track {
+    @apply pointer-events-none absolute inset-x-0 bottom-0 h-0.5;
+  }
+  .toast-progress-bar {
+    height: 100%;
+    width: 100%;
+    transform-origin: left center;
+    animation: toast-progress var(--toast-duration, 4000ms) linear forwards;
+  }
+  .toast-progress-bar:dir(rtl) {
+    transform-origin: right center;
+  }
+  .toast-card[data-paused="true"] .toast-progress-bar {
+    animation-play-state: paused;
+  }
+  @media (forced-colors: active) {
+    .toast-card {
+      border-color: CanvasText;
+      box-shadow: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toast-progress-track {
+      display: none;
+    }
+  }
+
   /* Navigation ------------------------------------------------------------ */
   .skip-link {
     @apply sr-only focus:not-sr-only focus:fixed focus:top-3 focus:start-3 focus:z-50 focus:inline-flex focus:min-h-11 focus:items-center focus:rounded-md focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900 focus:shadow-lg focus:ring-2 focus:ring-accent-500 focus:outline-hidden;

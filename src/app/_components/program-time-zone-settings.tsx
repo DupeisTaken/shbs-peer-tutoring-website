@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useLocale, useTranslations } from "next-intl";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
 import { api } from "~/trpc/react";
 import { isProgramTimeZone, programDateTimeInput } from "~/lib/program-time";
@@ -341,19 +342,19 @@ export function TimeZoneEditor({
         <p className="muted">{t("readOnly")}</p>
       )}
       {save.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
+        <StatusToast tone="warning" announcement="status">
           {approvals("queuedBody")}
-        </InlineNotice>
+        </StatusToast>
       )}
       {save.error && !save.error.data?.approvalId && (
-        <p role="alert" className="text-sm text-red-700">
+        <StatusToast tone="error" announcement="alert">
           {save.error.message}
-        </p>
+        </StatusToast>
       )}
       {saved && (
-        <p role="status" className="text-sm text-green-700">
+        <StatusToast tone="success" announcement="status">
           {t("saved")}
-        </p>
+        </StatusToast>
       )}
       {refreshFailed && (
         <InlineNotice

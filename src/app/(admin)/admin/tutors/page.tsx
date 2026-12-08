@@ -8,6 +8,7 @@ import { useRosterSort } from "~/app/_components/roster-view-state";
 import { viewSearch } from "~/lib/session-view-state";
 import { Button } from "~/app/_components/ui/button";
 import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
@@ -191,12 +192,15 @@ export default function TutorsPage() {
           </button>
         )}
       </div>
-      <p
-        role="status"
-        className={created ? "text-sm text-green-700" : "sr-only"}
-      >
-        {created ? t("admin.tutors.created") : ""}
-      </p>
+      {created && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setCreated(false)}
+        >
+          {t("admin.tutors.created")}
+        </StatusToast>
+      )}
 
       {/* A fresh warning owns each entry attempt; the page retains the draft. */}
       {!readOnly && creationRiskOpen && (

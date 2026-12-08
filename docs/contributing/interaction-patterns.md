@@ -22,6 +22,7 @@ and `src/app/ui-gallery/recipes.tsx`).
 | Collapsible content                                      | `DisclosureSection` with an explicit lifetime (`lazy`, `retained`, or `mounted`)                                    |
 | Settings and reviewed changes                            | `SettingRow` and `ChangeReview` with feature-owned state                                                            |
 | Initial query state / background recovery                | `StatePanel` / `QueryFeedback` / `InlineNotice` alongside retained content; `formatClientError`; `RouteError` / `GlobalError` |
+| Transient save / error / queued-approval popups          | `StatusToast` / `ToastCard` inside the global top-layer `NotificationViewport` (`SaveNotifications`, `ApprovalNotice`) |
 | Header branding, skip navigation and public forms        | `BrandMark`, `.skip-link`, `PublicHeader` / `WorkspaceHeader`, `PageContentsNav`, `PublicFormPage`, `PublicFormCard`, `PublicPageNavigation` |
 
 Extend a shared component only when its contract fits every caller; otherwise

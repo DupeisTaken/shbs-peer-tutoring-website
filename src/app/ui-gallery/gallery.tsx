@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { Button, ChoiceButton, Switch } from "~/app/_components/ui/button";
 import { Modal } from "~/app/_components/ui/modal";
 import { FormSection, StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import {
   SummaryTable,
@@ -440,9 +441,13 @@ export function UIGallery() {
               </StatePanel>
             )}
             {saved && (
-              <p role="status" className="text-sm text-green-800">
+              <StatusToast
+                tone="success"
+                announcement="status"
+                onDismiss={() => setSaved(false)}
+              >
                 {t.saved}
-              </p>
+              </StatusToast>
             )}
           </Example>
 
@@ -479,9 +484,13 @@ export function UIGallery() {
                 </Button>
               </fieldset>
               {audienceSaved && (
-                <p role="status" className="text-sm text-green-800">
+                <StatusToast
+                  tone="success"
+                  announcement="status"
+                  onDismiss={() => setAudienceSaved(false)}
+                >
                   {t.audienceSaved}
-                </p>
+                </StatusToast>
               )}
               <div className="flex items-center justify-between gap-4 border-t border-slate-100 pt-4">
                 <div>
@@ -528,9 +537,13 @@ export function UIGallery() {
             <p className="text-sm font-medium">{t.modalBody}</p>
             <Button onClick={openDialog}>{t.open}</Button>
             {archived && (
-              <p role="status" className="text-sm text-green-800">
+              <StatusToast
+                tone="success"
+                announcement="status"
+                onDismiss={() => setArchived(false)}
+              >
                 {t.archived}
-              </p>
+              </StatusToast>
             )}
           </Example>
 

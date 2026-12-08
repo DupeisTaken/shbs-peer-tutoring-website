@@ -34,6 +34,7 @@ import {
   InlineNotice,
   StatePanel,
 } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { AccountDeletion } from "~/app/_components/account-deletion";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
@@ -990,9 +991,9 @@ export default function UsersPage() {
         </section>
       )}
       {canReadAppeals && !appealDenied && appealReceipt && !appealReview && (
-        <InlineNotice tone="success" announcement="status">
+        <StatusToast tone="success" announcement="status">
           {t(appealReceiptMessage)}
-        </InlineNotice>
+        </StatusToast>
       )}
       {canReadAppeals && !appealDenied && appealReview && (
         <ProfileDialog
@@ -1008,9 +1009,9 @@ export default function UsersPage() {
               <p className="muted">{appealReview.affiliation}</p>
             )}
             {appealReceipt && (
-              <InlineNotice tone="success" announcement="status">
+              <StatusToast tone="success" announcement="status">
                 {t(appealReceiptMessage)}
-              </InlineNotice>
+              </StatusToast>
             )}
             <section
               aria-label={t("admin.users.appeals.restrictionHeading")}

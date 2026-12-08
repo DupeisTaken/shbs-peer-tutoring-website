@@ -5,6 +5,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { TableAction } from "~/app/_components/ui/summary-table";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useDialogBusy } from "~/app/_components/ui/modal";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import { StudentScheduleAction } from "./student-schedule-action";
@@ -258,18 +259,18 @@ export function PairingTuteeDetails(props: Props) {
                       )
                     ) : null}
                     {feedback?.error && (
-                      <p role="alert" className="text-sm text-red-700">
+                      <StatusToast tone="error" announcement="alert">
                         {feedback.error.message}
-                      </p>
+                      </StatusToast>
                     )}
                     {feedback?.isSuccess && (
-                      <p role="status" className="text-sm text-green-700">
+                      <StatusToast tone="success" announcement="status">
                         {t(
                           lastAction === "request"
                             ? "tutor.tasks.removalSubmitted"
                             : "workflows.saved",
                         )}
-                      </p>
+                      </StatusToast>
                     )}
                   </section>
                 )}
