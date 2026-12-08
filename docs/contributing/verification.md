@@ -231,9 +231,12 @@ npx vitest run src/test/properties --maxWorkers=1
 | [client-state-cache-ci.property.test.ts](../../src/test/properties/client-state-cache-ci.property.test.ts) | Delayed confirmation clock-jump clamping and asymmetric RTT bounds, `settleRefreshes`/`invalidateAndReport` all-settled semantics, `sessionStorage` view-state budgets and quota isolation, stateful clock-independent access-denial latching and read-receipt fencing, observer `maskPii` enforcement, single-member user-filter conjunction, missing-date-last stable application sorting, localized error idempotence and `validationSummary` path non-leakage, `CiShardSequencer` partitioning/LPT balance, runtime image comparison, and parity alias rewriter equivalence |
 | [email-patrol-guards.property.test.ts](../../src/test/properties/email-patrol-guards.property.test.ts) | Email HTML escaping, scheme/credential URL rejection and code-box tinting, unverified request-invalidity reason suppression and survey appeal gating, notification email allowlists and generic previews, PG16/PG18 receipt-guard metadata and SQL CHECK AST validation, 20-minute UTC patrol bucketing and clock-skew guards, immutable room-block approval projection, `P2034`/`40001` serialization detection and bounded `UsernameSnapshotConflict` retry, prototype-safe invitation labels, and tRPC query-key router predicates |
 
-- **Authoring rules:** When fixing a pure-logic, parser, permission, formatting,
-  or state-machine bug, add or extend a property in the owning suite citing the
-  invariant and fix. Reuse shared arbitraries from
+- **Authoring rules:** On future bug fixes and feature changes touching pure
+  domain logic, parsers, permissions, formatting, or state machines,
+  contributors and coding agents should consider adding new invariants or
+  updating the owning suite in `src/test/properties/*.property.test.ts` (citing
+  the invariant and fix, and never weakening a valid invariant to hide a
+  regression). Reuse shared arbitraries from
   [helpers.ts](../../src/test/properties/helpers.ts), use `fast-check` v4 APIs
   only (pass `noNullPrototype: true` on plain-object `fc.dictionary` generators
   and avoid prototype keys unless explicitly probing `Object.hasOwn` safety),

@@ -8,7 +8,7 @@ design conventions, implementation recipes, verification and documentation rules
 - [Resource ownership and local setup](docs/contributing/local-development.md#worktree-and-resource-safety)
 - [Design conventions](docs/contributing/design.md) and [interaction patterns](docs/contributing/interaction-patterns.md)
 - [Add an action or feature](docs/contributing/implementation.md#add-an-action-or-feature)
-- [Required checks and handoff](docs/contributing/verification.md#required-checks)
+- [Required checks and handoff](docs/contributing/verification.md#required-checks); when fixing bugs or changing domain invariants, consider adding or updating [property-based regression tests](docs/contributing/verification.md#property-based-regression-suites)
 
 Use the [documentation hub](docs/README.md) to find current technical reference
 and user/operator guides. Inspect the checkout, branch, revision and working-tree

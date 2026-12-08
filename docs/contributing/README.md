@@ -19,7 +19,9 @@ operate it. Proposed designs stay in issues until reviewed and delivered.
    and the [extension recipe](implementation.md#add-an-action-or-feature). Inspect
    the real caller and [gallery recipe](ui-recipes.md) before broadening a component.
 4. Implement the focused change, document its core ideas, add behavior coverage
-   after a feature, and run the [required checks](verification.md#required-checks).
+   after a feature, consider adding or updating [property-based regression tests](verification.md#property-based-regression-suites)
+   when fixing bugs or changing domain invariants, and run the
+   [required checks](verification.md#required-checks).
    UI changes also need screenshots of the gallery and affected real pages.
 5. Update the owning documentation and prepare a [PR](pull-requests.md) with its
    linked issue, source revision, checked cases, results and unverified scope.
