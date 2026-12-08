@@ -440,3 +440,45 @@ it("excludes preparation tickets and includes program and editor writes", () => 
   expect(isAdminSaveMutation([["admin", "updateTutor"]])).toBe(true);
   expect(isAdminSaveMutation([["notification", "markRead"]])).toBe(false);
 });
+
+it.each([
+  ["en", messages],
+  ["zh", zh],
+] as const)(
+  "localizes admin domain error codes and raw tRPC codes in %s global save notices",
+  (locale, catalog) => {
+    render(
+      <NextIntlClientProvider locale={locale} messages={catalog}>
+        <SaveNotifications />
+      </NextIntlClientProvider>,
+    );
+    const cases: ReadonlyArray<[string, string]> = [
+      ["ACADEMIC_CONFIRMATION_REQUIRED", catalog.academics.confirmationRequired],
+      ["ACADEMIC_SHARED_EDITOR_REQUIRED", catalog.academics.useSharedEditor],
+      ["APPLICATION_IDENTITY_NO_CHANGE", catalog.applicationIdentity.errors.APPLICATION_IDENTITY_NO_CHANGE],
+      ["NEXT_RECRUITMENT_CLOSING_CONFLICT", catalog.nextRecruitment.errors.NEXT_RECRUITMENT_CLOSING_CONFLICT],
+      ["SCHEDULED_REFRESH_TIME_INVALID", catalog.scheduledRefresh.errors.SCHEDULED_REFRESH_TIME_INVALID],
+      ["CAPTCHA_CONFIG", catalog.captcha.notReady],
+      ["CAPTCHA_CHANGED", catalog.captcha.changed],
+      ["HISTORY_STALE", catalog.tuteeHistory.HISTORY_STALE],
+      ["FORBIDDEN", locale === "zh" ? "你没有权限执行此操作。" : "You don't have permission to do this."],
+      ["TOO_MANY_REQUESTS", locale === "zh" ? "短时间内请求过多，请稍后再试。" : "Too many requests in a short time. Wait a moment and try again."],
+    ];
+    act(() => {
+      for (const [code] of cases) {
+        window.dispatchEvent(
+          new CustomEvent("admin-save-result", {
+            detail: { kind: "error", message: code },
+          }),
+        );
+      }
+    });
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts).toHaveLength(cases.length);
+    cases.forEach(([code, expected], index) => {
+      const body = alerts[index]?.querySelector("p")?.textContent;
+      expect(body).toBe(expected);
+      expect(body).not.toContain(code);
+    });
+  },
+);

@@ -10,6 +10,8 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useSessionAccessDenied } from "./session-view-state";
 import { translationAccess } from "~/lib/translation-access";
+import { localizeAccountError } from "~/lib/account-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 
 /** This lifetime ends on catalogue denial, settling any open confirmation as cancelled. */
 function LanguageRemoval({
@@ -58,6 +60,7 @@ export function LanguagesPanel({
   concealed?: boolean;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const identity = api.account.me.useQuery();
   const eligible =
     !identity.error &&
@@ -398,17 +401,20 @@ export function LanguagesPanel({
         </InlineNotice>
       )}
       {add.error && !add.error.data?.approvalId && (
-        <p className="text-sm text-red-600">{add.error.message}</p>
+        <p role="alert" className="text-sm text-red-600">
+          {localizeAccountError(add.error.message, locale)}
+        </p>
       )}
       {[reorder.error, del.error, setEnabled.error].find(
         (error) => error && !error.data?.approvalId,
       ) && (
-        <p className="text-sm text-red-600">
-          {
+        <p role="alert" className="text-sm text-red-600">
+          {localizeAccountError(
             [reorder.error, del.error, setEnabled.error].find(
               (error) => error && !error.data?.approvalId,
-            )?.message
-          }
+            )?.message ?? "",
+            locale,
+          )}
         </p>
       )}
     </section>

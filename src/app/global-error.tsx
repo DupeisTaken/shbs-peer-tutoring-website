@@ -53,7 +53,7 @@ export default function GlobalError({
             <h1
               style={{ margin: "0 0 8px", fontSize: "20px", fontWeight: 700 }}
             >
-              Something Went Wrong
+              Could Not Load Page
             </h1>
             <p
               style={{

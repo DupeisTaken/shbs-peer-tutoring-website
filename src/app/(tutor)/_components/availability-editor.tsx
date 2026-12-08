@@ -13,6 +13,7 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 
@@ -243,7 +244,7 @@ export function AvailabilityEditor({
       {sync.status === "failed" && (
         <div role="alert" className="space-y-2 text-sm text-red-700">
           <p>{t("tutor.availability.refreshFailed")}</p>
-          <p>{sync.message}</p>
+          <p>{localizeAccountError(sync.message, locale)}</p>
           <Button onClick={refreshSavedSelection}>
             {t("uiPatterns.retry")}
           </Button>

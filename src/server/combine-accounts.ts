@@ -330,7 +330,11 @@ export async function combineAccounts(
   input: Pair & { fingerprint: string; confirmPassword: string },
 ) {
   if (!rateLimit(`combine:${actorId}`, { max: 10, windowMs: 15 * 60_000 }).ok)
-    throw new TRPCError({ code: "TOO_MANY_REQUESTS" });
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message:
+        "Too many combine attempts. Wait fifteen minutes before trying again.",
+    });
   return inTransaction(db, async (tx: TransactionDb) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);

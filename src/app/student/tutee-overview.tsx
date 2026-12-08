@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
@@ -90,12 +91,22 @@ export function TuteeOverview({ viewScope = "" }: { viewScope?: string }) {
           <ul>
             {personal.error && (
               <li>
-                {t("schedule")}: {personal.error.message}
+                {t("schedule")}:{" "}
+                {localizeAccountErrorOrFallback(
+                  personal.error.message,
+                  locale,
+                  recovery(personal.data ? "refreshFailed" : "loadFailed"),
+                )}
               </li>
             )}
             {requests.error && (
               <li>
-                {t("requests")}: {requests.error.message}
+                {t("requests")}:{" "}
+                {localizeAccountErrorOrFallback(
+                  requests.error.message,
+                  locale,
+                  recovery(requests.data ? "refreshFailed" : "loadFailed"),
+                )}
               </li>
             )}
           </ul>

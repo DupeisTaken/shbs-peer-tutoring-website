@@ -1,5 +1,6 @@
 "use client";
 import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formText } from "~/lib/form-values";
 import { useEffect, useRef, useState } from "react";
@@ -193,7 +194,11 @@ export function StudentPortal({
               onChange={(event) => setAppealBody(event.target.value)}
             />
           </label>
-          {appeal.error && <p role="alert">{appeal.error.message}</p>}
+          {appeal.error && (
+            <p role="alert">
+              {localizeAccountError(appeal.error.message, locale)}
+            </p>
+          )}
         </Modal>
       )}
       {(view === "all" || view === "schedule") && (
@@ -338,7 +343,11 @@ export function StudentPortal({
                 )}
               </div>
             ))}
-            {appeal.error && <p role="alert">{appeal.error.message}</p>}
+            {appeal.error && (
+            <p role="alert">
+              {localizeAccountError(appeal.error.message, locale)}
+            </p>
+          )}
           </section>
           <section className="card p-6">
             <h2 className="section-title">{t("appeals")}</h2>
@@ -394,6 +403,7 @@ function FeedbackForm({
   readBlocked: boolean;
 }) {
   const t = useTranslations("workflows");
+  const locale = useLocale();
   const submitting = useRef(false);
   const save = api.student.feedback.useMutation({
     onSettled: () => {
@@ -457,7 +467,9 @@ function FeedbackForm({
           </button>
         </fieldset>
         {save.isSuccess && <p role="status">{t("saved")}</p>}
-        {save.error && <p role="alert">{save.error.message}</p>}
+        {save.error && (
+          <p role="alert">{localizeAccountError(save.error.message, locale)}</p>
+        )}
       </form>
     </details>
   );

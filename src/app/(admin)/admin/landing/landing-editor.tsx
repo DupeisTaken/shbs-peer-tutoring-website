@@ -30,6 +30,8 @@ import { useActionReview } from "~/app/_components/ui/action-review";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { formatHomeImageUploadError } from "~/lib/home-image-upload-error";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { TranslationIntentRecovery } from "~/app/_components/translation-intent-recovery";
 import { useTranslationIntent } from "~/app/_components/use-translation-intent";
 import {
@@ -1581,6 +1583,7 @@ function ImageLibrary({
   onChanged: () => void;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const review = useLandingReview();
   const utils = api.useUtils();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1606,14 +1609,27 @@ function ImageLibrary({
       });
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(data.error ?? t("admin.landing.images.uploadFailed"));
+        setError(
+          formatHomeImageUploadError(
+            res.status,
+            data.error,
+            locale,
+            t("admin.landing.images.uploadFailed"),
+          ),
+        );
+        return;
       }
       if (fileRef.current) fileRef.current.value = "";
       setAlt("");
       onChanged();
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : t("admin.landing.images.uploadFailed"),
+        formatHomeImageUploadError(
+          null,
+          e instanceof Error ? e.message : null,
+          locale,
+          t("admin.landing.images.uploadFailed"),
+        ),
       );
     } finally {
       setUploading(false);

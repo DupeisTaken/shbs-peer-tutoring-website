@@ -595,7 +595,10 @@ export async function appealStudentSignup(
       )
         throw new TRPCError({ code: "FORBIDDEN" });
       if (input.expectedInvalidityVersion !== row.invalidityVersion)
-        throw new TRPCError({ code: "CONFLICT" });
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This request's status changed. Reload and try again.",
+        });
     }
     const inputHash = studentSignupIntentDigest({
       surveyId: row.id,
@@ -621,7 +624,10 @@ export async function appealStudentSignup(
     }
     await assertSignupEditPeriod(tx, row);
     if (!row.invalidatedAt)
-      throw new TRPCError({ code: "PRECONDITION_FAILED" });
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "This request is not currently flagged as invalid.",
+      });
     const appeal = await tx.studentSignupAppeal.create({
       data: {
         surveyId: row.id,
@@ -703,7 +709,10 @@ export async function resolveStudentSignupAppeal(
       row.invalidityVersion !== input.expectedInvalidityVersion ||
       appeal.invalidityVersion !== row.invalidityVersion
     )
-      throw new TRPCError({ code: "CONFLICT" });
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This request's status changed. Reload and try again.",
+      });
     await consumeStudentAction(
       tx,
       input.signedTicket,

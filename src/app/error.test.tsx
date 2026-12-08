@@ -66,7 +66,7 @@ describe("RouteError", () => {
     render(<RouteError error={new Error("raw secret error")} reset={reset} />);
 
     const h1 = screen.getByRole("heading", { level: 1 });
-    expect(h1.textContent).toBe("Something Went Wrong");
+    expect(h1.textContent).toBe("Could Not Load Page");
     expect(screen.queryByText("raw secret error")).toBeNull();
     expect(screen.getByRole("banner")).toBeTruthy();
 

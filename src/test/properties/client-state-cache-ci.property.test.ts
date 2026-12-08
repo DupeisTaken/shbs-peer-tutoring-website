@@ -2515,6 +2515,40 @@ describe("8. Client & account error localization + tRPC validation summary (79be
       ),
       { numRuns: PROP_RUNS.standard },
     );
+
+    // Raw Zod v4 developer validation defaults never leak regex patterns, enum lists, cuid/UUID jargon, or JS types
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "Invalid cuid",
+          "Invalid UUID",
+          "Invalid string: must match pattern /^[a-f0-9]{64}$/",
+          'Invalid option: expected one of "HEAD"|"ADMIN"|"VIEWER"',
+          "Too small: expected string to have >=1 characters",
+          "Too small: expected string to have >=5 characters",
+          "Too big: expected string to have <=200 characters",
+          "Invalid input: expected int, received number",
+          "Invalid input: expected number, received NaN",
+          "Invalid input: expected string, received undefined",
+          "Invalid ISO datetime",
+        ),
+        fc.constantFrom(...REGIONAL_NON_EN_LOCALES),
+        (rawZodDefault, nonEnLocale) => {
+          const summary = validationSummary(
+            new ZodError([
+              { code: "custom", path: ["internalSecretField"], message: rawZodDefault },
+            ]),
+          );
+          expect(summary).not.toContain("internalSecretField");
+          expect(summary).not.toMatch(/cuid|uuid|must match pattern|expected one of|received NaN|received undefined/i);
+          const localized = localizeAccountError(summary, nonEnLocale);
+          expect(localized).not.toBe(summary);
+          expect(localizeAccountError(localized, nonEnLocale)).toBe(localized);
+          expect(isKnownLocalizedAccountError(localized, nonEnLocale)).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
   });
 });
 

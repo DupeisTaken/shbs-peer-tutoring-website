@@ -324,7 +324,7 @@ export async function decideMembership(
         throw new TRPCError({
           code: "CONFLICT",
           message:
-            "Tutor account ownership changed while waiting for lock. Refresh and try again.",
+            "Tutor account ownership changed while your request was being processed. Refresh and try again.",
         });
       }
       if (

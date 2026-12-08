@@ -770,7 +770,7 @@ export async function applyScheduleRejection(
       "SCHEDULE",
       `${pairingId}:${tuteeId}${surveyId ? `:${surveyId}` : ""}`,
     );
-    if (!(await studentRequestExecutionAssignments(tx, row)).some((assignment) => assignment.pairingId === pairingId && assignment.tuteeId === tuteeId)) throw new TRPCError({ code: "CONFLICT" });
+    if (!(await studentRequestExecutionAssignments(tx, row)).some((assignment) => assignment.pairingId === pairingId && assignment.tuteeId === tuteeId)) throw new TRPCError({ code: "CONFLICT", message: "This assignment changed. Reload the request and try again." });
     if (selected.pending) fail("A schedule review is already pending.");
     if (
       await tx.studentRequestReview.count({

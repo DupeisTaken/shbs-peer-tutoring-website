@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import * as nextIntl from "next-intl";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { useIdentityChecking } from "../identity-curtain";
 
 export type ToastTone = "success" | "error" | "warning" | "info" | "accent";
@@ -41,13 +42,16 @@ const readToastLocale: () => string = (() => {
   }
 })();
 
-export function useToastDismissLabel(): string {
-  let locale = "en";
+function useSafeToastLocale(): string {
   try {
-    locale = readToastLocale();
+    return readToastLocale();
   } catch {
-    locale = "en";
+    return "en";
   }
+}
+
+export function useToastDismissLabel(): string {
+  const locale = useSafeToastLocale();
   const primary = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
   return DISMISS_NOTIFICATION_LABELS[primary] ?? DISMISS_NOTIFICATION_LABELS.en!;
 }
@@ -540,11 +544,17 @@ export function StatusToast({
     null,
   );
 
+  const locale = useSafeToastLocale();
+  const resolvedChildren =
+    tone === "error" && typeof children === "string"
+      ? localizeAccountError(children, locale)
+      : children;
+
   // Scope dismissal to the current message signature so a subsequent save or
   // new error message re-presents cleanly even if the caller reuses the slot.
   const messageSignature =
-    typeof children === "string" || typeof children === "number"
-      ? `${tone}:${typeof title === "string" || typeof title === "number" ? String(title) : ""}:${String(children)}`
+    typeof resolvedChildren === "string" || typeof resolvedChildren === "number"
+      ? `${tone}:${typeof title === "string" || typeof title === "number" ? String(title) : ""}:${String(resolvedChildren)}`
       : `${tone}:${typeof title === "string" || typeof title === "number" ? String(title) : ""}`;
   const dismissed = dismissedSignature === messageSignature;
 
@@ -604,7 +614,7 @@ export function StatusToast({
       dismissible={showDismissButton}
       onDismiss={handleDismiss}
     >
-      {children}
+      {resolvedChildren}
     </ToastCard>
   );
 

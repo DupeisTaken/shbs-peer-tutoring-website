@@ -966,7 +966,7 @@ export async function proposalTargets(
         if (!parsedExpected.success) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: "Expected course group snapshot is invalid.",
+            message: "This course group changed before review. Reload and try again.",
           });
         }
         await assertCourseGroupCas(client, fields.id, parsedExpected.data);
@@ -1605,7 +1605,7 @@ export async function proposalTargets(
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "Only viewer (VIEWER) accounts can be suspended.",
+          message: "Only Viewer accounts can be suspended.",
         });
       }
     } else if (typeof fields.expectedProfileVersion === "number") {
@@ -1741,7 +1741,10 @@ export async function proposalTargets(
         survey.invalidityVersion !== fields.expectedInvalidityVersion ||
         appeal.invalidityVersion !== survey.invalidityVersion
       ) {
-        throw new TRPCError({ code: "CONFLICT" });
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "This request's status changed. Reload and try again.",
+        });
       }
     }
   }

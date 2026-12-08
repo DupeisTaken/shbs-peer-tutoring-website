@@ -10,7 +10,7 @@ import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
 
 const FALLBACK_COPY = {
   skipToContent: "Skip to main content",
-  errorTitle: "Something Went Wrong",
+  errorTitle: "Could Not Load Page",
   errorBody: "We could not load this page. Try again or return to the home page.",
   retry: "Try again",
   home: "Home",

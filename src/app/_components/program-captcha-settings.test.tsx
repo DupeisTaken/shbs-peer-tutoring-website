@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => ({
     | undefined
     | { enabled: boolean; ready: boolean; canEdit: boolean; version: number },
   error: null as Error | null,
+  saveError: null as (Error & { data?: { approvalId?: string | null } }) | null,
   fetching: false,
   pending: false,
   refetch: vi.fn(),
@@ -34,7 +35,11 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       setCaptcha: {
-        useMutation: () => ({ mutate: mock.mutate, isPending: mock.pending }),
+        useMutation: () => ({
+          mutate: mock.mutate,
+          isPending: mock.pending,
+          error: mock.saveError,
+        }),
       },
     },
   },
@@ -43,6 +48,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mock.data = undefined;
   mock.error = null;
+  mock.saveError = null;
   mock.fetching = false;
   mock.pending = false;
 });
@@ -162,5 +168,18 @@ it.each([
     });
     // Saved state stays server-owned; clicking never announces optimistic success.
     expect(toggle.getAttribute("aria-checked")).toBe(String(enabled));
+  },
+);
+
+it.each([false, true])(
+  "explains missing deployment configuration instead of applicant form copy when CAPTCHA_CONFIG is returned (Chinese=%s)",
+  (chinese) => {
+    mock.data = { enabled: false, ready: true, canEdit: true, version: 11 };
+    mock.saveError = new Error("CAPTCHA_CONFIG");
+    const messages = chinese ? zh : en;
+    show(chinese);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(messages.captcha.notReady);
+    expect(alert.textContent).not.toBe(messages.captcha.unavailable);
   },
 );

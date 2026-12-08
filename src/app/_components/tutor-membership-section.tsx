@@ -20,7 +20,9 @@ import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { AcademicError } from "~/app/_components/academic-error";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
+import { localizeAccountError } from "~/lib/account-error-message";
 
 /**
  * Self-service Tutor membership controls (opt-out with 3-second named review,
@@ -33,6 +35,7 @@ export function TutorMembershipSection({
   hidden?: boolean;
 }) {
   const programFormat = useFormatter();
+  const locale = useSafeLocale();
   const t = useTranslations();
   const recovery = useTranslations("participantRecovery");
   const utils = api.useUtils();
@@ -348,7 +351,9 @@ export function TutorMembershipSection({
                   {t("tutor.settings.recall")}
                 </button>
                 {recall.error && (
-                  <p className="text-sm text-red-600">{recall.error.message}</p>
+                  <p role="alert" className="text-sm text-red-600">
+                    {localizeAccountError(recall.error.message, locale)}
+                  </p>
                 )}
               </div>
             ) : me.data.status === "ACTIVE" ? (

@@ -8,6 +8,8 @@ import { InlineNotice, StatePanel } from "./ui/patterns";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { Button, Switch } from "./ui/button";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 import type { FeatureKey } from "~/server/program/features";
 
 /**
@@ -16,6 +18,7 @@ import type { FeatureKey } from "~/server/program/features";
  */
 export function FeatureToggles() {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const settings = api.program.featureSettings.useQuery();
   const setPending = api.program.setFeaturePending.useMutation();
   const utils = api.useUtils();
@@ -218,7 +221,9 @@ export function FeatureToggles() {
         </InlineNotice>
       )}
       {setPending.error && !setPending.error.data?.approvalId && (
-        <p className="mt-2 text-sm text-red-600">{setPending.error.message}</p>
+        <p role="alert" className="mt-2 text-sm text-red-600">
+          {localizeAccountError(setPending.error.message, locale)}
+        </p>
       )}
     </section>
   );

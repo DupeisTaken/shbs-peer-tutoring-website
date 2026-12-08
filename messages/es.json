@@ -6184,7 +6184,7 @@
   "pageRecovery": {
     "title": "Página No Encontrada",
     "body": "Esta página puede haberse movido o ya no estar disponible. Vuelve al inicio o inicia sesión para continuar.",
-    "errorTitle": "Algo salió mal",
+    "errorTitle": "No se pudo cargar la página",
     "errorBody": "No pudimos cargar esta página. Inténtalo de nuevo o vuelve a la página principal.",
     "loadingTitle": "Cargando página…"
   },
@@ -9011,7 +9011,7 @@
     "badRequest": "Revisa los datos ingresados e inténtalo de nuevo.",
     "internal": "No pudimos completar la solicitud. Inténtalo de nuevo en un momento.",
     "network": "No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.",
-    "generic": "Algo salió mal. Inténtalo de nuevo."
+    "generic": "No se pudo completar esta acción. Inténtalo de nuevo."
   },
   "translationIntent": {
     "title": "Recuperar solicitudes de traducción",

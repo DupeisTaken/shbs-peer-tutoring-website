@@ -98,7 +98,11 @@ export function ProgramCaptchaSettings() {
       {save.error?.data?.approvalId && <InlineNotice tone="warning" announcement="status">{approvals("queuedBody")}</InlineNotice>}
       {save.error && !save.error.data?.approvalId && (
         <p role="alert" className="text-sm text-red-700">
-          <CaptchaError error={save.error} />
+          {save.error.message === "CAPTCHA_CONFIG" ? (
+            t("notReady")
+          ) : (
+            <CaptchaError error={save.error} />
+          )}
         </p>
       )}
       <p className="muted text-xs">{t("billingBoundary")}</p>
