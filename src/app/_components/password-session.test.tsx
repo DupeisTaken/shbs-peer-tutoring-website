@@ -305,7 +305,7 @@ it.each([
       document.querySelector('input[autocomplete="one-time-code"]'),
     ).toBeNull();
 
-    // Non-delivery errors fall back safely to the server message.
+    // Non-delivery errors fall back safely to the localized server message.
     mocks.requestCodeError = {
       message: "Current password is incorrect.",
       data: { emailDeliveryFailed: false },
@@ -322,7 +322,7 @@ it.each([
       </QueryClientProvider>,
     );
     expect(screen.getByRole("alert").textContent).toBe(
-      "Current password is incorrect.",
+      locale === "zh" ? "当前密码不正确。" : "Current password is incorrect.",
     );
   },
 );

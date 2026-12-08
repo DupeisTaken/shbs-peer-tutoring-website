@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useTranslations } from "next-intl";
 
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
-import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { api } from "~/trpc/react";
 
 /** Appeal form for a suspended account. Hidden once an appeal is pending; re-shown if a prior one
@@ -48,11 +48,8 @@ export function SuspendedAppeal({
       />
       {submit.error && (
         <p role="alert" className="text-sm text-red-600">
-          {localizeAccountErrorOrFallback(
-            submit.error.message,
-            locale,
-            t("errorRecovery.generic"),
-          )}
+          {localizeAccountError(submit.error.message, locale) ||
+            t("errorRecovery.generic")}
         </p>
       )}
       <button
