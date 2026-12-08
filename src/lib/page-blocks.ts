@@ -172,8 +172,12 @@ export function resolveLocalized(
   locale: string,
 ): { value: string; locale: string | undefined } {
   if (!map) return { value: "", locale: undefined };
-  if (map[locale] != null) return { value: map[locale], locale };
-  if (map.en != null) return { value: map.en, locale: "en" };
+  if (Object.hasOwn(map, locale) && map[locale] != null) {
+    return { value: map[locale], locale };
+  }
+  if (Object.hasOwn(map, "en") && map.en != null) {
+    return { value: map.en, locale: "en" };
+  }
   const first = Object.entries(map)[0];
   return { value: first?.[1] ?? "", locale: first?.[0] };
 }

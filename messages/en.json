@@ -5286,7 +5286,7 @@
   "adminNavigation": {
     "title": "Admin Navigation",
     "open": "Menu",
-    "pendingCount": "{count} pending"
+    "pendingCount": "{count, number} pending"
   },
   "tuteePortal": {
     "weeklyArrangements": "Weekly Arrangements",

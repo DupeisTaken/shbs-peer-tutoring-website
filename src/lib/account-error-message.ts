@@ -4290,10 +4290,16 @@ function localizeValidationDetail(
   locale: LocalizedErrorLocale,
 ): string {
   const trimmed = detail.trim();
-  const phrase = VALIDATION_DETAIL_PHRASES[trimmed];
+  const phrase = Object.hasOwn(VALIDATION_DETAIL_PHRASES, trimmed)
+    ? VALIDATION_DETAIL_PHRASES[trimmed]
+    : undefined;
   if (phrase) return phrase[locale];
-  const exact =
-    ACCOUNT_ERRORS[trimmed] ?? ACCOUNT_ERRORS[`${trimmed}.`];
+  const withPeriod = `${trimmed}.`;
+  const exact = Object.hasOwn(ACCOUNT_ERRORS, trimmed)
+    ? ACCOUNT_ERRORS[trimmed]
+    : Object.hasOwn(ACCOUNT_ERRORS, withPeriod)
+      ? ACCOUNT_ERRORS[withPeriod]
+      : undefined;
   if (exact) return stripTrailingSentencePunctuation(exact[locale]);
   return trimmed;
 }
@@ -4404,11 +4410,11 @@ const DYNAMIC_ACCOUNT_ERRORS: readonly DynamicAccountError[] = [
  */
 export function localizeAccountError(message: string, locale: string): string {
   const primary = locale.trim().toLowerCase().split(/[-_]/)[0];
-  const entry =
-    ACCOUNT_ERRORS[message] ??
-    (message.startsWith(COMPLETE_REQUIRED_FIELDS_PREFIX)
+  const entry = Object.hasOwn(ACCOUNT_ERRORS, message)
+    ? ACCOUNT_ERRORS[message]
+    : message.startsWith(COMPLETE_REQUIRED_FIELDS_PREFIX)
       ? COMPLETE_REQUIRED_FIELDS_ERROR
-      : undefined);
+      : undefined;
   if (entry) {
     if (primary && primary !== "en" && Object.hasOwn(entry, primary)) {
       return entry[primary as LocalizedErrorLocale];

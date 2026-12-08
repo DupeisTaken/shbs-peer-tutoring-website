@@ -19,6 +19,7 @@ Run all commands from the repository root:
 | --- | --- |
 | Any commit | `npm run check` and relevant tests |
 | Documentation | `npm run docs:check` (links, headings, discoverability, issue forms, `help:check`) |
+| Pure-logic / domain bug fix | Owning unit test plus [property-based regression suite](#property-based-regression-suites) (`npx vitest run src/test/properties --maxWorkers=1`) |
 | Application behavior | Focused tests, then integration suites with `npm test -- --maxWorkers=1` |
 | Routes, environment or Prisma | `npm run build` plus relevant tests |
 | Runtime image packaging | `npm run test:deployment`, `python3 scripts/test_image_storage_metrics.py`, CI `image` and `image-storage` jobs |
@@ -207,6 +208,53 @@ For behavior changes, cover stale versions, competing writes, authorization
 changes and transaction rollbacks. Test rejected writes separately from accepted
 writes whose synchronization fails. Distinguish database transactions, component
 fixtures and live browser checks.
+
+## Property-based regression suites
+
+Pure domain invariants and historical bug fixes are verified with `fast-check`
+under [`src/test/properties/`](../../src/test/properties/helpers.ts) without a
+live PostgreSQL database (using pure functions and lightweight in-memory or
+mock-DB harnesses). Run them locally in a few seconds:
+
+```bash
+npx vitest run src/test/properties --maxWorkers=1
+```
+
+| Suite | Checked invariants and fixed bug classes |
+| --- | --- |
+| [scheduling-rooms-time.property.test.ts](../../src/test/properties/scheduling-rooms-time.property.test.ts) | Merged pairing-group session consolidation, Cartesian pairing-group eligibility and combine auto-selection, weekly overlap and `roomId` non-leakage, room ranking/allowed slots/opaque legacy IDs, DST-safe wall-clock math, Friday-cutoff next-week Mondays, refresh boundaries, school calendar holidays/tombstones, pause non-resurrection, meeting excuse cutoffs/quarters, RFC 5545 75-octet UTF-8 ICS folding, and cross-role participant overlap |
+| [attendance-hours-reporting.property.test.ts](../../src/test/properties/attendance-hours-reporting.property.test.ts) | Service-hour formulas and 10/11-minute rounding pivots, lossless fractional display formatting, exact `Prisma.Decimal` carry conservation across multi-month sequences, roster filtering/sorting/subtotals, interview completion optimistic locking and provenance-first clearing, school/monthly UTC month-end scheduling, report privacy allowlists and non-interactive previews, capability token tamper/malleability resistance, and semester meeting-absence allowances |
+| [auth-security-signup.property.test.ts](../../src/test/properties/auth-security-signup.property.test.ts) | Open-redirect and dot-segment neutralization, HTTPS `emailOrigin` and role-scoped destinations, registration/email code aliasing and legacy digits, signed 2FA cookie and capability token non-malleability, password bounds/scrypt/timing-safe equality/confirmation budgets, username generation, Latin NFC/NFD name policy and legacy preservation, signup windows/transitions/canonical digests/`editedAt` honesty, unverified request hiding, portal access and profile completion, IPv4-mapped/IPv6 `/64` canonicalization, rate-limit namespaces, bounded request bodies, Auth.js public allowlists, and loopback `*_test` DB safety guards |
+| [governance-approvals-discipline.property.test.ts](../../src/test/properties/governance-approvals-discipline.property.test.ts) | Fail-closed approval policy classification, Head exclusivity, Coordinator non-direct/non-reviewer and self-service fences, reversal escalations, JSONB key-order-invariant fingerprints, technical-field stripping, forged `ReviewReference` rejection, cross-entity ID isolation, interview chair/ordering/panel/tie-break rules, qualification partitioning and inheritance, yellow/red card escalation, audit diff algebra, allowlist snapshots, observer read-model minimization, preserved recovery edits, notification locks, reviewer delegation, and announcement exclusion dominance |
+| [identity-history-recovery.property.test.ts](../../src/test/properties/identity-history-recovery.property.test.ts) | OWASP CSV formula-injection neutralization and RFC-4180 round-trips, record-transfer CSV/ZIP archives and path-traversal rejection, historical import terminal/past-only boundaries, course import and tutor subject defense-in-depth, person search and historical academic CSVs, reconciliation graph termination on cycles/dangling pointers, topological credential-retirement ordering, reviewed recovery schema completeness, original-before-reminder delivery ordering, IPv6 connection handling, and signing-secret rotation |
+| [i18n-translations-content.property.test.ts](../../src/test/properties/i18n-translations-content.property.test.ts) | 8-locale config/RTL/fallback/English indelibility and override cache isolation, full 8-locale catalog ICU runtime-kind compatibility, ICU AST compatibility and one-way numeric relaxation, stateful `fc.commands` model of `createTranslationIntentClient`, CMS `page-blocks` XSS/scheme guards and image magic-byte sniffing, branding secret allowlists, and help access/capture-route/image-budget/annotation invariants |
+| [client-state-cache-ci.property.test.ts](../../src/test/properties/client-state-cache-ci.property.test.ts) | Delayed confirmation clock-jump clamping and asymmetric RTT bounds, `settleRefreshes`/`invalidateAndReport` all-settled semantics, `sessionStorage` view-state budgets and quota isolation, stateful clock-independent access-denial latching and read-receipt fencing, observer `maskPii` enforcement, single-member user-filter conjunction, missing-date-last stable application sorting, localized error idempotence and `validationSummary` path non-leakage, `CiShardSequencer` partitioning/LPT balance, runtime image comparison, and parity alias rewriter equivalence |
+| [email-patrol-guards.property.test.ts](../../src/test/properties/email-patrol-guards.property.test.ts) | Email HTML escaping, scheme/credential URL rejection and code-box tinting, unverified request-invalidity reason suppression and survey appeal gating, notification email allowlists and generic previews, PG16/PG18 receipt-guard metadata and SQL CHECK AST validation, 20-minute UTC patrol bucketing and clock-skew guards, immutable room-block approval projection, `P2034`/`40001` serialization detection and bounded `UsernameSnapshotConflict` retry, prototype-safe invitation labels, and tRPC query-key router predicates |
+
+- **Authoring rules:** When fixing a pure-logic, parser, permission, formatting,
+  or state-machine bug, add or extend a property in the owning suite citing the
+  invariant and fix. Reuse shared arbitraries from
+  [helpers.ts](../../src/test/properties/helpers.ts), use `fast-check` v4 APIs
+  only (pass `noNullPrototype: true` on plain-object `fc.dictionary` generators
+  and avoid prototype keys unless explicitly probing `Object.hasOwn` safety),
+  and keep `numRuns` bounded via `PROP_RUNS` so the suites remain fast and
+  seed-stable. Live PostgreSQL lock/transaction races, React DOM/CSS layout,
+  static copy prose, and CI YAML/Dockerfiles remain in their owning integration,
+  component, and script test suites.
+- **CI integration:** No separate workflow is required. [vitest.config.ts](../../vitest.config.ts)
+  (`src/**/*.test.{ts,tsx}`) discovers every `*.property.test.ts` file
+  automatically, and [ci-shard-sequencer.ts](../../scripts/ci-shard-sequencer.ts)
+  balances them across the three `tests (1/3..3/3)` jobs in
+  [docker-build.yml](../../.github/workflows/docker-build.yml) (unmeasured files
+  use `fallbackMs` from [ci-shard-timings.json](../../scripts/ci-shard-timings.json)
+  until timings are refreshed). The `checks` job lints and type-checks all
+  property suites under `npm run check`, audits `fast-check` under `npm audit`,
+  and verifies 1-to-1 shard coverage under `npm run test:ci`, while required
+  `verify` gates merges on all checks and shards. Because `fast-check` is a
+  `devDependency`, production Docker images prune it out; `*.property.test.ts`
+  files are excluded from `code:` PR-size counts and do not trigger
+  [scheduling-profile.yml](../../.github/workflows/scheduling-profile.yml) or
+  [recovery-rehearsal.yml](../../.github/workflows/recovery-rehearsal.yml).
 
 ## Handoff record
 

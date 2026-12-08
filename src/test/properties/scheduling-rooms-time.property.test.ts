@@ -1,0 +1,3099 @@
+import { TRPCError } from "@trpc/server";
+import * as fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import {
+  resolveEffectiveMeetingStatus,
+  resolveTermForMeetingDate,
+  type MeetingTermWindow,
+  type MeetingTutorAccountInfo,
+} from "~/lib/meeting-quarter";
+import { rankMutualAvailability } from "~/lib/mutual-availability";
+import {
+  sameNextRecruitmentTarget,
+  type NextRecruitmentTarget,
+} from "~/lib/next-recruitment";
+import {
+  pairingGroupEligibility,
+  type EligibilityPairing,
+} from "~/lib/pairing-group-eligibility";
+import {
+  combineSelectionOptions,
+  MAX_COMBINED_ASSIGNMENTS,
+  resolveCombineAddition,
+  resolveCombineRemoval,
+  type CombineSelectableEntry,
+} from "~/lib/pairing-group-selection";
+import { pairingEntries, type GroupablePairing } from "~/lib/pairing-groups";
+import {
+  pairingScheduleSortValue,
+  pairingScheduleText,
+} from "~/lib/pairing-schedule";
+import {
+  crossesSemester,
+  crossesYear,
+  graduationYear,
+  isSchoolYear,
+  nextPeriod,
+  nextSchoolYear,
+  prevSchoolYear,
+  QUARTERS,
+  quarterSemester,
+  schoolYearEndYear,
+  SEMESTERS,
+  semesterQuarters,
+  type Period,
+  type Quarter,
+  type Semester,
+} from "~/lib/period";
+import {
+  canExcusePersonalMeeting,
+  MEETING_EXCUSE_CUTOFF_MS,
+  personalSchedulePage,
+} from "~/lib/personal-schedule";
+import {
+  findTutorScheduleConflict,
+  plannedIntervalsOverlap,
+  type PlannedInterval,
+  type TutorPlannedBooking,
+  type TutorPlannedSchedule,
+} from "~/lib/planned-scheduling";
+import { programCalendarWrite } from "~/lib/program-calendar";
+import {
+  createProgramDateTimeParser,
+  isProgramTimeZone,
+  parseProgramDateTime,
+  programDateKey,
+  programDateTimeInput,
+  programDayEnd,
+  programDayStart,
+} from "~/lib/program-time";
+import { recruitmentStatus, type RecruitmentWindow } from "~/lib/recruitment";
+import {
+  rankRoomCandidates,
+  type RoomCandidate,
+  type RoomMode,
+} from "~/lib/room-allocation";
+import {
+  batchCreateRoomBlocksSchema,
+  createRoomBlockSchema,
+} from "~/lib/room-blocks";
+import { roomReference } from "~/lib/room-reference";
+import {
+  upcomingPreview,
+  type SchedulePreviewItem,
+} from "~/lib/schedule-overview";
+import {
+  createSchoolCalendarSnapshot,
+  groupSchoolCalendarHolidays,
+  nextCalendarDate,
+  resolveSchoolCalendarDay,
+  schoolCalendarHolidayUnionDates,
+  schoolCalendarRangeDates,
+  type SchoolCalendarHolidayDay,
+  type SchoolCalendarOverride,
+} from "~/lib/school-calendar";
+import {
+  combineSessionSubjects,
+  consolidateSessionBlocks,
+  isPrimaryBlockSession,
+  sessionBlockKey,
+  summarizeBlockAttendance,
+  summarizeTutorSessionBlocks,
+  type SessionBlockIdentifier,
+  type SessionBlockRow,
+} from "~/lib/session-blocks";
+import {
+  renderSessionCalendar,
+  type SessionCalendarEvent,
+} from "~/lib/session-calendar";
+import {
+  addPlanningDays,
+  isOddSessionTime,
+  nextRecurringEffectiveDate,
+  NORMAL_TUTORING_END_MIN,
+  NORMAL_TUTORING_START_MIN,
+  oneNegotiationAction,
+  PLANNED_SESSION_MINUTES,
+  plannedWindow,
+  planningWeeks,
+  RESPONSE_WINDOW_MS,
+  responseDeadline,
+  weekCutoffDate,
+} from "~/lib/session-planning";
+import { formatWeekday, hmToMin, minToHm } from "~/lib/time";
+import {
+  tutorUpcoming,
+  type UpcomingInterview,
+  type UpcomingPairing,
+} from "~/lib/tutor-upcoming";
+import {
+  assignedBlocks,
+  effectivePreferredMaximum,
+  proposedAssignedCount,
+  workloadWarning,
+  type AssignedBlock,
+  type WorkloadProposal,
+} from "~/lib/tutor-workload";
+import {
+  isRegularTutoringPaused,
+  isRegularTutoringPausedAt,
+  tutoringPauseSemanticRanges,
+  type TutoringPauseRange,
+  type TutoringPolicyRevision,
+} from "~/lib/tutoring-policy";
+import { meetingPeriodsOverlap } from "~/server/meeting-periods";
+import {
+  assertRoomVersion,
+  roomUnitSchedule,
+  type RoomUnitMember,
+} from "~/server/room-allocation";
+import { isScheduleAllowedByRoom } from "~/server/room-bookings";
+import { roomOrderInput } from "~/server/room-order";
+import {
+  schoolCalendarNotificationId,
+  schoolCalendarReminderDue,
+} from "~/server/school-calendar-notifications";
+import {
+  sessionNoticeContext,
+  sessionPlanningNoticeCopy,
+} from "~/server/session-planning-notice-copy";
+import {
+  createParticipantOverlapChecker,
+  participantsOverlap,
+} from "~/server/session-planning/participants";
+import {
+  capturePublicationNotice,
+  type PublicationNoticeInput,
+} from "~/server/session-planning/publication-notices";
+import {
+  sessionExceedsRefresh,
+  sessionRefreshSuppressed,
+  sessionRequestSourceSuppressed,
+  type SessionRefreshSchedule,
+} from "~/server/session-planning/refresh-boundary";
+import {
+  isOrdinaryRegularCohort,
+  type OrdinaryCohortCandidate,
+} from "~/server/session-planning/room-occupancy";
+import { workloadPreferenceInput } from "~/server/tutor-workload";
+import {
+  boundedDateArb,
+  IANA_TIME_ZONES,
+  ianaTimeZoneArb,
+  isoDateKeyArb,
+  permuteWithKeys,
+  PROP_RUNS,
+  prototypeKeyArb,
+  safeIdArb,
+  schoolYearArb,
+} from "./helpers";
+
+const NON_DST_ZONES = ["UTC", "Asia/Shanghai", "Asia/Kolkata"] as const;
+const nonDstZoneArb = fc.constantFrom(...NON_DST_ZONES);
+const nonAmbiguous22ZoneArb = fc.constantFrom(
+  "UTC",
+  "Asia/Shanghai",
+  "America/New_York",
+  "Europe/London",
+  "Asia/Kolkata",
+  "Pacific/Chatham",
+);
+
+const weekdayArb = fc.integer({ min: 1, max: 7 });
+const quarterArb: fc.Arbitrary<Quarter> = fc.constantFrom(...QUARTERS);
+const semesterArb: fc.Arbitrary<Semester> = fc.constantFrom(...SEMESTERS);
+const roomModeArb: fc.Arbitrary<RoomMode> = fc.constantFrom(
+  "AUTO",
+  "FIXED",
+  "NONE",
+  "LEGACY",
+);
+
+const validIntervalArb: fc.Arbitrary<PlannedInterval> = fc
+  .tuple(
+    weekdayArb,
+    fc.integer({ min: 0, max: 1439 }),
+    fc.integer({ min: 1, max: 1440 }),
+  )
+  .map(([dayOfWeek, a, b]) => {
+    const startMin = Math.min(a, b);
+    const endMin = startMin === Math.max(a, b) ? Math.min(1440, startMin + 1) : Math.max(a, b);
+    return {
+      dayOfWeek,
+      startMin: startMin === endMin ? startMin - 1 : startMin,
+      endMin,
+    };
+  });
+
+const mondayDateKeyArb: fc.Arbitrary<string> = fc
+  .integer({ min: 0, max: 750 })
+  .map((weeks) => addPlanningDays("2020-01-06", weeks * 7));
+
+const subjectTokenArb = fc.constantFrom(
+  "Math",
+  "Physics",
+  "Chemistry",
+  "Biology",
+  "English",
+  "History",
+);
+
+const shortTuteeIdArb = fc.constantFrom("t1", "t2", "t3", "t4", "t5");
+
+const minuteTruncatedDateArb: fc.Arbitrary<Date> = boundedDateArb.map(
+  (d) => new Date(Math.floor(d.getTime() / 60_000) * 60_000),
+);
+
+function sortedUniqueStrings(values: readonly string[]): string[] {
+  return [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+// ============================================================================
+// 1. Merged pairing-group session block consolidation (cc1c9b6db / #948)
+// ============================================================================
+describe("1. Merged pairing-group session block consolidation (cc1c9b6db / #948)", () => {
+  type RichBlockRow = SessionBlockRow & {
+    createdAt: Date;
+    pairing: { subject: string };
+    tutees: readonly { tuteeId: string }[];
+    tutorId: string;
+  };
+
+  /** Generates session rows grouped into valid blocks (each block has one primary row). */
+  const sessionBlockRowsArb: fc.Arbitrary<RichBlockRow[]> = fc
+    .array(
+      fc.record({
+        primaryId: safeIdArb(3, 12),
+        siblingCount: fc.integer({ min: 0, max: 3 }),
+        standaloneNullMerge: fc.boolean(),
+        tutorId: fc.constantFrom("tutor-a", "tutor-b", "tutor-c"),
+        date: boundedDateArb,
+        createdAt: boundedDateArb,
+        primaryShQuarters: fc.integer({ min: 0, max: 20 }),
+        siblingShQuarters: fc.array(fc.integer({ min: 0, max: 12 }), {
+          minLength: 3,
+          maxLength: 3,
+        }),
+        primarySubject: subjectTokenArb,
+        siblingSubjects: fc.array(subjectTokenArb, { minLength: 3, maxLength: 3 }),
+        primaryTutees: fc.uniqueArray(shortTuteeIdArb, {
+          minLength: 0,
+          maxLength: 4,
+        }),
+        siblingTutees: fc.array(
+          fc.uniqueArray(shortTuteeIdArb, { minLength: 0, maxLength: 4 }),
+          { minLength: 3, maxLength: 3 },
+        ),
+      }),
+      { minLength: 0, maxLength: 8 },
+    )
+    .map((groups) => {
+      const rows: RichBlockRow[] = [];
+      for (const [gIdx, g] of groups.entries()) {
+        const primaryId = `b${gIdx}_${g.primaryId}`;
+        const mergeGroupId =
+          g.siblingCount === 0 && g.standaloneNullMerge ? null : primaryId;
+        rows.push({
+          id: primaryId,
+          mergeGroupId,
+          tutorId: g.tutorId,
+          date: g.date,
+          createdAt: g.createdAt,
+          shCount: g.primaryShQuarters * 0.25,
+          pairing: { subject: g.primarySubject },
+          tutees: g.primaryTutees.map((tuteeId) => ({ tuteeId })),
+        });
+        for (let s = 0; s < g.siblingCount; s++) {
+          const shQ = g.siblingShQuarters[s] ?? 0;
+          const subj = g.siblingSubjects[s] ?? g.primarySubject;
+          const tuteeIds = g.siblingTutees[s] ?? [];
+          rows.push({
+            id: `${primaryId}_s${s}`,
+            mergeGroupId: primaryId,
+            tutorId: g.tutorId,
+            date: new Date(g.date.getTime() + (s + 1) * 1000),
+            createdAt: new Date(g.createdAt.getTime() + (s + 1) * 1000),
+            shCount: shQ * 0.25,
+            pairing: { subject: subj },
+            tutees: tuteeIds.map((tuteeId) => ({ tuteeId })),
+          });
+        }
+      }
+      return rows;
+    });
+
+  it("sessionBlockKey and isPrimaryBlockSession obey primary/sibling identity laws", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        fc.option(safeIdArb(1, 16), { nil: null }),
+        (id, mergeGroupId) => {
+          const row: SessionBlockIdentifier = { id, mergeGroupId };
+          expect(sessionBlockKey(row)).toBe(mergeGroupId ?? id);
+          expect(isPrimaryBlockSession(row)).toBe(
+            mergeGroupId === null || mergeGroupId === id,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("combineSessionSubjects trims, skips blank entries, deduplicates preserving order, and is idempotent", () => {
+    const rawSubjectArb = fc.oneof(
+      fc.constant(null),
+      fc.constant(undefined),
+      fc.constant(""),
+      fc.constant("   \t "),
+      fc
+        .tuple(
+          fc.constantFrom("", " ", "  "),
+          subjectTokenArb,
+          fc.constantFrom("", " ", "  "),
+        )
+        .map(([l, s, r]) => `${l}${s}${r}`),
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(rawSubjectArb, { minLength: 0, maxLength: 10 }),
+        (subjects) => {
+          const combined = combineSessionSubjects(subjects);
+          const expectedUnique: string[] = [];
+          for (const raw of subjects) {
+            const trimmed = raw?.trim();
+            if (trimmed && !expectedUnique.includes(trimmed)) {
+              expectedUnique.push(trimmed);
+            }
+          }
+          expect(combined).toBe(expectedUnique.join(" + "));
+
+          // Idempotence when re-combining split segments
+          const parts = combined === "" ? [] : combined.split(" + ");
+          expect(combineSessionSubjects(parts)).toBe(combined);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("consolidateSessionBlocks conserves block count and shCount sum, deduplicates subjects/tutees, is idempotent, and is permutation-invariant on primary selection", () => {
+    fc.assert(
+      fc.property(
+        sessionBlockRowsArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 32, maxLength: 32 }),
+        (rows, permKeys) => {
+          const consolidated = consolidateSessionBlocks(rows);
+
+          // 1. Block count conservation
+          const expectedKeys = new Set(rows.map(sessionBlockKey));
+          expect(consolidated.length).toBe(expectedKeys.size);
+
+          // 2. shCount sum conservation (exact with quarter-hour increments)
+          const inputShSum = rows.reduce((sum, r) => sum + r.shCount, 0);
+          const outputShSum = consolidated.reduce((sum, r) => sum + r.shCount, 0);
+          expect(outputShSum).toBe(inputShSum);
+
+          // 3. Idempotence
+          const twice = consolidateSessionBlocks(consolidated);
+          expect(twice).toEqual(consolidated);
+
+          // 4. Primary precedence, subject & tutee deduplication
+          for (const block of consolidated) {
+            expect(isPrimaryBlockSession(block)).toBe(true);
+            const blockKey = sessionBlockKey(block);
+            const members = rows.filter((r) => sessionBlockKey(r) === blockKey);
+            const expectedTutees = sortedUniqueStrings(
+              members.flatMap((m) => m.tutees.map((t) => t.tuteeId)),
+            );
+            const actualTutees = block.tutees.map((t) => t.tuteeId);
+            expect(new Set(actualTutees).size).toBe(actualTutees.length);
+            expect(sortedUniqueStrings(actualTutees)).toEqual(expectedTutees);
+
+            const expectedSubjects = sortedUniqueStrings(
+              members.map((m) => m.pairing.subject.trim()).filter(Boolean),
+            );
+            const actualSubjects = block.pairing.subject.split(" + ");
+            expect(new Set(actualSubjects).size).toBe(actualSubjects.length);
+            expect(sortedUniqueStrings(actualSubjects)).toEqual(expectedSubjects);
+          }
+
+          // 5. Permutation invariance (order of blocks, primary IDs, shCount, subject/tutee sets)
+          const permuted = permuteWithKeys(rows, permKeys);
+          const consolidatedPerm = consolidateSessionBlocks(permuted);
+          expect(consolidatedPerm.map((b) => b.id)).toEqual(
+            consolidated.map((b) => b.id),
+          );
+          expect(consolidatedPerm.map((b) => b.shCount)).toEqual(
+            consolidated.map((b) => b.shCount),
+          );
+          for (let i = 0; i < consolidated.length; i++) {
+            const a = consolidated[i];
+            const b = consolidatedPerm[i];
+            if (!a || !b) continue;
+            expect(sortedUniqueStrings(a.pairing.subject.split(" + "))).toEqual(
+              sortedUniqueStrings(b.pairing.subject.split(" + ")),
+            );
+            expect(sortedUniqueStrings(a.tutees.map((t) => t.tuteeId))).toEqual(
+              sortedUniqueStrings(b.tutees.map((t) => t.tuteeId)),
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("summarizeTutorSessionBlocks counts distinct blocks and conserves earned hours under permutation", () => {
+    fc.assert(
+      fc.property(
+        sessionBlockRowsArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 32, maxLength: 32 }),
+        (rows, permKeys) => {
+          const summary = summarizeTutorSessionBlocks(rows);
+          const permSummary = summarizeTutorSessionBlocks(
+            permuteWithKeys(rows, permKeys),
+          );
+          expect(permSummary).toEqual(summary);
+
+          const tutors = new Set(rows.map((r) => r.tutorId));
+          expect(summary.size).toBe(tutors.size);
+          for (const tutorId of tutors) {
+            const tutorRows = rows.filter((r) => r.tutorId === tutorId);
+            const expectedSessions = new Set(tutorRows.map(sessionBlockKey)).size;
+            const expectedEarned = tutorRows.reduce((s, r) => s + r.shCount, 0);
+            expect(summary.get(tutorId)).toEqual({
+              sessions: expectedSessions,
+              earned: expectedEarned,
+            });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("summarizeBlockAttendance counts distinct (block, tuteeId) pairs with primary status precedence", () => {
+    type AttStatus = "PRESENT" | "ABSENT" | "LATE" | "EXCUSED";
+    const statusArb: fc.Arbitrary<AttStatus> = fc.constantFrom(
+      "PRESENT",
+      "ABSENT",
+      "LATE",
+      "EXCUSED",
+    );
+
+    const attendanceScenarioArb = fc
+      .array(
+        fc.record({
+          blockIdx: fc.integer({ min: 0, max: 4 }),
+          tuteeId: shortTuteeIdArb,
+          primaryStatus: statusArb,
+          siblingStatuses: fc.array(statusArb, { minLength: 0, maxLength: 3 }),
+        }),
+        { minLength: 0, maxLength: 10 },
+      )
+      .map((entries) => {
+        // Ensure at most one primary row per (block, tuteeId)
+        const seen = new Set<string>();
+        const rows: {
+          tuteeId: string;
+          status: AttStatus;
+          session: SessionBlockIdentifier;
+        }[] = [];
+        const expectedByPair = new Map<string, AttStatus>();
+        for (const [idx, e] of entries.entries()) {
+          const blockId = `blk_${e.blockIdx}`;
+          const pairKey = `${blockId}:${e.tuteeId}`;
+          if (seen.has(pairKey)) continue;
+          seen.add(pairKey);
+          expectedByPair.set(pairKey, e.primaryStatus);
+          rows.push({
+            tuteeId: e.tuteeId,
+            status: e.primaryStatus,
+            session: { id: blockId, mergeGroupId: blockId },
+          });
+          for (const [sIdx, sStatus] of e.siblingStatuses.entries()) {
+            rows.push({
+              tuteeId: e.tuteeId,
+              status: sStatus,
+              session: { id: `${blockId}_sib_${idx}_${sIdx}`, mergeGroupId: blockId },
+            });
+          }
+        }
+        return { rows, expectedByPair };
+      });
+
+    fc.assert(
+      fc.property(
+        attendanceScenarioArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 40, maxLength: 40 }),
+        ({ rows, expectedByPair }, permKeys) => {
+          const permuted = permuteWithKeys(rows, permKeys);
+          const counts = summarizeBlockAttendance(permuted);
+
+          const expectedCounts = new Map<AttStatus, number>();
+          for (const status of expectedByPair.values()) {
+            expectedCounts.set(status, (expectedCounts.get(status) ?? 0) + 1);
+          }
+
+          expect(counts).toEqual(expectedCounts);
+          const total = [...counts.values()].reduce((a, b) => a + b, 0);
+          expect(total).toBe(expectedByPair.size);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 2. Reusable pairing groups & interactive combine selection (635700737 / #450)
+// ============================================================================
+describe("2. Reusable pairing groups & interactive combine selection (635700737 / #450)", () => {
+  const eligibilityPairingArb: fc.Arbitrary<EligibilityPairing> = fc.record({
+    id: safeIdArb(2, 8),
+    subject: fc.constantFrom("Math", "Physics", "English"),
+    tutees: fc
+      .uniqueArray(fc.constantFrom("s1", "s2", "s3"), {
+        minLength: 0,
+        maxLength: 3,
+      })
+      .map((ids) => ids.map((tuteeId) => ({ tuteeId }))),
+  });
+
+  it("pairingGroupEligibility matches exact Cartesian coverage, reason precedence, and permutation invariance", () => {
+    fc.assert(
+      fc.property(
+        fc.array(eligibilityPairingArb, { minLength: 0, maxLength: 8 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 8, maxLength: 8 }),
+        (pairings, permKeys) => {
+          const res = pairingGroupEligibility(pairings);
+          const permRes = pairingGroupEligibility(
+            permuteWithKeys(pairings, permKeys),
+          );
+
+          // Permutation invariance
+          expect(permRes.eligible).toBe(res.eligible);
+          expect(permRes.reason).toBe(res.reason);
+          expect(permRes.missing).toEqual(res.missing);
+          expect(sortedUniqueStrings(permRes.emptyPairingIds)).toEqual(
+            sortedUniqueStrings(res.emptyPairingIds),
+          );
+
+          // Reference Cartesian product calculation
+          const subjects = new Set(pairings.map((p) => p.subject));
+          const tutees = new Set(
+            pairings.flatMap((p) => p.tutees.map((t) => t.tuteeId)),
+          );
+          const covered = new Set(
+            pairings.flatMap((p) =>
+              p.tutees.map((t) => `${t.tuteeId}\0${p.subject}`),
+            ),
+          );
+          const hasEmpty = pairings.some((p) => p.tutees.length === 0);
+          let completeCartesian = true;
+          for (const t of tutees) {
+            for (const s of subjects) {
+              if (!covered.has(`${t}\0${s}`)) {
+                completeCartesian = false;
+              }
+            }
+          }
+
+          // Reason precedence: size > emptyRoster > incompleteCoverage
+          if (pairings.length < 2 || pairings.length > 6) {
+            expect(res.eligible).toBe(false);
+            expect(res.reason).toBe("size");
+          } else if (hasEmpty) {
+            expect(res.eligible).toBe(false);
+            expect(res.reason).toBe("emptyRoster");
+          } else if (!completeCartesian) {
+            expect(res.eligible).toBe(false);
+            expect(res.reason).toBe("incompleteCoverage");
+          } else {
+            expect(res.eligible).toBe(true);
+            expect(res.reason).toBeNull();
+            expect(res.missing).toEqual([]);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("pairingGroupEligibility is strictly sensitive to subject case and surrounding whitespace", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("Math", "Physics", "Biology", "Chemistry"),
+        fc.constantFrom("case", "leadingSpace", "trailingSpace"),
+        (subject, mutation) => {
+          const mutated =
+            mutation === "case"
+              ? subject.toLowerCase()
+              : mutation === "leadingSpace"
+                ? ` ${subject}`
+                : `${subject} `;
+          // Two distinct students splitting one subject: exact match is eligible, mutated is incompleteCoverage
+          const exactPairings: EligibilityPairing[] = [
+            { id: "p1", subject, tutees: [{ tuteeId: "s1" }] },
+            { id: "p2", subject, tutees: [{ tuteeId: "s2" }] },
+          ];
+          const mutatedPairings: EligibilityPairing[] = [
+            { id: "p1", subject, tutees: [{ tuteeId: "s1" }] },
+            { id: "p2", subject: mutated, tutees: [{ tuteeId: "s2" }] },
+          ];
+          expect(pairingGroupEligibility(exactPairings).eligible).toBe(true);
+          const mutatedRes = pairingGroupEligibility(mutatedPairings);
+          expect(mutatedRes.eligible).toBe(false);
+          expect(mutatedRes.reason).toBe("incompleteCoverage");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("pairingEntries partitions every pairing once and flags needsRepair on invalid size, coverage, or schedule drift", () => {
+    const groupablePairingArb: fc.Arbitrary<GroupablePairing[]> = fc
+      .uniqueArray(safeIdArb(2, 10), { minLength: 0, maxLength: 10 })
+      .chain((ids) =>
+        fc.tuple(
+          ...ids.map((id) =>
+            fc.record({
+              id: fc.constant(id),
+              groupId: fc.constantFrom(null, "g1", "g2"),
+              scheduleConfirmed: fc.boolean(),
+              dayOfWeek: fc.constantFrom(1, 2),
+              startMin: fc.constantFrom(540, 600),
+              endMin: fc.constantFrom(585, 645),
+              roomId: fc.constantFrom(null, "r1"),
+              timeSlotId: fc.constantFrom(null, "slot1"),
+              subject: fc.constantFrom("Math", "Physics"),
+              tutees: fc
+                .uniqueArray(fc.constantFrom("s1", "s2"), {
+                  minLength: 0,
+                  maxLength: 2,
+                })
+                .map((ts) => ts.map((tuteeId) => ({ tuteeId }))),
+            }),
+          ),
+        ),
+      );
+
+    fc.assert(
+      fc.property(groupablePairingArb, (pairings) => {
+        const entries = pairingEntries(pairings);
+
+        // Exact partition: every input pairing appears in exactly one entry
+        const flattenedIds = entries.flatMap((e) => e.pairings.map((p) => p.id));
+        expect(flattenedIds.length).toBe(pairings.length);
+        expect(sortedUniqueStrings(flattenedIds)).toEqual(
+          sortedUniqueStrings(pairings.map((p) => p.id)),
+        );
+
+        for (const entry of entries) {
+          expect(entry.pairings[0]?.id).toBe(entry.primary.id);
+          if (entry.groupId === null) {
+            expect(entry.pairings.length).toBe(1);
+            expect(entry.groupStatus).toBeNull();
+            expect(entry.groupEligibility).toBeNull();
+          } else {
+            const members = entry.pairings;
+            const elig = pairingGroupEligibility(
+              members.map((m) => ({
+                id: m.id,
+                subject: m.subject ?? "",
+                tutees: (m.tutees ?? []) as readonly { tuteeId: string }[],
+              })),
+            );
+            const awaiting = members.every(
+              (m) => !m.scheduleConfirmed && !m.timeSlotId,
+            );
+            const primary = entry.primary;
+            const scheduled = members.every(
+              (m) =>
+                m.scheduleConfirmed &&
+                m.dayOfWeek === primary.dayOfWeek &&
+                m.startMin === primary.startMin &&
+                m.endMin === primary.endMin &&
+                (m.roomId ?? null) === (primary.roomId ?? null) &&
+                (m.timeSlotId ?? null) === (primary.timeSlotId ?? null),
+            );
+            const expectedStatus =
+              members.length < 2 ||
+              members.length > 6 ||
+              !elig.eligible ||
+              (!awaiting && !scheduled)
+                ? "needsRepair"
+                : awaiting
+                  ? "awaiting"
+                  : "scheduled";
+            expect(entry.groupStatus).toBe(expectedStatus);
+          }
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveCombineAddition, resolveCombineRemoval, and combineSelectionOptions maintain assignment cap, eligibility soundness, and option consistency", () => {
+    const selectableEntriesArb: fc.Arbitrary<CombineSelectableEntry[]> = fc
+      .integer({ min: 1, max: 7 })
+      .chain((count) =>
+        fc.tuple(
+          ...Array.from({ length: count }, (_, idx) =>
+            fc.record({
+              id: fc.constant(`e${idx}`),
+              selectable: fc.boolean(),
+              pairings: fc
+                .array(
+                  fc.record({
+                    subject: fc.constantFrom("Math", "Physics", "English"),
+                    tutees: fc
+                      .uniqueArray(fc.constantFrom("s1", "s2", "s3"), {
+                        minLength: 1,
+                        maxLength: 2,
+                      })
+                      .map((ts) => ts.map((tuteeId) => ({ tuteeId }))),
+                  }),
+                  { minLength: 1, maxLength: 2 },
+                )
+                .map((rows) =>
+                  rows.map((row, pIdx) => ({ ...row, id: `p${idx}_${pIdx}` })),
+                ),
+            }),
+          ),
+        ),
+      );
+
+    fc.assert(
+      fc.property(
+        selectableEntriesArb,
+        fc.array(fc.integer({ min: 0, max: 6 }), { minLength: 0, maxLength: 3 }),
+        (entries, stepIndices) => {
+          const byId = new Map(entries.map((e) => [e.id, e]));
+          let selected: string[] = [];
+
+          // Step through valid additions and verify every invariant at every step
+          for (const rawIdx of stepIndices) {
+            const candidate = entries[rawIdx % entries.length];
+            if (!candidate) continue;
+
+            const options = combineSelectionOptions(entries, selected);
+            for (const entry of entries) {
+              const opt = options.get(entry.id);
+              expect(opt).toBeDefined();
+              if (!opt) continue;
+              if (!entry.selectable) {
+                expect(opt.enabled).toBe(false);
+                expect(opt.autoSelectedIds).toEqual([]);
+              } else if (selected.includes(entry.id)) {
+                expect(opt.enabled).toBe(true);
+                expect(opt.autoSelectedIds).toEqual([]);
+              } else {
+                const addRes = resolveCombineAddition(entries, selected, entry.id);
+                expect(opt.enabled).toBe(addRes !== null);
+                expect(opt.autoSelectedIds).toEqual(addRes?.autoSelectedIds ?? []);
+              }
+            }
+
+            const addition = resolveCombineAddition(entries, selected, candidate.id);
+            if (addition) {
+              const nextEntries = addition.nextSelectedIds
+                .map((id) => byId.get(id))
+                .filter((e): e is CombineSelectableEntry => e !== undefined);
+              expect(nextEntries.length).toBe(addition.nextSelectedIds.length);
+              expect(new Set(addition.nextSelectedIds).size).toBe(
+                addition.nextSelectedIds.length,
+              );
+              const totalAssignments = nextEntries.reduce(
+                (sum, e) => sum + e.pairings.length,
+                0,
+              );
+              expect(totalAssignments).toBeLessThanOrEqual(
+                MAX_COMBINED_ASSIGNMENTS,
+              );
+              if (nextEntries.length >= 2) {
+                const flat = nextEntries.flatMap((e) => e.pairings);
+                expect(pairingGroupEligibility(flat).eligible).toBe(true);
+              }
+              selected = addition.nextSelectedIds;
+            }
+          }
+
+          // Verify removal soundness for every currently selected ID
+          for (const removeId of selected) {
+            const removal = resolveCombineRemoval(entries, selected, removeId);
+            expect(removal.nextSelectedIds).not.toContain(removeId);
+            const keptSet = new Set(removal.nextSelectedIds);
+            const autoRemovedSet = new Set(removal.autoRemovedIds);
+            for (const id of removal.autoRemovedIds) {
+              expect(keptSet.has(id)).toBe(false);
+            }
+            const remainingSelectable = selected.filter(
+              (id) => id !== removeId && byId.get(id)?.selectable,
+            );
+            expect(
+              sortedUniqueStrings([...keptSet, ...autoRemovedSet]),
+            ).toEqual(sortedUniqueStrings(remainingSelectable));
+
+            if (removal.nextSelectedIds.length >= 2) {
+              const flat = removal.nextSelectedIds.flatMap(
+                (id) => byId.get(id)?.pairings ?? [],
+              );
+              expect(pairingGroupEligibility(flat).eligible).toBe(true);
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 3. Planned weekly interval overlap, conflict scoping & room-unit schedule (635700737, ce0f05e3a)
+// ============================================================================
+describe("3. Planned weekly interval overlap, conflict scoping & room-unit schedule (635700737, ce0f05e3a)", () => {
+  it("plannedIntervalsOverlap is symmetric, reflexive on non-empty intervals, non-overlapping on adjacent endpoints, and non-overlapping across days", () => {
+    fc.assert(
+      fc.property(validIntervalArb, validIntervalArb, (a, b) => {
+        expect(plannedIntervalsOverlap(a, b)).toBe(plannedIntervalsOverlap(b, a));
+        expect(plannedIntervalsOverlap(a, a)).toBe(true);
+        if (a.dayOfWeek !== b.dayOfWeek) {
+          expect(plannedIntervalsOverlap(a, b)).toBe(false);
+        }
+        // Adjacency check on same day
+        if (a.endMin < 1440) {
+          const adjacent: PlannedInterval = {
+            dayOfWeek: a.dayOfWeek,
+            startMin: a.endMin,
+            endMin: Math.min(1440, a.endMin + 45),
+          };
+          expect(plannedIntervalsOverlap(a, adjacent)).toBe(false);
+          expect(plannedIntervalsOverlap(adjacent, a)).toBe(false);
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("findTutorScheduleConflict enforces confirmation, exclusion, tutor, and term scoping", () => {
+    const candidateArb: fc.Arbitrary<TutorPlannedSchedule> = fc.record({
+      dayOfWeek: weekdayArb,
+      startMin: fc.integer({ min: 0, max: 1380 }),
+      endMin: fc.integer({ min: 15, max: 60 }),
+      termId: fc.constantFrom("term1", "term2"),
+      tutorId: fc.constantFrom("tutor1", "tutor2"),
+      scheduleConfirmed: fc.boolean(),
+    }).map((r) => ({ ...r, endMin: Math.min(1440, r.startMin + r.endMin) }));
+
+    const bookingArb: fc.Arbitrary<TutorPlannedBooking> = fc
+      .tuple(safeIdArb(2, 10), candidateArb)
+      .map(([id, s]) => ({ ...s, id }));
+
+    fc.assert(
+      fc.property(
+        candidateArb,
+        fc.array(bookingArb, { minLength: 0, maxLength: 10 }),
+        fc.array(safeIdArb(2, 10), { minLength: 0, maxLength: 4 }),
+        (candidate, bookings, extraExcludes) => {
+          const excludeIds = [
+            ...extraExcludes,
+            ...bookings.filter((_, i) => i % 3 === 0).map((b) => b.id),
+          ];
+          const conflict = findTutorScheduleConflict(
+            candidate,
+            bookings,
+            excludeIds,
+          );
+          const excludeSet = new Set(excludeIds);
+
+          if (!candidate.scheduleConfirmed) {
+            expect(conflict).toBeUndefined();
+            return;
+          }
+
+          const expected = bookings.find(
+            (b) =>
+              b.scheduleConfirmed &&
+              !excludeSet.has(b.id) &&
+              b.tutorId === candidate.tutorId &&
+              b.termId === candidate.termId &&
+              plannedIntervalsOverlap(candidate, b),
+          );
+          expect(conflict).toEqual(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("roomUnitSchedule never leaks roomId and deduplicates tuteeIds across members", () => {
+    const memberArb: fc.Arbitrary<RoomUnitMember> = fc.record({
+      id: safeIdArb(2, 10),
+      subject: subjectTokenArb,
+      dayOfWeek: weekdayArb,
+      startMin: fc.integer({ min: 480, max: 1000 }),
+      endMin: fc.integer({ min: 1001, max: 1200 }),
+      createdAt: boundedDateArb,
+      tutorId: fc.constant("tutor-1"),
+      termId: fc.constant("term-1"),
+      roomId: fc.option(safeIdArb(2, 10), { nil: null }),
+      timeSlotId: fc.option(safeIdArb(2, 10), { nil: null }),
+      roomMode: roomModeArb,
+      roomNeedsAssignment: fc.boolean(),
+      roomVersion: fc.integer({ min: 0, max: 50 }),
+      roomShortageKey: fc.option(safeIdArb(2, 12), { nil: null }),
+      groupId: fc.option(fc.constant("grp-1"), { nil: null }),
+      scheduleConfirmed: fc.boolean(),
+      scheduleEffectiveFrom: fc.option(isoDateKeyArb, { nil: null }),
+      tutees: fc.array(
+        fc.record({
+          tuteeId: shortTuteeIdArb,
+          tutee: fc.record({
+            status: fc.constantFrom<"ACTIVE" | "INACTIVE">("ACTIVE", "INACTIVE"),
+          }),
+        }),
+        { minLength: 0, maxLength: 5 },
+      ),
+      term: fc.record({ active: fc.boolean() }),
+      group: fc.option(fc.record({ primaryPairingId: safeIdArb(2, 10) }), {
+        nil: null,
+      }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(memberArb, { minLength: 1, maxLength: 5 }),
+        (members) => {
+          const schedule = roomUnitSchedule(members);
+          const primary = members[0];
+          expect(primary).toBeDefined();
+          if (!primary) return;
+
+          // Never leaks roomId into AllocationSchedule
+          expect("roomId" in schedule).toBe(false);
+          expect(Object.hasOwn(schedule, "roomId")).toBe(false);
+
+          // Deduplicates tuteeIds across all members
+          const expectedTutees = sortedUniqueStrings(
+            members.flatMap((m) => m.tutees.map((t) => t.tuteeId)),
+          );
+          expect(new Set(schedule.tuteeIds).size).toBe(schedule.tuteeIds.length);
+          expect(sortedUniqueStrings(schedule.tuteeIds)).toEqual(expectedTutees);
+          expect(schedule.excludePairingIds).toEqual(members.map((m) => m.id));
+          expect(schedule.id).toBe(primary.id);
+          expect(schedule.effectiveFrom).toBe(primary.scheduleEffectiveFrom);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("assertRoomVersion throws TRPCError CONFLICT iff expected is defined and mismatches roomVersion", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 100 }),
+        fc.option(fc.integer({ min: 0, max: 100 }), { nil: undefined }),
+        roomModeArb,
+        (roomVersion, expected, roomMode) => {
+          const current = {
+            roomId: null,
+            roomMode,
+            roomNeedsAssignment: false,
+            roomShortageKey: null,
+            roomVersion,
+          };
+          if (expected === undefined || expected === roomVersion) {
+            expect(() => assertRoomVersion(current, expected)).not.toThrow();
+          } else {
+            let caught: unknown;
+            try {
+              assertRoomVersion(current, expected);
+            } catch (err) {
+              caught = err;
+            }
+            expect(caught).toBeInstanceOf(TRPCError);
+            expect((caught as TRPCError).code).toBe("CONFLICT");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isOrdinaryRegularCohort holds iff plan.kind is REGULAR, unrescheduled, unmoved date, and has source assignments", () => {
+    const cohortArb: fc.Arbitrary<OrdinaryCohortCandidate> = fc.record({
+      id: safeIdArb(2, 10),
+      planId: safeIdArb(2, 10),
+      date: fc.constantFrom("2025-05-05", "2025-05-06"),
+      startMin: fc.integer({ min: 480, max: 1000 }),
+      roomId: fc.option(safeIdArb(2, 8), { nil: null }),
+      rescheduled: fc.option(fc.boolean(), { nil: undefined }),
+      plan: fc.record({
+        kind: fc.option(fc.constantFrom("REGULAR", "EXTRA", "MAKEUP"), {
+          nil: undefined,
+        }),
+        termId: fc.constant("term-1"),
+        tutorId: fc.option(fc.constant("tutor-1"), { nil: undefined }),
+        originalDate: fc.constantFrom("2025-05-05", "2025-05-06"),
+        assignments: fc.array(fc.record({ pairingId: safeIdArb(2, 8) }), {
+          minLength: 0,
+          maxLength: 3,
+        }),
+      }),
+      participants: fc.array(
+        fc.record({ scheduleOverride: fc.option(fc.boolean(), { nil: undefined }) }),
+        { minLength: 0, maxLength: 3 },
+      ),
+    });
+
+    fc.assert(
+      fc.property(cohortArb, (cohort) => {
+        const expected =
+          cohort.plan.kind === "REGULAR" &&
+          !cohort.rescheduled &&
+          cohort.date === cohort.plan.originalDate &&
+          cohort.plan.assignments.length > 0;
+        expect(isOrdinaryRegularCohort(cohort)).toBe(expected);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 4. Room ranking, allowed time slots, legacy room IDs & room blocks (3aeb58793, 4b1f127f5, 60a8bd6ff, 55c598b23 / #67)
+// ============================================================================
+describe("4. Room ranking, allowed time slots, legacy room IDs & room blocks (3aeb58793, 4b1f127f5, 60a8bd6ff, 55c598b23 / #67)", () => {
+  const uniqueCandidatesArb: fc.Arbitrary<RoomCandidate[]> = fc
+    .uniqueArray(safeIdArb(2, 10), { minLength: 0, maxLength: 10 })
+    .chain((ids) =>
+      fc.tuple(
+        ...ids.map((id) =>
+          fc.record({
+            id: fc.constant(id),
+            familiarParticipants: fc.integer({ min: 0, max: 6 }),
+            familiarTutor: fc.boolean(),
+            occupiedMinutes: fc.integer({ min: 0, max: 600 }),
+          }),
+        ),
+      ),
+    );
+
+  it("rankRoomCandidates is permutation-invariant, total-ordered, idempotent, and non-mutating", () => {
+    fc.assert(
+      fc.property(
+        uniqueCandidatesArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 10, maxLength: 10 }),
+        (candidates, permKeys) => {
+          const snapshot = candidates.map((c) => ({ ...c }));
+          const ranked = rankRoomCandidates(candidates);
+
+          // Non-mutation
+          expect(candidates).toEqual(snapshot);
+
+          // Idempotence
+          expect(rankRoomCandidates(ranked)).toEqual(ranked);
+
+          // Permutation invariance
+          const permuted = permuteWithKeys(candidates, permKeys);
+          expect(rankRoomCandidates(permuted)).toEqual(ranked);
+
+          // Total order check: familiarParticipants desc, familiarTutor desc, occupiedMinutes asc, id asc
+          for (let i = 1; i < ranked.length; i++) {
+            const prev = ranked[i - 1];
+            const curr = ranked[i];
+            if (!prev || !curr) continue;
+            const cmp =
+              curr.familiarParticipants - prev.familiarParticipants ||
+              Number(curr.familiarTutor) - Number(prev.familiarTutor) ||
+              prev.occupiedMinutes - curr.occupiedMinutes ||
+              (prev.id < curr.id ? -1 : prev.id > curr.id ? 1 : 0);
+            expect(cmp).toBeLessThanOrEqual(0);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isScheduleAllowedByRoom handles unrestricted rooms, empty allowlists, explicit inactive timeSlotId, and strict active enclosure", () => {
+    fc.assert(
+      fc.property(
+        weekdayArb,
+        fc.integer({ min: 60, max: 1200 }),
+        fc.integer({ min: 30, max: 180 }),
+        safeIdArb(3, 10),
+        (dayOfWeek, slotStart, slotDuration, slotId) => {
+          const slotEnd = slotStart + slotDuration;
+          const schedule = {
+            timeSlotId: null as string | null,
+            dayOfWeek,
+            startMin: slotStart,
+            endMin: slotEnd,
+          };
+
+          // Unrestricted always passes, even with empty allowlist
+          expect(
+            isScheduleAllowedByRoom(
+              { restrictToAllowedSlots: false, allowedSlots: [] },
+              schedule,
+            ),
+          ).toBe(true);
+
+          // Restricted with empty allowlist always rejects
+          expect(
+            isScheduleAllowedByRoom(
+              { restrictToAllowedSlots: true, allowedSlots: [] },
+              { ...schedule, timeSlotId: slotId },
+            ),
+          ).toBe(false);
+
+          // Explicit timeSlotId matches even an inactive slot on a different day/time
+          const inactiveEntry = {
+            slotId,
+            slot: {
+              active: false,
+              dayOfWeek: (dayOfWeek % 7) + 1,
+              startMin: 0,
+              endMin: 15,
+            },
+          };
+          expect(
+            isScheduleAllowedByRoom(
+              { restrictToAllowedSlots: true, allowedSlots: [inactiveEntry] },
+              { ...schedule, timeSlotId: slotId },
+            ),
+          ).toBe(true);
+          expect(
+            isScheduleAllowedByRoom(
+              {
+                restrictToAllowedSlots: true,
+                allowedSlots: [
+                  {
+                    slotId,
+                    slot: { active: false, dayOfWeek, startMin: slotStart, endMin: slotEnd },
+                  },
+                ],
+              },
+              schedule,
+            ),
+          ).toBe(false);
+
+          // Active slot enclosure vs 1-minute partial overhang rejection
+          const activeRoom = {
+            restrictToAllowedSlots: true,
+            allowedSlots: [
+              {
+                slotId,
+                slot: { active: true, dayOfWeek, startMin: slotStart, endMin: slotEnd },
+              },
+            ],
+          };
+          expect(isScheduleAllowedByRoom(activeRoom, schedule)).toBe(true);
+          expect(
+            isScheduleAllowedByRoom(activeRoom, {
+              ...schedule,
+              startMin: slotStart - 1,
+            }),
+          ).toBe(false);
+          expect(
+            isScheduleAllowedByRoom(activeRoom, {
+              ...schedule,
+              endMin: slotEnd + 1,
+            }),
+          ).toBe(false);
+          expect(
+            isScheduleAllowedByRoom(activeRoom, {
+              ...schedule,
+              dayOfWeek: (dayOfWeek % 7) + 1,
+            }),
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("roomReference and roomOrderInput accept opaque legacy IDs and reject empty or duplicate IDs", () => {
+    const legacyIdArb = fc.string({
+      unit: fc.constantFrom(
+        ..."abcXYZ012-_/.:roomRoom ".split(""),
+      ),
+      minLength: 1,
+      maxLength: 24,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(legacyIdArb, { minLength: 1, maxLength: 10 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 10, maxLength: 10 }),
+        (ids, permKeys) => {
+          for (const id of ids) {
+            expect(roomReference.safeParse(id).success).toBe(true);
+          }
+          expect(roomReference.safeParse("").success).toBe(false);
+
+          const reordered = permuteWithKeys(ids, permKeys);
+          expect(
+            roomOrderInput.safeParse({ ids: reordered, expectedIds: ids }).success,
+          ).toBe(true);
+
+          // Duplicate rejection in ids and expectedIds
+          const first = ids[0];
+          if (first !== undefined) {
+            expect(
+              roomOrderInput.safeParse({
+                ids: [...ids, first],
+                expectedIds: ids,
+              }).success,
+            ).toBe(false);
+            expect(
+              roomOrderInput.safeParse({
+                ids,
+                expectedIds: [...ids, first],
+              }).success,
+            ).toBe(false);
+          }
+
+          // Strict mode rejects unknown keys
+          expect(
+            roomOrderInput.safeParse({
+              ids,
+              expectedIds: ids,
+              extra: true,
+            }).success,
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("createRoomBlockSchema and batchCreateRoomBlocksSchema enforce strict interval ordering and deduplication", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        weekdayArb,
+        fc.integer({ min: 0, max: 1439 }),
+        fc.integer({ min: 1, max: 1440 }),
+        fc.uniqueArray(safeIdArb(1, 12), { minLength: 1, maxLength: 5 }),
+        fc.uniqueArray(weekdayArb, { minLength: 1, maxLength: 7 }),
+        (roomId, dayOfWeek, startMin, endMin, roomIds, daysOfWeek) => {
+          const single = createRoomBlockSchema.safeParse({
+            roomId,
+            dayOfWeek,
+            startMin,
+            endMin,
+          });
+          expect(single.success).toBe(endMin > startMin);
+
+          const batch = batchCreateRoomBlocksSchema.safeParse({
+            roomIds,
+            daysOfWeek,
+            startMin,
+            endMin,
+          });
+          expect(batch.success).toBe(endMin > startMin);
+
+          if (endMin > startMin) {
+            const firstRoom = roomIds[0];
+            const firstDay = daysOfWeek[0];
+            if (firstRoom !== undefined) {
+              expect(
+                batchCreateRoomBlocksSchema.safeParse({
+                  roomIds: [...roomIds, firstRoom],
+                  daysOfWeek,
+                  startMin,
+                  endMin,
+                }).success,
+              ).toBe(false);
+            }
+            if (firstDay !== undefined) {
+              expect(
+                batchCreateRoomBlocksSchema.safeParse({
+                  roomIds,
+                  daysOfWeek: [...daysOfWeek, firstDay],
+                  startMin,
+                  endMin,
+                }).success,
+              ).toBe(false);
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 5. Program wall-clock time, DST, planned session windows, cutoffs & refresh boundary (1ac5b71ed, 0ccc3f0c2, fc73b461b, 360ec550d)
+// ============================================================================
+describe("5. Program wall-clock time, DST, planned session windows, cutoffs & refresh boundary (1ac5b71ed, 0ccc3f0c2, fc73b461b, 360ec550d)", () => {
+  it("isProgramTimeZone accepts IANA zones and rejects ambiguous abbreviations or invalid names", () => {
+    for (const tz of IANA_TIME_ZONES) {
+      expect(isProgramTimeZone(tz)).toBe(true);
+    }
+    fc.assert(
+      fc.property(
+        fc.constantFrom("EST", "PST", "CST", "GMT", "UTC+8", "Mars/Olympus", ""),
+        (invalidTz) => {
+          expect(isProgramTimeZone(invalidTz)).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("programDateTimeInput and parseProgramDateTime round-trip cleanly and createProgramDateTimeParser returns fresh Date instances with exact parity", () => {
+    fc.assert(
+      fc.property(minuteTruncatedDateArb, ianaTimeZoneArb, (date, timeZone) => {
+        const wall = programDateTimeInput(date, timeZone);
+        const parser = createProgramDateTimeParser();
+        let direct: Date | null = null;
+        let directError: unknown = null;
+        try {
+          direct = parseProgramDateTime(wall, timeZone);
+        } catch (err) {
+          directError = err;
+        }
+
+        if (direct !== null) {
+          expect(direct.getTime()).toBe(date.getTime());
+          expect(programDateTimeInput(direct, timeZone)).toBe(wall);
+
+          const cached1 = parser(wall, timeZone);
+          const cached2 = parser(wall, timeZone);
+          expect(cached1.getTime()).toBe(direct.getTime());
+          expect(cached2.getTime()).toBe(direct.getTime());
+          expect(cached1).not.toBe(cached2);
+
+          // Mutating a returned Date never poisons the parser cache
+          cached1.setTime(0);
+          expect(parser(wall, timeZone).getTime()).toBe(direct.getTime());
+        } else {
+          // Only legitimate failure from a real instant is an ambiguous fall-back hour
+          expect(directError).toBeInstanceOf(Error);
+          expect((directError as Error).message).toContain("occurs twice");
+          expect(() => parser(wall, timeZone)).toThrow();
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("programDayStart and programDayEnd partition consecutive calendar days contiguously across DST", () => {
+    fc.assert(
+      fc.property(isoDateKeyArb, ianaTimeZoneArb, (dateKey, timeZone) => {
+        const start = programDayStart(dateKey, timeZone);
+        const end = programDayEnd(dateKey, timeZone);
+        const nextDate = addPlanningDays(dateKey, 1);
+        const nextStart = programDayStart(nextDate, timeZone);
+
+        expect(end.getTime() + 1).toBe(nextStart.getTime());
+        expect(programDateKey(start, timeZone)).toBe(dateKey);
+        expect(programDateKey(end, timeZone)).toBe(dateKey);
+        expect(programDateKey(new Date(start.getTime() - 1), timeZone)).toBe(
+          addPlanningDays(dateKey, -1),
+        );
+        const dayMs = nextStart.getTime() - start.getTime();
+        expect(dayMs).toBeGreaterThanOrEqual(22 * 3_600_000);
+        expect(dayMs).toBeLessThanOrEqual(26 * 3_600_000);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("minToHm/hmToMin form a bijection on 0..1440 and formatWeekday validates 1..7", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 1440 }), (min) => {
+        const hm = minToHm(min);
+        expect(hm).toMatch(/^\d{2}:\d{2}$/);
+        expect(hmToMin(hm)).toBe(min);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: -5, max: 12 }),
+        fc.constantFrom("en", "zh", "en-US"),
+        (day, locale) => {
+          const label = formatWeekday(day, locale);
+          if (day >= 1 && day <= 7) {
+            expect(label.length).toBeGreaterThan(0);
+          } else {
+            expect(label).toBe("");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+    expect(formatWeekday(1.5, "en")).toBe("");
+    expect(new Set([1, 2, 3, 4, 5, 6, 7].map((d) => formatWeekday(d, "en"))).size).toBe(7);
+  });
+
+  it("addPlanningDays is invertible and additive; plannedWindow enforces 45 elapsed minutes and clears roomId when online", () => {
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.integer({ min: -400, max: 400 }),
+        fc.integer({ min: -400, max: 400 }),
+        (date, a, b) => {
+          expect(addPlanningDays(addPlanningDays(date, a), -a)).toBe(date);
+          expect(addPlanningDays(addPlanningDays(date, a), b)).toBe(
+            addPlanningDays(date, a + b),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.integer({ min: 0, max: 1395 }),
+        fc.boolean(),
+        fc.option(safeIdArb(2, 12), { nil: null }),
+        nonDstZoneArb,
+        (date, startMin, online, roomId, timeZone) => {
+          const w = plannedWindow({ date, startMin, online, roomId }, timeZone);
+          expect(w.endMin).toBe(startMin + PLANNED_SESSION_MINUTES);
+          expect(w.endsAt.getTime() - w.startsAt.getTime()).toBe(
+            PLANNED_SESSION_MINUTES * 60_000,
+          );
+          if (online) {
+            expect(w.roomId).toBeNull();
+          } else {
+            expect(w.roomId).toBe(roomId);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // DST transition window where 45 clock minutes != 45 elapsed minutes must throw
+    expect(() =>
+      plannedWindow(
+        { date: "2025-03-09", startMin: 90, online: false, roomId: null },
+        "America/New_York",
+      ),
+    ).toThrow();
+  });
+
+  it("planningWeeks aligns on Monday with Sunday +20d prepareEnd; weekCutoffDate and nextRecurringEffectiveDate preserve cutoff and monotonicity invariants", () => {
+    fc.assert(
+      fc.property(boundedDateArb, ianaTimeZoneArb, (now, timeZone) => {
+        const weeks = planningWeeks(now, timeZone);
+        const startDow = new Date(`${weeks.start}T00:00:00Z`).getUTCDay();
+        const todayDow = new Date(`${weeks.today}T00:00:00Z`).getUTCDay();
+        expect(startDow).toBe(1); // Monday
+        expect(weeks.today >= weeks.start).toBe(true);
+        expect(weeks.today <= addPlanningDays(weeks.start, 6)).toBe(true);
+        expect(weeks.end).toBe(addPlanningDays(weeks.start, 13));
+        expect(weeks.prepareEnd).toBe(
+          addPlanningDays(weeks.start, todayDow === 0 ? 20 : 13),
+        );
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        mondayDateKeyArb,
+        fc.tuple(fc.boolean(), fc.boolean(), fc.boolean(), fc.boolean(), fc.boolean()),
+        (monday, openFlags) => {
+          const overrides: SchoolCalendarOverride[] = openFlags.map(
+            (isSchoolDay, offset) => ({
+              date: addPlanningDays(monday, offset),
+              isSchoolDay,
+              active: true,
+            }),
+          );
+          const cutoff = weekCutoffDate(monday, overrides);
+          const lastOpenOffset = openFlags.lastIndexOf(true);
+          const expected = addPlanningDays(
+            monday,
+            lastOpenOffset >= 0 ? lastOpenOffset : 4,
+          );
+          expect(cutoff).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: 0, max: 14 * 86_400_000 }),
+        nonAmbiguous22ZoneArb,
+        (t1, deltaMs, timeZone) => {
+          const t2 = new Date(t1.getTime() + deltaMs);
+          const eff1 = nextRecurringEffectiveDate(t1, timeZone);
+          const eff2 = nextRecurringEffectiveDate(t2, timeZone);
+
+          expect(new Date(`${eff1}T00:00:00Z`).getUTCDay()).toBe(1);
+          expect(new Date(`${eff2}T00:00:00Z`).getUTCDay()).toBe(1);
+          const w1 = planningWeeks(t1, timeZone).start;
+          expect([addPlanningDays(w1, 7), addPlanningDays(w1, 14)]).toContain(eff1);
+          expect(eff1 <= eff2).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("responseDeadline, oneNegotiationAction, and isOddSessionTime obey exact boundary rules", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: -3_600_000, max: RESPONSE_WINDOW_MS + 3_600_000 }),
+        (deliveredAt, offsetMs) => {
+          const cutoffAt = new Date(deliveredAt.getTime() + offsetMs);
+          const dl = responseDeadline(deliveredAt, cutoffAt);
+          if (offsetMs > RESPONSE_WINDOW_MS) {
+            expect(dl?.getTime()).toBe(deliveredAt.getTime() + RESPONSE_WINDOW_MS);
+          } else {
+            expect(dl).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 6 }),
+        fc.constantFrom<"ACCEPT" | "REJECT">("ACCEPT", "REJECT"),
+        (stage, decision) => {
+          const action = oneNegotiationAction(stage, decision);
+          if (decision === "ACCEPT") {
+            expect(action).toBe("AGREE");
+          } else {
+            expect(action).toBe(stage >= 3 ? "CANCEL" : "COUNTER");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 1395 }), (startMin) => {
+        const endMin = startMin + PLANNED_SESSION_MINUTES;
+        expect(isOddSessionTime(startMin)).toBe(
+          startMin < NORMAL_TUTORING_START_MIN || endMin > NORMAL_TUTORING_END_MIN,
+        );
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("refresh-boundary predicates never retroactively cancel a started session when cutoff was saved at/after start", () => {
+    const refreshStateArb = fc.constantFrom(
+      "SCHEDULED",
+      "CANCELLED",
+      "COMPLETED",
+      "DRAFT",
+    );
+
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: -7_200_000, max: 7_200_000 }),
+        fc.integer({ min: -7_200_000, max: 7_200_000 }),
+        fc.integer({ min: -7_200_000, max: 7_200_000 }),
+        refreshStateArb,
+        fc.boolean(),
+        (startsAt, execDelta, updatedDelta, nowDelta, state, persistedSuppressed) => {
+          const endsAt = new Date(startsAt.getTime() + 45 * 60_000);
+          const executeAt = new Date(startsAt.getTime() + execDelta);
+          const updatedAt = new Date(startsAt.getTime() + updatedDelta);
+          const now = new Date(startsAt.getTime() + nowDelta);
+
+          const schedule: SessionRefreshSchedule = {
+            sourceTermId: "term-1",
+            state,
+            executeAt,
+            version: 1,
+            updatedAt,
+          };
+
+          const exceeds = sessionExceedsRefresh({ endsAt }, schedule);
+          expect(exceeds).toBe(
+            state === "SCHEDULED" && endsAt.getTime() > executeAt.getTime(),
+          );
+
+          const suppressed = sessionRefreshSuppressed(
+            { startsAt, endsAt },
+            schedule,
+            now,
+          );
+          if (startsAt.getTime() <= now.getTime() && updatedAt.getTime() >= startsAt.getTime()) {
+            expect(suppressed).toBe(false);
+          } else {
+            expect(suppressed).toBe(exceeds);
+          }
+
+          const schedules = new Map([["term-1", schedule]]);
+          const sourceSuppressed = sessionRequestSourceSuppressed(
+            {
+              startsAt,
+              endsAt,
+              refreshSuppressed: persistedSuppressed,
+              plan: { termId: "term-1" },
+            },
+            schedules,
+            now,
+          );
+          expect(sourceSuppressed).toBe(persistedSuppressed || suppressed);
+          expect(sessionRequestSourceSuppressed(undefined, schedules, now)).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("tutorUpcoming keeps ongoing sessions visible, excludes needsRepair groups, and sorts deterministically by (start, id)", () => {
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.integer({ min: 480, max: 1200 }),
+        fc.integer({ min: 0, max: 44 }),
+        nonDstZoneArb,
+        (date, startMin, elapsedMin, timeZone) => {
+          const endMin = startMin + 45;
+          const dayOfWeek = new Date(`${date}T00:00:00Z`).getUTCDay() || 7;
+          const start = parseProgramDateTime(
+            `${date}T${minToHm(startMin)}`,
+            timeZone,
+          );
+          const nowOngoing = new Date(start.getTime() + elapsedMin * 60_000);
+          const nowEnded = new Date(start.getTime() + 45 * 60_000);
+
+          const goodPairing: UpcomingPairing = {
+            id: "p-ok",
+            groupId: null,
+            group: null,
+            scheduleConfirmed: true,
+            dayOfWeek,
+            startMin,
+            endMin,
+            roomId: "r1",
+            timeSlotId: "slot1",
+            subject: "Math",
+            room: { name: "Room 101" },
+            tutees: [{ tuteeId: "s1" }],
+          };
+          // Broken group: single member with a groupId -> needsRepair
+          const brokenGroupPairing: UpcomingPairing = {
+            id: "p-broken",
+            groupId: "g-broken",
+            group: { primaryPairingId: "p-broken" },
+            scheduleConfirmed: true,
+            dayOfWeek,
+            startMin,
+            endMin,
+            roomId: "r2",
+            timeSlotId: "slot1",
+            subject: "Physics",
+            room: { name: "Room 102" },
+            tutees: [{ tuteeId: "s2" }],
+          };
+          const interviews: UpcomingInterview[] = [
+            {
+              id: "iv-b",
+              name: "B",
+              status: "INTERVIEW",
+              isInvalid: false,
+              interviewAt: new Date(nowOngoing.getTime() + 60_000),
+            },
+            {
+              id: "iv-a",
+              name: "A",
+              status: "PENDING",
+              isInvalid: false,
+              interviewAt: new Date(nowOngoing.getTime() + 60_000),
+            },
+            {
+              id: "iv-invalid",
+              name: "Invalid",
+              status: "PENDING",
+              isInvalid: true,
+              interviewAt: new Date(nowOngoing.getTime() + 60_000),
+            },
+          ];
+
+          const resOngoing = tutorUpcoming({
+            pairings: [goodPairing, brokenGroupPairing],
+            interviews,
+            now: nowOngoing,
+            timeZone,
+            // Ensure `date` is a school day even on weekends
+            schoolCalendar: [{ date, isSchoolDay: true, timetableWeekday: dayOfWeek, active: true }],
+          });
+          expect(resOngoing.groupsNeedingRepair).toBe(1);
+          expect(resOngoing.events.some((e) => e.id === `session:p-ok:${date}`)).toBe(true);
+          expect(resOngoing.events.some((e) => e.id.includes("g-broken"))).toBe(false);
+          expect(resOngoing.events.some((e) => e.id === "interview:iv-invalid")).toBe(false);
+
+          // Deterministic (start, id) sort
+          for (let i = 1; i < resOngoing.events.length; i++) {
+            const prev = resOngoing.events[i - 1];
+            const curr = resOngoing.events[i];
+            if (!prev || !curr) continue;
+            const cmp =
+              prev.start.getTime() - curr.start.getTime() ||
+              (prev.id < curr.id ? -1 : prev.id > curr.id ? 1 : 0);
+            expect(cmp).toBeLessThanOrEqual(0);
+          }
+
+          // Once `now === end`, the session is no longer upcoming
+          const resEnded = tutorUpcoming({
+            pairings: [goodPairing],
+            interviews: [],
+            now: nowEnded,
+            timeZone,
+            schoolCalendar: [{ date, isSchoolDay: true, timetableWeekday: dayOfWeek, active: true }],
+          });
+          expect(resEnded.events.some((e) => e.id === `session:p-ok:${date}`)).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 6. School calendar overrides, holiday grouping & reminders (e5fc39bfc)
+// ============================================================================
+describe("6. School calendar overrides, holiday grouping & reminders (e5fc39bfc)", () => {
+  it("schoolCalendarRangeDates and schoolCalendarHolidayUnionDates obey span, contiguity, cap, and symmetry", () => {
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.integer({ min: 0, max: 365 }),
+        isoDateKeyArb,
+        fc.integer({ min: 0, max: 60 }),
+        (from1, span1, from2, span2) => {
+          const to1 = addPlanningDays(from1, span1);
+          const to2 = addPlanningDays(from2, span2);
+          const range1 = schoolCalendarRangeDates(from1, to1);
+
+          expect(range1.length).toBe(span1 + 1);
+          expect(range1[0]).toBe(from1);
+          expect(range1.at(-1)).toBe(to1);
+          for (let i = 1; i < range1.length; i++) {
+            const prev = range1[i - 1];
+            const curr = range1[i];
+            if (prev && curr) {
+              expect(nextCalendarDate(prev)).toBe(curr);
+            }
+          }
+
+          // Reversed or >366 days throws RangeError
+          if (span1 > 0) {
+            expect(() => schoolCalendarRangeDates(to1, from1)).toThrow(RangeError);
+          }
+          expect(() =>
+            schoolCalendarRangeDates(from1, addPlanningDays(from1, 366)),
+          ).toThrow(RangeError);
+
+          // Union symmetry and sorted unique set equality
+          const uAB = schoolCalendarHolidayUnionDates(from1, to1, from2, to2);
+          const uBA = schoolCalendarHolidayUnionDates(from2, to2, from1, to1);
+          expect(uAB).toEqual(uBA);
+          expect(uAB).toEqual(
+            sortedUniqueStrings([
+              ...range1,
+              ...schoolCalendarRangeDates(from2, to2),
+            ]),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("groupSchoolCalendarHolidays conserves active closed days, groups contiguous trimmed notes, and caps each group at 366 days", () => {
+    const holidayDayListArb: fc.Arbitrary<SchoolCalendarHolidayDay[]> = fc
+      .tuple(
+        isoDateKeyArb,
+        fc.uniqueArray(fc.integer({ min: 0, max: 30 }), {
+          minLength: 0,
+          maxLength: 20,
+        }),
+      )
+      .chain(([base, offsets]) =>
+        fc.tuple(
+          ...offsets.map((offset) =>
+            fc.record({
+              date: fc.constant(addPlanningDays(base, offset)),
+              isSchoolDay: fc.boolean(),
+              active: fc.boolean(),
+              note: fc.constantFrom(null, "", "  ", "Spring Break", " Spring Break ", "National Day"),
+              version: fc.integer({ min: 1, max: 10 }),
+            }),
+          ),
+        ),
+      );
+
+    fc.assert(
+      fc.property(
+        holidayDayListArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 20, maxLength: 20 }),
+        (days, permKeys) => {
+          const groups = groupSchoolCalendarHolidays(days);
+          const permGroups = groupSchoolCalendarHolidays(
+            permuteWithKeys(days, permKeys),
+          );
+          expect(permGroups).toEqual(groups);
+
+          const expectedClosedDates = sortedUniqueStrings(
+            days.filter((d) => d.active && !d.isSchoolDay).map((d) => d.date),
+          );
+          const groupedDates = groups.flatMap((g) => g.days.map((d) => d.date));
+          expect(groupedDates).toEqual(expectedClosedDates);
+
+          for (const g of groups) {
+            expect(g.days.length).toBeGreaterThanOrEqual(1);
+            expect(g.days.length).toBeLessThanOrEqual(366);
+            expect(g.from).toBe(g.days[0]?.date);
+            expect(g.to).toBe(g.days.at(-1)?.date);
+            for (const d of g.days) {
+              expect((d.note ?? "").trim()).toBe(g.note);
+            }
+            for (let i = 1; i < g.days.length; i++) {
+              const prev = g.days[i - 1];
+              const curr = g.days[i];
+              if (prev && curr) {
+                expect(nextCalendarDate(prev.date)).toBe(curr.date);
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // 366-day cap split check
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.integer({ min: 367, max: 400 }),
+        (start, totalDays) => {
+          const longRun: SchoolCalendarHolidayDay[] = Array.from(
+            { length: totalDays },
+            (_, idx) => ({
+              date: addPlanningDays(start, idx),
+              isSchoolDay: false,
+              active: true,
+              note: " Long Break ",
+              version: 1,
+            }),
+          );
+          const groups = groupSchoolCalendarHolidays(longRun);
+          expect(groups.length).toBe(2);
+          expect(groups[0]?.days.length).toBe(366);
+          expect(groups[1]?.days.length).toBe(totalDays - 366);
+          expect(groups[0]?.note).toBe("Long Break");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("resolveSchoolCalendarDay matches createSchoolCalendarSnapshot with mutation isolation and inactive tombstone restoration", () => {
+    const overrideArb: fc.Arbitrary<SchoolCalendarOverride> = fc.record({
+      date: fc.constantFrom(
+        "2025-05-05",
+        "2025-05-06",
+        "2025-05-10",
+        "2025-05-11",
+      ),
+      isSchoolDay: fc.boolean(),
+      timetableWeekday: fc.option(weekdayArb, { nil: null }),
+      active: fc.option(fc.boolean(), { nil: undefined }),
+      version: fc.option(fc.integer({ min: 1, max: 20 }), { nil: undefined }),
+      scheduleRevision: fc.option(fc.integer({ min: 1, max: 20 }), {
+        nil: undefined,
+      }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(overrideArb, { minLength: 0, maxLength: 8 }),
+        fc.constantFrom("2025-05-05", "2025-05-06", "2025-05-10", "2025-05-11", "2025-05-12"),
+        (overrides, queryDate) => {
+          const mutableCopy = overrides.map((o) => ({ ...o }));
+          const snapshot = createSchoolCalendarSnapshot(mutableCopy);
+          const direct = resolveSchoolCalendarDay(queryDate, overrides);
+          const viaSnapshot = snapshot.resolve(queryDate);
+          expect(viaSnapshot).toEqual(direct);
+
+          // Mutation isolation (both source array and returned day object)
+          if (mutableCopy[0]) {
+            mutableCopy[0].isSchoolDay = !mutableCopy[0].isSchoolDay;
+            mutableCopy[0].active = false;
+          }
+          mutableCopy.push({ date: queryDate, isSchoolDay: false, active: true });
+          viaSnapshot.isSchoolDay = !viaSnapshot.isSchoolDay;
+          expect(snapshot.resolve(queryDate)).toEqual(direct);
+
+          // Inactive tombstone restores civil weekday defaults while preserving revision
+          const tombstone: SchoolCalendarOverride = {
+            date: queryDate,
+            isSchoolDay: false,
+            timetableWeekday: 1,
+            active: false,
+            version: 4,
+            scheduleRevision: 7,
+          };
+          const resolvedTombstone = resolveSchoolCalendarDay(queryDate, [tombstone]);
+          const civilWeekday = new Date(`${queryDate}T00:00:00Z`).getUTCDay() || 7;
+          expect(resolvedTombstone.isSchoolDay).toBe(civilWeekday <= 5);
+          expect(resolvedTombstone.effectiveTimetableWeekday).toBe(
+            civilWeekday <= 5 ? civilWeekday : null,
+          );
+          expect(resolvedTombstone.calendarRevision).toBe(7);
+
+          // programCalendarWrite defaults omitted endDate and rejects inverted ranges
+          const parsed = programCalendarWrite.safeParse({
+            date: queryDate,
+            reason: "Holiday",
+            expectedVersion: 0,
+          });
+          expect(parsed.success).toBe(true);
+          if (parsed.success) {
+            expect(parsed.data.endDate).toBe(queryDate);
+          }
+          expect(
+            programCalendarWrite.safeParse({
+              date: queryDate,
+              endDate: addPlanningDays(queryDate, -1),
+              reason: "Invalid",
+              expectedVersion: 0,
+            }).success,
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("schoolCalendarReminderDue obeys [prevDay 18:00, date 12:00) and schoolCalendarNotificationId is deterministic and hides raw userId", () => {
+    fc.assert(
+      fc.property(isoDateKeyArb, nonDstZoneArb, (date, timeZone) => {
+        const prev = addPlanningDays(date, -1);
+        const before = parseProgramDateTime(`${prev}T17:59`, timeZone);
+        const atStart = parseProgramDateTime(`${prev}T18:00`, timeZone);
+        const beforeEnd = parseProgramDateTime(`${date}T11:59`, timeZone);
+        const atEnd = parseProgramDateTime(`${date}T12:00`, timeZone);
+
+        expect(schoolCalendarReminderDue(date, before, timeZone)).toBe(false);
+        expect(schoolCalendarReminderDue(date, atStart, timeZone)).toBe(true);
+        expect(schoolCalendarReminderDue(date, beforeEnd, timeZone)).toBe(true);
+        expect(schoolCalendarReminderDue(date, atEnd, timeZone)).toBe(false);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.integer({ min: 0, max: 100 }),
+        fc.constantFrom<"changed" | "reset" | "upcoming">(
+          "changed",
+          "reset",
+          "upcoming",
+        ),
+        safeIdArb(8, 24),
+        safeIdArb(8, 24),
+        (date, rev, phase, userA, userB) => {
+          const userIdA = `user_${userA}`;
+          const userIdB = `user_${userB}`;
+          const id1 = schoolCalendarNotificationId(date, rev, phase, userIdA);
+          const id2 = schoolCalendarNotificationId(date, rev, phase, userIdA);
+          expect(id1).toBe(id2);
+          expect(id1).not.toContain(userIdA);
+          expect(id1).toMatch(
+            new RegExp(`^school-calendar:${date}:${rev}:${phase}:[0-9a-f]{64}$`),
+          );
+          if (userIdA !== userIdB) {
+            expect(
+              schoolCalendarNotificationId(date, rev, phase, userIdB),
+            ).not.toBe(id1);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 7. Tutoring pause policy history & session notice copy sanitization (b2a6a5f5c, 08c154bf7, 234301f3d)
+// ============================================================================
+describe("7. Tutoring pause policy history & session notice copy sanitization (b2a6a5f5c, 08c154bf7, 234301f3d)", () => {
+  it("isRegularTutoringPausedAt never resurrects removed/shortened pauses, ignores effectiveAt >= startsAt, and is permutation-invariant", () => {
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.integer({ min: 2, max: 10 }),
+        boundedDateArb,
+        fc.constantFrom<"remove" | "notice" | "shorten">(
+          "remove",
+          "notice",
+          "shorten",
+        ),
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 6, maxLength: 6 }),
+        (sourceDate, spanDays, startsAt, resolution, permKeys) => {
+          const targetDate = addPlanningDays(sourceDate, spanDays);
+          const oldEnd = addPlanningDays(sourceDate, spanDays + 2);
+          const tEarly = new Date(startsAt.getTime() - 120_000);
+          const tLater = new Date(startsAt.getTime() - 60_000);
+          const tAtStart = new Date(startsAt.getTime());
+          const tFuture = new Date(startsAt.getTime() + 60_000);
+
+          const revisions: TutoringPolicyRevision[] = [
+            {
+              id: 1n,
+              date: sourceDate,
+              endDate: oldEnd,
+              active: true,
+              schedulingEffect: "PAUSE_REGULAR",
+              effectiveAt: tEarly,
+            },
+            {
+              id: 2n,
+              date: sourceDate,
+              endDate:
+                resolution === "shorten"
+                  ? addPlanningDays(sourceDate, spanDays - 1)
+                  : oldEnd,
+              active: resolution !== "remove",
+              schedulingEffect:
+                resolution === "notice" ? "NOTICE" : "PAUSE_REGULAR",
+              effectiveAt: tLater,
+            },
+            // Future revisions at or after startsAt must be completely ignored
+            {
+              id: 3n,
+              date: sourceDate,
+              endDate: oldEnd,
+              active: true,
+              schedulingEffect: "PAUSE_REGULAR",
+              effectiveAt: tAtStart,
+            },
+            {
+              id: 4n,
+              date: sourceDate,
+              endDate: oldEnd,
+              active: true,
+              schedulingEffect: "PAUSE_REGULAR",
+              effectiveAt: tFuture,
+            },
+          ];
+
+          // Must NOT resurrect the old pause under any permutation
+          expect(
+            isRegularTutoringPausedAt(
+              targetDate,
+              startsAt,
+              permuteWithKeys(revisions, permKeys),
+            ),
+          ).toBe(false);
+
+          // At an earlier instant between tEarly and tLater, the pause WAS active
+          const mid = new Date(startsAt.getTime() - 90_000);
+          expect(
+            isRegularTutoringPausedAt(
+              targetDate,
+              mid,
+              permuteWithKeys(revisions, permKeys),
+            ),
+          ).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("tutoringPauseSemanticRanges is permutation-invariant and matches isRegularTutoringPaused", () => {
+    const rangeArb: fc.Arbitrary<TutoringPauseRange> = fc
+      .tuple(
+        isoDateKeyArb,
+        fc.integer({ min: 0, max: 14 }),
+        fc.option(fc.boolean(), { nil: undefined }),
+        fc.constantFrom("PAUSE_REGULAR", "NOTICE", undefined),
+      )
+      .map(([date, span, active, schedulingEffect]) => ({
+        date,
+        endDate: addPlanningDays(date, span),
+        active,
+        schedulingEffect,
+      }));
+
+    fc.assert(
+      fc.property(
+        fc.array(rangeArb, { minLength: 0, maxLength: 8 }),
+        isoDateKeyArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 8, maxLength: 8 }),
+        (ranges, queryDate, permKeys) => {
+          const sem = tutoringPauseSemanticRanges(ranges);
+          const semPerm = tutoringPauseSemanticRanges(
+            permuteWithKeys(ranges, permKeys),
+          );
+          expect(semPerm).toEqual(sem);
+
+          const paused = isRegularTutoringPaused(queryDate, ranges);
+          const fromSem = sem.some(([s, e]) => s <= queryDate && e >= queryDate);
+          expect(paused).toBe(fromSem);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("sessionNoticeContext sanitizes control chars, ranges, and ISO dates; sessionPlanningNoticeCopy separates explicit vs auto-accept, obsolete, and prototype fallbacks", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 20),
+        fc.constantFrom("\u0000", "\u0007", "\n", "\r", "\t", "\u007f"),
+        isoDateKeyArb,
+        boundedDateArb,
+        (cleanLabel, ctrlChar, dateA, instant) => {
+          const badLabel = `${cleanLabel}${ctrlChar}x`;
+          const dateBefore = addPlanningDays(dateA, -1);
+
+          // Control chars, inverted pause range, and non-canonical ISO strings are stripped
+          const badCtx = sessionNoticeContext({
+            subjectLabel: badLabel,
+            roomLabel: "   ",
+            startsAt: instant.toISOString().replace(".000Z", "Z").replace(/\.\d{3}Z$/, "Z"),
+            endsAt: "2025-02-30T10:00:00.000Z",
+            outcomeReason: "TUTORING_PAUSE",
+            pauseStartDate: dateA,
+            pauseEndDate: dateBefore,
+            recipientRole: "tutor",
+          });
+          expect(badCtx.subjectLabel).toBeUndefined();
+          expect(badCtx.roomLabel).toBeUndefined();
+          expect(badCtx.startsAt).toBeUndefined();
+          expect(badCtx.endsAt).toBeUndefined();
+          expect(badCtx.outcomeReason).toBeUndefined();
+          expect(badCtx.pauseStartDate).toBeUndefined();
+          expect(badCtx.recipientRole).toBeUndefined();
+
+          // Valid fields survive cleanly
+          const goodCtx = sessionNoticeContext({
+            subjectLabel: `  ${cleanLabel}  `,
+            startsAt: instant.toISOString(),
+            outcomeReason: "TUTORING_PAUSE",
+            pauseStartDate: dateBefore,
+            pauseEndDate: dateA,
+            recipientRole: "tutee",
+          });
+          expect(goodCtx.subjectLabel).toBe(cleanLabel);
+          expect(goodCtx.startsAt).toBe(instant.toISOString());
+          expect(goodCtx.outcomeReason).toBe("TUTORING_PAUSE");
+          expect(goodCtx.pauseStartDate).toBe(dateBefore);
+          expect(goodCtx.pauseEndDate).toBe(dateA);
+          expect(goodCtx.recipientRole).toBe("tutee");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        prototypeKeyArb,
+        fc.constantFrom<"en" | "zh">("en", "zh"),
+        (protoEvent, locale) => {
+          // Prototype/unknown event falls back safely to "stale"
+          const protoCopy = sessionPlanningNoticeCopy(protoEvent, {}, false, locale);
+          const staleCopy = sessionPlanningNoticeCopy("stale", {}, false, locale);
+          expect(protoCopy).toEqual(staleCopy);
+
+          // Explicit acceptance vs auto-accept copy separation
+          const explicitCopy = sessionPlanningNoticeCopy(
+            "proposed",
+            { isActionable: true, requiresExplicitAcceptance: true },
+            false,
+            locale,
+          );
+          const autoCopy = sessionPlanningNoticeCopy(
+            "proposed",
+            { isActionable: true, requiresExplicitAcceptance: false },
+            false,
+            locale,
+          );
+          if (locale === "en") {
+            expect(explicitCopy.text).toContain("Explicit agreement required");
+            expect(explicitCopy.text).not.toContain("accepted automatically");
+            expect(autoCopy.text).toContain("accepted automatically");
+          } else {
+            expect(explicitCopy.text).toContain("需要明确同意");
+            expect(explicitCopy.text).not.toContain("自动接受");
+            expect(autoCopy.text).toContain("自动接受");
+          }
+
+          // Obsolete suppresses actionable reply instructions
+          const obsoleteCopy = sessionPlanningNoticeCopy(
+            "proposed",
+            { isActionable: true, requiresExplicitAcceptance: true },
+            true,
+            locale,
+          );
+          expect(obsoleteCopy.text).not.toContain("Explicit agreement required");
+          expect(obsoleteCopy.text).not.toContain("需要明确同意");
+          expect(obsoleteCopy.text).not.toContain("accepted automatically");
+          expect(obsoleteCopy.text).not.toContain("自动接受");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ============================================================================
+// 8. Tutor workload projections (ab1ea4e8a, 5e21cbc84, 975188f82)
+// ============================================================================
+describe("8. Tutor workload projections (ab1ea4e8a, 5e21cbc84, 975188f82)", () => {
+  it("assignedBlocks isolates invalid groups and proposedAssignedCount retains multi-member blocks on partial replacement", () => {
+    const blockArb: fc.Arbitrary<AssignedBlock> = fc.record({
+      id: safeIdArb(2, 10),
+      tutorId: fc.constant("tutor-1"),
+      termId: fc.constantFrom("t1", "t2"),
+      groupId: fc.constantFrom(null, "g1", "g2"),
+      groupValid: fc.boolean(),
+      scheduleConfirmed: fc.boolean(),
+      dayOfWeek: weekdayArb,
+      startMin: fc.constant(540),
+      endMin: fc.constant(585),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(blockArb, {
+          minLength: 1,
+          maxLength: 8,
+          selector: (b) => b.id,
+        }),
+        (pairings) => {
+          const blocks = assignedBlocks(pairings);
+
+          // Invalid groups never coalesce siblings
+          for (const p of pairings) {
+            if (!p.groupId || p.groupValid === false) {
+              const ownBlock = blocks.find((b) =>
+                b.key === JSON.stringify(["pairing", p.termId, p.id]),
+              );
+              expect(ownBlock).toBeDefined();
+              expect(ownBlock?.pairingIds).toEqual([p.id]);
+            }
+          }
+
+          // Replacing only one member of a multi-member block retains that block; replacing all removes it
+          const multiBlock = blocks.find((b) => b.pairingIds.length >= 2);
+          if (multiBlock) {
+            const firstId = multiBlock.pairingIds[0];
+            if (firstId) {
+              const partialCount = proposedAssignedCount(blocks, [
+                { replacingPairingId: firstId },
+              ]);
+              expect(partialCount).toBe(blocks.length);
+            }
+            const fullReplaceProposals: WorkloadProposal[] =
+              multiBlock.pairingIds.map((replacingPairingId) => ({
+                replacingPairingId,
+              }));
+            expect(proposedAssignedCount(blocks, fullReplaceProposals)).toBe(
+              blocks.length - 1,
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("effectivePreferredMaximum, workloadWarning precedence, and workloadPreferenceInput bounds hold across all inputs", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("ACTIVE", "INACTIVE", "OPTED_OUT", "PENDING"),
+        fc.option(fc.integer({ min: 0, max: 4 }), { nil: null }),
+        (status, saved) => {
+          const eff = effectivePreferredMaximum(status, saved);
+          expect(eff).toBe(status === "ACTIVE" ? saved : 0);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 8 }),
+        fc.integer({ min: 0, max: 8 }),
+        fc.option(fc.integer({ min: 0, max: 6 }), { nil: null }),
+        (current, proposed, preferred) => {
+          const warning = workloadWarning(current, proposed, preferred);
+          if (preferred === null) {
+            expect(warning).toBeNull();
+          } else if (proposed > preferred && proposed > current) {
+            expect(warning).toBe("proposedOver");
+          } else if (current > preferred) {
+            expect(warning).toBe("over");
+          } else if (current === preferred) {
+            expect(warning).toBe("reached");
+          } else {
+            expect(warning).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: -5, max: 10 }),
+        fc.integer({ min: -2, max: 100 }),
+        (preferredMaximum, expectedVersion) => {
+          const parsed = workloadPreferenceInput.safeParse({
+            preferredMaximum,
+            expectedVersion,
+          });
+          expect(parsed.success).toBe(
+            preferredMaximum >= 0 &&
+              preferredMaximum <= 4 &&
+              expectedVersion >= 0,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 9. Meeting quarter resolution, auto-exemption, excuse cutoff & period algebra (e4504f376 / #851, 83370bf85, 69b811c25)
+// ============================================================================
+describe("9. Meeting quarter resolution, auto-exemption, excuse cutoff & period algebra (e4504f376 / #851, 83370bf85, 69b811c25)", () => {
+  it("canExcusePersonalMeeting enforces inclusive 45-minute boundary and personalSchedulePage enforces pageInfo invariants", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: -3_600_000, max: MEETING_EXCUSE_CUTOFF_MS + 3_600_000 }),
+        (meetingDate, deltaBeforeMs) => {
+          const now = new Date(meetingDate.getTime() - deltaBeforeMs);
+          expect(canExcusePersonalMeeting(meetingDate, now)).toBe(
+            deltaBeforeMs >= MEETING_EXCUSE_CUTOFF_MS,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({ id: safeIdArb(2, 10), at: boundedDateArb }),
+          { minLength: 0, maxLength: 15 },
+        ),
+        fc.integer({ min: 1, max: 12 }),
+        (rows, limit) => {
+          const page = personalSchedulePage(rows, limit, (r) => ({
+            at: r.at,
+            id: r.id,
+          }));
+          expect(page.items.length).toBe(Math.min(rows.length, limit));
+          expect(page.pageInfo.hasMore).toBe(rows.length > limit);
+          if (rows.length > limit) {
+            const last = page.items.at(-1);
+            expect(page.pageInfo.nextCursor).toEqual(
+              last ? { at: last.at, id: last.id } : null,
+            );
+          } else {
+            expect(page.pageInfo.nextCursor).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("upcomingPreview puts needsAction items first (sortAt desc), then nearest upcoming (startsAt asc), capped at 3", () => {
+    const previewItemsArb: fc.Arbitrary<SchedulePreviewItem[]> = fc
+      .uniqueArray(safeIdArb(2, 10), { minLength: 0, maxLength: 10 })
+      .chain((ids) =>
+        fc.tuple(
+          ...ids.map((id) =>
+            fc.record({
+              id: fc.constant(id),
+              startsAt: fc.option(boundedDateArb, { nil: null }),
+              sortAt: boundedDateArb,
+              needsAction: fc.boolean(),
+            }),
+          ),
+        ),
+      );
+
+    fc.assert(
+      fc.property(
+        previewItemsArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 10, maxLength: 10 }),
+        (items, permKeys) => {
+          const preview = upcomingPreview(items);
+          const permPreview = upcomingPreview(permuteWithKeys(items, permKeys));
+          expect(permPreview).toEqual(preview);
+          expect(preview.length).toBe(Math.min(3, items.length));
+
+          // Action-first ordering
+          let seenNonAction = false;
+          for (let i = 0; i < preview.length; i++) {
+            const curr = preview[i];
+            if (!curr) continue;
+            if (!curr.needsAction) seenNonAction = true;
+            else expect(seenNonAction).toBe(false);
+
+            const prev = i > 0 ? preview[i - 1] : undefined;
+            if (prev?.needsAction === curr.needsAction) {
+              if (curr.needsAction) {
+                expect(prev.sortAt.getTime()).toBeGreaterThanOrEqual(
+                  curr.sortAt.getTime(),
+                );
+              } else {
+                const prevTime = (prev.startsAt ?? prev.sortAt).getTime();
+                const currTime = (curr.startsAt ?? curr.sortAt).getTime();
+                expect(prevTime).toBeLessThanOrEqual(currTime);
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveTermForMeetingDate is permutation-invariant and prioritizes explicit date bounds; resolveEffectiveMeetingStatus enforces recorded precedence and auto-exemption", () => {
+    const recentSchoolYearArb = fc
+      .integer({ min: 20, max: 32 })
+      .map((y) => `${y}-${y + 1}`);
+
+    const uniqueTermsArb: fc.Arbitrary<MeetingTermWindow[]> = fc
+      .uniqueArray(fc.tuple(recentSchoolYearArb, quarterArb), {
+        minLength: 1,
+        maxLength: 5,
+        selector: ([sy, q]) => `${sy}:${q}`,
+      })
+      .chain((pairs) =>
+        fc
+          .tuple(
+            fc.integer({ min: 0, max: pairs.length - 1 }),
+            ...pairs.map(([schoolYear, quarter], idx) =>
+              fc.record({
+                id: fc.constant(`term_${idx}`),
+                schoolYear: fc.constant(schoolYear),
+                quarter: fc.constant(quarter),
+                name: fc.constant(`${schoolYear} ${quarter}`),
+                active: fc.constant(false),
+                startDate: fc.option(boundedDateArb, { nil: null }),
+                endOffsetDays: fc.option(fc.integer({ min: 1, max: 90 }), {
+                  nil: null,
+                }),
+                createdAt: boundedDateArb,
+              }),
+            ),
+          )
+          .map(([activeIdx, ...rawTerms]) =>
+            rawTerms.map((t, idx) => ({
+              id: t.id,
+              schoolYear: t.schoolYear,
+              quarter: t.quarter,
+              name: t.name,
+              active: idx === activeIdx,
+              startDate: t.startDate,
+              endDate:
+                t.startDate && t.endOffsetDays !== null
+                  ? new Date(t.startDate.getTime() + t.endOffsetDays * 86_400_000)
+                  : null,
+              createdAt: t.createdAt,
+            })),
+          ),
+      );
+
+    fc.assert(
+      fc.property(
+        uniqueTermsArb,
+        boundedDateArb,
+        nonDstZoneArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 5, maxLength: 5 }),
+        (terms, meetingDate, timeZone, permKeys) => {
+          const res = resolveTermForMeetingDate(meetingDate, terms, { timeZone });
+          const permRes = resolveTermForMeetingDate(
+            meetingDate,
+            permuteWithKeys(terms, permKeys),
+            { timeZone },
+          );
+          expect(permRes?.id).toBe(res?.id);
+
+          // Explicit-bound priority check
+          const explicitTerm: MeetingTermWindow = {
+            id: "explicit-target",
+            schoolYear: "22-23",
+            quarter: "Q1",
+            name: "22-23 Q1",
+            active: false,
+            startDate: new Date("2025-03-01T00:00:00Z"),
+            endDate: new Date("2025-03-31T23:59:59Z"),
+            createdAt: new Date("2022-09-01T00:00:00Z"),
+          };
+          const unboundedNewerTerm: MeetingTermWindow = {
+            id: "unbounded-active",
+            schoolYear: "24-25",
+            quarter: "Q3",
+            name: "24-25 Q3",
+            active: true,
+            startDate: null,
+            endDate: null,
+            createdAt: new Date("2025-03-10T00:00:00Z"),
+          };
+          expect(
+            resolveTermForMeetingDate(
+              new Date("2025-03-15T12:00:00Z"),
+              [unboundedNewerTerm, explicitTerm],
+              { timeZone: "UTC" },
+            )?.id,
+          ).toBe("explicit-target");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // resolveEffectiveMeetingStatus properties
+    fc.assert(
+      fc.property(
+        fc.option(fc.constantFrom("PRESENT", "ABSENT", "EXCUSED"), {
+          nil: undefined,
+        }),
+        fc.constantFrom("ACTIVE", "INACTIVE"),
+        fc.constantFrom<"none" | "omitted" | "before" | "after">(
+          "none",
+          "omitted",
+          "before",
+          "after",
+        ),
+        boundedDateArb,
+        fc.boolean(),
+        (recordedStatus, status, accountKind, meetingDate, meetingInPast) => {
+          const now = new Date(
+            meetingDate.getTime() + (meetingInPast ? 60_000 : -60_000),
+          );
+          const tutor: MeetingTutorAccountInfo = {
+            status,
+            user:
+              accountKind === "none"
+                ? null
+                : accountKind === "omitted"
+                  ? undefined
+                  : accountKind === "before"
+                    ? { createdAt: new Date(meetingDate.getTime() - 60_000) }
+                    : { createdAt: new Date(meetingDate.getTime() + 60_000) },
+          };
+
+          const resolved = resolveEffectiveMeetingStatus(
+            recordedStatus,
+            tutor,
+            meetingDate,
+            now,
+          );
+
+          if (recordedStatus) {
+            expect(resolved).toEqual({
+              status: recordedStatus,
+              autoExemptReason: null,
+              isRecorded: true,
+            });
+          } else if (status !== "ACTIVE") {
+            expect(resolved).toEqual({
+              status: undefined,
+              autoExemptReason: "inactive",
+              isRecorded: false,
+            });
+          } else if (
+            (accountKind === "none" && meetingInPast) ||
+            accountKind === "after"
+          ) {
+            expect(resolved).toEqual({
+              status: "EXEMPT",
+              autoExemptReason: "no_account_at_meeting",
+              isRecorded: false,
+            });
+          } else {
+            expect(resolved).toEqual({
+              status: undefined,
+              autoExemptReason: null,
+              isRecorded: false,
+            });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("period algebra (school years, quarters/semesters, nextPeriod, graduationYear) and meetingPeriodsOverlap satisfy exact algebraic laws", () => {
+    fc.assert(
+      fc.property(
+        schoolYearArb,
+        quarterArb,
+        semesterArb,
+        fc.integer({ min: 6, max: 12 }),
+        (sy, quarter, semester, grade) => {
+          // School year bijection
+          expect(isSchoolYear(sy)).toBe(true);
+          expect(isSchoolYear(nextSchoolYear(sy))).toBe(true);
+          expect(isSchoolYear(prevSchoolYear(sy))).toBe(true);
+          expect(prevSchoolYear(nextSchoolYear(sy))).toBe(sy);
+          expect(nextSchoolYear(prevSchoolYear(sy))).toBe(sy);
+
+          // Quarter <-> Semester bijection
+          expect(semesterQuarters(quarterSemester(quarter))).toContain(quarter);
+          expect(semesterQuarters(semester).length).toBe(2);
+          for (const q of semesterQuarters(semester)) {
+            expect(quarterSemester(q)).toBe(semester);
+          }
+
+          // nextPeriod 4-step quarter cycle & 2-step semester cycle
+          const start: Period = { schoolYear: sy, quarter };
+          const step1 = nextPeriod(start, false);
+          expect(crossesYear(start, step1)).toBe(quarter === "Q4");
+          expect(crossesSemester(start, step1)).toBe(
+            quarter === "Q2" || quarter === "Q4",
+          );
+          const after4 = nextPeriod(
+            nextPeriod(nextPeriod(step1, false), false),
+            false,
+          );
+          expect(after4).toEqual({ schoolYear: nextSchoolYear(sy), quarter });
+
+          const sem1 = nextPeriod(start, true);
+          expect(crossesSemester(start, sem1)).toBe(true);
+          const sem2 = nextPeriod(sem1, true);
+          expect(sem2.quarter).toBe(quarterSemester(quarter) === "S1" ? "Q1" : "Q3");
+
+          // graduationYear monotonicity
+          expect(graduationYear(12, sy)).toBe(schoolYearEndYear(sy));
+          expect(graduationYear(grade, sy) - graduationYear(grade + 1, sy)).toBe(1);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const periodKeyArb = fc
+      .tuple(schoolYearArb, fc.constantFrom("Q1", "Q2", "Q3", "Q4", "S1", "S2"))
+      .map(([sy, p]) => `${sy}:${p}`);
+
+    fc.assert(
+      fc.property(periodKeyArb, periodKeyArb, (a, b) => {
+        expect(meetingPeriodsOverlap(a, b)).toBe(meetingPeriodsOverlap(b, a));
+        expect(meetingPeriodsOverlap(a, a)).toBe(true);
+        expect(meetingPeriodsOverlap(a, undefined)).toBe(false);
+        expect(meetingPeriodsOverlap("unassigned", a)).toBe(false);
+
+        const [syA, pA] = a.split(":");
+        const [syB, pB] = b.split(":");
+        if (syA !== syB) {
+          expect(meetingPeriodsOverlap(a, b)).toBe(false);
+        } else if (pA === "S1" && (pB === "Q1" || pB === "Q2")) {
+          expect(meetingPeriodsOverlap(a, b)).toBe(true);
+        } else if (pA === "S1" && (pB === "Q3" || pB === "Q4" || pB === "S2")) {
+          expect(meetingPeriodsOverlap(a, b)).toBe(false);
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 10. Awaiting schedules, mutual availability, RFC 5545 ICS folding, recruitment windows & participant overlap (3993807e7, 1e1a6836f / #101, 1ac5b71ed)
+// ============================================================================
+describe("10. Awaiting schedules, mutual availability, RFC 5545 ICS folding, recruitment windows & participant overlap (3993807e7, 1e1a6836f / #101, 1ac5b71ed)", () => {
+  it("pairingScheduleText isolates awaiting schedules and pairingScheduleSortValue preserves lexicographic (day, start, end) order", () => {
+    fc.assert(
+      fc.property(
+        validIntervalArb,
+        validIntervalArb,
+        fc.constantFrom("Awaiting schedule", "待安排"),
+        (a, b, awaiting) => {
+          expect(
+            pairingScheduleText({ ...a, scheduleConfirmed: false }, awaiting),
+          ).toBe(awaiting);
+          expect(
+            pairingScheduleSortValue({ ...a, scheduleConfirmed: false }),
+          ).toBe("");
+
+          const text = pairingScheduleText(
+            { ...a, scheduleConfirmed: true },
+            awaiting,
+            "en",
+          );
+          expect(text).toContain(`${minToHm(a.startMin)}–${minToHm(a.endMin)}`);
+
+          const sortA = pairingScheduleSortValue({ ...a, scheduleConfirmed: true });
+          const sortB = pairingScheduleSortValue({ ...b, scheduleConfirmed: true });
+          expect(typeof sortA).toBe("number");
+          expect(typeof sortB).toBe("number");
+          const lex =
+            a.dayOfWeek - b.dayOfWeek ||
+            a.startMin - b.startMin ||
+            a.endMin - b.endMin;
+          if (lex < 0) expect(Number(sortA)).toBeLessThan(Number(sortB));
+          else if (lex > 0) expect(Number(sortA)).toBeGreaterThan(Number(sortB));
+          else expect(sortA).toBe(sortB);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("rankMutualAvailability is invariant to unpublished slot IDs, ranks mutual slots first, and preserves input array", () => {
+    const catalogSlotsArb = fc
+      .uniqueArray(safeIdArb(3, 8), { minLength: 1, maxLength: 8 })
+      .chain((ids) =>
+        fc.tuple(
+          ...ids.map((id) =>
+            fc.record({
+              id: fc.constant(`slot_${id}`),
+              dayOfWeek: weekdayArb,
+              startMin: fc.integer({ min: 480, max: 1100 }),
+              endMin: fc.integer({ min: 1101, max: 1300 }),
+            }),
+          ),
+        ),
+      );
+
+    fc.assert(
+      fc.property(
+        catalogSlotsArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 8, maxLength: 8 }),
+        fc.array(safeIdArb(3, 8), { minLength: 1, maxLength: 4 }),
+        (slots, permKeys, bogusIds) => {
+          const unpublished = bogusIds.map((id) => `unpub_${id}`);
+          const slotIds = slots.map((s) => s.id);
+          const tutorSlotIds = slotIds.filter((_, i) => i % 2 === 0);
+          const tutees = [
+            { id: "s1", slotIds: slotIds.filter((_, i) => i % 2 === 0) },
+            { id: "s2", slotIds: slotIds.filter((_, i) => i < 3) },
+          ];
+
+          const originalOrder = slots.map((s) => s.id);
+          const baseline = rankMutualAvailability({
+            slots,
+            tutorSlotIds,
+            tutees,
+          });
+          expect(slots.map((s) => s.id)).toEqual(originalOrder);
+
+          // Adding unpublished slot IDs changes nothing
+          const withUnpublished = rankMutualAvailability({
+            slots: permuteWithKeys(slots, permKeys),
+            tutorSlotIds: [...tutorSlotIds, ...unpublished],
+            tutees: tutees.map((t) => ({
+              ...t,
+              slotIds: [...t.slotIds, ...unpublished],
+            })),
+          });
+          expect(withUnpublished).toEqual(baseline);
+
+          // Mutual-first ranking invariant
+          let seenNonMutual = false;
+          for (const entry of baseline.ranked) {
+            if (!entry.mutual) seenNonMutual = true;
+            else expect(seenNonMutual).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("renderSessionCalendar folds every line at <= 75 UTF-8 octets without splitting CJK/emoji code points and rejects invalid/duplicate events", () => {
+    const richTextArb = fc.string({
+      unit: fc.constantFrom(
+        "A",
+        "b",
+        "1",
+        " ",
+        ",",
+        ";",
+        "\\",
+        "\n",
+        "数",
+        "学",
+        "辅",
+        "导",
+        "室",
+        "📚",
+        "🧮",
+        "🏫",
+      ),
+      minLength: 20,
+      maxLength: 120,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(safeIdArb(4, 16), { minLength: 1, maxLength: 4 }),
+        richTextArb,
+        boundedDateArb,
+        fc.integer({ min: 0, max: 10 }),
+        fc.boolean(),
+        (uids, location, startsAt, revision, cancelled) => {
+          const events: SessionCalendarEvent[] = uids.map((uid, idx) => ({
+            uid: `${uid}-${idx}-课程📚`,
+            revision,
+            startsAt,
+            endsAt: new Date(startsAt.getTime() + 45 * 60_000),
+            updatedAt: startsAt,
+            cancelled,
+            location,
+          }));
+          const ics = renderSessionCalendar(events);
+          expect(ics.startsWith("BEGIN:VCALENDAR\r\n")).toBe(true);
+          expect(ics.endsWith("END:VCALENDAR\r\n")).toBe(true);
+
+          const rawLines = ics.slice(0, -2).split("\r\n");
+          for (const line of rawLines) {
+            expect(Buffer.byteLength(line, "utf8")).toBeLessThanOrEqual(75);
+            // Round-tripping through UTF-8 verifies no code point or surrogate pair was split
+            expect(Buffer.from(line, "utf8").toString("utf8")).toBe(line);
+          }
+
+          // Duplicate UID rejection
+          const first = events[0];
+          if (first) {
+            expect(() => renderSessionCalendar([first, first])).toThrow();
+            expect(() =>
+              renderSessionCalendar([{ ...first, uid: "" }]),
+            ).toThrow();
+            expect(() =>
+              renderSessionCalendar([{ ...first, revision: -1 }]),
+            ).toThrow();
+            expect(() =>
+              renderSessionCalendar([{ ...first, endsAt: first.startsAt }]),
+            ).toThrow();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("recruitmentStatus enforces inclusive-open / exclusive-close boundaries and sameNextRecruitmentTarget is sensitive to every field", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: 60_000, max: 7 * 86_400_000 }),
+        fc.boolean(),
+        (opensAt, durationMs, enabled) => {
+          const closesAt = new Date(opensAt.getTime() + durationMs);
+          const win: RecruitmentWindow = {
+            enabled,
+            opensAt,
+            closesAt,
+            previewUrl: null,
+          };
+
+          if (!enabled) {
+            expect(recruitmentStatus(win, opensAt.getTime())).toBe("paused");
+            return;
+          }
+          expect(recruitmentStatus(win, opensAt.getTime() - 1)).toBe("scheduled");
+          expect(recruitmentStatus(win, opensAt.getTime())).toBe("open");
+          expect(recruitmentStatus(win, closesAt.getTime() - 1)).toBe("open");
+          expect(recruitmentStatus(win, closesAt.getTime())).toBe("ended");
+          expect(recruitmentStatus(win, closesAt.getTime() + 1)).toBe("ended");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const targetArb: fc.Arbitrary<NextRecruitmentTarget> = fc.record({
+      sourceTermId: safeIdArb(2, 10),
+      sourceSchoolYear: schoolYearArb,
+      sourceQuarter: quarterArb,
+      destinationSchoolYear: schoolYearArb,
+      destinationQuarter: quarterArb,
+      semesterMode: fc.boolean(),
+      modeRevision: fc.integer({ min: 0, max: 20 }),
+    });
+
+    fc.assert(
+      fc.property(targetArb, targetArb, (a, b) => {
+        expect(sameNextRecruitmentTarget(a, a)).toBe(true);
+        expect(sameNextRecruitmentTarget(a, b)).toBe(
+          sameNextRecruitmentTarget(b, a),
+        );
+        expect(
+          sameNextRecruitmentTarget(a, { ...a, sourceTermId: `${a.sourceTermId}_x` }),
+        ).toBe(false);
+        expect(
+          sameNextRecruitmentTarget(a, {
+            ...a,
+            sourceSchoolYear: nextSchoolYear(a.sourceSchoolYear),
+          }),
+        ).toBe(false);
+        expect(
+          sameNextRecruitmentTarget(a, {
+            ...a,
+            destinationSchoolYear: nextSchoolYear(a.destinationSchoolYear),
+          }),
+        ).toBe(false);
+        expect(
+          sameNextRecruitmentTarget(a, {
+            ...a,
+            sourceQuarter: a.sourceQuarter === "Q1" ? "Q2" : "Q1",
+          }),
+        ).toBe(false);
+        expect(
+          sameNextRecruitmentTarget(a, {
+            ...a,
+            destinationQuarter: a.destinationQuarter === "Q1" ? "Q2" : "Q1",
+          }),
+        ).toBe(false);
+        expect(
+          sameNextRecruitmentTarget(a, { ...a, semesterMode: !a.semesterMode }),
+        ).toBe(false);
+        expect(
+          sameNextRecruitmentTarget(a, { ...a, modeRevision: a.modeRevision + 1 }),
+        ).toBe(false);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("participantsOverlap is symmetric with cross-role user aliasing and capturePublicationNotice deeply freezes against caller mutations", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(2, 8),
+        safeIdArb(2, 8),
+        fc.array(safeIdArb(2, 8), { minLength: 0, maxLength: 3 }),
+        fc.array(safeIdArb(2, 8), { minLength: 0, maxLength: 3 }),
+        safeIdArb(2, 8),
+        (tutorA, tutorB, tuteesA, tuteesB, sharedUserId) => {
+          const emptyKeys = {
+            tutor: new Map<string, string>(),
+            tutee: new Map<string, string>(),
+          };
+
+          // Symmetry and checker parity
+          const ab = participantsOverlap(emptyKeys, tutorA, tuteesA, tutorB, tuteesB);
+          const ba = participantsOverlap(emptyKeys, tutorB, tuteesB, tutorA, tuteesA);
+          expect(ab).toBe(ba);
+          expect(
+            createParticipantOverlapChecker(emptyKeys, tutorA, tuteesA)(
+              tutorB,
+              tuteesB,
+            ),
+          ).toBe(ab);
+
+          // Unmapped tutor ID vs identical raw tutee ID do not falsely collide across roles
+          expect(
+            participantsOverlap(emptyKeys, "same-id", [], "other-tutor", ["same-id"]),
+          ).toBe(false);
+
+          // Cross-role aliasing via canonical user key DOES detect overlap even with disjoint raw IDs
+          const aliasedKeys = {
+            tutor: new Map<string, string>([["tutor-only", `user:${sharedUserId}`]]),
+            tutee: new Map<string, string>([["tutee-only", `user:${sharedUserId}`]]),
+          };
+          expect(
+            participantsOverlap(
+              aliasedKeys,
+              "tutor-only",
+              [],
+              "distinct-tutor",
+              ["tutee-only"],
+            ),
+          ).toBe(true);
+          expect(
+            participantsOverlap(
+              aliasedKeys,
+              "distinct-tutor",
+              ["tutee-only"],
+              "tutor-only",
+              [],
+            ),
+          ).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        safeIdArb(2, 10),
+        ianaTimeZoneArb,
+        fc.array(subjectTokenArb, { minLength: 1, maxLength: 3 }),
+        fc.array(shortTuteeIdArb, { minLength: 1, maxLength: 3 }),
+        boundedDateArb,
+        fc.option(isoDateKeyArb, { nil: undefined }),
+        (tutorId, timeZone, subjects, tuteeIds, startsAt, pauseStart) => {
+          const endsAt = new Date(startsAt.getTime() + 45 * 60_000);
+          const expectedStartIso = startsAt.toISOString();
+          const expectedEndIso = endsAt.toISOString();
+          const mutableSubjects: string[] = [...subjects];
+          const mutableTuteeIds: string[] = [...tuteeIds];
+          const mutablePause = pauseStart
+            ? { pauseStartDate: pauseStart, pauseEndDate: addPlanningDays(pauseStart, 2) }
+            : undefined;
+
+          const input: PublicationNoticeInput = {
+            tutorId,
+            timeZone,
+            subjects: mutableSubjects,
+            cohort: {
+              id: "coh-1",
+              version: 2,
+              startsAt,
+              endsAt,
+              roomId: "room-1",
+              online: false,
+            },
+            tuteeIds: mutableTuteeIds,
+            event: mutablePause ? "cancelled" : "schedule_updated",
+            tutoringPause: mutablePause,
+          };
+
+          const captured = capturePublicationNotice(input);
+
+          // Mutate every mutable caller-owned reference after capture
+          mutableSubjects.push("MUTATED");
+          mutableTuteeIds.push("MUTATED");
+          startsAt.setTime(0);
+          endsAt.setTime(0);
+          if (mutablePause) {
+            mutablePause.pauseStartDate = "1999-01-01";
+          }
+
+          expect(Object.isFrozen(captured)).toBe(true);
+          expect(Object.isFrozen(captured.subjects)).toBe(true);
+          expect(Object.isFrozen(captured.cohort)).toBe(true);
+          expect(Object.isFrozen(captured.tuteeIds)).toBe(true);
+          expect(captured.subjects).toEqual(subjects);
+          expect(captured.tuteeIds).toEqual(tuteeIds);
+          expect(captured.cohort.startsAt).toBe(expectedStartIso);
+          expect(captured.cohort.endsAt).toBe(expectedEndIso);
+          if (pauseStart) {
+            expect(Object.isFrozen(captured.tutoringPause)).toBe(true);
+            expect(captured.tutoringPause?.pauseStartDate).toBe(pauseStart);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});

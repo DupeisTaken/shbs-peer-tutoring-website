@@ -43,7 +43,9 @@ operate it. Proposed designs stay in issues until reviewed and delivered.
   Give each a distinct scope and acceptance criteria. The lead reviews and
   integrates their work before pushing under the [CI capacity budget](verification.md#ci-capacity-and-queue-discipline).
 - Test the affected behavior and record what was actually verified. A screenshot,
-  mocked write and database transaction establish different things.
+  mocked write and database transaction establish different things. For
+  pure-logic and state-machine bug fixes, add or extend a `fast-check` invariant
+  in the [property-based regression suites](verification.md#property-based-regression-suites).
 
 ## Find the right guidance
 
