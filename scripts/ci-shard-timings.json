@@ -106,7 +106,6 @@
     "src/app/_components/audit-filters.test.tsx": 385,
     "src/app/_components/branding-provider.test.tsx": 42,
     "src/app/_components/checkpoint-recovery.test.tsx": 2671,
-    "src/app/_components/combine-accounts.test.tsx": 592,
     "src/app/_components/combine-records.test.tsx": 3117,
     "src/app/_components/configured-person-name-fields.test.tsx": 295,
     "src/app/_components/confirm-dialog.test.tsx": 360,
