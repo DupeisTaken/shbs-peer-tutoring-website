@@ -1021,8 +1021,9 @@
         "tuteeRequests": "学习伙伴退出",
         "reports": "报告",
         "sessionFlags": "考勤标记",
-        "crew": "巡查队",
-        "landing": "首页"
+        "crew": "巡查队名册",
+        "landing": "首页",
+        "crewReview": "巡查队审核"
       }
     },
     "dashboard": {
@@ -1447,7 +1448,11 @@
       "duration": "{minutes} 分钟",
       "hourFactor": "系数：{factor}",
       "selfEvaluation": "自我评估",
-      "comments": "评语"
+      "comments": "评语",
+      "panels": {
+        "submissions": "考勤提交记录",
+        "patrols": "巡查记录与更正"
+      }
     },
     "meetings": {
       "title": "辅导伙伴会议",
@@ -2198,7 +2203,7 @@
       "crewCaption": "巡查与考勤标记"
     },
     "crew": {
-      "title": "巡查队",
+      "title": "巡查队名册",
       "subtitle": "设置巡查队走访教室的顺序，并选择巡查队成员。",
       "orderHeading": "巡查顺序",
       "orderHelp": "从上到下依次走访。使用箭头调整顺序。",
@@ -2255,7 +2260,8 @@
         "review": "审核",
         "roster": "成员名单",
         "patrol": "巡查设置"
-      }
+      },
+      "rosterSubtitle": "查看巡查队成员、巡查次数与服务时数，并管理在队状态。"
     },
     "sessionFlags": {
       "title": "考勤标记",
@@ -2532,6 +2538,10 @@
         "pages": "位于 /p/… 的独立页面，用于导航菜单或链接。",
         "images": "上传和管理页面中使用的图片。"
       }
+    },
+    "crewReview": {
+      "title": "巡查队审核",
+      "subtitle": "审核待处理的巡查队申请、已发放邀请码，以及退出与重新加入申请。"
     }
   },
   "tutor": {

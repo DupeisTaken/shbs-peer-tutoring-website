@@ -22,6 +22,7 @@ import { createQueryClient } from "~/trpc/query-client";
 
 const state = vi.hoisted(() => ({
   realQueries: false,
+  crewEnabled: false,
   data: undefined as
     | undefined
     | {
@@ -48,6 +49,15 @@ vi.mock("@trpc/react-query", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
+    program: {
+      features: {
+        useQuery: () => ({
+          data: { CREW: state.crewEnabled },
+          isLoading: false,
+          error: null,
+        }),
+      },
+    },
     admin: {
       tutors: {
         useQuery: (_input: unknown, options?: { enabled?: boolean }) => {
@@ -109,6 +119,11 @@ vi.mock("~/app/_components/attendance-correction", () => ({
     <input aria-label="Correction draft" defaultValue="Original" />
   ),
 }));
+vi.mock("~/app/_components/patrol-corrections", () => ({
+  PatrolCorrections: () => (
+    <section aria-label="Patrol Corrections Panel">Patrol log corrections</section>
+  ),
+}));
 vi.mock("~/app/_components/read-only", () => ({ useReadOnly: () => false }));
 let queryClient: QueryClient;
 const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -140,6 +155,7 @@ beforeEach(() => {
   });
   sessionStorage.clear();
   state.realQueries = false;
+  state.crewEnabled = false;
   state.sessionsQueryFn = undefined;
   state.tutorsLoaded = true;
   state.tutorIds = ["tutor"];
@@ -255,6 +271,32 @@ it("evicts denied sessions and waits for successful permission recovery", async 
   await waitFor(() => expect(screen.getByRole("table")).toBeTruthy());
 });
 
+it("shows Patrol Corrections as a second tab when CREW is enabled and omits tabs when disabled", () => {
+  state.data = [];
+  state.crewEnabled = false;
+  const view = render(<AttendancePage />, { wrapper });
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(
+    screen.queryByRole("region", { name: "Patrol Corrections Panel" }),
+  ).toBeNull();
+
+  state.crewEnabled = true;
+  view.rerender(<AttendancePage />);
+  expect(
+    screen
+      .getByRole("tab", { name: messages.admin.submissions.panels.submissions })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  const patrolTab = screen.getByRole("tab", {
+    name: messages.admin.submissions.panels.patrols,
+  });
+  fireEvent.click(patrolTab);
+  expect(patrolTab.getAttribute("aria-selected")).toBe("true");
+  expect(
+    screen.getByRole("region", { name: "Patrol Corrections Panel" }),
+  ).toBeTruthy();
+});
+
 it("waits for tutor options then restores month/visibility and removes obsolete IDs", () => {
   const key = viewStateKey(
     "head",
@@ -356,4 +398,30 @@ it("does not release a denied month for an older cached success after filters re
     }),
   );
   await waitFor(() => expect(screen.getByRole("table")).toBeTruthy());
+});
+
+it("shows Patrol Corrections as a second tab when CREW is enabled and omits tabs when disabled", () => {
+  state.data = [];
+  state.crewEnabled = false;
+  const view = render(<AttendancePage />, { wrapper });
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(
+    screen.queryByRole("region", { name: "Patrol Corrections Panel" }),
+  ).toBeNull();
+
+  state.crewEnabled = true;
+  view.rerender(<AttendancePage />);
+  expect(
+    screen
+      .getByRole("tab", { name: messages.admin.submissions.panels.submissions })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  const patrolTab = screen.getByRole("tab", {
+    name: messages.admin.submissions.panels.patrols,
+  });
+  fireEvent.click(patrolTab);
+  expect(patrolTab.getAttribute("aria-selected")).toBe("true");
+  expect(
+    screen.getByRole("region", { name: "Patrol Corrections Panel" }),
+  ).toBeTruthy();
 });

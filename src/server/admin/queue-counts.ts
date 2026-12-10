@@ -248,6 +248,12 @@ export async function getNavQueueCounts(
     counts.studentSupport = breakdown.studentSupport;
   if (breakdown.sessionFlags !== undefined)
     counts.sessionFlags = breakdown.sessionFlags;
+  if (
+    breakdown.crewApplications !== undefined ||
+    breakdown.crewRequests !== undefined
+  )
+    counts.crewReview =
+      (breakdown.crewApplications ?? 0) + (breakdown.crewRequests ?? 0);
   if (breakdown.approvals !== undefined) counts.approvals = breakdown.approvals;
   return counts;
 }
@@ -364,7 +370,7 @@ export async function getDashboardTriage(
             key: "crewApps",
             labelKey: "admin.activity.counters.crewApplications",
             count: breakdown.crewApplications,
-            href: "/admin/crew",
+            href: "/admin/crew-review",
             tone: "accent" as const,
           },
         ]
@@ -375,7 +381,7 @@ export async function getDashboardTriage(
             key: "crewReq",
             labelKey: "admin.activity.counters.crewRequests",
             count: breakdown.crewRequests,
-            href: "/admin/crew",
+            href: "/admin/crew-review",
             tone: "amber" as const,
           },
         ]

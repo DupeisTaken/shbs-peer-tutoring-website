@@ -114,9 +114,9 @@ see [name-field reference](../reference/name-fields.md).
 
 - **Management sidebar:** Grouped by task into six sections: **Home** (Dashboard,
   Messages, Announcements); **Action Queue** (actionable decision queues — Activity,
-  Signup Requests, Tutor Applications, Tutor Status, Tutee Withdrawals, Tutee Support, Attendance Flags, Management Actions); **Members** (Tutor
-  Roster, Tutee Roster, Subject Availability, Crew, Users & Roles, Registration
-  Codes); **Sessions** (Pairings, Attendance Submissions, Service Hours, Hour
+  Signup Requests, Tutor Applications, Tutor Status, Tutee Withdrawals, Tutee Support, Attendance Flags, Crew Review, Management Actions); **Members** (Tutor
+  Roster, Tutee Roster, Crew Roster, Subject Availability, Registration Codes, Users &
+  Roles); **Sessions** (Pairings, Attendance Submissions, Service Hours, Hour
   Adjustments, Tutor Meetings, Tutee Discipline); **Configuration** (Program
   Settings, Time Slots, Subjects & Levels, Rooms, Signup Forms, Landing Page,
   Policy Documents); and **Reports & Data** (Reports, Audit Log, Message

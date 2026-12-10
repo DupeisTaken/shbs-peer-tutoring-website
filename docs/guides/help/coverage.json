@@ -3469,7 +3469,11 @@
     "audience": "staff",
     "route": "/admin/crew",
     "sources": [
+      "src/app/(admin)/admin/crew-review/page.tsx",
       "src/app/(admin)/admin/crew/page.tsx",
+      "src/app/(admin)/admin/rooms/page.tsx",
+      "src/app/(admin)/admin/attendance/page.tsx",
+      "src/app/_components/patrol-order-section.tsx",
       "src/app/_components/patrol-corrections.tsx",
       "src/server/api/routers/crew.ts"
     ],

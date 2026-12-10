@@ -1029,8 +1029,9 @@
         "tuteeRequests": "Tutee-Abmeldungen",
         "reports": "Berichte",
         "sessionFlags": "Anwesenheitsmarkierungen",
-        "crew": "Rundgang",
-        "landing": "Startseite"
+        "crew": "Rundgang-Liste",
+        "landing": "Startseite",
+        "crewReview": "Rundgang-Prüfung"
       }
     },
     "dashboard": {
@@ -1547,7 +1548,11 @@
       "duration": "{minutes} Minuten",
       "hourFactor": "Faktor: {factor}",
       "selfEvaluation": "Selbsteinschätzung",
-      "comments": "Kommentare"
+      "comments": "Kommentare",
+      "panels": {
+        "submissions": "Anwesenheitseinträge",
+        "patrols": "Rundgang-Korrekturen"
+      }
     },
     "meetings": {
       "title": "Tutor-Treffen",
@@ -2198,7 +2203,7 @@
       "crewCaption": "Rundgänge und Anwesenheitsmarkierungen"
     },
     "crew": {
-      "title": "Rundgang",
+      "title": "Rundgang-Liste",
       "subtitle": "Legen Sie die Reihenfolge fest, in der der Rundgang die Räume abgeht, und wählen Sie die Rundgang-Mitglieder.",
       "orderHeading": "Rundgang-Reihenfolge",
       "orderHelp": "Die Räume werden von oben nach unten besucht. Mit den Pfeilen umsortieren.",
@@ -2255,7 +2260,8 @@
         "review": "Prüfung",
         "roster": "Mitgliederliste",
         "patrol": "Rundgang-Einstellungen"
-      }
+      },
+      "rosterSubtitle": "Rundgang-Mitglieder, Rundgänge und Dienststunden einsehen sowie den Mitgliedsstatus verwalten."
     },
     "sessionFlags": {
       "title": "Anwesenheitsmarkierungen",
@@ -2532,6 +2538,10 @@
         "pages": "Eigenständige Seiten unter /p/… für Menü oder Links.",
         "images": "Bilder der Seite hochladen und verwalten."
       }
+    },
+    "crewReview": {
+      "title": "Rundgang-Prüfung",
+      "subtitle": "Offene Rundgang-Bewerbungen, ausgestellte Einladungscodes sowie Austritts- und Wiedereintrittsanträge prüfen."
     }
   },
   "tutor": {

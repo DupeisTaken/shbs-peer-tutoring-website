@@ -119,6 +119,7 @@ describe("maintained help catalogue completeness", () => {
         "account-emails",
       ],
       "/admin/interviews": ["manage-interview-panels"],
+      "/admin/crew-review": ["manage-crew-membership"],
     };
     const navigation = readFileSync("src/app/_components/admin-nav.tsx", "utf8")
       .split("export const NAV_SECTIONS")[1]!

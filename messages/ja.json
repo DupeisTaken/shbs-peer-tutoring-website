@@ -1029,8 +1029,9 @@
         "tuteeRequests": "生徒の離脱",
         "reports": "レポート",
         "sessionFlags": "出席フラグ",
-        "crew": "巡回班",
-        "landing": "トップページ"
+        "crew": "巡回班名簿",
+        "landing": "トップページ",
+        "crewReview": "巡回班審査"
       }
     },
     "dashboard": {
@@ -1547,7 +1548,11 @@
       "duration": "{minutes} 分",
       "hourFactor": "係数：{factor}",
       "selfEvaluation": "自己評価",
-      "comments": "コメント"
+      "comments": "コメント",
+      "panels": {
+        "submissions": "出席提出",
+        "patrols": "巡回履歴と訂正"
+      }
     },
     "meetings": {
       "title": "チューターミーティング",
@@ -2198,7 +2203,7 @@
       "crewCaption": "巡回と出席フラグ"
     },
     "crew": {
-      "title": "巡回班",
+      "title": "巡回班名簿",
       "subtitle": "巡回班が教室を回る順番を設定し、メンバーを選びます。",
       "orderHeading": "巡回順",
       "orderHelp": "上から下へ順に回ります。矢印で並べ替えます。",
@@ -2255,7 +2260,8 @@
         "review": "審査",
         "roster": "メンバー一覧",
         "patrol": "巡回設定"
-      }
+      },
+      "rosterSubtitle": "巡回班メンバー、巡回数、奉仕時間を確認し、在籍ステータスを管理します。"
     },
     "sessionFlags": {
       "title": "出席フラグ",
@@ -2532,6 +2538,10 @@
         "pages": "ナビやリンク用の /p/… にある独立ページ。",
         "images": "ページで使う画像をアップロード・管理します。"
       }
+    },
+    "crewReview": {
+      "title": "巡回班審査",
+      "subtitle": "保留中の巡回班申請、発行済み招待コード、および退会・再参加申請を審査します。"
     }
   },
   "tutor": {

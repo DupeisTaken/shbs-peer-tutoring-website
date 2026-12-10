@@ -1029,8 +1029,9 @@
         "tuteeRequests": "Départs d'élèves",
         "reports": "Rapports",
         "sessionFlags": "Signalements de présence",
-        "crew": "Ronde",
-        "landing": "Page d’accueil"
+        "crew": "Liste de ronde",
+        "landing": "Page d’accueil",
+        "crewReview": "Examen de ronde"
       }
     },
     "dashboard": {
@@ -1547,7 +1548,11 @@
       "duration": "{minutes} minutes",
       "hourFactor": "Coefficient : {factor}",
       "selfEvaluation": "Autoévaluation",
-      "comments": "Commentaires"
+      "comments": "Commentaires",
+      "panels": {
+        "submissions": "Soumissions de présence",
+        "patrols": "Corrections des rondes"
+      }
     },
     "meetings": {
       "title": "Réunions tuteurs",
@@ -2198,7 +2203,7 @@
       "crewCaption": "Rondes et signalements de présence"
     },
     "crew": {
-      "title": "Ronde",
+      "title": "Liste de ronde",
       "subtitle": "Définissez l'ordre dans lequel la ronde parcourt les salles et choisissez ses membres.",
       "orderHeading": "Ordre de la ronde",
       "orderHelp": "Les salles sont visitées de haut en bas. Utilisez les flèches pour réorganiser.",
@@ -2255,7 +2260,8 @@
         "review": "Examen",
         "roster": "Liste des membres",
         "patrol": "Paramètres des rondes"
-      }
+      },
+      "rosterSubtitle": "Consultez les membres de la ronde, les rondes et heures de service, et gérez le statut d’adhésion."
     },
     "sessionFlags": {
       "title": "Signalements de présence",
@@ -2532,6 +2538,10 @@
         "pages": "Pages autonomes sous /p/… pour le menu ou des liens.",
         "images": "Téléversez et gérez les images de la page."
       }
+    },
+    "crewReview": {
+      "title": "Examen de ronde",
+      "subtitle": "Examinez les candidatures de ronde en attente, les codes d’invitation émis et les demandes de retrait ou de réintégration."
     }
   },
   "tutor": {

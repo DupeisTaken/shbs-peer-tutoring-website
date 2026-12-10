@@ -99,6 +99,13 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
         countKey: "sessionFlags",
       },
       {
+        href: "/admin/crew-review",
+        labelKey: "admin.nav.links.crewReview",
+        elevatedOnly: true,
+        feature: "CREW",
+        countKey: "crewReview",
+      },
+      {
         href: "/admin/approvals",
         labelKey: "approvals.title",
         elevatedOnly: true,
@@ -107,16 +114,11 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
     ],
   },
   {
-    // Rosters, subject availability, accounts and invitation codes.
+    // Rosters, subject availability, invitation codes and accounts.
     titleKey: "admin.nav.sections.people",
     items: [
       { href: "/admin/tutors", labelKey: "admin.nav.links.tutorRoster" },
       { href: "/admin/tutees", labelKey: "admin.nav.links.tuteeRoster" },
-      {
-        href: "/admin/subject-availability",
-        labelKey: "subjectAvailability.title",
-        elevatedOnly: true,
-      },
       {
         href: "/admin/crew",
         labelKey: "admin.nav.links.crew",
@@ -124,13 +126,18 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
         feature: "CREW",
       },
       {
-        href: "/admin/users",
-        labelKey: "admin.nav.links.usersRoles",
+        href: "/admin/subject-availability",
+        labelKey: "subjectAvailability.title",
         elevatedOnly: true,
       },
       {
         href: "/admin/registration-codes",
         labelKey: "admin.nav.links.registrationCodes",
+        elevatedOnly: true,
+      },
+      {
+        href: "/admin/users",
+        labelKey: "admin.nav.links.usersRoles",
         elevatedOnly: true,
       },
     ],

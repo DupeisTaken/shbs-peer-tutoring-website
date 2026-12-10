@@ -253,6 +253,7 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     tuteeRequests: 1,
     studentSupport: 1,
     sessionFlags: 1,
+    crewReview: 0,
     approvals: 1,
     activity: 9,
   });
@@ -268,6 +269,7 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     tuteeRequests: 1,
     studentSupport: 1,
     sessionFlags: 1,
+    crewReview: 0,
     activity: 8,
   });
 
@@ -321,6 +323,7 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
   });
   const gatedCounts = await callerFor("ADMIN", ADMIN_ID).admin.navQueueCounts();
   expect(gatedCounts.sessionFlags).toBeUndefined();
+  expect(gatedCounts.crewReview).toBeUndefined();
   expect(gatedCounts.studentSupport).toBeUndefined();
   expect(gatedCounts).toEqual({
     signupRequests: 3,

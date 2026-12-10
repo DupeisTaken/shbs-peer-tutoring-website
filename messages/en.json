@@ -1029,8 +1029,9 @@
         "tuteeRequests": "Tutee Withdrawals",
         "reports": "Reports",
         "sessionFlags": "Attendance Flags",
-        "crew": "Crew",
-        "landing": "Landing Page"
+        "crew": "Crew Roster",
+        "landing": "Landing Page",
+        "crewReview": "Crew Review"
       }
     },
     "dashboard": {
@@ -1547,7 +1548,11 @@
       "duration": "{minutes} minutes",
       "hourFactor": "Factor: {factor}",
       "selfEvaluation": "Self Evaluation",
-      "comments": "Comments"
+      "comments": "Comments",
+      "panels": {
+        "submissions": "Attendance Submissions",
+        "patrols": "Patrol Corrections"
+      }
     },
     "meetings": {
       "title": "Tutor Meetings",
@@ -2198,7 +2203,7 @@
       "crewCaption": "Patrols and attendance flags"
     },
     "crew": {
-      "title": "Crew",
+      "title": "Crew Roster",
       "subtitle": "Set the order the crew walks the rooms, and choose who's on the crew.",
       "orderHeading": "Patrol Order",
       "orderHelp": "Rooms are visited top to bottom. Use the arrows to reorder.",
@@ -2255,7 +2260,8 @@
         "review": "Review",
         "roster": "Roster",
         "patrol": "Patrol Settings"
-      }
+      },
+      "rosterSubtitle": "View crew members, patrol counts, and service hours, and manage active membership status."
     },
     "sessionFlags": {
       "title": "Attendance Flags",
@@ -2532,6 +2538,10 @@
         "pages": "Standalone pages at /p/… for the nav menu or links.",
         "images": "Upload and manage images used across the page."
       }
+    },
+    "crewReview": {
+      "title": "Crew Review",
+      "subtitle": "Review pending crew applications, issued invitation codes, and opt-out or reentry requests."
     }
   },
   "tutor": {

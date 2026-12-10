@@ -715,6 +715,7 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       ["admin.nav.links.tutorRequests", "admin.tutorRequests.title"],
       ["admin.nav.links.tuteeRequests", "admin.tuteeRequests.title"],
       ["admin.nav.links.sessionFlags", "admin.sessionFlags.title"],
+      ["admin.nav.links.crewReview", "admin.crewReview.title"],
       ["admin.nav.links.tutorRoster", "admin.tutors.title"],
       ["admin.nav.links.tuteeRoster", "admin.tutees.title"],
       ["admin.nav.links.crew", "admin.crew.title"],

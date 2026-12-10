@@ -33,6 +33,7 @@ export type PersonReviewDestination =
   | "/admin/tutee-requests"
   | "/admin/pairings"
   | "/admin/crew"
+  | "/admin/crew-review"
   | "/admin/requests"
   | "/admin/approvals"
   | "/admin/academic-corrections";

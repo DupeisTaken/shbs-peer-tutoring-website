@@ -13,6 +13,7 @@ import { ChoiceButton } from "~/app/_components/ui/button";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { RoomOrderEditor } from "~/app/_components/room-order-editor";
+import { PatrolOrderSection } from "~/app/_components/patrol-order-section";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import {
   useSessionAccessDenied,
@@ -1567,6 +1568,9 @@ export default function RoomsPage() {
   const me = api.account.me.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
   });
+  const features = api.program.features.useQuery(undefined, {
+    staleTime: REFERENCE_STALE_TIME,
+  });
   const denied = useSessionAccessDenied(rooms, timeSlots, me);
   useSessionPageScroll({
     id: "rooms-v1",
@@ -1578,9 +1582,13 @@ export default function RoomsPage() {
     viewer ||
     !me.data ||
     !["ADMIN", "HEAD", "COORDINATOR"].includes(me.data.role);
-  // The management booking grid consumes this same query; invalidate it after
-  // live writes so returning to Pairings shows the latest room availability.
-  const invalidate = () => utils.admin.rooms.invalidate();
+  // The management booking grid and crew patrol order consume room changes;
+  // invalidate both so Pairings and Patrol Order stay in sync after live writes.
+  const invalidate = () =>
+    Promise.all([
+      utils.admin.rooms.invalidate(),
+      utils.admin.patrolOrder?.invalidate(),
+    ]);
   const [name, setName] = useState("");
   const [feedback, setFeedback] = useState<Feedback>(null);
   const create = api.admin.createRoom.useMutation({
@@ -1737,6 +1745,7 @@ export default function RoomsPage() {
       {rooms.data?.length === 0 && (
         <p className="card p-6 text-sm text-slate-500">{t("empty")}</p>
       )}
+      {features.data?.CREW && <PatrolOrderSection />}
     </div>
   );
 }
