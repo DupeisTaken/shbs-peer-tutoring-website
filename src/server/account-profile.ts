@@ -45,6 +45,13 @@ export async function updateAccountProfile(
         code: "CONFLICT",
         message: "Cannot edit a retired or recovery-voided account.",
       });
+    // Self-service profile edits recheck suspension after locking so a
+    // concurrent suspension cannot be bypassed while waiting on identity locks.
+    if (options.management !== true && current.suspendedAt)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Your account is suspended.",
+      });
     const nameStates = (await getNameFieldPolicy(tx)).policies[current.role];
     const shouldWriteName = (
       key: "firstName" | "lastName" | "preferredName" | "alternativeNames",

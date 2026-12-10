@@ -1357,6 +1357,8 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockPlannedRoomSchedule(tx);
         const pairing = await tx.pairing.findFirst({
           where: {
@@ -1386,6 +1388,8 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockPlannedRoomSchedule(tx);
         const pairing = await tx.pairing.findFirst({
           where: {
@@ -1415,7 +1419,14 @@ export const adminRouter = createTRPCRouter({
   /** One reviewed batch owns complete reservation units; never move assigned rooms. */
   autoAssignUnassignedRooms: adminProcedure
     .input(bulkRoomAllocationInput)
-    .mutation(({ ctx, input }) => autoAssignUnassignedRooms(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
+        return autoAssignUnassignedRooms(tx, input);
+      }),
+    ),
 
   deletePairing: adminProcedure
     .input(z.object({ id: cuid }))
@@ -2237,6 +2248,7 @@ export const adminRouter = createTRPCRouter({
         });
       const tutor = await inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         const configured = await configuredNewNames(tx, input, "TUTOR", true);
         input = {
           ...input,
@@ -2247,7 +2259,6 @@ export const adminRouter = createTRPCRouter({
         await assertPrimaryName(tx, `${input.firstName} ${input.lastName}`);
 
         await assertOfferedGrade(tx, input.gradeLevel);
-        await lockUsernameNamespace(tx);
         const username = await ensureUniqueUsername(
           defaultUsername(input.firstName, input.lastName),
           {},
@@ -2705,6 +2716,7 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         if (input.academicallyGraduated && input.gradeLevel != null)
           throw new TRPCError({
             code: "BAD_REQUEST",
