@@ -1677,6 +1677,10 @@ describe("localizeAccountError", () => {
       ],
       ["Language not found.", "未找到该语言。"],
       [
+        "This language code is not a valid locale and can't be enabled.",
+        "该语言代码不是有效的区域设置代码，无法启用。",
+      ],
+      [
         "Duplicate language codes are not allowed.",
         "不允许重复的语言代码。",
       ],
