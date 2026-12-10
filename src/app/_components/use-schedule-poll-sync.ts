@@ -10,8 +10,13 @@ import {
 } from "react";
 import { api } from "~/trpc/react";
 
-/** Lightweight revision-fingerprint poll interval for active visible schedule tabs. */
+/** Active-tab revision-fingerprint poll interval (ms). */
 export const SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS = 60_000;
+/** Idle-tab adaptive ceiling (ms): backs off 60s -> 120s -> 300s when untouched. */
+export const SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS = 300_000;
+/** User inactivity threshold before adaptive backoff begins (ms). */
+const USER_IDLE_THRESHOLD_MS = 120_000;
+const SCHEDULE_POLL_CHANNEL = "shbs-schedule-poll-v1";
 
 const WorkspacePanelVisibilityContext = createContext(true);
 
@@ -41,13 +46,55 @@ type PollFingerprint = {
   meetings?: string;
 };
 
+type BroadcastPayload = {
+  type: "fp";
+  key: string;
+  fp: PollFingerprint;
+  etag: string | null;
+  at: number;
+};
+
+function buildFingerprintUrl({
+  role,
+  includeRecurringSchedule,
+  includeInterviews,
+  includeMeetings,
+}: {
+  role: "tutor" | "tutee";
+  includeRecurringSchedule: boolean;
+  includeInterviews: boolean;
+  includeMeetings: boolean;
+}): string {
+  const params = new URLSearchParams({ role });
+  if (includeRecurringSchedule) params.set("r", "1");
+  if (includeInterviews) params.set("i", "1");
+  if (includeMeetings) params.set("m", "1");
+  return `/api/schedule-fingerprint?${params.toString()}`;
+}
+
+function parseCompactFingerprint(raw: unknown): PollFingerprint | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.a !== "string" || typeof obj.c !== "string") return null;
+  return {
+    agenda: obj.a,
+    calendar: obj.c,
+    ...(typeof obj.i === "string" ? { interviews: obj.i } : {}),
+    ...(typeof obj.m === "string" ? { meetings: obj.m } : {}),
+  };
+}
+
 /**
- * Single revision-fingerprint poller per visible schedule tab.
+ * Adaptive, cross-tab-coalesced revision-fingerprint poller per visible schedule tab.
  *
- * Replaces blind 30s/60s full-payload polling of `sessionPlanning.agenda`,
- * `personalSchedule.interviews`, `personalSchedule.meetings`, and
- * `program.schoolCalendar` with one ~95-byte digest check per minute,
- * invalidating only the specific query bucket whose digest actually changed.
+ * - Uses `/api/schedule-fingerprint` with HTTP `ETag` / `If-None-Match` so unchanged
+ *   polls return `304 Not Modified` (0-byte body).
+ * - Backs off adaptively from 60s -> 120s -> 300s when the tab is untouched, and
+ *   resumes immediately on pointer/key interaction or returning to the panel/tab.
+ * - Shares fresh fingerprints across sibling browser tabs via `BroadcastChannel` so
+ *   multiple open tabs make at most 1 poll instead of N.
+ * - Coalesces live identity verification with `TRPCReactProvider` to suppress redundant
+ *   `/api/session-identity` heartbeats while still invalidating immediately on 401.
  */
 export function useSchedulePollSync({
   role,
@@ -71,73 +118,32 @@ export function useSchedulePollSync({
   const panelVisible = useWorkspacePanelVisible();
   const active = enabled && panelVisible;
   const utils = typeof api.useUtils === "function" ? api.useUtils() : undefined;
-  const pollProcedure = api.sessionPlanning?.pollFingerprint;
-  const hasPollHook = typeof pollProcedure?.useQuery === "function";
-
-  const query = hasPollHook
-    ? pollProcedure.useQuery(
-        {
-          role,
-          ...(includeRecurringSchedule ? { includeRecurringSchedule: true } : {}),
-          ...(includeInterviews ? { includeInterviews: true } : {}),
-          ...(includeMeetings ? { includeMeetings: true } : {}),
-        },
-        {
-          enabled: active,
-          refetchInterval: active ? SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS : false,
-          refetchIntervalInBackground: false,
-          staleTime: 0,
-        },
-      )
-    : undefined;
 
   const previousRef = useRef<PollFingerprint | undefined>(undefined);
-  const wasActiveRef = useRef(active);
+  const etagRef = useRef<string | null>(null);
+  const lastPollAtRef = useRef<number>(0);
+  const lastActivityAtRef = useRef<number>(0);
+  const idleStepRef = useRef<number>(0);
+  const inFlightRef = useRef<boolean>(false);
 
-  // When a hidden panel becomes visible again, run one cheap fingerprint check
-  // immediately instead of waiting for the next 60s interval.
+  const flagsRef = useRef({
+    utils,
+    includeInterviews,
+    includeMeetings,
+    suppressAgenda,
+    suppressInterviews,
+    suppressMeetings,
+  });
   useEffect(() => {
-    const wasActive = wasActiveRef.current;
-    wasActiveRef.current = active;
-    if (!wasActive && active && query && typeof query.refetch === "function") {
-      void query.refetch();
-    }
-  }, [active, query]);
-
-  const data: PollFingerprint | undefined = query?.data;
-  useEffect(() => {
-    if (!data) return;
-    const prev = previousRef.current;
-    previousRef.current = data;
-    if (!prev || !utils) return;
-
-    if (data.agenda !== prev.agenda && !suppressAgenda) {
-      void utils.sessionPlanning?.agenda?.invalidate?.();
-      void utils.sessionPlanning?.history?.invalidate?.();
-    }
-    if (data.calendar !== prev.calendar) {
-      void utils.program?.schoolCalendar?.invalidate?.();
-    }
-    if (
-      includeInterviews &&
-      data.interviews !== undefined &&
-      prev.interviews !== undefined &&
-      data.interviews !== prev.interviews &&
-      !suppressInterviews
-    ) {
-      void utils.personalSchedule?.interviews?.invalidate?.();
-    }
-    if (
-      includeMeetings &&
-      data.meetings !== undefined &&
-      prev.meetings !== undefined &&
-      data.meetings !== prev.meetings &&
-      !suppressMeetings
-    ) {
-      void utils.personalSchedule?.meetings?.invalidate?.();
-    }
+    flagsRef.current = {
+      utils,
+      includeInterviews,
+      includeMeetings,
+      suppressAgenda,
+      suppressInterviews,
+      suppressMeetings,
+    };
   }, [
-    data,
     utils,
     includeInterviews,
     includeMeetings,
@@ -145,4 +151,229 @@ export function useSchedulePollSync({
     suppressInterviews,
     suppressMeetings,
   ]);
+
+  const url = buildFingerprintUrl({
+    role,
+    includeRecurringSchedule,
+    includeInterviews,
+    includeMeetings,
+  });
+
+  useEffect(() => {
+    if (!active || typeof window === "undefined" || typeof fetch !== "function") {
+      return;
+    }
+    if (lastActivityAtRef.current === 0) {
+      lastActivityAtRef.current = Date.now();
+    }
+
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    let channel: BroadcastChannel | null = null;
+
+    const applyFingerprint = (next: PollFingerprint) => {
+      const prev = previousRef.current;
+      previousRef.current = next;
+      const f = flagsRef.current;
+      if (!prev || !f.utils) return;
+
+      if (next.agenda !== prev.agenda && !f.suppressAgenda) {
+        void f.utils.sessionPlanning?.agenda?.invalidate?.();
+        void f.utils.sessionPlanning?.history?.invalidate?.();
+      }
+      if (next.calendar !== prev.calendar) {
+        void f.utils.program?.schoolCalendar?.invalidate?.();
+      }
+      if (
+        f.includeInterviews &&
+        next.interviews !== undefined &&
+        prev.interviews !== undefined &&
+        next.interviews !== prev.interviews &&
+        !f.suppressInterviews
+      ) {
+        void f.utils.personalSchedule?.interviews?.invalidate?.();
+      }
+      if (
+        f.includeMeetings &&
+        next.meetings !== undefined &&
+        prev.meetings !== undefined &&
+        next.meetings !== prev.meetings &&
+        !f.suppressMeetings
+      ) {
+        void f.utils.personalSchedule?.meetings?.invalidate?.();
+      }
+    };
+
+    const nextDelayMs = () => {
+      const now = Date.now();
+      if (now - lastActivityAtRef.current < USER_IDLE_THRESHOLD_MS) {
+        idleStepRef.current = 0;
+        return SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS;
+      }
+      const steps = [
+        SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS * 2,
+        SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
+      ];
+      const idx = Math.min(idleStepRef.current, steps.length - 1);
+      idleStepRef.current = Math.min(idleStepRef.current + 1, steps.length - 1);
+      return steps[idx]!;
+    };
+
+    const scheduleNext = () => {
+      clearTimeout(timer);
+      if (disposed || document.visibilityState === "hidden") return;
+      timer = setTimeout(() => {
+        void pollNow();
+      }, nextDelayMs());
+    };
+
+    const pollNow = async (force = false) => {
+      if (disposed || inFlightRef.current || document.visibilityState === "hidden") {
+        return;
+      }
+      const now = Date.now();
+      // If a sibling tab broadcast a fresh fingerprint within the active window, skip our own HTTP poll.
+      if (
+        !force &&
+        lastPollAtRef.current > 0 &&
+        now - lastPollAtRef.current < SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS * 0.8
+      ) {
+        scheduleNext();
+        return;
+      }
+      inFlightRef.current = true;
+      controller = new AbortController();
+      try {
+        const response = await fetch(url, {
+          cache: "no-store",
+          signal: controller.signal,
+          ...(etagRef.current
+            ? { headers: { "If-None-Match": etagRef.current } }
+            : {}),
+        });
+        if (disposed || controller.signal.aborted) return;
+        if (response.status === 401) {
+          window.dispatchEvent(new Event("session-identity-invalidated"));
+          return;
+        }
+        if (response.status === 304) {
+          lastPollAtRef.current = Date.now();
+          window.dispatchEvent(new Event("session-identity-verified"));
+          if (channel && previousRef.current) {
+            try {
+              const payload: BroadcastPayload = {
+                type: "fp",
+                key: url,
+                fp: previousRef.current,
+                etag: etagRef.current,
+                at: lastPollAtRef.current,
+              };
+              channel.postMessage(payload);
+            } catch {
+              // Ignore BroadcastChannel closed/unsupported errors.
+            }
+          }
+          return;
+        }
+        if (!response.ok) return;
+        const parsed = parseCompactFingerprint(await response.json());
+        if (disposed || !parsed) return;
+        const etag = response.headers?.get?.("etag") ?? null;
+        if (etag) etagRef.current = etag;
+        lastPollAtRef.current = Date.now();
+        window.dispatchEvent(new Event("session-identity-verified"));
+        applyFingerprint(parsed);
+        if (channel) {
+          try {
+            const payload: BroadcastPayload = {
+              type: "fp",
+              key: url,
+              fp: parsed,
+              etag: etagRef.current,
+              at: lastPollAtRef.current,
+            };
+            channel.postMessage(payload);
+          } catch {
+            // Ignore BroadcastChannel closed/unsupported errors.
+          }
+        }
+      } catch {
+        // Ignore transient network errors; next scheduled tick retries cleanly.
+      } finally {
+        inFlightRef.current = false;
+        scheduleNext();
+      }
+    };
+
+    if (typeof BroadcastChannel === "function") {
+      try {
+        channel = new BroadcastChannel(SCHEDULE_POLL_CHANNEL);
+        channel.onmessage = (event: MessageEvent<unknown>) => {
+          const msg = event.data as Partial<BroadcastPayload> | null;
+          if (msg?.type !== "fp" || msg.key !== url || !msg.fp) return;
+          if (typeof msg.at === "number" && msg.at > lastPollAtRef.current) {
+            lastPollAtRef.current = msg.at;
+          }
+          if (msg.etag) etagRef.current = msg.etag;
+          window.dispatchEvent(new Event("session-identity-verified"));
+          applyFingerprint(msg.fp);
+          scheduleNext();
+        };
+      } catch {
+        channel = null;
+      }
+    }
+
+    const onActivity = () => {
+      const now = Date.now();
+      const wasIdle = now - lastActivityAtRef.current >= USER_IDLE_THRESHOLD_MS;
+      lastActivityAtRef.current = now;
+      idleStepRef.current = 0;
+      if (
+        wasIdle &&
+        now - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS
+      ) {
+        void pollNow(true);
+      }
+    };
+
+    const onVisible = () => {
+      if (document.visibilityState === "hidden") {
+        clearTimeout(timer);
+        return;
+      }
+      lastActivityAtRef.current = Date.now();
+      idleStepRef.current = 0;
+      if (Date.now() - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS) {
+        void pollNow(true);
+      } else {
+        scheduleNext();
+      }
+    };
+
+    // Establish baseline fingerprint once on mount/panel return (or reuse fresh sibling broadcast).
+    void pollNow(lastPollAtRef.current > 0);
+    window.addEventListener("pointerdown", onActivity, { passive: true });
+    window.addEventListener("keydown", onActivity, { passive: true });
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      controller?.abort();
+      if (channel) {
+        try {
+          channel.close();
+        } catch {
+          // Ignore close errors.
+        }
+      }
+      window.removeEventListener("pointerdown", onActivity);
+      window.removeEventListener("keydown", onActivity);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [active, url]);
 }

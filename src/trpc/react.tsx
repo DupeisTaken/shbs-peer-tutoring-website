@@ -87,6 +87,7 @@ function IdentityQueryProvider(props: {
   const focusRequested = useRef(false);
   const refreshRequested = useRef(false);
   const [focusVersion, setFocusVersion] = useState(0);
+  const identityEtag = useRef<string | null>(null);
   const invalidated = useRef(false);
 
   const discardIdentity = useCallback(() => {
@@ -101,6 +102,10 @@ function IdentityQueryProvider(props: {
     // generation changes. An old in-flight success must never lift this curtain.
     window.location.reload();
   }, [queryClient]);
+
+  useEffect(() => {
+    identityEtag.current = null;
+  }, [props.identity]);
 
   const verify = useCallback(
     (fromFocus = false, quiet = false, refresh = !quiet) => {
@@ -122,20 +127,29 @@ function IdentityQueryProvider(props: {
           const response = await fetch("/api/session-identity", {
             cache: "no-store",
             signal: request.signal,
+            ...(identityEtag.current
+              ? { headers: { "If-None-Match": identityEtag.current } }
+              : {}),
           });
-          if (!response.ok) throw new Error("Session check failed");
-          const session: unknown = await response.json();
-          if (request.signal.aborted || invalidated.current) return;
-          if (
-            !session ||
-            typeof session !== "object" ||
-            !("identity" in session) ||
-            typeof session.identity !== "string"
-          )
-            throw new Error("Invalid identity response");
-          if (session.identity !== props.identity) {
-            discardIdentity();
-            return;
+          if (response.status === 304) {
+            if (request.signal.aborted || invalidated.current) return;
+          } else {
+            if (!response.ok) throw new Error("Session check failed");
+            const session: unknown = await response.json();
+            if (request.signal.aborted || invalidated.current) return;
+            if (
+              !session ||
+              typeof session !== "object" ||
+              !("identity" in session) ||
+              typeof session.identity !== "string"
+            )
+              throw new Error("Invalid identity response");
+            if (session.identity !== props.identity) {
+              discardIdentity();
+              return;
+            }
+            const etag = response.headers?.get?.("etag");
+            if (etag) identityEtag.current = etag;
           }
           // Verification authorizes the existing mounted UI immediately. Background
           // data refreshes (and their retries) must never extend the privacy curtain.
@@ -193,9 +207,20 @@ function IdentityQueryProvider(props: {
       if (pending) void pending.finally(schedule);
       else schedule();
     };
+    const onLiveVerified = () => {
+      // A live server poll (e.g. /api/schedule-fingerprint) just confirmed the
+      // caller's session & historyAccessRevision against Postgres; defer the
+      // next redundant /api/session-identity timer by one full interval.
+      schedule();
+    };
+    const onLiveInvalidated = () => {
+      if (props.identity !== "anonymous") discardIdentity();
+    };
     schedule();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
+    window.addEventListener("session-identity-verified", onLiveVerified);
+    window.addEventListener("session-identity-invalidated", onLiveInvalidated);
     return () => {
       disposed = true;
       clearTimeout(timer);
@@ -203,8 +228,13 @@ function IdentityQueryProvider(props: {
       inFlight.current = null;
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
+      window.removeEventListener("session-identity-verified", onLiveVerified);
+      window.removeEventListener(
+        "session-identity-invalidated",
+        onLiveInvalidated,
+      );
     };
-  }, [verify, props.identity]);
+  }, [verify, props.identity, discardIdentity]);
 
   useEffect(() => {
     // Record-specific FORBIDDEN remains the owning feature's denial state.

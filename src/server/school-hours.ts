@@ -1223,8 +1223,16 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
     !due.nextDueAt ||
     due.nextDueAt > now ||
     !(await getFeatures(db)).SERVICE_HOURS
-  )
-    return { generated: false };
+  ) {
+    const msUntilDue =
+      due?.enabled && due.nextDueAt && due.nextDueAt > now
+        ? Math.max(60_000, due.nextDueAt.getTime() - now.getTime() - 60_000)
+        : 15 * 60_000;
+    return {
+      generated: false,
+      nextCheckDelayMs: Math.min(15 * 60_000, msUntilDue),
+    };
+  }
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
     await lockEntity(tx, schoolHoursLock);

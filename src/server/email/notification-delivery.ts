@@ -57,15 +57,17 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
     return 0;
   // Cheap read-only idle guard: skip the two unconditional UPDATE sweeps and
   // FOR UPDATE SKIP LOCKED lease query whenever no pending or in-flight mail exists.
-  if (
-    typeof db.emailDelivery.findFirst === "function" &&
-    !(await db.emailDelivery.findFirst({
+  if (typeof db.emailDelivery.findFirst === "function") {
+    const hasPending = await db.emailDelivery.findFirst({
       where: { status: { in: ["PENDING", "SENDING"] } },
       select: { id: true },
-    }))
-  ) {
-    return 0;
+    });
+    if (!hasPending) {
+      state.notificationLastDrainIdle = true;
+      return 0;
+    }
   }
+  state.notificationLastDrainIdle = false;
   // An admitted optional send is never fresh SMTP work, even when an older
   // worker returned it to PENDING after transport or abandoned its lease.
   await db.emailDelivery.updateMany({
@@ -518,16 +520,27 @@ const state = globalThis as typeof globalThis & {
   notificationWorker?: ReturnType<typeof setInterval>;
   notificationWorkerShutdown?: boolean;
   notificationWorkerActiveTick?: Promise<void>;
+  notificationNextDrainAt?: number;
+  notificationLastDrainIdle?: boolean;
 };
 const SCHOOL_CALENDAR_REMINDER_INTERVAL_MS = 5 * 60_000;
 const EVENT_REMINDER_QUEUE_INTERVAL_MS = 2 * 60_000;
+const IDLE_DRAIN_STEPS_MS = [30_000, 60_000, 120_000] as const;
+
+/** Clear adaptive idle drain backoff on this instance after queueing new mail. */
+export function wakeNotificationWorker() {
+  state.notificationNextDrainAt = 0;
+}
 
 export function startNotificationWorker() {
   if (state.notificationWorker) return;
   state.notificationWorkerShutdown = false;
+  state.notificationNextDrainAt = 0;
+  state.notificationLastDrainIdle = false;
   let running = false;
   let nextCalendarReminderAt = 0;
   let nextEventReminderAt = 0;
+  let idleDrainStep = 0;
   const run = async () => {
     if (running || state.notificationWorkerShutdown) return;
     running = true;
@@ -550,7 +563,11 @@ export function startNotificationWorker() {
         if (state.notificationWorkerShutdown) return;
         if (Date.now() >= nextEventReminderAt) {
           try {
-            await queueEventReminders();
+            const queued = await queueEventReminders();
+            if (queued > 0) {
+              idleDrainStep = 0;
+              state.notificationNextDrainAt = 0;
+            }
             nextEventReminderAt = Date.now() + EVENT_REMINDER_QUEUE_INTERVAL_MS;
           } catch (error) {
             // A failed source scan must never stall security or already queued delivery.
@@ -561,8 +578,27 @@ export function startNotificationWorker() {
           }
         }
         if (state.notificationWorkerShutdown) return;
-        await drainNotificationQueue();
+        if (Date.now() >= (state.notificationNextDrainAt ?? 0)) {
+          state.notificationLastDrainIdle = false;
+          const drained = await drainNotificationQueue();
+          if (drained === 0 && state.notificationLastDrainIdle) {
+            const delay =
+              IDLE_DRAIN_STEPS_MS[
+                Math.min(idleDrainStep, IDLE_DRAIN_STEPS_MS.length - 1)
+              ]!;
+            idleDrainStep = Math.min(
+              idleDrainStep + 1,
+              IDLE_DRAIN_STEPS_MS.length - 1,
+            );
+            state.notificationNextDrainAt = Date.now() + delay;
+          } else {
+            idleDrainStep = 0;
+            state.notificationNextDrainAt = 0;
+          }
+        }
       } catch (error) {
+        idleDrainStep = 0;
+        state.notificationNextDrainAt = 0;
         console.error(
           "[email-notifications] Delivery sweep failed; check database and transport availability.",
           safeErrorMeta(error),

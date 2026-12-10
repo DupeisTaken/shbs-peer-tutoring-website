@@ -764,15 +764,53 @@ export async function queueEventReminders(
   client: DomainDb = db,
   now = new Date(),
 ) {
+  const windows = REMINDER_LEADS.map((lead) => ({
+    gte: new Date(now.getTime() + lead * 60_000 - REMINDER_LATE_MS),
+    lte: new Date(now.getTime() + lead * 60_000),
+  }));
+  // Single-SQL fast-exit probe when idle: avoids 6-8 separate source/calendar queries
+  // whenever email notifications are disabled or no occurrence touches any due window.
+  if (typeof (client as { $queryRaw?: unknown }).$queryRaw === "function") {
+    const w0 = windows[0]!;
+    const w1 = windows[1]!;
+    const [probe] = await client.$queryRaw<
+      { enabled: boolean; hasDueNonRecurring: boolean; hasActivePairing: boolean }[]
+    >`
+      SELECT
+        COALESCE((SELECT "emailNotificationsEnabled" FROM "ProgramSettings" WHERE id = 'program'), false) AS enabled,
+        (
+          EXISTS (
+            SELECT 1 FROM "TutorApplication"
+            WHERE status = 'INTERVIEW'
+              AND "invalidatedAt" IS NULL
+              AND "interviewCompletedAt" IS NULL
+              AND (("interviewAt" BETWEEN ${w0.gte} AND ${w0.lte}) OR ("interviewAt" BETWEEN ${w1.gte} AND ${w1.lte}))
+          )
+          OR EXISTS (
+            SELECT 1 FROM "TutorMeeting"
+            WHERE (date BETWEEN ${w0.gte} AND ${w0.lte}) OR (date BETWEEN ${w1.gte} AND ${w1.lte})
+          )
+          OR EXISTS (
+            SELECT 1 FROM "SessionPlanCohort"
+            WHERE status = 'SCHEDULED'
+              AND "sourceInvalidated" = false
+              AND (("startsAt" BETWEEN ${w0.gte} AND ${w0.lte}) OR ("startsAt" BETWEEN ${w1.gte} AND ${w1.lte}))
+          )
+        ) AS "hasDueNonRecurring",
+        EXISTS (
+          SELECT 1 FROM "Pairing" p
+          JOIN "Term" t ON t.id = p."termId"
+          WHERE p."scheduleConfirmed" = true AND t.active = true
+        ) AS "hasActivePairing"`;
+    if (probe && (!probe.enabled || (!probe.hasDueNonRecurring && !probe.hasActivePairing))) {
+      return 0;
+    }
+  }
   const settings = await client.programSettings.findUnique({
     where: { id: "program" },
   });
   if (!settings?.emailNotificationsEnabled) return 0;
   const timeZone = settings.timeZone;
-  const windows = REMINDER_LEADS.map((lead) => ({
-    gte: new Date(now.getTime() + lead * 60_000 - REMINDER_LATE_MS),
-    lte: new Date(now.getTime() + lead * 60_000),
-  }));
   let queued = 0;
   for (const kind of ["interview", "meeting"] as const) {
     let cursor: string | undefined;

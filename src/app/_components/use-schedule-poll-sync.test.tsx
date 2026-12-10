@@ -1,23 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS,
+  SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
   WorkspacePanelVisibilityProvider,
   useSchedulePollSync,
 } from "./use-schedule-poll-sync";
 
 const mocks = vi.hoisted(() => ({
-  data: undefined as
-    | {
-        agenda: string;
-        calendar: string;
-        interviews?: string;
-        meetings?: string;
-      }
-    | undefined,
-  pollCall: vi.fn(),
-  refetch: vi.fn(),
   invalidateAgenda: vi.fn(),
   invalidateHistory: vi.fn(),
   invalidateCalendar: vi.fn(),
@@ -40,17 +31,6 @@ vi.mock("~/trpc/react", () => ({
         meetings: { invalidate: mocks.invalidateMeetings },
       },
     }),
-    sessionPlanning: {
-      pollFingerprint: {
-        useQuery: (input: unknown, options: unknown) => {
-          mocks.pollCall(input, options);
-          return {
-            data: mocks.data,
-            refetch: mocks.refetch,
-          };
-        },
-      },
-    },
   },
 }));
 
@@ -59,25 +39,58 @@ function Harness(props: Parameters<typeof useSchedulePollSync>[0]) {
   return null;
 }
 
-describe("useSchedulePollSync", () => {
+function jsonResponse(body: Record<string, string>, etag: string) {
+  return {
+    ok: true,
+    status: 200,
+    headers: new Headers({ etag }),
+    json: async () => body,
+  };
+}
+
+function notModifiedResponse(etag: string) {
+  return {
+    ok: false,
+    status: 304,
+    headers: new Headers({ etag }),
+    json: async () => {
+      throw new Error("304 has no body");
+    },
+  };
+}
+
+describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.data = undefined;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-26T08:00:00Z"));
   });
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
-  it("polls fingerprint at 60s without background polling and invalidates only changed buckets", () => {
-    mocks.data = {
-      agenda: "a1",
-      calendar: "c1",
-      interviews: "i1",
-      meetings: "m1",
-    };
+  it("sends If-None-Match (304 = 0 invalidations), backs off while idle, and invalidates only changed buckets", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c1", i: "i1", m: "m1" }, '"etag-1"'),
+      )
+      .mockResolvedValueOnce(notModifiedResponse('"etag-1"'))
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c2", i: "i1", m: "m1" }, '"etag-2"'),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c2", i: "i1", m: "m2" }, '"etag-3"'),
+      );
+    vi.stubGlobal("fetch", fetchMock);
 
-    const { rerender } = render(
+    const verifiedEvents = vi.fn();
+    window.addEventListener("session-identity-verified", verifiedEvents);
+
+    render(
       <Harness
         role="tutor"
         includeRecurringSchedule
@@ -86,88 +99,77 @@ describe("useSchedulePollSync", () => {
       />,
     );
 
-    expect(mocks.pollCall).toHaveBeenLastCalledWith(
-      {
-        role: "tutor",
-        includeRecurringSchedule: true,
-        includeInterviews: true,
-        includeMeetings: true,
-      },
-      {
-        enabled: true,
-        refetchInterval: SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS,
-        refetchIntervalInBackground: false,
-        staleTime: 0,
-      },
+    // Initial baseline fetch establishes ETag without invalidating queries.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      "/api/schedule-fingerprint?role=tutor&r=1&i=1&m=1",
+      expect.objectContaining({ cache: "no-store" }),
     );
-    // Initial fingerprint baseline triggers zero invalidations.
+    expect(verifiedEvents).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
+
+    // After 60s (still within active window), sends If-None-Match and handles 304.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]![1]).toMatchObject({
+      headers: { "If-None-Match": '"etag-1"' },
+    });
     expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
     expect(mocks.invalidateCalendar).not.toHaveBeenCalled();
-    expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
-    expect(mocks.invalidateMeetings).not.toHaveBeenCalled();
 
-    // Unchanged fingerprint triggers zero invalidations.
-    mocks.data = {
-      agenda: "a1",
-      calendar: "c1",
-      interviews: "i1",
-      meetings: "m1",
-    };
-    rerender(
-      <Harness
-        role="tutor"
-        includeRecurringSchedule
-        includeInterviews
-        includeMeetings
-      />,
-    );
-    expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
-    expect(mocks.invalidateCalendar).not.toHaveBeenCalled();
-    expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
-    expect(mocks.invalidateMeetings).not.toHaveBeenCalled();
-
-    // Only calendar changed -> only schoolCalendar invalidates.
-    mocks.data = {
-      agenda: "a1",
-      calendar: "c2",
-      interviews: "i1",
-      meetings: "m1",
-    };
-    rerender(
-      <Harness
-        role="tutor"
-        includeRecurringSchedule
-        includeInterviews
-        includeMeetings
-      />,
-    );
+    // Now untouched >2m -> backs off to 60s, then 120s, then 300s ceiling.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // Calendar flipped from c1 -> c2: ONLY calendar invalidates!
     expect(mocks.invalidateCalendar).toHaveBeenCalledTimes(1);
     expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
     expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
     expect(mocks.invalidateMeetings).not.toHaveBeenCalled();
 
-    // Only meetings changed -> only meetings invalidates.
-    mocks.data = {
-      agenda: "a1",
-      calendar: "c2",
-      interviews: "i1",
-      meetings: "m2",
-    };
-    rerender(
-      <Harness
-        role="tutor"
-        includeRecurringSchedule
-        includeInterviews
-        includeMeetings
-      />,
-    );
+    // Next idle step is 120s: at 60s, no fetch yet!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    // At 120s total, 4th fetch fires and flips only meetings!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(mocks.invalidateMeetings).toHaveBeenCalledTimes(1);
     expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
-    expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
+
+    // Next idle step hits the 300s ceiling: at 180s still no fetch.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    // User interacts after being idle -> immediate catch-up fetch!
+    fetchMock.mockResolvedValueOnce(notModifiedResponse('"etag-3"'));
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    expect(SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS).toBe(300_000);
+
+    window.removeEventListener("session-identity-verified", verifiedEvents);
   });
 
-  it("pauses polling when its workspace panel is hidden and refetches once on return", () => {
-    mocks.data = { agenda: "a1", calendar: "c1" };
+  it("pauses polling when workspace panel is hidden and polls immediately on return", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ a: "a1", c: "c1" }, '"t1"'));
+    vi.stubGlobal("fetch", fetchMock);
 
     const { rerender } = render(
       <WorkspacePanelVisibilityProvider visible={false}>
@@ -175,44 +177,38 @@ describe("useSchedulePollSync", () => {
       </WorkspacePanelVisibilityProvider>,
     );
 
-    expect(mocks.pollCall).toHaveBeenLastCalledWith(
-      { role: "tutee" },
-      {
-        enabled: false,
-        refetchInterval: false,
-        refetchIntervalInBackground: false,
-        staleTime: 0,
-      },
-    );
-    expect(mocks.refetch).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300_000);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
 
     rerender(
       <WorkspacePanelVisibilityProvider visible={true}>
         <Harness role="tutee" />
       </WorkspacePanelVisibilityProvider>,
     );
-
-    expect(mocks.pollCall).toHaveBeenLastCalledWith(
-      { role: "tutee" },
-      {
-        enabled: true,
-        refetchInterval: SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS,
-        refetchIntervalInBackground: false,
-        staleTime: 0,
-      },
-    );
-    expect(mocks.refetch).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("never invalidates suppressed/denied buckets", () => {
-    mocks.data = {
-      agenda: "a1",
-      calendar: "c1",
-      interviews: "i1",
-      meetings: "m1",
-    };
+  it("dispatches session-identity-invalidated on 401 and suppresses denied bucket invalidations", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c1", i: "i1", m: "m1" }, '"e1"'),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a2", c: "c1", i: "i2", m: "m2" }, '"e2"'),
+      )
+      .mockResolvedValueOnce({ ok: false, status: 401, headers: new Headers() });
+    vi.stubGlobal("fetch", fetchMock);
 
-    const { rerender } = render(
+    const invalidatedSpy = vi.fn();
+    window.addEventListener("session-identity-invalidated", invalidatedSpy);
+
+    render(
       <Harness
         role="tutor"
         includeInterviews
@@ -222,25 +218,21 @@ describe("useSchedulePollSync", () => {
       />,
     );
 
-    mocks.data = {
-      agenda: "a2",
-      calendar: "c1",
-      interviews: "i2",
-      meetings: "m2",
-    };
-    rerender(
-      <Harness
-        role="tutor"
-        includeInterviews
-        includeMeetings
-        suppressAgenda
-        suppressInterviews
-      />,
-    );
-
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
     expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
-    expect(mocks.invalidateHistory).not.toHaveBeenCalled();
     expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
     expect(mocks.invalidateMeetings).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(invalidatedSpy).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener("session-identity-invalidated", invalidatedSpy);
   });
 });

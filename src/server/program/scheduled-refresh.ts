@@ -492,17 +492,19 @@ export async function processScheduledRefresh(
 
 export async function sweepScheduledRefreshes(db: DomainDb) {
   const candidates = await db.$queryRaw<
-    { id: string; version: number; due: boolean }[]
+    { id: string; version: number; due: boolean; executeAt: Date }[]
   >`
-    SELECT "id", "version",
+    SELECT "id", "version", "executeAt",
       "executeAt" <= (statement_timestamp() AT TIME ZONE 'UTC') AS "due"
     FROM "ScheduledProgramRefresh"
     WHERE "state" = 'SCHEDULED'
     ORDER BY "executeAt", "id" LIMIT 10`;
+  let hadError = false;
   for (const row of candidates) {
     try {
       await processScheduledRefresh(db, row.id, { reviewOnly: !row.due });
     } catch {
+      hadError = true;
       if (!row.due) {
         // Advance checks never execute, even if the scheduled time passes while
         // the sweep is processing earlier rows.
@@ -516,6 +518,19 @@ export async function sweepScheduledRefreshes(db: DomainDb) {
       await recordScheduledRefreshFailure(db, row.id, row.version);
     }
   }
+  if (hadError || candidates.some((row) => row.due)) {
+    return { nextCheckDelayMs: 30_000 };
+  }
+  if (!candidates.length) {
+    return { nextCheckDelayMs: 5 * 60_000 };
+  }
+  const earliestMs = candidates[0]!.executeAt.getTime() - Date.now();
+  return {
+    nextCheckDelayMs:
+      earliestMs > 2 * 60_000
+        ? Math.min(5 * 60_000, Math.max(30_000, earliestMs - 60_000))
+        : 30_000,
+  };
 }
 
 export async function recordScheduledRefreshFailure(

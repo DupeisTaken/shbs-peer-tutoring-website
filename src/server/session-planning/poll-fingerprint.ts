@@ -139,7 +139,7 @@ export async function readSchedulePollFingerprint(
   const expectedHistoryRevision = actor.historyAccessRevision ?? 0;
 
   const [row] = await db.$queryRaw<FingerprintRow[]>`
-    WITH RECURSIVE actor AS (
+    WITH RECURSIVE actor AS MATERIALIZED (
       SELECT
         u.id,
         u.role,
@@ -184,13 +184,13 @@ export async function readSchedulePollFingerprint(
       FROM "StudentProfileOwnership" spo
       WHERE spo."userId" = ${actor.id}
     ),
-    current_students(id) AS (
+    current_students(id) AS MATERIALIZED (
       SELECT t.id
       FROM "Tutee" t
       JOIN owned_students os ON os.id = t.id
       WHERE t.status = 'ACTIVE'
     ),
-    visible_plans(id) AS (
+    visible_plans(id) AS MATERIALIZED (
       SELECT p.id
       FROM "SessionPlan" p
       LEFT JOIN "SessionPlanExecution" pe ON pe."planId" = p.id
@@ -277,16 +277,25 @@ export async function readSchedulePollFingerprint(
     ),
     exec_agg AS (
       SELECT
+        (pe.cnt + spe.cnt + sre.cnt)::bigint AS "executionCount",
+        (pe.rev + spe.rev + sre.rev)::bigint AS "executionRevisionSum"
+      FROM
         (
-          (SELECT COUNT(*) FROM "SessionPlanExecution" pe WHERE pe."planId" IN (SELECT id FROM visible_plans)) +
-          (SELECT COUNT(*) FROM "SessionParticipantExecution" spe JOIN "SessionPlanParticipant" spp ON spp.id = spe."participantId" WHERE spp."planId" IN (SELECT id FROM visible_plans)) +
-          (SELECT COUNT(*) FROM "SessionResponseExecution" sre WHERE sre."userId" = ${actor.id})
-        )::bigint AS "executionCount",
+          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(revision), 0)::bigint AS rev
+          FROM "SessionPlanExecution"
+          WHERE "planId" IN (SELECT id FROM visible_plans)
+        ) pe,
         (
-          COALESCE((SELECT SUM(pe.revision) FROM "SessionPlanExecution" pe WHERE pe."planId" IN (SELECT id FROM visible_plans)), 0) +
-          COALESCE((SELECT SUM(spe.revision) FROM "SessionParticipantExecution" spe JOIN "SessionPlanParticipant" spp ON spp.id = spe."participantId" WHERE spp."planId" IN (SELECT id FROM visible_plans)), 0) +
-          COALESCE((SELECT SUM(sre.revision) FROM "SessionResponseExecution" sre WHERE sre."userId" = ${actor.id}), 0)
-        )::bigint AS "executionRevisionSum"
+          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(e.revision), 0)::bigint AS rev
+          FROM "SessionParticipantExecution" e
+          JOIN "SessionPlanParticipant" spp ON spp.id = e."participantId"
+          WHERE spp."planId" IN (SELECT id FROM visible_plans)
+        ) spe,
+        (
+          SELECT COUNT(*)::bigint AS cnt, COALESCE(SUM(revision), 0)::bigint AS rev
+          FROM "SessionResponseExecution"
+          WHERE "userId" = ${actor.id}
+        ) sre
     ),
     school_cal_agg AS (
       SELECT
