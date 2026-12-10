@@ -146,6 +146,12 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(mocks.invalidateMeetings).toHaveBeenCalledTimes(1);
     expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
+    // Next backoff step is 300s, so session-identity deferral must exceed 300s (no 120s timer leak).
+    const lastVerifiedEvent: unknown = verifiedEvents.mock.calls.at(-1)?.[0];
+    expect(lastVerifiedEvent).toBeInstanceOf(CustomEvent);
+    expect((lastVerifiedEvent as CustomEvent<{ deferMs: number }>).detail.deferMs).toBe(
+      SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS + 15_000,
+    );
 
     // Next idle step hits the 300s ceiling: at 180s still no fetch.
     await act(async () => {

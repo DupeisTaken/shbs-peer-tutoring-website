@@ -127,16 +127,29 @@ function digest(parts: readonly unknown[]): string {
  */
 export async function readSchedulePollFingerprint(
   db: DomainDb,
-  actor: { id: string; tutorId?: string | null; historyAccessRevision?: number | null },
+  actor: {
+    id: string;
+    tutorId?: string | null;
+    historyAccessRevision?: number | null;
+    sessionVersion?: number | null;
+  },
   input: SchedulePollFingerprintInput,
   now = new Date(),
 ): Promise<SchedulePollFingerprint> {
+  const checkSessionVersion = actor.sessionVersion !== undefined;
+  if (checkSessionVersion && !Number.isSafeInteger(actor.sessionVersion)) {
+    throw new TRPCError({
+      code: "UNAUTHORIZED",
+      message: "Session expired. Sign in again before continuing.",
+    });
+  }
   const isTutorRole = input.role === "tutor";
   const includeRecurring = isTutorRole && input.includeRecurringSchedule === true;
   const includeInterviews = isTutorRole && input.includeInterviews === true;
   const includeMeetings = isTutorRole && input.includeMeetings === true;
   const meetingCutoffAt = new Date(now.getTime() + MEETING_EXCUSE_CUTOFF_MS);
   const expectedHistoryRevision = actor.historyAccessRevision ?? 0;
+  const expectedSessionVersion = checkSessionVersion ? actor.sessionVersion! : 0;
 
   const [row] = await db.$queryRaw<FingerprintRow[]>`
     WITH RECURSIVE actor AS MATERIALIZED (
@@ -152,6 +165,7 @@ export async function readSchedulePollFingerprint(
         u."recoveryVoidedAt",
         u."mustChangePassword",
         u."emailVerifiedAt",
+        u."sessionVersion",
         u."historyAccessRevision",
         sd.reason AS "departureReason",
         t.id AS "tutorRecordId",
@@ -455,6 +469,7 @@ export async function readSchedulePollFingerprint(
         AND a."mergedIntoId" IS NULL
         AND a."recoveryVoidedAt" IS NULL
         AND a."historyAccessRevision" = ${expectedHistoryRevision}
+        AND (${!checkSessionVersion} OR a."sessionVersion" = ${expectedSessionVersion})
       ) AS "accountAlive",
       (
         a."mustChangePassword" IS NOT TRUE

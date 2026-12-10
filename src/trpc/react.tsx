@@ -39,7 +39,13 @@ export const useIdentityFocus = () => useContext(IdentityFocusContext);
 // unchanged checks flash the privacy curtain or refetch every mounted query.
 // Focus, visibility return, route navigation and 401 responses still verify immediately.
 export const IDENTITY_CHECK_INTERVAL_MS = 120_000;
+const IDENTITY_CHECK_MAX_DEFER_MS = 330_000;
 const IDENTITY_CHECK_TIMEOUT_MS = 10_000;
+const SESSION_IDENTITY_CHANNEL = "shbs-session-identity-v1";
+
+type SessionIdentityBroadcast =
+  | { type: "verified"; identity: string; deferMs: number; etag?: string | null }
+  | { type: "invalidated"; identity: string };
 
 /**
  * Inference helper for inputs.
@@ -89,19 +95,36 @@ function IdentityQueryProvider(props: {
   const [focusVersion, setFocusVersion] = useState(0);
   const identityEtag = useRef<string | null>(null);
   const invalidated = useRef(false);
+  const identityChannelRef = useRef<BroadcastChannel | null>(null);
 
-  const discardIdentity = useCallback(() => {
-    if (invalidated.current) return;
-    invalidated.current = true;
-    setVerifiedPath(null);
-    setCheckingIdentity(true);
-    controller.current?.abort();
-    void queryClient.cancelQueries();
-    queryClient.clear();
-    // Also discard cached server layouts after an access
-    // generation changes. An old in-flight success must never lift this curtain.
-    window.location.reload();
-  }, [queryClient]);
+  const postIdentityBroadcast = useCallback((msg: SessionIdentityBroadcast) => {
+    const ch = identityChannelRef.current;
+    if (!ch) return;
+    try {
+      ch.postMessage(msg);
+    } catch {
+      // Ignore closed/unsupported BroadcastChannel errors.
+    }
+  }, []);
+
+  const discardIdentity = useCallback(
+    (broadcast = true) => {
+      if (invalidated.current) return;
+      invalidated.current = true;
+      if (broadcast && props.identity !== "anonymous") {
+        postIdentityBroadcast({ type: "invalidated", identity: props.identity });
+      }
+      setVerifiedPath(null);
+      setCheckingIdentity(true);
+      controller.current?.abort();
+      void queryClient.cancelQueries();
+      queryClient.clear();
+      // Also discard cached server layouts after an access
+      // generation changes. An old in-flight success must never lift this curtain.
+      window.location.reload();
+    },
+    [queryClient, props.identity, postIdentityBroadcast],
+  );
 
   useEffect(() => {
     identityEtag.current = null;
@@ -151,6 +174,14 @@ function IdentityQueryProvider(props: {
             const etag = response.headers?.get?.("etag");
             if (etag) identityEtag.current = etag;
           }
+          if (props.identity !== "anonymous") {
+            postIdentityBroadcast({
+              type: "verified",
+              identity: props.identity,
+              deferMs: IDENTITY_CHECK_INTERVAL_MS,
+              etag: identityEtag.current,
+            });
+          }
           // Verification authorizes the existing mounted UI immediately. Background
           // data refreshes (and their retries) must never extend the privacy curtain.
           setCheckingIdentity(false);
@@ -182,21 +213,32 @@ function IdentityQueryProvider(props: {
       inFlight.current = pending;
       return pending;
     },
-    [props.identity, queryClient, discardIdentity],
+    [props.identity, queryClient, discardIdentity, postIdentityBroadcast],
   );
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let disposed = false;
-    const schedule = () => {
+    let channel: BroadcastChannel | null = null;
+    const clampDeferMs = (ms: number) =>
+      Math.min(
+        Math.max(ms, IDENTITY_CHECK_INTERVAL_MS),
+        IDENTITY_CHECK_MAX_DEFER_MS,
+      );
+    const schedule = (delayMs = IDENTITY_CHECK_INTERVAL_MS) => {
       clearTimeout(timer);
-      if (disposed || document.visibilityState === "hidden" ||
-          props.identity === "anonymous" || invalidated.current) return;
+      if (
+        disposed ||
+        document.visibilityState === "hidden" ||
+        props.identity === "anonymous" ||
+        invalidated.current
+      )
+        return;
       timer = setTimeout(() => {
         const pending = verify(false, true);
-        if (pending) void pending.finally(schedule);
+        if (pending) void pending.finally(() => schedule());
         else schedule();
-      }, IDENTITY_CHECK_INTERVAL_MS);
+      }, clampDeferMs(delayMs));
     };
     const onFocus = () => {
       clearTimeout(timer);
@@ -204,18 +246,61 @@ function IdentityQueryProvider(props: {
       // Anonymous pages hold no private account cache, so focus checks run
       // quietly while still reloading if another tab signs in.
       const pending = verify(true, props.identity === "anonymous");
-      if (pending) void pending.finally(schedule);
+      if (pending) void pending.finally(() => schedule());
       else schedule();
     };
-    const onLiveVerified = () => {
-      // A live server poll (e.g. /api/schedule-fingerprint) just confirmed the
-      // caller's session & historyAccessRevision against Postgres; defer the
-      // next redundant /api/session-identity timer by one full interval.
-      schedule();
+    const onLiveVerified = (event: Event) => {
+      // A live server poll (e.g. /api/schedule-fingerprint or SSE heartbeat/verify)
+      // just confirmed the caller's live session against Postgres; defer the next
+      // redundant /api/session-identity timer across the active poll window.
+      const detail =
+        event instanceof CustomEvent
+          ? (event.detail as { deferMs?: unknown } | null)
+          : null;
+      const deferMs =
+        typeof detail?.deferMs === "number" && Number.isFinite(detail.deferMs)
+          ? clampDeferMs(detail.deferMs)
+          : IDENTITY_CHECK_INTERVAL_MS;
+      schedule(deferMs);
+      if (props.identity !== "anonymous") {
+        postIdentityBroadcast({
+          type: "verified",
+          identity: props.identity,
+          deferMs,
+          etag: identityEtag.current,
+        });
+      }
     };
     const onLiveInvalidated = () => {
       if (props.identity !== "anonymous") discardIdentity();
     };
+    if (typeof BroadcastChannel === "function") {
+      try {
+        channel = new BroadcastChannel(SESSION_IDENTITY_CHANNEL);
+        identityChannelRef.current = channel;
+        channel.onmessage = (event: MessageEvent<unknown>) => {
+          const msg = event.data as Partial<SessionIdentityBroadcast> | null;
+          if (msg?.identity !== props.identity) return;
+          if (msg.type === "invalidated") {
+            if (props.identity !== "anonymous") discardIdentity(false);
+            return;
+          }
+          if (msg.type === "verified") {
+            if (typeof msg.etag === "string" && msg.etag.length > 0) {
+              identityEtag.current = msg.etag;
+            }
+            const deferMs =
+              typeof msg.deferMs === "number" && Number.isFinite(msg.deferMs)
+                ? msg.deferMs
+                : IDENTITY_CHECK_INTERVAL_MS;
+            schedule(deferMs);
+          }
+        };
+      } catch {
+        channel = null;
+        identityChannelRef.current = null;
+      }
+    }
     schedule();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
@@ -226,6 +311,16 @@ function IdentityQueryProvider(props: {
       clearTimeout(timer);
       controller.current?.abort();
       inFlight.current = null;
+      if (channel) {
+        if (identityChannelRef.current === channel) {
+          identityChannelRef.current = null;
+        }
+        try {
+          channel.close();
+        } catch {
+          // Ignore close errors.
+        }
+      }
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
       window.removeEventListener("session-identity-verified", onLiveVerified);
@@ -234,7 +329,7 @@ function IdentityQueryProvider(props: {
         onLiveInvalidated,
       );
     };
-  }, [verify, props.identity, discardIdentity]);
+  }, [verify, props.identity, discardIdentity, postIdentityBroadcast]);
 
   useEffect(() => {
     // Record-specific FORBIDDEN remains the owning feature's denial state.

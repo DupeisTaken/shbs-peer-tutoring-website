@@ -1,5 +1,9 @@
 import { TRPCError } from "@trpc/server";
 import { auth } from "~/server/auth";
+import {
+  hasSessionCookie,
+  readRequestSessionToken,
+} from "~/server/auth/request-token";
 import { db } from "~/server/db";
 import { withInFlightRequest } from "~/server/shutdown";
 import {
@@ -27,12 +31,41 @@ function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
  */
 export async function GET(request: Request) {
   return withInFlightRequest(async () => {
-    const session = await auth();
-    if (!session?.user) {
-      return new Response(null, {
-        status: 401,
-        headers: { "Cache-Control": "private, no-store" },
-      });
+    let actor:
+      | {
+          id: string;
+          tutorId?: string | null;
+          historyAccessRevision?: number | null;
+          sessionVersion?: number | null;
+        }
+      | null = null;
+    if (hasSessionCookie(request)) {
+      const token = await readRequestSessionToken(request);
+      if (!token?.sub || !Number.isSafeInteger(token.sessionVersion)) {
+        return new Response(null, {
+          status: 401,
+          headers: { "Cache-Control": "private, no-store" },
+        });
+      }
+      actor = {
+        id: token.sub,
+        tutorId: token.tutorId ?? null,
+        historyAccessRevision: token.historyAccessRevision ?? 0,
+        sessionVersion: token.sessionVersion,
+      };
+    } else {
+      const session = await auth();
+      if (!session?.user) {
+        return new Response(null, {
+          status: 401,
+          headers: { "Cache-Control": "private, no-store" },
+        });
+      }
+      actor = {
+        id: session.user.id,
+        tutorId: session.tutorId,
+        historyAccessRevision: session.historyAccessRevision,
+      };
     }
     const { searchParams } = new URL(request.url);
     const roleParam = searchParams.get("role");
@@ -43,20 +76,12 @@ export async function GET(request: Request) {
       );
     }
     try {
-      const fp = await readSchedulePollFingerprint(
-        db,
-        {
-          id: session.user.id,
-          tutorId: session.tutorId,
-          historyAccessRevision: session.historyAccessRevision,
-        },
-        {
-          role: roleParam,
-          includeRecurringSchedule: searchParams.get("r") === "1",
-          includeInterviews: searchParams.get("i") === "1",
-          includeMeetings: searchParams.get("m") === "1",
-        },
-      );
+      const fp = await readSchedulePollFingerprint(db, actor, {
+        role: roleParam,
+        includeRecurringSchedule: searchParams.get("r") === "1",
+        includeInterviews: searchParams.get("i") === "1",
+        includeMeetings: searchParams.get("m") === "1",
+      });
       const etag = fingerprintEtag(fp);
       const headers = {
         "Cache-Control": "private, no-store",

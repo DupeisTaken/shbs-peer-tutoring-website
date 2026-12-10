@@ -3,10 +3,16 @@ import { TRPCError } from "@trpc/server";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  hasSessionCookie: vi.fn(),
+  readRequestSessionToken: vi.fn(),
   readSchedulePollFingerprint: vi.fn(),
 }));
 
 vi.mock("~/server/auth", () => ({ auth: mocks.auth }));
+vi.mock("~/server/auth/request-token", () => ({
+  hasSessionCookie: mocks.hasSessionCookie,
+  readRequestSessionToken: mocks.readRequestSessionToken,
+}));
 vi.mock("~/server/db", () => ({ db: { synthetic: true } }));
 vi.mock("~/server/shutdown", () => ({
   withInFlightRequest: <T,>(fn: () => Promise<T>) => fn(),
@@ -20,6 +26,8 @@ import { GET } from "./route";
 describe("GET /api/schedule-fingerprint", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.hasSessionCookie.mockReturnValue(false);
+    mocks.readRequestSessionToken.mockResolvedValue(null);
     mocks.auth.mockResolvedValue({
       user: { id: "user-1" },
       tutorId: "tutor-1",
@@ -86,5 +94,45 @@ describe("GET /api/schedule-fingerprint", () => {
       new Request("http://localhost/api/schedule-fingerprint?role=tutee"),
     );
     expect(forbidden.status).toBe(403);
+  });
+
+  it("decodes session cookie JWT directly without calling auth() and enforces sessionVersion in the single CTE", async () => {
+    mocks.hasSessionCookie.mockReturnValue(true);
+    mocks.readRequestSessionToken.mockResolvedValueOnce({
+      sub: "user-jwt-1",
+      tutorId: "tutor-jwt-1",
+      historyAccessRevision: 4,
+      sessionVersion: 7,
+    });
+    const ok = await GET(
+      new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
+        headers: { cookie: "authjs.session-token=fake-jwt" },
+      }),
+    );
+    expect(ok.status).toBe(200);
+    expect(mocks.auth).not.toHaveBeenCalled();
+    expect(mocks.readSchedulePollFingerprint).toHaveBeenCalledWith(
+      { synthetic: true },
+      {
+        id: "user-jwt-1",
+        tutorId: "tutor-jwt-1",
+        historyAccessRevision: 4,
+        sessionVersion: 7,
+      },
+      expect.objectContaining({ role: "tutor" }),
+    );
+
+    // Pre-migration or tampered token without safe-integer sessionVersion fails closed with 401.
+    mocks.readRequestSessionToken.mockResolvedValueOnce({
+      sub: "user-jwt-1",
+      historyAccessRevision: 4,
+    });
+    const invalid = await GET(
+      new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
+        headers: { cookie: "authjs.session-token=stale-jwt" },
+      }),
+    );
+    expect(invalid.status).toBe(401);
+    expect(mocks.auth).not.toHaveBeenCalled();
   });
 });

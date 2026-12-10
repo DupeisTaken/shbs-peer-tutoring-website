@@ -768,16 +768,69 @@ export async function queueEventReminders(
     gte: new Date(now.getTime() + lead * 60_000 - REMINDER_LATE_MS),
     lte: new Date(now.getTime() + lead * 60_000),
   }));
-  // Single-SQL fast-exit probe when idle: avoids 6-8 separate source/calendar queries
-  // whenever email notifications are disabled or no occurrence touches any due window.
+  // Single-SQL fast-exit probe when idle: avoids 6-11 separate source/calendar/pairing
+  // queries whenever email notifications are disabled or no non-recurring OR recurring
+  // occurrence actually touches either due window (including DST & SchoolCalendarDay overrides).
   if (typeof (client as { $queryRaw?: unknown }).$queryRaw === "function") {
     const w0 = windows[0]!;
     const w1 = windows[1]!;
     const [probe] = await client.$queryRaw<
-      { enabled: boolean; hasDueNonRecurring: boolean; hasActivePairing: boolean }[]
+      { enabled: boolean; hasDueNonRecurring: boolean; hasDueRecurring: boolean }[]
     >`
+      WITH settings AS (
+        SELECT
+          COALESCE("emailNotificationsEnabled", false) AS enabled,
+          COALESCE("timeZone", 'Asia/Shanghai') AS tz
+        FROM "ProgramSettings"
+        WHERE id = 'program'
+      ),
+      win_bounds AS (
+        SELECT
+          (w.gte AT TIME ZONE COALESCE((SELECT tz FROM settings), 'Asia/Shanghai')) AS lgte,
+          (w.lte AT TIME ZONE COALESCE((SELECT tz FROM settings), 'Asia/Shanghai')) AS llte
+        FROM (VALUES (${w0.gte}::timestamptz, ${w0.lte}::timestamptz), (${w1.gte}::timestamptz, ${w1.lte}::timestamptz)) AS w(gte, lte)
+      ),
+      win_dates AS (
+        SELECT
+          d::date AS dt,
+          to_char(d::date, 'YYYY-MM-DD') AS date_key,
+          EXTRACT(ISODOW FROM d::date)::int AS civil_wd,
+          CASE
+            WHEN d::date = wb.lgte::date AND d::date = wb.llte::date
+              AND (EXTRACT(HOUR FROM wb.lgte)::int * 60 + EXTRACT(MINUTE FROM wb.lgte)::int)
+               <= (EXTRACT(HOUR FROM wb.llte)::int * 60 + EXTRACT(MINUTE FROM wb.llte)::int)
+            THEN GREATEST(0, (EXTRACT(HOUR FROM wb.lgte)::int * 60 + EXTRACT(MINUTE FROM wb.lgte)::int) - 90)
+            WHEN d::date = wb.lgte::date AND d::date < wb.llte::date
+            THEN GREATEST(0, (EXTRACT(HOUR FROM wb.lgte)::int * 60 + EXTRACT(MINUTE FROM wb.lgte)::int) - 90)
+            ELSE 0
+          END AS min_start,
+          CASE
+            WHEN d::date = wb.lgte::date AND d::date = wb.llte::date
+              AND (EXTRACT(HOUR FROM wb.lgte)::int * 60 + EXTRACT(MINUTE FROM wb.lgte)::int)
+               <= (EXTRACT(HOUR FROM wb.llte)::int * 60 + EXTRACT(MINUTE FROM wb.llte)::int)
+            THEN LEAST(1439, (EXTRACT(HOUR FROM wb.llte)::int * 60 + EXTRACT(MINUTE FROM wb.llte)::int) + 90)
+            WHEN d::date > wb.lgte::date AND d::date = wb.llte::date
+            THEN LEAST(1439, (EXTRACT(HOUR FROM wb.llte)::int * 60 + EXTRACT(MINUTE FROM wb.llte)::int) + 90)
+            ELSE 1439
+          END AS max_start
+        FROM win_bounds wb
+        CROSS JOIN LATERAL generate_series(wb.lgte::date, wb.llte::date, interval '1 day') AS d
+      ),
+      resolved_dates AS (
+        SELECT
+          wd.min_start,
+          wd.max_start,
+          CASE
+            WHEN COALESCE(scd."isSchoolDay", wd.civil_wd <= 5)
+            THEN COALESCE(scd."timetableWeekday", wd.civil_wd)
+            ELSE NULL
+          END AS effective_wd
+        FROM win_dates wd
+        LEFT JOIN "SchoolCalendarDay" scd
+          ON scd.date = wd.date_key AND scd.active = true
+      )
       SELECT
-        COALESCE((SELECT "emailNotificationsEnabled" FROM "ProgramSettings" WHERE id = 'program'), false) AS enabled,
+        COALESCE((SELECT enabled FROM settings), false) AS enabled,
         (
           EXISTS (
             SELECT 1 FROM "TutorApplication"
@@ -798,11 +851,16 @@ export async function queueEventReminders(
           )
         ) AS "hasDueNonRecurring",
         EXISTS (
-          SELECT 1 FROM "Pairing" p
+          SELECT 1
+          FROM "Pairing" p
           JOIN "Term" t ON t.id = p."termId"
+          JOIN resolved_dates rd
+            ON rd.effective_wd IS NOT NULL
+           AND p."dayOfWeek" = rd.effective_wd
+           AND p."startMin" BETWEEN rd.min_start AND rd.max_start
           WHERE p."scheduleConfirmed" = true AND t.active = true
-        ) AS "hasActivePairing"`;
-    if (probe && (!probe.enabled || (!probe.hasDueNonRecurring && !probe.hasActivePairing))) {
+        ) AS "hasDueRecurring"`;
+    if (probe && (!probe.enabled || (!probe.hasDueNonRecurring && !probe.hasDueRecurring))) {
       return 0;
     }
   }

@@ -53,6 +53,16 @@ export default async function proxy(
   // tracking and DB-backed session recovery, preserving probeHealth()'s
   // bounded timeout, coalescing, caching, and immediate 503 during drain.
   if (isHealthProbeRequest(request)) return NextResponse.next();
+  // Read-only live-auth polling endpoints enforce fail-closed live Postgres
+  // session checks inside their own handlers (and track in-flight requests
+  // themselves). Bypassing proxy session recovery avoids duplicate User PK
+  // queries per poll; on 401/mismatch the client reloads through proxy.ts.
+  if (
+    request.method === "GET" &&
+    (request.nextUrl.pathname === "/api/schedule-fingerprint" ||
+      request.nextUrl.pathname === "/api/session-identity")
+  )
+    return NextResponse.next();
   return withInFlightRequest(async () => {
     const recovery = await recoverInvalidSession(
       request,

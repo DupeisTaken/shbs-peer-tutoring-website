@@ -205,10 +205,10 @@ export function useSchedulePollSync({
       }
     };
 
-    const nextDelayMs = () => {
+    const peekDelayMs = (advance: boolean) => {
       const now = Date.now();
       if (now - lastActivityAtRef.current < USER_IDLE_THRESHOLD_MS) {
-        idleStepRef.current = 0;
+        if (advance) idleStepRef.current = 0;
         return SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS;
       }
       const steps = [
@@ -216,16 +216,30 @@ export function useSchedulePollSync({
         SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
       ];
       const idx = Math.min(idleStepRef.current, steps.length - 1);
-      idleStepRef.current = Math.min(idleStepRef.current + 1, steps.length - 1);
+      if (advance) {
+        idleStepRef.current = Math.min(idleStepRef.current + 1, steps.length - 1);
+      }
       return steps[idx]!;
+    };
+
+    const emitIdentityVerified = (nextPollDelayMs: number) => {
+      const deferMs = Math.min(
+        Math.max(nextPollDelayMs + 15_000, SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS),
+        SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS + 15_000,
+      );
+      window.dispatchEvent(
+        new CustomEvent("session-identity-verified", { detail: { deferMs } }),
+      );
     };
 
     const scheduleNext = () => {
       clearTimeout(timer);
-      if (disposed || document.visibilityState === "hidden") return;
+      if (disposed || document.visibilityState === "hidden") return 0;
+      const delay = peekDelayMs(true);
       timer = setTimeout(() => {
         void pollNow();
-      }, nextDelayMs());
+      }, delay);
+      return delay;
     };
 
     const pollNow = async (force = false) => {
@@ -239,11 +253,13 @@ export function useSchedulePollSync({
         lastPollAtRef.current > 0 &&
         now - lastPollAtRef.current < SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS * 0.8
       ) {
-        scheduleNext();
+        const nextDelay = scheduleNext();
+        if (nextDelay > 0) emitIdentityVerified(nextDelay);
         return;
       }
       inFlightRef.current = true;
       controller = new AbortController();
+      let verifiedLive = false;
       try {
         const response = await fetch(url, {
           cache: "no-store",
@@ -259,7 +275,7 @@ export function useSchedulePollSync({
         }
         if (response.status === 304) {
           lastPollAtRef.current = Date.now();
-          window.dispatchEvent(new Event("session-identity-verified"));
+          verifiedLive = true;
           if (channel && previousRef.current) {
             try {
               const payload: BroadcastPayload = {
@@ -282,7 +298,7 @@ export function useSchedulePollSync({
         const etag = response.headers?.get?.("etag") ?? null;
         if (etag) etagRef.current = etag;
         lastPollAtRef.current = Date.now();
-        window.dispatchEvent(new Event("session-identity-verified"));
+        verifiedLive = true;
         applyFingerprint(parsed);
         if (channel) {
           try {
@@ -302,7 +318,12 @@ export function useSchedulePollSync({
         // Ignore transient network errors; next scheduled tick retries cleanly.
       } finally {
         inFlightRef.current = false;
-        scheduleNext();
+        const nextDelay = scheduleNext();
+        if (verifiedLive) {
+          emitIdentityVerified(
+            nextDelay > 0 ? nextDelay : peekDelayMs(false),
+          );
+        }
       }
     };
 
@@ -316,9 +337,11 @@ export function useSchedulePollSync({
             lastPollAtRef.current = msg.at;
           }
           if (msg.etag) etagRef.current = msg.etag;
-          window.dispatchEvent(new Event("session-identity-verified"));
           applyFingerprint(msg.fp);
-          scheduleNext();
+          const nextDelay = scheduleNext();
+          emitIdentityVerified(
+            nextDelay > 0 ? nextDelay : peekDelayMs(false),
+          );
         };
       } catch {
         channel = null;
