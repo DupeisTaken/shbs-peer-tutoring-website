@@ -978,7 +978,7 @@
       "available": "空き時間：{list}",
       "reach": "連絡先：{contact}",
       "signed": "署名：✓ {name}",
-      "notSigned": "署名：— 未署名",
+      "notSigned": "未署名",
       "banFlag": "再登録の可能性",
       "banFlagTitle": "今四半期に削除された生徒と一致（{fields}）。割り当て前に確認してください。",
       "banField": {
@@ -1521,7 +1521,7 @@
         "OPT_OUT": "離脱",
         "REENTRY": "復帰"
       },
-      "cooldownDone": "クールダウン終了 — 承認可能です",
+      "cooldownDone": "承認可能",
       "cooldownUntil": "{date}以降に承認可能",
       "affected": "{count} 名の生徒が影響を受けます",
       "notYet": "1週間のクールダウンがまだ終了していません。",
@@ -2972,7 +2972,7 @@
       "mustRead": "同意する前にポリシーを最後まで開いてお読みください。",
       "scrollPrompt": "続けるには最後までスクロールしてください。",
       "readPrompt": "最後まで到達しました。",
-      "done": "完了 — 読みました",
+      "done": "読みました",
       "close": "閉じる"
     },
     "crewSignup": {
@@ -3786,8 +3786,8 @@
     "effects": {
       "PENDING": "未適用 — 権限のある審査者待ちです。",
       "APPROVED": "承認時に適用済みです。以下の値はその申請内容を示しており、その後本番記録が変更されている場合があります。",
-      "REJECTED": "未適用 — フィードバック付きで却下されました。",
-      "CANCELLED": "未適用 — 申請者により取り下げられました。"
+      "REJECTED": "未適用。",
+      "CANCELLED": "未適用。"
     },
     "review": {
       "affected": "対象の記録",
@@ -5486,7 +5486,7 @@
     "unavailableCourse": "この科目またはレベルはアーカイブ済みのため割り当てできません。",
     "choose": "チューターを選択",
     "qualified": "この科目の資格あり",
-    "unqualified": "未資格 — 確認が必要",
+    "unqualified": "未資格",
     "groupHelp": "承認済み資格を持つチューターが先に表示されます。他のチューターには明示的な例外確認が必要です。",
     "noneQualified": "この科目の承認済み資格を持つチューターがいません。確認の上で別のチューターを選択できます。",
     "chooseCourse": "科目を選択するとチューターの資格が表示されます。",
@@ -7448,7 +7448,7 @@
     "needsRoomReservations": "教室が必要（{count}件の予約）"
   },
   "tutorUpcoming": {
-    "interviewsTitle": "今後7日間の面接",
+    "interviewsTitle": "今後の面接",
     "interviewsHelp": "{timeZone} の今日から6日後までに予定された面接です。詳細の確認や変更は面接の手続きから行ってください。",
     "interviewsEmpty": "この期間に予定された面接はありません。",
     "unresolved": "{count} 件の定期枠は、タイムゾーンの変更で現地時刻が存在しないか重複するため、時間の確認が必要です。",
@@ -7459,7 +7459,7 @@
     "interviews": "面接",
     "help": "{timeZone}での今日と今後 6 日間を表示します。現在の活動期間で確定した予定のみが対象です。カレンダーのお知らせによって定期セッションが取り消されることはありません。この表示では出席の記録や教室の予約は行いません。",
     "detailsFor": "{name} の手続きを表示",
-    "title": "今後の予定 — 7 日間",
+    "title": "今後の予定",
     "session": "確定済みの定期セッション",
     "loading": "{source}を読み込み中…",
     "denied": "{source}にアクセスできません。保持されている情報は非表示になっています。",
@@ -8408,8 +8408,8 @@
     "notScheduledBadge": "未予約",
     "dueBadge": "実行予定時刻到達",
     "retryingBadge": "再試行中（{attempts}/5）",
-    "statusReady": "予約済み — 自動実行されます",
-    "statusDue": "予定時刻に到達 — 間もなく実行",
+    "statusReady": "予約済み",
+    "statusDue": "予定時刻に到達",
     "statusRetrying": "自動更新を再試行中（{attempts}/5回目）",
     "statusPaused": "自動実行されません",
     "statusReadyHelp": "期、募集開始設定、予定機能、タイムゾーン、代表承認が変更されない限り、時刻到達時に自動実行されます（30秒ごとに確認、復旧時キャッチアップあり）。",

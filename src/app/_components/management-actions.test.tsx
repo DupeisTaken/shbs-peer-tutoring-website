@@ -953,8 +953,8 @@ it.each(["APPROVED", "REJECTED", "CANCELLED"])(
         state === "APPROVED"
           ? /Applied when approved/
           : state === "REJECTED"
-            ? /Not applied — rejected/
-            : /Not applied — withdrawn/,
+            ? en.approvals.effects.REJECTED
+            : en.approvals.effects.CANCELLED,
       ),
     ).toBeTruthy();
     expect(
