@@ -13,7 +13,14 @@ vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 import { SignInForm } from "./sign-in-form";
 afterEach(cleanup);
 
-it("keeps password submit enabled for browser autofill and omits hidden userId/email on the 2FA step", async () => {
+function fillCredentials(container: HTMLElement) {
+  const idInput = container.querySelector<HTMLInputElement>("[name=identifier]")!;
+  const pwInput = container.querySelector<HTMLInputElement>("[name=password]")!;
+  idInput.value = "student@example.test";
+  pwInput.value = "Password123!";
+}
+
+it("keeps password submit enabled for browser autofill, highlights empty fields on submit, and omits hidden userId/email on the 2FA step", async () => {
   const destination = "/admin/approvals?request=one#details";
   mockAction
     .mockResolvedValueOnce({
@@ -34,6 +41,18 @@ it("keeps password submit enabled for browser autofill and omits hidden userId/e
   expect(
     container.querySelector<HTMLInputElement>("[name=callbackUrl]")?.value,
   ).toBe(destination);
+  // Submitting blank credentials highlights both fields instead of dispatching.
+  fireEvent.submit(container.querySelector("form")!);
+  expect(
+    container.querySelector("[name=identifier]")?.getAttribute("aria-invalid"),
+  ).toBe("true");
+  expect(
+    container.querySelector("[name=password]")?.getAttribute("aria-invalid"),
+  ).toBe("true");
+  expect(mockAction).not.toHaveBeenCalled();
+
+  // Autofilled DOM values submit cleanly without requiring synthetic onChange.
+  fillCredentials(container);
   fireEvent.submit(container.querySelector("form")!);
   await screen.findByText("twoFactor.title");
   expect(container.querySelector("[name=userId]")).toBeNull();
@@ -41,6 +60,7 @@ it("keeps password submit enabled for browser autofill and omits hidden userId/e
   expect(
     container.querySelector<HTMLInputElement>("[name=callbackUrl]")?.value,
   ).toBe(destination);
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "1234" } });
   fireEvent.submit(container.querySelector("form")!);
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toBe("Invalid code"),
@@ -70,6 +90,7 @@ it("offers Resend Code with cooldown feedback and disables when resends are exha
       resendToken: 1,
     });
   const { container } = render(<SignInForm />);
+  fillCredentials(container);
   fireEvent.submit(container.querySelector("form")!);
   await screen.findByText("twoFactor.title");
   const resendBtn = screen.getByRole<HTMLButtonElement>("button", {
@@ -91,7 +112,7 @@ it.each([
   ["typed", "00-12", "0012"],
   ["typed", "ab1od", "AB10D"],
   ["pasted", " 00-12 ", "0012"],
-])("enables email verification for %s normalized code %s", async (method, raw, expected) => {
+])("keeps Verify enabled, highlights invalid codes, and accepts %s normalized code %s", async (method, raw, expected) => {
   mockAction.mockReset();
   mockAction.mockResolvedValueOnce({
     step: "code",
@@ -99,19 +120,23 @@ it.each([
     resendsRemaining: 3,
   });
   const { container } = render(<SignInForm />);
+  fillCredentials(container);
   fireEvent.submit(container.querySelector("form")!);
   await screen.findByText("twoFactor.title");
   const input = screen.getByRole<HTMLInputElement>("textbox");
   const verify = screen.getByRole<HTMLButtonElement>("button", {
     name: "twoFactor.verify",
   });
-  expect(verify.disabled).toBe(true);
+  expect(verify.disabled).toBe(false);
+  fireEvent.submit(verify.closest("form")!);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(mockAction).toHaveBeenCalledTimes(1);
   if (method === "pasted")
     fireEvent.paste(input, { clipboardData: { getData: () => raw } });
   else
     fireEvent.change(input, { target: { value: raw } });
   expect(input.value).toBe(expected);
-  expect(verify.disabled).toBe(false);
+  expect(input.getAttribute("aria-invalid")).toBe("false");
   fireEvent.change(input, { target: { value: "00" } });
-  expect(verify.disabled).toBe(true);
+  expect(input.getAttribute("aria-invalid")).toBe("true");
 });

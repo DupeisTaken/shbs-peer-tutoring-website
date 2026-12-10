@@ -10,12 +10,20 @@ import {
   policySnapshotDocuments,
 } from "~/lib/policy-evidence";
 import { formatWeekday, minToHm } from "~/lib/time";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
 import { nameDraft } from "~/lib/person-name";
 import { participantNameLabel } from "~/app/_components/participant-name";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
 import { SignupError } from "~/app/_components/signup-error";
 import { AcademicError } from "~/app/_components/academic-error";
@@ -191,13 +199,28 @@ function InvitationRedemptionFlow({
   const t = useTranslations("accountInvitation");
   const survey = useTranslations("survey");
   const participantText = useTranslations("participantNames");
+  const validationText = useTranslations("formValidation");
   const utils = api.useUtils();
   const policy = useProfilePolicy();
+  const {
+    containerRef: reviewFormRef,
+    attempted: reviewAttempted,
+    markAttempted: markReviewAttempted,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: verifyFormRef,
+    attempted: verifyAttempted,
+    markAttempted: markVerifyAttempted,
+  } = useFormValidation<HTMLFormElement>();
   const [email, setEmail] = useState(initialEmail);
   const [code, setCode] = useState("");
   const [proof, setProof] = useState(initialProof);
   const [names, setNames] = useState(() => nameDraft());
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const {
+    ready: namePolicyReady,
+    states: nameFieldStates,
+    observe: observeNamePolicy,
+  } = useNameFieldPresentation();
   const [grade, setGrade] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -357,6 +380,25 @@ function InvitationRedemptionFlow({
     ["TUTOR", "CREW", "ADMIN", "COORDINATOR"].includes(info.kind),
   );
   const previewFailed = Boolean(info && reviewError);
+  const reviewSystemBlocked =
+    busy ||
+    previewFailed ||
+    (editableIdentity && !namePolicyReady) ||
+    Boolean(editableIdentity && (policy.isLoading || policy.error));
+  const namesInvalid =
+    editableIdentity &&
+    hasPersonNameErrors(names, nameFieldStates, {
+      legacyName: info?.legacyName,
+    });
+  const passwordInvalid = Boolean(info?.needsPassword && password.length < 8);
+  const confirmInvalid = Boolean(
+    info?.needsPassword && (!confirm || password !== confirm),
+  );
+  const reviewedInvalid = !reviewed;
+  const reviewHasIssues =
+    namesInvalid || passwordInvalid || confirmInvalid || reviewedInvalid;
+  const verifyEmailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const verifyCodeInvalid = !code.trim();
   return (
     <div className="space-y-5">
       {!saved && info?.signupRequest ? (
@@ -414,19 +456,16 @@ function InvitationRedemptionFlow({
         </section>
       ) : info ? (
         <form
+          ref={reviewFormRef}
+          noValidate
           className="space-y-5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (
-              busy ||
-              previewFailed ||
-              admitted.current ||
-              !reviewed ||
-              (editableIdentity && !namePolicyReady) ||
-              (editableIdentity && (policy.isLoading || policy.error)) ||
-              (info.needsPassword && password !== confirm)
-            )
+            if (reviewSystemBlocked || admitted.current) return;
+            if (reviewHasIssues) {
+              markReviewAttempted();
               return;
+            }
             admitted.current = true;
             complete.mutate({
               invitationId,
@@ -504,7 +543,7 @@ function InvitationRedemptionFlow({
                       onRetry={() => void policy.refetch()}
                     />
                     <PersonNameFields
-                      onPolicyAvailabilityChange={setNamePolicyReady}
+                      onPolicyAvailabilityChange={observeNamePolicy}
                       accountType={
                         info.kind === "CREW"
                           ? "CREW"
@@ -517,6 +556,7 @@ function InvitationRedemptionFlow({
                       value={names}
                       onChange={setNames}
                       legacyName={info.legacyName}
+                      showValidation={reviewAttempted}
                     />
                     {!info.existing && (
                       <label className="block">
@@ -547,9 +587,24 @@ function InvitationRedemptionFlow({
                         required
                         minLength={8}
                         maxLength={200}
+                        aria-invalid={
+                          reviewAttempted && passwordInvalid ? true : undefined
+                        }
+                        aria-describedby={
+                          reviewAttempted && passwordInvalid
+                            ? "invitation-password-error"
+                            : undefined
+                        }
                         value={password}
                         onChange={(event) => setPassword(event.target.value)}
                       />
+                      <FieldError id="invitation-password-error">
+                        {reviewAttempted && passwordInvalid
+                          ? password.length === 0
+                            ? validationText("enterPassword")
+                            : validationText("passwordMinLength", { min: 8 })
+                          : null}
+                      </FieldError>
                     </label>
                     <label className="block">
                       <span className="label">
@@ -563,43 +618,85 @@ function InvitationRedemptionFlow({
                         required
                         minLength={8}
                         maxLength={200}
+                        aria-invalid={
+                          (confirm && password !== confirm) ||
+                          (reviewAttempted && confirmInvalid)
+                            ? true
+                            : undefined
+                        }
+                        aria-describedby={
+                          (confirm && password !== confirm) ||
+                          (reviewAttempted && confirmInvalid)
+                            ? "invitation-confirm-error"
+                            : undefined
+                        }
                         value={confirm}
                         onChange={(event) => setConfirm(event.target.value)}
                       />
+                      {((confirm && password !== confirm) ||
+                        (reviewAttempted && confirmInvalid)) && (
+                        <FieldError id="invitation-confirm-error">
+                          {!confirm
+                            ? validationText("enterPassword")
+                            : t("mismatch")}
+                        </FieldError>
+                      )}
                     </label>
-                    {confirm && password !== confirm && (
-                      <p role="alert" className="text-sm text-red-700">
-                        {t("mismatch")}
-                      </p>
-                    )}
                   </div>
                 )}
                 {!(info.kind === "LOGIN" && !info.needsPassword) && (
                   <>
-                    <label className="flex min-h-11 items-start gap-3 text-sm leading-6">
-                      <input
-                        className="mt-1.5"
-                        type="checkbox"
-                        required
-                        checked={reviewed}
-                        onChange={(event) => setReviewed(event.target.checked)}
-                      />
-                      {t(
-                        info.kind === "LOGIN" ? "reviewLogin" : "reviewAccess",
-                      )}
-                    </label>
+                    <div
+                      data-invalid={
+                        reviewAttempted && reviewedInvalid ? "true" : undefined
+                      }
+                      className={
+                        reviewAttempted && reviewedInvalid
+                          ? "field-group-invalid"
+                          : undefined
+                      }
+                    >
+                      <label className="flex min-h-11 items-start gap-3 text-sm leading-6">
+                        <input
+                          className="mt-1.5"
+                          type="checkbox"
+                          required
+                          aria-invalid={
+                            reviewAttempted && reviewedInvalid
+                              ? true
+                              : undefined
+                          }
+                          aria-describedby={
+                            reviewAttempted && reviewedInvalid
+                              ? "invitation-review-error"
+                              : undefined
+                          }
+                          checked={reviewed}
+                          onChange={(event) =>
+                            setReviewed(event.target.checked)
+                          }
+                        />
+                        {t(
+                          info.kind === "LOGIN"
+                            ? "reviewLogin"
+                            : "reviewAccess",
+                        )}
+                      </label>
+                      <FieldError id="invitation-review-error">
+                        {reviewAttempted && reviewedInvalid
+                          ? validationText("confirmReview")
+                          : null}
+                      </FieldError>
+                    </div>
                     <FormActions>
                       <Button
                         type="submit"
                         disabled={
-                          !reviewed ||
                           (editableIdentity && !namePolicyReady) ||
                           Boolean(
                             editableIdentity &&
-                            (policy.isLoading || policy.error),
-                          ) ||
-                          (info.needsPassword &&
-                            (!password || password !== confirm))
+                              (policy.isLoading || policy.error),
+                          )
                         }
                       >
                         {t("accept")}
@@ -630,9 +727,15 @@ function InvitationRedemptionFlow({
         </form>
       ) : (
         <form
+          ref={verifyFormRef}
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             if (busy || verifying.current) return;
+            if (verifyEmailInvalid || verifyCodeInvalid) {
+              markVerifyAttempted();
+              return;
+            }
             verifying.current = true;
             verify.mutate({ invitationId, email, code });
           }}
@@ -654,19 +757,48 @@ function InvitationRedemptionFlow({
                 autoComplete="email"
                 required
                 maxLength={254}
+                aria-invalid={
+                  verifyAttempted && verifyEmailInvalid ? true : undefined
+                }
+                aria-describedby={
+                  verifyAttempted && verifyEmailInvalid
+                    ? "invitation-verify-email-error"
+                    : undefined
+                }
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
               />
+              <FieldError id="invitation-verify-email-error">
+                {verifyAttempted && verifyEmailInvalid
+                  ? validationText("enterValidEmail")
+                  : null}
+              </FieldError>
             </label>
-            <CodeInput
-              purpose="email"
-              value={code}
-              onValueChange={setCode}
-              aria-invalid={Boolean(error)}
-              aria-describedby={
-                error ? "invitation-redemption-error" : undefined
-              }
-            />
+            <div>
+              <CodeInput
+                purpose="email"
+                value={code}
+                onValueChange={setCode}
+                aria-invalid={
+                  Boolean(error) || (verifyAttempted && verifyCodeInvalid)
+                }
+                aria-describedby={
+                  [
+                    error ? "invitation-redemption-error" : null,
+                    verifyAttempted && verifyCodeInvalid
+                      ? "invitation-verify-code-error"
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+              />
+              <FieldError id="invitation-verify-code-error">
+                {verifyAttempted && verifyCodeInvalid
+                  ? validationText("enterCode")
+                  : null}
+              </FieldError>
+            </div>
             <FormActions>
               <Button type="submit">{t("verify")}</Button>
               {onBack ? (

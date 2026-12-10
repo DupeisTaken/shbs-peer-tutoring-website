@@ -217,7 +217,9 @@ describe("shared .select and .popover-surface styles", () => {
     expect(
       invalidRules.some((r) =>
         r.decls.some(
-          (d) => d.prop === "border-color" && d.value === "var(--color-red-500)",
+          (d) =>
+            d.prop === "border-color" &&
+            d.value.includes("var(--color-red-600)"),
         ),
       ),
     ).toBe(true);

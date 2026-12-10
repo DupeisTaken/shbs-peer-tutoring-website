@@ -18,6 +18,7 @@ import { api } from "~/trpc/react";
 import { TimedActionDialog } from "./timed-action-dialog";
 import { CurrentPolicyDialog } from "./current-policy-dialog";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { useSessionAccessDenied } from "./session-view-state";
 
@@ -45,9 +46,13 @@ export function PolicyConsent({
   const recovery = useTranslations("workflow");
   const participantRecovery = useTranslations("participantRecovery");
   const planning = useTranslations("sessionPlanning");
+  const validationText = useTranslations("formValidation");
   const locale = useLocale();
   const headingId = useId();
   const errorId = useId();
+  const signatureErrorId = useId();
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const queryClient = useContext(QueryClientContext);
   const [accessDenied, setAccessDenied] = useState(false);
   const [signature, setSignature] = useState("");
@@ -373,17 +378,17 @@ export function PolicyConsent({
         <Markdown>{document.body}</Markdown>
       </article>
       <form
+        ref={containerRef}
+        noValidate
         aria-busy={save.isPending || retryingRefresh}
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (
-            submitting.current ||
-            save.isPending ||
-            alreadyAccepted ||
-            !trimmedSignature
-          )
+          if (submitting.current || save.isPending || alreadyAccepted) return;
+          if (!trimmedSignature) {
+            markAttempted();
             return;
+          }
           if (slug === "tutee-policy") {
             save.reset?.();
             setConfirming(true);
@@ -405,18 +410,34 @@ export function PolicyConsent({
             maxLength={120}
             value={signature}
             disabled={save.isPending || alreadyAccepted}
-            aria-invalid={Boolean(save.error && !confirming) || undefined}
-            aria-describedby={save.error && !confirming ? errorId : undefined}
+            aria-invalid={
+              Boolean(save.error && !confirming) ||
+              (attempted && !trimmedSignature) ||
+              undefined
+            }
+            aria-describedby={
+              [
+                save.error && !confirming ? errorId : null,
+                attempted && !trimmedSignature ? signatureErrorId : null,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             onChange={(e) => {
               setSignature(e.target.value);
               if (save.error) save.reset?.();
             }}
           />
+          <FieldError id={signatureErrorId}>
+            {attempted && !trimmedSignature
+              ? validationText("enterSignature")
+              : null}
+          </FieldError>
         </label>
         <Button
           type="submit"
           variant="primary"
-          disabled={save.isPending || alreadyAccepted || !trimmedSignature}
+          disabled={save.isPending || alreadyAccepted}
         >
           {t("accept")}
         </Button>

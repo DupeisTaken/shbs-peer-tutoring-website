@@ -222,9 +222,13 @@ it("leaves a locally invalid draft editable without consuming submission admissi
   });
   await submit();
   expect(transport.requests).toHaveLength(0);
-  expect(screen.getByRole("alert").textContent).toContain(
-    "tutor.attendance.errors.absenceReason",
-  );
+  expect(
+    screen
+      .getAllByRole("alert")
+      .some((el) =>
+        el.textContent?.includes("tutor.attendance.errors.absenceReason"),
+      ),
+  ).toBe(true);
   fireEvent.change(
     screen.getByLabelText(/tutor\.attendance\.tutorAbsentReason/),
     {
@@ -330,17 +334,19 @@ it("shows ratingsRequired when a held session has unchecked ratings and re-shows
   });
   await submit();
   expect(transport.requests).toHaveLength(0);
-  expect(screen.getByRole("alert").textContent).toContain(
-    "tutor.attendance.errors.ratingsRequired",
-  );
+  expect(
+    screen.getByText("tutor.attendance.errors.ratingsRequired"),
+  ).toBeTruthy();
   // Dismiss the validation toast, then submit again with the same missing ratings.
   fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen.queryByText("tutor.attendance.errors.ratingsRequired"),
+  ).toBeNull();
   await submit();
   expect(transport.requests).toHaveLength(0);
-  expect(screen.getByRole("alert").textContent).toContain(
-    "tutor.attendance.errors.ratingsRequired",
-  );
+  expect(
+    screen.getByText("tutor.attendance.errors.ratingsRequired"),
+  ).toBeTruthy();
 });
 
 it("rejects non-increasing start/end times client-side including 00:00-00:00", async () => {
