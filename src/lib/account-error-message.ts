@@ -4057,6 +4057,15 @@ const ACCOUNT_ERRORS: Record<string, AccountErrorEntry> = {
     el: "Η γλώσσα δεν βρέθηκε.",
     de: "Sprache nicht gefunden.",
   },
+  "This language code is not a valid locale and can't be enabled.": {
+    zh: "该语言代码不是有效的区域设置代码，无法启用。",
+    es: "Este código de idioma no es una configuración regional válida y no se puede habilitar.",
+    fr: "Ce code de langue n'est pas un identifiant de locale valide et ne peut pas être activé.",
+    ja: "この言語コードは有効なロケールではないため有効化できません。",
+    ko: "이 언어 코드는 유효한 로캘이 아니므로 활성화할 수 없습니다.",
+    el: "Αυτός ο κωδικός γλώσσας δεν είναι έγκυρο τοπικό πρότυπο και δεν μπορεί να ενεργοποιηθεί.",
+    de: "Dieser Sprachcode ist kein gültiges Gebietsschema und kann nicht aktiviert werden.",
+  },
   "Duplicate language codes are not allowed.": {
     zh: "不允许重复的语言代码。",
     es: "No se permiten códigos de idioma duplicados.",

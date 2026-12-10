@@ -1231,12 +1231,22 @@ export async function proposalTargets(
   }
   if (operation === "i18n.setLanguageEnabled") {
     const code = z.string().parse(fields.code);
-    const { DEFAULT_LOCALE, isDefaultEnabledLocale, isLocale } =
-      await import("~/i18n/config");
+    const {
+      DEFAULT_LOCALE,
+      isDefaultEnabledLocale,
+      isLocale,
+      isValidIntlLocale,
+    } = await import("~/i18n/config");
     if (code === DEFAULT_LOCALE && fields.enabled === false) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "English is the required fallback and can't be hidden.",
+      });
+    }
+    if (fields.enabled === true && !isValidIntlLocale(code)) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "This language code is not a valid locale and can't be enabled.",
       });
     }
     await lockUsernameNamespace(client);

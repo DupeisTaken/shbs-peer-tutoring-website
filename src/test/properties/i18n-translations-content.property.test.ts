@@ -4,13 +4,17 @@ import type { Session } from "next-auth";
 import { TRPCError } from "@trpc/server";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CUSTOM_LOCALE_CODE_PATTERN,
   DEFAULT_ENABLED_LOCALES,
   DEFAULT_LOCALE,
   LOCALE_LABELS,
   LOCALES,
   isDefaultEnabledLocale,
   isLocale,
+  isValidCustomLocaleCode,
+  isValidIntlLocale,
   localeDirection,
+  resolveActiveLocale,
 } from "~/i18n/config";
 import {
   getMessageFallback,
@@ -306,6 +310,157 @@ describe("i18n config, RTL direction, fallback, language merging, override cache
             if (expectedDefault) {
               expect(isLocale(candidate)).toBe(true);
             }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isValidIntlLocale, isValidCustomLocaleCode, and resolveActiveLocale prevent Intl RangeError crashes (#973)", () => {
+    const digitCharArb = fc.constantFrom(..."0123456789".split(""));
+    const alphaCharArb = fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz".split(""));
+    const alnumCharArb = fc.constantFrom(
+      ..."abcdefghijklmnopqrstuvwxyz0123456789".split(""),
+    );
+
+    // Valid custom BCP-47 tags matching CUSTOM_LOCALE_CODE_PATTERN
+    const validPrimaryArb = lowerAlphaArb(2, 3);
+    const validRegionAlphaArb = lowerAlphaArb(2, 2);
+    const validRegionNumArb = fc.string({
+      unit: digitCharArb,
+      minLength: 3,
+      maxLength: 3,
+    });
+    const validScriptArb = lowerAlphaArb(4, 4);
+    const validVariantArb = fc.oneof(
+      fc
+        .tuple(
+          digitCharArb,
+          fc.string({ unit: alnumCharArb, minLength: 3, maxLength: 3 }),
+        )
+        .map(([d, rest]) => `${d}${rest}`),
+      fc.string({ unit: alnumCharArb, minLength: 5, maxLength: 8 }),
+    );
+    const validCustomCodeArb = fc.oneof(
+      validPrimaryArb,
+      fc
+        .tuple(
+          validPrimaryArb,
+          fc.oneof(
+            validRegionAlphaArb,
+            validRegionNumArb,
+            validScriptArb,
+            validVariantArb,
+          ),
+        )
+        .map(([primary, subtag]) => `${primary}-${subtag}`),
+      fc.constantFrom("pt-br", "zh-hans", "es-419", "zz", "zx", "qaa"),
+    );
+
+    // Regex-matching codes that are NOT structurally valid in Intl (e.g. en-1a, xx-00, en-abc, en-a123)
+    const regexValidButIntlInvalidSubtagArb = fc.oneof(
+      // 2-char containing at least one digit (e.g. 1a, 00, a9)
+      fc
+        .tuple(alnumCharArb, alnumCharArb)
+        .filter(([a, b]) => /\d/.test(a) || /\d/.test(b))
+        .map(([a, b]) => `${a}${b}`),
+      // 3-char containing at least one letter (neither 2-letter region nor 3-digit UN M.49)
+      fc
+        .tuple(alnumCharArb, alnumCharArb, alnumCharArb)
+        .filter(([a, b, c]) => /[a-z]/.test(a + b + c))
+        .map(([a, b, c]) => `${a}${b}${c}`),
+      // 4-char starting with a letter and containing at least one digit (neither 4-alpha script nor digit+3 variant)
+      fc
+        .tuple(
+          alphaCharArb,
+          fc.string({ unit: alnumCharArb, minLength: 3, maxLength: 3 }),
+        )
+        .filter(([, tail]) => /\d/.test(tail))
+        .map(([head, tail]) => `${head}${tail}`),
+    );
+    const regexValidButIntlInvalidCodeArb = fc.oneof(
+      fc.constantFrom("en-1a", "xx-00", "en-12", "en-abc", "zh-yue", "en-a123"),
+      fc
+        .tuple(validPrimaryArb, regexValidButIntlInvalidSubtagArb)
+        .map(([primary, badSubtag]) => `${primary}-${badSubtag}`),
+    );
+
+    // Every built-in locale is accepted and safe in Intl
+    for (const loc of LOCALES) {
+      expect(isValidIntlLocale(loc)).toBe(true);
+      expect(isValidCustomLocaleCode(loc)).toBe(true);
+    }
+
+    // Valid custom tags are accepted case-insensitively and never throw in Intl formatters
+    fc.assert(
+      fc.property(
+        validCustomCodeArb,
+        fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }),
+        (code, bits) => {
+          const mixed = randomizeCase(code, bits);
+          expect(CUSTOM_LOCALE_CODE_PATTERN.test(mixed)).toBe(true);
+          expect(isValidIntlLocale(mixed)).toBe(true);
+          expect(isValidCustomLocaleCode(` ${mixed} `)).toBe(true);
+          const stored = mixed.toLowerCase();
+          expect(() => new Intl.DateTimeFormat(stored)).not.toThrow();
+          expect(() => new Intl.NumberFormat(stored)).not.toThrow();
+          expect(() => new Intl.PluralRules(stored)).not.toThrow();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Codes matching the old regex but invalid in BCP-47 / Intl are strictly rejected
+    fc.assert(
+      fc.property(
+        regexValidButIntlInvalidCodeArb,
+        fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }),
+        (badCode, bits) => {
+          const mixed = randomizeCase(badCode, bits);
+          expect(CUSTOM_LOCALE_CODE_PATTERN.test(mixed)).toBe(true);
+          expect(isValidIntlLocale(mixed)).toBe(false);
+          expect(isValidCustomLocaleCode(mixed)).toBe(false);
+          expect(() => new Intl.DateTimeFormat(mixed.toLowerCase())).toThrow(
+            RangeError,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // resolveActiveLocale ALWAYS yields an Intl-valid locale, falling back to DEFAULT_LOCALE
+    // even when a legacy invalid language code is present in the enabled set
+    fc.assert(
+      fc.property(
+        fc.option(
+          fc.oneof(
+            validCustomCodeArb,
+            regexValidButIntlInvalidCodeArb,
+            localeArb,
+            prototypeKeyArb,
+            fc.string({ maxLength: 16 }),
+          ),
+          { nil: undefined },
+        ),
+        fc.array(
+          fc.oneof(validCustomCodeArb, regexValidButIntlInvalidCodeArb, localeArb),
+          { maxLength: 8 },
+        ),
+        (requested, enabledList) => {
+          const enabled = new Set<string>([DEFAULT_LOCALE, ...enabledList]);
+          const resolved = resolveActiveLocale(requested, enabled);
+          expect(isValidIntlLocale(resolved)).toBe(true);
+          expect(() => new Intl.DateTimeFormat(resolved)).not.toThrow();
+          expect(() => new Intl.NumberFormat(resolved)).not.toThrow();
+          if (
+            requested !== undefined &&
+            enabled.has(requested) &&
+            isValidIntlLocale(requested)
+          ) {
+            expect(resolved).toBe(requested);
+          } else {
+            expect(resolved).toBe(DEFAULT_LOCALE);
           }
         },
       ),
