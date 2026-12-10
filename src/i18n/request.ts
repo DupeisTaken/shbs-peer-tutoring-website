@@ -9,7 +9,12 @@ import {
   setCachedMessageOverrides,
   type MessageOverrideRow,
 } from "~/server/i18n/message-overrides-cache";
-import { DEFAULT_LOCALE, isLocale, type Locale } from "./config";
+import {
+  DEFAULT_LOCALE,
+  isLocale,
+  resolveActiveLocale,
+  type Locale,
+} from "./config";
 import { getMessageFallback, onIntlError } from "./fallback";
 
 /**
@@ -152,10 +157,10 @@ export default getRequestConfig(async () => {
   ]);
   const cookieLocale = store.get(COOKIE)?.value;
 
-  // The active locale must be a known language (built-in or translator-added); else fall back.
+  // The active locale must be a known, Intl-valid language (built-in or translator-added);
+  // invalid legacy DB codes fall back to DEFAULT_LOCALE instead of crashing Intl formatters.
   const known = new Set(languages.map((l) => l.code));
-  const locale: string =
-    cookieLocale && known.has(cookieLocale) ? cookieLocale : DEFAULT_LOCALE;
+  const locale: string = resolveActiveLocale(cookieLocale, known);
 
   // Built-ins load their bundled JSON; added languages use English as the base (then DB overrides).
   const loader = isLocale(locale) ? LOADERS[locale] : LOADERS[DEFAULT_LOCALE];
