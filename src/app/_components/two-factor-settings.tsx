@@ -158,7 +158,7 @@ export function TwoFactorSettings({
   const canEnable = programEnabled && deliveryAvailable;
   const canToggle = enabled === true || canEnable === true;
   const blocked =
-    !hasData || readError || loading || denied || update.isPending || committed;
+    !hasData || readError || refreshing || denied || update.isPending || committed;
   const validationText = useTranslations("formValidation");
   const { containerRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();

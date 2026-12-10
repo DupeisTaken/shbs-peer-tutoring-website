@@ -94,7 +94,7 @@ export function TutorSignupForm() {
   const hasPendingApplication =
     isSignedInReady && signedInAccount.hasPendingApplication;
   const transition = options.data?.transition;
-  const transitionNow = useSignupClock(transition?.serverNow);
+  const transitionNow = useSignupClock(transition?.serverNow, transition);
   const signupView = transition
     ? publicSignupView(transition, transitionNow)
     : null;

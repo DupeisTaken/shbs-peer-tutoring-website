@@ -91,16 +91,21 @@ function TutorProfileForm({
   // Guard the interval before mutation state renders, so one request owns this draft.
   const submitting = useRef(false);
   /** A committed write is never replayed: recovery reads and replaces only this form. */
-  const refreshProfile = async () => {
+  const refreshProfile = async (afterSave = true) => {
     reloadPending.current = true;
     setReloading(true);
     setReloadError(null);
     try {
-      await settleRefreshes([
-        () => invalidateAndReport(utils.admin.tutors),
-        () => invalidateAndReport(utils.admin.tutees),
-        () => invalidateAndReport(utils.admin.accounts),
-      ]);
+      if (afterSave) {
+        await settleRefreshes([
+          () => invalidateAndReport(utils.admin.tutors),
+          () => invalidateAndReport(utils.admin.tutees),
+          () => invalidateAndReport(utils.admin.accounts),
+          ...(utils.admin?.accountAcademics
+            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+            : []),
+        ]);
+      }
       // Account mirrors may advance the fence after the initial roster write.
       const rows = await utils.admin.tutors.fetch(undefined, { staleTime: 0 });
       const latest = rows.find((item) => item.id === row.id);
@@ -123,7 +128,7 @@ function TutorProfileForm({
       committed.current = false;
       return true;
     } catch (error) {
-      setRefreshFailed(true);
+      if (afterSave) setRefreshFailed(true);
       setReloadError(
         error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
       );
@@ -142,10 +147,59 @@ function TutorProfileForm({
       committed.current = true;
       setSaved(true);
       setNeedsRefresh(true);
-      await refreshProfile();
+      await refreshProfile(true);
     },
   });
   const busy = useDialogPending(save.isPending);
+  const isTutorFormClean = () => {
+    const namesClean =
+      names.firstName === originalNames.firstName &&
+      names.lastName === originalNames.lastName &&
+      names.preferredName === originalNames.preferredName &&
+      names.alternativeNames === originalNames.alternativeNames;
+    const initialGrade = row.academicallyGraduated
+      ? GRADUATED_GRADE
+      : (row.gradeLevel?.toString() ?? "");
+    if (!namesClean || grade !== initialGrade) return false;
+    if (!formRef.current) return true;
+    const data = new FormData(formRef.current);
+    const str = (key: string) => {
+      const value = data.get(key);
+      return typeof value === "string" ? value : "";
+    };
+    if (str("email") !== (row.user?.email ?? row.email ?? "")) return false;
+    if (!row.user && str("username") !== (row.username ?? "")) return false;
+    if (str("status") !== row.status) return false;
+    return true;
+  };
+  const syncAfterAcademicSave = async () => {
+    if (
+      busy ||
+      submitting.current ||
+      committed.current ||
+      reloadPending.current ||
+      needsRefresh ||
+      save.error ||
+      !isTutorFormClean() ||
+      !utils.admin?.tutors?.fetch
+    )
+      return;
+    try {
+      const rows = await utils.admin.tutors.fetch(undefined, { staleTime: 0 });
+      const latest = rows.find((item) => item.id === row.id);
+      if (
+        !latest ||
+        submitting.current ||
+        committed.current ||
+        !isTutorFormClean()
+      )
+        return;
+      setRow(latest);
+      setExpectedUpdatedAt(latest.updatedAt);
+    } catch {
+      // Background sync is best-effort; explicit Reload on CONFLICT remains available.
+    }
+  };
   return (
     <>
       <form
@@ -216,11 +270,11 @@ function TutorProfileForm({
           refreshFailed={refreshFailed}
           readOnly={needsRefresh}
           refreshBusy={reloading}
-          refreshError={reloadError}
+          refreshError={saved ? reloadError : null}
           onRefresh={() => {
             if (busy || submitting.current || reloadPending.current) return;
             reloadFocus.beginReload();
-            void refreshProfile().then((refreshed) => {
+            void refreshProfile(true).then((refreshed) => {
               reloadFocus.finishReload(refreshed);
               if (refreshed) save.reset();
             });
@@ -348,11 +402,45 @@ function TutorProfileForm({
               <AcademicError message={save.error.message} />
             </StatusToast>
           )}
+          {save.error?.data?.code === "CONFLICT" && (
+            <div className="sm:col-span-2">
+              <button
+                type="button"
+                className="btn-secondary min-h-11 lg:min-h-10"
+                disabled={busy || reloading}
+                onClick={async () => {
+                  if (
+                    busy ||
+                    submitting.current ||
+                    reloadPending.current ||
+                    committed.current
+                  )
+                    return;
+                  reloadFocus.beginReload();
+                  const succeeded = await refreshProfile(false);
+                  if (succeeded) save.reset();
+                  reloadFocus.finishReload(succeeded);
+                }}
+              >
+                {t("accountProfile.reloadIdentity")}
+              </button>
+            </div>
+          )}
+          {reloadError && !saved && (
+            <StatusToast tone="error" announcement="alert">
+              {reloadError}
+            </StatusToast>
+          )}
         </ProfileEditSection>
       </form>
       {siblingRow.user && (
         <div className="mt-5">
-          <AcademicPanel userId={siblingRow.user.id} canApply={canApply} />
+          <AcademicPanel
+            userId={siblingRow.user.id}
+            canApply={canApply}
+            profileVersion={row.user?.profileVersion}
+            onSaved={() => void syncAfterAcademicSave()}
+          />
         </div>
       )}
       {siblingRow.historicalGrade && (

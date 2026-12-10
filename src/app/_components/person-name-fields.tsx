@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState } from "react";
+import {
+  type ComponentPropsWithoutRef,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useTranslations } from "next-intl";
 import { FieldRequirement } from "./field-requirement";
 import { preservesLegacyName, type PersonNameDraft } from "~/lib/person-name";
@@ -69,6 +76,18 @@ export function hasPersonNameErrors(
       !isLatinPrimaryName(value[key]);
     return invalidLatin;
   });
+}
+
+/** Sync native custom validity via effect so React 19 never detaches/reattaches inline refs on every render. */
+function NameFieldInput({
+  customValidity,
+  ...props
+}: ComponentPropsWithoutRef<"input"> & { customValidity: string }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(customValidity);
+  }, [customValidity]);
+  return <input ref={inputRef} {...props} />;
 }
 
 /** One accessible layout for intake and profile editing; legacy names are shown without guessing a split. */
@@ -161,14 +180,8 @@ export function PersonNameFields({
                 }
               />
             </label>
-            <input
-              ref={(input) => {
-                // Keep native validity in sync even for prefilled drafts and
-                // prop updates. Known Latin-name errors need no server round trip.
-                input?.setCustomValidity(
-                  invalidLatin ? policyText("latinRequired") : "",
-                );
-              }}
+            <NameFieldInput
+              customValidity={invalidLatin ? policyText("latinRequired") : ""}
               id={`${id}-${key}`}
               name={key}
               className="input min-h-11 w-full lg:min-h-10"

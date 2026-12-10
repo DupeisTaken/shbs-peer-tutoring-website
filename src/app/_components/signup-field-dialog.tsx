@@ -124,10 +124,12 @@ export function FieldDialog({
   const approvals = useTranslations("approvals");
   const ref = useRef<HTMLDialogElement>(null);
   const actionRef = useRef(false);
+  const pendingRef = useRef(pending);
   const returnFocusFallbackNow = useRef(returnFocusFallback);
   useLayoutEffect(() => {
+    pendingRef.current = pending;
     returnFocusFallbackNow.current = returnFocusFallback;
-  }, [returnFocusFallback]);
+  }, [pending, returnFocusFallback]);
   const [state, setState] = useState(initial);
   useEffect(() => {
     if (!pending) actionRef.current = false;
@@ -145,6 +147,10 @@ export function FieldDialog({
       ) {
         void Promise.resolve(result).finally(() => {
           actionRef.current = false;
+        });
+      } else {
+        queueMicrotask(() => {
+          if (!pendingRef.current) actionRef.current = false;
         });
       }
     } catch (failure) {

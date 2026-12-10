@@ -108,6 +108,7 @@ function SignupEditorForm({
   const [review, setReview] = useState(false);
   const [approvalId, setApprovalId] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [hasAttempt, setHasAttempt] = useState(false);
   const admitted = useRef(false);
   const attempt = useRef<{ clientKey: string; answers: Answers } | null>(null);
   const busy = useDialogPending(
@@ -136,8 +137,25 @@ function SignupEditorForm({
     });
   }, [revoked, queryClient, managed, requestId]);
 
-  // Seed exactly once. Later adoption is an explicit Reload or completed save refresh.
-  if (!snapshot && query.data && !revoked) {
+  // Seed once fresh data settles; while untouched, adopt background version updates cleanly.
+  const canSeed =
+    !snapshot && query.data && !query.isFetching && !query.error && !revoked;
+  const cleanDrift =
+    !!snapshot &&
+    !!draft &&
+    !!query.data &&
+    !query.isFetching &&
+    !query.error &&
+    !revoked &&
+    query.data.version !== snapshot.version &&
+    !busy &&
+    !hasAttempt &&
+    !review &&
+    !failure &&
+    acceptedVersion === null &&
+    !approvalId &&
+    JSON.stringify(draft) === JSON.stringify(snapshot.answers);
+  if (canSeed || cleanDrift) {
     setSnapshot(query.data);
     setDraft(query.data.answers);
   }
@@ -145,12 +163,14 @@ function SignupEditorForm({
     setSnapshot(fresh);
     setDraft(fresh.answers);
     attempt.current = null;
+    setHasAttempt(false);
     setAcceptedVersion(null);
     setFailure(null);
   };
   const change = (patch: Partial<Answers>) => {
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
     attempt.current = null;
+    setHasAttempt(false);
     setSaved(false);
   };
   const refresh = async (version?: number) => {
@@ -228,10 +248,13 @@ function SignupEditorForm({
     admitted.current = true;
     setWorking(true);
     setFailure(null);
-    attempt.current ??= {
-      clientKey: crypto.randomUUID(),
-      answers: structuredClone(draft),
-    };
+    if (!attempt.current) {
+      attempt.current = {
+        clientKey: crypto.randomUUID(),
+        answers: structuredClone(draft),
+      };
+      setHasAttempt(true);
+    }
     try {
       const input = {
         id: requestId,
@@ -673,9 +696,21 @@ function OwnedSignupAppeal({
   const [accepted, setAccepted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [hasAttempt, setHasAttempt] = useState(false);
   const busy = useDialogPending(working || mutation.isPending);
   const admitted = useRef(false);
   const attempt = useRef<{ reason: string; clientKey: string } | null>(null);
+  if (
+    request.invalidityVersion !== version &&
+    reason === "" &&
+    !hasAttempt &&
+    !accepted &&
+    !failure &&
+    !busy &&
+    !readBlocked
+  ) {
+    setVersion(request.invalidityVersion);
+  }
   const changed = request.invalidityVersion !== version;
   const refresh = async (adoptVersion = false) => {
     if (admitted.current || busy) return;
@@ -687,6 +722,7 @@ function OwnedSignupAppeal({
       if (adoptVersion) {
         setVersion(fresh.data.invalidityVersion);
         attempt.current = null;
+        setHasAttempt(false);
       }
       setRefreshFailed(false);
       setFailure(null);
@@ -715,10 +751,13 @@ function OwnedSignupAppeal({
     admitted.current = true;
     setWorking(true);
     setFailure(null);
-    attempt.current ??= {
-      reason: reason.trim(),
-      clientKey: crypto.randomUUID(),
-    };
+    if (!attempt.current) {
+      attempt.current = {
+        reason: reason.trim(),
+        clientKey: crypto.randomUUID(),
+      };
+      setHasAttempt(true);
+    }
     try {
       await mutation.mutateAsync({
         id: request.id,
@@ -816,6 +855,7 @@ function OwnedSignupAppeal({
                 onChange={(event) => {
                   setReason(event.target.value);
                   attempt.current = null;
+                  setHasAttempt(false);
                 }}
               />
               <FieldError id="owned-signup-appeal-reason-error">

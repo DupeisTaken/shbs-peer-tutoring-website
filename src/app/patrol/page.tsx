@@ -162,10 +162,11 @@ export default function PatrolPage() {
   const optOutAllowed =
     !statusHidden &&
     !draftRevoked &&
+    myStatus.data !== undefined &&
     status === "ACTIVE" &&
     !pending &&
     !myStatus.error &&
-    !myStatus.isFetching &&
+    !myStatus.isError &&
     !membershipBusy;
   const optOutAllowedNow = useRef(false);
   useLayoutEffect(() => {

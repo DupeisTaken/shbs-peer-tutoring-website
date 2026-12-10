@@ -92,7 +92,7 @@ export function ApplicationIdentityCorrection(props: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="section-title">{t("title")}</h3>
         {props.canCorrect && snapshot.eligible && (
-          <Button size="compact" disabled={!!query.error || query.isFetching} onClick={() => { setStarted(true); setOpen(true); }}>
+          <Button size="compact" disabled={!!query.error} onClick={() => { setStarted(true); setOpen(true); }}>
             {t("edit")}
           </Button>
         )}
@@ -126,7 +126,7 @@ export function ApplicationIdentityCorrection(props: Props) {
         )}
       </details>
       {started && (
-        <IdentityCorrectionEditor {...props} initial={snapshot} open={open} onClose={() => setOpen(false)} readFailed={!!query.error} readPending={query.isFetching} />
+        <IdentityCorrectionEditor {...props} initial={snapshot} open={open} onClose={() => setOpen(false)} readFailed={!!query.error} readPending={false} />
       )}
     </section>
   );

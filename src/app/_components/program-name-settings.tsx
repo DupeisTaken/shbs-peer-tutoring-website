@@ -16,7 +16,11 @@ import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { queuedApprovalId } from "~/lib/approval-outcome";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useProgramWriteAdmission } from "./program-write-admission";
 
 export function ProgramNameSettings() {
@@ -171,9 +175,23 @@ function NamePolicyEditor({
   const synchronize = async () => {
     setReading(true);
     try {
-      // Every live reader may materialize a name. Wait for all active cache reads
-      // and report read failures separately from the already accepted policy write.
-      await invalidateAndReport(utils);
+      // Refresh only name-policy and signup/profile readers so unrelated query
+      // errors cannot leave this accepted policy write permanently locked.
+      const targets: (InvalidationTarget | undefined)[] = [
+        utils.program?.nameFieldSettings,
+        utils.program?.nameFieldPolicy,
+        utils.program?.nameFieldsForProfile,
+        utils.tutee?.signupOptions,
+        utils.application?.options,
+        utils.account?.me,
+      ];
+      await settleRefreshes(
+        targets
+          .filter((target): target is InvalidationTarget =>
+            Boolean(target && typeof target.invalidate === "function"),
+          )
+          .map((target) => () => invalidateAndReport(target)),
+      );
       const latest = await utils.program.nameFieldSettings.fetch(undefined, {
         staleTime: 0,
       });

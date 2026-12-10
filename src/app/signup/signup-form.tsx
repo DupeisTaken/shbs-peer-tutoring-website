@@ -111,18 +111,37 @@ export function SignupForm({
     refetchIntervalInBackground: false,
   });
   const transition = options.data?.transition ?? initialTransition;
-  const transitionNow = useSignupClock(transition?.serverNow);
+  const transitionNow = useSignupClock(transition?.serverNow, transition);
   const signupView = transition
     ? publicSignupView(transition, transitionNow)
     : null;
   const transitionText = useTranslations("signupTransition");
   const [draftTerm, setDraftTerm] = useState(transition?.current ?? null);
+  const [draftTermConfirmed, setDraftTermConfirmed] = useState(
+    () =>
+      !!options.isFetchedAfterMount &&
+      !options.isFetching &&
+      !options.isError &&
+      !!transition?.current,
+  );
   const [reviewingPeriod, setReviewingPeriod] = useState(false);
   const [periodReadFailed, setPeriodReadFailed] = useState(false);
-  // Adopt the first usable period once. Later reads must not retarget an existing draft.
-  if (!draftTerm && transition?.current) setDraftTerm(transition.current);
+  // Adopt the first fresh post-mount period once so a stale cached visit never
+  // locks a blank form as "period changed", while later mid-draft changes still prompt review.
+  if (
+    !draftTermConfirmed &&
+    options.isFetchedAfterMount &&
+    !options.isFetching &&
+    !options.isError &&
+    transition?.current
+  ) {
+    setDraftTerm(transition.current);
+    setDraftTermConfirmed(true);
+  }
   const periodChanged =
-    !!draftTerm && draftTerm.termId !== transition?.current?.termId;
+    draftTermConfirmed &&
+    !!draftTerm &&
+    draftTerm.termId !== transition?.current?.termId;
   const { refetch: refetchRecruitment } = options;
   const refreshRecruitment = useCallback(() => {
     void refetchRecruitment();
@@ -408,12 +427,14 @@ export function SignupForm({
     signupBlocked;
   useLayoutEffect(() => {
     submissionAllowed.current =
+      draftTermConfirmed &&
       !!options.isFetchedAfterMount &&
       !options.isFetching &&
       !options.isError &&
       !policy.isError &&
       !readOnly;
   }, [
+    draftTermConfirmed,
     options.isFetchedAfterMount,
     options.isFetching,
     options.isError,
@@ -425,6 +446,7 @@ export function SignupForm({
   const submitting = submit.isPending || submitSignedIn.isPending;
   const systemBlocked =
     (!isSignedInReady && !namePolicyReady) ||
+    !draftTermConfirmed ||
     !options.isFetchedAfterMount ||
     options.isFetching ||
     readOnly ||
@@ -629,6 +651,7 @@ export function SignupForm({
                     throw new Error("read failed");
                   // The explicit review retains answers but makes the new period and consent deliberate.
                   setDraftTerm(latest.data.transition.current);
+                  setDraftTermConfirmed(true);
                   setAgreedRevision(null);
                 } catch {
                   setPeriodReadFailed(true);

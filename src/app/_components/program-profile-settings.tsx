@@ -99,8 +99,14 @@ export function ProfilePolicyEditor({
     onSuccess: async (result) => {
       setExpectedPolicy(result);
       setSaved(true);
-      // Display settings affect every current roster and profile query.
-      await utils.invalidate();
+      // Refresh only profile/signup readers rather than invalidating unrelated editors.
+      await Promise.all([
+        utils.program?.profilePolicy?.invalidate(),
+        utils.program?.profilePolicySettings?.invalidate(),
+        utils.account?.me?.invalidate(),
+        utils.tutee?.signupOptions?.invalidate(),
+        utils.application?.options?.invalidate(),
+      ]);
       router.refresh();
     },
   });

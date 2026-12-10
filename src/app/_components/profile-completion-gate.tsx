@@ -164,6 +164,26 @@ export function ProfileCompletionGate({
     }
   }, [path, search, skipGate, denied, refetch]);
 
+  const [settledUserId, setSettledUserId] = useState<string | null>(null);
+  const data = status.data;
+  const incomplete =
+    !skipGate &&
+    !deferred &&
+    !denied &&
+    !status.error &&
+    !!data &&
+    !data.complete &&
+    data.missing.length > 0;
+  if (!incomplete && settledUserId !== null) {
+    setSettledUserId(null);
+  } else if (
+    incomplete &&
+    !status.isFetching &&
+    settledUserId !== data.userId
+  ) {
+    setSettledUserId(data.userId);
+  }
+
   if (skipGate || deferred || denied) return null;
 
   if (status.error) {
@@ -187,16 +207,24 @@ export function ProfileCompletionGate({
     );
   }
 
-  const data = status.data;
   if (!data || data.complete || data.missing.length === 0) return null;
+  if (settledUserId !== data.userId) return null;
 
-  return <ProfileCompletionDialog key={data.userId} initial={data} />;
+  return (
+    <ProfileCompletionDialog
+      key={data.userId}
+      initial={data}
+      latest={!status.isFetching ? data : undefined}
+    />
+  );
 }
 
 export function ProfileCompletionDialog({
   initial,
+  latest,
 }: {
   initial: CompletionSnapshot;
+  latest?: CompletionSnapshot;
 }) {
   const t = useTranslations("profileCompletion");
   const academicsText = useTranslations("academics");
@@ -328,6 +356,38 @@ export function ProfileCompletionDialog({
       submitting.current = false;
     },
   });
+
+  const initialUsername = snapshot.suggestedUsername ?? snapshot.username ?? "";
+  const initialSlots = snapshot.tutor?.selectedSlotIds ?? [];
+  const initialPreferred = snapshot.missing.includes("preferredSessions")
+    ? null
+    : (snapshot.tutor?.preferredAssignedBlocks ?? null);
+  const isClean =
+    !usernameTouched &&
+    username === initialUsername &&
+    names.firstName === snapshot.names.firstName &&
+    names.lastName === snapshot.names.lastName &&
+    names.preferredName === snapshot.names.preferredName &&
+    names.alternativeNames === snapshot.names.alternativeNames &&
+    academicStatus === initialAcademicStatus(snapshot) &&
+    grade === initialGradeValue(snapshot) &&
+    slotIds.length === initialSlots.length &&
+    slotIds.every((id, index) => id === initialSlots[index]) &&
+    preferredSessions === initialPreferred;
+  if (
+    latest?.userId === snapshot.userId &&
+    (latest.profileVersion !== snapshot.profileVersion ||
+      latest.tutor?.workloadPreferenceVersion !==
+        snapshot.tutor?.workloadPreferenceVersion) &&
+    isClean &&
+    !committed &&
+    !refreshing &&
+    !save.isPending &&
+    !save.error &&
+    !reloadError
+  ) {
+    adoptSnapshot(latest);
+  }
 
   const draft: ProfileCompletionDraft = {
     username,

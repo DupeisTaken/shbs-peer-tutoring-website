@@ -68,7 +68,17 @@ vi.mock("./management-actions", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ invalidate: fixture.invalidate }),
+    useUtils: () => ({
+      invalidate: fixture.invalidate,
+      departure: { invalidate: fixture.invalidate },
+      account: { me: { invalidate: vi.fn().mockResolvedValue(undefined) } },
+      admin: {
+        accounts: { invalidate: vi.fn().mockResolvedValue(undefined) },
+        tutors: { invalidate: vi.fn().mockResolvedValue(undefined) },
+        tutees: { invalidate: vi.fn().mockResolvedValue(undefined) },
+        accountDetails: { invalidate: vi.fn().mockResolvedValue(undefined) },
+      },
+    }),
     departure: {
       state: {
         useQuery: (input: { userId?: string }) =>

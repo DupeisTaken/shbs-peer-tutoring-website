@@ -2655,7 +2655,11 @@ export const adminRouter = createTRPCRouter({
             if (before.status === "ACTIVE" && input.status !== "ACTIVE") {
               await requeueTutorActiveTermTutees(tx, input.id);
             }
-            return updated;
+            // Re-read after updateAccountProfile / ensureUserUsername so the returned updatedAt
+            // matches the committed row rather than the pre-sync timestamp.
+            return account
+              ? await tx.tutor.findUniqueOrThrow({ where: { id: input.id } })
+              : updated;
           },
         );
       });
@@ -3070,6 +3074,11 @@ export const adminRouter = createTRPCRouter({
                 affected.map((row) => row.pairingId),
               );
             }
+            // Re-read after updateAccountProfile so returned updatedAt and audit reflect
+            // the committed row rather than the pre-sync timestamp.
+            const freshUpdated = linkedStudent
+              ? await tx.tutee.findUniqueOrThrow({ where: { id } })
+              : updated;
             await recordAudit(
               {
                 userId: ctx.session.user.id,
@@ -3080,11 +3089,11 @@ export const adminRouter = createTRPCRouter({
                 entity: "Tutee",
                 entityId: id,
                 before,
-                after: updated,
+                after: freshUpdated,
               },
               tx,
             );
-            return updated;
+            return freshUpdated;
           },
         );
       }),
@@ -6365,7 +6374,11 @@ export const adminRouter = createTRPCRouter({
         (u.tutorId !== null || !["STUDENT", "VIEWER"].includes(u.role)),
     );
     if (missingUsername.length > 0) {
-      await Promise.all(missingUsername.map((u) => ensureUserUsername(u.id)));
+      await Promise.all(
+        missingUsername.map((u) =>
+          ensureUserUsername(u.id, ctx.db, { preserveProfileVersion: true }),
+        ),
+      );
       const filled = await ctx.db.user.findMany({
         where: { id: { in: missingUsername.map((u) => u.id) } },
         select: { id: true, username: true, profileVersion: true },
