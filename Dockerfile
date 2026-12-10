@@ -218,6 +218,9 @@ COPY --from=build --chown=nextjs:nodejs \
     /app/src/server/transactions.ts \
     /app/src/server/db-scope.ts ./src/server/
 COPY --from=build --chown=nextjs:nodejs \
+    /app/src/server/realtime/model-channels.ts \
+    /app/src/server/realtime/notify-bus.ts ./src/server/realtime/
+COPY --from=build --chown=nextjs:nodejs \
     /app/src/server/auth/username-namespace.ts \
     /app/src/server/auth/username-snapshot.ts ./src/server/auth/
 

@@ -7,7 +7,7 @@ import { isSessionCurrent } from "~/server/auth/session-version";
 import { db } from "~/server/db";
 import { isPgListenerConnected } from "~/server/realtime/notify-bus";
 import { admitSseClient } from "~/server/realtime/sse-hub";
-import { isShuttingDown } from "~/server/shutdown";
+import { isShuttingDown, withInFlightRequest } from "~/server/shutdown";
 
 export const dynamic = "force-dynamic";
 
@@ -35,33 +35,34 @@ export async function GET(request: Request) {
     });
   }
 
-  let userId: string | null = null;
-  let sessionVersion: number | undefined;
-  if (hasSessionCookie(request)) {
-    const token = await readRequestSessionToken(request);
-    if (
-      !token?.sub ||
-      !Number.isSafeInteger(token.sessionVersion) ||
-      !(await isSessionCurrent(db, token))
-    ) {
-      return new Response(null, {
-        status: 401,
-        headers: { "Cache-Control": "private, no-store" },
-      });
+  const authResult = await withInFlightRequest(async () => {
+    if (hasSessionCookie(request)) {
+      const token = await readRequestSessionToken(request);
+      if (
+        !token?.sub ||
+        !Number.isSafeInteger(token.sessionVersion) ||
+        !(await isSessionCurrent(db, token))
+      ) {
+        return null;
+      }
+      return { userId: token.sub, sessionVersion: token.sessionVersion };
     }
-    userId = token.sub;
-    sessionVersion = token.sessionVersion;
-  } else {
     const session = await auth();
     if (!session?.user?.id) {
-      return new Response(null, {
-        status: 401,
-        headers: { "Cache-Control": "private, no-store" },
-      });
+      return null;
     }
-    userId = session.user.id;
-    sessionVersion = session.sessionVersion;
+    return {
+      userId: session.user.id,
+      sessionVersion: session.sessionVersion,
+    };
+  });
+  if (!authResult) {
+    return new Response(null, {
+      status: 401,
+      headers: { "Cache-Control": "private, no-store" },
+    });
   }
+  const { userId, sessionVersion } = authResult;
 
   const encoder = new TextEncoder();
   const streamAbort = new AbortController();

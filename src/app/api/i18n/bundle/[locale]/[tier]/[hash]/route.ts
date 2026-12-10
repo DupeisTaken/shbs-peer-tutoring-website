@@ -3,6 +3,7 @@ import {
   getCompiledClientI18nBundle,
   type ClientI18nTier,
 } from "~/server/i18n/client-bundle";
+import { withInFlightRequest } from "~/server/shutdown";
 
 const VALID_TIERS = new Set<ClientI18nTier>(["public", "signed-in", "admin"]);
 const LOCALE_PATTERN = /^[a-zA-Z0-9_-]{2,20}$/;
@@ -21,37 +22,39 @@ export async function GET(
   _request: Request,
   context: { params: Promise<{ locale: string; tier: string; hash: string }> },
 ) {
-  const { locale, tier, hash: rawHash } = await context.params;
-  const hash = rawHash.endsWith(".js") ? rawHash.slice(0, -3) : rawHash;
-  if (
-    !LOCALE_PATTERN.test(locale) ||
-    !VALID_TIERS.has(tier as ClientI18nTier) ||
-    !HASH_PATTERN.test(hash)
-  ) {
-    return new Response("Not found", {
-      status: 404,
-      headers: { "Cache-Control": "no-store" },
+  return withInFlightRequest(async () => {
+    const { locale, tier, hash: rawHash } = await context.params;
+    const hash = rawHash.endsWith(".js") ? rawHash.slice(0, -3) : rawHash;
+    if (
+      !LOCALE_PATTERN.test(locale) ||
+      !VALID_TIERS.has(tier as ClientI18nTier) ||
+      !HASH_PATTERN.test(hash)
+    ) {
+      return new Response("Not found", {
+        status: 404,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+
+    const typedTier = tier as ClientI18nTier;
+    const compiled = await getCompiledClientI18nBundle(locale, typedTier);
+    const exactMatch = hash === compiled.hash;
+    const body = exactMatch
+      ? compiled.scriptBody
+      : buildFallbackBundleScript(`${locale}.${typedTier}.${hash}`, compiled);
+    const cacheControl = exactMatch
+      ? typedTier === "admin"
+        ? "private, max-age=31536000, immutable"
+        : "public, max-age=31536000, immutable"
+      : "no-store";
+
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": cacheControl,
+      },
     });
-  }
-
-  const typedTier = tier as ClientI18nTier;
-  const compiled = await getCompiledClientI18nBundle(locale, typedTier);
-  const exactMatch = hash === compiled.hash;
-  const body = exactMatch
-    ? compiled.scriptBody
-    : buildFallbackBundleScript(`${locale}.${typedTier}.${hash}`, compiled);
-  const cacheControl = exactMatch
-    ? typedTier === "admin"
-      ? "private, max-age=31536000, immutable"
-      : "public, max-age=31536000, immutable"
-    : "no-store";
-
-  return new Response(body, {
-    status: 200,
-    headers: {
-      "Content-Type": "application/javascript; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
-      "Cache-Control": cacheControl,
-    },
   });
 }

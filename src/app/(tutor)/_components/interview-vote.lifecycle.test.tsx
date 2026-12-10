@@ -47,12 +47,17 @@ vi.mock("~/app/_components/session-agenda", () => ({
     supplementalEvents,
     renderOverview,
     pagination,
+    onViewChange,
   }: {
     supplementalEvents: SupplementalScheduleEvent[];
     renderOverview: (overview: SessionOverview) => React.ReactNode;
     pagination: React.ReactNode;
+    onViewChange?: (view: "upcoming" | "past" | "all") => void;
   }) => (
     <>
+      <button type="button" onClick={() => onViewChange?.("all")}>
+        Switch to all view
+      </button>
       <div data-testid="overview">
         {renderOverview({
           items: [],
@@ -246,10 +251,15 @@ function show(messages = en, source = false) {
 function card(id: (typeof ids)[number]) {
   return document.getElementById(`interview-${id}`)!;
 }
-async function ready() {
+async function ready(includeEventsVariant = true) {
   await waitFor(() => expect(card("target")).toBeTruthy());
   expect(fixture.readSummary).toHaveBeenCalledOnce();
-  expect(fixture.readEvents).toHaveBeenCalledOnce();
+  // Upcoming view reuses the summary response without issuing a duplicate events fetch.
+  expect(fixture.readEvents).not.toHaveBeenCalled();
+  if (includeEventsVariant) {
+    fireEvent.click(screen.getByRole("button", { name: "Switch to all view" }));
+    await waitFor(() => expect(fixture.readEvents).toHaveBeenCalledOnce());
+  }
 }
 async function open(messages = en) {
   fireEvent.click(

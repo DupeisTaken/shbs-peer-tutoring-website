@@ -9,13 +9,17 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-/** Synthetic examples belong to development; this gate executes on the server. */
-export default async function UIGalleryPage() {
-  if (process.env.NODE_ENV === "production") notFound();
+async function UIGalleryWithAdminMessages() {
   const messages = await getMessages();
   return (
     <MergedIntlProvider messages={pickAdminClientMessages(messages ?? {})}>
       <UIGallery />
     </MergedIntlProvider>
   );
+}
+
+/** Synthetic examples belong to development; this gate executes synchronously on the server. */
+export default function UIGalleryPage() {
+  if (process.env.NODE_ENV === "production") notFound();
+  return <UIGalleryWithAdminMessages />;
 }
