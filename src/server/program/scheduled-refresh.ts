@@ -488,6 +488,10 @@ export async function recordScheduledRefreshFailure(
         version: { increment: 1 },
         state: failed ? "FAILED" : "SCHEDULED",
         blockedReason: "SCHEDULED_REFRESH_EXECUTION_FAILED",
+        // Worker retry telemetry does not change the approved cutoff. Preserve
+        // updatedAt while state remains SCHEDULED so Prisma's @updatedAt cannot
+        // advance past already-started lessons and un-suppress them.
+        ...(failed ? {} : { updatedAt: previous.updatedAt }),
       },
     });
     await recordDomainAudit(tx, {

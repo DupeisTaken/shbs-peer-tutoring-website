@@ -10,6 +10,10 @@ import {
   readPublicRefreshSchedule,
   sweepScheduledRefreshes,
 } from "~/server/program/scheduled-refresh";
+import {
+  readSessionRefreshSchedules,
+  sessionRefreshSuppressed,
+} from "~/server/session-planning/refresh-boundary";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import * as nextRecruitmentDomain from "~/server/program/next-recruitment";
 import * as refreshDomain from "~/server/program/refresh";
@@ -585,6 +589,88 @@ it("bounds transient retries, exposes safe failed status and requires a new auth
     attempts: 0,
     blockedReason: null,
   });
+});
+
+it("preserves updatedAt and lesson suppression across transient retry failures after lesson start, while explicit Head reschedule preserves started lessons", async () => {
+  const row = await caller("HEAD").admin.scheduleRefresh(await input());
+  const now = new Date();
+  const savedUpdatedAt = new Date(now.getTime() - 60 * 60_000);
+  const executeAt = new Date(now.getTime() - 6 * 60_000);
+  const lesson = {
+    startsAt: new Date(now.getTime() - 60_000),
+    endsAt: new Date(now.getTime() + 44 * 60_000),
+  };
+
+  await db.$executeRaw`
+    UPDATE "ScheduledProgramRefresh"
+    SET "executeAt" = ${executeAt}, "updatedAt" = ${savedUpdatedAt}
+    WHERE "id" = ${row.id}`;
+
+  const beforeSchedule = (await readSessionRefreshSchedules(db)).get(source);
+  expect(beforeSchedule?.updatedAt).toEqual(savedUpdatedAt);
+  expect(sessionRefreshSuppressed(lesson, beforeSchedule, now)).toBe(true);
+
+  const apply = vi
+    .spyOn(refreshDomain, "applyProgramRefresh")
+    .mockRejectedValue(new Error("Synthetic transient execution failure"));
+
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    await sweepScheduledRefreshes(db);
+    const stored = await db.scheduledProgramRefresh.findUniqueOrThrow({
+      where: { id: row.id },
+    });
+    expect(stored).toMatchObject({
+      state: "SCHEDULED",
+      attempts: attempt,
+      blockedReason: "SCHEDULED_REFRESH_EXECUTION_FAILED",
+    });
+    expect(stored.updatedAt).toEqual(savedUpdatedAt);
+    const schedule = (await readSessionRefreshSchedules(db)).get(source);
+    expect(sessionRefreshSuppressed(lesson, schedule, new Date())).toBe(true);
+  }
+
+  // Explicit Head reschedule after lesson.startsAt advances updatedAt and
+  // preserves the already-started lesson even when the new cutoff precedes endsAt.
+  const afterRetries = await db.scheduledProgramRefresh.findUniqueOrThrow({
+    where: { id: row.id },
+  });
+  const rescheduledInput = {
+    ...(await input(afterRetries.version)),
+    executeAt: new Date(Date.now() + 20 * 60_000),
+  };
+  await caller("HEAD").admin.scheduleRefresh(rescheduledInput);
+  const rescheduledSchedule = (await readSessionRefreshSchedules(db)).get(
+    source,
+  );
+  expect(rescheduledSchedule?.updatedAt.getTime()).toBeGreaterThanOrEqual(
+    lesson.startsAt.getTime(),
+  );
+  expect(
+    sessionRefreshSuppressed(lesson, rescheduledSchedule, new Date()),
+  ).toBe(false);
+
+  // Backdate again to verify the 5th consecutive failure transitions to terminal
+  // FAILED, advances updatedAt, and clears suppression.
+  await db.$executeRaw`
+    UPDATE "ScheduledProgramRefresh"
+    SET "executeAt" = ${executeAt}, "updatedAt" = ${savedUpdatedAt}, "attempts" = 4
+    WHERE "id" = ${row.id}`;
+  await sweepScheduledRefreshes(db);
+  const terminal = await db.scheduledProgramRefresh.findUniqueOrThrow({
+    where: { id: row.id },
+  });
+  expect(terminal).toMatchObject({ state: "FAILED", attempts: 5 });
+  expect(terminal.updatedAt.getTime()).toBeGreaterThan(
+    savedUpdatedAt.getTime(),
+  );
+  expect(
+    sessionRefreshSuppressed(
+      lesson,
+      (await readSessionRefreshSchedules(db)).get(source),
+      new Date(),
+    ),
+  ).toBe(false);
+  apply.mockRestore();
 });
 
 it("serializes cancellation racing with a due execution", async () => {
