@@ -108,6 +108,8 @@ COPY --from=build /app/src/server/program/profile-policy.ts /runtime-output/app/
 COPY --from=build /app/src/server/program/signup-fields.ts /runtime-output/app/src/server/program/signup-fields.ts
 COPY --from=build /app/src/server/program/time-zone-reader.ts /runtime-output/app/src/server/program/time-zone-reader.ts
 COPY --from=build /app/src/server/qualifications.ts /runtime-output/app/src/server/qualifications.ts
+COPY --from=build /app/src/server/realtime/model-channels.ts /runtime-output/app/src/server/realtime/model-channels.ts
+COPY --from=build /app/src/server/realtime/notify-bus.ts /runtime-output/app/src/server/realtime/notify-bus.ts
 COPY --from=build /app/src/server/recovery/adapters/assignment-eligibility.ts /runtime-output/app/src/server/recovery/adapters/assignment-eligibility.ts
 COPY --from=build /app/src/server/recovery/adapters/attendance.ts /runtime-output/app/src/server/recovery/adapters/attendance.ts
 COPY --from=build /app/src/server/recovery/adapters/card.ts /runtime-output/app/src/server/recovery/adapters/card.ts
@@ -217,9 +219,6 @@ COPY --from=build --chown=nextjs:nodejs \
     /app/src/server/account-history.ts \
     /app/src/server/transactions.ts \
     /app/src/server/db-scope.ts ./src/server/
-COPY --from=build --chown=nextjs:nodejs \
-    /app/src/server/realtime/model-channels.ts \
-    /app/src/server/realtime/notify-bus.ts ./src/server/realtime/
 COPY --from=build --chown=nextjs:nodejs \
     /app/src/server/auth/username-namespace.ts \
     /app/src/server/auth/username-snapshot.ts ./src/server/auth/
