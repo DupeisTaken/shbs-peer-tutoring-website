@@ -201,8 +201,12 @@ export function useSchedulePollSync({
       if (!prev || !f.utils) return;
 
       if (next.agenda !== prev.agenda && !f.suppressAgenda) {
-        void f.utils.sessionPlanning?.agenda?.invalidate?.();
-        void f.utils.sessionPlanning?.history?.invalidate?.();
+        void f.utils.sessionPlanning?.agenda?.invalidate?.(undefined, undefined, {
+          cancelRefetch: false,
+        });
+        void f.utils.sessionPlanning?.history?.invalidate?.(undefined, undefined, {
+          cancelRefetch: false,
+        });
       }
       if (next.calendar !== prev.calendar) {
         void f.utils.program?.schoolCalendar?.invalidate?.();

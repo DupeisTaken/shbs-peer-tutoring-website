@@ -294,6 +294,30 @@ it("normalizes an unknown room to null and raises a review flag for a tutor-abse
   ).toMatchObject({ state: "PENDING", expected: -1 });
 });
 
+it("never auto-issues absence cards or stores ratings/cards on a TUTOR_ABSENT submission", async () => {
+  const saved = await caller().tutor.submitAttendance({
+    ...attendance(),
+    tutorStatus: "TUTOR_ABSENT",
+    tutorAbsentReason: "Medical appointment",
+    tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+    cards: [{ tuteeId, color: "YELLOW", reason: "Should be ignored" }],
+  });
+  expect(saved.shCount).toBe(0);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: saved.id } }),
+  ).toMatchObject({
+    tutorStatus: "TUTOR_ABSENT",
+    ratingPreparedness: null,
+    ratingParticipation: null,
+    ratingUnderstanding: null,
+    ratingBehavior: null,
+    ratingProgress: null,
+  });
+  expect(
+    await db.disciplinaryCard.findMany({ where: { sessionId: saved.id } }),
+  ).toEqual([]);
+});
+
 it("merges legacy-room attendance, credits once, and replays without duplicate records", async () => {
   await db.pairing.create({
     data: {

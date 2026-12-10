@@ -110,6 +110,7 @@ async function reconcileFlag(
     select: {
       id: true,
       tutorId: true,
+      tutorStatus: true,
       online: true,
       actualRoomId: true,
       date: true,
@@ -142,7 +143,12 @@ async function reconcileFlag(
   const isPrimary =
     session.mergeGroupId == null || session.mergeGroupId === session.id;
   if (!isPrimary) return clearFlag();
-  if (session.online || !session.actualRoomId) return clearFlag();
+  if (
+    session.tutorStatus === "TUTOR_ABSENT" ||
+    session.online ||
+    !session.actualRoomId
+  )
+    return clearFlag();
 
   // Expected students = distinct tutees marked PRESENT across the block (the crew counts students,
   // not the tutor, so we don't add 1 for the tutor).
