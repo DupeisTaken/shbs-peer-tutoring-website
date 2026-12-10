@@ -62,7 +62,7 @@ Open: `/signin`
 
 ### Before you start
 
-- Use the website address supplied by your program. Read Privacy policy from the homepage information menu/footer or /privacy before providing personal information; English and Chinese are available.
+- Use the website address supplied by your program. Read Privacy policy from the homepage information menu/footer or /privacy before providing personal information; all bundled languages are available.
 
 ### Walkthrough
 

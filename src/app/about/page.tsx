@@ -50,6 +50,7 @@ export default async function AboutPage({
     wantPreview ? authorizeHomeEditor() : Promise.resolve({ ok: false }),
   ]);
   const content = getAboutContent(locale);
+  const privacy = getPrivacyPolicy(locale);
   const custom = await getCustomAboutRender(db, locale, {
     allowPreview: wantPreview && editorAuth.ok,
   });
@@ -100,7 +101,8 @@ export default async function AboutPage({
         <AboutFooter
           footerText={tl("footer", { appTitle: APP_TITLE })}
           helpLabel={help("title")}
-          privacyLabel={getPrivacyPolicy(locale).title}
+          privacyLabel={privacy.title}
+          privacyLang={privacy.lang}
         />
       </div>
     );
@@ -471,7 +473,8 @@ export default async function AboutPage({
       <AboutFooter
         footerText={tl("footer", { appTitle: APP_TITLE })}
         helpLabel={help("title")}
-        privacyLabel={getPrivacyPolicy(locale).title}
+        privacyLabel={privacy.title}
+        privacyLang={privacy.lang}
       />
     </div>
   );
@@ -481,10 +484,12 @@ function AboutFooter({
   footerText,
   helpLabel,
   privacyLabel,
+  privacyLang,
 }: {
   footerText: string;
   helpLabel: string;
   privacyLabel: string;
+  privacyLang: string;
 }) {
   return (
     <footer className="border-t border-slate-200 py-6">
@@ -498,6 +503,7 @@ function AboutFooter({
         </span>
         <Link
           href="/privacy"
+          lang={privacyLang}
           className="link inline-flex min-h-11 items-center px-3"
         >
           {privacyLabel}
