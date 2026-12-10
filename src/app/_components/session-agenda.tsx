@@ -28,6 +28,7 @@ import {
 import { QueryFeedback } from "./ui/query-feedback";
 import { SectionTabs } from "./ui/section-tabs";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSchedulePollSync } from "./use-schedule-poll-sync";
 import {
   SessionPlanTimeFields,
   type SessionPlanTime,
@@ -154,6 +155,7 @@ function parseCalendarDate(dateKey: string): Date | null {
 export function SessionAgenda({
   role,
   preview = false,
+  pollManaged = false,
   supplementalEvents = [],
   heading,
   view = "upcoming",
@@ -163,6 +165,8 @@ export function SessionAgenda({
 }: {
   role: "tutor" | "tutee";
   preview?: boolean;
+  /** True when a parent workspace (e.g. `TutorSchedule`) owns the shared fingerprint poller. */
+  pollManaged?: boolean;
   /** Authorized personal sources supply display only; their controllers own every action. */
   supplementalEvents?: readonly SupplementalScheduleEvent[];
   heading?: string;
@@ -178,8 +182,13 @@ export function SessionAgenda({
   const eventText = useTranslations("agendaEvents");
   const [extraPicker, setExtraPicker] = useState(false);
   const agenda = api.sessionPlanning.agenda.useQuery(
-    { role, ...(role === "tutor" ? { includeRecurringSchedule: true } : {}) },
-    { refetchInterval: 30_000 },
+    {
+      role,
+      ...(role === "tutor" ? { includeRecurringSchedule: true } : {}),
+      compactNotices: true,
+      activeCalendarOnly: true,
+    },
+    { refetchInterval: false },
   );
   const agendaDenied = useSessionAccessDenied(agenda);
   const history = api.sessionPlanning.history.useInfiniteQuery(
@@ -191,6 +200,12 @@ export function SessionAgenda({
   );
   const historyDenied = useSessionAccessDenied(history);
   const denied = agendaDenied || historyDenied;
+  useSchedulePollSync({
+    role,
+    includeRecurringSchedule: role === "tutor",
+    enabled: !pollManaged && !denied,
+    suppressAgenda: denied,
+  });
   const [now, setNow] = useState(() => new Date());
   const [tab, setTab] = useState<"week" | "needsAttendance">("week");
   const [editor, setEditor] = useState<Editor | null>(null);

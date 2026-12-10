@@ -16,6 +16,7 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("next-intl/server", () => ({
   getTranslations: async () => (key: string) => key,
+  getMessages: async () => ({}),
 }));
 vi.mock("~/server/auth", () => ({ auth: mocks.auth }));
 vi.mock("~/server/portal-access", () => ({ accountPortalAccess: mocks.access }));
@@ -71,9 +72,10 @@ beforeEach(() => {
 
 it("passes live database primary email and name to UserAvatar even when session claims are stale", async () => {
   const tree = (await AdminLayout({ children: null })) as ReactElement<{
-    children: ReactElement[];
+    children: [ReactElement, ReactElement<{ children: ReactElement[] }>];
   }>;
-  const header = tree.props.children[0] as ReactElement<{
+  const shell = tree.props.children[1];
+  const header = shell.props.children[0] as ReactElement<{
     account: ReactElement<{ email?: string; name?: string }>;
   }>;
   expect(header.props.account.props.email).toBe("new@example.test");

@@ -70,7 +70,13 @@ export function RequestEmailStatus({
     format = useFormatter();
   const status = api.notification.requestEmailStatus.useQuery(source, {
     retry: false,
-    refetchInterval: 10_000,
+    // Poll only while delivery is actively in flight; stop once terminal or absent.
+    refetchInterval: (current) => {
+      const deliveryStatus = current.state.data?.status;
+      return deliveryStatus === "PENDING" || deliveryStatus === "SENDING"
+        ? 15_000
+        : false;
+    },
     refetchIntervalInBackground: false,
   });
   const retry = api.notification.retryRequestEmail.useMutation(),

@@ -51,10 +51,9 @@ export default async function TutorDashboard() {
   const inactive = me.status !== "ACTIVE";
   const pending = me.status === "PENDING";
 
-  const [total, features, rooms] = await Promise.all([
+  const [total, features] = await Promise.all([
     api.tutor.myMonthlyTotal(),
     getFeatures(db),
-    api.tutor.schedule(),
   ]);
   // Show the separate Interview chair tab for Admin/Head chairs and any active tutor
   // retaining a historical chair assignment; regular panelists vote in Schedule.
@@ -190,7 +189,7 @@ export default async function TutorDashboard() {
                 title={t("dashboard.schedule.title")}
                 lifetime="retained"
               >
-                <TutorRoomSchedule initialData={rooms} />
+                <TutorRoomSchedule />
               </DisclosureSection>
             </section>
           </div>

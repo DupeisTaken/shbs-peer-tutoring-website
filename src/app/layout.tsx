@@ -3,7 +3,7 @@ import "~/styles/globals.css";
 import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
 import { cookies } from "next/headers";
-import { getLocale, getMessages, getTimeZone } from "next-intl/server";
+import { getLocale, getTimeZone } from "next-intl/server";
 
 import { TRPCReactProvider } from "~/trpc/react";
 import { IntlProvider } from "~/app/_components/intl-provider";
@@ -16,10 +16,7 @@ import { NavigationHistoryTracker } from "~/app/_components/back-button";
 import { auth } from "~/server/auth";
 import { sessionIdentity } from "~/lib/session-identity";
 import { TranslationIntentRecoveryLink } from "~/app/_components/translation-intent-recovery-link";
-import {
-  PUBLIC_CLIENT_MESSAGE_NAMESPACES,
-  pickClientMessages,
-} from "~/i18n/public-namespaces";
+import { prepareRootClientI18nBundle } from "~/server/i18n/client-bundle";
 
 export async function generateMetadata() {
   return brandingMetadata();
@@ -28,9 +25,8 @@ export async function generateMetadata() {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [locale, messages, timeZone, cookieStore, session] = await Promise.all([
+  const [locale, timeZone, cookieStore, session] = await Promise.all([
     getLocale(),
-    getMessages(),
     getTimeZone(),
     cookies(),
     auth(),
@@ -38,18 +34,25 @@ export default async function RootLayout({
   const themeCookie = cookieStore.get(THEME_COOKIE)?.value;
   const theme = isTheme(themeCookie) ? themeCookie : DEFAULT_THEME;
   const identity = sessionIdentity(session);
-  // Scope client-serialized messages on unauthenticated routes (e.g. /signin) so
-  // staff/admin catalogs are not shipped in public HTML. Cookie-changing sign-in
-  // refreshes RootLayout with the authenticated session and full message catalog.
-  const clientMessages = session?.user
-    ? messages
-    : pickClientMessages(messages, PUBLIC_CLIENT_MESSAGE_NAMESPACES);
+  // Serve the immutable base locale catalog via a content-hashed external script
+  // (cached forever in the browser, populated on globalThis for SSR) so repeat
+  // SSR HTML payloads avoid re-serializing 118-227 KB of static translation JSON.
+  const i18nBundle = await prepareRootClientI18nBundle(
+    locale,
+    session?.user ? "signed-in" : "public",
+  );
   return (
     <html lang={locale} data-theme={theme} className={GeistSans.variable}>
+      <head>
+        {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+        <script src={i18nBundle.scriptUrl} />
+      </head>
       <body>
         <IntlProvider
           locale={locale}
-          messages={clientMessages}
+          bundleId={i18nBundle.bundleId}
+          scriptUrl={i18nBundle.scriptUrl}
+          overrides={i18nBundle.overrides}
           timeZone={timeZone}
         >
           <BrandingProvider branding={BRANDING}>

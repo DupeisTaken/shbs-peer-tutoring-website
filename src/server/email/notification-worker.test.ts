@@ -448,21 +448,32 @@ describe("startNotificationWorker lifecycle and fault containment", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(order).toEqual(["calendar", "reminders", "drain"]);
 
-      // Next 30s tick fires normally.
+      // Next 30s tick drains immediately while respecting the 2m/5m reminder gates.
       await vi.advanceTimersByTimeAsync(30_000);
-      expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(2);
-      expect(mocks.queueEventReminders).toHaveBeenCalledTimes(2);
+      expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(1);
+      expect(mocks.queueEventReminders).toHaveBeenCalledTimes(1);
       expect(mocks.lease).toHaveBeenCalledTimes(2);
 
-      // Stopping prevents any further scheduled ticks.
-      await stopNotificationWorker();
+      // After 2 minutes total, event reminders run again while calendar stays gated until 5m.
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(1);
+      expect(mocks.queueEventReminders).toHaveBeenCalledTimes(2);
+
+      // After 5 minutes total, school calendar reminders run again.
       await vi.advanceTimersByTimeAsync(180_000);
       expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(2);
-      expect(mocks.queueEventReminders).toHaveBeenCalledTimes(2);
+
+      // Stopping prevents any further scheduled ticks.
+      const leaseCountAtStop = mocks.lease.mock.calls.length;
+      const reminderCountAtStop = mocks.queueEventReminders.mock.calls.length;
+      await stopNotificationWorker();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(2);
+      expect(mocks.queueEventReminders).toHaveBeenCalledTimes(reminderCountAtStop);
+      expect(mocks.lease).toHaveBeenCalledTimes(leaseCountAtStop);
     } finally {
       releaseFirstTick?.();
     }
-    expect(mocks.lease).toHaveBeenCalledTimes(2);
   });
 
   it("contains remindUpcomingSchoolCalendar and queueEventReminders failures with safeErrorMeta while allowing drainNotificationQueue to run", async () => {
@@ -524,10 +535,11 @@ describe("startNotificationWorker lifecycle and fault containment", () => {
       "SENSITIVE_DRAIN_SECRET",
     );
 
-    // Next 30s tick runs cleanly without stale error or running-lock state.
+    // Next 30s tick drains cleanly without stale error or running-lock state;
+    // successful calendar/event reminder sweeps stay within their 5m/2m gates.
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(2);
-    expect(mocks.queueEventReminders).toHaveBeenCalledTimes(2);
+    expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(1);
+    expect(mocks.queueEventReminders).toHaveBeenCalledTimes(1);
     expect(mocks.lease).toHaveBeenCalledTimes(2);
     expect(errorSpy).toHaveBeenCalledTimes(1);
   });

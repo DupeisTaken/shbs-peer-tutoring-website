@@ -107,7 +107,7 @@ it("reads bounded school-date facts beside the weekly overview without displayin
   render(<TuteeOverview />);
   expect(mocks.calendar).toHaveBeenLastCalledWith(
     { from: date, to: last.toISOString().slice(0, 10) },
-    { enabled: true, refetchInterval: 60_000 },
+    { enabled: true, refetchInterval: false },
   );
   expect(screen.getByText("closureWarning")).toBeTruthy();
   expect(

@@ -104,7 +104,7 @@ it.each(["en", "zh"] as const)(
     expect(screen.queryByRole("button")).toBeNull();
     expect(state.query).toHaveBeenCalledWith(
       { from: "2026-11-01", to: "2026-11-14" },
-      { enabled: true, refetchInterval: 60_000 },
+      { enabled: true, refetchInterval: false },
     );
   },
 );
@@ -232,7 +232,7 @@ it("loads and reveals a validated notification date beyond the upcoming horizon 
   const view = render(tree());
   expect(state.query).toHaveBeenLastCalledWith(
     { from: "2026-12-01", to: "2026-12-01" },
-    { enabled: true, refetchInterval: 60_000 },
+    { enabled: true, refetchInterval: false },
   );
   expect(
     state.query.mock.calls

@@ -12,6 +12,8 @@ import { ownedStudentIds } from "~/server/student-ownership";
 import { findAccountPolicy } from "~/server/policy-acceptance";
 import { portalAccess } from "~/lib/portal-access";
 import { ensureSessionPlanningWindow, lockSessionPlanning, markSessionResponseDelivered, sweepSessionPlanning } from "~/server/session-planning";
+import { SCHEDULING_MAINTENANCE_VERSION } from "./session-planning/maintenance";
+import { isPgListenerConnected } from "./realtime/notify-bus";
 import { sessionNoticeContext, sessionPlanningNoticeCopy } from "./session-planning-notice-copy";
 import { executionParticipantId, executionResponseActor } from "./participant-execution";
 import { readSessionRefreshSchedules, sessionExceedsRefresh, sessionRefreshSuppressed } from "./session-planning/refresh-boundary";
@@ -312,25 +314,135 @@ const state = globalThis as typeof globalThis & {
   sessionPlanningWorker?: ReturnType<typeof setInterval>;
   sessionPlanningShutdown?: boolean;
   sessionPlanningActiveTick?: Promise<void>;
+  sessionPlanningNextIdleProbeAt?: number;
+  sessionPlanningNextPrepAt?: number;
+  sessionPlanningRunNow?: () => void;
 };
+
+const SESSION_PLANNING_IDLE_STEPS_MS = [30_000, 60_000, 120_000] as const;
+const SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
+
+/** Clear adaptive idle backoff on this instance after a local or PG-notified scheduling write. */
+export function wakeSessionPlanningWorker(options?: { immediate?: boolean }) {
+  state.sessionPlanningNextIdleProbeAt = 0;
+  state.sessionPlanningNextPrepAt = 0;
+  if (options?.immediate && state.sessionPlanningWorker && !state.sessionPlanningShutdown) {
+    state.sessionPlanningRunNow?.();
+  }
+}
+
+async function probeSessionPlanningWork(now: Date) {
+  const [probe] = await db.$queryRaw<
+    {
+      sweepNeeded: boolean;
+      noticesDue: boolean;
+      nextWakeAt: Date | null;
+    }[]
+  >`
+    SELECT
+      NOT (
+        public.scheduling_verify_maintenance_triggers()
+        AND EXISTS (
+          SELECT 1 FROM public."SchedulingMaintenanceState" s
+          WHERE s.id = 'program'
+            AND s."settlementVersion" = ${SCHEDULING_MAINTENANCE_VERSION}
+            AND NOT s."settlementBatchActive"
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM public."SchedulingDirtyEvent" e
+          WHERE e."settlementPending"
+        )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM "SessionPlanningRequest" r
+          LEFT JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
+          LEFT JOIN "SessionPlanCohort" c ON c.id = r."cohortId"
+          WHERE r.status IN ('PENDING', 'SPLIT_REQUESTED')
+            AND (
+              (r.status = 'PENDING' AND (
+                o."cutoffAt" <= ${now}
+                OR EXISTS (
+                  SELECT 1 FROM "SessionPlanningResponse" s
+                  WHERE s."offerId" = o.id
+                    AND s.state = 'PENDING'
+                    AND s."deliveredAt" IS NOT NULL
+                    AND s.deadline <= ${now}
+                )
+              ))
+              OR (r.status = 'SPLIT_REQUESTED' AND c."startsAt" <= ${now})
+            )
+        )
+      ) AS "sweepNeeded",
+      EXISTS (
+        SELECT 1 FROM "SessionNotice"
+        WHERE status IN ('PENDING', 'SENDING')
+          AND "availableAt" <= ${now}
+          AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${now})
+      ) AS "noticesDue",
+      LEAST(
+        (
+          SELECT MIN(o."cutoffAt")
+          FROM "SessionPlanningRequest" r
+          JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
+          WHERE r.status = 'PENDING' AND o."cutoffAt" > ${now}
+        ),
+        (
+          SELECT MIN(s.deadline)
+          FROM "SessionPlanningRequest" r
+          JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
+          JOIN "SessionPlanningResponse" s ON s."offerId" = o.id
+          WHERE r.status = 'PENDING'
+            AND s.state = 'PENDING'
+            AND s."deliveredAt" IS NOT NULL
+            AND s.deadline > ${now}
+        ),
+        (
+          SELECT MIN(c."startsAt")
+          FROM "SessionPlanningRequest" r
+          JOIN "SessionPlanCohort" c ON c.id = r."cohortId"
+          WHERE r.status = 'SPLIT_REQUESTED' AND c."startsAt" > ${now}
+        ),
+        (
+          SELECT MIN("availableAt")
+          FROM "SessionNotice"
+          WHERE status IN ('PENDING', 'SENDING') AND "availableAt" > ${now}
+        ),
+        (
+          SELECT MIN("leaseUntil")
+          FROM "SessionNotice"
+          WHERE status IN ('PENDING', 'SENDING') AND "leaseUntil" > ${now}
+        )
+      ) AS "nextWakeAt"`;
+  return probe ?? null;
+}
+
 export function startSessionPlanningWorker() {
   if (state.sessionPlanningWorker) return;
   state.sessionPlanningShutdown = false;
+  state.sessionPlanningNextIdleProbeAt = 0;
+  state.sessionPlanningNextPrepAt = 0;
   let running = false;
-  let nextPreparationAt = 0;
+  let idleStep = 0;
   const run = async () => {
     if (running || state.sessionPlanningShutdown) return;
     running = true;
     const tick = (async () => {
       try {
+        const canCombinedProbe =
+          typeof (db as { sessionNotice?: { findFirst?: unknown } })
+            .sessionNotice?.findFirst === "function" &&
+          typeof db.$queryRaw === "function";
+        const notifyActive = canCombinedProbe && isPgListenerConnected();
         // Sunday preparation also catches a server that was offline on Sunday. The
-        // idempotent publisher is bounded in frequency; response timers still sweep every 30s.
-        if (Date.now() >= nextPreparationAt) {
+        // idempotent publisher is bounded in frequency; response timers wake on exact deadlines.
+        if (Date.now() >= (state.sessionPlanningNextPrepAt ?? 0)) {
           try {
-            await ensureSessionPlanningWindow(db);
-            nextPreparationAt = Date.now() + 15 * 60_000;
+            await ensureSessionPlanningWindow(db, undefined, { skipLocksWhenClean: true });
+            state.sessionPlanningNextPrepAt =
+              Date.now() +
+              (notifyActive ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS : 15 * 60_000);
           } catch (error) {
-            nextPreparationAt = Date.now() + 60_000;
+            state.sessionPlanningNextPrepAt = Date.now() + 60_000;
             console.error(
               "[session-planning] Publication catch-up failed; inspect database and source plans.",
               safeErrorMeta(error),
@@ -338,23 +450,74 @@ export function startSessionPlanningWorker() {
           }
         }
         if (state.sessionPlanningShutdown) return;
+        let runSweep = true;
+        let runNotices = true;
+        if (canCombinedProbe) {
+          const nowMs = Date.now();
+          if (nowMs < (state.sessionPlanningNextIdleProbeAt ?? 0)) {
+            return;
+          }
+          try {
+            const probe = await probeSessionPlanningWork(new Date(nowMs));
+            if (probe) {
+              runSweep = probe.sweepNeeded;
+              runNotices = probe.noticesDue;
+              if (!runSweep && !runNotices) {
+                const maxSleep = notifyActive
+                  ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS
+                  : SESSION_PLANNING_IDLE_STEPS_MS[
+                      Math.min(idleStep, SESSION_PLANNING_IDLE_STEPS_MS.length - 1)
+                    ]!;
+                if (!notifyActive) {
+                  idleStep = Math.min(
+                    idleStep + 1,
+                    SESSION_PLANNING_IDLE_STEPS_MS.length - 1,
+                  );
+                }
+                const untilDeadline = probe.nextWakeAt
+                  ? Math.max(30_000, probe.nextWakeAt.getTime() - nowMs)
+                  : maxSleep;
+                const untilPrep = Math.max(
+                  30_000,
+                  (state.sessionPlanningNextPrepAt ?? nowMs + maxSleep) - nowMs,
+                );
+                state.sessionPlanningNextIdleProbeAt =
+                  nowMs + Math.min(maxSleep, untilDeadline, untilPrep);
+                return;
+              }
+              idleStep = 0;
+              state.sessionPlanningNextIdleProbeAt = 0;
+            }
+          } catch {
+            idleStep = 0;
+            state.sessionPlanningNextIdleProbeAt = 0;
+          }
+        }
         // Deadline/cutoff catch-up precedes admission, so expired offers never solicit consent.
-        try {
-          await sweepSessionPlanning(db);
-        } catch (error) {
-          console.error(
-            "[session-planning] Deadline sweep failed; inspect database and request state.",
-            safeErrorMeta(error),
-          );
+        if (runSweep) {
+          try {
+            await sweepSessionPlanning(db, undefined, { onlyDueOrDirty: true });
+          } catch (error) {
+            idleStep = 0;
+            state.sessionPlanningNextIdleProbeAt = 0;
+            console.error(
+              "[session-planning] Deadline sweep failed; inspect database and request state.",
+              safeErrorMeta(error),
+            );
+          }
         }
         if (state.sessionPlanningShutdown) return;
-        try {
-          await deliverSessionNotices();
-        } catch (error) {
-          console.error(
-            "[session-planning] Delivery sweep failed; inspect session delivery and database status.",
-            safeErrorMeta(error),
-          );
+        if (runNotices) {
+          try {
+            await deliverSessionNotices();
+          } catch (error) {
+            idleStep = 0;
+            state.sessionPlanningNextIdleProbeAt = 0;
+            console.error(
+              "[session-planning] Delivery sweep failed; inspect session delivery and database status.",
+              safeErrorMeta(error),
+            );
+          }
         }
       } finally {
         running = false;
@@ -364,6 +527,7 @@ export function startSessionPlanningWorker() {
     state.sessionPlanningActiveTick = tick;
     await tick;
   };
+  state.sessionPlanningRunNow = () => void run();
   state.sessionPlanningWorker = setInterval(() => void run(), 30_000);
   state.sessionPlanningWorker.unref();
   void run();
@@ -371,6 +535,7 @@ export function startSessionPlanningWorker() {
 
 export function stopSessionPlanningWorker(): Promise<void> {
   state.sessionPlanningShutdown = true;
+  state.sessionPlanningRunNow = undefined;
   if (state.sessionPlanningWorker) {
     clearInterval(state.sessionPlanningWorker);
     state.sessionPlanningWorker = undefined;

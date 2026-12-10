@@ -187,7 +187,7 @@ it.each(["ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"])(
       ).toBeTruthy();
     }
     expect(screen.getByText("Personal tutor history")).toBeTruthy();
-    expect(mocks.rooms).toHaveBeenCalledOnce();
+    expect(mocks.rooms).not.toHaveBeenCalled();
     expect(screen.getByText("Read-only room grid")).toBeTruthy();
     expect(screen.getByText("School calendar notice")).toBeTruthy();
   },

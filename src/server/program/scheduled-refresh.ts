@@ -89,6 +89,43 @@ function blockingReason(error: unknown): string | null {
   return null;
 }
 
+async function validateAuthorizationReadOnly(
+  db: DomainDb,
+  row: ScheduledProgramRefresh,
+) {
+  const expected = evidence(row);
+  if (
+    expected.target.sourceTermId !== row.sourceTermId ||
+    expected.target.destinationSchoolYear !== row.destinationSchoolYear ||
+    expected.target.destinationQuarter !== row.destinationQuarter
+  )
+    changed();
+  await validateNextRecruitmentRefresh(db, expected, { readOnly: true });
+  const actor = await db.user.findUnique({
+    where: { id: row.authorizedById },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      refreshAuthorityRevision: true,
+    },
+  });
+  if (
+    !actor ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt ||
+    actor.role !== "HEAD" ||
+    actor.refreshAuthorityRevision !== row.authorityRevision
+  )
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "SCHEDULED_REFRESH_HEAD_CHANGED",
+    });
+  return expected;
+}
+
 async function validateAuthorization(
   tx: TransactionDb,
   row: ScheduledProgramRefresh,
@@ -102,7 +139,7 @@ async function validateAuthorization(
     expected.target.destinationQuarter !== row.destinationQuarter
   )
     changed();
-  await validateNextRecruitmentRefresh(tx, expected);
+  await validateNextRecruitmentRefresh(tx, expected, { prelocked: true });
   const head = await assertNextRecruitmentActor(tx, row.authorizedById);
   if (head.refreshAuthorityRevision !== row.authorityRevision)
     throw new TRPCError({
@@ -365,6 +402,20 @@ export async function processScheduledRefresh(
   id: string,
   { reviewOnly = false }: { reviewOnly?: boolean } = {},
 ) {
+  if (reviewOnly) {
+    const candidate = await db.scheduledProgramRefresh.findUnique({
+      where: { id },
+    });
+    if (candidate?.state !== "SCHEDULED") return null;
+    try {
+      await validateAuthorizationReadOnly(db, candidate);
+      return null;
+    } catch (error) {
+      if (!blockingReason(error)) throw error;
+      // Recognized blocking drift falls through to the locked authoritative
+      // transaction below so blocking, audit, and notices stay atomic.
+    }
+  }
   return inTransaction(db, async (tx) => {
     await lockNextRecruitment(tx);
     const row = await tx.scheduledProgramRefresh.findUnique({ where: { id } });
@@ -441,17 +492,19 @@ export async function processScheduledRefresh(
 
 export async function sweepScheduledRefreshes(db: DomainDb) {
   const candidates = await db.$queryRaw<
-    { id: string; version: number; due: boolean }[]
+    { id: string; version: number; due: boolean; executeAt: Date }[]
   >`
-    SELECT "id", "version",
+    SELECT "id", "version", "executeAt",
       "executeAt" <= (statement_timestamp() AT TIME ZONE 'UTC') AS "due"
     FROM "ScheduledProgramRefresh"
     WHERE "state" = 'SCHEDULED'
     ORDER BY "executeAt", "id" LIMIT 10`;
+  let hadError = false;
   for (const row of candidates) {
     try {
       await processScheduledRefresh(db, row.id, { reviewOnly: !row.due });
     } catch {
+      hadError = true;
       if (!row.due) {
         // Advance checks never execute, even if the scheduled time passes while
         // the sweep is processing earlier rows.
@@ -465,6 +518,24 @@ export async function sweepScheduledRefreshes(db: DomainDb) {
       await recordScheduledRefreshFailure(db, row.id, row.version);
     }
   }
+  if (hadError || candidates.some((row) => row.due)) {
+    return {
+      nextCheckDelayMs: 30_000,
+      nextWakeAt: new Date(Date.now() + 30_000),
+    };
+  }
+  if (!candidates.length) {
+    return { nextCheckDelayMs: 5 * 60_000, nextWakeAt: null };
+  }
+  const earliest = candidates[0]!.executeAt;
+  const earliestMs = earliest.getTime() - Date.now();
+  return {
+    nextCheckDelayMs:
+      earliestMs > 2 * 60_000
+        ? Math.min(5 * 60_000, Math.max(30_000, earliestMs - 60_000))
+        : 30_000,
+    nextWakeAt: new Date(earliest.getTime() + 500),
+  };
 }
 
 export async function recordScheduledRefreshFailure(

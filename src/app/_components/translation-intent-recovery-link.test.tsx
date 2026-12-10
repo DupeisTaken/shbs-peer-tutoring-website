@@ -49,6 +49,13 @@ vi.mock("next-intl/server", () => ({
   getMessages: async () => ({}),
   getTimeZone: async () => "UTC",
 }));
+vi.mock("~/server/i18n/client-bundle", () => ({
+  prepareRootClientI18nBundle: async () => ({
+    bundleId: "en.signed-in.0000000000000000",
+    scriptUrl: "/api/i18n/bundle/en/signed-in/0000000000000000.js",
+    overrides: [],
+  }),
+}));
 vi.mock("~/app/_components/intl-provider", () => ({
   IntlProvider: ({ children }: { children: ReactNode }) => children,
 }));
@@ -243,11 +250,18 @@ async function showRoot() {
   const root = await RootLayout({ children: <p>Current public route</p> });
   // Mount body contents without nesting document/html/body inside RTL's div.
   const documentTree = root as unknown as {
-    props: { children: { props: { children: ReactNode } } };
+    props: {
+      children:
+        | { type?: string; props: { children: ReactNode } }
+        | Array<{ type?: string; props: { children: ReactNode } }>;
+    };
   };
+  const body = Array.isArray(documentTree.props.children)
+    ? documentTree.props.children.find((child) => child.type === "body")!
+    : documentTree.props.children;
   render(
     <NextIntlClientProvider locale="en" messages={en}>
-      {documentTree.props.children.props.children}
+      {body.props.children}
     </NextIntlClientProvider>,
   );
 }

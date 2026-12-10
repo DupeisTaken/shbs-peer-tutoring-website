@@ -13,7 +13,8 @@ export function ProgramCaptchaSettings() {
   const patterns = useTranslations("uiPatterns");
   const utils = api.useUtils();
   const settings = api.program.captchaSettings.useQuery(undefined, {
-    refetchInterval: 15_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const save = api.program.setCaptcha.useMutation({
     onSuccess: async () => {

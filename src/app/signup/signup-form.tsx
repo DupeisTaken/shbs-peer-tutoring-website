@@ -99,7 +99,8 @@ export function SignupForm({
     // Returning from the tutee workspace must recheck intake dates even while
     // the shared query cache considers the previous visit's options fresh.
     refetchOnMount: "always",
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const transition = options.data?.transition ?? initialTransition;
   const transitionNow = useSignupClock(transition?.serverNow);

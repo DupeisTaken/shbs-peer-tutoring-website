@@ -204,6 +204,18 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
 }
 
 describe("upcoming event reminders", () => {
+  it("fast-exits in one SQL probe during a live term when no non-recurring or recurring slot touches a reminder window", async () => {
+    const f = fixture("tutoring");
+    const queryRaw = vi.fn(async () => [
+      { enabled: true, hasDueNonRecurring: false, hasDueRecurring: false },
+    ]);
+    const dbWithRaw = Object.assign({}, f.client, { $queryRaw: queryRaw }) as unknown as DomainDb;
+    expect(await queueEventReminders(dbWithRaw, hourBefore)).toBe(0);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(f.client.programSettings.findUnique).not.toHaveBeenCalled();
+    expect(f.client.pairing.findMany).not.toHaveBeenCalled();
+  });
+
   it("includes opted-out reminder candidates only while required and keeps the global gate authoritative", async () => {
     const f = fixture();
     f.user.emailEventReminders = false;

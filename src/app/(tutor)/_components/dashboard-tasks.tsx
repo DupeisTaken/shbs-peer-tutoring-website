@@ -85,22 +85,29 @@ export function DashboardTasks({
     };
   }, [revealTask]);
   const active = status === "ACTIVE";
-  // Share Schedule's agenda key instead of polling a second planning reader.
+  // Share Schedule's agenda key and fingerprint invalidation instead of polling a second reader.
   const agenda = api.sessionPlanning.agenda.useQuery(
-    { role: "tutor", includeRecurringSchedule: true },
+    {
+      role: "tutor",
+      includeRecurringSchedule: true,
+      compactNotices: true,
+      activeCalendarOnly: true,
+    },
     {
       enabled: active,
-      refetchInterval: active ? 30_000 : false,
+      refetchInterval: false,
     },
   );
   const agendaDenied = useSessionAccessDenied(agenda);
   const schoolTimeZone = agenda.data?.timeZone ?? timeZone ?? DEFAULT_TIME_ZONE;
   const date = programDateKey(now, schoolTimeZone);
+  const horizonEnd = new Date(`${date}T00:00:00Z`);
+  horizonEnd.setUTCDate(horizonEnd.getUTCDate() + 13);
   const calendar = api.program.schoolCalendar.useQuery(
-    { from: date, to: date },
+    { from: date, to: horizonEnd.toISOString().slice(0, 10) },
     {
       enabled: active,
-      refetchInterval: active ? 60_000 : false,
+      refetchInterval: false,
     },
   );
   const pairings = api.tutor.myPairings.useQuery();

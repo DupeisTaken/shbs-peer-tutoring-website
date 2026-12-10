@@ -12,6 +12,7 @@ vi.mock("./scheduled-refresh", () => ({
 import {
   startScheduledRefreshWorker,
   stopScheduledRefreshWorker,
+  wakeScheduledRefreshWorker,
 } from "./scheduled-refresh-worker";
 
 const state = globalThis as typeof globalThis & {
@@ -121,4 +122,23 @@ it("drains an in-flight sweep on stopScheduledRefreshWorker and stops future tic
     finish?.();
     await Promise.allSettled(stopping ? [stopping] : []);
   }
+});
+
+it("respects adaptive nextCheckDelayMs while idle and wakes immediately via wakeScheduledRefreshWorker", async () => {
+  vi.useFakeTimers();
+  domain.sweep
+    .mockReset()
+    .mockResolvedValueOnce({ nextCheckDelayMs: 5 * 60_000 })
+    .mockResolvedValue({ nextCheckDelayMs: 5 * 60_000 });
+
+  startScheduledRefreshWorker();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(4 * 60_000);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+  wakeScheduledRefreshWorker();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(domain.sweep).toHaveBeenCalledTimes(2);
 });

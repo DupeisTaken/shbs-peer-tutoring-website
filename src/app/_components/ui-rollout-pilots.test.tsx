@@ -118,6 +118,7 @@ vi.mock("~/server/home/images", () => ({
 }));
 vi.mock("next-intl/server", () => ({
   getTranslations: async () => (key: string) => key,
+  getMessages: async () => ({}),
 }));
 vi.mock("../(admin)/admin/landing/landing-editor", () => ({
   LandingIntentRecovery: () => {

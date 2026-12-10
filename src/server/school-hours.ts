@@ -1037,8 +1037,9 @@ async function createReport(
   reason: string | null,
   dueAt: Date | null,
   expected?: SchoolHoursGenerateInput,
+  precomputedPreview?: Awaited<ReturnType<typeof preview>>,
 ) {
-  const result = await preview(tx, month);
+  const result = precomputedPreview ?? (await preview(tx, month));
   if (
     expected &&
     (expected.expectedVersion !== config.version ||
@@ -1216,8 +1217,26 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
   const due = await db.schoolHoursSchedule.findUnique({
     where: { id: "program" },
   });
-  if (!due?.enabled || !due.nextMonth || !due.nextDueAt || due.nextDueAt > now)
-    return { generated: false };
+  if (
+    !due?.enabled ||
+    !due.nextMonth ||
+    !due.nextDueAt ||
+    due.nextDueAt > now ||
+    !(await getFeatures(db)).SERVICE_HOURS
+  ) {
+    const nextWakeAt =
+      due?.enabled && due.nextDueAt && due.nextDueAt > now
+        ? due.nextDueAt
+        : null;
+    const msUntilDue = nextWakeAt
+      ? Math.max(60_000, nextWakeAt.getTime() - now.getTime() - 60_000)
+      : 15 * 60_000;
+    return {
+      generated: false,
+      nextCheckDelayMs: Math.min(15 * 60_000, msUntilDue),
+      nextWakeAt,
+    };
+  }
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
     await lockEntity(tx, schoolHoursLock);
@@ -1266,17 +1285,20 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
           null,
           null,
           config.nextDueAt,
+          undefined,
+          result,
         );
     const nextMonth = shiftMonth(config.nextMonth, 1);
+    const nextDueAt = schoolHoursDueAt(
+      nextMonth,
+      config.timeZone,
+      config.dateOverrides as Record<string, string>,
+    );
     await tx.schoolHoursSchedule.update({
       where: { id: "program" },
       data: {
         nextMonth,
-        nextDueAt: schoolHoursDueAt(
-          nextMonth,
-          config.timeZone,
-          config.dateOverrides as Record<string, string>,
-        ),
+        nextDueAt,
       },
     });
     if (covered)
@@ -1286,7 +1308,7 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
         headReportId: config.headReportId,
         reason: "ALREADY_COVERED",
       });
-    return { generated: !!receipt, ...receipt };
+    return { generated: !!receipt, ...receipt, nextWakeAt: nextDueAt };
   });
 }
 

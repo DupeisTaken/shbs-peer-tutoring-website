@@ -1,11 +1,32 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { PrismaClient } from "../../generated/prisma";
 import type { DomainDb, TransactionDb } from "./transactions";
+import {
+  isNotifyTrackedModel,
+  notificationsForModelMutation,
+  WRITE_METHODS,
+  type NotifyEntry,
+} from "./realtime/model-channels";
+import {
+  hasActiveNotifyListeners,
+  publishPgNotifications,
+} from "./realtime/notify-bus";
 
 /** Approval replay must include legacy helpers which import the shared db directly.
  * Async-local scope keeps those writes in the decision transaction without crossing requests. */
 export const databaseScope = new AsyncLocalStorage<TransactionDb>();
 export const approvalScope = new AsyncLocalStorage<string>();
+const txNotifyScope = new AsyncLocalStorage<Map<string, NotifyEntry>>();
+const pendingBatchNotifies = new WeakMap<object, NotifyEntry[]>();
+const unwrappedPromises = new WeakMap<object, unknown>();
+const notifyDelegateCache = new WeakMap<object, WeakMap<object, object>>();
+
+function shouldTrackNotify(): boolean {
+  return (
+    (!process.env.VITEST && process.env.NODE_ENV !== "test") ||
+    hasActiveNotifyListeners()
+  );
+}
 
 export type AuditActor = { id: string; name: string | null; role: string };
 /** Evidence interception is request-local; secrets never become transport input. */
@@ -60,6 +81,100 @@ export function isTranslationPublication(userId: string, role: string, path: str
     (scope.operation === path || scope.operation.split(".").at(-1) === path);
 }
 
+function recordNotifyEntries(
+  collector: Map<string, NotifyEntry>,
+  entries: readonly NotifyEntry[],
+): void {
+  for (const entry of entries) {
+    collector.set(`${entry.channel}\0${entry.payload}`, entry);
+  }
+}
+
+function wrapDelegateWithNotify(
+  modelName: string,
+  delegate: object,
+  notifyBase: object,
+): object {
+  let byBase = notifyDelegateCache.get(notifyBase);
+  const cached = byBase?.get(delegate);
+  if (cached) return cached;
+  const wrapped = new Proxy(delegate, {
+    get(target, prop, receiver) {
+      const value: unknown = Reflect.get(target, prop, receiver);
+      if (
+        typeof prop !== "string" ||
+        typeof value !== "function" ||
+        !WRITE_METHODS.has(prop)
+      ) {
+        return value;
+      }
+      const fn = value as (...args: unknown[]) => unknown;
+      return (...args: unknown[]): unknown => {
+        const entries = notificationsForModelMutation(modelName, prop, args);
+        if (!entries.length) {
+          return Reflect.apply(fn, target, args);
+        }
+        const collector = txNotifyScope.getStore();
+        if (collector) {
+          recordNotifyEntries(collector, entries);
+          return Reflect.apply(fn, target, args);
+        }
+        const commitQueue = afterCommitScope.getStore();
+        if (commitQueue && !commitQueue.committed) {
+          deferUntilCommit(() => publishPgNotifications(notifyBase, entries));
+          return Reflect.apply(fn, target, args);
+        }
+        const result: unknown = Reflect.apply(fn, target, args);
+        if (!result || typeof result !== "object") return result;
+        pendingBatchNotifies.set(result, entries);
+        let published = false;
+        const proxy = new Proxy(result, {
+          get(pTarget, pKey) {
+            if (pKey === "then") {
+              const origThen = Reflect.get(pTarget, "then") as
+                | ((
+                    onFulfilled?: ((v: unknown) => unknown) | null,
+                    onRejected?: ((e: unknown) => unknown) | null,
+                  ) => unknown)
+                | undefined;
+              if (typeof origThen !== "function") return origThen;
+              return (
+                onFulfilled?: ((v: unknown) => unknown) | null,
+                onRejected?: ((e: unknown) => unknown) | null,
+              ) =>
+                origThen.call(
+                  pTarget,
+                  (resolved: unknown) => {
+                    if (!published) {
+                      published = true;
+                      pendingBatchNotifies.delete(pTarget);
+                      void publishPgNotifications(notifyBase, entries);
+                    }
+                    return onFulfilled ? onFulfilled(resolved) : resolved;
+                  },
+                  onRejected,
+                );
+            }
+            const propVal: unknown = Reflect.get(pTarget, pKey);
+            return typeof propVal === "function"
+              ? (propVal as (...args: unknown[]) => unknown).bind(pTarget)
+              : propVal;
+          },
+        });
+        unwrappedPromises.set(proxy, result);
+        pendingBatchNotifies.set(proxy, entries);
+        return proxy;
+      };
+    },
+  });
+  if (!byBase) {
+    byBase = new WeakMap();
+    notifyDelegateCache.set(notifyBase, byBase);
+  }
+  byBase.set(delegate, wrapped);
+  return wrapped;
+}
+
 export function scopedDatabase(base: PrismaClient): PrismaClient {
   base = databaseBases.get(base) ?? base;
   const proxy = new Proxy(base, {
@@ -82,28 +197,86 @@ export function scopedDatabase(base: PrismaClient): PrismaClient {
       }
       const client = tx ?? target;
       const value: unknown = Reflect.get(client, key);
-      if (typeof key === "string" && value && typeof value === "object") {
+      if (typeof key === "string" && !key.startsWith("$") && value && typeof value === "object") {
         const capture = auditCaptureScope.getStore();
-        if (capture) return capture.delegate(key, value);
+        const delegate = capture ? capture.delegate(key, value) : value;
+        if (shouldTrackNotify() && isNotifyTrackedModel(key)) {
+          return wrapDelegateWithNotify(key, delegate, target);
+        }
+        return delegate;
       }
-      if (!tx && key === "$transaction" && auditCaptureScope.getStore()) {
-        // Preserve the transaction owner's options/retry boundary while making its
-        // explicitly passed client participate in the same evidence interception.
-        return async (work: ((client: TransactionDb) => Promise<unknown>) | Promise<unknown>[], options?: unknown) => {
-          const queue = afterCommitScope.getStore();
-          const firstEffect = queue?.effects.length ?? 0;
-          let result: unknown;
-          try { result = await Reflect.apply(Reflect.get(target, key) as (...args: unknown[]) => unknown, target, [
-            typeof work === "function" ? (inner: TransactionDb) =>
-              databaseScope.run(inner, () => work(scopedDatabase(inner as PrismaClient))) : work,
-            options,
-          ]); } catch (error) {
-            queue?.effects.splice(firstEffect);
-            throw error;
-          }
-          await flushCommittedEffects();
-          return result;
-        };
+      if (!tx && key === "$transaction" && typeof value === "function") {
+        const hasAuditCapture = Boolean(auditCaptureScope.getStore());
+        const trackNotify = shouldTrackNotify();
+        if (hasAuditCapture || trackNotify) {
+          // Preserve the transaction owner's options/retry boundary while making its
+          // explicitly passed client participate in evidence interception and post-commit
+          // PG NOTIFY (without altering `databaseScope` unless `auditCaptureScope` is active).
+          return async (
+            work: ((client: TransactionDb) => Promise<unknown>) | Promise<unknown>[],
+            options?: unknown,
+          ) => {
+            const queue = hasAuditCapture ? afterCommitScope.getStore() : undefined;
+            const firstEffect = queue?.effects.length ?? 0;
+            const collector = trackNotify ? new Map<string, NotifyEntry>() : null;
+            let result: unknown;
+            try {
+              if (typeof work === "function") {
+                result = await Reflect.apply(
+                  value as (...args: unknown[]) => unknown,
+                  target,
+                  [
+                    (inner: TransactionDb) => {
+                      const wrappedInner = scopedDatabase(inner as PrismaClient);
+                      const runWork = () =>
+                        collector
+                          ? txNotifyScope.run(collector, () => work(wrappedInner))
+                          : work(wrappedInner);
+                      return hasAuditCapture
+                        ? databaseScope.run(inner, runWork)
+                        : runWork();
+                    },
+                    options,
+                  ],
+                );
+              } else {
+                const rawWork = collector
+                  ? work.map((item) => {
+                      const candidate: unknown = item;
+                      if (candidate && typeof candidate === "object") {
+                        const entries = pendingBatchNotifies.get(candidate);
+                        if (entries) {
+                          recordNotifyEntries(collector, entries);
+                          pendingBatchNotifies.delete(candidate);
+                        }
+                        const raw = unwrappedPromises.get(candidate);
+                        if (raw && typeof raw === "object") {
+                          pendingBatchNotifies.delete(raw);
+                          return raw;
+                        }
+                      }
+                      return candidate;
+                    })
+                  : work;
+                result = await Reflect.apply(
+                  value as (...args: unknown[]) => unknown,
+                  target,
+                  [rawWork, options],
+                );
+              }
+            } catch (error) {
+              queue?.effects.splice(firstEffect);
+              throw error;
+            }
+            if (hasAuditCapture) {
+              await flushCommittedEffects();
+            }
+            if (collector && collector.size > 0) {
+              void publishPgNotifications(target, [...collector.values()]);
+            }
+            return result;
+          };
+        }
       }
       const bound: unknown =
         typeof value === "function" ? value.bind(client) : value;

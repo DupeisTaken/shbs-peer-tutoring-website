@@ -189,10 +189,12 @@ it("retains the completed prior-source receipt after polling observes the new ac
     </NextIntlClientProvider>
   );
   const view = render(renderPage());
+  // While the active schedule matches watchedId, the secondary receipt query stays
+  // disabled so it never duplicates the primary schedule poll.
   await waitFor(() =>
     expect(mocks.scheduleQuery).toHaveBeenCalledWith(
       { id: "schedule" },
-      expect.objectContaining({ enabled: true }),
+      expect.objectContaining({ enabled: false }),
     ),
   );
   current = { ...data(), activeSourceTermId: "destination" };
@@ -207,6 +209,10 @@ it("retains the completed prior-source receipt after polling observes the new ac
     activeSourceTermId: "destination",
   };
   view.rerender(renderPage());
+  expect(mocks.scheduleQuery).toHaveBeenCalledWith(
+    { id: "schedule" },
+    expect.objectContaining({ enabled: true }),
+  );
   expect(screen.getByText(en.scheduledRefresh.states.COMPLETED)).toBeTruthy();
   expect(screen.getByText(en.scheduledRefresh.none)).toBeTruthy();
   expect(screen.getByText(en.scheduledRefresh.changed)).toBeTruthy();

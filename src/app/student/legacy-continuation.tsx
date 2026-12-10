@@ -66,7 +66,16 @@ export function LegacyContinuation() {
       enabled: !deniedState,
       refetchOnMount: "always",
       refetchOnWindowFocus: "always",
-      refetchInterval: deniedState ? false : 15_000,
+      // Only poll while a 1-hour continuation window is actively open/paused;
+      // when inactive/expired/scheduled, stop background polling (focus/mount still refreshes).
+      refetchInterval: (current) => {
+        if (deniedState || current.state.data?.hasFreshRequest) return false;
+        const currentStatus = current.state.data?.status;
+        return currentStatus === "eligible" || currentStatus === "paused"
+          ? 30_000
+          : false;
+      },
+      refetchIntervalInBackground: false,
       retry: false,
     },
   );

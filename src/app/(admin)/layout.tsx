@@ -8,7 +8,10 @@ import {
 } from "~/lib/workspace-navigation";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getTranslations } from "next-intl/server";
+import { getMessages, getTranslations } from "next-intl/server";
+import { MergedIntlProvider } from "~/i18n/merged-intl-provider";
+import { AdminSaveNotificationsPortal } from "~/i18n/admin-save-notifications-portal";
+import { pickAdminClientMessages } from "~/i18n/public-namespaces";
 
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
@@ -29,8 +32,11 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await auth();
-  const t = await getTranslations();
+  const [session, t, messages] = await Promise.all([
+    auth(),
+    getTranslations(),
+    getMessages(),
+  ]);
 
   if (!session?.user) redirect("/signin");
   const access = await accountPortalAccess(session.user.id);
@@ -97,8 +103,12 @@ export default async function AdminLayout({
     },
   ];
 
+  const adminMessages = pickAdminClientMessages(messages ?? {});
+
   return (
-    <div className="admin-shell min-h-dvh lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
+    <MergedIntlProvider messages={adminMessages}>
+      <AdminSaveNotificationsPortal />
+      <div className="admin-shell min-h-dvh lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
       {/* Unified top bar (all breakpoints): workspace selector left, global controls right. */}
       <WorkspaceHeader
         href="/admin"
@@ -170,5 +180,6 @@ export default async function AdminLayout({
         </main>
       </div>
     </div>
+    </MergedIntlProvider>
   );
 }

@@ -9,7 +9,7 @@ import {
   type PrepareNextRecruitmentInput,
 } from "~/lib/next-recruitment";
 import { nextPeriod, periodLabel } from "~/lib/period";
-import { getProgramTimeZone } from "~/server/program/time-zone";
+import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "~/server/transactions";
@@ -104,13 +104,18 @@ function storedFeatureChanges(
   );
 }
 
-/** Read only after the barrier, so source, staged mode and both rows form one review. */
-async function readLockedNextRecruitment(tx: TransactionDb) {
-  const source = await tx.term.findFirst({
+/** Read source, staged mode and both preparation rows. Callers performing writes
+ * or authoritative refreshes must hold the period barrier first. */
+async function readNextRecruitmentSnapshot(db: DomainDb) {
+  const source = await db.term.findFirst({
     where: { active: true }, orderBy: { createdAt: "desc" },
   });
   if (!source) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Create an active program period first." });
-  const mode = await tx.programFeature.findUnique({ where: { key: "QUARTER_SYSTEM" } });
+  const features = await db.programFeature.findMany({
+    select: { key: true, enabled: true, pendingEnabled: true, revision: true },
+    orderBy: { key: "asc" },
+  });
+  const mode = features.find((row) => row.key === "QUARTER_SYSTEM");
   const semesterMode = !(mode?.pendingEnabled ?? mode?.enabled ?? true);
   const destination = nextPeriod(source, semesterMode);
   const target: NextRecruitmentTarget = {
@@ -122,21 +127,18 @@ async function readLockedNextRecruitment(tx: TransactionDb) {
     semesterMode,
     modeRevision: mode?.revision ?? 0,
   };
-  const rows = await tx.nextRecruitmentPreparation.findMany({ where: { sourceTermId: source.id } });
+  const [rows, timeZone, existingDestination] = await Promise.all([
+    db.nextRecruitmentPreparation.findMany({ where: { sourceTermId: source.id } }),
+    getProgramTimeZone(db),
+    db.term.findUnique({ where: { schoolYear_quarter: destination } }),
+  ]);
   const preparations = {
     tutor: preparationEvidence(rows.find((row) => row.audience === "tutor")),
     tutee: preparationEvidence(rows.find((row) => row.audience === "tutee")),
   };
-  const timeZone = await getProgramTimeZone(tx);
-  const existingDestination = await tx.term.findUnique({
-    where: { schoolYear_quarter: destination },
-  });
   const refreshEvidence: NextRecruitmentRefreshEvidence = {
     target, timeZone, preparations, destination: destinationEvidence(existingDestination),
-    stagedFeatures: storedFeatureChanges(await tx.programFeature.findMany({
-      select: { key: true, enabled: true, pendingEnabled: true, revision: true },
-      orderBy: { key: "asc" },
-    })),
+    stagedFeatures: storedFeatureChanges(features),
   };
   const withState = (row: NextRecruitmentPreparationEvidence | null) => row ? {
     ...row, matchesTarget: sameNextRecruitmentTarget(row.target, target),
@@ -149,6 +151,10 @@ async function readLockedNextRecruitment(tx: TransactionDb) {
     preparations: { tutor: withState(preparations.tutor), tutee: withState(preparations.tutee) },
     refreshEvidence,
   };
+}
+
+function readLockedNextRecruitment(tx: TransactionDb) {
+  return readNextRecruitmentSnapshot(tx);
 }
 
 /** Admin-only reads use the same lock order as save, mode staging and refresh. */
@@ -236,10 +242,10 @@ function comparableRefreshEvidence(evidence: NextRecruitmentRefreshEvidence) {
   });
 }
 
-/** Refresh must recheck the reviewed effects before archiving or activating anything. */
-export async function validateNextRecruitmentRefresh(tx: TransactionDb, evidence: NextRecruitmentRefreshEvidence) {
-  await lockNextRecruitment(tx);
-  const snapshot = await readLockedNextRecruitment(tx);
+function assertSnapshotMatchesEvidence(
+  snapshot: Awaited<ReturnType<typeof readNextRecruitmentSnapshot>>,
+  evidence: NextRecruitmentRefreshEvidence,
+) {
   if (!sameNextRecruitmentTarget(evidence.target, snapshot.target))
     conflict("NEXT_RECRUITMENT_TARGET_CHANGED");
   if (comparableRefreshEvidence(evidence) !== comparableRefreshEvidence(snapshot.refreshEvidence))
@@ -250,4 +256,29 @@ export async function validateNextRecruitmentRefresh(tx: TransactionDb, evidence
     if (row) assertOpeningFits(row.opensAt, snapshot.refreshEvidence.destination?.[audience].closesAt ?? null);
   }
   return snapshot;
+}
+
+/** Refresh must recheck the reviewed effects before archiving or activating anything. */
+export async function validateNextRecruitmentRefresh(
+  tx: DomainDb,
+  evidence: NextRecruitmentRefreshEvidence,
+  options: { readOnly: true },
+): Promise<Awaited<ReturnType<typeof readNextRecruitmentSnapshot>>>;
+export async function validateNextRecruitmentRefresh(
+  tx: TransactionDb,
+  evidence: NextRecruitmentRefreshEvidence,
+  options?: { prelocked?: boolean; readOnly?: false },
+): Promise<Awaited<ReturnType<typeof readNextRecruitmentSnapshot>>>;
+export async function validateNextRecruitmentRefresh(
+  tx: DomainDb,
+  evidence: NextRecruitmentRefreshEvidence,
+  options?: { prelocked?: boolean; readOnly?: boolean },
+) {
+  if (options?.readOnly) {
+    const snapshot = await readNextRecruitmentSnapshot(tx);
+    return assertSnapshotMatchesEvidence(snapshot, evidence);
+  }
+  if (!options?.prelocked) await lockNextRecruitment(tx);
+  const snapshot = await readLockedNextRecruitment(tx);
+  return assertSnapshotMatchesEvidence(snapshot, evidence);
 }

@@ -41,7 +41,38 @@ it("serves a private, non-cacheable calendar without interactive cookie authoriz
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(response.headers.get("referrer-policy")).toBe("no-referrer");
   expect(response.headers.get("x-robots-tag")).toContain("noindex");
+  expect(response.headers.get("etag")).toMatch(/^"[a-f0-9]{32}"$/);
   expect(mock.feed).toHaveBeenCalledWith(mock.database, DEFAULT_TOKEN);
+});
+
+it("returns 304 Not Modified when If-None-Match matches the calendar ETag while still rejecting revoked tokens", async () => {
+  mock.feed.mockResolvedValue("BEGIN:VCALENDAR\r\nSUMMARY:Test\r\nEND:VCALENDAR\r\n");
+  const initial = await GET(request(), context());
+  expect(initial.status).toBe(200);
+  const etag = initial.headers.get("etag")!;
+  expect(etag).toMatch(/^"[a-f0-9]{32}"$/);
+
+  const conditional = (ifNoneMatch: string) =>
+    new Request(`https://school.example.test/api/session-calendar/${DEFAULT_TOKEN}`, {
+      headers: { "x-signup-client-ip": "198.51.100.10", "if-none-match": ifNoneMatch },
+    });
+
+  const exactMatch = await GET(conditional(etag), context());
+  expect(exactMatch.status).toBe(304);
+  expect(exactMatch.headers.get("etag")).toBe(etag);
+  expect(exactMatch.headers.get("cache-control")).toBe("private, no-store");
+  expect(await exactMatch.text()).toBe("");
+
+  const weakListMatch = await GET(conditional(`"other", W/${etag}`), context());
+  expect(weakListMatch.status).toBe(304);
+
+  const mismatch = await GET(conditional(`"00000000000000000000000000000000"`), context());
+  expect(mismatch.status).toBe(200);
+  expect(await mismatch.text()).toContain("SUMMARY:Test");
+
+  mock.feed.mockResolvedValueOnce(null);
+  const revoked = await GET(conditional(etag), context());
+  expect(revoked.status).toBe(404);
 });
 
 it("reveals no identity or token for revoked and unavailable subscriptions", async () => {

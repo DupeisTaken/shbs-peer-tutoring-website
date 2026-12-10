@@ -377,10 +377,12 @@ function StudentRequestBoardView({
   const ui = useTranslations("uiPatterns");
   const rows = api.studentWorkflow.adminRequests.useQuery(undefined, {
     refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const tutors = api.admin.tutors.useQuery();
   const legacyReviews = api.studentWorkflow.legacyReviews.useQuery(undefined, {
     refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const legacyProcessed = (legacyReviews.data ?? []).filter(
     (r) => r.state !== "PENDING",

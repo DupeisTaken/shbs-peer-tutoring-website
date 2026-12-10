@@ -1,4 +1,7 @@
 import { notFound } from "next/navigation";
+import { getMessages } from "next-intl/server";
+import { MergedIntlProvider } from "~/i18n/merged-intl-provider";
+import { pickAdminClientMessages } from "~/i18n/public-namespaces";
 import { UIGallery } from "./gallery";
 
 export const metadata = {
@@ -6,8 +9,17 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-/** Synthetic examples belong to development; this gate executes on the server. */
+async function UIGalleryWithAdminMessages() {
+  const messages = await getMessages();
+  return (
+    <MergedIntlProvider messages={pickAdminClientMessages(messages ?? {})}>
+      <UIGallery />
+    </MergedIntlProvider>
+  );
+}
+
+/** Synthetic examples belong to development; this gate executes synchronously on the server. */
 export default function UIGalleryPage() {
   if (process.env.NODE_ENV === "production") notFound();
-  return <UIGallery />;
+  return <UIGalleryWithAdminMessages />;
 }

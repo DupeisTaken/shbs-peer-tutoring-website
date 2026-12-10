@@ -70,7 +70,8 @@ export function TutorSignupForm() {
   const t = useTranslations();
   const locale = useLocale();
   const options = api.application.options.useQuery(undefined, {
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const policy = api.application.policy.useQuery({ locale });
   const submit = api.application.submit.useMutation();

@@ -13,7 +13,11 @@ import { WorkspaceHeader } from "~/app/_components/workspace-header";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getMessages, getTranslations } from "next-intl/server";
-import { NextIntlClientProvider } from "next-intl";
+import { MergedIntlProvider } from "~/i18n/merged-intl-provider";
+import {
+  pickAccountReviewClientMessages,
+  pickClientMessages,
+} from "~/i18n/public-namespaces";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
 import { UserAvatar } from "~/app/_components/user-avatar";
@@ -138,22 +142,31 @@ export default async function TuteeLayout({
         {hasAccess ? (
           children
         ) : (
-          <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:py-6 lg:px-6">
-            <DepartureBanner />
-            <Suspense fallback={participationNotice}>
-              <TuteePersonalView fallback={participationNotice} />
-            </Suspense>
-          </div>
+          <MergedIntlProvider
+            messages={pickAccountReviewClientMessages(messages ?? {})}
+          >
+            <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:py-6 lg:px-6">
+              <DepartureBanner />
+              <Suspense fallback={participationNotice}>
+                <TuteePersonalView fallback={participationNotice} />
+              </Suspense>
+            </div>
+          </MergedIntlProvider>
         )}
       </main>
     </div>
   );
   // Nested messages affect client workflow panels without changing global policy-gate copy.
+  // Serialize only the overridden `workflow` namespace (~10 KB) instead of the full ~487 KB catalog.
   return features.QUARTER_SYSTEM ? (
     content
   ) : (
-    <NextIntlClientProvider messages={tuteePeriodMessages(messages, false)}>
+    <MergedIntlProvider
+      messages={pickClientMessages(tuteePeriodMessages(messages ?? {}, false), [
+        "workflow",
+      ])}
+    >
       {content}
-    </NextIntlClientProvider>
+    </MergedIntlProvider>
   );
 }
