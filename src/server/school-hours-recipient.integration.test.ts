@@ -744,7 +744,7 @@ it("revoking the real report link settles pending reminders without interrupting
 
     expect(
       await changeSchoolHoursLink(db, reportId, actorId, false, 1),
-    ).toEqual({ revoked: true });
+    ).toEqual({ revoked: true, linkVersion: 2 });
     await expect(
       getSchoolHoursRecipientState(db, oldToken),
     ).rejects.toMatchObject({ code: "unavailable" });

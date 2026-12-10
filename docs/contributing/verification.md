@@ -90,7 +90,7 @@ main-branch runs, manual campaigns and other repos share the same pool.
   Batch verified changes from subagents into one push. Per-PR concurrency cancels
   superseded revisions; cancel only superseded runs owned by the task.
 - **Core shards and gates:** Three balanced shards (`max-parallel: 3`) each use an
-  isolated PostgreSQL 16 service and run serially (`--maxWorkers=1`) while
+  isolated `tmpfs`-backed PostgreSQL 16 service and run serially (`--maxWorkers=1`) while
   `checks` → `image` → `image-storage` → conditional `recovery-rehearsal` run
   sequentially in a fourth slot (30-minute timeout per core job, 25 minutes for
   `rehearse`). Required `verify` fails closed on any failed, cancelled, missing,

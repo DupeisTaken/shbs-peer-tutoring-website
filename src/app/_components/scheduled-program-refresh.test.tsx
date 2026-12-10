@@ -305,7 +305,11 @@ it("recovers polled schedule reads after denial without refetching unchanged rec
     </NextIntlClientProvider>
   );
   const view = render(page());
-  expect(screen.getByText(en.scheduledRefresh.states.SCHEDULED)).toBeTruthy();
+  expect(
+    screen.getByText(en.scheduledRefresh.states.SCHEDULED, {
+      selector: "span",
+    }),
+  ).toBeTruthy();
   Object.assign(currentRead, {
     error: deniedError,
     isSuccess: false,
@@ -336,7 +340,11 @@ it("recovers polled schedule reads after denial without refetching unchanged rec
     dataUpdatedAt: 4,
   });
   view.rerender(page());
-  expect(screen.getByText(en.scheduledRefresh.states.SCHEDULED)).toBeTruthy();
+  expect(
+    screen.getByText(en.scheduledRefresh.states.SCHEDULED, {
+      selector: "span",
+    }),
+  ).toBeTruthy();
   expect(nextRead.refetch).not.toHaveBeenCalled();
   expect(mocks.save).not.toHaveBeenCalled();
   expect(mocks.cancel).not.toHaveBeenCalled();
@@ -350,7 +358,9 @@ it("clearly denotes scheduled readiness, due/retrying states, blocked reasons an
   const view = render(
     tree({ data: data(schedule()), next: withStaged }),
   );
-  expect(screen.getByText(en.scheduledRefresh.statusReady)).toBeTruthy();
+  expect(
+    screen.getByText(en.scheduledRefresh.statusReady, { selector: "p" }),
+  ).toBeTruthy();
   expect(
     screen.getByText(
       `${en.admin.program.features.name.MEETINGS}: ${en.admin.program.features.off}`,

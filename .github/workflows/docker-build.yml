@@ -85,6 +85,9 @@ jobs:
         shard: [1, 2, 3]
     # Each runner owns its database. Files stay serial within each shard because
     # integration fixtures truncate shared tables; local test defaults are unchanged.
+    # Back PGDATA with bounded tmpfs so ephemeral test transactions and TRUNCATEs
+    # do not stall on hosted-runner virtual-disk fsync variance (which caused 2-5x
+    # DB slowdowns and 30m shard timeouts) while keeping PostgreSQL settings stock.
     services:
       postgres:
         image: postgres:16-alpine
@@ -95,6 +98,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=2g
           --health-cmd "pg_isready -U postgres -d shbs_shipping_test"
           --health-interval 10s
           --health-timeout 5s

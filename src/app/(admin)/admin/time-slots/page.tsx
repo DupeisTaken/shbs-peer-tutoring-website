@@ -24,6 +24,10 @@ import {
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Modal } from "~/app/_components/ui/modal";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useActionReview } from "~/app/_components/ui/action-review";
@@ -54,7 +58,20 @@ type SlotDraft = typeof EMPTY & {
 
 export default function TimeSlotsPage() {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const locale = useLocale();
+  const {
+    containerRef: createFormRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: editFieldsetRef,
+    attempted: editAttempted,
+    markAttempted: markEditAttempted,
+    resetValidation: resetEditValidation,
+  } = useFormValidation<HTMLFieldSetElement>();
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
@@ -256,25 +273,39 @@ export default function TimeSlotsPage() {
         </DismissibleNotice>
       }
 
-      {!readOnly && createOpen && (
+      {!readOnly && createOpen && (() => {
+        const createLabelInvalid = !form.label.trim();
+        const createStartInvalid = !CLOCK.test(form.startTime);
+        const createEndFormatInvalid =
+          !CLOCK.test(form.endTime) && form.endTime !== "24:00";
+        const createRangeInvalid =
+          !createStartInvalid &&
+          !createEndFormatInvalid &&
+          hmToMin(form.endTime) <= hmToMin(form.startTime);
+        const createEndInvalid = createEndFormatInvalid || createRangeInvalid;
+        return (
         <ProfileDialog
           title={t("admin.timeslots.addSlot")}
           pending={create.isPending}
-          onClose={() => setCreateOpen(false)}
+          onClose={() => {
+            resetCreateValidation();
+            setCreateOpen(false);
+          }}
         >
           {syncFeedback}
           <form
-            className="card flex flex-wrap items-end gap-3 p-4"
+            ref={createFormRef}
+            noValidate
+            className="card flex flex-wrap items-start gap-3 p-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (
-                readOnly ||
-                blocked ||
-                admitted.current ||
-                !validSlotDraft(form)
-              )
+              if (readOnly || blocked || admitted.current) return;
+              if (!validSlotDraft(form)) {
+                markCreateAttempted();
                 return;
+              }
               admitted.current = true;
+              resetCreateValidation();
               create.mutate({
                 label: form.label.trim(),
                 dayOfWeek: form.dayOfWeek,
@@ -284,17 +315,32 @@ export default function TimeSlotsPage() {
             }}
           >
             <fieldset disabled={blocked} className="contents">
-              <label className="space-y-1">
-                <span className="label">{t("admin.timeslots.label")}</span>
-                <input
-                  value={form.label}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, label: e.target.value }))
-                  }
-                  placeholder={t("admin.timeslots.labelPlaceholder")}
-                  className="input field-auto min-w-44"
-                />
-              </label>
+              <div>
+                <label className="block space-y-1">
+                  <span className="label">{t("admin.timeslots.label")}</span>
+                  <input
+                    value={form.label}
+                    aria-invalid={
+                      createAttempted && createLabelInvalid ? true : undefined
+                    }
+                    aria-describedby={
+                      createAttempted && createLabelInvalid
+                        ? "slot-create-label-error"
+                        : undefined
+                    }
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, label: e.target.value }))
+                    }
+                    placeholder={t("admin.timeslots.labelPlaceholder")}
+                    className="input field-auto min-w-44"
+                  />
+                </label>
+                <FieldError id="slot-create-label-error">
+                  {createAttempted && createLabelInvalid
+                    ? validationText("enterName")
+                    : null}
+                </FieldError>
+              </div>
               <label className="space-y-1">
                 <span className="label">{t("admin.timeslots.day")}</span>
                 <select
@@ -314,36 +360,64 @@ export default function TimeSlotsPage() {
                   ))}
                 </select>
               </label>
-              <label className="space-y-1">
-                <span className="label">{t("admin.timeslots.start")}</span>
-                <input
-                  type="time"
-                  required
-                  value={form.startTime}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, startTime: e.target.value }))
-                  }
-                  className="input field-auto min-w-28"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="label">{t("admin.timeslots.end")}</span>
-                <input
-                  type="text"
-                  required
-                  placeholder="HH:MM"
-                  aria-describedby="slot-create-time-help"
-                  value={form.endTime}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, endTime: e.target.value }))
-                  }
-                  className="input field-auto min-w-28"
-                />
-              </label>
-              <button
-                className="btn-primary"
-                disabled={blocked || !validSlotDraft(form)}
-              >
+              <div>
+                <label className="block space-y-1">
+                  <span className="label">{t("admin.timeslots.start")}</span>
+                  <input
+                    type="time"
+                    required
+                    aria-invalid={
+                      createAttempted && createStartInvalid ? true : undefined
+                    }
+                    aria-describedby={
+                      createAttempted && createStartInvalid
+                        ? "slot-create-start-error"
+                        : undefined
+                    }
+                    value={form.startTime}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, startTime: e.target.value }))
+                    }
+                    className="input field-auto min-w-28"
+                  />
+                </label>
+                <FieldError id="slot-create-start-error">
+                  {createAttempted && createStartInvalid
+                    ? validationText("requiredField")
+                    : null}
+                </FieldError>
+              </div>
+              <div>
+                <label className="block space-y-1">
+                  <span className="label">{t("admin.timeslots.end")}</span>
+                  <input
+                    type="text"
+                    required
+                    placeholder="HH:MM"
+                    aria-invalid={
+                      createAttempted && createEndInvalid ? true : undefined
+                    }
+                    aria-describedby={
+                      createAttempted && createEndInvalid
+                        ? "slot-create-time-help slot-create-end-error"
+                        : "slot-create-time-help"
+                    }
+                    value={form.endTime}
+                    onChange={(e) =>
+                      setForm((f) => ({ ...f, endTime: e.target.value }))
+                    }
+                    className="input field-auto min-w-28"
+                  />
+                </label>
+                <FieldError id="slot-create-end-error">
+                  {createAttempted && createEndInvalid
+                    ? createRangeInvalid
+                      ? validationText("invalidTimeRange")
+                      : validationText("requiredField")
+                    : null}
+                </FieldError>
+              </div>
+              <button className="btn-primary mt-6" disabled={blocked}>
                 {t("admin.timeslots.addSlot")}
               </button>
             </fieldset>
@@ -352,7 +426,8 @@ export default function TimeSlotsPage() {
             {t("admin.rooms.timeHelp")}
           </p>
         </ProfileDialog>
-      )}
+        );
+      })()}
       {!readOnly && !proposalId && (create.error ?? update.error) && (
         <p className="text-sm text-red-600">
           {(create.error ?? update.error)?.message}
@@ -493,13 +568,24 @@ export default function TimeSlotsPage() {
         </SummaryTable>
       </div>
       {/* One editor owns the entire draft; summary rows never become input grids. */}
-      {!readOnly && editing && (
+      {!readOnly && editing && (() => {
+        const editLabelInvalid = !editing.label.trim();
+        const editStartInvalid = !CLOCK.test(editing.startTime);
+        const editEndFormatInvalid =
+          !CLOCK.test(editing.endTime) && editing.endTime !== "24:00";
+        const editRangeInvalid =
+          !editStartInvalid &&
+          !editEndFormatInvalid &&
+          hmToMin(editing.endTime) <= hmToMin(editing.startTime);
+        const editEndInvalid = editEndFormatInvalid || editRangeInvalid;
+        return (
         <Modal
           title={`${t("admin.timeslots.edit")}: ${editing.label}`}
           wide
           busy={update.isPending}
           onClose={() => {
             update.reset();
+            resetEditValidation();
             setEditing(null);
           }}
           footer={
@@ -509,6 +595,7 @@ export default function TimeSlotsPage() {
                 disabled={update.isPending}
                 onClick={() => {
                   update.reset();
+                  resetEditValidation();
                   setEditing(null);
                 }}
               >
@@ -516,17 +603,16 @@ export default function TimeSlotsPage() {
               </Button>
               <Button
                 variant="primary"
-                disabled={blocked || !editingIsValid}
+                disabled={blocked}
                 onClick={() => {
-                  if (
-                    readOnly ||
-                    blocked ||
-                    admitted.current ||
-                    !editingIsValid
-                  )
+                  if (readOnly || blocked || admitted.current) return;
+                  if (!editingIsValid) {
+                    markEditAttempted();
                     return;
+                  }
 
                   admitted.current = true;
+                  resetEditValidation();
                   update.mutate({
                     id: editing.id,
                     label: editing.label.trim(),
@@ -551,20 +637,36 @@ export default function TimeSlotsPage() {
           {syncFeedback}
           <p className="muted mb-4">{t("admin.timeslots.propagationNote")}</p>
           <fieldset
+            ref={editFieldsetRef}
             disabled={blocked}
             className="grid min-w-0 gap-4 sm:grid-cols-2"
           >
-            <label>
-              <span className="label">{t("admin.timeslots.label")}</span>
-              <input
-                className="input"
-                required
-                value={editing.label}
-                onChange={(event) =>
-                  setEditing({ ...editing, label: event.target.value })
-                }
-              />
-            </label>
+            <div>
+              <label className="block">
+                <span className="label">{t("admin.timeslots.label")}</span>
+                <input
+                  className="input"
+                  required
+                  aria-invalid={
+                    editAttempted && editLabelInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    editAttempted && editLabelInvalid
+                      ? "slot-edit-label-error"
+                      : undefined
+                  }
+                  value={editing.label}
+                  onChange={(event) =>
+                    setEditing({ ...editing, label: event.target.value })
+                  }
+                />
+              </label>
+              <FieldError id="slot-edit-label-error">
+                {editAttempted && editLabelInvalid
+                  ? validationText("enterName")
+                  : null}
+              </FieldError>
+            </div>
             <label>
               <span className="label">{t("admin.timeslots.day")}</span>
               <select
@@ -584,32 +686,63 @@ export default function TimeSlotsPage() {
                 ))}
               </select>
             </label>
-            <label>
-              <span className="label">{t("admin.timeslots.start")}</span>
-              <input
-                className="input"
-                type="time"
-                required
-                value={editing.startTime}
-                onChange={(event) =>
-                  setEditing({ ...editing, startTime: event.target.value })
-                }
-              />
-            </label>
-            <label>
-              <span className="label">{t("admin.timeslots.end")}</span>
-              <input
-                className="input"
-                type="text"
-                required
-                placeholder="HH:MM"
-                aria-describedby="slot-edit-time-help"
-                value={editing.endTime}
-                onChange={(event) =>
-                  setEditing({ ...editing, endTime: event.target.value })
-                }
-              />
-            </label>
+            <div>
+              <label className="block">
+                <span className="label">{t("admin.timeslots.start")}</span>
+                <input
+                  className="input"
+                  type="time"
+                  required
+                  aria-invalid={
+                    editAttempted && editStartInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    editAttempted && editStartInvalid
+                      ? "slot-edit-start-error"
+                      : undefined
+                  }
+                  value={editing.startTime}
+                  onChange={(event) =>
+                    setEditing({ ...editing, startTime: event.target.value })
+                  }
+                />
+              </label>
+              <FieldError id="slot-edit-start-error">
+                {editAttempted && editStartInvalid
+                  ? validationText("requiredField")
+                  : null}
+              </FieldError>
+            </div>
+            <div>
+              <label className="block">
+                <span className="label">{t("admin.timeslots.end")}</span>
+                <input
+                  className="input"
+                  type="text"
+                  required
+                  placeholder="HH:MM"
+                  aria-invalid={
+                    editAttempted && editEndInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    editAttempted && editEndInvalid
+                      ? "slot-edit-time-help slot-edit-end-error"
+                      : "slot-edit-time-help"
+                  }
+                  value={editing.endTime}
+                  onChange={(event) =>
+                    setEditing({ ...editing, endTime: event.target.value })
+                  }
+                />
+              </label>
+              <FieldError id="slot-edit-end-error">
+                {editAttempted && editEndInvalid
+                  ? editRangeInvalid
+                    ? validationText("invalidTimeRange")
+                    : validationText("requiredField")
+                  : null}
+              </FieldError>
+            </div>
             <label className="flex min-h-11 items-center gap-2">
               <input
                 type="checkbox"
@@ -664,7 +797,8 @@ export default function TimeSlotsPage() {
             </p>
           )}
         </Modal>
-      )}
+        );
+      })()}
     </div>
   );
 }

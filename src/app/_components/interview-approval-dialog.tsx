@@ -5,6 +5,7 @@ import { useFormatter, useTimeZone, useTranslations } from "next-intl";
 import { parseProgramDateTime, programDateTimeInput } from "~/lib/program-time";
 import { TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE } from "~/lib/tutor-promotion";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
 import { FormSection, InlineNotice } from "./ui/patterns";
 import { useActionReview } from "./ui/action-review";
@@ -94,6 +95,12 @@ export function InterviewApprovalDialog({
   );
   const [error, setError] = useState("");
   const [attempted, setAttempted] = useState(false);
+  const {
+    formRef: validationFormRef,
+    attempted: validationAttempted,
+    markAttempted: markValidationAttempted,
+    resetValidation,
+  } = useFormValidation<HTMLFormElement>();
   const [reloading, setReloading] = useState(false);
   const [saved, setSaved] = useState(false);
   // State owns rendered immutable evidence; the ref only guards event-time replay.
@@ -155,6 +162,7 @@ export function InterviewApprovalDialog({
       const current = await reload();
       setDraft(createDraft(current, ""));
       setAttempted(false);
+      resetValidation();
       submittedNow.current = null;
       setSubmittedSnapshot(null);
     } catch (caught) {
@@ -203,8 +211,11 @@ export function InterviewApprovalDialog({
         durationMin > 480 ||
         (!input.retainRecordedService && !attendedTutorIds.length) ||
         !input.comment
-      )
+      ) {
+        markValidationAttempted();
         throw new Error(all("interviewReview.invalidEvidence"));
+      }
+      resetValidation();
       review.open({
         key: evidence.id,
         title: t("title", { name: draft.evidence.name }),
@@ -314,6 +325,7 @@ export function InterviewApprovalDialog({
             : message,
       });
     } catch (caught) {
+      markValidationAttempted();
       setError(
         caught instanceof Error
           ? caught.message
@@ -342,7 +354,7 @@ export function InterviewApprovalDialog({
                 variant="primary"
                 type="submit"
                 form={formId}
-                disabled={!canSubmit || !visibleDraft.comment.trim()}
+                disabled={!canSubmit}
               >
                 {t(retainRecordedService ? "reviewRetained" : "review")}
               </Button>
@@ -350,7 +362,9 @@ export function InterviewApprovalDialog({
           }
         >
           <form
+            ref={validationFormRef}
             id={formId}
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               openReview();
@@ -362,6 +376,7 @@ export function InterviewApprovalDialog({
               recorded={recorded}
               retainRecordedService={retainRecordedService}
               retryOnly={retryOnly}
+              showValidation={validationAttempted}
             />
           </form>
           {!retainRecordedService &&
@@ -419,16 +434,41 @@ function ApprovalFields({
   recorded,
   retainRecordedService,
   retryOnly,
+  showValidation,
 }: {
   draft: InterviewApprovalDraft;
   update: (values: Partial<InterviewApprovalDraft>) => void;
   recorded: boolean;
   retainRecordedService: boolean;
   retryOnly: boolean;
+  showValidation: boolean;
 }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
+  const timeZone = useTimeZone();
+  const fieldId = useId();
   // Read ancestor/nested pending state without registering that aggregate again.
   const busy = useDialogPending(false);
+  const dateInvalid = (() => {
+    if (recorded) return false;
+    if (!draft.date.trim()) return true;
+    try {
+      const parsed = parseProgramDateTime(draft.date, timeZone);
+      return !Number.isFinite(parsed.getTime()) || parsed > new Date();
+    } catch {
+      return true;
+    }
+  })();
+  const durationNum = Number(draft.duration);
+  const durationInvalid =
+    !recorded &&
+    (!draft.duration.trim() ||
+      !Number.isInteger(durationNum) ||
+      durationNum < 1 ||
+      durationNum > 480);
+  const attendedInvalid =
+    !recorded && !retainRecordedService && draft.attended.length === 0;
+  const commentInvalid = !draft.comment.trim();
   return (
     <FormSection
       title={t("interviewReview.evidence")}
@@ -436,37 +476,69 @@ function ApprovalFields({
       disabled={retryOnly}
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <label>
-          <span className="label">{t("workflows.interviewComplete")}</span>
-          <input
-            data-dialog-autofocus
-            required
-            type="datetime-local"
-            className="input w-full"
-            value={draft.date}
-            disabled={recorded || busy}
-            onChange={(event) => update({ date: event.target.value })}
-          />
-        </label>
-        <label>
-          <span className="label">{t("workflows.duration")}</span>
-          <input
-            required
-            type="number"
-            min={1}
-            max={480}
-            step={1}
-            className="input w-full"
-            value={draft.duration}
-            disabled={recorded || busy}
-            onChange={(event) => update({ duration: event.target.value })}
-          />
-        </label>
+        <div>
+          <label className="block">
+            <span className="label">{t("workflows.interviewComplete")}</span>
+            <input
+              data-dialog-autofocus
+              required
+              type="datetime-local"
+              className="input w-full"
+              aria-invalid={showValidation && dateInvalid ? true : undefined}
+              aria-describedby={
+                showValidation && dateInvalid ? `${fieldId}-date-err` : undefined
+              }
+              value={draft.date}
+              disabled={recorded || busy}
+              onChange={(event) => update({ date: event.target.value })}
+            />
+          </label>
+          <FieldError id={`${fieldId}-date-err`}>
+            {showValidation && dateInvalid
+              ? validationText("requiredField")
+              : null}
+          </FieldError>
+        </div>
+        <div>
+          <label className="block">
+            <span className="label">{t("workflows.duration")}</span>
+            <input
+              required
+              type="number"
+              min={1}
+              max={480}
+              step={1}
+              className="input w-full"
+              aria-invalid={showValidation && durationInvalid ? true : undefined}
+              aria-describedby={
+                showValidation && durationInvalid
+                  ? `${fieldId}-duration-err`
+                  : undefined
+              }
+              value={draft.duration}
+              disabled={recorded || busy}
+              onChange={(event) => update({ duration: event.target.value })}
+            />
+          </label>
+          <FieldError id={`${fieldId}-duration-err`}>
+            {showValidation && durationInvalid
+              ? validationText("requiredField")
+              : null}
+          </FieldError>
+        </div>
       </div>
       {/* Current panel membership cannot reconstruct all original attendees after
           repair. The server validates the preserved source ledger separately. */}
       {!retainRecordedService && (
-        <fieldset disabled={recorded || busy}>
+        <fieldset
+          disabled={recorded || busy}
+          data-invalid={showValidation && attendedInvalid ? "true" : undefined}
+          className={
+            showValidation && attendedInvalid
+              ? "field-group-invalid"
+              : undefined
+          }
+        >
           <legend className="label">{t("workflows.attended")}</legend>
           <p className="muted mb-2 text-sm">
             {t("interviewApproval.attendanceHelp")}
@@ -492,18 +564,36 @@ function ApprovalFields({
               </label>
             ))}
           </div>
+          <FieldError id={`${fieldId}-attended-err`}>
+            {showValidation && attendedInvalid
+              ? validationText("selectOption")
+              : null}
+          </FieldError>
         </fieldset>
       )}
-      <label className="block">
-        <span className="label">{t("qualificationRequests.decisionNote")}</span>
-        <textarea
-          required
-          maxLength={500}
-          className="textarea w-full"
-          value={draft.comment}
-          onChange={(event) => update({ comment: event.target.value })}
-        />
-      </label>
+      <div>
+        <label className="block">
+          <span className="label">{t("qualificationRequests.decisionNote")}</span>
+          <textarea
+            required
+            maxLength={500}
+            className="textarea w-full"
+            aria-invalid={showValidation && commentInvalid ? true : undefined}
+            aria-describedby={
+              showValidation && commentInvalid
+                ? `${fieldId}-comment-err`
+                : undefined
+            }
+            value={draft.comment}
+            onChange={(event) => update({ comment: event.target.value })}
+          />
+        </label>
+        <FieldError id={`${fieldId}-comment-err`}>
+          {showValidation && commentInvalid
+            ? validationText("enterReason")
+            : null}
+        </FieldError>
+      </div>
     </FormSection>
   );
 }

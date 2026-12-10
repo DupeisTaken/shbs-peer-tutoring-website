@@ -110,6 +110,8 @@ export async function ensureUserUsername(
     namelessIdentity?: boolean;
     /** Caller already holds username-namespace + account-profile:${userId} + User FOR UPDATE (or EXCLUSIVE table lock). */
     skipLock?: boolean;
+    /** Read-side backfill: assign missing handles without bumping User.profileVersion or Tutor.updatedAt. */
+    preserveProfileVersion?: boolean;
   } = {},
 ): Promise<string> {
   // Fast path for root-client reads (e.g. account.me, sign-in): avoid acquiring the global
@@ -198,13 +200,21 @@ export async function ensureUserUsername(
     if (user.username !== username)
       await tx.user.update({
         where: { id: user.id },
-        data: { username, profileVersion: { increment: 1 } },
+        data: options.preserveProfileVersion
+          ? { username }
+          : { username, profileVersion: { increment: 1 } },
       });
     if (user.tutor && user.tutor.username !== username) {
-      await tx.tutor.update({
-        where: { id: user.tutor.id },
-        data: { username },
-      });
+      if (options.preserveProfileVersion) {
+        // Read-side backfill leaves Tutor.updatedAt untouched so open roster editors
+        // do not hit false optimistic-concurrency conflicts.
+        await tx.$executeRaw`UPDATE "Tutor" SET "username" = ${username} WHERE id = ${user.tutor.id}`;
+      } else {
+        await tx.tutor.update({
+          where: { id: user.tutor.id },
+          data: { username },
+        });
+      }
       // Preserve a trace when repairing old divergence; historical names/signatures remain untouched.
       await tx.auditLog.create({
         data: {

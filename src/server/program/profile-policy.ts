@@ -22,6 +22,15 @@ export function parsePersonNames(input: unknown) {
   return result.data;
 }
 
+/** Canonicalize stored offered grades to unique ascending integers so unsorted DB arrays
+ * never trigger false PROFILE_POLICY_CHANGED optimistic-concurrency conflicts. */
+export function canonicalOfferedGrades(
+  grades: readonly number[] | null | undefined,
+): number[] {
+  if (!grades) return [...ALL_GRADES];
+  return [...new Set(grades)].sort((a, b) => a - b);
+}
+
 /** Unconfigured programs use preferred names; explicit saved choices remain authoritative. */
 export async function getProfilePolicy(db: DomainDb): Promise<ProfilePolicy> {
   const settings = await db.programSettings.findUnique({
@@ -38,7 +47,7 @@ export async function getProfilePolicy(db: DomainDb): Promise<ProfilePolicy> {
     requireLatinLegalNames: false,
     usePreferredNames: settings?.usePreferredNames ?? true,
     showAlternateNames: settings?.showAlternateNames ?? false,
-    offeredGrades: settings?.offeredGrades ?? [...ALL_GRADES],
+    offeredGrades: canonicalOfferedGrades(settings?.offeredGrades),
   };
 }
 

@@ -33,6 +33,14 @@ it.each([
       name: messages.auth.forgot.submit,
     });
     expect(submit.disabled).toBe(false);
+    // Submitting blank highlights the input without calling the action.
+    fireEvent.submit(submit.closest("form")!);
+    const input = screen.getByRole<HTMLInputElement>("textbox");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(mocks.action).not.toHaveBeenCalled();
+
+    // Autofilled DOM value submits cleanly.
+    input.value = "student@example.test";
     fireEvent.submit(submit.closest("form")!);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(messages.auth.forgot.unavailable);

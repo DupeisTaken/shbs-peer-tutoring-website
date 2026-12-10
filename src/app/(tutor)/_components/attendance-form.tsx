@@ -17,6 +17,10 @@ import { programDateTimeInput } from "~/lib/program-time";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Modal } from "~/app/_components/ui/modal";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { FieldRequirement } from "~/app/_components/field-requirement";
@@ -239,11 +243,35 @@ export function AttendanceForm({
       endTime: minToHm(snapshot.endMin % 1440),
     },
   });
-  const [tutorStatus, comments, startTime, endTime] = useWatch({
+  const [
+    tutorStatus,
+    tutorAbsentReason,
+    comments,
+    startTime,
+    endTime,
+    ratingPreparedness,
+    ratingParticipation,
+    ratingUnderstanding,
+    ratingBehavior,
+    ratingProgress,
+  ] = useWatch({
     control,
-    name: ["tutorStatus", "comments", "startTime", "endTime"],
+    name: [
+      "tutorStatus",
+      "tutorAbsentReason",
+      "comments",
+      "startTime",
+      "endTime",
+      "ratingPreparedness",
+      "ratingParticipation",
+      "ratingUnderstanding",
+      "ratingBehavior",
+      "ratingProgress",
+    ],
   });
-  const incomplete = !comments?.trim() || !startTime || !endTime;
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const held = tutorStatus !== "TUTOR_ABSENT";
   const selectedPairing = { id: snapshot.primaryPairingId };
   const unionTutees = snapshot.tutees.map((learner) => ({
@@ -259,6 +287,48 @@ export function AttendanceForm({
       (learner) =>
         (tuteeState[learner.tuteeId]?.status ?? "PRESENT") === "PRESENT",
     );
+  const ratingsByField: Record<(typeof RATING_FIELDS)[number], unknown> = {
+    ratingPreparedness,
+    ratingParticipation,
+    ratingUnderstanding,
+    ratingBehavior,
+    ratingProgress,
+  };
+  const tutorAbsentReasonMissing =
+    tutorStatus === "TUTOR_ABSENT" && !tutorAbsentReason?.trim();
+  const startTimeMissing = !startTime;
+  const endTimeMissing = !endTime;
+  const missingExcusedTuteeIds = new Set(
+    held
+      ? unionTutees
+          .filter((learner) => {
+            const entry = tuteeState[learner.tuteeId];
+            return (
+              entry?.status === "EXCUSED_ABSENT" && !entry.reason.trim()
+            );
+          })
+          .map((learner) => learner.tuteeId)
+      : [],
+  );
+  const missingRatingFields = new Set(
+    anyTuteePresent
+      ? RATING_FIELDS.filter((field) => !ratingsByField[field])
+      : [],
+  );
+  const commentsMissing = !comments?.trim();
+  const missingCardReasonTuteeIds = new Set(
+    held && features?.DISCIPLINE
+      ? unionTutees
+          .filter((learner) => {
+            const card = cards[learner.tuteeId];
+            return (
+              (card?.color === "YELLOW" || card?.color === "RED") &&
+              !card.reason.trim()
+            );
+          })
+          .map((learner) => learner.tuteeId)
+      : [],
+  );
   const standingByTutee = new Map(
     (disciplineQuery.data ?? []).map((item) => [item.tuteeId, item]),
   );
@@ -314,6 +384,7 @@ export function AttendanceForm({
       };
     });
     if (tutorAbsent && !values.tutorAbsentReason?.trim()) {
+      markAttempted();
       showFormError(t("tutor.attendance.errors.absenceReason"));
       return;
     }
@@ -324,12 +395,14 @@ export function AttendanceForm({
           learner.status === "EXCUSED_ABSENT" && !learner.absenceReason,
       )
     ) {
+      markAttempted();
       showFormError(t("tutor.attendance.errors.excusedReason"));
       return;
     }
     const sessionHeld =
       !tutorAbsent && tutees.some((learner) => learner.status === "PRESENT");
     if (sessionHeld && RATING_FIELDS.some((name) => values[name] == null)) {
+      markAttempted();
       showFormError(t("tutor.attendance.errors.ratingsRequired"));
       return;
     }
@@ -348,6 +421,7 @@ export function AttendanceForm({
             reason: card.reason.trim(),
           }));
     if (cardList.some((card) => !card.reason)) {
+      markAttempted();
       showFormError(t("tutor.attendance.errors.cardReason"));
       return;
     }
@@ -357,6 +431,7 @@ export function AttendanceForm({
         ? 1440
         : hmToMin(values.endTime);
     if (endMin <= startMin) {
+      markAttempted();
       // Canonical server error string localized across all locales by StatusToast.
       showFormError("End time must be after start time.");
       return;
@@ -500,7 +575,15 @@ export function AttendanceForm({
         )}
       </p>
       <p className="muted mb-5 text-sm">{planning("actualHelp")}</p>
-      <form onSubmit={(event) => void handleSubmit(onSubmit)(event)}>
+      <form
+        ref={containerRef}
+        noValidate
+        onSubmit={(event) =>
+          void handleSubmit(onSubmit, () => {
+            markAttempted();
+          })(event)
+        }
+      >
         <input type="hidden" {...register("pairingId")} />
         <input type="hidden" {...register("date")} />
         {roomsQuery.error && (
@@ -538,7 +621,23 @@ export function AttendanceForm({
                 {t("tutor.attendance.tutorAbsentReason")}{" "}
                 <FieldRequirement state="required" />
               </span>
-              <input {...register("tutorAbsentReason")} className="input" />
+              <input
+                {...register("tutorAbsentReason")}
+                aria-invalid={
+                  attempted && tutorAbsentReasonMissing ? true : undefined
+                }
+                aria-describedby={
+                  attempted && tutorAbsentReasonMissing
+                    ? "attendance-tutor-absent-error"
+                    : undefined
+                }
+                className="input"
+              />
+              <FieldError id="attendance-tutor-absent-error">
+                {attempted && tutorAbsentReasonMissing
+                  ? t("tutor.attendance.errors.absenceReason")
+                  : null}
+              </FieldError>
             </label>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
@@ -548,6 +647,14 @@ export function AttendanceForm({
                 <input
                   type="time"
                   {...register("startTime")}
+                  aria-invalid={
+                    attempted && startTimeMissing ? true : undefined
+                  }
+                  aria-describedby={
+                    attempted && startTimeMissing
+                      ? "attendance-start-error"
+                      : undefined
+                  }
                   className="input min-w-0 flex-1"
                 />
                 <button
@@ -558,6 +665,11 @@ export function AttendanceForm({
                   {t("tutor.attendance.now")}
                 </button>
               </div>
+              <FieldError id="attendance-start-error">
+                {attempted && startTimeMissing
+                  ? validationText("requiredField")
+                  : null}
+              </FieldError>
             </label>
             <label className="space-y-1">
               <span className="label">{t("tutor.attendance.end")}</span>
@@ -565,6 +677,12 @@ export function AttendanceForm({
                 <input
                   type="time"
                   {...register("endTime")}
+                  aria-invalid={attempted && endTimeMissing ? true : undefined}
+                  aria-describedby={
+                    attempted && endTimeMissing
+                      ? "attendance-end-error"
+                      : undefined
+                  }
                   className="input min-w-0 flex-1"
                 />
                 <button
@@ -575,6 +693,11 @@ export function AttendanceForm({
                   {t("tutor.attendance.now")}
                 </button>
               </div>
+              <FieldError id="attendance-end-error">
+                {attempted && endTimeMissing
+                  ? validationText("requiredField")
+                  : null}
+              </FieldError>
             </label>
           </div>
           {/* Where the session ran — the room used (or online). Lets the crew validate attendance.
@@ -677,14 +800,36 @@ export function AttendanceForm({
                         ))}
                       </select>
                       {status === "EXCUSED_ABSENT" && (
-                        <input
-                          className="input min-w-0 flex-1"
-                          placeholder={t("tutor.attendance.reasonRequired")}
-                          value={entry?.reason ?? ""}
-                          onChange={(e) =>
-                            setTutee(t2.tuteeId, { reason: e.target.value })
-                          }
-                        />
+                        <div className="min-w-0 flex-1">
+                          <input
+                            className="input w-full min-w-0"
+                            placeholder={t("tutor.attendance.reasonRequired")}
+                            aria-invalid={
+                              attempted &&
+                              missingExcusedTuteeIds.has(t2.tuteeId)
+                                ? true
+                                : undefined
+                            }
+                            aria-describedby={
+                              attempted &&
+                              missingExcusedTuteeIds.has(t2.tuteeId)
+                                ? `attendance-excused-${t2.tuteeId}-error`
+                                : undefined
+                            }
+                            value={entry?.reason ?? ""}
+                            onChange={(e) =>
+                              setTutee(t2.tuteeId, { reason: e.target.value })
+                            }
+                          />
+                          <FieldError
+                            id={`attendance-excused-${t2.tuteeId}-error`}
+                          >
+                            {attempted &&
+                            missingExcusedTuteeIds.has(t2.tuteeId)
+                              ? validationText("enterReason")
+                              : null}
+                          </FieldError>
+                        </div>
                       )}
                     </div>
                   );
@@ -702,43 +847,56 @@ export function AttendanceForm({
                   state={anyTuteePresent ? "required" : "optional"}
                 />
               </legend>
-              {RATING_FIELDS.map((name) => (
-                <div key={name}>
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <p className="text-xs font-medium text-slate-600">
-                      {t(`tutor.attendance.rating.${name}`)}
-                    </p>
-                    {/* All five meanings stay visible beside the criterion, while
+              {RATING_FIELDS.map((name) => {
+                const ratingMissing =
+                  attempted && missingRatingFields.has(name);
+                return (
+                  <div
+                    key={name}
+                    data-invalid={ratingMissing ? "true" : undefined}
+                    className={
+                      ratingMissing ? "field-group-invalid" : undefined
+                    }
+                  >
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <p className="text-xs font-medium text-slate-600">
+                        {t(`tutor.attendance.rating.${name}`)}
+                      </p>
+                      {/* All five meanings stay visible beside the criterion, while
                       the numeric choices keep one compact row and touch targets. */}
-                    <p className="muted flex flex-wrap gap-x-2 text-xs">
+                      <p className="muted flex flex-wrap gap-x-2 text-xs">
+                        {LIKERT_VALUES.map((value) => (
+                          <span key={value} className="whitespace-nowrap">
+                            {value} · {t(`tutor.attendance.likert.${value}`)}
+                          </span>
+                        ))}
+                      </p>
+                    </div>
+                    <div className="mt-1 grid grid-cols-5 gap-1">
+                      {/* The label provides the touch target; native radio artwork stays compact. */}
                       {LIKERT_VALUES.map((value) => (
-                        <span key={value} className="whitespace-nowrap">
-                          {value} · {t(`tutor.attendance.likert.${value}`)}
-                        </span>
+                        <label
+                          key={value}
+                          title={t(`tutor.attendance.likert.${value}`)}
+                          className="has-[:checked]:border-accent-500 has-[:checked]:bg-accent-50 has-[:checked]:text-accent-700 flex min-h-11 cursor-pointer flex-wrap items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-600 lg:min-h-8"
+                        >
+                          <input
+                            type="radio"
+                            value={value}
+                            {...register(name)}
+                            aria-label={`${t(`tutor.attendance.rating.${name}`)}: ${value} · ${t(`tutor.attendance.likert.${value}`)}`}
+                            className="accent-accent-600"
+                          />
+                          {value}
+                        </label>
                       ))}
-                    </p>
+                    </div>
+                    <FieldError>
+                      {ratingMissing ? validationText("selectRating") : null}
+                    </FieldError>
                   </div>
-                  <div className="mt-1 grid grid-cols-5 gap-1">
-                    {/* The label provides the touch target; native radio artwork stays compact. */}
-                    {LIKERT_VALUES.map((value) => (
-                      <label
-                        key={value}
-                        title={t(`tutor.attendance.likert.${value}`)}
-                        className="has-[:checked]:border-accent-500 has-[:checked]:bg-accent-50 has-[:checked]:text-accent-700 flex min-h-11 cursor-pointer flex-wrap items-center justify-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-sm text-slate-600 lg:min-h-8"
-                      >
-                        <input
-                          type="radio"
-                          value={value}
-                          {...register(name)}
-                          aria-label={`${t(`tutor.attendance.rating.${name}`)}: ${value} · ${t(`tutor.attendance.likert.${value}`)}`}
-                          className="accent-accent-600"
-                        />
-                        {value}
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </fieldset>
           )}
 
@@ -752,11 +910,24 @@ export function AttendanceForm({
               {...register("comments")}
               id="attendance-comments"
               rows={3}
+              aria-invalid={
+                attempted && (commentsMissing || Boolean(errors.comments))
+                  ? true
+                  : undefined
+              }
+              aria-describedby={
+                attempted && (commentsMissing || Boolean(errors.comments))
+                  ? "attendance-comments-error"
+                  : undefined
+              }
               className="textarea"
             />
-            {errors.comments && (
-              <p className="text-sm text-red-600">{errors.comments.message}</p>
-            )}
+            <FieldError id="attendance-comments-error">
+              {errors.comments?.message ??
+                (attempted && commentsMissing
+                  ? validationText("enterComment")
+                  : null)}
+            </FieldError>
           </div>
 
           {/* Disciplinary cards (optional; hidden when the discipline module is off) */}
@@ -771,6 +942,8 @@ export function AttendanceForm({
               <div className="space-y-2">
                 {unionTutees.map((t2) => {
                   const color = cards[t2.tuteeId]?.color ?? "";
+                  const cardReasonMissing =
+                    attempted && missingCardReasonTuteeIds.has(t2.tuteeId);
                   return (
                     <div
                       key={t2.tuteeId}
@@ -801,14 +974,31 @@ export function AttendanceForm({
                         </option>
                       </select>
                       {(color === "YELLOW" || color === "RED") && (
-                        <input
-                          className="input min-w-0 flex-1"
-                          placeholder={t("tutor.attendance.reasonRequired")}
-                          value={cards[t2.tuteeId]?.reason ?? ""}
-                          onChange={(e) =>
-                            setCard(t2.tuteeId, { reason: e.target.value })
-                          }
-                        />
+                        <div className="min-w-0 flex-1">
+                          <input
+                            className="input w-full min-w-0"
+                            placeholder={t("tutor.attendance.reasonRequired")}
+                            aria-invalid={
+                              cardReasonMissing ? true : undefined
+                            }
+                            aria-describedby={
+                              cardReasonMissing
+                                ? `attendance-card-${t2.tuteeId}-error`
+                                : undefined
+                            }
+                            value={cards[t2.tuteeId]?.reason ?? ""}
+                            onChange={(e) =>
+                              setCard(t2.tuteeId, { reason: e.target.value })
+                            }
+                          />
+                          <FieldError
+                            id={`attendance-card-${t2.tuteeId}-error`}
+                          >
+                            {cardReasonMissing
+                              ? validationText("enterReason")
+                              : null}
+                          </FieldError>
+                        </div>
                       )}
                     </div>
                   );
@@ -820,7 +1010,7 @@ export function AttendanceForm({
           <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start">
             <button
               type="submit"
-              disabled={busy || incomplete || readBlocked}
+              disabled={busy || readBlocked}
               className="btn-primary"
             >
               {busy

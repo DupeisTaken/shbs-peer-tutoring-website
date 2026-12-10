@@ -124,19 +124,42 @@ function HeadScheduler({
   const t = useTranslations();
   const utils = api.useUtils();
   const timeZone = useTimeZone();
+  const serverValue = current ? programDateTimeInput(current, timeZone) : "";
   const [inputError, setInputError] = useState("");
   const [reloading, setReloading] = useState(false);
   const [version, setVersion] = useState<Date>(() => new Date(updatedAt));
-  const [value, setValue] = useState(
-    current ? programDateTimeInput(current, timeZone) : "",
-  );
+  const [savedValue, setSavedValue] = useState(serverValue);
+  const [value, setValue] = useState(serverValue);
   const save = api.tutor.setInterviewTime.useMutation({
-    onSuccess: (updated) => {
+    onSuccess: (updated, variables) => {
       if (updated?.updatedAt) setVersion(new Date(updated.updatedAt));
+      if (variables !== undefined) {
+        const interviewAt = variables.interviewAt;
+        setSavedValue(
+          interviewAt instanceof Date ||
+            typeof interviewAt === "string" ||
+            typeof interviewAt === "number"
+            ? programDateTimeInput(new Date(interviewAt), timeZone)
+            : "",
+        );
+      }
       void utils.tutor.myInterviews.invalidate();
       void utils.personalSchedule?.interviews?.invalidate();
     },
   });
+  const propUpdatedAt = new Date(updatedAt);
+  if (
+    propUpdatedAt.getTime() > version.getTime() &&
+    value === savedValue &&
+    !save.error &&
+    !inputError &&
+    !save.isPending &&
+    !reloading
+  ) {
+    setVersion(propUpdatedAt);
+    setValue(serverValue);
+    setSavedValue(serverValue);
+  }
 
   const reloadCurrent = async () => {
     setReloading(true);
@@ -147,12 +170,12 @@ function HeadScheduler({
       });
       const latest = rows.find((row) => row.id === applicationId);
       if (!latest) throw new Error(t("tutor.tasks.loadError"));
+      const latestValue = latest.interviewAt
+        ? programDateTimeInput(latest.interviewAt, timeZone)
+        : "";
       setVersion(new Date(latest.updatedAt));
-      setValue(
-        latest.interviewAt
-          ? programDateTimeInput(latest.interviewAt, timeZone)
-          : "",
-      );
+      setValue(latestValue);
+      setSavedValue(latestValue);
       save.reset();
     } catch (error) {
       setInputError(
@@ -204,7 +227,8 @@ function HeadScheduler({
         className="btn-secondary btn-sm min-h-11 lg:min-h-10"
         disabled={save.isPending || reloading}
         onClick={() => {
-          setValue(current ? programDateTimeInput(current, timeZone) : "");
+          setValue(serverValue);
+          setSavedValue(serverValue);
           setVersion(new Date(updatedAt));
           setInputError("");
           save.reset();
@@ -437,6 +461,18 @@ function HeadDecision({
     },
     onError: () => utils.tutor.myInterviews.invalidate(),
   });
+  const expectedTime = new Date(expectedUpdatedAt).getTime();
+  const versionTime = new Date(version).getTime();
+  if (
+    expectedTime > versionTime &&
+    !comment.trim() &&
+    !decide.error &&
+    !decide.isPending &&
+    !reloading &&
+    !approvalBlocked
+  ) {
+    setVersion(expectedUpdatedAt);
+  }
 
   const decided = status === "ACCEPTED" || status === "REJECTED";
   const queued = !!decide.error?.data?.approvalId;
@@ -557,6 +593,7 @@ function HeadDecision({
           disabled={decide.isPending || queued || reloading || approvalBlocked}
           onClick={() => {
             setComment("");
+            setVersion(expectedUpdatedAt);
             setReloadError("");
             decide.reset();
           }}

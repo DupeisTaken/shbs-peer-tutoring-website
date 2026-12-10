@@ -68,7 +68,13 @@ beforeEach(async () => {
     data: { schoolYear: "26-27", quarter: "Q1", name: "Current", active: true },
   });
 });
-afterAll(() => db.$disconnect());
+afterAll(async () => {
+  // Clean up synthetic fixtures (including legacy retired-login rows with
+  // tutorId still set) so subsequent non-truncating integration suites can
+  // insert ProgramSettings without tripping combined_account_guard.
+  await resetTestDatabase(db);
+  await db.$disconnect();
+});
 
 async function retiredDepartedSource() {
   await changeSchoolDeparture(db, change("TRANSFERRED"), head);

@@ -327,6 +327,11 @@ test("parallel jobs retain checks, isolated databases, bounded workers and failu
   );
   assert.equal(tests.strategy["fail-fast"], false);
   assert.equal(tests.services.postgres.env.POSTGRES_DB, "shbs_shipping_test");
+  assert.match(
+    tests.services.postgres.options,
+    /--tmpfs \/var\/lib\/postgresql\/data:rw,noexec,nosuid,size=2g\b/,
+    "ephemeral shard Postgres must use bounded tmpfs PGDATA to avoid hosted-disk fsync stalls",
+  );
   assert.equal(image.services.postgres.env.POSTGRES_DB, "shbs_boot_test");
   assert.match(tests.env.DATABASE_URL, /localhost:5432\/shbs_shipping_test$/);
   assert.match(image.env.DATABASE_URL, /localhost:5432\/shbs_boot_test$/);

@@ -361,17 +361,17 @@ it("requires a fresh secondary selection after a required choice collides", asyn
   fireEvent.change(first, { target: { value: "physics" } });
   expect(second!.value).toBe("");
   expect(second!.checkValidity()).toBe(false);
-  expect(
-    screen
-      .getByRole("button", { name: "public.signup.submit" })
-      .hasAttribute("disabled"),
-  ).toBe(true);
-  // The feature guard must also reject programmatic form submission, rather
-  // than relying exclusively on native required-field validation.
+  // Submit stays enabled so attempting submission highlights the missing secondary choice.
+  const submitButton = screen.getByRole("button", {
+    name: "public.signup.submit",
+  });
+  expect(submitButton.hasAttribute("disabled")).toBe(false);
   fireEvent.submit(mounted.container.querySelector("form")!);
   expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(second!.getAttribute("aria-invalid")).toBe("true");
   fireEvent.change(second!, { target: { value: "math" } });
-  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  expect(second!.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(submitButton);
   await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
   expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
     firstChoiceId: "physics",
@@ -608,16 +608,18 @@ it.each(["subjects", "slots", "policy"])(
     ).toBe(true);
   },
 );
-it("shows a ready request form with submission disabled until completed", () => {
-  render(<SignupForm />);
+it("shows a ready request form with submission enabled and highlights missing fields on click", () => {
+  const view = render(<SignupForm />);
   expect(screen.getAllByRole("textbox").length).toBeGreaterThan(0);
+  const submitButton = screen.getByRole("button", {
+    name: "public.signup.submit",
+  });
+  expect(submitButton.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(submitButton);
+  expect(mocks.mutate).not.toHaveBeenCalled();
   expect(
-    screen
-      .getByRole("button", {
-        name: "public.signup.submit",
-      })
-      .hasAttribute("disabled"),
-  ).toBe(true);
+    view.container.querySelectorAll('[aria-invalid="true"]').length,
+  ).toBeGreaterThan(0);
 });
 
 it("hides configured tutee fields and allows submission without hidden required defaults", async () => {
@@ -818,7 +820,14 @@ it("retains entered identity and groups when cached prerequisites fail", () => {
 
 it("opens and closes a mounted form on server time while retaining its draft", async () => {
   vi.useFakeTimers({
-    toFake: ["setInterval", "clearInterval", "performance", "Date"],
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "performance",
+      "Date",
+    ],
   });
   vi.setSystemTime(new Date("1990-01-01"));
   const cached = mocks.options() as { data: object };

@@ -15,7 +15,7 @@ and `src/app/ui-gallery/recipes.tsx`).
 | Interaction                                              | Reuse                                                                                                               |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Navigation / alternate content panels / selected filters | Links / `SectionTabs` / `ChoiceButton` inside `FilterToolbar`                                                       |
-| One set of fields saved together                         | `FormSection`, `FormActions`, context-sized `Button`                                                                |
+| One set of fields saved together                         | `FormSection`, `FormActions`, context-sized `Button`, `useFormValidation` / `FieldError`                            |
 | Participant identity and academics                       | `ConfiguredPersonNameFields` (built on `PersonNameFields`), `FieldRequirement` and existing academic/grade controls |
 | Short review / long editor / policy reader               | `Modal` / `ProfileDialog` / `CurrentPolicyDialog`, all using `NativeDialog`                                         |
 | Brief records with detail entries                        | `SummaryTable`, `TableActions`, `TableAction`, `TableDetails`                                                       |
@@ -36,6 +36,16 @@ tickets, approval rules, immutable evidence, query access or version ownership.
   write. Place `FormSection` Save/Cancel buttons after all affected fields, and put
   prerequisite verification inputs (such as `Current password` in `AccountEmails`)
   above the controls they unlock so disabled states explain themselves immediately.
+- **Enabled submit with inline field diagnostics:** Keep form submit/proceed buttons
+  enabled when the only blocker is incomplete or invalid user input (including
+  mandatory account onboarding in `ProfileCompletionDialog`). Use `noValidate` with
+  `useFormValidation`, `FieldError` (rendered outside `<label>` and linked via
+  `aria-describedby`), and `aria-invalid="true"` /
+  `data-invalid="true"` (`.field-group-invalid`) so clicking Submit reveals every
+  missing or invalid box, displays clear warnings, and focuses the first invalid
+  control without firing the mutation. Keep disabled states for pending/busy,
+  read-only, permission/denial, policy-read failure, explicit confirmation/risk
+  acknowledgement gates, and cooldown timers.
 - **Pagination:** Use the shared `Pager` from `student-portal.tsx` for participant
   and message lists. Give separate lists distinct translated labels, preserve each
   list's page/filter state, and use its `more` signal — never invent a total count.
@@ -115,8 +125,8 @@ see [name-field reference](../reference/name-fields.md).
 - **Management sidebar:** Grouped by task into six sections: **Home** (Dashboard,
   Messages, Announcements); **Action Queue** (actionable decision queues — Activity,
   Signup Requests, Tutor Applications, Tutor Status, Tutee Withdrawals, Tutee Support, Attendance Flags, Management Actions); **Members** (Tutor
-  Roster, Tutee Roster, Subject Availability, Crew, Users & Roles, Registration
-  Codes); **Sessions** (Pairings, Attendance Submissions, Service Hours, Hour
+  Roster, Tutee Roster, Crew, Subject Availability, Registration Codes, Users &
+  Roles); **Sessions** (Pairings, Attendance Submissions, Service Hours, Hour
   Adjustments, Tutor Meetings, Tutee Discipline); **Configuration** (Program
   Settings, Time Slots, Subjects & Levels, Rooms, Signup Forms, Landing Page,
   Policy Documents); and **Reports & Data** (Reports, Audit Log, Message

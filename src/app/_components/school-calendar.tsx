@@ -42,6 +42,32 @@ export function SchoolCalendarDate({ date }: { date: string }) {
   );
 }
 
+export function pruneAcceptedCalendarVersions(
+  current: ReadonlyMap<string, "saved" | "queued">,
+  days: readonly Pick<SchoolCalendarRecord, "date" | "version">[],
+  clearQueued: boolean,
+): ReadonlyMap<string, "saved" | "queued"> {
+  if (current.size === 0) return current;
+  const liveVersions = new Map(days.map((day) => [day.date, day.version]));
+  let changed = false;
+  const next = new Map<string, "saved" | "queued">();
+  for (const [entry, kind] of current) {
+    if (clearQueued && kind === "queued") {
+      changed = true;
+      continue;
+    }
+    const sep = entry.lastIndexOf(":");
+    const date = entry.slice(0, sep);
+    const version = Number(entry.slice(sep + 1));
+    if ((liveVersions.get(date) ?? 0) !== version) {
+      changed = true;
+      continue;
+    }
+    next.set(entry, kind);
+  }
+  return changed ? next : current;
+}
+
 /** Dedicated Weekday Overrides card for open school-day timetable swaps and weekend make-up days.
  * School closures/holidays live alongside tutoring pauses in ProgramCalendarSettings. */
 export function SchoolCalendar() {
@@ -64,10 +90,19 @@ export function SchoolCalendar() {
     snapshot: SchoolCalendarRecord[];
   } | null>(null);
   const [generation, setGeneration] = useState(0);
-  const [acceptedVersions, setAcceptedVersions] = useState<ReadonlySet<string>>(
-    new Set(),
-  );
+  const [acceptedVersions, setAcceptedVersions] = useState<
+    ReadonlyMap<string, "saved" | "queued">
+  >(new Map());
   const [recoveryNeeded, setRecoveryNeeded] = useState(false);
+  if (calendar.data && acceptedVersions.size > 0) {
+    const pruned = pruneAcceptedCalendarVersions(
+      acceptedVersions,
+      calendar.data,
+      false,
+    );
+    if (pruned !== acceptedVersions) setAcceptedVersions(pruned);
+  }
+  const hasQueuedVersions = [...acceptedVersions.values()].includes("queued");
   useEffect(() => {
     if (denied) revokeReview();
   }, [denied, revokeReview]);
@@ -102,14 +137,31 @@ export function SchoolCalendar() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="section-title">{t("weekdayOverridesTitle")}</h2>
         {canEdit && !denied && (
-          <Button
-            disabled={blocked || !calendar.data || !!editor}
-            onClick={() =>
-              setEditor({ day: null, snapshot: calendar.data ?? [] })
-            }
-          >
-            {t("addWeekdayOverride")}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasQueuedVersions && !recoveryNeeded && !editor && (
+              <Button
+                disabled={calendar.isFetching}
+                onClick={async () => {
+                  const result = await calendar.refetch();
+                  if (result.isSuccess && result.data) {
+                    setAcceptedVersions((current) =>
+                      pruneAcceptedCalendarVersions(current, result.data, true),
+                    );
+                  }
+                }}
+              >
+                {t("refresh")}
+              </Button>
+            )}
+            <Button
+              disabled={blocked || !calendar.data || !!editor}
+              onClick={() =>
+                setEditor({ day: null, snapshot: calendar.data ?? [] })
+              }
+            >
+              {t("addWeekdayOverride")}
+            </Button>
+          </div>
         )}
       </div>
       <p className="muted text-sm">{t("weekdayOverridesHelp")}</p>
@@ -142,7 +194,16 @@ export function SchoolCalendar() {
             errorTitle={t("loadFailed")}
             retryLabel={t("refresh")}
             onRetry={() =>
-              void Promise.allSettled([identity.refetch(), calendar.refetch()])
+              void Promise.allSettled([
+                identity.refetch(),
+                calendar.refetch().then((result) => {
+                  if (result.isSuccess && result.data) {
+                    setAcceptedVersions((current) =>
+                      pruneAcceptedCalendarVersions(current, result.data, true),
+                    );
+                  }
+                }),
+              ])
             }
           />
           {recoveryNeeded && !editor && (
@@ -280,16 +341,21 @@ export function SchoolCalendar() {
                 canApply={canApply}
                 disabled={blocked}
                 onRefresh={refresh}
-                onAccepted={(date, version) =>
-                  setAcceptedVersions((current) =>
-                    new Set(current).add(`${date}:${version}`),
-                  )
+                onAccepted={(date, version, kind = "saved") =>
+                  setAcceptedVersions((current) => {
+                    const next = new Map(current);
+                    next.set(`${date}:${version}`, kind);
+                    return next;
+                  })
                 }
                 acceptedVersions={acceptedVersions}
                 onRecovery={setRecoveryNeeded}
                 onReload={async (date) => {
                   const result = await calendar.refetch();
                   if (!result.isSuccess) throw new Error(t("loadFailed"));
+                  setAcceptedVersions((current) =>
+                    pruneAcceptedCalendarVersions(current, result.data, true),
+                  );
                   const reloaded =
                     result.data.find(
                       (day) => day.date === date && day.active && day.isSchoolDay,
@@ -327,9 +393,13 @@ function WeekdayOverrideEditor({
   disabled: boolean;
   onRefresh: () => Promise<unknown>;
   onReload: (date: string) => Promise<void>;
-  onAccepted: (date: string, version: number) => void;
+  onAccepted: (
+    date: string,
+    version: number,
+    kind?: "saved" | "queued",
+  ) => void;
   onRecovery: (needed: boolean) => void;
-  acceptedVersions: ReadonlySet<string>;
+  acceptedVersions: Readonly<{ has(key: string): boolean }>;
 }) {
   const t = useTranslations("schoolCalendar");
   const approvals = useTranslations("approvals");
@@ -397,13 +467,13 @@ function WeekdayOverrideEditor({
           });
           committed.current = true;
           setAccepted("saved");
-          onAccepted(date, expectedVersion);
+          onAccepted(date, expectedVersion, "saved");
           await sync();
         } catch (failure) {
           if (queuedApprovalId(failure)) {
             committed.current = true;
             setAccepted("queued");
-            onAccepted(date, expectedVersion);
+            onAccepted(date, expectedVersion, "queued");
           } else {
             setError(
               failure instanceof Error ? failure.message : t("saveFailed"),
@@ -522,7 +592,27 @@ function WeekdayOverrideEditor({
         </InlineNotice>
       )}
       {alreadyAccepted && !accepted && (
-        <InlineNotice tone="warning" announcement="status">
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              disabled={pending}
+              onClick={async () => {
+                setWorking(true);
+                try {
+                  await onReload(date);
+                } catch {
+                  setError(t("loadFailed"));
+                } finally {
+                  setWorking(false);
+                }
+              }}
+            >
+              {t("reload")}
+            </Button>
+          }
+        >
           {t("alreadySubmitted")}
         </InlineNotice>
       )}
@@ -583,9 +673,13 @@ export function SchoolHolidayEditor({
   disabled: boolean;
   onRefresh: () => Promise<unknown>;
   onReload: () => Promise<boolean>;
-  onAccepted: (date: string, version: number) => void;
+  onAccepted: (
+    date: string,
+    version: number,
+    kind?: "saved" | "queued",
+  ) => void;
   onRecovery: (needed: boolean) => void;
-  acceptedVersions: ReadonlySet<string>;
+  acceptedVersions: Readonly<{ has(key: string): boolean }>;
 }) {
   const t = useTranslations("schoolCalendar");
   const approvals = useTranslations("approvals");
@@ -686,14 +780,16 @@ export function SchoolHolidayEditor({
             });
           committed.current = true;
           setAccepted("saved");
-          expectedVersions.forEach((day) => onAccepted(day.date, day.version));
+          expectedVersions.forEach((day) =>
+            onAccepted(day.date, day.version, "saved"),
+          );
           await sync();
         } catch (failure) {
           if (queuedApprovalId(failure)) {
             committed.current = true;
             setAccepted("queued");
             expectedVersions.forEach((day) =>
-              onAccepted(day.date, day.version),
+              onAccepted(day.date, day.version, "queued"),
             );
           } else {
             setError(
@@ -837,7 +933,28 @@ export function SchoolHolidayEditor({
         </InlineNotice>
       )}
       {alreadyAccepted && !accepted && (
-        <InlineNotice tone="warning" announcement="status">
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              disabled={pending}
+              onClick={async () => {
+                setWorking(true);
+                try {
+                  const stillValid = await onReload();
+                  if (!stillValid) setRemovedExternally(true);
+                } catch {
+                  setError(t("loadFailed"));
+                } finally {
+                  setWorking(false);
+                }
+              }}
+            >
+              {t("reloadHoliday")}
+            </Button>
+          }
+        >
           {t("alreadySubmitted")}
         </InlineNotice>
       )}

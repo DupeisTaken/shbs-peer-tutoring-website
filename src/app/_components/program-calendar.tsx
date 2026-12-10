@@ -25,6 +25,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useSessionAccessDenied } from "./session-view-state";
 import {
+  pruneAcceptedCalendarVersions,
   SchoolCalendarDate,
   SchoolHolidayEditor,
   type SchoolCalendarRecord,
@@ -153,9 +154,20 @@ export function ProgramCalendarSettings() {
     snapshot: SchoolCalendarRecord[];
   } | null>(null);
   const [acceptedHolidayVersions, setAcceptedHolidayVersions] = useState<
-    ReadonlySet<string>
-  >(new Set());
+    ReadonlyMap<string, "saved" | "queued">
+  >(new Map());
   const [holidayRecoveryNeeded, setHolidayRecoveryNeeded] = useState(false);
+  if (calendar.data && acceptedHolidayVersions.size > 0) {
+    const pruned = pruneAcceptedCalendarVersions(
+      acceptedHolidayVersions,
+      calendar.data,
+      false,
+    );
+    if (pruned !== acceptedHolidayVersions) setAcceptedHolidayVersions(pruned);
+  }
+  const hasQueuedHolidays = [...acceptedHolidayVersions.values()].includes(
+    "queued",
+  );
 
   useEffect(() => {
     if (programDenied && schoolDenied) revokeReview();
@@ -276,6 +288,28 @@ export function ProgramCalendarSettings() {
         <h2 className="section-title">{t("combinedTitle")}</h2>
         {(canEditHoliday || canEditProgram) && (
           <div className="flex flex-wrap items-center gap-2">
+            {canEditHoliday &&
+              hasQueuedHolidays &&
+              !holidayRecoveryNeeded &&
+              !holidayEditor && (
+                <Button
+                  disabled={calendar.isFetching}
+                  onClick={async () => {
+                    const result = await calendar.refetch();
+                    if (result.isSuccess && result.data) {
+                      setAcceptedHolidayVersions((current) =>
+                        pruneAcceptedCalendarVersions(
+                          current,
+                          result.data,
+                          true,
+                        ),
+                      );
+                    }
+                  }}
+                >
+                  {school("refresh")}
+                </Button>
+              )}
             {canEditHoliday && (
               <Button
                 disabled={holidayBlocked || !calendar.data || !!holidayEditor}
@@ -781,15 +815,18 @@ export function ProgramCalendarSettings() {
           onClose={() => setHolidayEditor(null)}
         >
           <SchoolHolidayEditor
+            key={generation}
             initial={holidayEditor.group}
             snapshot={holidayEditor.snapshot}
             canApply={canApplyHoliday}
             disabled={holidayBlocked}
             onRefresh={refreshSchoolCalendar}
-            onAccepted={(date, version) =>
-              setAcceptedHolidayVersions((current) =>
-                new Set(current).add(`${date}:${version}`),
-              )
+            onAccepted={(date, version, kind = "saved") =>
+              setAcceptedHolidayVersions((current) => {
+                const next = new Map(current);
+                next.set(`${date}:${version}`, kind);
+                return next;
+              })
             }
             acceptedVersions={acceptedHolidayVersions}
             onRecovery={setHolidayRecoveryNeeded}
@@ -797,6 +834,9 @@ export function ProgramCalendarSettings() {
               const result = await calendar.refetch();
               if (!result.isSuccess) throw new Error(school("loadFailed"));
               const fresh = result.data;
+              setAcceptedHolidayVersions((current) =>
+                pruneAcceptedCalendarVersions(current, fresh, true),
+              );
               const group = holidayEditor.group;
               if (!group) {
                 setHolidayEditor({ group: null, snapshot: fresh });

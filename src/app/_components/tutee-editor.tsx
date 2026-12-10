@@ -3,7 +3,12 @@ import { useProfileReloadFocus } from "./use-profile-reload-focus";
 import { ProfileEditSection } from "./profile-edit-section";
 import { StatePanel } from "./ui/patterns";
 import { Button } from "./ui/button";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import { focusFirstInvalid } from "./ui/form-validation";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
 import {
   nameDraft,
   personNameEdit,
@@ -88,7 +93,8 @@ function TuteeProfileForm({
   const historySection = useRef<HTMLDetailsElement>(null);
   const [historyLinked, setHistoryLinked] = useState(false);
   const [names, setNames] = useState(() => nameDraft(row));
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const [originalNames, setOriginalNames] = useState(() => nameDraft(row));
   const [legacyName, setLegacyName] = useState(unsplitLegacyName(row));
   const identity = personNameEdit(names, originalNames, legacyName);
@@ -104,17 +110,22 @@ function TuteeProfileForm({
   // Guard the interval before mutation state renders, so one request owns this draft.
   const submitting = useRef(false);
   /** Recover committed saves with reads only, preserving independent sibling drafts. */
-  const refreshProfile = async () => {
+  const refreshProfile = async (afterSave = true) => {
     reloadPending.current = true;
     setReloading(true);
     setReloadError(null);
     try {
-      await settleRefreshes([
-        async () => {
-          await invalidateTuteeViews(utils, { reportErrors: true });
-        },
-        () => invalidateAndReport(utils.admin.tutors),
-      ]);
+      if (afterSave) {
+        await settleRefreshes([
+          async () => {
+            await invalidateTuteeViews(utils, { reportErrors: true });
+          },
+          () => invalidateAndReport(utils.admin.tutors),
+          ...(utils.admin?.accountAcademics
+            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+            : []),
+        ]);
+      }
       // Adopt the final authorized roster fence, including linked-account mirrors.
       const rows = await utils.admin.tutees.fetch(undefined, { staleTime: 0 });
       const latest = rows.find((item) => item.id === row.id);
@@ -133,10 +144,11 @@ function TuteeProfileForm({
       setDraftKey((key) => key + 1);
       setRefreshFailed(false);
       setNeedsRefresh(false);
+      setValidationAttempted(false);
       committed.current = false;
       return true;
     } catch (error) {
-      setRefreshFailed(true);
+      if (afterSave) setRefreshFailed(true);
       setReloadError(
         error instanceof Error
           ? error.message
@@ -157,10 +169,75 @@ function TuteeProfileForm({
       committed.current = true;
       setSaved(true);
       setNeedsRefresh(true);
-      await refreshProfile();
+      await refreshProfile(true);
     },
   });
   const busy = useDialogPending(save.isPending);
+  const isTuteeFormClean = () => {
+    const namesClean =
+      names.firstName === originalNames.firstName &&
+      names.lastName === originalNames.lastName &&
+      names.preferredName === originalNames.preferredName &&
+      names.alternativeNames === originalNames.alternativeNames;
+    const initialGrade = row.academicallyGraduated
+      ? GRADUATED_GRADE
+      : (row.gradeLevel?.toString() ?? "");
+    if (!namesClean || grade !== initialGrade) return false;
+    if (!formRef.current) return true;
+    const data = new FormData(formRef.current);
+    const str = (key: string) => {
+      const value = data.get(key);
+      return typeof value === "string" ? value : "";
+    };
+    if (str("email") !== (row.user?.email ?? row.email ?? "")) return false;
+    if (str("phone") !== (row.phone ?? "")) return false;
+    if (str("preferredContact") !== (row.preferredContact ?? "")) return false;
+    if (str("notes") !== (row.notes ?? "")) return false;
+    if (str("firstChoice") !== (row.firstChoiceId ?? "")) return false;
+    if (str("secondChoice") !== (row.secondChoiceId ?? "")) return false;
+    const activeSlotIds = new Set(
+      (slots.data ?? []).filter((s) => s.active).map((s) => s.id),
+    );
+    const initialSlots = row.availabilities
+      .map((a) => a.slot.id)
+      .filter((id) => activeSlotIds.has(id))
+      .sort();
+    const currentSlots = data.getAll("slot").map(String).sort();
+    if (
+      initialSlots.length !== currentSlots.length ||
+      initialSlots.some((id, index) => id !== currentSlots[index])
+    )
+      return false;
+    return true;
+  };
+  const syncAfterAcademicSave = async () => {
+    if (
+      busy ||
+      submitting.current ||
+      committed.current ||
+      reloadPending.current ||
+      needsRefresh ||
+      save.error ||
+      !isTuteeFormClean() ||
+      !utils.admin?.tutees?.fetch
+    )
+      return;
+    try {
+      const rows = await utils.admin.tutees.fetch(undefined, { staleTime: 0 });
+      const latest = rows.find((item) => item.id === row.id);
+      if (
+        !latest ||
+        submitting.current ||
+        committed.current ||
+        !isTuteeFormClean()
+      )
+        return;
+      setRow(latest);
+      setExpectedUpdatedAt(latest.updatedAt);
+    } catch {
+      // Best-effort sync; explicit Reload on CONFLICT remains available.
+    }
+  };
   return (
     <>
       <p className="muted text-sm">
@@ -191,6 +268,7 @@ function TuteeProfileForm({
         <form
           ref={formRef}
           key={draftKey}
+          noValidate
           className="mt-3 max-w-3xl"
           onChangeCapture={() => {
             if (!committed.current) setSaved(false);
@@ -198,7 +276,7 @@ function TuteeProfileForm({
           onSubmit={(e) => {
             e.preventDefault();
             if (
-              !namePolicyReady ||
+              !nameFields.ready ||
               busy ||
               submitting.current ||
               committed.current ||
@@ -207,6 +285,19 @@ function TuteeProfileForm({
               slots.isLoading
             )
               return;
+            if (
+              hasPersonNameErrors(names, nameFields.states, {
+                originalValue: originalNames,
+                legacyName,
+                showHidden: true,
+              }) ||
+              !e.currentTarget.checkValidity()
+            ) {
+              setValidationAttempted(true);
+              requestAnimationFrame(() => focusFirstInvalid(formRef.current));
+              return;
+            }
+            setValidationAttempted(false);
             const data = new FormData(e.currentTarget);
             const value = (key: string) =>
               (typeof data.get(key) === "string"
@@ -246,11 +337,11 @@ function TuteeProfileForm({
             refreshFailed={refreshFailed}
             readOnly={needsRefresh}
             refreshBusy={reloading}
-            refreshError={reloadError}
+            refreshError={saved ? reloadError : null}
             onRefresh={() => {
               if (busy || submitting.current || reloadPending.current) return;
               reloadFocus.beginReload();
-              void refreshProfile().then((refreshed) => {
+              void refreshProfile(true).then((refreshed) => {
                 reloadFocus.finishReload(refreshed);
                 if (refreshed) save.reset();
               });
@@ -261,7 +352,7 @@ function TuteeProfileForm({
                 type="submit"
                 variant="primary"
                 disabled={
-                  !namePolicyReady ||
+                  !nameFields.ready ||
                   busy ||
                   reloading ||
                   needsRefresh ||
@@ -275,9 +366,10 @@ function TuteeProfileForm({
           >
             <div className="sm:col-span-2">
               <PersonNameFields
-                onPolicyAvailabilityChange={setNamePolicyReady}
+                onPolicyAvailabilityChange={nameFields.observe}
                 profileTarget={{ tuteeId: row.id }}
                 management
+                showValidation={validationAttempted}
                 value={names}
                 onChange={setNames}
                 legacyName={legacyName}
@@ -394,12 +486,46 @@ function TuteeProfileForm({
                 <AcademicError message={save.error.message} />
               </StatusToast>
             )}
+            {save.error?.data?.code === "CONFLICT" && (
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  className="btn-secondary min-h-11 lg:min-h-10"
+                  disabled={busy || reloading}
+                  onClick={async () => {
+                    if (
+                      busy ||
+                      submitting.current ||
+                      reloadPending.current ||
+                      committed.current
+                    )
+                      return;
+                    reloadFocus.beginReload();
+                    const succeeded = await refreshProfile(false);
+                    if (succeeded) save.reset();
+                    reloadFocus.finishReload(succeeded);
+                  }}
+                >
+                  {profileText("reloadIdentity")}
+                </button>
+              </div>
+            )}
+            {reloadError && !saved && (
+              <StatusToast tone="error" announcement="alert">
+                {reloadError}
+              </StatusToast>
+            )}
           </ProfileEditSection>
         </form>
       )}
       {siblingRow.user && (
         <div className="mt-5">
-          <AcademicPanel userId={siblingRow.user.id} canApply={canApply} />
+          <AcademicPanel
+            userId={siblingRow.user.id}
+            canApply={canApply}
+            profileVersion={row.user?.profileVersion}
+            onSaved={() => void syncAfterAcademicSave()}
+          />
         </div>
       )}
       {historicalGrade && (

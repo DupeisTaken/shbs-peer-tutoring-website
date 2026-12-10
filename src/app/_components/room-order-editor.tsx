@@ -48,6 +48,22 @@ export function RoomOrderEditor<Room extends RoomIdentity>({
   const catalogChanged =
     currentIds.size !== expectedIds.length ||
     expectedIds.some((id) => !currentIds.has(id));
+  const liveIds = rooms.map((room) => room.id);
+  const orderDirty = JSON.stringify(ids) !== JSON.stringify(expectedIds);
+  const liveOrderChanged =
+    JSON.stringify(liveIds) !== JSON.stringify(expectedIds);
+  const isClean =
+    !orderDirty &&
+    !busy &&
+    !accepted &&
+    !save.error &&
+    !readFailed &&
+    !reloadError;
+  if (isClean && (catalogChanged || liveOrderChanged)) {
+    setIds(liveIds);
+    setExpectedIds(liveIds);
+    if (saved) setSaved(false);
+  }
   // Current room data appears once, including new rooms, without adopting a new version.
   const orderedRooms = [
     ...ids.flatMap((id) => rooms.find((room) => room.id === id) ?? []),
@@ -69,12 +85,18 @@ export function RoomOrderEditor<Room extends RoomIdentity>({
     setReloadError(false);
     try {
       const latest = await onRefresh();
-      setIds(latest.map((room) => room.id));
-      setExpectedIds(latest.map((room) => room.id));
+      const latestIds = latest.map((room) => room.id);
+      const serverChanged =
+        JSON.stringify(latestIds) !== JSON.stringify(expectedIds);
+      if (queued.current && serverChanged) {
+        queued.current = false;
+      }
+      setIds(latestIds);
+      setExpectedIds(latestIds);
       setReadFailed(false);
       committed.current = queued.current;
       setAccepted(queued.current);
-      if (!queued.current) save.reset();
+      if (!queued.current) save.reset?.();
     } catch {
       if (committed.current) setReadFailed(true);
       else setReloadError(true);

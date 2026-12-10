@@ -6,6 +6,7 @@ import {
 import { CodeInput } from "~/app/_components/ui/code-field";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
   useNameFieldPresentation,
 } from "~/app/_components/person-name-fields";
 import {
@@ -23,6 +24,7 @@ import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSessionAccessDenied } from "./session-view-state";
 
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { SectionTabs } from "./ui/section-tabs";
@@ -173,12 +175,29 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     version: number;
   } | null>(null);
   if (draft && me.data && draft.ownerId !== me.data.id) setDraft(null);
+  const [syncedProfile, setSyncedProfile] = useState<{
+    ownerId: string;
+    version: number;
+  } | null>(null);
+  if (syncedProfile && me.data && syncedProfile.ownerId !== me.data.id) {
+    setSyncedProfile(null);
+  }
+  const latestProfileVersion =
+    me.data && syncedProfile?.ownerId === me.data.id
+      ? Math.max(me.data.profileVersion, syncedProfile.version)
+      : me.data?.profileVersion;
+  const isDraftClean =
+    !!draft &&
+    draft.names.firstName === draft.originalNames.firstName &&
+    draft.names.lastName === draft.originalNames.lastName &&
+    draft.names.preferredName === draft.originalNames.preferredName &&
+    draft.names.alternativeNames === draft.originalNames.alternativeNames;
   const names = draft?.names ?? nameDraft(me.data);
   const originalNames = draft?.originalNames ?? nameDraft(me.data);
   const legacyName = draft
     ? draft.legacyName
     : me.data && unsplitLegacyName(me.data);
-  const nameDraftVersion = draft?.version ?? me.data?.profileVersion;
+  const nameDraftVersion = draft?.version ?? latestProfileVersion;
   const accountId = me.data?.id;
   const owner = useRef(accountId);
   const active = useRef(true);
@@ -193,9 +212,23 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   }, []);
   const {
     ready: namePolicyReady,
+    states: nameStates,
     hasFields: editableNames,
     observe: observeNamePolicy,
   } = useNameFieldPresentation();
+  const {
+    formRef: nameFormRef,
+    attempted: nameAttempted,
+    markAttempted: markNameAttempted,
+    resetValidation: resetNameValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    formRef: pwFieldsetRef,
+    attempted: pwAttempted,
+    markAttempted: markPwAttempted,
+    resetValidation: resetPwValidation,
+  } = useFormValidation<HTMLFieldSetElement>();
+  const validationText = useTranslations("formValidation");
   const identity = personNameEdit(names, originalNames, legacyName);
   const name = identity.name;
   const nameBusy =
@@ -205,6 +238,18 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     nameCommitted ||
     identityDenied ||
     !!me.error;
+  if (
+    draft &&
+    latestProfileVersion !== undefined &&
+    latestProfileVersion > draft.version &&
+    isDraftClean &&
+    !updateName.error &&
+    !nameCommitted &&
+    !updateName.isPending &&
+    !nameReloading
+  ) {
+    setDraft({ ...draft, version: latestProfileVersion });
+  }
   async function refreshIdentity(afterWrite = false) {
     if (nameReloading || (!afterWrite && nameSubmitting.current)) return;
     if (!afterWrite) nameSubmitting.current = true;
@@ -258,6 +303,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     setCode("");
     setSentTo(null);
     setPwError(null);
+    resetPwValidation();
   };
 
   const requestCode = api.account.requestPasswordChangeCode.useMutation({
@@ -276,6 +322,21 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     },
   });
 
+  const currentPasswordMissing = !current;
+  const nextPasswordError = !next
+    ? validationText("enterPassword")
+    : next.length < NEW_PASSWORD_MIN_LENGTH
+      ? t("tutor.settings.pwTooShort")
+      : next.length > PASSWORD_MAX_LENGTH
+        ? t("tutor.settings.pwTooLong", { max: PASSWORD_MAX_LENGTH })
+        : null;
+  const confirmPasswordError = !confirm
+    ? validationText("enterPassword")
+    : next !== confirm
+      ? t("tutor.settings.pwMismatch")
+      : null;
+  const codeMissing = Boolean(sentTo) && !code.trim();
+
   // Step 1: validate the new password locally, then ask for the emailed code.
   const sendCode = () => {
     if (
@@ -287,18 +348,11 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     )
       return;
     setPwError(null);
-    if (next.length < NEW_PASSWORD_MIN_LENGTH) {
-      setPwError(t("tutor.settings.pwTooShort"));
+    if (currentPasswordMissing || nextPasswordError || confirmPasswordError) {
+      markPwAttempted();
       return;
     }
-    if (next.length > PASSWORD_MAX_LENGTH) {
-      setPwError(t("tutor.settings.pwTooLong", { max: PASSWORD_MAX_LENGTH }));
-      return;
-    }
-    if (next !== confirm) {
-      setPwError(t("tutor.settings.pwMismatch"));
-      return;
-    }
+    resetPwValidation();
     passwordSubmitting.current = true;
     if (email2fa) {
       requestCode.mutate({ currentPassword: current });
@@ -315,22 +369,14 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
       email2fa === undefined ||
       features.error ||
       requestCode.isPending ||
-      changePassword.isPending ||
-      !code.trim()
+      changePassword.isPending
     )
       return;
-    if (next.length < NEW_PASSWORD_MIN_LENGTH) {
-      setPwError(t("tutor.settings.pwTooShort"));
+    if (codeMissing || nextPasswordError || confirmPasswordError) {
+      markPwAttempted();
       return;
     }
-    if (next.length > PASSWORD_MAX_LENGTH) {
-      setPwError(t("tutor.settings.pwTooLong", { max: PASSWORD_MAX_LENGTH }));
-      return;
-    }
-    if (next !== confirm) {
-      setPwError(t("tutor.settings.pwMismatch"));
-      return;
-    }
+    resetPwValidation();
     passwordSubmitting.current = true;
     setPwError(null);
     changePassword.mutate({
@@ -457,6 +503,8 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
             {/* Identity uses one deliberate commit; security and membership retain independent authority. */}
             <div className="space-y-4 border-t border-slate-100 p-4 sm:p-5">
               <form
+                ref={nameFormRef}
+                noValidate
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (
@@ -467,13 +515,23 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                     !me.data
                   )
                     return;
+                  if (
+                    hasPersonNameErrors(names, nameStates, {
+                      originalValue: originalNames,
+                      legacyName,
+                    })
+                  ) {
+                    markNameAttempted();
+                    return;
+                  }
+                  resetNameValidation();
                   if (!draft) {
                     setDraft({
                       ownerId: me.data.id,
                       names,
                       originalNames,
                       legacyName,
-                      version: me.data.profileVersion,
+                      version: latestProfileVersion ?? me.data.profileVersion,
                     });
                   }
                   nameSubmitting.current = true;
@@ -505,7 +563,12 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                               : "uiPatterns.saveProfile",
                           )}
                         </Button>
-                        <Button onClick={cancelNameDraft}>
+                        <Button
+                          onClick={() => {
+                            resetNameValidation();
+                            cancelNameDraft();
+                          }}
+                        >
                           {t("uiPatterns.cancel")}
                         </Button>
                       </>
@@ -515,6 +578,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                   <PersonNameFields
                     onPolicyAvailabilityChange={observeNamePolicy}
                     value={names}
+                    showValidation={nameAttempted}
                     onChange={(value) => {
                       if (!me.data) return;
                       setDraft({
@@ -522,7 +586,10 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                         names: value,
                         originalNames,
                         legacyName,
-                        version: nameDraftVersion ?? me.data.profileVersion,
+                        version:
+                          nameDraftVersion ??
+                          latestProfileVersion ??
+                          me.data.profileVersion,
                       });
                       if (updateName.isSuccess) updateName.reset();
                     }}
@@ -571,7 +638,21 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
         )}
       </section>
 
-          <AcademicPanel actions={<SchoolDepartureAction />} />
+          <AcademicPanel
+            actions={<SchoolDepartureAction />}
+            profileVersion={latestProfileVersion}
+            onProfileVersionChange={(version) => {
+              if (!me.data) return;
+              setSyncedProfile((current) =>
+                current?.ownerId === me.data.id
+                  ? {
+                      ownerId: me.data.id,
+                      version: Math.max(current.version, version),
+                    }
+                  : { ownerId: me.data.id, version },
+              );
+            }}
+          />
         </div>
 
         <div hidden={section !== "security"} className="space-y-5">
@@ -602,52 +683,96 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
           onRetry={() => void features.refetch()}
         />
         <fieldset
+          ref={pwFieldsetRef}
           disabled={passwordBusy || email2fa === undefined || !!features.error}
           className="min-w-0 space-y-4"
         >
-          <label className="block space-y-1 sm:max-w-[calc(50%-0.5rem)]">
-            <span className="label">{t("tutor.settings.currentPassword")}</span>
-            <input
-              value={current}
-              onChange={(e) => setCurrent(e.target.value)}
-              type="password"
-              autoComplete="current-password"
-              disabled={!!sentTo}
-              className="input min-h-11 lg:min-h-10"
-            />
-          </label>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:max-w-[calc(50%-0.5rem)]">
             <label className="block space-y-1">
-              <span className="label">{t("tutor.settings.newPassword")}</span>
+              <span className="label">{t("tutor.settings.currentPassword")}</span>
               <input
-                value={next}
-                onChange={(e) => setNext(e.target.value)}
+                value={current}
+                onChange={(e) => setCurrent(e.target.value)}
                 type="password"
-                autoComplete="new-password"
-                minLength={NEW_PASSWORD_MIN_LENGTH}
-                maxLength={PASSWORD_MAX_LENGTH}
+                autoComplete="current-password"
                 disabled={!!sentTo}
+                aria-invalid={
+                  pwAttempted && currentPasswordMissing ? true : undefined
+                }
+                aria-describedby={
+                  pwAttempted && currentPasswordMissing
+                    ? "account-current-pw-error"
+                    : undefined
+                }
                 className="input min-h-11 lg:min-h-10"
               />
-              <span className="muted text-xs">
+            </label>
+            <FieldError id="account-current-pw-error">
+              {pwAttempted && currentPasswordMissing
+                ? validationText("enterPassword")
+                : null}
+            </FieldError>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="block space-y-1">
+                <span className="label">{t("tutor.settings.newPassword")}</span>
+                <input
+                  value={next}
+                  onChange={(e) => setNext(e.target.value)}
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={NEW_PASSWORD_MIN_LENGTH}
+                  maxLength={PASSWORD_MAX_LENGTH}
+                  disabled={!!sentTo}
+                  aria-invalid={
+                    pwAttempted && Boolean(nextPasswordError) ? true : undefined
+                  }
+                  aria-describedby={
+                    pwAttempted && Boolean(nextPasswordError)
+                      ? "account-new-pw-help account-new-pw-error"
+                      : "account-new-pw-help"
+                  }
+                  className="input min-h-11 lg:min-h-10"
+                />
+              </label>
+              <FieldError id="account-new-pw-error">
+                {pwAttempted ? nextPasswordError : null}
+              </FieldError>
+              <span id="account-new-pw-help" className="muted mt-1 block text-xs">
                 {t("tutor.settings.pwHelp")}
               </span>
-            </label>
-            <label className="block space-y-1">
-              <span className="label">
-                {t("tutor.settings.confirmPassword")}
-              </span>
-              <input
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-                type="password"
-                autoComplete="new-password"
-                minLength={NEW_PASSWORD_MIN_LENGTH}
-                maxLength={PASSWORD_MAX_LENGTH}
-                disabled={!!sentTo}
-                className="input min-h-11 lg:min-h-10"
-              />
-            </label>
+            </div>
+            <div>
+              <label className="block space-y-1">
+                <span className="label">
+                  {t("tutor.settings.confirmPassword")}
+                </span>
+                <input
+                  value={confirm}
+                  onChange={(e) => setConfirm(e.target.value)}
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={NEW_PASSWORD_MIN_LENGTH}
+                  maxLength={PASSWORD_MAX_LENGTH}
+                  disabled={!!sentTo}
+                  aria-invalid={
+                    pwAttempted && Boolean(confirmPasswordError)
+                      ? true
+                      : undefined
+                  }
+                  aria-describedby={
+                    pwAttempted && Boolean(confirmPasswordError)
+                      ? "account-confirm-pw-error"
+                      : undefined
+                  }
+                  className="input min-h-11 lg:min-h-10"
+                />
+              </label>
+              <FieldError id="account-confirm-pw-error">
+                {pwAttempted ? confirmPasswordError : null}
+              </FieldError>
+            </div>
           </div>
 
           {/* Step 2 appears once the code is emailed. */}
@@ -661,14 +786,22 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                 value={code}
                 onValueChange={setCode}
                 aria-invalid={Boolean(
-                  pwError ?? changePassword.error ?? requestCode.error,
+                  (pwAttempted && codeMissing) ||
+                    Boolean(pwError ?? changePassword.error ?? requestCode.error),
                 )}
                 aria-describedby={
-                  (pwError ?? changePassword.error ?? requestCode.error)
-                    ? "account-password-error"
-                    : undefined
+                  pwAttempted && codeMissing
+                    ? "account-pw-code-error"
+                    : (pwError ?? changePassword.error ?? requestCode.error)
+                      ? "account-password-error"
+                      : undefined
                 }
               />
+              <FieldError id="account-pw-code-error">
+                {pwAttempted && codeMissing
+                  ? validationText("enterCode")
+                  : null}
+              </FieldError>
               <button
                 type="button"
                 className="link text-xs"
@@ -689,12 +822,9 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
               <button
                 className="btn-primary control-standard"
                 disabled={
-                  (email2fa
+                  email2fa
                     ? requestCode.isPending
-                    : changePassword.isPending) ||
-                  !current ||
-                  !next ||
-                  !confirm
+                    : changePassword.isPending
                 }
                 onClick={sendCode}
               >
@@ -710,7 +840,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
               <>
                 <button
                   className="btn-primary control-standard"
-                  disabled={changePassword.isPending || !code.trim()}
+                  disabled={changePassword.isPending}
                   onClick={submitPassword}
                 >
                   {changePassword.isPending

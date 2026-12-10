@@ -145,9 +145,16 @@ it("rejects an empty attendance list and invalid duration without opening a conf
     target: { value: "45" },
   });
   fireEvent.submit(editor().querySelector("form")!);
-  expect(screen.getByRole("alert").textContent).toContain(
-    en.interviewReview.invalidEvidence,
-  );
+  expect(
+    screen
+      .getAllByRole("alert")
+      .some((el) =>
+        el.textContent?.includes(en.interviewReview.invalidEvidence),
+      ),
+  ).toBe(true);
+  expect(
+    editor().querySelector("fieldset[data-invalid='true']"),
+  ).toBeTruthy();
   fireEvent.click(screen.getByLabelText("Admin Chair"));
   for (const value of ["0", "481", "1.5"]) {
     fireEvent.change(screen.getByLabelText(en.workflows.duration), {

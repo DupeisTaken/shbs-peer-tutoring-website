@@ -4,6 +4,10 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "~/app/_components/ui/button";
 import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
+import {
   FormSection,
   InlineNotice,
   StatePanel,
@@ -115,7 +119,10 @@ export function UnsubscribeForm({ token }: { token?: string }) {
 
 function UnsubscribeDraft({ token }: { token?: string }) {
   const t = useTranslations("unsubscribe");
+  const validationText = useTranslations("formValidation");
   const id = useId();
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const [state, setState] = useState<State>({
     status: token ? "loading" : "invalid",
   });
@@ -286,7 +293,11 @@ function UnsubscribeDraft({ token }: { token?: string }) {
   const allUnlockedOff = activeUnlocked.length === 0;
 
   async function submit() {
-    if (!token || write.current || selectedList.length === 0) return;
+    if (!token || write.current) return;
+    if (selectedList.length === 0) {
+      markAttempted();
+      return;
+    }
     // The ref excludes duplicate submissions in the same event turn, before the
     // fieldset's pending state has rendered. Rejection preserves the chosen categories.
     const controller = new AbortController();
@@ -513,8 +524,12 @@ function UnsubscribeDraft({ token }: { token?: string }) {
           ? t("confirmCategory")
           : t("confirmSelected", { count: selectedList.length });
 
+  const selectionInvalid = attempted && selectedList.length === 0;
+
   return (
     <form
+      ref={containerRef}
+      noValidate
       className="space-y-6"
       onSubmit={(event) => {
         event.preventDefault();
@@ -542,7 +557,7 @@ function UnsubscribeDraft({ token }: { token?: string }) {
           <Button
             type="submit"
             variant="primary"
-            disabled={pending || selectedList.length === 0}
+            disabled={pending}
             className="w-full"
           >
             {submitLabel}
@@ -565,7 +580,15 @@ function UnsubscribeDraft({ token }: { token?: string }) {
             {t(allActiveSelected ? "clearSelection" : "selectAll")}
           </Button>
         </div>
-        {categoryGroupsView}
+        <div
+          data-invalid={selectionInvalid ? "true" : undefined}
+          className={selectionInvalid ? "field-group-invalid" : undefined}
+        >
+          {categoryGroupsView}
+          <FieldError>
+            {selectionInvalid ? validationText("selectCategory") : null}
+          </FieldError>
+        </div>
         <p className="text-sm leading-6 text-slate-600">{t("accountWide")}</p>
         <SafetyNote />
         {saveError && (

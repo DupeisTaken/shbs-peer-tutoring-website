@@ -65,14 +65,15 @@ it.each(["en", "zh"] as const)(
       cache: "no-store",
     });
     expect(screen.getByText(/Asia\/Shanghai/)).toBeTruthy();
-    expect(
-      screen
-        .getByRole("button", {
-          name:
-            locale === "en" ? en.requestAppeal.submit : zh.requestAppeal.submit,
-        })
-        .hasAttribute("disabled"),
-    ).toBe(true);
+    const submitBtn = screen.getByRole<HTMLButtonElement>("button", {
+      name: locale === "en" ? en.requestAppeal.submit : zh.requestAppeal.submit,
+    });
+    expect(submitBtn.disabled).toBe(false);
+    fireEvent.click(submitBtn);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox").getAttribute("aria-invalid")).toBe(
+      "true",
+    );
   },
 );
 it("guards same-tick submission, retains failed text and retries the identical appeal", async () => {

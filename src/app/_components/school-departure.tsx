@@ -13,6 +13,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { QueryFeedback } from "./ui/query-feedback";
@@ -154,10 +155,18 @@ function SchoolDepartureEditor({
   const [selectedAction, setAction] = useState<
     "GRADUATED" | "TRANSFERRED" | "RETURN" | "REVOKE" | "RESTORE"
   >(initialAction);
+  const [actionEdited, setActionEdited] = useState(false);
   const [explanation, setExplanation] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [expectedRevision, setExpectedRevision] = useState<number | null>(null);
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: departureFormRef,
+    attempted: departureAttempted,
+    markAttempted: markDepartureAttempted,
+    resetValidation: resetDepartureValidation,
+  } = useFormValidation<HTMLDivElement>();
   const submitting = useRef(false);
   const reading = useRef(false);
   const acceptedWrite = useRef(false);
@@ -199,14 +208,24 @@ function SchoolDepartureEditor({
     try {
       // Invalidation can resolve with failed queries. Read this exact target too,
       // and wait for every related read before releasing the accepted-write lock.
-      const [, fresh] = await settleRefreshes<Awaited<
+      const invalidationTargets = [
+        utils.departure,
+        utils.account?.me,
+        utils.admin?.accounts,
+        utils.admin?.tutors,
+        utils.admin?.tutees,
+        utils.admin?.accountDetails,
+      ].filter((target): target is NonNullable<typeof target> =>
+        Boolean(target),
+      );
+      const [fresh] = await settleRefreshes<Awaited<
         ReturnType<typeof readCurrent>
       > | null>([
-        async () => {
-          await invalidateAndReport(utils);
-          return null;
-        },
         readCurrent,
+        ...invalidationTargets.map((target) => async () => {
+          await invalidateAndReport(target);
+          return null;
+        }),
       ]);
       if (!fresh) throw new Error("Departure refresh failed");
       setReadFailure(false);
@@ -271,16 +290,22 @@ function SchoolDepartureEditor({
     },
     { error, isSuccess: !error, isFetching: readPending },
   );
-  // A background read never lends a new version to an existing reason/action.
-  // Only the initial authorized read, explicit Reload or accepted-save read adopts it.
+  const conflict = error?.data?.code === "CONFLICT";
+  const serverRevision = state.data?.departure?.revision ?? 0;
+  const dirty = actionEdited || explanation.length > 0 || confirming;
+  // A background read never lends a new version to an edited reason/action or
+  // conflict state. Wait for fresh data on mount, and auto-adopt only while clean.
   if (
-    expectedRevision === null &&
     state.data &&
     !state.error &&
+    !state.isFetching &&
     !denied &&
-    !accepted
+    !accepted &&
+    !conflict &&
+    (expectedRevision === null ||
+      (!dirty && expectedRevision !== serverRevision))
   )
-    setExpectedRevision(state.data.departure?.revision ?? 0);
+    setExpectedRevision(serverRevision);
   const ownPending =
     save.isPending || request.isPending || writePending || readPending;
   const busy = useDialogPending(ownPending);
@@ -290,7 +315,10 @@ function SchoolDepartureEditor({
   // review remains mounted while any registered sibling write is still pending.
   if (completion && !busy) {
     setConfirming(false);
-    if (completion.clearDraft) setExplanation("");
+    if (completion.clearDraft) {
+      setExplanation("");
+      setActionEdited(false);
+    }
     setExpectedRevision(completion.revision);
     setOutcome(t(completion.requested ? "requested" : "saved"));
     setReleasedCompletions((previous) => previous + 1);
@@ -327,19 +355,18 @@ function SchoolDepartureEditor({
   const canReview = retired
     ? !!userId && departed && ["HEAD", "ADMIN"].includes(state.data?.role ?? "")
     : !["RETURN", "REVOKE", "RESTORE"].includes(action) || departed;
-  const conflict = error?.data?.code === "CONFLICT";
   const reloadNeeded =
     conflict ||
     (expectedRevision !== null &&
       !!state.data &&
-      expectedRevision !== (state.data.departure?.revision ?? 0));
+      !state.isFetching &&
+      expectedRevision !== serverRevision);
   const blocked =
     busy ||
     accepted ||
     !!completion ||
     denied ||
     !!state.error ||
-    state.isFetching ||
     readFailure ||
     conflict ||
     !state.data;
@@ -487,7 +514,7 @@ function SchoolDepartureEditor({
         </p>
       )}
       {/* Keep the reason on its own full-width row at every viewport. */}
-      <div className="grid gap-3">
+      <div ref={departureFormRef} className="grid gap-3">
         <label className="block">
           <span className="label">{t("change")}</span>
           <select
@@ -495,7 +522,10 @@ function SchoolDepartureEditor({
             value={action}
             disabled={blocked || (retired && !canReview)}
             onChange={(e) => {
-              if (!blocked) setAction(e.target.value as typeof selectedAction);
+              if (!blocked) {
+                setAction(e.target.value as typeof selectedAction);
+                setActionEdited(true);
+              }
             }}
           >
             {!retired && (
@@ -521,34 +551,55 @@ function SchoolDepartureEditor({
               )}
           </select>
         </label>
-        <label className="block">
-          <span className="label">{t("reason")}</span>
-          <textarea
-            className="textarea w-full"
-            rows={2}
-            maxLength={1000}
-            value={explanation}
-            disabled={blocked || !canReview}
-            onChange={(e) => {
-              if (!blocked && canReview) setExplanation(e.target.value);
-            }}
-          />
-        </label>
+        <div>
+          <label className="block">
+            <span className="label">{t("reason")}</span>
+            <textarea
+              className="textarea w-full"
+              rows={2}
+              maxLength={1000}
+              aria-invalid={
+                departureAttempted && !explanation.trim() ? true : undefined
+              }
+              aria-describedby={
+                departureAttempted && !explanation.trim()
+                  ? "departure-reason-error"
+                  : undefined
+              }
+              value={explanation}
+              disabled={blocked || !canReview}
+              onChange={(e) => {
+                if (!blocked && canReview) setExplanation(e.target.value);
+              }}
+            />
+          </label>
+          <FieldError id="departure-reason-error">
+            {departureAttempted && !explanation.trim()
+              ? validationText("enterReason")
+              : null}
+          </FieldError>
+        </div>
       </div>
       <Button
-        disabled={!explanation.trim() || blocked || !canReview}
+        disabled={blocked || !canReview || expectedRevision === null}
         onClick={() => {
           if (
-            !blocked &&
-            canReview &&
-            !submitting.current &&
-            !reading.current &&
-            !acceptedWrite.current &&
-            !completion &&
-            state.data &&
-            explanation.trim()
+            blocked ||
+            !canReview ||
+            expectedRevision === null ||
+            submitting.current ||
+            reading.current ||
+            acceptedWrite.current ||
+            completion ||
+            !state.data
           )
-            setConfirming(true);
+            return;
+          if (!explanation.trim()) {
+            markDepartureAttempted();
+            return;
+          }
+          resetDepartureValidation();
+          setConfirming(true);
         }}
       >
         {t(
@@ -615,7 +666,7 @@ function SchoolDepartureEditor({
             actions={
               <Button
                 variant="primary"
-                disabled={blocked || !canReview}
+                disabled={blocked || !canReview || expectedRevision === null}
                 onClick={submit}
               >
                 {t("confirm")}

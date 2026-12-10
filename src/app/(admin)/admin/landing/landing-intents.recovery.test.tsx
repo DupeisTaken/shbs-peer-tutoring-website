@@ -909,11 +909,13 @@ it("retains the original owner after its news row disappears and synchronizes it
   await act(async () => {
     client.setQueryData(rpcQueryKey("home", "news"), []);
   });
-  expect(
-    screen.queryByRole("textbox", {
-      name: en.admin.landing.translation.titleLabel,
-    }),
-  ).toBeNull();
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("textbox", {
+        name: en.admin.landing.translation.titleLabel,
+      }),
+    ).toBeNull(),
+  );
   fixture.receipts[(first.input.intent as { id: string }).id] = accepted(
     first.input,
     first.operation,

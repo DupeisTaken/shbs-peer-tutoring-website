@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 
+import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { localizeAccountError } from "~/lib/account-error-message";
 import { api } from "~/trpc/react";
@@ -17,8 +18,11 @@ export function SuspendedAppeal({
   denied: boolean;
 }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const locale = useSafeLocale();
   const [message, setMessage] = useState("");
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLDivElement>();
   const submit = api.account.submitAppeal.useMutation();
 
   if (pending || submit.isSuccess) {
@@ -29,8 +33,10 @@ export function SuspendedAppeal({
     );
   }
 
+  const messageInvalid = message.trim().length === 0;
+
   return (
-    <div className="space-y-2">
+    <div ref={formRef} className="space-y-2">
       {denied && (
         <p className="text-sm text-red-600">{t("suspended.appealDenied")}</p>
       )}
@@ -41,11 +47,18 @@ export function SuspendedAppeal({
         id="appeal-msg"
         value={message}
         disabled={submit.isPending}
+        aria-invalid={attempted && messageInvalid ? true : undefined}
+        aria-describedby={
+          attempted && messageInvalid ? "appeal-msg-error" : undefined
+        }
         onChange={(e) => setMessage(e.target.value)}
         rows={4}
         placeholder={t("suspended.appealPlaceholder")}
         className="textarea w-full"
       />
+      <FieldError id="appeal-msg-error">
+        {attempted && messageInvalid ? validationText("enterMessage") : null}
+      </FieldError>
       {submit.error && (
         <p role="alert" className="text-sm text-red-600">
           {localizeAccountError(submit.error.message, locale) ||
@@ -54,8 +67,15 @@ export function SuspendedAppeal({
       )}
       <button
         className="btn-primary"
-        disabled={message.trim().length === 0 || submit.isPending}
-        onClick={() => submit.mutate({ message: message.trim() })}
+        disabled={submit.isPending}
+        onClick={() => {
+          if (messageInvalid) {
+            markAttempted();
+            return;
+          }
+          resetValidation();
+          submit.mutate({ message: message.trim() });
+        }}
       >
         {submit.isPending ? t("suspended.submitting") : t("suspended.submit")}
       </button>

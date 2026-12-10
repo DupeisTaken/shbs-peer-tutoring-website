@@ -484,10 +484,22 @@ export default function SubjectsPage() {
     onError: acceptQueued,
     onSettled: release,
   });
+  const [savingLevelField, setSavingLevelField] = useState<string | null>(null);
+  const levelFieldReadOnly = (fieldKey: string) =>
+    readOnly ||
+    !viewReady ||
+    denied ||
+    !!readFailure ||
+    missingRead ||
+    review.blocked("catalogue") ||
+    savingLevelField === fieldKey;
   const updateLevel = api.admin.updateSubjectLevel.useMutation({
     onSuccess: () => invalidate(),
     onError: acceptQueued,
-    onSettled: release,
+    onSettled: () => {
+      setSavingLevelField(null);
+      release();
+    },
   });
   const createLevel = api.admin.createSubjectLevel.useMutation({
     onSuccess: () => invalidate(() => setNewLevel("")),
@@ -636,7 +648,7 @@ export default function SubjectsPage() {
                       className="input min-h-11 w-full lg:min-h-9"
                       aria-describedby="subject-level-save-help"
                       defaultValue={level.name}
-                      readOnly={writesBlocked}
+                      readOnly={levelFieldReadOnly(`${level.id}:name`)}
                       onBlur={(e) => {
                         if (
                           e.target.value.trim() &&
@@ -646,8 +658,10 @@ export default function SubjectsPage() {
                             id: level.id,
                             name: e.target.value.trim(),
                           };
-                          if (admit("updateSubjectLevel", input))
+                          if (admit("updateSubjectLevel", input)) {
+                            setSavingLevelField(`${level.id}:name`);
                             updateLevel.mutate(input);
+                          }
                         }
                       }}
                     />
@@ -659,15 +673,17 @@ export default function SubjectsPage() {
                       className="input min-h-11 w-full lg:min-h-9"
                       aria-describedby="subject-level-save-help"
                       defaultValue={level.prefix}
-                      readOnly={writesBlocked}
+                      readOnly={levelFieldReadOnly(`${level.id}:prefix`)}
                       onBlur={(e) => {
                         if (e.target.value.trim() !== level.prefix) {
                           const input = {
                             id: level.id,
                             prefix: e.target.value.trim(),
                           };
-                          if (admit("updateSubjectLevel", input))
+                          if (admit("updateSubjectLevel", input)) {
+                            setSavingLevelField(`${level.id}:prefix`);
                             updateLevel.mutate(input);
+                          }
                         }
                       }}
                     />

@@ -692,3 +692,67 @@ it("checks anonymous pages quietly on focus and navigation while still discardin
   expect(contentVisible()).toBe(false);
   expect(screen.getByRole("status").textContent).toBe(messages.common.loading);
 });
+
+it("restores input focus and selection range after same-identity privacy-curtain verification", async () => {
+  const session = deferred<Response>();
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(session.promise));
+
+  render(backgroundView(async () => "Rows", () => undefined, Infinity));
+  const input = screen.getByLabelText<HTMLInputElement>("Draft");
+  input.focus();
+  input.setSelectionRange(2, 7, "backward");
+  expect(document.activeElement).toBe(input);
+
+  fireEvent(window, new Event("focus"));
+  expect(contentVisible()).toBe(false);
+
+  // Simulate real browser blur caused by `inert` + `visibility: hidden`,
+  // and verify overlapping focus/visibility events do not overwrite saved focus.
+  input.blur();
+  expect(document.activeElement).toBe(document.body);
+  fireEvent(document, new Event("visibilitychange"));
+
+  await act(async () => session.resolve(response()));
+  expect(contentVisible()).toBe(true);
+  expect(document.activeElement).toBe(input);
+  expect(input.selectionStart).toBe(2);
+  expect(input.selectionEnd).toBe(7);
+  expect(input.selectionDirection).toBe("backward");
+});
+
+it("verifies live identity before discarding on session-identity-invalidated", async () => {
+  const sameCheck = deferred<Response>();
+  const mismatchCheck = deferred<Response>();
+  const fetcher = vi
+    .fn()
+    .mockReturnValueOnce(sameCheck.promise)
+    .mockReturnValueOnce(mismatchCheck.promise);
+  vi.stubGlobal("fetch", fetcher);
+
+  let client!: QueryClient;
+  render(
+    backgroundView(
+      async () => "Private rows",
+      (value) => {
+        client = value;
+      },
+      Infinity,
+    ),
+  );
+
+  // Wildcard auth-revoke for another user: verifies live and preserves mounted state.
+  fireEvent(window, new Event("session-identity-invalidated"));
+  expect(contentVisible()).toBe(false);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await act(async () => sameCheck.resolve(response()));
+  expect(contentVisible()).toBe(true);
+  expect(client.getQueryData(["background"])).toBe("Cached rows");
+
+  // Genuine revocation: verifies live, sees mismatch, discards cache and keeps curtain up.
+  fireEvent(window, new Event("session-identity-invalidated"));
+  expect(contentVisible()).toBe(false);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await act(async () => mismatchCheck.resolve(response("anonymous")));
+  expect(contentVisible()).toBe(false);
+  expect(client.getQueryData(["background"])).toBeUndefined();
+});

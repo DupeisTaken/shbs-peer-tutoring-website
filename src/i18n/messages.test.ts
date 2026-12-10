@@ -832,4 +832,36 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       expect(sections.access.trim()).not.toBe("");
     }
   });
+
+  it("keeps concise dropdown, status, heading, and policy-confirmation labels free of redundant dash suffixes", () => {
+    expect(en.assignmentQualification.unqualified).toBe("Not qualified");
+    expect(zh.assignmentQualification.unqualified).toBe("未具备资格");
+    expect(en.scheduledRefresh.statusReady).toBe("Scheduled");
+    expect(en.scheduledRefresh.statusDue).toBe("Scheduled time reached");
+    expect(en.admin.requests.notSigned).toBe("Not signed");
+    expect(en.approvals.effects.REJECTED).toBe("Not applied.");
+    expect(en.approvals.effects.CANCELLED).toBe("Not applied.");
+    expect(en.tutorUpcoming.title).toBe("Upcoming");
+    expect(en.tutorUpcoming.interviewsTitle).toBe("Upcoming Interviews");
+    expect(en.public.policy.done).toBe("I've read this");
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      expect(m.admin.tutorRequests.cooldownDone).toBe(m.admin.crew.cooldownDone);
+      for (const value of [
+        m.assignmentQualification.unqualified,
+        m.scheduledRefresh.statusReady,
+        m.scheduledRefresh.statusDue,
+        m.admin.tutorRequests.cooldownDone,
+        m.admin.requests.notSigned,
+        m.approvals.effects.REJECTED,
+        m.approvals.effects.CANCELLED,
+        m.tutorUpcoming.title,
+        m.tutorUpcoming.interviewsTitle,
+        m.public.policy.done,
+      ]) {
+        expect(value.trim(), `${locale}: ${value}`).not.toBe("");
+        expect(value, `${locale}: ${value}`).not.toContain("—");
+      }
+    }
+  });
 });
