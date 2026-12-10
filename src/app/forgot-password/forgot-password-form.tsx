@@ -1,8 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { useTranslations } from "next-intl";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 
 import { forgotPasswordAction } from "./actions";
 
@@ -14,7 +18,12 @@ export function ForgotPasswordForm({
   signedIn?: boolean;
 }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const [state, formAction, pending] = useActionState(forgotPasswordAction, undefined);
+  const [identifierMissing, setIdentifierMissing] = useState(false);
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
+  const identifierInvalid = attempted && identifierMissing;
 
   if (state?.sent) {
     return (
@@ -34,7 +43,18 @@ export function ForgotPasswordForm({
 
   return (
     <form
+      ref={containerRef}
+      noValidate
       action={formAction}
+      onSubmit={(event) => {
+        const raw = new FormData(event.currentTarget).get("identifier");
+        const missing = !(typeof raw === "string" ? raw : "").trim();
+        setIdentifierMissing(missing);
+        if (missing) {
+          event.preventDefault();
+          markAttempted();
+        }
+      }}
       className="flex w-full flex-col gap-4"
     >
       <label className="space-y-1">
@@ -44,8 +64,20 @@ export function ForgotPasswordForm({
           type="text"
           required
           autoComplete="username"
+          onInput={(event) => {
+            if (identifierMissing && event.currentTarget.value.trim()) {
+              setIdentifierMissing(false);
+            }
+          }}
+          aria-invalid={identifierInvalid ? true : undefined}
+          aria-describedby={
+            identifierInvalid ? "forgot-identifier-error" : undefined
+          }
           className="input"
         />
+        <FieldError id="forgot-identifier-error">
+          {identifierInvalid ? validationText("requiredField") : null}
+        </FieldError>
       </label>
 
       <button type="submit" disabled={pending} className="btn-primary mt-1 w-full">

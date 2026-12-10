@@ -213,7 +213,7 @@ it("keeps the Request/Cancel context size while Cancel clears the local draft an
     within(afterCancel).getByRole<HTMLButtonElement>("button", {
       name: "Request Qualification",
     }).disabled,
-  ).toBe(true);
+  ).toBe(false);
 
   fireEvent.click(
     within(afterCancel).getByRole("button", { name: "Cancel draft" }),
@@ -256,7 +256,19 @@ it("submits one chosen subject and evidence without any caller-supplied tutor id
   const button = within(dialog).getByRole<HTMLButtonElement>("button", {
     name: "Request Qualification",
   });
-  expect(button.disabled).toBe(true);
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  expect(mocks.submit).not.toHaveBeenCalled();
+  expect(
+    within(dialog)
+      .getByLabelText("Subject and level")
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
+  expect(
+    within(dialog)
+      .getByLabelText("Explain your qualifications")
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.change(within(dialog).getByLabelText("Subject and level"), {
     target: { value: "history" },
   });

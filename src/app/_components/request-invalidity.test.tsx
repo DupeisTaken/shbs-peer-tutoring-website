@@ -121,9 +121,14 @@ it("requires a nonblank reason and submits only the trimmed reason with its capt
     within(screen.getByRole("dialog")).getByRole<HTMLButtonElement>("button", {
       name: "Flag invalid",
     }).disabled,
-  ).toBe(true);
+  ).toBe(false);
   submit();
   expect(commit).not.toHaveBeenCalled();
+  expect(
+    within(screen.getByRole("dialog"))
+      .getByRole("textbox")
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   write("  Duplicate submission.  ");
   submit();
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
@@ -177,7 +182,14 @@ it("shows the original reason, actor and time and requires a new reason when cle
     screen.getByRole<HTMLButtonElement>("button", {
       name: "Clear invalid flag",
     }).disabled,
-  ).toBe(true);
+  ).toBe(false);
+  submit("Clear invalid flag");
+  expect(commit).not.toHaveBeenCalled();
+  expect(
+    within(screen.getByRole("dialog"))
+      .getByRole("textbox")
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   write("Verified as a separate valid request.");
   submit("Clear invalid flag");
   await waitFor(() =>

@@ -163,7 +163,14 @@ it.each([0, 1])(
     const review = screen.getByRole<HTMLButtonElement>("button", {
       name: "Review recovery",
     });
-    expect(review.disabled).toBe(true);
+    expect(review.disabled).toBe(false);
+    fireEvent.click(review);
+    expect(
+      screen.queryByRole("dialog", { name: "Confirm Admission Recovery" }),
+    ).toBeNull();
+    expect(
+      screen.getByLabelText("Recovery reason").getAttribute("aria-invalid"),
+    ).toBe("true");
     fireEvent.change(screen.getByLabelText("Recovery reason"), {
       target: { value: "Valid reason" },
     });

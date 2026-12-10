@@ -4,7 +4,12 @@ import { ProfileEditSection } from "./profile-edit-section";
 import { InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import { focusFirstInvalid } from "./ui/form-validation";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
 import {
   nameDraft,
   personNameEdit,
@@ -101,7 +106,8 @@ function AccountProfileForm({
   const [reloadError, setReloadError] = useState<string | null>(null);
   const reloadPending = useRef(false);
   const [names, setNames] = useState(() => nameDraft(profile));
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const [originalNames, setOriginalNames] = useState(() => nameDraft(profile));
   const [legacyName, setLegacyName] = useState(unsplitLegacyName(profile));
   const identity = personNameEdit(names, originalNames, legacyName);
@@ -173,6 +179,7 @@ function AccountProfileForm({
       setOriginalNames(nameDraft(latest));
       setLegacyName(unsplitLegacyName(latest));
       setExpectedProfileVersion(latest.profileVersion);
+      setValidationAttempted(false);
       onProfileVersionChange?.(latest.profileVersion);
       setRefreshFailed(false);
       setNeedsRefresh(false);
@@ -193,6 +200,7 @@ function AccountProfileForm({
     <>
       <form
         ref={formRef}
+        noValidate
         className="space-y-4"
         onChangeCapture={() => {
           if (!committed.current) setSaved(false);
@@ -200,13 +208,25 @@ function AccountProfileForm({
         onSubmit={(event) => {
           event.preventDefault();
           if (
-            !namePolicyReady ||
+            !nameFields.ready ||
             busy ||
             submitting.current ||
             reloadPending.current ||
             committed.current
           )
             return;
+          if (
+            hasPersonNameErrors(names, nameFields.states, {
+              originalValue: originalNames,
+              legacyName,
+              showHidden: true,
+            })
+          ) {
+            setValidationAttempted(true);
+            requestAnimationFrame(() => focusFirstInvalid(formRef.current));
+            return;
+          }
+          setValidationAttempted(false);
           submitting.current = true;
           save.mutate({
             userId: profile.userId,
@@ -236,7 +256,7 @@ function AccountProfileForm({
             <Button
               type="submit"
               variant="primary"
-              disabled={save.isPending || !namePolicyReady}
+              disabled={save.isPending || !nameFields.ready}
             >
               {canPropose && !canApply ? approvals("requestAdmin") : t("save")}
             </Button>
@@ -244,9 +264,10 @@ function AccountProfileForm({
         >
           <p className="muted text-sm">{t("canonicalHelp")}</p>
           <PersonNameFields
-            onPolicyAvailabilityChange={setNamePolicyReady}
+            onPolicyAvailabilityChange={nameFields.observe}
             profileTarget={{ userId: profile.userId }}
             management
+            showValidation={validationAttempted}
             value={names}
             onChange={setNames}
             legacyName={legacyName}

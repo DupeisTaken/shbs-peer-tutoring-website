@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -8,6 +8,7 @@ import {
 import { viewEnum, viewPage } from "~/lib/session-view-state";
 import { ParticipantName } from "./participant-name";
 import { Button, ChoiceButton } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, FormActions } from "./ui/patterns";
 import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterInputs } from "~/trpc/react";
@@ -36,23 +37,38 @@ export function MessageAdmin() {
 function Reason({
   value,
   setValue,
+  invalid = false,
 }: {
   value: string;
   setValue: (v: string) => void;
+  invalid?: boolean;
 }) {
   const t = useTranslations("messaging");
+  const validationText = useTranslations("formValidation");
+  const id = useId();
   return (
-    <label className="block">
-      <span className="label">{t("reason")}</span>
-      <input
-        className="input w-full"
-        required
-        minLength={5}
-        maxLength={1000}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-      />
-    </label>
+    <div>
+      <label className="block">
+        <span className="label">{t("reason")}</span>
+        <input
+          className="input w-full"
+          required
+          minLength={5}
+          maxLength={1000}
+          aria-invalid={invalid ? true : undefined}
+          aria-describedby={invalid ? `${id}-error` : undefined}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </label>
+      <FieldError id={`${id}-error`}>
+        {invalid
+          ? value.trim()
+            ? validationText("minCharacters", { count: 5 })
+            : validationText("enterReason")
+          : null}
+      </FieldError>
+    </div>
   );
 }
 function Supervision() {
@@ -75,6 +91,12 @@ function Supervision() {
     enabled: !accessDenied,
   });
   const [reason, setReason] = useState("");
+  const {
+    formRef: reasonContainerRef,
+    attempted: reasonAttempted,
+    markAttempted: markReasonAttempted,
+    resetValidation: resetReasonValidation,
+  } = useFormValidation<HTMLDivElement>();
   const [conversation, setConversation] = useState<{
     first: string;
     second: string;
@@ -152,8 +174,12 @@ function Supervision() {
             ))}
           </select>
         </label>
-        <div className="md:col-span-2">
-          <Reason value={reason} setValue={setReason} />
+        <div ref={reasonContainerRef} className="md:col-span-2">
+          <Reason
+            value={reason}
+            setValue={setReason}
+            invalid={reasonAttempted && reason.trim().length < 5}
+          />
         </div>
       </div>
       {conversation && (
@@ -214,10 +240,13 @@ function Supervision() {
           <button
             type="button"
             className="btn-secondary btn-sm"
-            disabled={
-              reason.trim().length < 5 || review.isPending || moderate.isPending
-            }
+            disabled={review.isPending || moderate.isPending}
             onClick={() => {
+              if (reason.trim().length < 5) {
+                markReasonAttempted();
+                return;
+              }
+              resetReasonValidation();
               review.reset();
               review.mutate({ id: row.id, reason });
             }}
@@ -249,10 +278,15 @@ function Supervision() {
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={reason.trim().length < 5 || moderate.isPending}
-                onClick={() =>
-                  moderate.mutate({ id: row.id, hide: !row.hiddenAt, reason })
-                }
+                disabled={moderate.isPending}
+                onClick={() => {
+                  if (reason.trim().length < 5) {
+                    markReasonAttempted();
+                    return;
+                  }
+                  resetReasonValidation();
+                  moderate.mutate({ id: row.id, hide: !row.hiddenAt, reason });
+                }}
               >
                 {t(row.hiddenAt ? "restore" : "hide")}
               </button>
@@ -390,6 +424,12 @@ function UserPermission({
   const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
   const [reason, setReason] = useState("");
+  const {
+    formRef: restrictContainerRef,
+    attempted: restrictAttempted,
+    markAttempted: markRestrictAttempted,
+    resetValidation: resetRestrictValidation,
+  } = useFormValidation<HTMLDivElement>();
   const permission = api.messaging.userPermission.useQuery({ userId: user.id });
   const admission = useProgramWriteAdmission(!!permission.data && !permission.error);
   const restrict = api.messaging.restrict.useMutation({
@@ -426,17 +466,26 @@ function UserPermission({
         readFailed={!!permission.error}
         onSaved={() => permission.refetch()}
       />
-      <div className="space-y-3">
+      <div ref={restrictContainerRef} className="space-y-3">
         <p className="text-sm">
           {t(permission.data.restricted ? "restricted" : "unrestricted")}
         </p>
-        <Reason value={reason} setValue={setReason} />
+        <Reason
+          value={reason}
+          setValue={setReason}
+          invalid={restrictAttempted && reason.trim().length < 5}
+        />
         <button
           type="button"
           className="btn-secondary"
-          disabled={!admission.allowed || restrict.isPending || reason.trim().length < 5}
+          disabled={!admission.allowed || restrict.isPending}
           onClick={() => {
-            if (!admission.isAllowed() || restrict.isPending || reason.trim().length < 5) return;
+            if (!admission.isAllowed() || restrict.isPending) return;
+            if (reason.trim().length < 5) {
+              markRestrictAttempted();
+              return;
+            }
+            resetRestrictValidation();
             restrict.mutate({
               userId: user.id,
               restricted: !permission.data.restricted,
@@ -487,6 +536,8 @@ function PermissionEditor({
   const [baseline, setBaseline] = useState(groups);
   const [value, setValue] = useState(groups);
   const [reason, setReason] = useState("");
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const save = api.messaging.setPermission.useMutation({
     onSuccess: async (_data, variables) => {
       setReason("");
@@ -507,10 +558,17 @@ function PermissionEditor({
   }
   return (
     <form
+      ref={formRef}
+      noValidate
       className="card space-y-4 p-4"
       onSubmit={(e) => {
         e.preventDefault();
         if (!admission.isAllowed() || save.isPending) return;
+        if (reason.trim().length < 5) {
+          markAttempted();
+          return;
+        }
+        resetValidation();
         save.mutate({
           target,
           groups: value as RouterInputs["messaging"]["setPermission"]["groups"],
@@ -531,20 +589,29 @@ function PermissionEditor({
           onChange={setValue}
           disabled={save.isPending}
         />
-        <Reason value={reason} setValue={setReason} />
+        <Reason
+          value={reason}
+          setValue={setReason}
+          invalid={attempted && reason.trim().length < 5}
+        />
         <FormActions>
           <Button
             type="submit"
             variant="primary"
-            disabled={save.isPending || reason.trim().length < 5}
+            disabled={save.isPending}
           >
             {t("save")}
           </Button>
           <Button
-            disabled={save.isPending || reason.trim().length < 5}
+            disabled={save.isPending}
             onClick={() => {
-              if (admission.isAllowed() && !save.isPending)
-                save.mutate({ target, groups: null, reason });
+              if (!admission.isAllowed() || save.isPending) return;
+              if (reason.trim().length < 5) {
+                markAttempted();
+                return;
+              }
+              resetValidation();
+              save.mutate({ target, groups: null, reason });
             }}
           >
             {t(target.type === "USER" ? "inherit" : "resetDefault")}

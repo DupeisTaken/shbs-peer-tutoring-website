@@ -10,9 +10,14 @@ import {
   FormSection,
   InlineNotice,
 } from "~/app/_components/ui/patterns";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
   useNameFieldPresentation,
 } from "~/app/_components/person-name-fields";
 import { FieldRequirement } from "~/app/_components/field-requirement";
@@ -51,7 +56,10 @@ function SignedInCrewSignup() {
   const t = useTranslations("public.crewSignup");
   const signedInCopy = useTranslations("public.signedInSignup");
   const shared = useTranslations();
+  const validationText = useTranslations("formValidation");
   const policy = useProfilePolicy();
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const statusQuery = api.crew.myApplication.useQuery();
   const submitSignedIn = api.crew.submitSignedInApplication.useMutation({
     onSuccess: () => {
@@ -257,10 +265,16 @@ function SignedInCrewSignup() {
       )}
       <fieldset disabled={busy} aria-busy={busy} className="min-w-0">
         <form
+          ref={containerRef}
+          noValidate
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!gradeValid || busy || admitted.current) return;
+            if (busy || admitted.current) return;
+            if (!gradeValid) {
+              markAttempted();
+              return;
+            }
             admitted.current = true;
             void submitSignedIn
               .mutateAsync({
@@ -293,6 +307,12 @@ function SignedInCrewSignup() {
               </label>
               <OfferedGradeSelect
                 id="crew-grade"
+                invalid={attempted && !gradeValid}
+                describedBy={
+                  attempted && !gradeValid
+                    ? "crew-signedin-grade-error"
+                    : undefined
+                }
                 value={grade}
                 onChange={(next) => {
                   setGradeTouched(true);
@@ -300,6 +320,11 @@ function SignedInCrewSignup() {
                 }}
                 offeredGrades={policy.offeredGrades}
               />
+              <FieldError id="crew-signedin-grade-error">
+                {attempted && !gradeValid
+                  ? validationText("selectGrade")
+                  : null}
+              </FieldError>
             </div>
             <div>
               <label className="label" htmlFor="crew-contact">
@@ -344,7 +369,7 @@ function SignedInCrewSignup() {
               type="submit"
               variant="primary"
               className="w-full"
-              disabled={!gradeValid || busy}
+              disabled={busy}
             >
               {busy ? t("submitting") : signedInCopy("crewSubmit")}
             </Button>
@@ -365,12 +390,26 @@ export function CrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
 function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
   const t = useTranslations("public.crewSignup");
   const shared = useTranslations();
+  const validationText = useTranslations("formValidation");
   const policy = useProfilePolicy();
+  const {
+    containerRef: detailsFormRef,
+    attempted: detailsAttempted,
+    markAttempted: markDetailsAttempted,
+    resetValidation: resetDetailsValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: codeFormRef,
+    attempted: codeAttempted,
+    markAttempted: markCodeAttempted,
+    resetValidation: resetCodeValidation,
+  } = useFormValidation<HTMLFormElement>();
   const [mode, setMode] = useState<Mode>("new");
   const [step, setStep] = useState<Step>("details");
   const [names, setNames] = useState(() => nameDraft());
   const {
     ready: namePolicyReady,
+    states: nameFieldStates,
     hasLatinFields,
     observe: observeNamePolicy,
   } = useNameFieldPresentation();
@@ -399,12 +438,16 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
   const busy = working || captcha.pending;
   const name = fullPersonName(names);
   const validEmail = /^[^@\s]+@[^@\s]+$/.test(email.trim());
-  const valid =
-    (mode === "existing" || namePolicyReady) &&
-    validEmail &&
-    (mode === "existing" ||
-      !grade ||
-      policy.offeredGrades.includes(Number(grade)));
+  const namesInvalid =
+    mode === "new" && hasPersonNameErrors(names, nameFieldStates);
+  const gradeInvalid =
+    mode === "new" &&
+    Boolean(grade) &&
+    !policy.offeredGrades.includes(Number(grade));
+  const emailInvalid = !validEmail;
+  const policyBlocked = mode === "new" && !namePolicyReady;
+  const valid = !policyBlocked && !namesInvalid && !emailInvalid && !gradeInvalid;
+  const codeInvalid = !isEmailCodeFormat(code);
 
   function failed(failure: unknown) {
     const next =
@@ -458,10 +501,16 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
     setProofStale(true);
     setReceiptUsable(false);
     setError(null);
+    resetDetailsValidation();
+    resetCodeValidation();
   }
 
   async function send() {
-    if (!valid) return;
+    if (policyBlocked) return;
+    if (!valid) {
+      markDetailsAttempted();
+      return;
+    }
     const recipient = email.trim().toLowerCase();
     await perform(async (captchaGrant) => {
       if (mode === "new") {
@@ -479,6 +528,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
       setCode("");
       setResult(null);
       setProofStale(true);
+      resetCodeValidation();
       setStep("code");
     }, true);
   }
@@ -542,6 +592,8 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
             ]}
           >
             <form
+              ref={detailsFormRef}
+              noValidate
               className="space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -562,6 +614,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
                       accountType="CREW"
                       value={names}
                       onChange={setNames}
+                      showValidation={detailsAttempted}
                     />
                     {hasLatinFields && <ProfilePolicyHint />}
                   </>
@@ -577,6 +630,14 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
                     autoComplete="email"
                     required
                     maxLength={254}
+                    aria-invalid={
+                      detailsAttempted && emailInvalid ? true : undefined
+                    }
+                    aria-describedby={
+                      detailsAttempted && emailInvalid
+                        ? "crew-email-error"
+                        : undefined
+                    }
                     value={email}
                     onChange={(event) =>
                       mode === "new"
@@ -585,6 +646,11 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
                     }
                     className="input w-full"
                   />
+                  <FieldError id="crew-email-error">
+                    {detailsAttempted && emailInvalid
+                      ? validationText("enterValidEmail")
+                      : null}
+                  </FieldError>
                 </div>
                 {mode === "new" && (
                   <>
@@ -595,10 +661,21 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
                       </label>
                       <OfferedGradeSelect
                         id="crew-grade"
+                        invalid={detailsAttempted && gradeInvalid}
+                        describedBy={
+                          detailsAttempted && gradeInvalid
+                            ? "crew-grade-error"
+                            : undefined
+                        }
                         value={grade}
                         onChange={setGrade}
                         offeredGrades={policy.offeredGrades}
                       />
+                      <FieldError id="crew-grade-error">
+                        {detailsAttempted && gradeInvalid
+                          ? validationText("selectGrade")
+                          : null}
+                      </FieldError>
                     </div>
                     <div>
                       <label className="label" htmlFor="crew-contact">
@@ -642,7 +719,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
                   type="submit"
                   variant="primary"
                   className="w-full"
-                  disabled={!valid || busy}
+                  disabled={policyBlocked || busy}
                 >
                   {busy
                     ? t("submitting")
@@ -657,10 +734,15 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
       )}
       {step === "code" && (
         <form
+          ref={codeFormRef}
+          noValidate
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (!isEmailCodeFormat(code)) return;
+            if (codeInvalid) {
+              markCodeAttempted();
+              return;
+            }
             void perform(async () =>
               received(
                 await verify.mutateAsync({
@@ -684,16 +766,32 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
                 purpose="email"
                 value={code}
                 onValueChange={setCode}
-                aria-invalid={Boolean(error)}
-                aria-describedby={error ? "crew-verification-error" : undefined}
+                aria-invalid={
+                  Boolean(error) || (codeAttempted && codeInvalid)
+                }
+                aria-describedby={
+                  [
+                    error ? "crew-verification-error" : null,
+                    codeAttempted && codeInvalid
+                      ? "crew-code-validation-error"
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
               />
+              <FieldError id="crew-code-validation-error">
+                {codeAttempted && codeInvalid
+                  ? validationText("enterCode")
+                  : null}
+              </FieldError>
             </div>
           </fieldset>
           <FormActions>
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || !isEmailCodeFormat(code)}
+              disabled={busy}
             >
               {t("verify")}
             </Button>

@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { Button } from "~/app/_components/ui/button";
 import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
+import {
   FormActions,
   InlineNotice,
   StatePanel,
@@ -55,7 +59,10 @@ export function RequestAppealForm({ token }: { token?: string }) {
 }
 function RequestAppealDraft({ token }: { token?: string }) {
   const t = useTranslations("requestAppeal"),
+    validationText = useTranslations("formValidation"),
     locale = useLocale();
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const [state, setState] = useState<State>({
     status: token ? "loading" : "invalid",
   });
@@ -109,11 +116,13 @@ function RequestAppealDraft({ token }: { token?: string }) {
       !token ||
       admitted.current ||
       acceptedReceipt.current ||
-      state.status !== "ready" ||
-      body.trim().length < 10 ||
-      body.trim().length > 2000
+      state.status !== "ready"
     )
       return;
+    if (body.trim().length < 10 || body.trim().length > 2000) {
+      markAttempted();
+      return;
+    }
     admitted.current = true;
     setPending(true);
     setError(false);
@@ -229,6 +238,8 @@ function RequestAppealDraft({ token }: { token?: string }) {
       )}
       {!accepted && (
         <form
+          ref={containerRef}
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
@@ -249,11 +260,23 @@ function RequestAppealDraft({ token }: { token?: string }) {
               maxLength={2000}
               value={body}
               onChange={(event) => setBody(event.target.value)}
-              aria-describedby="request-appeal-help"
+              aria-invalid={
+                attempted && body.trim().length < 10 ? true : undefined
+              }
+              aria-describedby={
+                attempted && body.trim().length < 10
+                  ? "request-appeal-help request-appeal-body-error"
+                  : "request-appeal-help"
+              }
             />
             <p id="request-appeal-help" className="mt-2 text-sm text-slate-600">
               {t("bodyHelp")}
             </p>
+            <FieldError id="request-appeal-body-error">
+              {attempted && body.trim().length < 10
+                ? validationText("minCharacters", { min: 10 })
+                : null}
+            </FieldError>
           </fieldset>
           {error && (
             <InlineNotice tone="error" announcement="alert">
@@ -264,7 +287,7 @@ function RequestAppealDraft({ token }: { token?: string }) {
             <Button
               type="submit"
               variant="primary"
-              disabled={pending || body.trim().length < 10}
+              disabled={pending}
             >
               {t(pending ? "pending" : "submit")}
             </Button>

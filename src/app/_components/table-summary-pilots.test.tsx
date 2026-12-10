@@ -363,11 +363,15 @@ it("rejects invalid time ranges and cancels the slot draft without a write", () 
   fireEvent.change(within(dialog).getByLabelText("End"), {
     target: { value: "14:00" },
   });
+  const saveBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Save changes",
+  });
+  expect(saveBtn.disabled).toBe(false);
+  fireEvent.click(saveBtn);
+  expect(mocks.updateSlot).not.toHaveBeenCalled();
   expect(
-    within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: "Save changes",
-    }).disabled,
-  ).toBe(true);
+    within(dialog).getByLabelText("End").getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(mocks.updateSlot).not.toHaveBeenCalled();

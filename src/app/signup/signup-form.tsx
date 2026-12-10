@@ -6,7 +6,15 @@ import {
   FormActions,
   InlineNotice,
 } from "~/app/_components/ui/patterns";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
 
 import {
@@ -320,7 +328,14 @@ export function SignupForm({
   };
 
   const [names, setNames] = useState(() => nameDraft(recoveryDraft?.answers));
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const {
+    ready: namePolicyReady,
+    states: nameFieldStates,
+    observe: observeNamePolicy,
+  } = useNameFieldPresentation();
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
+  const validationText = useTranslations("formValidation");
   const englishName = fullPersonName(names);
   const [gradeLevel, setGradeLevel] = useState(
     recoveryDraft?.answers.gradeLevel ?? "",
@@ -429,25 +444,53 @@ export function SignupForm({
   const submitError = submitSignedIn.error ?? submit.error;
   const receiptError = recoverSignedInReceipt.error ?? recoverReceipt.error;
   const submitting = submit.isPending || submitSignedIn.isPending;
-  const canSubmit =
-    (isSignedInReady || namePolicyReady) &&
-    draftTermConfirmed &&
-    options.isFetchedAfterMount &&
-    !options.isFetching &&
-    !readOnly &&
-    !options.isError &&
-    !policy.isError &&
-    (!gradeLevel || profilePolicy.offeredGrades.includes(Number(gradeLevel))) &&
-    (isSignedInReady || email.trim()) &&
-    policy.data?.revision &&
+  const systemBlocked =
+    (!isSignedInReady && !namePolicyReady) ||
+    !draftTermConfirmed ||
+    !options.isFetchedAfterMount ||
+    options.isFetching ||
+    readOnly ||
+    options.isError ||
+    policy.isError ||
+    !policy.data?.revision ||
+    submitting ||
+    working ||
+    holdDraft ||
+    captcha.pending;
+  const namesInvalid =
+    !isSignedInReady && hasPersonNameErrors(names, nameFieldStates);
+  const gradeInvalid =
+    fields.gradeLevel !== "hidden" &&
+    ((fields.gradeLevel === "required" && !gradeLevel.trim()) ||
+      (Boolean(gradeLevel) &&
+        !profilePolicy.offeredGrades.includes(Number(gradeLevel))));
+  const emailInvalid =
+    !isSignedInReady && !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const phoneInvalid = fields.phone === "required" && !phone.trim();
+  const preferredContactInvalid =
+    fields.preferredContact === "required" && !preferredContact.trim();
+  const firstChoiceInvalid = !firstChoiceId;
+  const secondChoiceInvalid =
+    fields.secondSubject === "required" && !secondChoiceId;
+  const availabilityInvalid =
+    fields.availability === "required" && slotIds.length === 0;
+  const agreedInvalid = !agreed;
+  const signatureInvalid =
+    fields.signatureName === "required" && !signatureName.trim();
+  const hasFieldIssues =
+    namesInvalid ||
+    gradeInvalid ||
+    emailInvalid ||
+    phoneInvalid ||
+    preferredContactInvalid ||
+    firstChoiceInvalid ||
+    secondChoiceInvalid ||
+    availabilityInvalid ||
+    agreedInvalid ||
+    signatureInvalid ||
     missingTuteeFields(normalizeTuteeFields(optionalValues, fields), fields)
-      .length === 0 &&
-    firstChoiceId &&
-    agreed &&
-    !submitting &&
-    !working &&
-    !holdDraft &&
-    !captcha.pending;
+      .length > 0;
+  const canSubmit = !systemBlocked && !hasFieldIssues;
 
   if (acknowledgement) {
     return (
@@ -673,10 +716,16 @@ export function SignupForm({
         />
       )}
       <form
+        ref={containerRef}
+        noValidate
         className="card space-y-6 p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!canSubmit || !policy.data || !draftTerm) return;
+          if (systemBlocked || !policy.data || !draftTerm) return;
+          if (!canSubmit) {
+            markAttempted();
+            return;
+          }
           const policyRevision = policy.data.revision;
           const recoveryReference = recoveryDraft
             ? {
@@ -780,10 +829,11 @@ export function SignupForm({
               {!isSignedInReady && (
                 <div className="sm:col-span-2">
                   <PersonNameFields
-                    onPolicyAvailabilityChange={setNamePolicyReady}
+                    onPolicyAvailabilityChange={observeNamePolicy}
                     accountType="STUDENT"
                     value={names}
                     onChange={setNames}
+                    showValidation={attempted}
                   />
                 </div>
               )}
@@ -795,6 +845,10 @@ export function SignupForm({
                   </span>
                   <OfferedGradeSelect
                     required={fields.gradeLevel === "required"}
+                    invalid={attempted && gradeInvalid}
+                    describedBy={
+                      attempted && gradeInvalid ? "signup-grade-error" : undefined
+                    }
                     value={gradeLevel}
                     onChange={(next) => {
                       setGradeTouched(true);
@@ -802,6 +856,11 @@ export function SignupForm({
                     }}
                     offeredGrades={profilePolicy.offeredGrades}
                   />
+                  <FieldError id="signup-grade-error">
+                    {attempted && gradeInvalid
+                      ? validationText("selectGrade")
+                      : null}
+                  </FieldError>
                 </label>
               )}
               {!isSignedInReady && (
@@ -809,6 +868,12 @@ export function SignupForm({
                   value={email}
                   onChange={setEmail}
                   disabled={readOnly}
+                  invalid={attempted && emailInvalid}
+                  errorMessage={
+                    attempted && emailInvalid
+                      ? validationText("enterValidEmail")
+                      : undefined
+                  }
                 />
               )}
               {fields.phone !== "hidden" && (
@@ -820,9 +885,18 @@ export function SignupForm({
                   <input
                     className="input min-h-11 lg:min-h-10"
                     required={fields.phone === "required"}
+                    aria-invalid={attempted && phoneInvalid ? true : undefined}
+                    aria-describedby={
+                      attempted && phoneInvalid ? "signup-phone-error" : undefined
+                    }
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                   />
+                  <FieldError id="signup-phone-error">
+                    {attempted && phoneInvalid
+                      ? validationText("requiredField")
+                      : null}
+                  </FieldError>
                 </label>
               )}
             </div>
@@ -840,10 +914,23 @@ export function SignupForm({
                   onChange={(e) => setPreferredContact(e.target.value)}
                   placeholder={t("public.signup.placeholders.preferredContact")}
                   required={fields.preferredContact === "required"}
+                  aria-invalid={
+                    attempted && preferredContactInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    attempted && preferredContactInvalid
+                      ? "signup-preferred-contact-error"
+                      : undefined
+                  }
                 />
                 <span className="muted text-xs">
                   {t("public.signup.help.preferredContact")}
                 </span>
+                <FieldError id="signup-preferred-contact-error">
+                  {attempted && preferredContactInvalid
+                    ? validationText("requiredField")
+                    : null}
+                </FieldError>
               </label>
             )}
           </FormSection>
@@ -857,6 +944,14 @@ export function SignupForm({
                 <select
                   className="select min-h-11 lg:min-h-10"
                   value={firstChoiceId}
+                  aria-invalid={
+                    attempted && firstChoiceInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    attempted && firstChoiceInvalid
+                      ? "signup-first-choice-error"
+                      : undefined
+                  }
                   onChange={(e) => {
                     const next = e.target.value;
                     setFirstChoiceId(next);
@@ -878,6 +973,11 @@ export function SignupForm({
                     </option>
                   ))}
                 </select>
+                <FieldError id="signup-first-choice-error">
+                  {attempted && firstChoiceInvalid
+                    ? validationText("selectSubject")
+                    : null}
+                </FieldError>
               </label>
               {fields.secondSubject !== "hidden" && (
                 <label className="space-y-1">
@@ -888,6 +988,14 @@ export function SignupForm({
                   <select
                     className="select min-h-11 lg:min-h-10"
                     required={fields.secondSubject === "required"}
+                    aria-invalid={
+                      attempted && secondChoiceInvalid ? true : undefined
+                    }
+                    aria-describedby={
+                      attempted && secondChoiceInvalid
+                        ? "signup-second-choice-error"
+                        : undefined
+                    }
                     value={secondChoiceId}
                     onChange={(e) => setSecondChoiceId(e.target.value)}
                   >
@@ -900,6 +1008,11 @@ export function SignupForm({
                         </option>
                       ))}
                   </select>
+                  <FieldError id="signup-second-choice-error">
+                    {attempted && secondChoiceInvalid
+                      ? validationText("selectSubject")
+                      : null}
+                  </FieldError>
                 </label>
               )}
             </div>
@@ -914,7 +1027,16 @@ export function SignupForm({
               {slots.length === 0 ? (
                 <p className="muted mt-1">{t("public.signup.noSlots")}</p>
               ) : (
-                <div className="mt-2 space-y-3">
+                <div
+                  data-invalid={
+                    attempted && availabilityInvalid ? "true" : undefined
+                  }
+                  className={`mt-2 space-y-3 ${
+                    attempted && availabilityInvalid
+                      ? "field-group-invalid"
+                      : "field-group-surface"
+                  }`}
+                >
                   {slotsByDay.map(([day, daySlots]) => (
                     <div key={day}>
                       <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
@@ -948,6 +1070,11 @@ export function SignupForm({
                       </div>
                     </div>
                   ))}
+                  <FieldError>
+                    {attempted && availabilityInvalid
+                      ? validationText("selectAtLeastOneSlot")
+                      : null}
+                  </FieldError>
                 </div>
               )}
             </fieldset>
@@ -961,6 +1088,12 @@ export function SignupForm({
               appTitle={APP_TITLE}
               policy={policy.data}
               checked={agreed}
+              invalid={attempted && agreedInvalid}
+              errorMessage={
+                attempted && agreedInvalid
+                  ? validationText("agreePolicy")
+                  : undefined
+              }
               onChange={(value) =>
                 setAgreedRevision(
                   value ? (policy.data?.revision ?? null) : null,
@@ -979,7 +1112,20 @@ export function SignupForm({
                   onChange={(e) => setSignatureName(e.target.value)}
                   placeholder={t("public.signup.placeholders.signature")}
                   required={fields.signatureName === "required"}
+                  aria-invalid={
+                    attempted && signatureInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    attempted && signatureInvalid
+                      ? "signup-signature-error"
+                      : undefined
+                  }
                 />
+                <FieldError id="signup-signature-error">
+                  {attempted && signatureInvalid
+                    ? validationText("enterSignature")
+                    : null}
+                </FieldError>
               </label>
             )}
           </FormSection>
@@ -989,7 +1135,7 @@ export function SignupForm({
               type="submit"
               variant="primary"
               className="w-full"
-              disabled={!canSubmit}
+              disabled={systemBlocked}
             >
               {submitting
                 ? t("public.signup.submitting")

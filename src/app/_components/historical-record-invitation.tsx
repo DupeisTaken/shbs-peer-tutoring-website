@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ChangeReview, FormSection, InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { SummaryTable } from "./ui/summary-table";
@@ -41,9 +42,12 @@ export function HistoricalRecordInvitation({
   const history = useTranslations("tuteeHistory");
   const records = useTranslations("combineRecords");
   const ui = useTranslations("uiPatterns");
+  const validationText = useTranslations("formValidation");
   const format = useFormatter();
   const id = useId();
   const utils = api.useUtils();
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const [sources] = useState(() => initialSources.map((source) => ({ ...source })));
   const [email, setEmail] = useState("");
   const [reason, setReason] = useState("");
@@ -322,27 +326,78 @@ export function HistoricalRecordInvitation({
           }}
         >{history("cancelInvitation")}</Button>}
         <FormSection title={t("recipient")} disabled={disabled || !ready}>
-          <form className="space-y-3" onSubmit={(event) => {
-            event.preventDefault();
-            if (disabled || !ready || admitted.current || readAdmission.current) return;
-            readAdmission.current = true;
-            setReading(true);
-            clearReview();
-            void utils.tuteeHistory.previewExactInvitation.fetch({ sources, email }, { staleTime: 0 })
-              .then((result) => { setPreview(result); setReceipt(null); })
-              .catch((cause: unknown) => { if (denied(cause)) setAccessLost(true); setError(cause instanceof Error ? cause.message : "failed"); })
-              .finally(() => { readAdmission.current = false; setReading(false); });
-          }}>
-            <label className="block"><span className="label">{history("email")}</span>
-              <input className="input w-full" type="email" required maxLength={254} value={email}
-                onChange={(event) => { setEmail(event.target.value); clearReview(); }} />
-            </label>
-            <label className="block"><span className="label">{records("evidence")}</span>
-              <textarea className="input w-full" rows={3} required minLength={10} maxLength={1000} value={reason}
-                onChange={(event) => { setReason(event.target.value); clearReview(); }} />
-            </label>
-            <Button type="submit" disabled={!email || reason.trim().length < 10}>{t("review")}</Button>
-          </form>
+          {(() => {
+            const emailTrimmed = email.trim();
+            const emailInvalid =
+              !emailTrimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed);
+            const reasonInvalid = reason.trim().length < 10;
+            return (
+              <form
+                ref={formRef}
+                noValidate
+                className="space-y-3"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (disabled || !ready || admitted.current || readAdmission.current) return;
+                  if (emailInvalid || reasonInvalid) {
+                    markAttempted();
+                    return;
+                  }
+                  resetValidation();
+                  readAdmission.current = true;
+                  setReading(true);
+                  clearReview();
+                  void utils.tuteeHistory.previewExactInvitation.fetch({ sources, email }, { staleTime: 0 })
+                    .then((result) => { setPreview(result); setReceipt(null); })
+                    .catch((cause: unknown) => { if (denied(cause)) setAccessLost(true); setError(cause instanceof Error ? cause.message : "failed"); })
+                    .finally(() => { readAdmission.current = false; setReading(false); });
+                }}
+              >
+                <div>
+                  <label className="block"><span className="label">{history("email")}</span>
+                    <input
+                      className="input w-full"
+                      type="email"
+                      required
+                      maxLength={254}
+                      aria-invalid={attempted && emailInvalid ? true : undefined}
+                      aria-describedby={attempted && emailInvalid ? `${id}-email-err` : undefined}
+                      value={email}
+                      onChange={(event) => { setEmail(event.target.value); clearReview(); }}
+                    />
+                  </label>
+                  <FieldError id={`${id}-email-err`}>
+                    {attempted && emailInvalid
+                      ? validationText("enterValidEmail")
+                      : null}
+                  </FieldError>
+                </div>
+                <div>
+                  <label className="block"><span className="label">{records("evidence")}</span>
+                    <textarea
+                      className="input w-full"
+                      rows={3}
+                      required
+                      minLength={10}
+                      maxLength={1000}
+                      aria-invalid={attempted && reasonInvalid ? true : undefined}
+                      aria-describedby={attempted && reasonInvalid ? `${id}-reason-err` : undefined}
+                      value={reason}
+                      onChange={(event) => { setReason(event.target.value); clearReview(); }}
+                    />
+                  </label>
+                  <FieldError id={`${id}-reason-err`}>
+                    {attempted && reasonInvalid
+                      ? reason.trim()
+                        ? validationText("minCharacters", { count: 10 })
+                        : validationText("enterReason")
+                      : null}
+                  </FieldError>
+                </div>
+                <Button type="submit">{t("review")}</Button>
+              </form>
+            );
+          })()}
         </FormSection>
         {preview && <ChangeReview
           title={t("reviewTitle")}

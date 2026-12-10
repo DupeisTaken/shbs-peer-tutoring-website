@@ -2,7 +2,12 @@
 import { useProfileReloadFocus } from "./use-profile-reload-focus";
 import { ProfileEditSection } from "./profile-edit-section";
 import { Button } from "./ui/button";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import { focusFirstInvalid } from "./ui/form-validation";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
 import {
   nameDraft,
   personNameEdit,
@@ -71,7 +76,8 @@ function TutorProfileForm({
   const committed = useRef(false);
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState(row.updatedAt);
   const [names, setNames] = useState(() => nameDraft(row));
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const [originalNames, setOriginalNames] = useState(() => nameDraft(row));
   const [legacyName, setLegacyName] = useState(unsplitLegacyName(row));
   const identity = personNameEdit(names, originalNames, legacyName);
@@ -118,6 +124,7 @@ function TutorProfileForm({
       setDraftKey((key) => key + 1);
       setRefreshFailed(false);
       setNeedsRefresh(false);
+      setValidationAttempted(false);
       committed.current = false;
       return true;
     } catch (error) {
@@ -198,19 +205,33 @@ function TutorProfileForm({
       <form
         ref={formRef}
         key={draftKey}
+        noValidate
         onChangeCapture={() => {
           if (!committed.current) setSaved(false);
         }}
         onSubmit={(event) => {
           event.preventDefault();
           if (
-            !namePolicyReady ||
+            !nameFields.ready ||
             busy ||
             submitting.current ||
             committed.current ||
             reloadPending.current
           )
             return;
+          if (
+            hasPersonNameErrors(names, nameFields.states, {
+              originalValue: originalNames,
+              legacyName,
+              showHidden: true,
+            }) ||
+            !event.currentTarget.checkValidity()
+          ) {
+            setValidationAttempted(true);
+            requestAnimationFrame(() => focusFirstInvalid(formRef.current));
+            return;
+          }
+          setValidationAttempted(false);
           const data = new FormData(event.currentTarget);
           const value = (key: string) => {
             const field = data.get(key);
@@ -263,7 +284,7 @@ function TutorProfileForm({
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || reloading || needsRefresh || !namePolicyReady}
+              disabled={busy || reloading || needsRefresh || !nameFields.ready}
             >
               {canApply ? t("accountProfile.save") : t("approvals.requestAdmin")}
             </Button>
@@ -292,9 +313,10 @@ function TutorProfileForm({
           )}
           <div className="sm:col-span-2">
             <PersonNameFields
-              onPolicyAvailabilityChange={setNamePolicyReady}
+              onPolicyAvailabilityChange={nameFields.observe}
               profileTarget={{ tutorId: row.id }}
               management
+              showValidation={validationAttempted}
               value={names}
               onChange={setNames}
               legacyName={legacyName}

@@ -8,7 +8,12 @@ import {
 } from "~/app/_components/session-view-state";
 import { useRosterSort } from "~/app/_components/roster-view-state";
 import { viewEnum, viewSearch } from "~/lib/session-view-state";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
+import { useFormValidation } from "~/app/_components/ui/form-validation";
 import {
   ParticipantName,
   participantNameLabel,
@@ -236,7 +241,13 @@ export default function TuteesPage() {
   }, [creationOpen]);
 
   const [names, setNames] = useState(() => nameDraft());
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const {
+    formRef: createFormRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLFormElement>();
   const name = fullPersonName(names);
   const [gradeLevel, setGradeLevel] = useState("");
   const [firstChoiceId, setFirstChoiceId] = useState("");
@@ -526,16 +537,27 @@ export default function TuteesPage() {
           <p className="muted mt-1 text-sm">{t("admin.tutees.addDraftHelp")}</p>
           <ProfilePolicyHint />
           <form
+            ref={createFormRef}
+            noValidate
             className="mt-3"
             aria-busy={create.isPending}
             onSubmit={(e) => {
               e.preventDefault();
               if (
                 create.isPending ||
-                !namePolicyReady ||
+                !nameFields.ready ||
                 creationSubmitting.current
               )
                 return;
+              if (
+                hasPersonNameErrors(names, nameFields.states, {
+                  showHidden: true,
+                })
+              ) {
+                markCreateAttempted();
+                return;
+              }
+              resetCreateValidation();
               // Block a second submit before the pending render disables the
               // form, so only one request owns this draft until it settles.
               creationSubmitting.current = true;
@@ -574,9 +596,10 @@ export default function TuteesPage() {
               className="grid max-w-2xl min-w-0 gap-4 [&_.input:disabled]:bg-slate-50 [&_.select:disabled]:bg-slate-50"
             >
               <PersonNameFields
-                onPolicyAvailabilityChange={setNamePolicyReady}
+                onPolicyAvailabilityChange={nameFields.observe}
                 accountType="STUDENT"
                 management
+                showValidation={createAttempted}
                 value={names}
                 onChange={setNames}
               />
@@ -637,7 +660,7 @@ export default function TuteesPage() {
               <div className="flex flex-wrap gap-3">
                 <button
                   className="btn-primary min-h-11 lg:min-h-10"
-                  disabled={create.isPending || !namePolicyReady}
+                  disabled={create.isPending || !nameFields.ready}
                 >
                   {t("admin.tutees.addTuteeBtn")}
                 </button>

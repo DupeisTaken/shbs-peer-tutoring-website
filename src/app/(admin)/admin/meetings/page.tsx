@@ -15,6 +15,10 @@ import {
 
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
+import {
   FormActions,
   InlineNotice,
   StatePanel,
@@ -181,9 +185,12 @@ function CreateMeetingCard({
   currentPeriodLabel: string | null;
 }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const timeZone = useTimeZone();
   const utils = api.useUtils();
   const fieldId = useId();
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
 
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(() => programDateKey(new Date(), timeZone));
@@ -271,47 +278,59 @@ function CreateMeetingCard({
       </div>
 
       <form
+        ref={containerRef}
+        noValidate
         className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_auto_auto_auto] lg:items-end"
         onSubmit={(e) => {
           e.preventDefault();
-          if (title.trim()) {
-            try {
-              setInputError("");
-              setCreatedBanner(null);
-              create.mutate({
-                title: title.trim(),
-                date: parseProgramDateTime(
-                  `${date}T${time || "00:00"}`,
-                  timeZone,
-                ),
-              });
-            } catch (error) {
-              setInputError(
-                error instanceof Error ? error.message : "Invalid date",
-              );
-            }
+          if (create.isPending) return;
+          if (!title.trim()) {
+            markAttempted();
+            return;
+          }
+          try {
+            setInputError("");
+            setCreatedBanner(null);
+            resetValidation();
+            create.mutate({
+              title: title.trim(),
+              date: parseProgramDateTime(
+                `${date}T${time || "00:00"}`,
+                timeZone,
+              ),
+            });
+          } catch (error) {
+            setInputError(
+              error instanceof Error ? error.message : "Invalid date",
+            );
           }
         }}
       >
         {/* Preferred widths shrink to the form width at enlarged text sizes;
             fixed rem minimums would override the controls' max-width. */}
-        <label
-          htmlFor={`${fieldId}-title`}
-          className="min-w-0 max-w-full sm:col-span-2 lg:col-span-1"
-        >
-          <span className="label">{t("admin.meetings.titlePlaceholder")}</span>
-          <input
-            id={`${fieldId}-title`}
-            value={title}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (createdBanner) setCreatedBanner(null);
-            }}
-            placeholder={t("admin.meetings.titlePlaceholder")}
-            aria-label={t("admin.meetings.titlePlaceholder")}
-            className="input field-auto-bounded [--field-min-width:12rem] !w-full"
-          />
-        </label>
+        <div className="min-w-0 max-w-full sm:col-span-2 lg:col-span-1">
+          <label htmlFor={`${fieldId}-title`} className="block">
+            <span className="label">{t("admin.meetings.titlePlaceholder")}</span>
+            <input
+              id={`${fieldId}-title`}
+              value={title}
+              aria-invalid={attempted && !title.trim() ? true : undefined}
+              aria-describedby={
+                attempted && !title.trim() ? `${fieldId}-title-error` : undefined
+              }
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (createdBanner) setCreatedBanner(null);
+              }}
+              placeholder={t("admin.meetings.titlePlaceholder")}
+              aria-label={t("admin.meetings.titlePlaceholder")}
+              className="input field-auto-bounded [--field-min-width:12rem] !w-full"
+            />
+          </label>
+          <FieldError id={`${fieldId}-title-error`}>
+            {attempted && !title.trim() ? validationText("titleRequired") : null}
+          </FieldError>
+        </div>
         <label htmlFor={`${fieldId}-date`} className="min-w-0 max-w-full">
           <span className="label">{t("uiPatterns.meetingDate")}</span>
           <input
@@ -338,7 +357,7 @@ function CreateMeetingCard({
           type="submit"
           variant="primary"
           className="w-full sm:col-span-2 lg:col-span-1 lg:w-auto"
-          disabled={!title.trim() || create.isPending}
+          disabled={create.isPending}
         >
           {t("admin.meetings.create")}
         </Button>

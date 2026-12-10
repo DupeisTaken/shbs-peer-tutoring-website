@@ -10,6 +10,10 @@ import { settleRefreshes } from "~/lib/settle-refreshes";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { CodeInput } from "./ui/code-field";
 import { Button } from "./ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "./ui/form-validation";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
@@ -21,6 +25,19 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
   const t = useTranslations("emailChange");
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
+  const validationText = useTranslations("formValidation");
+  const {
+    containerRef: requestFormRef,
+    attempted: requestAttempted,
+    markAttempted: markRequestAttempted,
+    resetValidation: resetRequestValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: confirmFormRef,
+    attempted: confirmAttempted,
+    markAttempted: markConfirmAttempted,
+    resetValidation: resetConfirmValidation,
+  } = useFormValidation<HTMLFormElement>();
   const router = useRouter();
   const utils = api.useUtils();
   const settings = api.account.emailSettings.useQuery();
@@ -183,6 +200,8 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
           )}
           {!destination ? (
             <form
+              ref={requestFormRef}
+              noValidate
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -191,13 +210,18 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                   admitted.current ||
                   refreshPending.current ||
                   accepted.current ||
-                  !settings.data?.deliveryAvailable ||
-                  !email.trim() ||
-                  !password
+                  !settings.data?.deliveryAvailable
                 )
                   return;
+                const emailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+                if (emailInvalid || !password) {
+                  markRequestAttempted();
+                  return;
+                }
                 admitted.current = true;
                 setSaved(false);
+                resetRequestValidation();
+                resetConfirmValidation();
                 confirm.reset();
                 request.mutate({
                   email: email.trim(),
@@ -217,9 +241,27 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                     autoComplete="email"
                     maxLength={254}
                     required
+                    aria-invalid={
+                      requestAttempted &&
+                      !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                        ? true
+                        : undefined
+                    }
+                    aria-describedby={
+                      requestAttempted &&
+                      !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                        ? "email-change-email-error"
+                        : undefined
+                    }
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                   />
+                  <FieldError id="email-change-email-error">
+                    {requestAttempted &&
+                    !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                      ? validationText("enterValidEmail")
+                      : null}
+                  </FieldError>
                 </label>
                 <label className="block space-y-1">
                   <span className="label">{t("password")}</span>
@@ -229,18 +271,27 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                     autoComplete="current-password"
                     maxLength={PASSWORD_MAX_LENGTH}
                     required
+                    aria-invalid={
+                      requestAttempted && !password ? true : undefined
+                    }
+                    aria-describedby={
+                      requestAttempted && !password
+                        ? "email-change-password-error"
+                        : undefined
+                    }
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                   />
+                  <FieldError id="email-change-password-error">
+                    {requestAttempted && !password
+                      ? validationText("enterPassword")
+                      : null}
+                  </FieldError>
                 </label>
                 <FormActions>
                   <button
                     className="btn-primary min-h-11 lg:min-h-10"
-                    disabled={
-                      !settings.data.deliveryAvailable ||
-                      !email.trim() ||
-                      !password
-                    }
+                    disabled={!settings.data.deliveryAvailable}
                   >
                     {t("send")}
                   </button>
@@ -249,6 +300,8 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
             </form>
           ) : (
             <form
+              ref={confirmFormRef}
+              noValidate
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -256,10 +309,13 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                   blocked ||
                   admitted.current ||
                   refreshPending.current ||
-                  accepted.current ||
-                  !code.trim()
+                  accepted.current
                 )
                   return;
+                if (!code.trim()) {
+                  markConfirmAttempted();
+                  return;
+                }
                 admitted.current = true;
                 confirm.mutate({ code });
               }}
@@ -273,20 +329,34 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                 disabled={blocked}
                 className="space-y-3 disabled:opacity-60"
               >
-                <CodeInput
-                  purpose="email"
-                  value={code}
-                  onValueChange={setCode}
-                  aria-invalid={Boolean(confirm.error)}
-                  aria-describedby={
-                    confirm.error ? "email-change-error" : undefined
-                  }
-                />
+                <div>
+                  <CodeInput
+                    purpose="email"
+                    value={code}
+                    onValueChange={setCode}
+                    aria-invalid={
+                      Boolean(confirm.error) ||
+                      (confirmAttempted && !code.trim())
+                    }
+                    aria-describedby={
+                      [
+                        confirm.error ? "email-change-error" : null,
+                        confirmAttempted && !code.trim()
+                          ? "email-change-code-error"
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
+                  />
+                  <FieldError id="email-change-code-error">
+                    {confirmAttempted && !code.trim()
+                      ? validationText("enterCode")
+                      : null}
+                  </FieldError>
+                </div>
                 <FormActions>
-                  <button
-                    className="btn-primary min-h-11 lg:min-h-10"
-                    disabled={!code.trim()}
-                  >
+                  <button className="btn-primary min-h-11 lg:min-h-10">
                     {t("confirm")}
                   </button>
                   <Button
@@ -295,6 +365,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                         return;
                       setDestination(null);
                       setCode("");
+                      resetConfirmValidation();
                       request.reset();
                       confirm.reset();
                     }}
