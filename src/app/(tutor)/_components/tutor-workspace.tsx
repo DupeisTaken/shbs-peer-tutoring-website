@@ -4,6 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
+import { WorkspacePanelVisibilityProvider } from "~/app/_components/use-schedule-poll-sync";
 
 const basePanels = ["schedule", "pairings", "preferences", "history"] as const;
 const allPanels = [
@@ -182,9 +183,11 @@ export function TutorWorkspace({
           {notices ? <div className="space-y-4 empty:hidden">{notices}</div> : null}
           {visiblePanels.map((panel) => (
             <div key={panel} hidden={panel !== activePanel}>
-              {visited.includes(panel) || activePanel === panel
-                ? panelContent[panel]
-                : null}
+              {visited.includes(panel) || activePanel === panel ? (
+                <WorkspacePanelVisibilityProvider visible={panel === activePanel}>
+                  {panelContent[panel]}
+                </WorkspacePanelVisibilityProvider>
+              ) : null}
             </div>
           ))}
         </div>

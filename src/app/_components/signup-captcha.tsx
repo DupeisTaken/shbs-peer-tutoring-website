@@ -186,7 +186,6 @@ function Challenge({
 export function useSignupCaptcha(action: CaptchaAction, email: string) {
   const t = useTranslations("captcha");
   const settings = api.program.captchaPublic.useQuery(undefined, {
-    refetchInterval: 15_000,
     staleTime: 0,
     retry: false,
   });

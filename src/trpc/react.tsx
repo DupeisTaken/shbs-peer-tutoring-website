@@ -26,10 +26,7 @@ import { createClientLoggerLink } from "./client-logger";
 import { ApprovalNotice } from "~/app/_components/approval-notice";
 import { IdentityCurtainContext } from "~/app/_components/identity-curtain";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
-import {
-  NotificationViewport,
-  SaveNotifications,
-} from "~/app/_components/save-notifications";
+import { NotificationViewport } from "~/app/_components/save-notifications";
 
 export const api = createTRPCReact<AppRouter>();
 
@@ -40,7 +37,8 @@ export const useIdentityFocus = () => useContext(IdentityFocusContext);
 
 // Bound revocation discovery for an otherwise idle visible tab without making
 // unchanged checks flash the privacy curtain or refetch every mounted query.
-export const IDENTITY_CHECK_INTERVAL_MS = 30_000;
+// Focus, visibility return, route navigation and 401 responses still verify immediately.
+export const IDENTITY_CHECK_INTERVAL_MS = 120_000;
 const IDENTITY_CHECK_TIMEOUT_MS = 10_000;
 
 /**
@@ -302,12 +300,7 @@ function IdentityQueryProvider(props: {
             </IdentityFocusContext.Provider>
           </IdentityCurtainContext.Provider>
           <NotificationViewport>
-            {props.identity !== "anonymous" && (
-              <>
-                <ApprovalNotice />
-                <SaveNotifications />
-              </>
-            )}
+            {props.identity !== "anonymous" && <ApprovalNotice />}
           </NotificationViewport>
         </div>
       </api.Provider>

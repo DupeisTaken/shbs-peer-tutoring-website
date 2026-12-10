@@ -113,7 +113,7 @@ export function SchoolCalendarNotice() {
   const to = requestedDate ?? last.toISOString().slice(0, 10);
   const query = api.program.schoolCalendar.useQuery(
     { from, to },
-    { enabled: hashReady, refetchInterval: 60_000 },
+    { enabled: hashReady, refetchInterval: false },
   );
   const denied = useSessionAccessDenied(query);
   useEffect(() => {

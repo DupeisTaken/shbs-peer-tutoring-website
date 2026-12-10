@@ -7,15 +7,18 @@ import { Button } from "~/app/_components/ui/button";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 
-/** Hydrate the existing authorized server projection into a live query. Slot
- * saves can now refresh occupancy without replacing independent dashboard drafts. */
+/** Hydrate an optional authorized server projection into a live query, or fetch
+ * lazily when the collapsed Room Schedule disclosure is opened. */
 export function TutorRoomSchedule({
   initialData,
 }: {
-  initialData: RouterOutputs["tutor"]["schedule"];
+  initialData?: RouterOutputs["tutor"]["schedule"];
 }) {
   const t = useTranslations("roomAllocation");
-  const query = api.tutor.schedule.useQuery(undefined, { initialData });
+  const query = api.tutor.schedule.useQuery(
+    undefined,
+    initialData !== undefined ? { initialData } : undefined,
+  );
   const denied = useSessionAccessDenied(query);
   const recovery = useTranslations("managementRecovery");
   const table = useTranslations("tablePatterns");

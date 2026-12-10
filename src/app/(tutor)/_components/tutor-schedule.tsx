@@ -24,6 +24,7 @@ import {
   AgendaBadge,
   AgendaEventCard,
 } from "~/app/_components/agenda-event-card";
+import { useSchedulePollSync } from "~/app/_components/use-schedule-poll-sync";
 
 const chairLinkClass =
   "btn control-compact border border-accent-200 bg-accent-50 text-accent-800 hover:border-accent-300 hover:bg-accent-100 active:bg-accent-200/70 gap-1.5";
@@ -85,29 +86,34 @@ export function TutorSchedule({
     };
   }, []);
   const [view, setView] = useState<ScheduleView>("upcoming");
+  const [pagedUpcomingInterviews, setPagedUpcomingInterviews] = useState(false);
+  const [pagedUpcomingMeetings, setPagedUpcomingMeetings] = useState(false);
+  const useInfiniteInterviews =
+    view !== "upcoming" || pagedUpcomingInterviews;
+  const useInfiniteMeetings = view !== "upcoming" || pagedUpcomingMeetings;
   const interviewEvents = api.personalSchedule.interviews.useInfiniteQuery(
     { view, includeSummary: false },
     {
-      enabled: active && interviewsEnabled,
-      refetchInterval: active && interviewsEnabled ? 30_000 : false,
+      enabled: active && interviewsEnabled && useInfiniteInterviews,
+      refetchInterval: false,
       getNextPageParam: (page) => page.pageInfo.nextCursor ?? undefined,
     },
   );
   const meetingEvents = api.personalSchedule.meetings.useInfiniteQuery(
     { view, includeSummary: false },
     {
-      enabled: active && meetingsEnabled,
-      refetchInterval: active && meetingsEnabled ? 30_000 : false,
+      enabled: active && meetingsEnabled && useInfiniteMeetings,
+      refetchInterval: false,
       getNextPageParam: (page) => page.pageInfo.nextCursor ?? undefined,
     },
   );
   const interviews = api.personalSchedule.interviews.useQuery(undefined, {
     enabled: active && interviewsEnabled,
-    refetchInterval: active && interviewsEnabled ? 30_000 : false,
+    refetchInterval: false,
   });
   const meetings = api.personalSchedule.meetings.useQuery(undefined, {
     enabled: active && meetingsEnabled,
-    refetchInterval: active && meetingsEnabled ? 30_000 : false,
+    refetchInterval: false,
   });
   const interviewSummaryDenied = useSessionAccessDenied(interviews);
   const interviewEventsDenied = useSessionAccessDenied(interviewEvents);
@@ -115,6 +121,15 @@ export function TutorSchedule({
   const meetingEventsDenied = useSessionAccessDenied(meetingEvents);
   const interviewsDenied = interviewSummaryDenied || interviewEventsDenied;
   const meetingsDenied = meetingSummaryDenied || meetingEventsDenied;
+  useSchedulePollSync({
+    role: "tutor",
+    includeRecurringSchedule: true,
+    includeInterviews: active && interviewsEnabled && !interviewsDenied,
+    includeMeetings: active && meetingsEnabled && !meetingsDenied,
+    enabled: active,
+    suppressInterviews: interviewsDenied,
+    suppressMeetings: meetingsDenied,
+  });
   const [interviewId, setInterviewId] = useState<string | null>(null);
   const [allInterviews, setAllInterviews] = useState(false);
   const [meetingId, setMeetingId] = useState<string | null>(null);
@@ -192,12 +207,27 @@ export function TutorSchedule({
   }, [meetingRows, meetingNowMs]);
   const datedInterviews =
     active && interviewsEnabled && !interviewsDenied
-      ? (interviewEvents.data?.pages.flatMap((page) => page.appointments) ?? [])
+      ? useInfiniteInterviews
+        ? (interviewEvents.data?.pages.flatMap((page) => page.appointments) ??
+          [])
+        : (interviewRows?.appointments ?? [])
       : [];
   const datedMeetings =
     active && meetingsEnabled && !meetingsDenied
-      ? (meetingEvents.data?.pages.flatMap((page) => page.appointments) ?? [])
+      ? useInfiniteMeetings
+        ? (meetingEvents.data?.pages.flatMap((page) => page.appointments) ?? [])
+        : (meetingRows?.appointments ?? [])
       : [];
+  const activeInterviewEvents = useInfiniteInterviews
+    ? interviewEvents
+    : interviews;
+  const activeMeetingEvents = useInfiniteMeetings ? meetingEvents : meetings;
+  const hasMoreInterviews = useInfiniteInterviews
+    ? Boolean(interviewEvents.hasNextPage)
+    : Boolean(interviewRows?.pageInfo?.nextCursor);
+  const hasMoreMeetings = useInfiniteMeetings
+    ? Boolean(meetingEvents.hasNextPage)
+    : Boolean(meetingRows?.pageInfo?.nextCursor);
   const arrivedHash = useRef<string | null>(null);
   useEffect(() => {
     let frame: number | undefined;
@@ -731,6 +761,7 @@ export function TutorSchedule({
       <div id="attendance" tabIndex={-1} className="scroll-mt-6">
         <SessionAgenda
           role="tutor"
+          pollManaged
           heading={t("agenda")}
           supplementalEvents={events}
           view={view}
@@ -741,22 +772,28 @@ export function TutorSchedule({
               {active && interviewsEnabled && (
                 <>
                   <QueryFeedback
-                    hasData={!!interviewEvents.data && !interviewsDenied}
-                    loading={interviewEvents.isLoading}
-                    error={!!interviewEvents.error || interviewsDenied}
-                    retrying={interviewEvents.isFetching}
+                    hasData={!!activeInterviewEvents.data && !interviewsDenied}
+                    loading={activeInterviewEvents.isLoading}
+                    error={!!activeInterviewEvents.error || interviewsDenied}
+                    retrying={activeInterviewEvents.isFetching}
                     loadingTitle={t("loadingInterviews")}
                     errorTitle={t(
                       interviewsDenied ? "denied" : "interviewsFailed",
                     )}
                     retryLabel={t("retry")}
-                    onRetry={() => void interviewEvents.refetch()}
+                    onRetry={() => void activeInterviewEvents.refetch()}
                   />
-                  {interviewEvents.hasNextPage && !interviewsDenied && (
+                  {hasMoreInterviews && !interviewsDenied && (
                     <Button
                       size="compact"
-                      disabled={interviewEvents.isFetching}
-                      onClick={() => void interviewEvents.fetchNextPage()}
+                      disabled={activeInterviewEvents.isFetching}
+                      onClick={() => {
+                        if (!useInfiniteInterviews) {
+                          setPagedUpcomingInterviews(true);
+                        } else {
+                          void interviewEvents.fetchNextPage();
+                        }
+                      }}
                     >
                       {t("moreInterviews")}
                     </Button>
@@ -766,20 +803,26 @@ export function TutorSchedule({
               {active && meetingsEnabled && (
                 <>
                   <QueryFeedback
-                    hasData={!!meetingEvents.data && !meetingsDenied}
-                    loading={meetingEvents.isLoading}
-                    error={!!meetingEvents.error || meetingsDenied}
-                    retrying={meetingEvents.isFetching}
+                    hasData={!!activeMeetingEvents.data && !meetingsDenied}
+                    loading={activeMeetingEvents.isLoading}
+                    error={!!activeMeetingEvents.error || meetingsDenied}
+                    retrying={activeMeetingEvents.isFetching}
                     loadingTitle={t("loadingMeetings")}
                     errorTitle={t(meetingsDenied ? "denied" : "meetingsFailed")}
                     retryLabel={t("retry")}
-                    onRetry={() => void meetingEvents.refetch()}
+                    onRetry={() => void activeMeetingEvents.refetch()}
                   />
-                  {meetingEvents.hasNextPage && !meetingsDenied && (
+                  {hasMoreMeetings && !meetingsDenied && (
                     <Button
                       size="compact"
-                      disabled={meetingEvents.isFetching}
-                      onClick={() => void meetingEvents.fetchNextPage()}
+                      disabled={activeMeetingEvents.isFetching}
+                      onClick={() => {
+                        if (!useInfiniteMeetings) {
+                          setPagedUpcomingMeetings(true);
+                        } else {
+                          void meetingEvents.fetchNextPage();
+                        }
+                      }}
                     >
                       {t("moreMeetings")}
                     </Button>

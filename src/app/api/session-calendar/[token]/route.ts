@@ -36,6 +36,22 @@ function tokenBucketHash(token: string): string {
   return createHash("sha256").update(token).digest("hex").slice(0, 32);
 }
 
+function calendarEtag(calendar: string): string {
+  return `"${createHash("sha256").update(calendar).digest("hex").slice(0, 32)}"`;
+}
+
+function matchesIfNoneMatch(headerValue: string | null, etag: string): boolean {
+  if (!headerValue) return false;
+  const normalizedTarget = etag.replace(/^W\//, "");
+  return headerValue
+    .split(",")
+    .map((candidate) => candidate.trim())
+    .some(
+      (candidate) =>
+        candidate === "*" || candidate.replace(/^W\//, "") === normalizedTarget,
+    );
+}
+
 /** Calendar clients cannot use an interactive sign-in cookie. This opaque read-only
  * capability is validated by the service on every fetch; GET never decides a request. */
 export async function GET(
@@ -81,8 +97,15 @@ export async function GET(
     try {
       const calendar = await sessionCalendarFeed(db, token);
       if (!calendar) return new Response("Calendar unavailable.", { status: 404, headers });
+      const etag = calendarEtag(calendar);
+      if (matchesIfNoneMatch(request.headers.get("if-none-match"), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: { ...headers, ETag: etag },
+        });
+      }
       return new Response(calendar, {
-        headers: { ...headers, "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'inline; filename="tutoring-sessions.ics"' },
+        headers: { ...headers, ETag: etag, "Content-Type": "text/calendar; charset=utf-8", "Content-Disposition": 'inline; filename="tutoring-sessions.ics"' },
       });
     } catch {
       // Never log/reflect a capability, roster identity, database or configuration exception.

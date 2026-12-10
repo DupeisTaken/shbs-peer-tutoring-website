@@ -19,6 +19,7 @@ import { TranslationIntentRecoveryLink } from "~/app/_components/translation-int
 import {
   PUBLIC_CLIENT_MESSAGE_NAMESPACES,
   pickClientMessages,
+  pickSignedInClientMessages,
 } from "~/i18n/public-namespaces";
 
 export async function generateMetadata() {
@@ -38,11 +39,11 @@ export default async function RootLayout({
   const themeCookie = cookieStore.get(THEME_COOKIE)?.value;
   const theme = isTheme(themeCookie) ? themeCookie : DEFAULT_THEME;
   const identity = sessionIdentity(session);
-  // Scope client-serialized messages on unauthenticated routes (e.g. /signin) so
-  // staff/admin catalogs are not shipped in public HTML. Cookie-changing sign-in
-  // refreshes RootLayout with the authenticated session and full message catalog.
+  // Scope client-serialized messages by authentication and portal tier so
+  // public routes avoid staff/tutor catalogs and signed-in non-admin routes
+  // avoid ~230 KB of admin/management catalogs (merged inside AdminLayout).
   const clientMessages = session?.user
-    ? messages
+    ? pickSignedInClientMessages(messages)
     : pickClientMessages(messages, PUBLIC_CLIENT_MESSAGE_NAMESPACES);
   return (
     <html lang={locale} data-theme={theme} className={GeistSans.variable}>

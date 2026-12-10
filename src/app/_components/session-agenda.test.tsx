@@ -247,8 +247,15 @@ function show(role: "tutor" | "tutee" = "tutor", locale: "en" | "zh" = "en") {
 it.each(["tutor", "tutee"] as const)("requests recurring slot metadata only for the tutor picker (%s)", (role) => {
   show(role);
   expect(state.agendaQuery).toHaveBeenLastCalledWith(
-    role === "tutor" ? { role, includeRecurringSchedule: true } : { role },
-    { refetchInterval: 30_000 },
+    role === "tutor"
+      ? {
+          role,
+          includeRecurringSchedule: true,
+          compactNotices: true,
+          activeCalendarOnly: true,
+        }
+      : { role, compactNotices: true, activeCalendarOnly: true },
+    { refetchInterval: false },
   );
 });
 function futureExtra() {

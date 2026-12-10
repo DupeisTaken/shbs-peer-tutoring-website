@@ -274,11 +274,16 @@ const show = (status = "ACTIVE", enabled = true) =>
     </NextIntlClientProvider>,
   );
 
-it("shares the tutor Schedule agenda cache key while retaining active polling", () => {
+it("shares the tutor Schedule agenda cache key without blind duplicate polling", () => {
   show();
   expect(state.agendaOptions).toHaveBeenCalledWith(
-    { role: "tutor", includeRecurringSchedule: true },
-    { enabled: true, refetchInterval: 30_000 },
+    {
+      role: "tutor",
+      includeRecurringSchedule: true,
+      compactNotices: true,
+      activeCalendarOnly: true,
+    },
+    { enabled: true, refetchInterval: false },
   );
 });
 
@@ -388,7 +393,12 @@ it.each(["PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"])(
     expect(state.interviews).toHaveBeenCalledWith({ enabled: false });
     expect(state.meetings).toHaveBeenCalledWith({ enabled: false });
     expect(state.agendaOptions).toHaveBeenCalledWith(
-      { role: "tutor", includeRecurringSchedule: true },
+      {
+        role: "tutor",
+        includeRecurringSchedule: true,
+        compactNotices: true,
+        activeCalendarOnly: true,
+      },
       { enabled: false, refetchInterval: false },
     );
   },

@@ -59,18 +59,27 @@ export function ProgramRefresh(props: Props) {
   const programT = useTranslations("admin.program");
   const headingId = useId();
   const query = api.admin.refreshSchedule.useQuery(undefined, {
-    refetchInterval: 30_000,
+    // Poll only while a refresh is actively SCHEDULED; idle/terminal states stop polling.
+    refetchInterval: (current) =>
+      current.state.data?.schedule?.state === "SCHEDULED" ? 30_000 : false,
+    refetchIntervalInBackground: false,
   });
   const [watchedId, setWatchedId] = useState<string>();
   const activeScheduleId = query.data?.schedule?.id;
   if (activeScheduleId && activeScheduleId !== watchedId) {
     setWatchedId(activeScheduleId);
   }
+  const watchReceipt = !!watchedId && watchedId !== activeScheduleId;
   // The current-source read becomes empty after activation. Keep the prior
-  // receipt independently so completion remains visible without rebinding edits.
+  // receipt independently so completion remains visible without duplicating the active query.
   const receipt = api.admin.refreshSchedule.useQuery(
     watchedId ? { id: watchedId } : undefined,
-    { enabled: !!watchedId, refetchInterval: 30_000 },
+    {
+      enabled: watchReceipt,
+      refetchInterval: (current) =>
+        current.state.data?.schedule?.state === "SCHEDULED" ? 30_000 : false,
+      refetchIntervalInBackground: false,
+    },
   );
   const next = api.program.nextRecruitment.useQuery();
   const historicalSchedule = receipt.data?.schedule;
@@ -112,7 +121,7 @@ export function ProgramRefresh(props: Props) {
         void Promise.all([
           query.refetch(),
           next.refetch(),
-          ...(watchedId ? [receipt.refetch()] : []),
+          ...(watchReceipt ? [receipt.refetch()] : []),
         ])
       }
     >

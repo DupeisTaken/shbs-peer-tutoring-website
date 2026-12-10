@@ -511,6 +511,7 @@ function RequestsPageContent() {
   const readOnly = useReadOnly();
   const tutees = api.admin.tutees.useQuery(undefined, {
     refetchInterval: readOnly ? false : 60_000,
+    refetchIntervalInBackground: false,
   });
   const managed = api.studentWorkflow.adminRequests.useQuery(undefined, {
     enabled: !readOnly,
