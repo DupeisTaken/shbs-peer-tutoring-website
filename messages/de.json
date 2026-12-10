@@ -978,7 +978,7 @@
       "available": "Verfügbar: {list}",
       "reach": "Erreichbar: {contact}",
       "signed": "Unterschrieben: ✓ {name}",
-      "notSigned": "Unterschrieben: — nicht unterschrieben",
+      "notSigned": "Nicht unterschrieben",
       "banFlag": "mögliche Neuanmeldung",
       "banFlagTitle": "Stimmt mit einer in diesem Quartal entfernten lernenden Person überein ({fields}). Vor der Zuteilung prüfen.",
       "banField": {
@@ -1521,7 +1521,7 @@
         "OPT_OUT": "Austritt",
         "REENTRY": "Wiedereintritt"
       },
-      "cooldownDone": "Wartezeit abgelaufen – bereit zur Genehmigung",
+      "cooldownDone": "Bereit zur Genehmigung",
       "cooldownUntil": "Genehmigbar ab {date}",
       "affected": "{count} {count, plural, one {Lernender betroffen} other {Lernende betroffen}}",
       "notYet": "Die einwöchige Wartezeit ist noch nicht abgelaufen.",
@@ -2972,7 +2972,7 @@
       "mustRead": "Richtlinie öffnen und bis zum Ende lesen, bevor Sie zustimmen.",
       "scrollPrompt": "Bis zum Ende scrollen, um fortzufahren.",
       "readPrompt": "Sie haben das Ende erreicht.",
-      "done": "Fertig — ich habe dies gelesen",
+      "done": "Ich habe dies gelesen",
       "close": "Schließen"
     },
     "crewSignup": {
@@ -3786,8 +3786,8 @@
     "effects": {
       "PENDING": "Nicht angewendet — wartet auf einen berechtigten Prüfer.",
       "APPROVED": "Bei Genehmigung angewendet. Die folgenden Werte beschreiben diese Anfrage; Live-Datensätze können sich seitdem geändert haben.",
-      "REJECTED": "Nicht angewendet — mit Rückmeldung abgelehnt.",
-      "CANCELLED": "Nicht angewendet — vom Antragsteller zurückgezogen."
+      "REJECTED": "Nicht angewendet.",
+      "CANCELLED": "Nicht angewendet."
     },
     "review": {
       "affected": "Betroffener Datensatz",
@@ -5486,7 +5486,7 @@
     "unavailableCourse": "Dieses Fach oder diese Stufe ist archiviert und kann nicht zugewiesen werden.",
     "choose": "Tutor wählen",
     "qualified": "Für dieses Fach qualifiziert",
-    "unqualified": "Nicht qualifiziert — Bestätigung erforderlich",
+    "unqualified": "Nicht qualifiziert",
     "groupHelp": "Genehmigte Qualifikationen stehen oben; andere Tutoren erfordern eine ausdrückliche Ausnahme.",
     "noneQualified": "Kein Tutor hat eine genehmigte Qualifikation für dieses Fach. Sie können mit Bestätigung einen anderen Tutor wählen.",
     "chooseCourse": "Wählen Sie ein Fach, um Tutorenqualifikationen zu sehen.",
@@ -7448,7 +7448,7 @@
     "needsRoomReservations": "Raum erforderlich ({count} Reservierungen)"
   },
   "tutorUpcoming": {
-    "interviewsTitle": "Bevorstehende Interviews · nächste 7 Tage",
+    "interviewsTitle": "Bevorstehende Interviews",
     "interviewsHelp": "Geplante Interviews heute und an den nächsten sechs Tagen in {timeZone}. Details lassen sich im Interviewablauf prüfen oder ändern.",
     "interviewsEmpty": "Keine geplanten Interviews in diesem Zeitraum.",
     "unresolved": "{count, plural, one {# wiederkehrender Zeitblock benötigt eine Zeitprüfung} other {# wiederkehrende Zeitblöcke benötigen eine Zeitprüfung}}, weil die Ortszeit durch eine Zeitzonenänderung entfällt oder doppelt vorkommt.",
@@ -7459,7 +7459,7 @@
     "interviews": "Interviews",
     "help": "Heute und die nächsten sechs Tage in {timeZone}. Nur bestätigte Pläne des aktuellen Zeitraums; Kalenderhinweise sagen wiederkehrende Sitzungen nicht ab. Diese Ansicht erfasst keine Anwesenheit und reserviert keine Räume.",
     "detailsFor": "Zugehörige Aktionen für {name} anzeigen",
-    "title": "Bevorstehend — Nächste 7 Tage",
+    "title": "Bevorstehend",
     "session": "Bestätigte wiederkehrende Sitzung",
     "loading": "{source} wird geladen…",
     "denied": "Der Zugriff auf {source} ist nicht verfügbar. Beibehaltene Einträge werden ausgeblendet.",
@@ -8408,8 +8408,8 @@
     "notScheduledBadge": "Nicht geplant",
     "dueBadge": "Jetzt fällig",
     "retryingBadge": "Wiederholung ({attempts}/5)",
-    "statusReady": "Geplant — wird automatisch ausgeführt",
-    "statusDue": "Geplante Zeit erreicht — wird in Kürze ausgeführt",
+    "statusReady": "Geplant",
+    "statusDue": "Geplante Zeit erreicht",
     "statusRetrying": "Automatische Aktualisierung wird wiederholt (Versuch {attempts} von 5)",
     "statusPaused": "Wird nicht automatisch ausgeführt",
     "statusReadyHelp": "Wird bei Fälligkeit automatisch ausgeführt (Prüfung alle 30 s, mit Nachholung), solange Zeitraum, Öffnungen, vorgemerkte Funktionen, Zeitzone und Leiter-Genehmigung unverändert bleiben.",

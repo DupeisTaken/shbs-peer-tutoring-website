@@ -978,7 +978,7 @@
       "available": "Available: {list}",
       "reach": "Reach: {contact}",
       "signed": "Signed: ✓ {name}",
-      "notSigned": "Signed: — not signed",
+      "notSigned": "Not signed",
       "banFlag": "possible re-signup",
       "banFlagTitle": "Matches a tutee removed this quarter ({fields}). Vet before assigning.",
       "banField": {
@@ -1521,7 +1521,7 @@
         "OPT_OUT": "Opt-Out",
         "REENTRY": "Reentry"
       },
-      "cooldownDone": "Cooldown Elapsed — Ready to Approve",
+      "cooldownDone": "Ready to approve",
       "cooldownUntil": "Approvable After {date}",
       "affected": "{count} {count, plural, one {tutee} other {tutees}} affected",
       "notYet": "The one-week cooldown hasn't elapsed yet.",
@@ -2972,7 +2972,7 @@
       "mustRead": "Open and read the policy to the end before agreeing.",
       "scrollPrompt": "Scroll to the end to continue.",
       "readPrompt": "You've reached the end.",
-      "done": "Done — I've read this",
+      "done": "I've read this",
       "close": "Close"
     },
     "crewSignup": {
@@ -3786,8 +3786,8 @@
     "effects": {
       "PENDING": "Not applied — awaiting an authorized reviewer.",
       "APPROVED": "Applied when approved. The values below describe that request; live records may have changed since then.",
-      "REJECTED": "Not applied — rejected with feedback.",
-      "CANCELLED": "Not applied — withdrawn by the requester."
+      "REJECTED": "Not applied.",
+      "CANCELLED": "Not applied."
     },
     "review": {
       "affected": "Affected record",
@@ -5486,7 +5486,7 @@
     "unavailableCourse": "This subject or level is archived and cannot be assigned.",
     "choose": "Choose a tutor",
     "qualified": "Qualified for this subject",
-    "unqualified": "Not qualified — confirmation required",
+    "unqualified": "Not qualified",
     "groupHelp": "Approved qualifications appear first; other tutors require an explicit override.",
     "noneQualified": "No tutors have an approved qualification for this subject. You can select another tutor with confirmation.",
     "chooseCourse": "Choose a subject to see tutor qualifications.",
@@ -7448,7 +7448,7 @@
     "needsRoomReservations": "Needs room ({count} reservations)"
   },
   "tutorUpcoming": {
-    "interviewsTitle": "Upcoming Interviews — Next 7 Days",
+    "interviewsTitle": "Upcoming Interviews",
     "interviewsHelp": "Scheduled interviews today and the next six dates in {timeZone}. Open the interview workflow to review or change their details.",
     "interviewsEmpty": "No scheduled interviews in this window.",
     "unresolved": "{count, plural, one {# recurring block needs time review} other {# recurring blocks need time review}} because the local time is skipped or repeated by a time-zone change.",
@@ -7459,7 +7459,7 @@
     "interviews": "Interviews",
     "help": "Today and the next six dates in {timeZone}. Confirmed current-period plans only; calendar notices do not cancel recurring sessions. This view does not record attendance or reserve rooms.",
     "detailsFor": "View workflow for {name}",
-    "title": "Upcoming — Next 7 Days",
+    "title": "Upcoming",
     "session": "Confirmed recurring session",
     "loading": "Loading {source}…",
     "denied": "Access to {source} is unavailable. Retained entries are hidden.",
@@ -8408,8 +8408,8 @@
     "notScheduledBadge": "Not scheduled",
     "dueBadge": "Due now",
     "retryingBadge": "Retrying ({attempts}/5)",
-    "statusReady": "Scheduled — will run automatically",
-    "statusDue": "Scheduled time reached — running soon",
+    "statusReady": "Scheduled",
+    "statusDue": "Scheduled time reached",
     "statusRetrying": "Retrying automatic refresh (attempt {attempts} of 5)",
     "statusPaused": "Will not run automatically",
     "statusReadyHelp": "Runs automatically when due (checked every 30s, with catch-up) while period, openings, staged features, timezone, and Head approval stay unchanged.",
