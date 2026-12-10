@@ -116,8 +116,8 @@ export const participantArticles: HelpArticle[] = [
     route: "/signin",
     prerequisites: [
       t(
-        "Use the website address supplied by your program. Read Privacy policy from the homepage information menu/footer or /privacy before providing personal information; English and Chinese are available.",
-        "使用项目团队提供的网站地址。提供个人信息前，请通过首页信息菜单、页脚或/privacy阅读隐私政策，提供英语及中文版本。",
+        "Use the website address supplied by your program. Read Privacy policy from the homepage information menu/footer or /privacy before providing personal information; all bundled languages are available.",
+        "使用项目团队提供的网站地址。提供个人信息前，请通过首页信息菜单、页脚或/privacy阅读隐私政策，支持全部内置语言版本。",
       ),
     ],
     steps: [

@@ -106,6 +106,7 @@ import { programDateKey } from "~/lib/program-time";
 import { APP_TITLE } from "~/lib/branding";
 import {
   buildStarterAboutBlocks,
+  buildStarterAboutTitle,
   getAboutContent,
 } from "~/lib/about-content";
 import {
@@ -2566,40 +2567,50 @@ describe("CMS page blocks, home content/slugs/defaults/images & landing links (7
 //    event title
 // ===========================================================================
 describe("about content, privacy policy, branding config, theme, email locale & event title", () => {
-  it("getAboutContent and buildStarterAboutBlocks maintain EN/ZH structural parity and safe valid blocks", () => {
+  it("getAboutContent and buildStarterAboutBlocks maintain 8-locale structural parity and safe valid blocks", () => {
     const enAbout = getAboutContent("en");
-    const zhAbout = getAboutContent("zh");
-
     expect(enAbout.lang).toBe("en");
-    expect(zhAbout.lang).toBe("zh");
-    expect(enAbout.story.id).toBe(zhAbout.story.id);
-    expect(enAbout.howItWorks.id).toBe(zhAbout.howItWorks.id);
-    expect(enAbout.team.id).toBe(zhAbout.team.id);
-    expect(enAbout.audiences.id).toBe(zhAbout.audiences.id);
-    expect(enAbout.getInvolved.id).toBe(zhAbout.getInvolved.id);
-    expect(enAbout.story.paragraphs).toHaveLength(
-      zhAbout.story.paragraphs.length,
-    );
-    expect(enAbout.story.pillars).toHaveLength(zhAbout.story.pillars.length);
-    expect(enAbout.howItWorks.facts).toHaveLength(
-      zhAbout.howItWorks.facts.length,
-    );
-    expect(enAbout.howItWorks.admissionSteps).toHaveLength(
-      zhAbout.howItWorks.admissionSteps.length,
-    );
-    expect(enAbout.team.roles.map((r) => r.id)).toEqual(
-      zhAbout.team.roles.map((r) => r.id),
-    );
-    expect(enAbout.audiences.cards).toHaveLength(
-      zhAbout.audiences.cards.length,
-    );
+
+    for (const loc of LOCALES) {
+      const about = getAboutContent(loc);
+      expect(about.lang).toBe(loc);
+      expect(about.story.id).toBe(enAbout.story.id);
+      expect(about.howItWorks.id).toBe(enAbout.howItWorks.id);
+      expect(about.team.id).toBe(enAbout.team.id);
+      expect(about.audiences.id).toBe(enAbout.audiences.id);
+      expect(about.getInvolved.id).toBe(enAbout.getInvolved.id);
+      expect(about.story.paragraphs).toHaveLength(
+        enAbout.story.paragraphs.length,
+      );
+      expect(about.story.pillars).toHaveLength(enAbout.story.pillars.length);
+      expect(about.howItWorks.facts).toHaveLength(
+        enAbout.howItWorks.facts.length,
+      );
+      expect(about.howItWorks.admissionSteps).toHaveLength(
+        enAbout.howItWorks.admissionSteps.length,
+      );
+      expect(about.team.roles.map((r) => r.id)).toEqual(
+        enAbout.team.roles.map((r) => r.id),
+      );
+      expect(about.audiences.cards).toHaveLength(
+        enAbout.audiences.cards.length,
+      );
+      if (loc !== "en") {
+        expect(about.introduction).not.toBe(enAbout.introduction);
+      }
+    }
 
     fc.assert(
       fc.property(fc.string({ maxLength: 16 }), (loc) => {
-        expect(getAboutContent(loc).lang).toBe(loc === "zh" ? "zh" : "en");
+        expect(getAboutContent(loc).lang).toBe(isLocale(loc) ? loc : "en");
       }),
       { numRuns: PROP_RUNS.fast },
     );
+
+    const starterTitles = buildStarterAboutTitle();
+    for (const loc of LOCALES) {
+      expect(starterTitles[loc].trim().length).toBeGreaterThan(0);
+    }
 
     const starterBlocks = buildStarterAboutBlocks();
     expect(layoutSchema.parse(starterBlocks)).toEqual(starterBlocks);
@@ -2609,39 +2620,56 @@ describe("about content, privacy policy, branding config, theme, email locale & 
           if (btn.href !== "") {
             expect(isSafeBlockHref(btn.href)).toBe(true);
           }
-          expect(btn.label.en?.trim().length).toBeGreaterThan(0);
-          expect(btn.label.zh?.trim().length).toBeGreaterThan(0);
+          for (const loc of LOCALES) {
+            expect(btn.label[loc]?.trim().length).toBeGreaterThan(0);
+          }
         }
       } else if (block.type === "RICH_TEXT") {
-        expect(block.text.en?.trim().length).toBeGreaterThan(0);
-        expect(block.text.zh?.trim().length).toBeGreaterThan(0);
+        for (const loc of LOCALES) {
+          expect(block.text[loc]?.trim().length).toBeGreaterThan(0);
+        }
+      } else if (block.type === "COLUMNS") {
+        for (const col of block.columns) {
+          for (const leaf of col) {
+            if (leaf.type === "RICH_TEXT") {
+              for (const loc of LOCALES) {
+                expect(leaf.text[loc]?.trim().length).toBeGreaterThan(0);
+              }
+            }
+          }
+        }
       }
     }
   });
 
-  it("getPrivacyPolicy maintains EN/ZH structural parity and valid revision date", () => {
+  it("getPrivacyPolicy maintains 8-locale structural parity and valid revision date", () => {
     expect(PRIVACY_POLICY_UPDATED).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     const enPolicy = getPrivacyPolicy("en");
-    const zhPolicy = getPrivacyPolicy("zh");
-
     expect(enPolicy.lang).toBe("en");
-    expect(zhPolicy.lang).toBe("zh");
-    expect(enPolicy.sections.map((s) => s.id)).toEqual(
-      zhPolicy.sections.map((s) => s.id),
-    );
-    enPolicy.sections.forEach((sec, idx) => {
-      const zhSec = zhPolicy.sections[idx]!;
-      expect(sec.title.trim().length).toBeGreaterThan(0);
-      expect(zhSec.title.trim().length).toBeGreaterThan(0);
-      expect(sec.paragraphs).toHaveLength(zhSec.paragraphs.length);
-      for (const p of sec.paragraphs) expect(p.trim().length).toBeGreaterThan(0);
-      for (const p of zhSec.paragraphs)
-        expect(p.trim().length).toBeGreaterThan(0);
-    });
+
+    for (const loc of LOCALES) {
+      const policy = getPrivacyPolicy(loc);
+      expect(policy.lang).toBe(loc);
+      expect(policy.sections.map((s) => s.id)).toEqual(
+        enPolicy.sections.map((s) => s.id),
+      );
+      enPolicy.sections.forEach((sec, idx) => {
+        const locSec = policy.sections[idx]!;
+        expect(locSec.title.trim().length).toBeGreaterThan(0);
+        expect(locSec.paragraphs).toHaveLength(sec.paragraphs.length);
+        for (const p of locSec.paragraphs) {
+          expect(p.trim().length).toBeGreaterThan(0);
+        }
+      });
+      if (loc !== "en") {
+        expect(policy.title).not.toBe(enPolicy.title);
+        expect(policy.introduction).not.toBe(enPolicy.introduction);
+      }
+    }
 
     fc.assert(
       fc.property(fc.string({ maxLength: 16 }), (loc) => {
-        expect(getPrivacyPolicy(loc).lang).toBe(loc === "zh" ? "zh" : "en");
+        expect(getPrivacyPolicy(loc).lang).toBe(isLocale(loc) ? loc : "en");
       }),
       { numRuns: PROP_RUNS.fast },
     );

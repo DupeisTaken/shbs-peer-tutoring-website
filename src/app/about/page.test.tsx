@@ -2,7 +2,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import AboutPage, { generateMetadata } from "./page";
-import { buildStarterAboutBlocks, getAboutContent } from "~/lib/about-content";
+import { isLocale, LOCALES } from "~/i18n/config";
+import {
+  buildStarterAboutBlocks,
+  buildStarterAboutTitle,
+  getAboutContent,
+} from "~/lib/about-content";
 import { layoutSchema, type Block } from "~/lib/page-blocks";
 
 const mocks = vi.hoisted(() => ({
@@ -81,16 +86,17 @@ afterEach(() => {
   mocks.authorize = { ok: false };
 });
 
-it.each(["en", "zh", "fr", "custom"])(
-  "renders the dedicated bilingual About page with aligned anchors and single full school name for %s",
+it.each([...LOCALES, "custom"])(
+  "renders the dedicated localized About page with aligned anchors and single full school name for %s",
   async (locale) => {
     mocks.locale = locale;
     mocks.headEmail = "head@shbs.example";
     const content = getAboutContent(locale);
+    const formatter = new Intl.NumberFormat(content.lang);
     render(await AboutPage());
 
     const article = screen.getByRole("article", { name: content.title });
-    expect(article.lang).toBe(locale === "zh" ? "zh" : "en");
+    expect(article.lang).toBe(isLocale(locale) ? locale : "en");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       content.title,
@@ -121,8 +127,12 @@ it.each(["en", "zh", "fr", "custom"])(
     expect(matches).toHaveLength(1);
 
     // Counting-only live stats (total sessions held + total minutes tutored).
-    expect(screen.getByTestId("about-stat-sessions").textContent).toBe("128");
-    expect(screen.getByTestId("about-stat-minutes").textContent).toBe("5,760");
+    expect(screen.getByTestId("about-stat-sessions").textContent).toBe(
+      formatter.format(128),
+    );
+    expect(screen.getByTestId("about-stat-minutes").textContent).toBe(
+      formatter.format(5760),
+    );
 
     // Header uses the Program Information / About location title with a compact back button and no redundant text return link.
     expect(screen.getByRole("button", { name: "Go back" })).toBeTruthy();
@@ -207,7 +217,7 @@ it("renders the custom editor-authored About page when enabled and gates unpubli
   ).toBe("/admin/landing?view=pages");
 });
 
-it("keeps translated section anchors aligned and starter blocks valid", () => {
+it("keeps translated section anchors aligned and starter blocks valid across all bundled locales", () => {
   const en = getAboutContent("en");
   const zh = getAboutContent("zh");
   const ids = (c: typeof en) => [
@@ -218,9 +228,24 @@ it("keeps translated section anchors aligned and starter blocks valid", () => {
     c.getInvolved.id,
   ];
   expect(new Set(ids(en)).size).toBe(5);
-  expect(ids(zh)).toEqual(ids(en));
-  expect(en.team.roles.map((r) => r.id)).toEqual(zh.team.roles.map((r) => r.id));
+  for (const locale of LOCALES) {
+    const content = getAboutContent(locale);
+    expect(content.lang).toBe(locale);
+    expect(ids(content)).toEqual(ids(en));
+    expect(content.team.roles.map((r) => r.id)).toEqual(
+      en.team.roles.map((r) => r.id),
+    );
+    if (locale !== "en") {
+      expect(content.navTitle).not.toBe(en.navTitle);
+      expect(content.headerTitle).not.toBe(en.headerTitle);
+      expect(content.introduction).not.toBe(en.introduction);
+    }
+  }
   expect(JSON.stringify(zh)).not.toContain("SHBS");
   expect(zh.title).toContain("宏润博源");
+  const starterTitles = buildStarterAboutTitle();
+  for (const locale of LOCALES) {
+    expect(starterTitles[locale]).toBe(getAboutContent(locale).title);
+  }
   expect(layoutSchema.safeParse(buildStarterAboutBlocks()).success).toBe(true);
 });
