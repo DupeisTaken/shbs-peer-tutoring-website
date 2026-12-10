@@ -171,6 +171,8 @@ import {
   sessionRequestSourceSuppressed,
   type SessionRefreshSchedule,
 } from "~/server/session-planning/refresh-boundary";
+import { recordScheduledRefreshFailure } from "~/server/program/scheduled-refresh";
+import type { DomainDb } from "~/server/transactions";
 import {
   isOrdinaryRegularCohort,
   type OrdinaryCohortCandidate,
@@ -1649,6 +1651,125 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
           );
           expect(sourceSuppressed).toBe(persistedSuppressed || suppressed);
           expect(sessionRequestSourceSuppressed(undefined, schedules, now)).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  // Regression invariant (#976): transient worker retry failures (attempts 1..4)
+  // keep state SCHEDULED and must preserve updatedAt so pre-announced suppression
+  // never flips false after lesson start, until attempt 5 transitions to FAILED.
+  it("recordScheduledRefreshFailure preserves pre-start updatedAt across retries 1..4 until terminal FAILED", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        boundedDateArb,
+        fc.integer({ min: 1, max: 7_200_000 }),
+        fc.integer({ min: -7_200_000, max: 45 * 60_000 - 1 }),
+        fc.integer({ min: 0, max: 7_200_000 }),
+        fc.integer({ min: 0, max: 7_200_000 }),
+        fc.integer({ min: 1, max: 4 }),
+        async (
+          startsAt,
+          savedBeforeStartMs,
+          executeOffsetFromStartMs,
+          retryAfterStartMs,
+          readAfterStartMs,
+          retriesBeforeCheck,
+        ) => {
+          const endsAt = new Date(startsAt.getTime() + 45 * 60_000);
+          const savedAt = new Date(startsAt.getTime() - savedBeforeStartMs);
+          const executeAt = new Date(
+            startsAt.getTime() + executeOffsetFromStartMs,
+          );
+          const retryAt = new Date(startsAt.getTime() + retryAfterStartMs);
+          const readNow = new Date(startsAt.getTime() + readAfterStartMs);
+
+          const stored = {
+            id: "prop-refresh",
+            sourceTermId: "term-1",
+            sourceSchoolYear: "26-27",
+            sourceQuarter: "Q1",
+            destinationSchoolYear: "26-27",
+            destinationQuarter: "Q2",
+            semesterMode: false,
+            executeAt,
+            timeZone: "UTC",
+            state: "SCHEDULED",
+            version: 1,
+            expectedPreparation: {},
+            authorizedById: "head-1",
+            authorityRevision: 1,
+            authorizedByName: "Head",
+            attempts: 0,
+            blockedReason: null as string | null,
+            completedAt: null as Date | null,
+            createdAt: savedAt,
+            updatedAt: savedAt,
+          };
+
+          const mockTx = {
+            $executeRaw: async () => 1,
+            $queryRaw: async () => [],
+            scheduledProgramRefresh: {
+              findUnique: async ({ where }: { where: { id: string } }) =>
+                where.id === stored.id ? { ...stored } : null,
+              update: async ({
+                data,
+              }: {
+                where: { id: string };
+                data: {
+                  attempts: number;
+                  version: { increment: number };
+                  state: string;
+                  blockedReason: string | null;
+                  updatedAt?: Date;
+                };
+              }) => {
+                stored.attempts = data.attempts;
+                stored.version += data.version.increment;
+                stored.state = data.state;
+                stored.blockedReason = data.blockedReason;
+                stored.updatedAt = data.updatedAt ?? retryAt;
+                return { ...stored };
+              },
+            },
+            auditLog: { create: async () => ({ id: "audit-1" }) },
+            user: { findMany: async () => [] },
+            notification: { createMany: async () => ({ count: 0 }) },
+          } as unknown as DomainDb;
+
+          expect(sessionRefreshSuppressed({ startsAt, endsAt }, stored, readNow)).toBe(
+            true,
+          );
+
+          for (let attempt = 1; attempt <= retriesBeforeCheck; attempt++) {
+            await recordScheduledRefreshFailure(
+              mockTx,
+              stored.id,
+              stored.version,
+            );
+            expect(stored.state).toBe("SCHEDULED");
+            expect(stored.attempts).toBe(attempt);
+            expect(stored.updatedAt.getTime()).toBe(savedAt.getTime());
+            expect(
+              sessionRefreshSuppressed({ startsAt, endsAt }, stored, readNow),
+            ).toBe(true);
+          }
+
+          for (let attempt = retriesBeforeCheck + 1; attempt <= 5; attempt++) {
+            await recordScheduledRefreshFailure(
+              mockTx,
+              stored.id,
+              stored.version,
+            );
+          }
+          expect(stored.state).toBe("FAILED");
+          expect(stored.attempts).toBe(5);
+          expect(stored.updatedAt.getTime()).toBe(retryAt.getTime());
+          expect(
+            sessionRefreshSuppressed({ startsAt, endsAt }, stored, readNow),
+          ).toBe(false);
         },
       ),
       { numRuns: PROP_RUNS.standard },
