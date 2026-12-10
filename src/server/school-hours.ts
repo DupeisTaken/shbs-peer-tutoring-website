@@ -1037,8 +1037,9 @@ async function createReport(
   reason: string | null,
   dueAt: Date | null,
   expected?: SchoolHoursGenerateInput,
+  precomputedPreview?: Awaited<ReturnType<typeof preview>>,
 ) {
-  const result = await preview(tx, month);
+  const result = precomputedPreview ?? (await preview(tx, month));
   if (
     expected &&
     (expected.expectedVersion !== config.version ||
@@ -1216,7 +1217,13 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
   const due = await db.schoolHoursSchedule.findUnique({
     where: { id: "program" },
   });
-  if (!due?.enabled || !due.nextMonth || !due.nextDueAt || due.nextDueAt > now)
+  if (
+    !due?.enabled ||
+    !due.nextMonth ||
+    !due.nextDueAt ||
+    due.nextDueAt > now ||
+    !(await getFeatures(db)).SERVICE_HOURS
+  )
     return { generated: false };
   return snapshotTransaction(db, async (tx) => {
     await fence(tx);
@@ -1266,6 +1273,8 @@ export async function sweepSchoolHours(db: DomainDb, now = new Date()) {
           null,
           null,
           config.nextDueAt,
+          undefined,
+          result,
         );
     const nextMonth = shiftMonth(config.nextMonth, 1);
     await tx.schoolHoursSchedule.update({

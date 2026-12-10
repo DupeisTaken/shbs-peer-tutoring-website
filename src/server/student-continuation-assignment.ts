@@ -822,6 +822,128 @@ export async function reconcileStudentContinuations(
   db: DomainDb,
   now = new Date(),
 ) {
+  // Cheap lock-free pre-check: avoid taking 4 global locks, writing
+  // UsernameNamespaceGuard, or running O(N) per-row reconciliation queries when
+  // no active continuation assignments exist or none have drifted.
+  const activePreview = await db.term.findFirst({
+    where: { active: true },
+    select: { id: true },
+  });
+  if (!activePreview) return { released: 0 };
+  const assigned = await db.studentContinuationAssignment.findMany({
+    where: {
+      targetTermId: activePreview.id,
+      status: "ASSIGNED",
+      tutorId: { not: null },
+    },
+    select: {
+      id: true,
+      tutorId: true,
+      tuteeId: true,
+      targetPairingId: true,
+      snapshot: true,
+    },
+  });
+  if (!assigned.length) return { released: 0 };
+  const pairingIds = [
+    ...new Set(
+      assigned
+        .map((row) => row.targetPairingId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const snapshotTutorIds = [
+    ...new Set(
+      assigned.map((row) => (row.snapshot as unknown as Snapshot).tutorId),
+    ),
+  ];
+  if (pairingIds.length === assigned.length || pairingIds.length > 0) {
+    const [hasConsolidation, hasSuccessor, pairings, tutors, availabilities] =
+      await Promise.all([
+        db.participantConsolidation.findFirst({
+          where: { active: true },
+          select: { sourceId: true },
+        }),
+        pairingIds.length
+          ? db.pairingExecutionSuccessor.findFirst({
+              where: { sourcePairingId: { in: pairingIds } },
+              select: { sourcePairingId: true },
+            })
+          : null,
+        pairingIds.length
+          ? db.pairing.findMany({
+              where: { id: { in: pairingIds } },
+              include: { tutees: { select: { tuteeId: true } } },
+            })
+          : [],
+        snapshotTutorIds.length
+          ? db.tutor.findMany({
+              where: { id: { in: snapshotTutorIds } },
+              include: { user: { include: { schoolDeparture: true } } },
+            })
+          : [],
+        snapshotTutorIds.length
+          ? db.tutorAvailability.findMany({
+              where: {
+                tutorId: { in: snapshotTutorIds },
+                slot: { active: true },
+              },
+              select: {
+                tutorId: true,
+                slot: {
+                  select: { dayOfWeek: true, startMin: true, endMin: true },
+                },
+              },
+            })
+          : [],
+      ]);
+    if (!hasConsolidation && !hasSuccessor) {
+      const pairingById = new Map(pairings.map((p) => [p.id, p]));
+      const tutorById = new Map(tutors.map((t) => [t.id, t]));
+      const slotsByTutor = new Map<
+        string,
+        { dayOfWeek: number; startMin: number; endMin: number }[]
+      >();
+      for (const item of availabilities) {
+        const list = slotsByTutor.get(item.tutorId) ?? [];
+        list.push(item.slot);
+        slotsByTutor.set(item.tutorId, list);
+      }
+      const allIntact = assigned.every((row) => {
+        if (!row.targetPairingId) return false;
+        const snapshot = row.snapshot as unknown as Snapshot;
+        const pairing = pairingById.get(row.targetPairingId);
+        if (
+          !pairing ||
+          !sameCommitment(pairing, snapshot) ||
+          !pairing.scheduleConfirmed ||
+          !pairing.tutees.some((person) => person.tuteeId === row.tuteeId)
+        ) {
+          return false;
+        }
+        const tutor = tutorById.get(snapshot.tutorId);
+        if (
+          tutor?.status !== "ACTIVE" ||
+          !tutor.user ||
+          tutor.user.suspendedAt ||
+          tutor.user.mergedIntoId ||
+          tutor.user.tutorAccessRevoked ||
+          tutor.user.role === "VIEWER" ||
+          tutor.user.schoolDeparture?.reason
+        ) {
+          return false;
+        }
+        const slots = slotsByTutor.get(snapshot.tutorId) ?? [];
+        return slots.some(
+          (slot) =>
+            slot.dayOfWeek === snapshot.dayOfWeek &&
+            slot.startMin <= snapshot.startMin &&
+            slot.endMin >= snapshot.endMin,
+        );
+      });
+      if (allIntact) return { released: 0 };
+    }
+  }
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);

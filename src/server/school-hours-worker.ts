@@ -8,19 +8,28 @@ const state = globalThis as typeof globalThis & {
   schoolHoursActiveTick?: Promise<void>;
 };
 
+const BLOCKED_BACKOFF_MS = 10 * 60_000;
+
 /** One bounded domain sweep per tick. The persisted occurrence and predecessor,
  * not the timer or delivery success, own the financial reporting chain. */
 export function startSchoolHoursWorker() {
   if (state.schoolHoursWorker) return;
   state.schoolHoursShutdown = false;
   let running = false;
+  let backoffUntil = 0;
   const run = async () => {
     if (running || state.schoolHoursShutdown) return;
+    if (Date.now() < backoffUntil) return;
     running = true;
     const tick = (async () => {
       try {
-        await sweepSchoolHours(db);
+        const result = await sweepSchoolHours(db);
+        backoffUntil =
+          result && typeof result === "object" && "blocked" in result && result.blocked
+            ? Date.now() + BLOCKED_BACKOFF_MS
+            : 0;
       } catch (error) {
+        backoffUntil = 0;
         console.error(
           "[school-hours] Issue sweep failed; check database and reporting configuration.",
           safeErrorMeta(error),

@@ -238,14 +238,126 @@ export function formatTRPCErrorShape<
  *
  * @see https://trpc.io/docs/server/context
  */
+const REQUEST_ACCOUNT_CACHE = Symbol("trpcRequestAccountCache");
+
+const PROTECTED_ACCOUNT_SELECT = {
+  role: true,
+  mergedIntoId: true,
+  recoveryVoidedAt: true,
+  emailVerifiedAt: true,
+  mustChangePassword: true,
+  historyAccessRevision: true,
+  tutorId: true,
+  tutorAccessRevoked: true,
+  schoolDeparture: true,
+  canTranslate: true,
+  crewStatus: true,
+  tuteeMember: true,
+  studentId: true,
+  suspendedAt: true,
+  name: true,
+  username: true,
+} as const;
+
+type ProtectedAccountRow = Awaited<ReturnType<typeof fetchProtectedAccount>>;
+
+function fetchProtectedAccount(client: typeof db, userId: string) {
+  return client.user.findUnique({
+    where: { id: userId },
+    select: PROTECTED_ACCOUNT_SELECT,
+  });
+}
+
+type RequestAccountCache = {
+  db: typeof db;
+  accounts: Map<string, Promise<ProtectedAccountRow>>;
+  tutors: Map<string, Promise<{ status: string } | null>>;
+};
+
+function createRequestAccountCache(client: typeof db): RequestAccountCache {
+  return {
+    db: client,
+    accounts: new Map(),
+    tutors: new Map(),
+  };
+}
+
+function getRequestAccountCache(ctx: object): RequestAccountCache | undefined {
+  return (ctx as { [REQUEST_ACCOUNT_CACHE]?: RequestAccountCache })[
+    REQUEST_ACCOUNT_CACHE
+  ];
+}
+
+function readProtectedAccount(
+  ctx: { db: typeof db },
+  type: "query" | "mutation" | "subscription",
+  userId: string,
+): Promise<ProtectedAccountRow> {
+  const cache = getRequestAccountCache(ctx);
+  if (type === "mutation" && cache) {
+    cache.accounts.clear();
+    cache.tutors.clear();
+  }
+  if (
+    type !== "query" ||
+    databaseScope.getStore() ||
+    cache?.db !== ctx.db
+  ) {
+    return fetchProtectedAccount(ctx.db, userId);
+  }
+  const existing = cache.accounts.get(userId);
+  if (existing) return existing;
+  const pending = fetchProtectedAccount(ctx.db, userId).catch((error) => {
+    cache.accounts.delete(userId);
+    throw error;
+  });
+  cache.accounts.set(userId, pending);
+  return pending;
+}
+
+function readActiveTutorStatus(
+  ctx: { db: typeof db },
+  type: "query" | "mutation" | "subscription",
+  tutorId: string,
+): Promise<{ status: string } | null> {
+  const cache = getRequestAccountCache(ctx);
+  if (
+    type !== "query" ||
+    databaseScope.getStore() ||
+    cache?.db !== ctx.db
+  ) {
+    return ctx.db.tutor.findUnique({
+      where: { id: tutorId },
+      select: { status: true },
+    });
+  }
+  const existing = cache.tutors.get(tutorId);
+  if (existing) return existing;
+  const pending = ctx.db.tutor
+    .findUnique({
+      where: { id: tutorId },
+      select: { status: true },
+    })
+    .catch((error) => {
+      cache.tutors.delete(tutorId);
+      throw error;
+    });
+  cache.tutors.set(tutorId, pending);
+  return pending;
+}
+
 export const createTRPCContext = async (opts: { headers: Headers }) => {
   const session = await auth();
-
-  return {
+  const context = {
     db,
     session,
     ...opts,
   };
+  Object.defineProperty(context, REQUEST_ACCOUNT_CACHE, {
+    value: createRequestAccountCache(db),
+    enumerable: true,
+  });
+  return context;
 };
 
 /**
@@ -391,27 +503,8 @@ export const protectedProcedure = t.procedure
     const session = ctx.session;
     // Session cookies prove identity, not current privileges. Read current account state on
     // every API request so demotion, unlinking, suspension and deletion take effect immediately.
-    const account = await ctx.db.user.findUnique({
-      where: { id: ctx.session.user.id },
-      select: {
-        role: true,
-        mergedIntoId: true,
-        recoveryVoidedAt: true,
-        emailVerifiedAt: true,
-        mustChangePassword: true,
-        historyAccessRevision: true,
-        tutorId: true,
-        tutorAccessRevoked: true,
-        schoolDeparture: true,
-        canTranslate: true,
-        crewStatus: true,
-        tuteeMember: true,
-        studentId: true,
-        suspendedAt: true,
-        name: true,
-        username: true,
-      },
-    });
+    // Within one batched HTTP query request, deduplicate the pre-read lookup across siblings.
+    const account = await readProtectedAccount(ctx, type, ctx.session.user.id);
     if (!account || account.mergedIntoId || account.recoveryVoidedAt) throw new TRPCError({ code: "UNAUTHORIZED" });
     if ((session.historyAccessRevision ?? 0) !== account.historyAccessRevision)
       throw new TRPCError({ code: "UNAUTHORIZED", message: "History access changed. Sign in again before continuing." });
@@ -974,11 +1067,8 @@ export const headProcedure = protectedProcedure.use(({ ctx, next }) => {
  * only an active tutor may run go on this; read-only tutor queries stay on `tutorProcedure`.
  */
 export const activeTutorProcedure = tutorProcedure.use(
-  async ({ ctx, next }) => {
-    const tutor = await ctx.db.tutor.findUnique({
-      where: { id: ctx.session.tutorId },
-      select: { status: true },
-    });
+  async ({ ctx, next, type }) => {
+    const tutor = await readActiveTutorStatus(ctx, type, ctx.session.tutorId);
     if (tutor?.status !== "ACTIVE" || !ctx.portalAccess.canParticipate) {
       throw new TRPCError({
         code: "FORBIDDEN",

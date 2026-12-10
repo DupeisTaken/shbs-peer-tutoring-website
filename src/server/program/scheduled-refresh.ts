@@ -20,6 +20,7 @@ import {
 } from "~/server/transactions";
 import {
   assertNextRecruitmentActor,
+  checkNextRecruitmentRefreshReadOnly,
   lockNextRecruitment,
   validateNextRecruitmentRefresh,
 } from "./next-recruitment";
@@ -89,6 +90,43 @@ function blockingReason(error: unknown): string | null {
   return null;
 }
 
+async function validateAuthorizationReadOnly(
+  db: DomainDb,
+  row: ScheduledProgramRefresh,
+) {
+  const expected = evidence(row);
+  if (
+    expected.target.sourceTermId !== row.sourceTermId ||
+    expected.target.destinationSchoolYear !== row.destinationSchoolYear ||
+    expected.target.destinationQuarter !== row.destinationQuarter
+  )
+    changed();
+  await checkNextRecruitmentRefreshReadOnly(db, expected);
+  const actor = await db.user.findUnique({
+    where: { id: row.authorizedById },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      refreshAuthorityRevision: true,
+    },
+  });
+  if (
+    !actor ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt ||
+    actor.role !== "HEAD" ||
+    actor.refreshAuthorityRevision !== row.authorityRevision
+  )
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "SCHEDULED_REFRESH_HEAD_CHANGED",
+    });
+  return expected;
+}
+
 async function validateAuthorization(
   tx: TransactionDb,
   row: ScheduledProgramRefresh,
@@ -102,7 +140,7 @@ async function validateAuthorization(
     expected.target.destinationQuarter !== row.destinationQuarter
   )
     changed();
-  await validateNextRecruitmentRefresh(tx, expected);
+  await validateNextRecruitmentRefresh(tx, expected, { prelocked: true });
   const head = await assertNextRecruitmentActor(tx, row.authorizedById);
   if (head.refreshAuthorityRevision !== row.authorityRevision)
     throw new TRPCError({
@@ -365,6 +403,19 @@ export async function processScheduledRefresh(
   id: string,
   { reviewOnly = false }: { reviewOnly?: boolean } = {},
 ) {
+  if (reviewOnly) {
+    const candidate = await db.scheduledProgramRefresh.findUnique({
+      where: { id },
+    });
+    if (candidate?.state !== "SCHEDULED") return null;
+    try {
+      await validateAuthorizationReadOnly(db, candidate);
+      return null;
+    } catch {
+      // Drift or a transient validation mismatch falls through to the locked
+      // authoritative transaction below so blocking and audit stay atomic.
+    }
+  }
   return inTransaction(db, async (tx) => {
     await lockNextRecruitment(tx);
     const row = await tx.scheduledProgramRefresh.findUnique({ where: { id } });

@@ -55,6 +55,17 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
     })
   )
     return 0;
+  // Cheap read-only idle guard: skip the two unconditional UPDATE sweeps and
+  // FOR UPDATE SKIP LOCKED lease query whenever no pending or in-flight mail exists.
+  if (
+    typeof db.emailDelivery.findFirst === "function" &&
+    !(await db.emailDelivery.findFirst({
+      where: { status: { in: ["PENDING", "SENDING"] } },
+      select: { id: true },
+    }))
+  ) {
+    return 0;
+  }
   // An admitted optional send is never fresh SMTP work, even when an older
   // worker returned it to PENDING after transport or abandoned its lease.
   await db.emailDelivery.updateMany({
@@ -508,10 +519,15 @@ const state = globalThis as typeof globalThis & {
   notificationWorkerShutdown?: boolean;
   notificationWorkerActiveTick?: Promise<void>;
 };
+const SCHOOL_CALENDAR_REMINDER_INTERVAL_MS = 5 * 60_000;
+const EVENT_REMINDER_QUEUE_INTERVAL_MS = 2 * 60_000;
+
 export function startNotificationWorker() {
   if (state.notificationWorker) return;
   state.notificationWorkerShutdown = false;
   let running = false;
+  let nextCalendarReminderAt = 0;
+  let nextEventReminderAt = 0;
   const run = async () => {
     if (running || state.notificationWorkerShutdown) return;
     running = true;
@@ -519,23 +535,30 @@ export function startNotificationWorker() {
       try {
         // Calendar receipts are durable and idempotent; the existing bounded worker
         // owns this small sweep rather than creating a second process-local timer.
-        try {
-          await remindUpcomingSchoolCalendar(db);
-        } catch (error) {
-          console.error(
-            "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
-            safeErrorMeta(error),
-          );
+        if (Date.now() >= nextCalendarReminderAt) {
+          try {
+            await remindUpcomingSchoolCalendar(db);
+            nextCalendarReminderAt =
+              Date.now() + SCHOOL_CALENDAR_REMINDER_INTERVAL_MS;
+          } catch (error) {
+            console.error(
+              "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
+              safeErrorMeta(error),
+            );
+          }
         }
         if (state.notificationWorkerShutdown) return;
-        try {
-          await queueEventReminders();
-        } catch (error) {
-          // A failed source scan must never stall security or already queued delivery.
-          console.error(
-            "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
-            safeErrorMeta(error),
-          );
+        if (Date.now() >= nextEventReminderAt) {
+          try {
+            await queueEventReminders();
+            nextEventReminderAt = Date.now() + EVENT_REMINDER_QUEUE_INTERVAL_MS;
+          } catch (error) {
+            // A failed source scan must never stall security or already queued delivery.
+            console.error(
+              "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
+              safeErrorMeta(error),
+            );
+          }
         }
         if (state.notificationWorkerShutdown) return;
         await drainNotificationQueue();

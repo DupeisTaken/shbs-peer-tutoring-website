@@ -70,7 +70,9 @@ import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { readRegularTutoringPausedAt } from "~/server/program/calendar-policy-history";
 import { recordDomainAudit } from "~/server/audit/evidence";
 import { findAccountPolicy, requirePolicy } from "~/server/policy-acceptance";
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import {
+  SCHEDULING_MAINTENANCE_VERSION,
   readSchedulingMaintenance,
   acknowledgeSchedulingPublication,
   prepareSchedulingInvalidationBatch,
@@ -841,6 +843,106 @@ async function reloadRequest(tx: TransactionDb, id: string) {
   return request;
 }
 
+async function resolveExecutionPairingIds(
+  tx: TransactionDb,
+  sourcePairingIds: readonly string[],
+): Promise<Map<string, string>> {
+  const uniqueSources = [...new Set(sourcePairingIds)];
+  const resolved = new Map<string, string>();
+  if (!uniqueSources.length) return resolved;
+  const successorBySource = new Map<string, string>();
+  let frontier = uniqueSources;
+  const queried = new Set<string>();
+  while (frontier.length) {
+    const batch = frontier.filter((id) => !queried.has(id));
+    if (!batch.length) break;
+    for (const id of batch) queried.add(id);
+    const rows = await tx.pairingExecutionSuccessor.findMany({
+      where: { sourcePairingId: { in: batch } },
+      select: { sourcePairingId: true, targetPairingId: true },
+    });
+    const next: string[] = [];
+    for (const row of rows) {
+      successorBySource.set(row.sourcePairingId, row.targetPairingId);
+      if (!queried.has(row.targetPairingId)) next.push(row.targetPairingId);
+    }
+    frontier = next;
+  }
+  for (const sourceId of uniqueSources) {
+    const seen = new Set<string>();
+    let current = sourceId;
+    for (;;) {
+      if (seen.has(current))
+        fail("Assignment execution needs review.", "CONFLICT");
+      seen.add(current);
+      const next = successorBySource.get(current);
+      if (!next) {
+        resolved.set(sourceId, current);
+        break;
+      }
+      current = next;
+    }
+  }
+  return resolved;
+}
+
+type ValidationConflictSnapshot = {
+  window: ReturnType<typeof plannedWindow>;
+  reusablePlanId: string | undefined;
+  sourceId: string;
+  currentParentRequestId: string | null;
+  currentRequestKind: string | null;
+  cohorts: {
+    id: string;
+    planId: string;
+    startsAt: Date;
+    endsAt: Date;
+    roomId: string | null;
+    online: boolean;
+  }[];
+  holds: {
+    parentRequestId: string | null;
+    kind: string;
+    offerStartsAt: Date;
+    offerEndsAt: Date;
+    offerRoomId: string | null;
+    offerOnline: boolean;
+  }[];
+  recurringRoomIds: Set<string>;
+};
+
+function candidateRoomHasConflict(
+  snapshot: ValidationConflictSnapshot,
+  candidateRoomId: string,
+): boolean {
+  for (const cohort of snapshot.cohorts) {
+    if (
+      cohort.planId === snapshot.reusablePlanId &&
+      cohort.id !== snapshot.sourceId &&
+      cohort.startsAt.getTime() === snapshot.window.startsAt.getTime() &&
+      cohort.endsAt.getTime() === snapshot.window.endsAt.getTime() &&
+      cohort.roomId === candidateRoomId &&
+      cohort.online === snapshot.window.online
+    )
+      continue;
+    if (cohort.roomId === candidateRoomId) return true;
+  }
+  for (const hold of snapshot.holds) {
+    if (
+      snapshot.currentParentRequestId &&
+      snapshot.currentParentRequestId === hold.parentRequestId &&
+      snapshot.currentRequestKind === hold.kind &&
+      hold.offerStartsAt.getTime() === snapshot.window.startsAt.getTime() &&
+      hold.offerEndsAt.getTime() === snapshot.window.endsAt.getTime() &&
+      hold.offerRoomId === candidateRoomId &&
+      hold.offerOnline === snapshot.window.online
+    )
+      continue;
+    if (hold.offerRoomId === candidateRoomId) return true;
+  }
+  return snapshot.recurringRoomIds.has(candidateRoomId);
+}
+
 async function validateTarget(
   tx: TransactionDb,
   plan: ValidationPlan,
@@ -855,6 +957,7 @@ async function validateTarget(
   publication?: PublicationValidationSnapshot,
   previewKind?: "RESCHEDULE" | "EXTRA",
   checkRoomOccupancy = false,
+  captureSnapshot?: { current?: ValidationConflictSnapshot },
 ) {
   let window: ReturnType<typeof plannedWindow>;
   try {
@@ -1096,12 +1199,20 @@ async function validateTarget(
       },
       select: { pairingId: true },
     });
-    for (const assignment of assignments)
-      materialized.add(await executionPairingId(tx, assignment.pairingId));
+    const resolvedAssignments = await resolveExecutionPairingIds(
+      tx,
+      assignments.map((assignment) => assignment.pairingId),
+    );
+    for (const assignment of assignments) {
+      const targetId = resolvedAssignments.get(assignment.pairingId);
+      if (targetId) materialized.add(targetId);
+    }
   }
   // Unmaterialized recurrence must participate too; a dated exception replaces its own default.
+  const recurringRoomIds = new Set<string>();
   for (const pairing of recurringCandidates) {
     if (materialized.has(pairing.id)) continue;
+    if (pairing.roomId) recurringRoomIds.add(pairing.roomId);
     if (
       (checkRoomOccupancy && window.roomId && pairing.roomId === window.roomId) ||
       participantsOverlap(
@@ -1110,6 +1221,43 @@ async function validateTarget(
       )
     )
       fail("That time conflicts with a recurring assignment.", "CONFLICT");
+  }
+  if (captureSnapshot) {
+    captureSnapshot.current = {
+      window,
+      reusablePlanId,
+      sourceId: source.id,
+      currentParentRequestId: currentRequest?.parentRequestId ?? null,
+      currentRequestKind: currentRequest?.kind ?? null,
+      cohorts: cohorts
+        .filter(
+          (cohort) =>
+            cohort.participants.length > 0 &&
+            !(cohort.id === source.id && (mayReleaseSource || mayShareSource)),
+        )
+        .map((cohort) => ({
+          id: cohort.id,
+          planId: cohort.planId,
+          startsAt: cohort.startsAt,
+          endsAt: cohort.endsAt,
+          roomId: cohort.roomId,
+          online: cohort.online,
+        })),
+      holds: holds.flatMap((hold) => {
+        const offer = hold.offers.find((row) => row.id === hold.currentOfferId);
+        if (!offer?.startsAt || !(offer.startsAt < window.endsAt && offer.endsAt > window.startsAt))
+          return [];
+        return [{
+          parentRequestId: hold.parentRequestId,
+          kind: hold.kind,
+          offerStartsAt: offer.startsAt,
+          offerEndsAt: offer.endsAt,
+          offerRoomId: offer.roomId,
+          offerOnline: offer.online,
+        }];
+      }),
+      recurringRoomIds,
+    };
   }
   return window;
 }
@@ -1802,8 +1950,56 @@ async function reconcileOrdinaryPlans(
 export async function ensureSessionPlanningWindow(
   db: DomainDb,
   now = new Date(),
-  options: { force?: boolean; prelockedUsers?: boolean } = {},
+  options: { force?: boolean; prelockedUsers?: boolean; skipLocksWhenClean?: boolean } = {},
 ) {
+  if (options.skipLocksWhenClean && !options.force && !options.prelockedUsers) {
+    const [probe] = await db.$queryRaw<{
+      valid: boolean;
+      id: string | null;
+      publicationVersion: number | null;
+      windowStart: string | null;
+      prepareEnd: string | null;
+      timeZone: string | null;
+      unavailable: number | null;
+      normalized: number | null;
+      programTimeZone: string | null;
+      hasDirty: boolean;
+    }[]>`
+      SELECT
+        public.scheduling_verify_maintenance_triggers() AS valid,
+        s.id,
+        s."publicationVersion",
+        s."windowStart",
+        s."prepareEnd",
+        s."timeZone",
+        s.unavailable,
+        s.normalized,
+        ps."timeZone" AS "programTimeZone",
+        EXISTS (
+          SELECT 1 FROM public."SchedulingDirtyEvent" e
+          WHERE e."publicationPending"
+        ) AS "hasDirty"
+      FROM (SELECT 1) seed
+      LEFT JOIN public."SchedulingMaintenanceState" s ON s.id = 'program'
+      LEFT JOIN public."ProgramSettings" ps ON ps.id = 'program'`;
+    if (probe?.valid && probe.id !== null && !probe.hasDirty) {
+      const timeZone = probe.programTimeZone ?? DEFAULT_TIME_ZONE;
+      const weeks = planningWeeks(now, timeZone);
+      if (
+        probe.publicationVersion === SCHEDULING_MAINTENANCE_VERSION &&
+        probe.windowStart === weeks.start &&
+        probe.prepareEnd === weeks.prepareEnd &&
+        probe.timeZone === timeZone
+      ) {
+        return {
+          ...weeks,
+          timeZone,
+          unavailable: probe.unavailable ?? 0,
+          normalized: probe.normalized ?? 0,
+        };
+      }
+    }
+  }
   return inSchedulingMaintenanceTransaction(db, async (tx) => {
     if (!options.prelockedUsers) {
       await lockPlanningPrerequisites(tx);
@@ -2753,30 +2949,20 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
     await notice(tx, latest, pausedTarget ? "proposed" : "response_autoaccepted");
 }
 
-export async function sweepSessionPlanning(db: DomainDb, now = new Date()) {
-  return runSessionPlanningSweep(db, now);
+export async function sweepSessionPlanning(
+  db: DomainDb,
+  now = new Date(),
+  options: { onlyDueOrDirty?: boolean } = {},
+) {
+  return runSessionPlanningSweep(db, now, options);
 }
 
-async function runSessionPlanningSweep(
+async function settleSweepCandidates(
   db: DomainDb,
+  candidates: readonly { id: string }[],
   now: Date,
+  maintainRequestMetadata: boolean,
 ) {
-  const maintainRequestMetadata = await inSchedulingMaintenanceTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx);
-    return prepareSchedulingInvalidationBatch(tx);
-  });
-  // Due work wins over undelivered future offers. Each request has its own atomic
-  // decision so one broken lifecycle row cannot roll back the whole deadline sweep.
-  const candidates = await db.$queryRaw<{ id: string }[]>`
-    SELECT r.id FROM "SessionPlanningRequest" r
-    LEFT JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId"
-    LEFT JOIN "SessionPlanCohort" c ON c.id=r."cohortId"
-    WHERE r.status IN ('PENDING','SPLIT_REQUESTED')
-    ORDER BY CASE WHEN
-      (r.status='PENDING' AND (o."cutoffAt"<=${now} OR EXISTS
-        (SELECT 1 FROM "SessionPlanningResponse" s WHERE s."offerId"=o.id AND s.state='PENDING' AND s."deliveredAt" IS NOT NULL AND s.deadline<=${now})))
-      OR (r.status='SPLIT_REQUESTED' AND c."startsAt"<=${now}) THEN 0 ELSE 1 END,
-      r."updatedAt",r.id LIMIT 200`;
   for (const candidate of candidates) {
     try {
       await inSchedulingMaintenanceTransaction(db, async (tx) => {
@@ -2828,6 +3014,86 @@ async function runSessionPlanningSweep(
       });
     }
   }
+}
+
+async function runSessionPlanningSweep(
+  db: DomainDb,
+  now: Date,
+  options: { onlyDueOrDirty?: boolean } = {},
+) {
+  if (options.onlyDueOrDirty) {
+    const [probe] = await db.$queryRaw<{
+      metadataClean: boolean;
+      hasDueRequest: boolean;
+    }[]>`
+      SELECT
+        (
+          public.scheduling_verify_maintenance_triggers()
+          AND EXISTS (
+            SELECT 1 FROM public."SchedulingMaintenanceState" s
+            WHERE s.id = 'program'
+              AND s."settlementVersion" = ${SCHEDULING_MAINTENANCE_VERSION}
+              AND NOT s."settlementBatchActive"
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM public."SchedulingDirtyEvent" e
+            WHERE e."settlementPending"
+          )
+        ) AS "metadataClean",
+        EXISTS (
+          SELECT 1
+          FROM "SessionPlanningRequest" r
+          LEFT JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
+          LEFT JOIN "SessionPlanCohort" c ON c.id = r."cohortId"
+          WHERE r.status IN ('PENDING', 'SPLIT_REQUESTED')
+            AND (
+              (r.status = 'PENDING' AND (
+                o."cutoffAt" <= ${now}
+                OR EXISTS (
+                  SELECT 1 FROM "SessionPlanningResponse" s
+                  WHERE s."offerId" = o.id
+                    AND s.state = 'PENDING'
+                    AND s."deliveredAt" IS NOT NULL
+                    AND s.deadline <= ${now}
+                )
+              ))
+              OR (r.status = 'SPLIT_REQUESTED' AND c."startsAt" <= ${now})
+            )
+        ) AS "hasDueRequest"`;
+    if (probe?.metadataClean) {
+      if (!probe.hasDueRequest) return 0;
+      const dueCandidates = await db.$queryRaw<{ id: string }[]>`
+        SELECT r.id FROM "SessionPlanningRequest" r
+        LEFT JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId"
+        LEFT JOIN "SessionPlanCohort" c ON c.id=r."cohortId"
+        WHERE r.status IN ('PENDING','SPLIT_REQUESTED')
+          AND (
+            (r.status='PENDING' AND (o."cutoffAt"<=${now} OR EXISTS
+              (SELECT 1 FROM "SessionPlanningResponse" s WHERE s."offerId"=o.id AND s.state='PENDING' AND s."deliveredAt" IS NOT NULL AND s.deadline<=${now})))
+            OR (r.status='SPLIT_REQUESTED' AND c."startsAt"<=${now})
+          )
+        ORDER BY r."updatedAt",r.id LIMIT 200`;
+      await settleSweepCandidates(db, dueCandidates, now, false);
+      return dueCandidates.length;
+    }
+  }
+  const maintainRequestMetadata = await inSchedulingMaintenanceTransaction(db, async (tx) => {
+    await lockPlanningEntry(tx);
+    return prepareSchedulingInvalidationBatch(tx);
+  });
+  // Due work wins over undelivered future offers. Each request has its own atomic
+  // decision so one broken lifecycle row cannot roll back the whole deadline sweep.
+  const candidates = await db.$queryRaw<{ id: string }[]>`
+    SELECT r.id FROM "SessionPlanningRequest" r
+    LEFT JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId"
+    LEFT JOIN "SessionPlanCohort" c ON c.id=r."cohortId"
+    WHERE r.status IN ('PENDING','SPLIT_REQUESTED')
+    ORDER BY CASE WHEN
+      (r.status='PENDING' AND (o."cutoffAt"<=${now} OR EXISTS
+        (SELECT 1 FROM "SessionPlanningResponse" s WHERE s."offerId"=o.id AND s.state='PENDING' AND s."deliveredAt" IS NOT NULL AND s.deadline<=${now})))
+      OR (r.status='SPLIT_REQUESTED' AND c."startsAt"<=${now}) THEN 0 ELSE 1 END,
+      r."updatedAt",r.id LIMIT 200`;
+  await settleSweepCandidates(db, candidates, now, maintainRequestMetadata);
   if (candidates.length && maintainRequestMetadata)
     await inSchedulingMaintenanceTransaction(db, async (tx) => {
       await lockPlanningEntry(tx);
@@ -2972,26 +3238,27 @@ export async function previewSessionLocation(
         }
       }
       await ensureWritable(tx, cohort, input.expectedVersion, now, true);
-      const validate = (roomId: string | null, checkRoomOccupancy: boolean) =>
-        validateTarget(
-          tx,
-          cohort.plan,
-          { ...input, roomId },
-          people,
-          cohort,
-          scope,
-          requestId,
-          now,
-          undefined,
-          false,
-          undefined,
-          kind,
-          checkRoomOccupancy,
-        );
+      const snapshotRef: { current?: ValidationConflictSnapshot } = {};
       const oddTime = isOddSessionTime(input.startMin);
-      // Validate time, term, refresh boundary and participant overlaps first so
-      // participant conflicts surface directly rather than looking like a room shortage.
-      await validate(null, false);
+      // Validate time, term, refresh boundary and participant overlaps once in
+      // RepeatableRead and capture the exact overlapping conflict sets so
+      // candidate rooms are scanned in memory in O(1) DB queries.
+      await validateTarget(
+        tx,
+        cohort.plan,
+        { ...input, roomId: null },
+        people,
+        cohort,
+        scope,
+        requestId,
+        now,
+        undefined,
+        false,
+        undefined,
+        kind,
+        false,
+        snapshotRef,
+      );
       if (input.online) {
         return {
           roomId: null,
@@ -3011,9 +3278,9 @@ export async function previewSessionLocation(
         ...rooms.filter((room) => room.id === preferred),
         ...rooms.filter((room) => room.id !== preferred),
       ];
+      const conflictSnapshot = snapshotRef.current!;
       for (const room of candidates) {
-        try {
-          await validate(room.id, true);
+        if (!candidateRoomHasConflict(conflictSnapshot, room.id)) {
           return {
             roomId: room.id,
             roomName: room.name,
@@ -3021,9 +3288,6 @@ export async function previewSessionLocation(
             roomUnavailable: false,
             oddTime,
           };
-        } catch (error) {
-          if (!(error instanceof TRPCError) || error.code !== "CONFLICT")
-            throw error;
         }
       }
       // Room assignments are non-binding: allow proceeding without an assigned
@@ -3709,7 +3973,7 @@ function resolveNewScheduleMove(
   calendar: ReturnType<typeof createSchoolCalendarSnapshot>,
   tutoringPauses: readonly TutoringPauseRange[],
   refreshSchedules: ReadonlyMap<string, SessionRefreshSchedule>,
-  roomRows: readonly { id: string; name: string }[],
+  roomNameById: ReadonlyMap<string, string>,
   now: Date,
   parseDateTime: ReturnType<typeof createProgramDateTimeParser> = createProgramDateTimeParser(),
 ): (NewScheduleMove & { endsAt: Date }) | null {
@@ -3784,7 +4048,7 @@ function resolveNewScheduleMove(
     startsAt: targetWindow.startsAt,
     endsAt: targetWindow.endsAt,
     roomId: targetWindow.roomId,
-    roomName: roomRows.find((r) => r.id === targetWindow.roomId)?.name ?? null,
+    roomName: targetWindow.roomId ? (roomNameById.get(targetWindow.roomId) ?? null) : null,
   };
 }
 
@@ -3795,8 +4059,8 @@ function projectAgendaCohort(
   row: AgendaCohortRow,
   role: "tutor" | "tutee",
   { owned, tutor }: Awaited<ReturnType<typeof agendaActorContext>>,
-  roomRows: readonly { id: string; name: string }[],
-  calendar: Parameters<typeof resolvePlanningTimetableDay>[1],
+  roomNameById: ReadonlyMap<string, string>,
+  calendarSnapshot: ReturnType<typeof createSchoolCalendarSnapshot>,
   now: Date,
   history = false,
   tutoringPauses: readonly TutoringPauseRange[] = [],
@@ -3859,15 +4123,14 @@ function projectAgendaCohort(
       startsAt: row.startsAt,
       endsAt: row.endsAt,
       roomId: row.roomId,
-      roomName: roomRows.find((room) => room.id === row.roomId)?.name ?? null,
+      roomName: row.roomId ? (roomNameById.get(row.roomId) ?? null) : null,
       online: row.online,
       kind: row.plan.kind,
       rescheduled:
         role === "tutee"
           ? personal.some((person) => person.scheduleOverride)
           : row.rescheduled || roster.some((person) => person.scheduleOverride),
-      schoolClosed: !resolvePlanningTimetableDay(row.date, calendar)
-        .isSchoolDay,
+      schoolClosed: !calendarSnapshot.resolve(row.date).isSchoolDay,
       unavailable: restorationBlocked || (!activePersonal.length && ordinaryUnavailable) || (row.sourceInvalidated && !paused.length),
       ...(paused.length ? {
         tutoringPaused,
@@ -4007,6 +4270,8 @@ export async function readSessionAgendaHistory(
         tx.schoolCalendarDay.findMany(),
         readSessionRefreshSchedules(tx),
       ]);
+      const roomNameById = new Map(rooms.map((room) => [room.id, room.name]));
+      const calendarSnapshot = createSchoolCalendarSnapshot(calendar);
       const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
@@ -4015,8 +4280,8 @@ export async function readSessionAgendaHistory(
             { ...row, refreshSuppressed: row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now)) },
             input.role,
             context,
-            rooms,
-            calendar,
+            roomNameById,
+            calendarSnapshot,
             now,
             true,
           ),
@@ -4037,7 +4302,11 @@ export async function readSessionAgenda(
   actor: Actor,
   role: "tutor" | "tutee",
   now = new Date(),
-  options: { includeRecurringSchedule?: boolean } = {},
+  options: {
+    includeRecurringSchedule?: boolean;
+    compactNotices?: boolean;
+    activeCalendarOnly?: boolean;
+  } = {},
 ) {
   return inTransaction(
     db,
@@ -4134,13 +4403,35 @@ export async function readSessionAgenda(
         left.startsAt.getTime() - right.startsAt.getTime() ||
         left.id.localeCompare(right.id),
     );
-    const roomRows = await tx.room.findMany({
-      orderBy: { name: "asc" },
-      select: { id: true, name: true },
-    });
-    const calendar = await tx.schoolCalendarDay.findMany();
-    const tutoringPauses = await pauseRanges(tx);
-    const refreshSchedules = await readSessionRefreshSchedules(tx);
+    const [roomRows, calendar, tutoringPauses, refreshSchedules] = await Promise.all([
+      tx.room.findMany({
+        orderBy: { name: "asc" },
+        select: { id: true, name: true },
+      }),
+      tx.schoolCalendarDay.findMany(),
+      pauseRanges(tx),
+      readSessionRefreshSchedules(tx),
+    ]);
+    const roomNameById = new Map(roomRows.map((room) => [room.id, room.name]));
+    const calendarSnapshot = createSchoolCalendarSnapshot(calendar);
+    const rowById = new Map(rows.map((row) => [row.id, row]));
+    const plansWithPendingMoveBlocker = new Set<string>();
+    for (const req of requests) {
+      if (
+        req.kind !== "EXTRA" &&
+        (req.status === "PENDING" || req.status === "SPLIT_REQUESTED")
+      ) {
+        plansWithPendingMoveBlocker.add(req.planId);
+      }
+    }
+    const tuteeNameById = new Map<string, string>();
+    for (const item of rows) {
+      for (const person of item.plan.participants) {
+        if (!tuteeNameById.has(person.tuteeId)) {
+          tuteeNameById.set(person.tuteeId, person.tutee.englishName);
+        }
+      }
+    }
     // Read execution only for the bounded agenda results. Published actors and
     // roster keys remain the evidence used to match consent and personal access.
     const liveRows = rows.filter((row) => !row.sessions.length);
@@ -4187,9 +4478,6 @@ export async function readSessionAgenda(
     const currentPairingDetails = new Map<string, PairingScheduleDetail>(
       currentPairings.map(({ id, ...detail }) => [id, detail]),
     );
-    const agendaCalendarSnapshot = options.includeRecurringSchedule
-      ? createSchoolCalendarSnapshot(calendar)
-      : null;
     const agendaDateTimeParser = options.includeRecurringSchedule
       ? createProgramDateTimeParser()
       : null;
@@ -4209,6 +4497,7 @@ export async function readSessionAgenda(
     const ownedSources = (plan: Pick<Plan, "participants">) => plan.participants
       .filter((person) => currentStudents.has(executingStudent.get(person.id) ?? person.tuteeId))
       .map((person) => person.tuteeId);
+    const planCurrentCache = new Map<string, boolean>();
     const cohorts = [];
     for (const row of rows) {
       if (row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now))) continue;
@@ -4217,16 +4506,23 @@ export async function readSessionAgenda(
         row,
         role,
         rowContext,
-        roomRows,
-        calendar,
+        roomNameById,
+        calendarSnapshot,
         now,
         false,
         tutoringPauses,
         options.includeRecurringSchedule ? null : undefined,
         options.includeRecurringSchedule ? null : undefined,
       );
-      if (projectedRows.some((projected) => projected.canArrangeException) && !(await sourceIsCurrent(tx, row.plan, false, undefined, true))) {
-        for (const projected of projectedRows) { projected.canArrangeException = false; projected.unavailable = true; }
+      if (projectedRows.some((projected) => projected.canArrangeException)) {
+        let isCurrent = planCurrentCache.get(row.planId);
+        if (isCurrent === undefined) {
+          isCurrent = await sourceIsCurrent(tx, row.plan, false, undefined, true);
+          planCurrentCache.set(row.planId, isCurrent);
+        }
+        if (!isCurrent) {
+          for (const projected of projectedRows) { projected.canArrangeException = false; projected.unavailable = true; }
+        }
       }
       const execution = executionByPlan.get(row.planId);
       if (execution && !row.sessions.length) {
@@ -4252,28 +4548,22 @@ export async function readSessionAgenda(
           projected.recurringSchedule = projected.primaryPairingId
             ? recurringSchedules.get(projected.primaryPairingId) ?? null
             : null;
-          const hasPendingMoveBlocker = requests.some(
-            (req) =>
-              req.planId === row.planId &&
-              req.kind !== "EXTRA" &&
-              (req.status === "PENDING" || req.status === "SPLIT_REQUESTED"),
-          );
+          const hasPendingMoveBlocker = plansWithPendingMoveBlocker.has(row.planId);
           if (
             role === "tutor" &&
             !projected.tutoringPaused &&
             !projected.unavailable &&
             !hasPendingMoveBlocker &&
             projected.primaryPairingId &&
-            agendaCalendarSnapshot &&
             agendaDateTimeParser
           ) {
             const move = resolveNewScheduleMove(
               row,
               currentPairingDetails.get(projected.primaryPairingId),
-              agendaCalendarSnapshot,
+              calendarSnapshot,
               tutoringPauses,
               refreshSchedules,
-              roomRows,
+              roomNameById,
               now,
               agendaDateTimeParser,
             );
@@ -4291,21 +4581,43 @@ export async function readSessionAgenda(
         }
       cohorts.push(...projectedRows);
     }
+    const explicitOfferIds = new Set<string>();
+    const unpausedOfferIds: string[] = [];
+    for (const request of requests) {
+      const offer = request.offers.find((row) => row.id === request.currentOfferId);
+      if (!offer) continue;
+      if (isRegularTutoringPaused(offer.date, tutoringPauses)) {
+        explicitOfferIds.add(offer.id);
+      } else {
+        unpausedOfferIds.push(offer.id);
+      }
+    }
+    if (unpausedOfferIds.length) {
+      const explicitNotices = await tx.sessionNotice.findMany({
+        where: {
+          offerId: { in: unpausedOfferIds },
+          attemptStartedAt: { not: null },
+          context: { path: ["requiresExplicitAcceptance"], equals: true },
+        },
+        select: { offerId: true },
+        distinct: ["offerId"],
+      });
+      for (const row of explicitNotices) {
+        if (row.offerId) explicitOfferIds.add(row.offerId);
+      }
+    }
     const projected = [];
     for (const request of requests) {
-      const source = rows.find((row) => row.id === request.cohortId);
-      const target = request.offers.find((row) => row.id === request.currentOfferId);
+      const source = rowById.get(request.cohortId);
+      const offer = request.offers.find((row) => row.id === request.currentOfferId);
       if (source && (source.refreshSuppressed || sessionRefreshSuppressed(source, refreshSchedules.get(source.plan.termId), now)) ||
-        target && sessionExceedsRefresh(target, refreshSchedules.get(request.plan.termId))) continue;
+        offer && sessionExceedsRefresh(offer, refreshSchedules.get(request.plan.termId))) continue;
       const requestOwned = role === "tutee" ? ownedSources(request.plan) : owned;
       if (
         role === "tutee" &&
         !ids(request.participantIds).some((id) => requestOwned.includes(id))
       )
         continue;
-      const offer = request.offers.find(
-        (row) => row.id === request.currentOfferId,
-      );
       const responseName = (response: Request["offers"][number]["responses"][number]) => {
         const pin = response.state === "PENDING" ? executionByResponse.get(response.id) : undefined;
         if (pin) {
@@ -4363,11 +4675,10 @@ export async function readSessionAgenda(
               startsAt: offer.startsAt,
               endsAt: offer.endsAt,
               cutoffAt: offer.cutoffAt,
-              ...(await offerRequiresExplicitAgreement(tx, offer) ? { requiresExplicitAcceptance: true } : {}),
+              ...(explicitOfferIds.has(offer.id) ? { requiresExplicitAcceptance: true } : {}),
               responses,
               myResponse,
-              schoolClosed: !resolvePlanningTimetableDay(offer.date, calendar)
-                .isSchoolDay,
+              schoolClosed: !calendarSnapshot.resolve(offer.date).isSchoolDay,
               canReject:
                 myResponse?.state === "PENDING" &&
                 (request.scope === "ONE" ||
@@ -4385,7 +4696,12 @@ export async function readSessionAgenda(
       });
     }
     const notices = await tx.sessionNotice.findMany({
-      where: { recipientUserId: actor.id },
+      where: options.compactNotices
+        ? {
+            recipientUserId: actor.id,
+            OR: [{ status: { not: "SENT" } }, { event: "deadline_missed" }],
+          }
+        : { recipientUserId: actor.id },
       orderBy: { createdAt: "desc" },
       take: 50,
       select: {
@@ -4403,7 +4719,7 @@ export async function readSessionAgenda(
     // returned by this reader. Newest work is bounded without claiming a total.
     const visibleSuggestions = [];
     for (const suggestion of suggestions) {
-      const source = rows.find((row) => row.id === suggestion.cohortId);
+      const source = rowById.get(suggestion.cohortId);
       if (source?.refreshSuppressed || source && sessionRefreshSuppressed(source, refreshSchedules.get(source.plan.termId), now)) continue;
       const sourcePlan = source?.plan;
       if (role === "tutor" || sourcePlan && ownedSources(sourcePlan).includes(suggestion.tuteeId)) visibleSuggestions.push(suggestion);
@@ -4411,6 +4727,12 @@ export async function readSessionAgenda(
     const backlogPage: { attendanceBacklogHasMore?: boolean } = {
       attendanceBacklogHasMore: backlogRows.length > 300,
     };
+    const visibleCalendarDays = options.activeCalendarOnly
+      ? calendar.filter(
+          (day: { date: string; active?: boolean }) =>
+            day.active !== false && day.date >= publication.start,
+        )
+      : calendar;
     return {
       ...backlogPage,
       timeZone: publication.timeZone,
@@ -4431,7 +4753,7 @@ export async function readSessionAgenda(
       ...(tutoringPauses.length ? {
         tutoringPauses: tutoringPauses.map(({ date, endDate, schedulingEffect, active }) => ({ date, endDate, schedulingEffect, active })),
       } : {}),
-      schoolCalendarDays: calendar.map(
+      schoolCalendarDays: visibleCalendarDays.map(
         (day: {
           date: string;
           isSchoolDay: boolean;
@@ -4456,11 +4778,7 @@ export async function readSessionAgenda(
         roomId: row.roomId,
         online: row.online,
         version: row.version,
-        tuteeName:
-          rows
-            .flatMap((item) => item.plan.participants)
-            .find((person) => person.tuteeId === row.tuteeId)?.tutee
-            .englishName ?? "Tutee",
+        tuteeName: tuteeNameById.get(row.tuteeId) ?? "Tutee",
       })),
       notices: notices.map((row) => ({
         ...row,
@@ -5706,6 +6024,7 @@ export async function applyNewSessionSchedule(
         tutoringPauses,
         refreshSchedules,
       };
+      const roomNameById = new Map(rooms.map((room) => [room.id, room.name]));
       const move = resolveNewScheduleMove(
         {
           ...cohort,
@@ -5715,7 +6034,7 @@ export async function applyNewSessionSchedule(
         computation.calendar,
         tutoringPauses,
         refreshSchedules,
-        rooms,
+        roomNameById,
         now,
         computation.parseDateTime,
       );
@@ -5725,8 +6044,9 @@ export async function applyNewSessionSchedule(
           "CONFLICT",
         );
 
-      // Validate time, term, refresh cutoff, and participant overlaps first so
-      // participant conflicts surface directly rather than as room shortages.
+      // Validate time, term, refresh cutoff, and participant overlaps once and
+      // capture the conflict snapshot so candidate rooms scan in memory in O(1) DB queries.
+      const snapshotRef: { current?: ValidationConflictSnapshot } = {};
       await validateTarget(
         tx,
         cohort.plan,
@@ -5746,6 +6066,7 @@ export async function applyNewSessionSchedule(
         undefined,
         "RESCHEDULE",
         false,
+        snapshotRef,
       );
 
       // Resolve non-binding physical room only when the new recurring slot uses a
@@ -5757,33 +6078,11 @@ export async function applyNewSessionSchedule(
           ...rooms.filter((room) => room.id === move.roomId),
           ...rooms.filter((room) => room.id !== move.roomId),
         ];
+        const conflictSnapshot = snapshotRef.current!;
         for (const room of candidates) {
-          try {
-            await validateTarget(
-              tx,
-              cohort.plan,
-              {
-                date: move.date,
-                startMin: move.startMin,
-                roomId: room.id,
-                online: false,
-              },
-              people,
-              cohort,
-              "ALL",
-              undefined,
-              now,
-              computation,
-              false,
-              undefined,
-              "RESCHEDULE",
-              true,
-            );
+          if (!candidateRoomHasConflict(conflictSnapshot, room.id)) {
             resolvedRoomId = room.id;
             break;
-          } catch (error) {
-            if (!(error instanceof TRPCError) || error.code !== "CONFLICT")
-              throw error;
           }
         }
       }

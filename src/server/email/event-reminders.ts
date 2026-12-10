@@ -184,8 +184,13 @@ async function datedOccurrence(
   sourceId: string,
   startsAt: Date,
   timeZone: string,
+  readOnly = false,
 ): Promise<Occurrence | null> {
-  const cohort = await readCurrentSessionReminderCohort(client, sourceId);
+  const cohort = await readCurrentSessionReminderCohort(
+    client,
+    sourceId,
+    readOnly ? { readOnly: true } : undefined,
+  );
   if (
     cohort?.startsAt.getTime() !== startsAt.getTime() ||
     cohort.plan.timeZone !== timeZone
@@ -354,6 +359,7 @@ async function occurrence(
   sourceId: string,
   startsAt: Date,
   timeZone: string,
+  readOnly = false,
 ): Promise<Occurrence | null> {
   if (kind === "interview" || kind === "meeting") {
     const features = await getFeatures(client);
@@ -428,7 +434,7 @@ async function occurrence(
   }
   if (!(await tutoringAllowed(client, startsAt, timeZone, kind === "tutoring_cohort"))) return null;
   if (kind === "tutoring_cohort")
-    return datedOccurrence(client, sourceId, startsAt, timeZone);
+    return datedOccurrence(client, sourceId, startsAt, timeZone, readOnly);
   const pairings = await client.pairing.findMany({
     where: { AND: [
       kind === "tutoring_group" ? { groupId: sourceId } : { id: sourceId, groupId: null },
@@ -652,7 +658,14 @@ async function enqueueOccurrence(
     reminderIsDue(startsAt, lead, now),
   );
   if (!due.length) return 0;
-  const current = await occurrence(client, kind, sourceId, startsAt, timeZone);
+  const current = await occurrence(
+    client,
+    kind,
+    sourceId,
+    startsAt,
+    timeZone,
+    true,
+  );
   if (!current) return 0;
   let cursor: string | undefined;
   let queued = 0;
@@ -700,40 +713,44 @@ async function enqueueOccurrence(
           availableAt: now,
         }));
       });
-      if (deliveries.length)
-        queued += (
-          await client.emailDelivery.createMany({
-            data: deliveries,
-            skipDuplicates: true,
-          })
-        ).count;
-      for (const delivery of deliveries) {
-        // Refresh obsolete unsent snapshots at the same occurrence, but never
-        // mutate a leased/in-flight or accepted message and never resend SENT.
-        queued += (
-          await client.emailDelivery.updateMany({
-            where: {
-              reminderKey: delivery.reminderKey,
-              status: { in: ["PENDING", "SKIPPED"] },
-              leaseUntil: null,
-              NOT: {
-                context: {
-                  path: ["fingerprint"],
-                  equals: delivery.context.fingerprint,
+      const createdCount = deliveries.length
+        ? (
+            await client.emailDelivery.createMany({
+              data: deliveries,
+              skipDuplicates: true,
+            })
+          ).count
+        : 0;
+      queued += createdCount;
+      if (createdCount < deliveries.length) {
+        for (const delivery of deliveries) {
+          // Refresh obsolete unsent snapshots at the same occurrence, but never
+          // mutate a leased/in-flight or accepted message and never resend SENT.
+          queued += (
+            await client.emailDelivery.updateMany({
+              where: {
+                reminderKey: delivery.reminderKey,
+                status: { in: ["PENDING", "SKIPPED"] },
+                leaseUntil: null,
+                NOT: {
+                  context: {
+                    path: ["fingerprint"],
+                    equals: delivery.context.fingerprint,
+                  },
                 },
               },
-            },
-            data: {
-              context: delivery.context,
-              destination: delivery.destination,
-              status: "PENDING",
-              completedAt: null,
-              availableAt: now,
-              attempts: 0,
-              lastError: null,
-            },
-          })
-        ).count;
+              data: {
+                context: delivery.context,
+                destination: delivery.destination,
+                status: "PENDING",
+                completedAt: null,
+                availableAt: now,
+                attempts: 0,
+                lastError: null,
+              },
+            })
+          ).count;
+        }
       }
     }
     cursor = users.length === PAGE_SIZE ? users.at(-1)!.id : undefined;
@@ -828,23 +845,49 @@ export async function queueEventReminders(
       cohorts.length === PAGE_SIZE ? cohorts.at(-1)!.id : undefined;
   } while (cohortCursor);
   // Enumerate only local dates touching either due window, including midnight/DST.
+  const wallMinute = (instant: Date) => {
+    const wall = programDateTimeInput(instant, timeZone);
+    return Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16));
+  };
+  const dateStartMinRanges = (date: string) => {
+    const pad = 90; // Covers DST transitions without skipping any due slot.
+    const ranges: { gte: number; lte: number }[] = [];
+    for (const range of windows) {
+      const startDate = programDateKey(range.gte, timeZone);
+      const endDate = programDateKey(range.lte, timeZone);
+      if (date < startDate || date > endDate) continue;
+      const gte = date === startDate ? Math.max(0, wallMinute(range.gte) - pad) : 0;
+      const lte = date === endDate ? Math.min(1439, wallMinute(range.lte) + pad) : 1439;
+      if (gte <= lte) ranges.push({ gte, lte });
+      else {
+        // DST fall-back can wrap wall-clock minutes backwards within a single date.
+        ranges.push({ gte: 0, lte: 1439 });
+      }
+    }
+    return ranges;
+  };
   const dates = new Set<string>();
   for (const range of windows) {
     dates.add(programDateKey(range.gte, timeZone));
     dates.add(programDateKey(range.lte, timeZone));
   }
   const seen = new Set<string>();
+  let supersededIds: string[] | undefined;
   for (const date of dates) {
     const weekday = (await schoolDay(client, date)).effectiveTimetableWeekday;
     if (weekday === null) continue;
+    const minRanges = dateStartMinRanges(date);
+    if (!minRanges.length) continue;
+    supersededIds ??= await supersededPairingIds(client);
     let cursor: string | undefined;
     do {
       const rows = await client.pairing.findMany({
         where: {
-          id: { notIn: await supersededPairingIds(client) },
+          id: { notIn: supersededIds },
           scheduleConfirmed: true,
           term: { active: true },
           dayOfWeek: weekday,
+          OR: minRanges.map((range) => ({ startMin: range })),
         },
         select: { id: true, groupId: true, startMin: true },
         orderBy: { id: "asc" },

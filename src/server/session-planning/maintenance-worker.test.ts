@@ -38,7 +38,13 @@ it("invokes the blocking sweep immediately and every 30s even when publication c
   ownedInterval = state.sessionPlanningWorker;
   await vi.advanceTimersByTimeAsync(0);
   expect(calls.publication).toHaveBeenCalledTimes(1);
+  expect(calls.publication).toHaveBeenLastCalledWith(expect.anything(), undefined, {
+    skipLocksWhenClean: true,
+  });
   expect(calls.sweep).toHaveBeenCalledTimes(1);
+  expect(calls.sweep).toHaveBeenLastCalledWith(expect.anything(), undefined, {
+    onlyDueOrDirty: true,
+  });
   expect(calls.notices).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(29_999);
   expect(calls.sweep).toHaveBeenCalledTimes(1);

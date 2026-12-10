@@ -310,6 +310,7 @@ export async function remindUpcomingSchoolCalendar(
     orderBy: { date: "asc" },
   });
   for (const candidate of rows) {
+    if (!schoolCalendarReminderDue(candidate.date, now, timeZone)) continue;
     await inTransaction(db, async (tx) => {
       await lockEntity(tx, `school-calendar:${candidate.date}`);
       const source = await tx.schoolCalendarDay.findUnique({

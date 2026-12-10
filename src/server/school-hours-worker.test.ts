@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 const domain = vi.hoisted(() => ({
-  sweep: vi.fn<() => Promise<{ generated: boolean }>>(),
+  sweep: vi.fn<() => Promise<{ generated: boolean; blocked?: string }>>(),
 }));
 vi.mock("~/server/db", () => ({ db: { synthetic: true } }));
 vi.mock("./school-hours", () => ({ sweepSchoolHours: domain.sweep }));
@@ -106,6 +106,24 @@ it("contains sweep errors, logs safe metadata and recovers on the next tick", as
     "[school-hours] Issue sweep failed; check database and reporting configuration.",
     expect.objectContaining({ name: "Error", code: "P1001" }),
   );
+
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(domain.sweep).toHaveBeenCalledTimes(2);
+});
+
+it("backs off for 10 minutes when sweepSchoolHours returns a blocked result", async () => {
+  vi.useFakeTimers();
+  domain.sweep
+    .mockReset()
+    .mockResolvedValueOnce({ generated: false, blocked: "UNRECORDED_SESSIONS" })
+    .mockResolvedValue({ generated: false });
+
+  startSchoolHoursWorker();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+  await vi.advanceTimersByTimeAsync(9 * 60_000);
+  expect(domain.sweep).toHaveBeenCalledTimes(1);
 
   await vi.advanceTimersByTimeAsync(60_000);
   expect(domain.sweep).toHaveBeenCalledTimes(2);

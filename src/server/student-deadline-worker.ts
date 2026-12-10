@@ -11,25 +11,49 @@ const state = globalThis as typeof globalThis & {
   studentDeadlineActiveTick?: Promise<void>;
 };
 
+const RECONCILE_CONTINUATIONS_INTERVAL_MS = 15 * 60_000;
+const PRUNE_CONFIRMATIONS_INTERVAL_MS = 15 * 60_000;
+
 /** One lightweight worker per process; database locks make multiple instances safe. */
 export function startStudentDeadlineWorker() {
   if (state.studentDeadlineWorker) return;
   state.studentDeadlineShutdown = false;
   let running = false;
+  let nextReconcileAt = 0;
+  let nextPruneAt = 0;
   const run = async () => {
     if (running || state.studentDeadlineShutdown) return;
     running = true;
-    const tasks: readonly [string, () => Promise<unknown>][] = [
+    const now = Date.now();
+    const tasks: readonly (readonly [string, () => Promise<unknown>])[] = [
       ["continuation-opening", () => settleActiveContinuationOpening(db)],
       ["expire-requests", () => expireStudentRequests(db)],
-      ["reconcile-continuations", () => reconcileStudentContinuations(db)],
-      [
-        "prune-confirmations",
-        () =>
-          db.studentActionConfirmation.deleteMany({
-            where: { expiresAt: { lt: new Date() } },
-          }),
-      ],
+      ...(now >= nextReconcileAt
+        ? ([
+            [
+              "reconcile-continuations",
+              async () => {
+                const res = await reconcileStudentContinuations(db);
+                nextReconcileAt = Date.now() + RECONCILE_CONTINUATIONS_INTERVAL_MS;
+                return res;
+              },
+            ],
+          ] as const)
+        : []),
+      ...(now >= nextPruneAt
+        ? ([
+            [
+              "prune-confirmations",
+              async () => {
+                const res = await db.studentActionConfirmation.deleteMany({
+                  where: { expiresAt: { lt: new Date() } },
+                });
+                nextPruneAt = Date.now() + PRUNE_CONFIRMATIONS_INTERVAL_MS;
+                return res;
+              },
+            ],
+          ] as const)
+        : []),
       [
         "deliver-signup-notices",
         () =>

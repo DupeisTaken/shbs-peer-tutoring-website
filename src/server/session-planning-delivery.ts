@@ -327,7 +327,7 @@ export function startSessionPlanningWorker() {
         // idempotent publisher is bounded in frequency; response timers still sweep every 30s.
         if (Date.now() >= nextPreparationAt) {
           try {
-            await ensureSessionPlanningWindow(db);
+            await ensureSessionPlanningWindow(db, undefined, { skipLocksWhenClean: true });
             nextPreparationAt = Date.now() + 15 * 60_000;
           } catch (error) {
             nextPreparationAt = Date.now() + 60_000;
@@ -340,7 +340,7 @@ export function startSessionPlanningWorker() {
         if (state.sessionPlanningShutdown) return;
         // Deadline/cutoff catch-up precedes admission, so expired offers never solicit consent.
         try {
-          await sweepSessionPlanning(db);
+          await sweepSessionPlanning(db, undefined, { onlyDueOrDirty: true });
         } catch (error) {
           console.error(
             "[session-planning] Deadline sweep failed; inspect database and request state.",

@@ -52,9 +52,13 @@ export function continuationOpeningDue(
     : null;
 }
 
-async function lockedTerm(tx: TransactionDb, termId: string) {
+async function lockedTerm(
+  tx: TransactionDb,
+  termId: string,
+  options?: { periodLocked?: boolean },
+) {
   // Take this barrier before participant/catalogue locks, matching refresh and window edits.
-  await lockEntity(tx, "program:period");
+  if (!options?.periodLocked) await lockEntity(tx, "program:period");
   await tx.$queryRaw`SELECT id FROM "Term" WHERE id = ${termId} FOR UPDATE`;
   return tx.term.findUniqueOrThrow({ where: { id: termId } });
 }
@@ -86,8 +90,9 @@ export async function settleContinuationOpening(
   tx: TransactionDb,
   termId: string,
   now?: Date,
+  options?: { periodLocked?: boolean },
 ): Promise<Term> {
-  const term = await lockedTerm(tx, termId);
+  const term = await lockedTerm(tx, termId, options);
   return settle(tx, term, now ?? new Date());
 }
 
@@ -143,13 +148,25 @@ export function newContinuationOpening(
 }
 
 /** Observation only; exact opening remains derivable after missed sweeps or restarts. */
-export async function settleActiveContinuationOpening(db: DomainDb) {
+export async function settleActiveContinuationOpening(
+  db: DomainDb,
+  now = new Date(),
+) {
+  // Cheap lock-free pre-check avoids taking the global program:period advisory
+  // lock and Term FOR UPDATE every minute once the active period is settled.
+  const current = await db.term.findFirst({
+    where: { active: true },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!current || !continuationOpeningDue(current, now)) return current;
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     const term = await tx.term.findFirst({
       where: { active: true },
       orderBy: { createdAt: "desc" },
     });
-    return term ? settleContinuationOpening(tx, term.id) : null;
+    return term
+      ? settleContinuationOpening(tx, term.id, now, { periodLocked: true })
+      : null;
   });
 }

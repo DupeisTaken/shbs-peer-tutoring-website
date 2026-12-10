@@ -1,7 +1,9 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { planningTimeInput } from "~/lib/session-planning";
 import {
   createTRPCRouter,
+  publicProcedure,
   protectedProcedure,
   activeTutorProcedure,
 } from "../trpc";
@@ -24,6 +26,10 @@ import {
   revokeSessionCalendarTokens,
 } from "~/server/session-planning-calendar";
 import { retrySessionNotice } from "~/server/session-planning-delivery";
+import {
+  readSchedulePollFingerprint,
+  schedulePollFingerprintInput,
+} from "~/server/session-planning/poll-fingerprint";
 
 const versioned = z.object({
   expectedVersion: z.number().int().positive(),
@@ -89,15 +95,45 @@ export const sessionPlanningRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       retrySessionNotice(ctx.db, input.noticeId, ctx.session.user.id),
     ),
+  // Runs full fail-closed account, verification, historyAccessRevision and role
+  // checks inside the single read-only SQL CTE so foreground schedule polling
+  // executes 1 SQL query instead of 4 per poll cycle.
+  pollFingerprint: publicProcedure
+    .input(schedulePollFingerprintInput)
+    .query(({ ctx, input }) => {
+      if (!ctx.session?.user) {
+        throw new TRPCError({ code: "UNAUTHORIZED" });
+      }
+      return readSchedulePollFingerprint(
+        ctx.db,
+        {
+          id: ctx.session.user.id,
+          tutorId: ctx.session.tutorId,
+          historyAccessRevision: ctx.session.historyAccessRevision,
+        },
+        input,
+      );
+    }),
   agenda: protectedProcedure
-    .input(z.object({ role: z.enum(["tutor", "tutee"]), includeRecurringSchedule: z.boolean().optional() }))
+    .input(
+      z.object({
+        role: z.enum(["tutor", "tutee"]),
+        includeRecurringSchedule: z.boolean().optional(),
+        compactNotices: z.boolean().optional(),
+        activeCalendarOnly: z.boolean().optional(),
+      }),
+    )
     .query(({ ctx, input }) =>
       readSessionAgenda(
         ctx.db,
         { id: ctx.session.user.id, tutorId: ctx.session.tutorId },
         input.role,
         undefined,
-        { includeRecurringSchedule: input.includeRecurringSchedule },
+        {
+          includeRecurringSchedule: input.includeRecurringSchedule,
+          compactNotices: input.compactNotices,
+          activeCalendarOnly: input.activeCalendarOnly,
+        },
       ),
     ),
   refreshSchedule: activeTutorProcedure.mutation(({ ctx }) =>
