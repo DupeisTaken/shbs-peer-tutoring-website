@@ -16,6 +16,7 @@ import {
   proposalTargets,
 } from "~/server/approvals";
 import { INTERVIEW_ADJUSTMENT_SOURCE_CONFLICT_MESSAGE } from "~/server/interview-adjustment-source";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const originalPanel = ["source-chair", "source-qualified", "source-member"];
 const repairedPanel = ["source-head", "source-qualified", "source-member"];
@@ -36,17 +37,7 @@ const caller = (id = "source-head") =>
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.create({
     data: {
       name: "Synthetic source quarter",

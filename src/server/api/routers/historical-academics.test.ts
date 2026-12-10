@@ -29,6 +29,7 @@ import {
   confirmEmailCode,
   completeRegistration,
 } from "~/server/auth/registration";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const roles = [
   "HEAD",
@@ -72,16 +73,7 @@ async function reset() {
     throw new Error(
       "Historical correction tests require isolated loopback shbs_shipping_test",
     );
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
 }
 beforeEach(async () => {
   await reset();

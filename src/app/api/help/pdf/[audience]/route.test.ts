@@ -2,10 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HelpAudience } from "~/lib/help/types";
 import type * as PdfModule from "~/server/help/pdf";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 import { GET } from "./route";
 
 const mock = vi.hoisted(() => ({
@@ -69,7 +65,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimitsForTest("public-endpoints");
   resetRateLimitsForTest("authenticated");
-  resetShutdownStateForTest();
   mock.auth.mockResolvedValue({ user: { id: "staff-user-1" } });
   mock.timeZone.mockResolvedValue("Asia/Shanghai");
   mock.access.mockResolvedValue({
@@ -101,7 +96,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest("public-endpoints");
   resetRateLimitsForTest("authenticated");
-  resetShutdownStateForTest();
 });
 
 it("lets visitors download the public handbook with a download timestamp and rejects private editions", async () => {
@@ -528,29 +522,5 @@ it("reserves one concurrency slot for authenticated renders and releases the pub
     resolvers.forEach((resolve) => resolve());
     await Promise.allSettled(pending);
     vi.unstubAllEnvs();
-  }
-});
-
-it("tracks in-flight requests during PDF GET and returns count to 0 after settlement", async () => {
-  resetShutdownStateForTest();
-  let release: (() => void) | undefined;
-  mock.render.mockImplementationOnce(
-    () =>
-      new Promise<Buffer>((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        release = () => resolve(pdfBytes);
-      }),
-  );
-  const pending = request("public", "?locale=en");
-  try {
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
   }
 });

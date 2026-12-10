@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import {
-  QueryClient,
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
@@ -25,6 +24,7 @@ import {
   SchoolDeparturePanel,
 } from "./school-departure";
 import { ProfileDialog } from "./profile-dialog";
+import { createTestQueryClient } from "~/test/query-client";
 
 const fixture = vi.hoisted(() => ({
   data: {
@@ -638,7 +638,7 @@ it("recovers accepted saves and queued proposals with read-only Retry refresh wi
 });
 
 it("conceals cached departure evidence on authoritative denial until retry succeeds", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   installSessionReadReceipts(client);
@@ -695,7 +695,7 @@ it("conceals cached departure evidence on authoritative denial until retry succe
 });
 
 it("reports active query GET failures through invalidateAndReport + settleRefreshes on a real QueryClient", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const okCalls = vi.fn().mockResolvedValue({ ok: true });

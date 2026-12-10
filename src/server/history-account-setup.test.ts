@@ -17,8 +17,10 @@ import {
   verifyHistoryAccount,
   completeHistoryAccount,
 } from "./history-account-setup";
-import { hashPassword, verifyPassword } from "./auth/password";
+import { verifyPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { resolveTutorLink } from "./auth/tutor-link";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const email = "alumni@example.test";
 const password = "History-test-password-206!";
@@ -56,16 +58,7 @@ beforeEach(async () => {
     url.pathname !== "/shbs_shipping_test"
   )
     throw new Error("Requires isolated shbs_shipping_test");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   actorId = `history-manager-${sequence++}`;
   vi.stubEnv("AUTH_URL", "https://history.example.test");
   mail.send.mockReset().mockResolvedValue(undefined);
@@ -77,7 +70,7 @@ beforeEach(async () => {
       role: "ADMIN",
       name: "Manager",
       emailVerifiedAt: new Date(),
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
     },
   });
   await db.term.create({
@@ -331,7 +324,7 @@ it.each(["primary", "secondary", "retired"])(
     const user = await db.user.create({
       data: {
         email: kind === "secondary" ? "primary@example.test" : email,
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         role: "STUDENT",
       },
     });

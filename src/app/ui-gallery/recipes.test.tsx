@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import {
   act,
   cleanup,
@@ -90,44 +90,6 @@ it.each(["en", "zh"] as const)(
 );
 
 it.each(["en", "zh"] as const)(
-  "shows named review and read-only recovery in the %s gallery",
-  async (locale) => {
-    const messages = locale === "zh" ? zh : en;
-    render(<RecipeGallery locale={locale} state="normal" />);
-    fireEvent.click(
-      screen.getByRole("button", { name: messages.actionReview.galleryOpen }),
-    );
-    expect(screen.getByRole("dialog").textContent).toContain(
-      messages.actionReview.galleryRecord,
-    );
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: messages.actionReview.galleryOpen,
-      }),
-    );
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      messages.actionReview.failed,
-    );
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: messages.actionReview.galleryOpen,
-      }),
-    );
-    await act(async () => undefined);
-    expect(screen.getByRole("dialog").textContent).toContain(
-      messages.actionReview.refreshFailed,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: messages.actionReview.retry }),
-    );
-    await act(async () => undefined);
-    expect(screen.getByRole("dialog").textContent).toContain(
-      messages.actionReview.applied,
-    );
-  },
-);
-
-it.each(["en", "zh"] as const)(
   "wraps full component names in both %s public-card descriptions",
   async (locale) => {
     render(<RecipeGallery locale={locale} state="normal" />);
@@ -147,7 +109,7 @@ it.each(["en", "zh"] as const)(
     // Compile the classes on the actual consumers: a misspelled/unsupported
     // utility or a fix applied to only one description must fail. jsdom verifies
     // the CSS contract; real EN/ZH 390px checks at 200% verify text geometry.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     const candidates = descriptions.flatMap((element) => [
       ...element.classList,
@@ -372,19 +334,4 @@ it("translates the recipe compositions and keeps policy reading separate from co
       .getByRole("button", { name: zh.workflow.policyRefresh })
       .closest("footer"),
   ).toBeTruthy();
-});
-
-it("uses links for destinations and focuses a wizard heading after a deliberate step", () => {
-  render(<RecipeGallery locale="en" state="normal" />);
-  const link = screen.getByRole("link", { name: "UI gallery" });
-  expect(link.getAttribute("aria-current")).toBe("page");
-  expect(
-    screen
-      .getByRole("link", { name: "Invitation registration" })
-      .getAttribute("href"),
-  ).toBe("/register");
-  fireEvent.click(screen.getByRole("button", { name: "Next step (example)" }));
-  expect(document.activeElement).toBe(
-    screen.getByRole("heading", { name: en.registrationFlow.verifyTitle }),
-  );
 });

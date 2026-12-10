@@ -3,6 +3,7 @@ import { planningWeeks } from "~/lib/session-planning";
 import { db } from "~/server/db";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { ensureSessionPlanningWindow, lockSessionPlanning } from ".";
 import { readSchedulingMaintenance } from "./maintenance";
 
@@ -132,11 +133,7 @@ const dependencies: Dependency[] = [
 
 beforeEach(async () => {
   // Same guarded, serial disposable-database contract as maintenance-workflows.
-  // Qualify the complete FK closure and never use CASCADE or disable triggers.
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public'
-      AND tablename <> '_prisma_migrations' ORDER BY tablename`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => 'public."' + tablename.replaceAll('"', '""') + '"').join(","));
+  await resetTestDatabase(db);
   await db.programSettings.create({ data: { timeZone: window.timeZone } });
   await db.person.create({ data: { id: id("person") } });
   await db.term.createMany({ data: [

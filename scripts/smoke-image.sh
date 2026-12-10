@@ -37,7 +37,7 @@ start_app() {
   node -e 'const fs=require("fs"); const r=JSON.parse(fs.readFileSync(process.argv[1]));if(r.result?.data?.json?.ok!==true)process.exit(1)' "$health_file"
 }
 start_app
-node --test scripts/test-runtime-branding.mjs scripts/test-tab-icon.mjs scripts/test-public-qr.mjs
+node --test scripts/test-runtime-branding.mjs scripts/test-tab-icon.mjs scripts/test-public-qr.mjs scripts/test-public-signup-urls.mjs
 # Running twice is deliberate: recovery must preserve the singleton HEAD and initial period.
 for attempt in 1 2; do
   # A bootstrap CLI must not import the application's AUTH_SECRET/config contract.
@@ -149,7 +149,7 @@ export ORG_NAME='Runtime School'
 export SUPPORT_EMAIL='support@example.test'
 export PROGRAM_TERM_LABEL='2026–27'
 start_app
-node --test scripts/test-runtime-branding.mjs scripts/test-tab-icon.mjs scripts/test-public-qr.mjs
+node --test scripts/test-runtime-branding.mjs scripts/test-tab-icon.mjs scripts/test-public-qr.mjs scripts/test-public-signup-urls.mjs
 docker exec -i "$name" node --input-type=module <<'JS'
 import pg from 'pg';
 const c = new pg.Client({ connectionString: process.env.DATABASE_URL });

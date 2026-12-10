@@ -14,6 +14,7 @@ import { createCaller } from "~/server/api/root";
 import { updateAccountProfile } from "~/server/account-profile";
 import { historicalAcademicSnapshot } from "~/server/historical-academics";
 import { legacyAcademicRecordId } from "~/lib/historical-academics";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const caller = (id = "profile-admin", role: Session["role"] = "ADMIN") =>
   createCaller({
@@ -44,16 +45,7 @@ beforeEach(async () => {
     throw new Error(
       "Profile tests require an explicitly isolated local test database",
     );
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   delivery.send.mockReset();
   await db.tutor.create({
     data: {

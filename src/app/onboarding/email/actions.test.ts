@@ -25,7 +25,8 @@ vi.mock("~/server/branding-metadata", () => ({ brandingMetadata: vi.fn() }));
 vi.mock("./onboarding-form", () => ({ OnboardingForm: () => null }));
 vi.mock("~/app/_components/floating-language-switcher", () => ({ FloatingLanguageSwitcher: () => null }));
 import { db } from "~/server/db";
-import { hashPassword, verifyPassword } from "~/server/auth/password";
+import { verifyPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { resetPassword } from "~/server/auth/password-reset";
 import { isSessionCurrent } from "~/server/auth/session-version";
 import { completeOnboardingAction } from "./actions";
@@ -49,7 +50,7 @@ beforeEach(async () => {
   resetShutdownStateForTest();
   await db.user.create({ data: {
     id, email: `${id}@example.test`, username: id, role: "VIEWER",
-    passwordHash: hashPassword(password), twoFactorEnabled: true,
+    passwordHash: hashPasswordForTest(password), twoFactorEnabled: true,
     emailVerifiedAt: null, mustChangePassword: true,
   } });
   mocks.session = { user: { id, email: `${id}@example.test` }, role: "VIEWER", tutorId: null, expires: "2099-01-01" };

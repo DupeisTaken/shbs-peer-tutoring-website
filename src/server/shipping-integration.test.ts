@@ -17,6 +17,7 @@ import { submitSurvey, confirmSurvey, surveyInput } from "./student-survey";
 import { prepareStudentAction } from "./student-workflow";
 import { requestEmailChange, confirmEmailChange } from "./auth/email-change";
 import { resolveTutorLink } from "./auth/tutor-link";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // These tests exercise the merged routers against PostgreSQL, not parallel branch mocks.
 const actor = (id: string, role: Session["role"] = "STUDENT", tutorId: string | null = null) =>
@@ -91,16 +92,7 @@ beforeEach(async () => {
     url.pathname !== "/shbs_shipping_test"
   )
     throw Error("Requires dedicated shipping test database");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   send.mockReset().mockResolvedValue(undefined);
   await db.user.createMany({
     data: [

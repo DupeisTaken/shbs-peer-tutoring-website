@@ -4,6 +4,7 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const ACTIVE_TERM = "avail-term-active";
 const PRIOR_TERM = "avail-term-prior";
@@ -42,16 +43,7 @@ const tutorCaller = () =>
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.createMany({
     data: [
       { id: PRIOR_TERM, name: "Prior", schoolYear: "26-27", quarter: "Q1" },

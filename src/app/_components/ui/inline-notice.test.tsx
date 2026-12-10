@@ -10,7 +10,7 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import { parse } from "postcss";
 import Link from "next/link";
 import { Button } from "./button";
@@ -134,7 +134,7 @@ it("compiles a nonzero message basis and bounded, locally wrapping controls", as
   const row = body.parentElement!;
   const require = createRequire(import.meta.url);
   const theme = readFileSync(require.resolve("tailwindcss/theme.css"), "utf8");
-  const compiler = await compile(`${theme}\n@tailwind utilities;`);
+  const compiler = await getCachedTailwindCompiler(`${theme}\n@tailwind utilities;`);
   const output = parse(
     compiler.build([
       ...new Set(

@@ -4,6 +4,7 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { lockUsernameNamespace } from "~/server/auth/username";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const submittedAt = new Date("2026-10-30T00:00:00Z");
 const caller = () =>
@@ -32,16 +33,7 @@ const edit = (
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((x) => '"' + x.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.createMany({
     data: [
       { id: "prior", name: "Prior", schoolYear: "26-27", quarter: "Q1" },

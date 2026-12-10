@@ -5,13 +5,14 @@ import {
   render as renderUI,
   screen,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TuteeOverview } from "./tutee-overview";
 import { TuteeNavigation } from "./navigation";
 import { StudentPortal } from "~/app/_components/student-portal";
 import { programDateKey } from "~/lib/program-time";
+import { createTestQueryClient } from "~/test/query-client";
 vi.mock("~/app/_components/session-agenda", () => ({
   // Preserve the child's heading contract while its query/interaction coverage
   // stays in session-agenda.test.tsx. The portal owns weekly arrangement headings.
@@ -41,7 +42,7 @@ vi.mock("next-intl", () => ({
 }));
 const render = (ui: ReactElement) =>
   renderUI(
-    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>,
+    <QueryClientProvider client={createTestQueryClient()}>{ui}</QueryClientProvider>,
   );
 vi.mock("~/app/_components/confirm-dialog", () => ({
   useDialog: () => ({ promptText: vi.fn(), dialog: null }),

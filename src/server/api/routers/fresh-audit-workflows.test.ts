@@ -8,9 +8,10 @@ import { db } from "~/server/db";
 import { finalizeDueOptOuts } from "~/server/discipline/removal";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { currentPolicy } from "~/server/policy-acceptance";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { lockEntity } from "~/server/transactions";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // These destructive fixtures run only against the operator-selected disposable test database.
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -41,16 +42,7 @@ const tutor = () => caller("TUTOR", userId);
 const head = () => caller("HEAD", headId);
 
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   priorTermId = (
     await db.term.create({
       data: {
@@ -541,7 +533,7 @@ const deletionPassword = "AuditDeletionPass123!";
 async function passwordForHead() {
   await db.user.update({
     where: { id: headId },
-    data: { passwordHash: hashPassword(deletionPassword) },
+    data: { passwordHash: hashPasswordForTest(deletionPassword) },
   });
 }
 

@@ -41,7 +41,8 @@ import {
   verifyStudentSignupIntent,
 } from "./student-signup-intents";
 import { consumeInvitationLogin, redeemAccountInvitation } from "./auth/account-invitations";
-import { hashPassword, verifyPassword } from "./auth/password";
+import { verifyPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { studentSignupLocalAnswers } from "./student-signup-answers";
 import { verifySignupCaptcha } from "./captcha";
 import { withSignupLease } from "./signup-admission";
@@ -49,6 +50,7 @@ import { studentRequestRows } from "./student-workflow";
 import { participantIdentity } from "./recovery/adapters/shared";
 import { recoveryHash, recoveryJson } from "./recovery/capture";
 import { consumeRecoveryWorkflowDraft, readRecoveryWorkflowDraft } from "./recovery/workflow-draft";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const email = "owner@example.test";
 const password = "Existing-password-268!";
@@ -95,7 +97,7 @@ it("uses the recipient's current preference on a resend without replacing it wit
     (await db.user.findUniqueOrThrow({ where: { id: user.id } })).emailLocale,
   ).toBe("en");
 });
-const credential = hashPassword(password);
+const credential = hashPasswordForTest(password);
 const termId = "signup-intents-term";
 const profile = { firstName: "Posted", lastName: "Identity", reviewed: true as const };
 let requestNumber = 0;
@@ -105,11 +107,7 @@ const anonymous = () => createCaller({ db, headers: headers(), session: null });
 beforeEach(async () => {
   // This suite owns synthetic data only in the serial shipping-test database.
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   fixtures.send.mockReset().mockResolvedValue(undefined);
   fixtures.verifyCaptcha.mockReset().mockResolvedValue("accepted");
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
@@ -789,7 +787,7 @@ it.each(["session", "alias", "ownership"] as const)("refuses completion after %s
   if (change === "session") {
     // PostgreSQL owns credential generations and discards manual version changes.
     // Rotate the actual password so the previously issued mailbox proof is stale.
-    const rotated = await db.user.update({ where: { id: user.id }, data: { passwordHash: hashPassword("Rotated-password-999!") } });
+    const rotated = await db.user.update({ where: { id: user.id }, data: { passwordHash: hashPasswordForTest("Rotated-password-999!") } });
     expect(rotated.sessionVersion).toBe(user.sessionVersion + 1);
   }
   if (change === "alias") await db.accountEmail.delete({ where: { email: alias } });

@@ -8,13 +8,14 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { getQueryKey } from "@trpc/react-query";
 import { api, type RouterOutputs } from "~/trpc/react";
 import en from "../../../messages/en.json";
 import { AuditEventDetails } from "./audit-event-details";
 import { TableDetails } from "./ui/summary-table";
+import { createTestQueryClient } from "~/test/query-client";
 
 type Detail = RouterOutputs["admin"]["auditLogDetail"];
 const remote = vi.hoisted(() => ({ load: vi.fn() }));
@@ -82,7 +83,7 @@ const open = () =>
 const retry = () =>
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 beforeEach(() => {
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
   });
   remote.load.mockReset();

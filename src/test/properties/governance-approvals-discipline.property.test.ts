@@ -1199,6 +1199,12 @@ describe("Cluster 3: Interviews, chair eligibility, ordering & panel/decision va
           const groupOf = (r: (typeof ordered)[number]) =>
             isOpenInterview(r) ? (r.isInvalid ? 1 : 0) : 2;
 
+          for (const r of ordered) {
+            expect(isOpenInterview(r)).toBe(
+              r.status === "PENDING" || r.status === "INTERVIEW",
+            );
+          }
+
           for (let i = 1; i < ordered.length; i++) {
             const a = ordered[i - 1];
             const b = ordered[i];

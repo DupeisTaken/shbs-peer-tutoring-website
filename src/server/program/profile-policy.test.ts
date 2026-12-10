@@ -8,6 +8,7 @@ import { ALL_GRADES, profilePolicySchema } from "~/lib/profile-policy";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { confirmAccountAcademics } from "~/server/academics";
 import { issueRegistrationCode, setEmailVerification, confirmEmailCode, completeRegistration } from "~/server/auth/registration";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const defaults = {
   requireLatinNames: true,
@@ -30,8 +31,7 @@ const caller = (role: Session["role"] = "STUDENT") =>
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") throw Error("Use isolated shbs_shipping_test");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   for (const role of ["HEAD", "ADMIN", "COORDINATOR", "STUDENT", "VIEWER"] as const)
     await db.user.create({ data: { emailVerifiedAt: new Date(), id: `policy-${role}`, role, name: role, email: `${role}@example.test`, username: role.toLowerCase() } });
   await db.term.create({ data: { id: "policy-term", active: true, schoolYear: "26-27", quarter: "Q1", name: "2026 Q1" } });

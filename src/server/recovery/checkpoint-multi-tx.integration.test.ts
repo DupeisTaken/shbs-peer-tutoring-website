@@ -5,6 +5,7 @@ import { databaseScope } from "~/server/db-scope";
 import { decideMembership } from "~/server/membership";
 import { approveQualification } from "~/server/qualifications";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import {
   applyRecoveryCheckpoint,
   applyRecoveryCheckpointFromOperator,
@@ -42,15 +43,7 @@ async function truncatePublicTables() {
     async (tx) => {
       await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '1s'");
       await tx.$executeRawUnsafe("SET LOCAL statement_timeout = '6s'");
-      const tables = await tx.$queryRaw<Array<{ tablename: string }>>`
-        SELECT tablename FROM pg_tables
-        WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
-      if (tables.length === 0) return;
-      await tx.$executeRawUnsafe(
-        `TRUNCATE ${tables
-          .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-          .join(",")} CASCADE`,
-      );
+      await resetTestDatabase(tx);
     },
     { maxWait: 1_000, timeout: 10_000 },
   );

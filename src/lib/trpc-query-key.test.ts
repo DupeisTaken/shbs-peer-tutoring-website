@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { createTRPCReact } from "@trpc/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppRouter } from "~/server/api/root";
@@ -7,6 +7,7 @@ import {
   trpcQueryKey,
   trpcRouterPredicate,
 } from "./trpc-query-key";
+import { createTestQueryClient } from "~/test/query-client";
 
 let activeQueryClient: QueryClient | null = null;
 
@@ -242,7 +243,7 @@ describe("trpcRouterPredicate", () => {
   });
 
   it("evicts all top-level and nested queries for the matched router from a real QueryClient without touching other entries", () => {
-    activeQueryClient = new QueryClient();
+    activeQueryClient = createTestQueryClient();
     const qc = activeQueryClient;
 
     qc.setQueryData(

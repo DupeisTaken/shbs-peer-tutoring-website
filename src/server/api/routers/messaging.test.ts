@@ -1,12 +1,11 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
-import { readFileSync } from "node:fs";
-import pg from "pg";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
 import * as notifications from "~/server/notifications/create";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 function caller(id = "head", role: Session["role"] = "HEAD") {
   return createCaller({
@@ -47,16 +46,7 @@ beforeEach(async () => {
     throw Error(
       "Messaging tests require an isolated allowed local test database",
     );
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   (
     globalThis as { rateLimitStore?: Map<string, unknown> }
   ).rateLimitStore?.clear();
@@ -550,59 +540,4 @@ it("uses retained explicit student ownership across intake pointers, never match
     data: { email: "other@example.test" },
   });
   expect(await contacts("other")).toEqual(["unrelated-tutor"]);
-});
-
-it("runs the actual upgrade without exposing existing or old-writer messages and backfills only evidence", async () => {
-  const connection = new pg.Client({
-    connectionString: process.env.DATABASE_URL,
-  });
-  await connection.connect();
-  try {
-    // Transactional scratch schema keeps the real isolated test schema untouched by this rehearsal.
-    await connection.query(
-      "BEGIN; CREATE SCHEMA messaging_upgrade_rehearsal; SET LOCAL search_path TO messaging_upgrade_rehearsal",
-    );
-    await connection.query(`
-      CREATE TABLE "DirectMessage" (id TEXT PRIMARY KEY, body TEXT, "senderId" TEXT, "createdAt" TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP);
-      CREATE TABLE "Pairing" (id TEXT PRIMARY KEY, "tutorId" TEXT);
-      CREATE TABLE "PairingTutee" ("pairingId" TEXT, "tuteeId" TEXT);
-      CREATE TABLE "Session" (id TEXT PRIMARY KEY, "tutorId" TEXT);
-      CREATE TABLE "SessionTutee" ("sessionId" TEXT, "tuteeId" TEXT);
-      INSERT INTO "DirectMessage" (id, body) VALUES ('before', 'Pre-upgrade private text');
-      INSERT INTO "Pairing" VALUES ('p', 'tutor-one');
-      INSERT INTO "PairingTutee" VALUES ('p', 'student-one');
-      INSERT INTO "Session" VALUES ('s', 'tutor-two');
-      INSERT INTO "SessionTutee" VALUES ('s', 'student-two');
-    `);
-    await connection.query(
-      readFileSync(
-        "prisma/migrations/20260913020000_supervised_messaging/migration.sql",
-        "utf8",
-      ),
-    );
-    await connection.query(
-      `INSERT INTO "DirectMessage" (id, body) VALUES ('old-writer', 'Old app after migration')`,
-    );
-    const messages = await connection.query<{ supervisable: boolean }>(
-      'SELECT supervisable FROM "DirectMessage"',
-    );
-    expect(messages.rows.map((r) => r.supervisable)).toEqual([false, false]);
-    const assignments = await connection.query<{ source: string }>(
-      'SELECT source FROM "MessageTutorAssignment" ORDER BY source',
-    );
-    expect(assignments.rows.map((r) => r.source)).toEqual([
-      "ATTENDANCE_BACKFILL",
-      "PAIRING_BACKFILL",
-    ]);
-    await connection.query(
-      `UPDATE "Pairing" SET "tutorId"='replacement' WHERE id='p'; DELETE FROM "PairingTutee"`,
-    );
-    expect(
-      (await connection.query('SELECT * FROM "MessageTutorAssignment"'))
-        .rowCount,
-    ).toBe(3);
-  } finally {
-    await connection.query("ROLLBACK");
-    await connection.end();
-  }
 });

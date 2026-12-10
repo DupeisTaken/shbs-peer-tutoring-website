@@ -8,6 +8,7 @@ import {
 } from "~/server/account-profile";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { personNameSchema } from "~/lib/person-name";
+import { resetTestDatabase } from "~/test/db-reset";
 const defaults = {
   requireLatinNames: true,
   requireLatinLegalNames: false,
@@ -30,16 +31,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw Error("Wrong database");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.create({
     data: { emailVerifiedAt: new Date(),
       id: "name-head",

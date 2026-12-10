@@ -11,10 +11,11 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { createCaller } from "../root";
 import { db } from "~/server/db";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { promoteEmail } from "~/server/auth/account-emails";
 import { lockAccountProfile } from "~/server/account-profile";
 import { recordCsv } from "~/lib/record-transfer";
+import { resetTestDatabase } from "~/test/db-reset";
 const password = "Synthetic-Head-Password-2026!";
 const caller = (id = "admin", role: Session["role"] = "ADMIN") =>
   createCaller({
@@ -126,16 +127,7 @@ beforeEach(async () => {
     url.pathname !== "/shbs_shipping_test"
   )
     throw new Error("Requires isolated shbs_shipping_test");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   mail.available.mockReturnValue(true);
   await db.user.createMany({
@@ -155,7 +147,7 @@ beforeEach(async () => {
       name: id,
       username: id,
       emailVerifiedAt: new Date(),
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
     })),
   });
   await db.term.create({

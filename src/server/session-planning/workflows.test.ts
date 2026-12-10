@@ -49,6 +49,7 @@ import {
   applyNewSessionSchedule,
 } from ".";
 import { createCaller } from "~/server/api/root";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const admin = { id: "planning-admin-user" };
@@ -146,16 +147,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   // All destructive fixtures require the explicitly isolated local test database guard above.
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((table) => '"' + table.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.programSettings.create({ data: { timeZone: "Asia/Shanghai" } });
   await db.term.create({
     data: {

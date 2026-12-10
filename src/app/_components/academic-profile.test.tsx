@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import {
@@ -181,7 +181,7 @@ it.each([
 
     // Exercise installed utilities and local containment. JSDOM does not
     // establish document scroll geometry; real-page verification covers that.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     stylesheet.textContent = compiler.build([
       ...fieldset.classList,

@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
 import { translationFixtureKey } from "~/test/translation-query-bindings";
 import { NextIntlClientProvider } from "next-intl";
@@ -23,6 +23,7 @@ import {
   translationBusinessInputs,
   translationIntentEnvelope,
 } from "~/lib/translation-intent";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   hidden: false,
@@ -248,7 +249,7 @@ vi.mock("./markdown", () => ({
 }));
 beforeEach(() => {
   window.sessionStorage.clear();
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   installSessionReadReceipts(queryClient);

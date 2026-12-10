@@ -3,11 +3,12 @@ import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { combinePersonRecords, previewPersonCombine } from "./person-combine";
 import { reviewedLoginRetirement } from "~/test/person-combine-fixture";
 import { linkTutorHistory, previewTutorHistory } from "./tutor-history";
 import { emptyUserFilters, matchesUserFilters } from "~/lib/user-filters";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const caller = () =>
   createCaller({
@@ -361,16 +362,7 @@ beforeEach(async () => {
     throw new Error(
       "Account directory tests require isolated local shbs_shipping_test",
     );
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.createMany({
     data: [
       {
@@ -672,7 +664,7 @@ it("uses historical visibility for a tutor-history-only account without granting
 
 it("keeps combined historical ownership under the surviving directory account", async () => {
   const password = "Directory-combine-review-493!";
-  const passwordHash = hashPassword(password);
+  const passwordHash = hashPasswordForTest(password);
   await db.user.update({
     where: { id: "directory-reviewer" },
     data: { passwordHash },

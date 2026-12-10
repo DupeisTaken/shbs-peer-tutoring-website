@@ -3,25 +3,23 @@ import { afterAll, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { db } from "./db";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { partitionPersonRecords, previewPersonPartition } from "./person-partition";
 import { beginAdmissionRecoveryCapture, finishAdmissionRecoveryCapture } from "./recovery/capture";
 import { applyAdmissionRecoveryFromOperator, inspectAdmissionRecovery } from "./recovery/admission";
 import { reconcileApplication } from "./tutors/application-status";
 import type { TransactionDb } from "./transactions";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Synthetic-partition-admission-460!";
-const passwordHash = hashPassword(password);
+const passwordHash = hashPasswordForTest(password);
 const reason = "Synthetic private separation evidence reviewed against original records";
 const tutorSource = (id: string) => ({ kind: "TUTOR" as const, id });
 
 /** Same isolated, serial fixture contract as the identity integration suites. */
 async function clearFixture() {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
 }
 
 beforeEach(async () => {

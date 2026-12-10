@@ -13,7 +13,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { hashPassword } from "./password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { hashCode } from "./registration";
 import {
   requestSecondaryEmail,
@@ -92,7 +92,7 @@ beforeEach(async () => {
         username: userId,
         name: "Original",
         role: "VIEWER",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
       {
@@ -361,7 +361,7 @@ it("failed verification delivery neither reserves the address nor occupies a pen
 it("two accounts can request one address but only one proof can claim it", async () => {
   await db.user.update({
     where: { id: headId },
-    data: { passwordHash: hashPassword(password) },
+    data: { passwordHash: hashPasswordForTest(password) },
   });
   const email = secondary();
   await requestSecondaryEmail(userId, email, password);

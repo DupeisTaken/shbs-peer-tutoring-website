@@ -22,7 +22,8 @@ import {
 } from "./registration";
 import * as codeHelpers from "./code";
 import { startViewerSignup, verifyViewerCode } from "./viewer-signup";
-import { hashPassword, verifyPassword } from "./password";
+import { verifyPassword } from "./password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import {
   deliverAccountInvitation,
   verifyAccountInvitation,
@@ -60,6 +61,7 @@ import {
 } from "~/server/request-invalidity";
 import * as transactions from "~/server/transactions";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const email = "recipient@example.test";
 const password = "Existing-password-268!";
@@ -89,16 +91,7 @@ beforeEach(async () => {
     url.pathname !== "/shbs_shipping_test"
   )
     throw Error("Dedicated local test database required");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   await db.user.create({
     data: {
@@ -107,7 +100,7 @@ beforeEach(async () => {
       role: "HEAD",
       name: "Head",
       emailVerifiedAt: new Date(),
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
     },
   });
 });
@@ -121,7 +114,7 @@ async function owner(extra = {}) {
       firstName: "Established",
       lastName: "Identity",
       role: "STUDENT",
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
       emailVerifiedAt: new Date(),
       ...extra,
     },
@@ -1877,7 +1870,7 @@ it("revokes preview and login after alias transfer or credential generation chan
   const invite = await staff();
   await db.user.update({
     where: { id: account.id },
-    data: { passwordHash: hashPassword("RotatedPassword123!") },
+    data: { passwordHash: hashPasswordForTest("RotatedPassword123!") },
   });
   await expect(inspectAccountInvitation(db, invite)).rejects.toMatchObject({
     code: "CONFLICT",
@@ -1895,7 +1888,7 @@ it("revokes preview and login after alias transfer or credential generation chan
     data: {
       email: alias,
       name: "Other Owner",
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
       emailVerifiedAt: new Date(),
     },
   });
@@ -1924,7 +1917,7 @@ it("rechecks credentials after waiting on the account lock", async () => {
     await gate;
     await tx.user.update({
       where: { id: account.id },
-      data: { passwordHash: hashPassword("ConcurrentNewPassword!") },
+      data: { passwordHash: hashPasswordForTest("ConcurrentNewPassword!") },
     });
   });
   await signal;

@@ -8,11 +8,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  QueryClient,
   QueryClientProvider,
   useMutation,
 } from "@tanstack/react-query";
 import { useConfirmationSubmission } from "./use-confirmation-submission";
+import { createTestQueryClient } from "~/test/query-client";
 
 afterEach(cleanup);
 it("uses actual mutation completion for repeated identical errors without observing pending props", async () => {
@@ -20,7 +20,7 @@ it("uses actual mutation completion for repeated identical errors without observ
   const write = vi.fn(async () => {
     throw failure;
   });
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { mutations: { retry: false } },
   });
   function Harness() {

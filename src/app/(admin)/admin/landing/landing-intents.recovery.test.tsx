@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../../../messages/en.json";
@@ -21,6 +21,7 @@ import {
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
 import { translationFixtureKey } from "~/test/translation-query-bindings";
 import type * as IntentClientModule from "~/lib/translation-intent-client";
+import { createTestQueryClient } from "~/test/query-client";
 
 function rpcQueryKey(scope: string, name: string, input?: unknown) {
   // Use the public tRPC key builder with the same procedure metadata exposed by
@@ -245,7 +246,7 @@ vi.mock("~/trpc/react", async () => {
 beforeEach(() => {
   window.sessionStorage.clear();
   window.localStorage.clear();
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity },
       mutations: { retry: false },

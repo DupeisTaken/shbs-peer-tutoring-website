@@ -6,13 +6,14 @@ import {
   render as renderUI,
   screen,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { LegacyParticipation } from "./legacy-participation";
+import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({ query: vi.fn(), mutate: vi.fn() }));
 const render = (ui: ReactElement) =>
   renderUI(
-    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>,
+    <QueryClientProvider client={createTestQueryClient()}>{ui}</QueryClientProvider>,
   );
 vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 vi.mock("~/trpc/react", () => ({

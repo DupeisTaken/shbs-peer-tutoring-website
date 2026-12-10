@@ -8,13 +8,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { TimeAvailability } from "./time-availability";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   client: null as QueryClient | null,
@@ -126,7 +127,7 @@ function mount(
   active = true,
   wrapInParent = false,
 ) {
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, refetchOnWindowFocus: false },
       mutations: { retry: false },

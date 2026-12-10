@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -122,6 +122,7 @@ vi.mock("~/trpc/react", async () => {
   };
 });
 import { AccountSettings } from "./account-settings";
+import { createTestQueryClient } from "~/test/query-client";
 
 beforeEach(() => {
   mocks.redirect.mockReset();
@@ -149,7 +150,7 @@ it("preserves an unsaved name draft and its original version when academic chang
   const ui = () => (
     <QueryClientProvider
       client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        createTestQueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
       <NextIntlClientProvider locale="en" messages={en}>
@@ -187,7 +188,7 @@ it.each([AccountSettings])(
     render(
       <QueryClientProvider
         client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          createTestQueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
         <NextIntlClientProvider locale="en" messages={en}>
@@ -240,7 +241,7 @@ it.each([AccountSettings])(
     render(
       <QueryClientProvider
         client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          createTestQueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
         <NextIntlClientProvider locale="en" messages={en}>
@@ -288,7 +289,7 @@ it.each([
     const { rerender } = render(
       <QueryClientProvider
         client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          createTestQueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
         <NextIntlClientProvider locale={locale} messages={messages}>
@@ -313,7 +314,7 @@ it.each([
     rerender(
       <QueryClientProvider
         client={
-          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+          createTestQueryClient({ defaultOptions: { queries: { retry: false } } })
         }
       >
         <NextIntlClientProvider locale={locale} messages={messages}>

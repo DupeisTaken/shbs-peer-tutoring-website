@@ -22,6 +22,7 @@ import { notifySchoolCalendarChange } from "~/server/school-calendar-notificatio
 import { saveSchoolCalendar } from "./school-calendar";
 import * as transactionHelpers from "~/server/transactions";
 import * as sessionPlanning from "~/server/session-planning";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const caller = (role: Session["role"] = "HEAD") =>
@@ -43,16 +44,7 @@ const mapping = {
   expectedVersion: 0,
 };
 beforeEach(async () => {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   for (const role of [
     "HEAD",
     "ADMIN",

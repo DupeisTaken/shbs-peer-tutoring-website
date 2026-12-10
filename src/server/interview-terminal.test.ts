@@ -6,6 +6,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { approveQualification } from "~/server/qualifications";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // The same authorized chair may resolve either side of an open tie. Once an
 // outcome is final, fresh optimistic tokens cannot authorize a second decision.
@@ -23,17 +24,7 @@ const caller = () =>
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.create({
     data: {
       id: "terminal-term",

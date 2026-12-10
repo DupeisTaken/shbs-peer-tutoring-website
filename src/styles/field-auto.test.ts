@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parse } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
@@ -58,7 +58,7 @@ async function compiledControls() {
       ["field-auto", "field-auto-bounded"].includes(node.params),
   );
   expect(utilities).toHaveLength(2);
-  const compiler = await compile(
+  const compiler = await getCachedTailwindCompiler(
     `${utilities.map((utility) => utility.toString()).join("\n")}\n@tailwind utilities;`,
   );
   return parse(

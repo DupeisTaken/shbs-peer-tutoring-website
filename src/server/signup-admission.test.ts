@@ -19,6 +19,7 @@ import { createCaller } from "./api/root";
 import { currentPolicy } from "./policy-acceptance";
 import { emailSender } from "./email/sender";
 import { hashCode } from "./auth/registration";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const headers = new Headers({ "x-signup-client-ip": "192.0.2.1" });
 const caller = () => createCaller({ db, headers, session: null });
@@ -26,16 +27,7 @@ const caller = () => createCaller({ db, headers, session: null });
 const send = vi.mocked(emailSender.send);
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   resetSignupBurstsForTest();
   send.mockReset().mockResolvedValue(undefined);

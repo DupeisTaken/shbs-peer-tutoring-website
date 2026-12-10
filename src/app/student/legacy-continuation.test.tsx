@@ -7,11 +7,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import messages from "../../../messages/en.json";
 import { LegacyContinuation } from "./legacy-continuation";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -153,7 +154,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 function mount() {
-  const cache = new QueryClient({
+  const cache = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const tree = () => (

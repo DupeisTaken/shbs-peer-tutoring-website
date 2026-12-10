@@ -9,6 +9,7 @@ import {
   schoolCalendarEmailEligible,
   schoolCalendarNotificationId,
 } from "./school-calendar-notifications";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // Guard at module evaluation: every fixture is synthetic and isolated from demo/production.
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -23,16 +24,7 @@ async function cleanup() {
   // Match person-combine.test.ts: the serialized isolated test database resets
   // complete fixtures; production retirement/deletion guards remain enabled.
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
 }
 beforeEach(async () => {
   await cleanup();

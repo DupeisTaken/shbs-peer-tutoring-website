@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactElement, ReactNode } from "react";
 import en from "../../../messages/en.json";
@@ -19,6 +19,7 @@ import TuteeRequestsPage from "../(admin)/admin/tutee-requests/page";
 import ReportsPage from "../(admin)/admin/history/page";
 import { StudentWithdrawals } from "../(admin)/admin/tutee-requests/student-withdrawals";
 import { ReadOnlyProvider } from "./read-only";
+import { createTestQueryClient } from "~/test/query-client";
 
 const remote = vi.hoisted(() => ({
   cards: vi.fn(),
@@ -236,7 +237,7 @@ const text = (
 ) => en.managementRecovery[key].replace("{section}", section);
 beforeEach(() => {
   vi.clearAllMocks();
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   remote.cards.mockResolvedValue([card]);

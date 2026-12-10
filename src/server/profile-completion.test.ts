@@ -7,6 +7,7 @@ vi.mock("~/server/rate-limit", () => ({ rateLimit: () => ({ ok: true }) }));
 
 import { createCaller } from "./api/root";
 import { db } from "./db";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const caller = (
   id: string,
@@ -24,16 +25,7 @@ beforeEach(async () => {
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") {
     throw Error("Profile completion tests require isolated shbs_shipping_test");
   }
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.create({
     data: {
       id: "term-current",

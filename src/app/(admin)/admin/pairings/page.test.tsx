@@ -9,10 +9,11 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import PairingsPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 
 type PairingRowOverride = {
   id: string;
@@ -213,7 +214,7 @@ afterEach(() => {
 });
 const mount = (locale: "en" | "zh") =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={createTestQueryClient()}>
       <NextIntlClientProvider
         locale={locale}
         messages={locale === "en" ? en : zh}
@@ -438,7 +439,7 @@ it("keeps an acknowledged warning cancellable when pairing reference data fails"
   );
   state.queryError = { message: "Reference refresh failed" };
   view.rerender(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={createTestQueryClient()}>
       <NextIntlClientProvider locale="en" messages={en}>
         <PairingsPage />
       </NextIntlClientProvider>
@@ -458,7 +459,7 @@ it("keeps an acknowledged warning cancellable when pairing reference data fails"
   expect(screen.queryByRole("dialog")).toBeNull();
   state.queryError = null;
   view.rerender(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={createTestQueryClient()}>
       <NextIntlClientProvider locale="en" messages={en}>
         <PairingsPage />
       </NextIntlClientProvider>
@@ -499,7 +500,7 @@ function revealSpy() {
 }
 it("reveals a shortage target only after authorized async data commits", () => {
   const scroll = revealSpy(),
-    client = new QueryClient();
+    client = createTestQueryClient();
   window.history.replaceState(null, "", "/admin/pairings#pairing");
   state.pendingRead = true;
   const page = render(arrivalPage(client));
@@ -523,7 +524,7 @@ it.each(["active", "pending", "needsRoom"] as const)(
       },
     ];
     window.history.replaceState(null, "", "/admin/pairings");
-    render(arrivalPage(new QueryClient()));
+    render(arrivalPage(createTestQueryClient()));
     fireEvent.click(
       screen.getByRole("button", {
         name: filter === "needsRoom" ? /Needs room/ : en.roomAllocation[filter],
@@ -545,7 +546,7 @@ it.each(["active", "pending", "needsRoom"] as const)(
 );
 it("does not resurrect a cancelled loading arrival or denied cached record", () => {
   const scroll = revealSpy(),
-    client = new QueryClient();
+    client = createTestQueryClient();
   window.history.replaceState(null, "", "/admin/pairings#pairing");
   state.pendingRead = true;
   const page = render(arrivalPage(client));
@@ -1174,7 +1175,7 @@ it.each(["active", "pending", "needsRoom"] as const)(
   "keeps a deliberate %s filter when an arrival is still waiting for its read",
   (filter) => {
     const scroll = revealSpy();
-    const client = new QueryClient();
+    const client = createTestQueryClient();
     state.rows = [
       {
         id: "pairing",
@@ -1203,7 +1204,7 @@ it.each(["active", "pending", "needsRoom"] as const)(
   "does not reapply an already revealed arrival after a user selects %s",
   (filter) => {
     const scroll = revealSpy();
-    const client = new QueryClient();
+    const client = createTestQueryClient();
     state.rows = [
       {
         id: "pairing",

@@ -10,10 +10,11 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import PairingsPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 type PairingOverride = {
   id: string;
   subject?: string;
@@ -221,7 +222,7 @@ afterEach(() => {
   state.setRoom.mockResolvedValue({ roomOutcome: "ASSIGNED" });
 });
 const element = (locale: "en" | "zh" = "en") => (
-  <QueryClientProvider client={new QueryClient()}>
+  <QueryClientProvider client={createTestQueryClient()}>
     <NextIntlClientProvider
       locale={locale}
       timeZone="UTC"

@@ -51,6 +51,7 @@ import {
 } from "./student-survey";
 import { VERIFICATION_WEEK_MS } from "./student-request-state";
 import { prepareStudentAction } from "./student-workflow";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const actor = (id = "delivery-admin", role: Session["role"] = "ADMIN") =>
   createCaller({
@@ -173,15 +174,7 @@ async function entered(promise: Promise<void>) {
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((table) => '"' + table.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   Object.assign(smtp.env, {
     NODE_ENV: "production",
     SMTP_HOST: "smtp.example.test",

@@ -1,6 +1,6 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import * as fc from "fast-check";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ZodError, type core } from "zod";
@@ -121,6 +121,7 @@ import {
   prototypeKeyArb,
   safeIdArb,
 } from "./helpers";
+import { createTestQueryClient } from "~/test/query-client";
 
 const NON_EN_LOCALES = ["zh", "es", "fr", "ja", "ko", "el", "de"] as const;
 const REGIONAL_NON_EN_LOCALES = [
@@ -1279,7 +1280,7 @@ describe("5. Clock-independent access-denial latch & read-receipt proof fencing 
   it("installSessionReadReceipts is strictly idempotent per QueryClient", () => {
     fc.assert(
       fc.property(fc.integer({ min: 1, max: 6 }), (repeatCount) => {
-        const client = new QueryClient({
+        const client = createTestQueryClient({
           defaultOptions: { queries: { retry: false } },
         });
         try {
@@ -1306,7 +1307,7 @@ describe("5. Clock-independent access-denial latch & read-receipt proof fencing 
         fc.oneof(fc.double(), fc.constant(Number.NaN)),
         fc.oneof(fc.double(), fc.constant(Number.NaN)),
         async (code, dataTs1, errTs1, dataTs2, errTs2) => {
-          const client = new QueryClient({
+          const client = createTestQueryClient({
             defaultOptions: { queries: { retry: false } },
           });
           installSessionReadReceipts(client);
@@ -1380,7 +1381,7 @@ describe("5. Clock-independent access-denial latch & read-receipt proof fencing 
           { minLength: 1, maxLength: 8 },
         ),
         async (steps) => {
-          let client = new QueryClient({
+          let client = createTestQueryClient({
             defaultOptions: { queries: { retry: false } },
           });
           installSessionReadReceipts(client);
@@ -1503,7 +1504,7 @@ describe("5. Clock-independent access-denial latch & read-receipt proof fencing 
                 expect(authority.denied).toBe(false);
               } else {
                 // swap-client resets cleanly to a fresh authority for the new QueryClient
-                client = new QueryClient({
+                client = createTestQueryClient({
                   defaultOptions: { queries: { retry: false } },
                 });
                 installSessionReadReceipts(client);

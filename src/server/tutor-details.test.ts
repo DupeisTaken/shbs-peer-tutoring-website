@@ -4,6 +4,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { currentPolicy } from "~/server/policy-acceptance";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // Deliberately stale session rank exercises the live-account authorization boundary.
 const caller = () =>
@@ -31,16 +32,7 @@ beforeEach(async () => {
     throw new Error(
       "Tutor detail tests require isolated local shbs_shipping_test",
     );
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.tutor.createMany({
     data: [
       { id: "detail-tutor", englishName: "Synthetic Tutor" },

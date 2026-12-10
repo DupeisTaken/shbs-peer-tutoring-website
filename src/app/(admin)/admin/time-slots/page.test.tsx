@@ -8,11 +8,12 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import TimeSlotsPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 
 const auditMutations = vi.hoisted(() => ({
   create: vi.fn(),
@@ -88,7 +89,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 function mount(locale: "en" | "zh", readOnly: boolean) {
-  const client = new QueryClient();
+  const client = createTestQueryClient();
   return render(
     <QueryClientProvider client={client}>
       <NextIntlClientProvider

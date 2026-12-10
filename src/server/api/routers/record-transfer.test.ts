@@ -10,6 +10,7 @@ import {
 } from "~/lib/record-transfer";
 import { previewTicket } from "~/server/record-transfer";
 import type { LegacySignupDeclineSnapshot } from "~/lib/legacy-signup-decline";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const roles = [
   "HEAD",
@@ -184,16 +185,7 @@ beforeEach(async () => {
     throw new Error(
       "Record transfer tests require isolated shbs_shipping_test",
     );
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: roles.map((role) => ({ emailVerifiedAt: new Date(),
       id: role,

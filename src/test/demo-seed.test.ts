@@ -7,6 +7,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "./database-guard";
 import { assertDemoDatabase } from "../../prisma/demo-support";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const environment: NodeJS.ProcessEnv = { ...process.env, SHBS_DEMO_SEED: "1" };
 assertIsolatedTestDatabase(environment.DATABASE_URL);
@@ -34,13 +35,7 @@ it("creates a repeatable demo from an empty migrated database and replays its as
   // CI supplies the complete migration chain on an isolated PostgreSQL service.
   // Empty its disposable fixture rows so the first seed cannot rely on another
   // test's catalogue, accounts, policy or prior example data.
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"',
-  ).join(",") + " CASCADE");
+  await resetTestDatabase(db);
   for (let pass = 1; pass <= 2; pass++) {
     const seeded = await runFixtureScript("prisma/seed.ts");
     // Keep the selective guard's deviation receipt visible when a new fixture

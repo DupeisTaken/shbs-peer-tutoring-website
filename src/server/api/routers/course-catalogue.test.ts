@@ -10,6 +10,7 @@ import {
 } from "~/server/qualifications";
 import { ApprovalQueued } from "~/server/approvals";
 import { qualificationOptions } from "~/server/qualification-applications";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const caller = (role: Session["role"] = "HEAD") =>
   createCaller({
@@ -33,16 +34,7 @@ beforeEach(async () => {
     url.pathname !== "/shbs_shipping_test"
   )
     throw Error("Catalogue tests require the isolated shipping test database");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: ["HEAD", "COORDINATOR", "VIEWER", "TUTOR"].map((role) => ({ emailVerifiedAt: new Date(),
       id: `catalogue-${role}`,

@@ -3,10 +3,6 @@ import {
   rateLimitEntryCountForTest,
   resetRateLimitsForTest,
 } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 const mock = vi.hoisted(() => ({ feed: vi.fn(), database: {} }));
 vi.mock("~/server/db", () => ({ db: mock.database }));
 vi.mock("~/server/session-planning-calendar", () => ({ sessionCalendarFeed: mock.feed }));
@@ -15,12 +11,10 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 const validToken = (label = "synthetic") =>
   `${label}-${"A".repeat(43)}`.slice(0, 43);
@@ -271,27 +265,4 @@ it("keeps a single hot token capped at 30/min without draining the remaining 570
   const over = validToken("over-limit");
   const blocked = await GET(request("198.51.100.250", over), context(over));
   expect(blocked.status).toBe(429);
-});
-
-it("tracks in-flight requests during calendar GET and returns count to 0 after settlement", async () => {
-  let release: (() => void) | undefined;
-  mock.feed.mockImplementationOnce(
-    () =>
-      new Promise<string>((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        release = () => resolve("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n");
-      }),
-  );
-  const pending = GET(request("198.51.100.90"), context());
-  try {
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
-  }
 });

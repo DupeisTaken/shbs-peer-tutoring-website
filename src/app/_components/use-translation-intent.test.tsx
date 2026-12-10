@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { Activity, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -22,6 +22,7 @@ import {
   type TranslationBusiness,
   type TranslationAuthorityProof,
 } from "./use-translation-intent";
+import { createTestQueryClient } from "~/test/query-client";
 
 const transport = vi.hoisted(() => ({ metadata: vi.fn() }));
 vi.mock("~/trpc/react", async () => {
@@ -65,7 +66,7 @@ beforeEach(() => {
       intentId: input.intentId,
     }),
   );
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
 });

@@ -4,6 +4,7 @@ import { db } from "~/server/db";
 import { approvalScope } from "~/server/db-scope";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { runAuditedMutation } from "./evidence";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 
@@ -25,17 +26,7 @@ type Change = {
 beforeEach(async () => {
   // The isolated suite resets all fixtures because recovery evidence is immutable;
   // never disable its retention triggers to clean up individual synthetic writes.
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
 });
 
 afterAll(() => db.$disconnect());

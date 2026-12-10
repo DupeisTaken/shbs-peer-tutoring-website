@@ -5,6 +5,7 @@ import { createCaller } from "./api/root";
 import { changeSchoolDeparture } from "./school-departure";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const head = "c194000000000000000000001";
@@ -35,16 +36,7 @@ const change = (
 });
 
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.tutor.create({
     data: {
       id: tutorId,
