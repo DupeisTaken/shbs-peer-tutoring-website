@@ -402,3 +402,325 @@ it("detaches current assignments across owned profiles but preserves past pairin
     (await db.tutee.findUniqueOrThrow({ where: { id: second.id } })).status,
   ).toBe("INACTIVE");
 });
+
+it.each(["GRADUATED", "TRANSFERRED"] as const)(
+  "%s keeps multi-tutor tutees ACTIVE when another eligible active-term tutor still serves them",
+  async (action) => {
+    const current = await db.term.findFirstOrThrow({ where: { active: true } });
+    const [activeTutor, rosterOnlyTutor, returnedTutor] = await Promise.all([
+      db.tutor.create({
+        data: { englishName: "Remaining Active Tutor", status: "ACTIVE" },
+      }),
+      db.tutor.create({
+        data: { englishName: "Roster Only Tutor", status: "ACTIVE" },
+      }),
+      db.tutor.create({
+        data: { englishName: "Returned Active Tutor", status: "ACTIVE" },
+      }),
+    ]);
+    await db.user.createMany({
+      data: [
+        {
+          role: "TUTOR",
+          tutorId: activeTutor.id,
+          email: "remaining-active@example.test",
+          emailVerifiedAt: new Date(),
+        },
+        {
+          id: "c194000000000000000000010",
+          role: "TUTOR",
+          tutorId: returnedTutor.id,
+          email: "returned-active@example.test",
+          emailVerifiedAt: new Date(),
+        },
+      ],
+    });
+    await db.schoolDeparture.create({
+      data: {
+        userId: "c194000000000000000000010",
+        reason: null,
+        revision: 2,
+        source: "HEAD",
+      },
+    });
+    const [onlyDeparting, withActiveUser, withRosterOnly, withReturned] =
+      await Promise.all([
+        db.tutee.create({
+          data: { englishName: "Single Tutor Tutee", status: "ACTIVE" },
+        }),
+        db.tutee.create({
+          data: { englishName: "Multi Tutor Tutee", status: "ACTIVE" },
+        }),
+        db.tutee.create({
+          data: { englishName: "Roster Tutor Tutee", status: "ACTIVE" },
+        }),
+        db.tutee.create({
+          data: { englishName: "Returned Tutor Tutee", status: "ACTIVE" },
+        }),
+      ]);
+    const departingPairing = await db.pairing.create({
+      data: {
+        tutorId,
+        termId: current.id,
+        subject: "Calculus",
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 960,
+        tutees: {
+          create: [
+            onlyDeparting.id,
+            withActiveUser.id,
+            withRosterOnly.id,
+            withReturned.id,
+          ].map((tuteeId) => ({ tuteeId })),
+        },
+      },
+    });
+    const survivingPairing = await db.pairing.create({
+      data: {
+        tutorId: activeTutor.id,
+        termId: current.id,
+        subject: "Physics",
+        dayOfWeek: 2,
+        startMin: 900,
+        endMin: 960,
+        tutees: { create: [{ tuteeId: withActiveUser.id }] },
+      },
+    });
+    await db.pairing.create({
+      data: {
+        tutorId: rosterOnlyTutor.id,
+        termId: current.id,
+        subject: "Chemistry",
+        dayOfWeek: 3,
+        startMin: 900,
+        endMin: 960,
+        tutees: { create: [{ tuteeId: withRosterOnly.id }] },
+      },
+    });
+    await db.pairing.create({
+      data: {
+        tutorId: returnedTutor.id,
+        termId: current.id,
+        subject: "Biology",
+        dayOfWeek: 4,
+        startMin: 900,
+        endMin: 960,
+        tutees: { create: [{ tuteeId: withReturned.id }] },
+      },
+    });
+
+    await changeSchoolDeparture(db, change(action), head);
+
+    expect(
+      await db.pairingTutee.count({ where: { pairingId: departingPairing.id } }),
+    ).toBe(0);
+    expect(
+      await db.pairingTutee.count({ where: { pairingId: survivingPairing.id } }),
+    ).toBe(1);
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: onlyDeparting.id } }))
+        .status,
+    ).toBe("PENDING");
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: withActiveUser.id } }))
+        .status,
+    ).toBe("ACTIVE");
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: withRosterOnly.id } }))
+        .status,
+    ).toBe("ACTIVE");
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: withReturned.id } }))
+        .status,
+    ).toBe("ACTIVE");
+  },
+);
+
+it("requeues tutees to PENDING when their only other pairing is inactive-term, superseded, or with an ineligible tutor", async () => {
+  const current = await db.term.findFirstOrThrow({ where: { active: true } });
+  const past = await db.term.create({
+    data: { schoolYear: "25-26", quarter: "Q4", name: "Past", active: false },
+  });
+  const [
+    pastTermTutor,
+    inactiveTutor,
+    revokedTutor,
+    suspendedTutor,
+    retiredTutor,
+    voidedTutor,
+    departedUserTutor,
+    supersededSourceTutor,
+    supersededTargetTutor,
+  ] = await Promise.all([
+    db.tutor.create({ data: { englishName: "Past Term Tutor", status: "ACTIVE" } }),
+    db.tutor.create({ data: { englishName: "Inactive Tutor", status: "OPTED_OUT" } }),
+    db.tutor.create({ data: { englishName: "Revoked Tutor", status: "ACTIVE" } }),
+    db.tutor.create({ data: { englishName: "Suspended Tutor", status: "ACTIVE" } }),
+    db.tutor.create({ data: { englishName: "Retired Tutor", status: "ACTIVE" } }),
+    db.tutor.create({ data: { englishName: "Voided Tutor", status: "ACTIVE" } }),
+    db.tutor.create({ data: { englishName: "Departed User Tutor", status: "ACTIVE" } }),
+    db.tutor.create({ data: { englishName: "Superseded Source Tutor", status: "ACTIVE" } }),
+    db.tutor.create({ data: { englishName: "Superseded Target Tutor", status: "ACTIVE" } }),
+  ]);
+  await db.user.createMany({
+    data: [
+      {
+        role: "TUTOR",
+        tutorId: revokedTutor.id,
+        tutorAccessRevoked: true,
+        email: "revoked-other@example.test",
+        emailVerifiedAt: new Date(),
+      },
+      {
+        role: "TUTOR",
+        tutorId: suspendedTutor.id,
+        suspendedAt: new Date(),
+        email: "suspended-other@example.test",
+        emailVerifiedAt: new Date(),
+      },
+      {
+        role: "TUTOR",
+        tutorId: retiredTutor.id,
+        mergedIntoId: viewer,
+        email: "retired-other@example.test",
+        emailVerifiedAt: new Date(),
+      },
+      {
+        role: "TUTOR",
+        tutorId: voidedTutor.id,
+        recoveryVoidedAt: new Date(),
+        email: "voided-other@example.test",
+        emailVerifiedAt: new Date(),
+      },
+      {
+        id: "c194000000000000000000020",
+        role: "TUTOR",
+        tutorId: departedUserTutor.id,
+        email: "departed-other@example.test",
+        emailVerifiedAt: new Date(),
+      },
+    ],
+  });
+  await db.schoolDeparture.create({
+    data: {
+      userId: "c194000000000000000000020",
+      reason: "TRANSFERRED",
+      revision: 1,
+      source: "HEAD",
+    },
+  });
+
+  const [
+    pastTermTutee,
+    inactiveTutorTutee,
+    revokedTutorTutee,
+    suspendedTutorTutee,
+    retiredTutorTutee,
+    voidedTutorTutee,
+    departedUserTutee,
+    supersededPairingTutee,
+  ] = await Promise.all([
+    db.tutee.create({ data: { englishName: "Past Term Tutee", status: "ACTIVE" } }),
+    db.tutee.create({ data: { englishName: "Inactive Tutor Tutee", status: "ACTIVE" } }),
+    db.tutee.create({ data: { englishName: "Revoked Tutor Tutee", status: "ACTIVE" } }),
+    db.tutee.create({ data: { englishName: "Suspended Tutor Tutee", status: "ACTIVE" } }),
+    db.tutee.create({ data: { englishName: "Retired Tutor Tutee", status: "ACTIVE" } }),
+    db.tutee.create({ data: { englishName: "Voided Tutor Tutee", status: "ACTIVE" } }),
+    db.tutee.create({ data: { englishName: "Departed User Tutee", status: "ACTIVE" } }),
+    db.tutee.create({ data: { englishName: "Superseded Pairing Tutee", status: "ACTIVE" } }),
+  ]);
+
+  const allAffected = [
+    pastTermTutee,
+    inactiveTutorTutee,
+    revokedTutorTutee,
+    suspendedTutorTutee,
+    retiredTutorTutee,
+    voidedTutorTutee,
+    departedUserTutee,
+    supersededPairingTutee,
+  ];
+  await db.pairing.create({
+    data: {
+      tutorId,
+      termId: current.id,
+      subject: "English",
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 960,
+      tutees: { create: allAffected.map((t) => ({ tuteeId: t.id })) },
+    },
+  });
+  const pastPairing = await db.pairing.create({
+    data: {
+      tutorId: pastTermTutor.id,
+      termId: past.id,
+      subject: "English",
+      dayOfWeek: 2,
+      startMin: 900,
+      endMin: 960,
+      tutees: { create: [{ tuteeId: pastTermTutee.id }] },
+    },
+  });
+  for (const [otherTutorId, tuteeId, dayOfWeek] of [
+    [inactiveTutor.id, inactiveTutorTutee.id, 2],
+    [revokedTutor.id, revokedTutorTutee.id, 3],
+    [suspendedTutor.id, suspendedTutorTutee.id, 4],
+    [retiredTutor.id, retiredTutorTutee.id, 5],
+    [voidedTutor.id, voidedTutorTutee.id, 2],
+    [departedUserTutor.id, departedUserTutee.id, 3],
+  ] as const) {
+    await db.pairing.create({
+      data: {
+        tutorId: otherTutorId,
+        termId: current.id,
+        subject: "Math",
+        dayOfWeek,
+        startMin: 960,
+        endMin: 1020,
+        tutees: { create: [{ tuteeId }] },
+      },
+    });
+  }
+  const supersededSource = await db.pairing.create({
+    data: {
+      tutorId: supersededSourceTutor.id,
+      termId: current.id,
+      subject: "Math",
+      dayOfWeek: 4,
+      startMin: 960,
+      endMin: 1020,
+      tutees: { create: [{ tuteeId: supersededPairingTutee.id }] },
+    },
+  });
+  const supersededTarget = await db.pairing.create({
+    data: {
+      tutorId: supersededTargetTutor.id,
+      termId: current.id,
+      subject: "Math",
+      dayOfWeek: 5,
+      startMin: 960,
+      endMin: 1020,
+    },
+  });
+  await db.pairingExecutionSuccessor.create({
+    data: {
+      sourcePairingId: supersededSource.id,
+      targetPairingId: supersededTarget.id,
+      receiptId: "synthetic-departure-superseded",
+      effectiveAt: new Date(),
+    },
+  });
+
+  await changeSchoolDeparture(db, change("TRANSFERRED"), head);
+
+  for (const tutee of allAffected) {
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: tutee.id } })).status,
+    ).toBe("PENDING");
+  }
+  expect(
+    await db.pairingTutee.count({ where: { pairingId: pastPairing.id } }),
+  ).toBe(1);
+});
