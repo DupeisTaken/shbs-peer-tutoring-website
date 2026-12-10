@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { api } from "~/trpc/react";
 import { hmToMin, minToHm } from "~/lib/time";
+import { attendanceRatingField } from "~/lib/attendance-submission";
 import {
   isOddSessionTime,
   type AttendanceSubmissionWarning,
@@ -40,7 +41,6 @@ const RATING_FIELDS = [
   "ratingBehavior",
   "ratingProgress",
 ] as const;
-const ratingField = z.coerce.number().int().min(1).max(5).optional();
 const formSchema = z.object({
   pairingId: z.string().min(1),
   date: z.string().min(1),
@@ -48,11 +48,11 @@ const formSchema = z.object({
   tutorAbsentReason: z.string().optional(),
   startTime: z.string().min(1),
   endTime: z.string().min(1),
-  ratingPreparedness: ratingField,
-  ratingParticipation: ratingField,
-  ratingUnderstanding: ratingField,
-  ratingBehavior: ratingField,
-  ratingProgress: ratingField,
+  ratingPreparedness: attendanceRatingField,
+  ratingParticipation: attendanceRatingField,
+  ratingUnderstanding: attendanceRatingField,
+  ratingBehavior: attendanceRatingField,
+  ratingProgress: attendanceRatingField,
   comments: z.string().min(1),
 });
 type FormValues = z.infer<typeof formSchema>;
@@ -134,14 +134,49 @@ export function AttendanceForm({
       utils.tutor.myMonthlyTotal.fetch(undefined, { staleTime: 0 }),
       utils.tutor.mySessions.invalidate(
         undefined,
-        { refetchType: "all" },
+        { refetchType: "active" },
         { throwOnError: true },
       ),
+      // Scope agenda invalidation to active queries so an inactive dual-role
+      // `/student` agenda entry cannot reject with FORBIDDEN and trigger a
+      // false refresh failure after the tutor agenda succeeds.
       utils.sessionPlanning.agenda.invalidate(
         undefined,
-        { refetchType: "all" },
+        { refetchType: "active" },
         { throwOnError: true },
       ),
+    ]);
+    // Refresh secondary tutor tabs without blocking dialog close or raising a
+    // false totals-refresh error if a hidden background query transiently fails.
+    void Promise.allSettled([
+      ...(utils.sessionPlanning?.history?.invalidate
+        ? [
+            utils.sessionPlanning.history.invalidate(undefined, {
+              refetchType: "active",
+            }),
+          ]
+        : []),
+      ...(utils.tuteeHistory?.myTutorRecords?.invalidate
+        ? [
+            utils.tuteeHistory.myTutorRecords.invalidate(undefined, {
+              refetchType: "active",
+            }),
+          ]
+        : []),
+      ...(utils.tuteeHistory?.myTutorDetails?.invalidate
+        ? [
+            utils.tuteeHistory.myTutorDetails.invalidate(undefined, {
+              refetchType: "active",
+            }),
+          ]
+        : []),
+      ...(utils.tutor?.myTuteeDiscipline?.invalidate
+        ? [
+            utils.tutor.myTuteeDiscipline.invalidate(undefined, {
+              refetchType: "active",
+            }),
+          ]
+        : []),
     ]);
     setRefreshFailed(results.some((result) => result.status === "rejected"));
     router.refresh();
@@ -166,7 +201,17 @@ export function AttendanceForm({
   const [cards, setCards] = useState<Record<string, CardEntry>>({});
   const [online, setOnline] = useState(snapshot.online);
   const [actualRoomId, setActualRoomId] = useState(snapshot.roomId ?? "");
-  const [formError, setFormError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<{
+    id: number;
+    message: string;
+  } | null>(null);
+  const formErrorSeq = useRef(0);
+  const showFormError = (message: string) => {
+    // Clear any earlier server rejection so dismissing this validation toast
+    // does not resurface a stale `submit.error` banner.
+    submit.reset();
+    setFormError({ id: ++formErrorSeq.current, message });
+  };
   const setTutee = (id: string, patch: Partial<TuteeEntry>) =>
     setTuteeState((current) => ({
       ...current,
@@ -220,6 +265,12 @@ export function AttendanceForm({
   const executeSubmit = (
     payload: NonNullable<typeof warningPrompt>["payload"],
   ) => {
+    if (
+      submissionState.current === "pending" ||
+      submissionState.current === "saved" ||
+      readBlocked
+    )
+      return;
     submissionState.current = "pending";
     submit.mutate(payload);
   };
@@ -234,7 +285,21 @@ export function AttendanceForm({
     )
       return;
     const status = values.tutorStatus;
-    const tutees = unionTutees.map((learner) => {
+    const tutorAbsent = status === "TUTOR_ABSENT";
+    // When the tutor is absent, per-tutee attendance, room, ratings and cards
+    // are hidden; ignore any stale edits retained from an earlier "held" state.
+    const tutees: {
+      tuteeId: string;
+      status: TuteeStatus;
+      absenceReason: string | undefined;
+    }[] = unionTutees.map((learner) => {
+      if (tutorAbsent) {
+        return {
+          tuteeId: learner.tuteeId,
+          status: "PRESENT",
+          absenceReason: undefined,
+        };
+      }
       const entry = tuteeState[learner.tuteeId] ?? {
         status: "PRESENT" as TuteeStatus,
         reason: "",
@@ -248,68 +313,83 @@ export function AttendanceForm({
             : undefined,
       };
     });
-    if (status === "TUTOR_ABSENT" && !values.tutorAbsentReason?.trim()) {
-      setFormError(t("tutor.attendance.errors.absenceReason"));
+    if (tutorAbsent && !values.tutorAbsentReason?.trim()) {
+      showFormError(t("tutor.attendance.errors.absenceReason"));
       return;
     }
     if (
+      !tutorAbsent &&
       tutees.some(
         (learner) =>
           learner.status === "EXCUSED_ABSENT" && !learner.absenceReason,
       )
     ) {
-      setFormError(t("tutor.attendance.errors.excusedReason"));
+      showFormError(t("tutor.attendance.errors.excusedReason"));
       return;
     }
     const sessionHeld =
-      status !== "TUTOR_ABSENT" &&
-      tutees.some((learner) => learner.status === "PRESENT");
+      !tutorAbsent && tutees.some((learner) => learner.status === "PRESENT");
     if (sessionHeld && RATING_FIELDS.some((name) => values[name] == null)) {
-      setFormError(t("tutor.attendance.errors.ratingsRequired"));
+      showFormError(t("tutor.attendance.errors.ratingsRequired"));
       return;
     }
     const unionIds = new Set(unionTutees.map((learner) => learner.tuteeId));
-    const cardList = Object.entries(cards)
-      .filter(
-        ([id, card]) =>
-          unionIds.has(id) && (card.color === "YELLOW" || card.color === "RED"),
-      )
-      .map(([tuteeId, card]) => ({
-        tuteeId,
-        color: card.color as "YELLOW" | "RED",
-        reason: card.reason.trim(),
-      }));
+    const cardList = tutorAbsent
+      ? []
+      : Object.entries(cards)
+          .filter(
+            ([id, card]) =>
+              unionIds.has(id) &&
+              (card.color === "YELLOW" || card.color === "RED"),
+          )
+          .map(([tuteeId, card]) => ({
+            tuteeId,
+            color: card.color as "YELLOW" | "RED",
+            reason: card.reason.trim(),
+          }));
     if (cardList.some((card) => !card.reason)) {
-      setFormError(t("tutor.attendance.errors.cardReason"));
+      showFormError(t("tutor.attendance.errors.cardReason"));
       return;
     }
-    setFormError(null);
     const startMin = hmToMin(values.startTime);
     const endMin =
       values.endTime === "00:00" && startMin > 0
         ? 1440
         : hmToMin(values.endTime);
+    if (endMin <= startMin) {
+      // Canonical server error string localized across all locales by StatusToast.
+      showFormError("End time must be after start time.");
+      return;
+    }
+    setFormError(null);
+    const effectiveOnline = tutorAbsent ? snapshot.online : online;
+    const effectiveRoomId = tutorAbsent
+      ? snapshot.online
+        ? null
+        : (snapshot.roomId ?? null)
+      : online
+        ? null
+        : actualRoomId || null;
     const payload = {
       cohortId: snapshot.id,
       expectedCohortVersion: snapshot.version,
       pairingId: snapshot.primaryPairingId,
       date: new Date(snapshot.date),
       tutorStatus: status,
-      tutorAbsentReason:
-        status === "TUTOR_ABSENT"
-          ? values.tutorAbsentReason?.trim()
-          : undefined,
+      tutorAbsentReason: tutorAbsent
+        ? values.tutorAbsentReason?.trim()
+        : undefined,
       tutees,
       startMin,
       endMin,
-      ratingPreparedness: values.ratingPreparedness,
-      ratingParticipation: values.ratingParticipation,
-      ratingUnderstanding: values.ratingUnderstanding,
-      ratingBehavior: values.ratingBehavior,
-      ratingProgress: values.ratingProgress,
+      ratingPreparedness: tutorAbsent ? undefined : values.ratingPreparedness,
+      ratingParticipation: tutorAbsent ? undefined : values.ratingParticipation,
+      ratingUnderstanding: tutorAbsent ? undefined : values.ratingUnderstanding,
+      ratingBehavior: tutorAbsent ? undefined : values.ratingBehavior,
+      ratingProgress: tutorAbsent ? undefined : values.ratingProgress,
       comments: values.comments.trim(),
-      actualRoomId: online ? null : actualRoomId || null,
-      online,
+      actualRoomId: effectiveRoomId,
+      online: effectiveOnline,
       cards: cardList.length ? cardList : undefined,
     };
     const oddEditedTime =
@@ -752,10 +832,21 @@ export function AttendanceForm({
                 {t("tutor.attendance.saved")}
               </StatusToast>
             )}
-            {(formError ?? submit.error) && (
-              <StatusToast tone="error" announcement="alert">
-                {formError ?? submit.error?.message}
+            {formError ? (
+              <StatusToast
+                key={formError.id}
+                tone="error"
+                announcement="alert"
+                onDismiss={() => setFormError(null)}
+              >
+                {formError.message}
               </StatusToast>
+            ) : (
+              submit.error && (
+                <StatusToast tone="error" announcement="alert">
+                  {submit.error.message}
+                </StatusToast>
+              )
             )}
           </div>
         </fieldset>
@@ -812,6 +903,7 @@ export function AttendanceForm({
               <button
                 type="button"
                 className="btn-primary"
+                disabled={readBlocked || busy}
                 onClick={() => {
                   const next = warningPrompt;
                   setWarningPrompt(null);

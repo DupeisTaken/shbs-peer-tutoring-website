@@ -98,6 +98,10 @@ import {
 import { reconcileMeetingHours } from "~/server/meeting-hours";
 import { serviceHoursSummary } from "~/server/service-hours-summary";
 import { headcountMin } from "~/server/crew/flags";
+import {
+  attendanceRatingField,
+  autoAbsenceCardTuteeIds,
+} from "~/lib/attendance-submission";
 import { QUARTERS, type Quarter } from "~/lib/period";
 import { programDateTimeInput } from "~/lib/program-time";
 import type { DomainDb, TransactionDb } from "~/server/transactions";
@@ -2853,6 +2857,104 @@ describe("Cluster 9: Meeting absence allowance & archive isolation (83370bf85), 
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("attendanceRatingField normalizes null/blank/undefined radio values to undefined and parses Likert 1..5", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constant(undefined),
+          fc.constant(null),
+          fc.constant(""),
+          fc.stringMatching(/^\s+$/),
+        ),
+        (blank) => {
+          const parsed = attendanceRatingField.safeParse(blank);
+          expect(parsed.success).toBe(true);
+          if (parsed.success) {
+            expect(parsed.data).toBeUndefined();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 5 }),
+        fc.boolean(),
+        (rating, asString) => {
+          const parsed = attendanceRatingField.safeParse(
+            asString ? String(rating) : rating,
+          );
+          expect(parsed.success).toBe(true);
+          if (parsed.success) {
+            expect(parsed.data).toBe(rating);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.integer({ max: 0 }),
+          fc.integer({ min: 6 }),
+          fc.double({ min: 1.1, max: 4.9, noNaN: true }).filter((n) => !Number.isInteger(n)),
+        ),
+        (outOfRange) => {
+          expect(attendanceRatingField.safeParse(outOfRange).success).toBe(
+            false,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("autoAbsenceCardTuteeIds never cards on TUTOR_ABSENT or overlapping review hold and deduplicates unexcused tutees otherwise", () => {
+    const tuteeRowArb = fc.record({
+      tuteeId: fc.constantFrom("t1", "t2", "t3", "t4"),
+      status: fc.constantFrom<TuteeAttendanceStatus>(
+        "PRESENT",
+        "EXCUSED_ABSENT",
+        "UNEXCUSED_ABSENT",
+      ),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom<SessionTutorStatus>(
+          "PRESENT",
+          "RESCHEDULED",
+          "EXTRA",
+          "TUTOR_ABSENT",
+        ),
+        fc.array(tuteeRowArb, { minLength: 1, maxLength: 8 }),
+        fc.boolean(),
+        (tutorStatus, tutees, overlappingReviewHold) => {
+          const ids = autoAbsenceCardTuteeIds({
+            tutorStatus,
+            tutees,
+            overlappingReviewHold,
+          });
+          if (tutorStatus === "TUTOR_ABSENT" || overlappingReviewHold) {
+            expect(ids).toEqual([]);
+          } else {
+            const expected = [
+              ...new Set(
+                tutees
+                  .filter((row) => row.status === "UNEXCUSED_ABSENT")
+                  .map((row) => row.tuteeId),
+              ),
+            ];
+            expect(ids).toEqual(expected);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

@@ -98,6 +98,7 @@ import {
   tutorProcedure,
 } from "~/server/api/trpc";
 import { computeSessionHours } from "~/lib/service-hours";
+import { autoAbsenceCardTuteeIds } from "~/lib/attendance-submission";
 import { semesterQuarters } from "~/lib/period";
 import {
   getActivePeriodOrNull,
@@ -845,7 +846,10 @@ export const tutorRouter = createTRPCRouter({
       ];
 
       const tuteeRows = input.tutees;
-      const cardRequests = input.cards ?? [];
+      const tutorAbsent = input.tutorStatus === "TUTOR_ABSENT";
+      // Sessions where the tutor was absent never happened — ignore any submitted
+      // disciplinary card requests or ratings so direct callers cannot persist them.
+      const cardRequests = tutorAbsent ? [] : (input.cards ?? []);
 
       // Block attendance for unscheduled sessions (legacy non-cohort pairings must have a
       // confirmed schedule; dated cohorts are verified as SCHEDULED in sessionAttendanceContext).
@@ -884,13 +888,21 @@ export const tutorRouter = createTRPCRouter({
         ? null
         : (input.actualRoomId ?? primary.roomId ?? null);
 
-      const ratings = {
-        ratingPreparedness: input.ratingPreparedness,
-        ratingParticipation: input.ratingParticipation,
-        ratingUnderstanding: input.ratingUnderstanding,
-        ratingBehavior: input.ratingBehavior,
-        ratingProgress: input.ratingProgress,
-      };
+      const ratings = tutorAbsent
+        ? {
+            ratingPreparedness: undefined,
+            ratingParticipation: undefined,
+            ratingUnderstanding: undefined,
+            ratingBehavior: undefined,
+            ratingProgress: undefined,
+          }
+        : {
+            ratingPreparedness: input.ratingPreparedness,
+            ratingParticipation: input.ratingParticipation,
+            ratingUnderstanding: input.ratingUnderstanding,
+            ratingBehavior: input.ratingBehavior,
+            ratingProgress: input.ratingProgress,
+          };
 
       return ctx.db.$transaction(
         async (tx) => {
@@ -1229,15 +1241,14 @@ export const tutorRouter = createTRPCRouter({
           // de-duplicated by tutee (so a merged block can't double-card the same person):
           //  - tutor-requested -> PENDING (team rechecks), with the required reason;
           //  - auto-issued: each UNEXCUSED_ABSENT tutee -> RED (created VALID per policy).
-          // Skip auto-issued absence cards when an overlapping submission is held for
-          // review so a duplicate/overlapping entry cannot double-card a tutee.
-          const autoRed = new Set(
-            triggerReview && warnings.has("overlapping_attendance")
-              ? []
-              : tuteeRows
-                  .filter((t) => t.status === "UNEXCUSED_ABSENT")
-                  .map((t) => t.tuteeId),
-          );
+          // Skip auto-issued absence cards when the tutor was absent or when an overlapping
+          // submission is held for review so a non-held or duplicate entry cannot card a tutee.
+          const autoRed = autoAbsenceCardTuteeIds({
+            tutorStatus: input.tutorStatus,
+            tutees: tuteeRows,
+            overlappingReviewHold:
+              triggerReview && warnings.has("overlapping_attendance"),
+          });
           const cardRows: {
             tuteeId: string;
             color: "YELLOW" | "RED";
@@ -1256,7 +1267,7 @@ export const tutorRouter = createTRPCRouter({
               issuedByTutorId: tutorId,
               sessionId: primaryId,
             })),
-            ...[...autoRed].map((tuteeId) => ({
+            ...autoRed.map((tuteeId) => ({
               tuteeId,
               color: "RED" as const,
               source: "AUTO" as const,
@@ -1306,16 +1317,9 @@ export const tutorRouter = createTRPCRouter({
           // Auto-issued (VALID) red cards for unexcused absences can push a tutee over the removal
           // threshold — reconcile their punishment-removal request. (Tutor-requested cards stay
           // PENDING, so they don't count until reviewed.)
-          const autoRedTuteeIds = [
-            ...new Set(
-              tuteeRows
-                .filter((tt) => tt.status === "UNEXCUSED_ABSENT")
-                .map((tt) => tt.tuteeId),
-            ),
-          ];
           // syncPunishmentRemoval removes immediately and notifies the tutor + admins itself.
           if (features.DISCIPLINE) {
-            for (const tuteeId of autoRedTuteeIds) {
+            for (const tuteeId of autoRed) {
               await syncPunishmentRemoval(tx, tuteeId);
             }
           }

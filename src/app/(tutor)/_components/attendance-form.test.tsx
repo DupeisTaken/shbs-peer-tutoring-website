@@ -27,6 +27,11 @@ const mocks = vi.hoisted(() => ({
   setAttendanceLocked: vi.fn(),
   fetchMonthlyTotal: vi.fn(async () => undefined),
   invalidateSessions: vi.fn(async () => undefined),
+  invalidateAgenda: vi.fn(async () => undefined),
+  invalidateAgendaHistory: vi.fn(async () => undefined),
+  invalidateTutorRecords: vi.fn(async () => undefined),
+  invalidateTutorDetails: vi.fn(async () => undefined),
+  invalidateDiscipline: vi.fn(async () => undefined),
   submitOnSuccess: undefined as undefined | (() => Promise<void>),
 }));
 
@@ -59,10 +64,18 @@ vi.mock("~/app/(tutor)/_components/merge-context", () => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      sessionPlanning: { agenda: { invalidate: async () => undefined } },
+      sessionPlanning: {
+        agenda: { invalidate: mocks.invalidateAgenda },
+        history: { invalidate: mocks.invalidateAgendaHistory },
+      },
+      tuteeHistory: {
+        myTutorRecords: { invalidate: mocks.invalidateTutorRecords },
+        myTutorDetails: { invalidate: mocks.invalidateTutorDetails },
+      },
       tutor: {
         myMonthlyTotal: { fetch: mocks.fetchMonthlyTotal },
         mySessions: { invalidate: mocks.invalidateSessions },
+        myTuteeDiscipline: { invalidate: mocks.invalidateDiscipline },
         checkAttendanceWarnings: { fetch: mocks.checkWarnings },
       },
     }),
@@ -145,6 +158,11 @@ afterEach(() => {
   mocks.refresh.mockReset();
   mocks.fetchMonthlyTotal.mockClear();
   mocks.invalidateSessions.mockClear();
+  mocks.invalidateAgenda.mockClear();
+  mocks.invalidateAgendaHistory.mockClear();
+  mocks.invalidateTutorRecords.mockClear();
+  mocks.invalidateTutorDetails.mockClear();
+  mocks.invalidateDiscipline.mockClear();
   mocks.submitOnSuccess = undefined;
   mocks.scheduleConfirmed = true;
   mocks.locale = "en";
@@ -351,7 +369,9 @@ it("shows no time warning before planned end and opens an Edit/Submit confirmati
   expect(mocks.mutate).not.toHaveBeenCalled();
 
   // Clicking Edit closes the popup without submitting.
-  fireEvent.click(screen.getByRole("button", { name: "warningPopupEdit" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "warningPopupEdit" }),
+  );
   await waitFor(() =>
     expect(screen.queryByText("warningPopupTitle")).toBeNull(),
   );
@@ -364,7 +384,9 @@ it("shows no time warning before planned end and opens an Edit/Submit confirmati
   await waitFor(() =>
     expect(screen.getByText("warningPopupTitle")).toBeTruthy(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "warningPopupSubmit" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "warningPopupSubmit" }),
+  );
   expect(mocks.mutate).toHaveBeenCalledTimes(1);
 });
 
@@ -421,4 +443,15 @@ it("prompts via Edit/Submit popup when the tutor edits the time to an odd hour",
   expect(mocks.mutate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "warningPopupSubmit" }));
   expect(mocks.mutate).toHaveBeenCalledTimes(1);
+});
+
+it("invalidates tutor history, schedule history, and discipline caches after saving attendance", async () => {
+  render(tree());
+  await act(async () => mocks.submitOnSuccess?.());
+  expect(mocks.fetchMonthlyTotal).toHaveBeenCalledOnce();
+  expect(mocks.invalidateAgenda).toHaveBeenCalledOnce();
+  expect(mocks.invalidateAgendaHistory).toHaveBeenCalledOnce();
+  expect(mocks.invalidateTutorRecords).toHaveBeenCalledOnce();
+  expect(mocks.invalidateTutorDetails).toHaveBeenCalledOnce();
+  expect(mocks.invalidateDiscipline).toHaveBeenCalledOnce();
 });
