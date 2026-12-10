@@ -10,18 +10,145 @@ import {
 } from "~/lib/public-signup-transition";
 import { SignupOpeningNotice } from "./signup-opening-notice";
 
-/** Wall-clock errors cannot open intake; all public presentation advances from the server anchor. */
-export function useSignupClock(serverNow?: string) {
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function parseTransitionMs(value?: string | Date | null): number | null {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function hasCrossedCurrentBoundary(
+  transition: PublicSignupTransition,
+  anchorMs: number,
+  nowMs: number,
+): boolean {
+  return [
+    transition.current?.window.opensAt,
+    transition.current?.window.closesAt,
+  ].some((at) => {
+    const atMs = parseTransitionMs(at);
+    return atMs !== null && anchorMs < atMs && nowMs >= atMs;
+  });
+}
+
+function nextSignupClockDelayMs(
+  transition: PublicSignupTransition,
+  anchorMs: number,
+  nowMs: number,
+): number | null {
+  const view = publicSignupView(transition, nowMs);
+  const timed =
+    view.state === "currentScheduled" ||
+    view.state === "planned" ||
+    view.state === "scheduled" ||
+    (view.state === "pendingActivation" &&
+      !!view.opensAt &&
+      nowMs < new Date(view.opensAt).getTime());
+  if (
+    timed ||
+    view.state === "pendingActivation" ||
+    hasCrossedCurrentBoundary(transition, anchorMs, nowMs)
+  ) {
+    return 1_000;
+  }
+  const candidates =
+    view.state === "open"
+      ? [transition.current?.window.closesAt]
+      : [
+          transition.current?.window.opensAt,
+          transition.current?.window.closesAt,
+          transition.next?.opensAt,
+          transition.next?.closesAt,
+          transition.next?.refresh?.state === "SCHEDULED"
+            ? transition.next.refresh.executeAt
+            : null,
+        ];
+  let nextMs: number | null = null;
+  for (const candidate of candidates) {
+    const ms = parseTransitionMs(candidate);
+    if (ms !== null && ms > nowMs && (nextMs === null || ms < nextMs)) {
+      nextMs = ms;
+    }
+  }
+  if (nextMs === null) return null;
+  return Math.min(Math.max(nextMs - nowMs, 1), MAX_TIMEOUT_MS);
+}
+
+/** Wall-clock errors cannot open intake; all public presentation advances from the server anchor.
+ * When `transition` is provided, open forms without a live countdown sleep until the next boundary
+ * instead of re-rendering every second while the visitor types. */
+export function useSignupClock(
+  serverNow?: string,
+  transition?: PublicSignupTransition | null,
+) {
   const [clock, setClock] = useState({ anchor: serverNow, elapsed: 0 });
+  const anchorRef = useRef<{ anchor: string | undefined; startedAt: number }>({
+    anchor: undefined,
+    startedAt: 0,
+  });
+  const transitionRef = useRef(transition);
+  useEffect(() => {
+    transitionRef.current = transition;
+  }, [transition]);
+  const hasTransition = Boolean(transition);
+  const transitionKey = transition
+    ? [
+        transition.current?.window.enabled ? "1" : "0",
+        transition.current?.window.opensAt ?? "",
+        transition.current?.window.closesAt ?? "",
+        transition.next?.opensAt ?? "",
+        transition.next?.closesAt ?? "",
+        transition.next?.refresh?.state ?? "",
+        transition.next?.refresh?.executeAt ?? "",
+      ].join("|")
+    : "";
   useEffect(() => {
     if (!serverNow) return;
-    const start = performance.now();
-    const timer = setInterval(
-      () => setClock({ anchor: serverNow, elapsed: performance.now() - start }),
-      1_000,
-    );
-    return () => clearInterval(timer);
-  }, [serverNow]);
+    const anchorMs = new Date(serverNow).getTime();
+    if (!Number.isFinite(anchorMs)) return;
+    if (anchorRef.current.anchor !== serverNow) {
+      anchorRef.current = { anchor: serverNow, startedAt: performance.now() };
+    }
+    if (!hasTransition) {
+      const timer = setInterval(
+        () =>
+          setClock({
+            anchor: serverNow,
+            elapsed: Math.max(0, performance.now() - anchorRef.current.startedAt),
+          }),
+        1_000,
+      );
+      return () => clearInterval(timer);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const currentTransition = transitionRef.current;
+      if (!currentTransition) return;
+      const elapsed = Math.max(
+        0,
+        performance.now() - anchorRef.current.startedAt,
+      );
+      const delay = nextSignupClockDelayMs(
+        currentTransition,
+        anchorMs,
+        anchorMs + elapsed,
+      );
+      if (delay === null) return;
+      timer = setTimeout(() => {
+        const nextElapsed = Math.max(
+          0,
+          performance.now() - anchorRef.current.startedAt,
+        );
+        setClock({ anchor: serverNow, elapsed: nextElapsed });
+        schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [serverNow, hasTransition, transitionKey]);
   return serverNow
     ? new Date(serverNow).getTime() +
         (clock.anchor === serverNow ? clock.elapsed : 0)

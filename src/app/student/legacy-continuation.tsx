@@ -129,12 +129,23 @@ export function LegacyContinuation() {
     )
       return;
     const started = performance.now();
-    const timer = setInterval(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // UI displays whole minutes only — wake at minute boundaries instead of every 1s.
+    const schedule = () => {
       const elapsed = Math.max(0, performance.now() - started);
-      setClock({ anchor: serverAnchor, elapsed });
-      if (serverAnchor + elapsed >= expiresAtMs) clearInterval(timer);
-    }, 1_000);
-    return () => clearInterval(timer);
+      const remainingMs = expiresAtMs - (serverAnchor + elapsed);
+      if (remainingMs <= 0) return;
+      const delay = ((Math.ceil(remainingMs) - 1) % 60_000) + 1;
+      timer = setTimeout(() => {
+        const nextElapsed = Math.max(0, performance.now() - started);
+        setClock({ anchor: serverAnchor, elapsed: nextElapsed });
+        if (serverAnchor + nextElapsed < expiresAtMs) schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
   }, [serverAnchor, expiresAtMs]);
   const conceal = useCallback(
     (error?: unknown) => {

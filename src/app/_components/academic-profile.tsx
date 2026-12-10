@@ -252,11 +252,17 @@ export function AcademicPanel({
   userId,
   canApply = true,
   actions,
+  profileVersion,
+  onProfileVersionChange,
+  onSaved,
 }: {
   userId?: string;
   canApply?: boolean;
   /** The account owner may compose related actions without changing staff editors. */
   actions?: ReactNode;
+  profileVersion?: number;
+  onProfileVersionChange?: (version: number) => void;
+  onSaved?: () => void;
 }) {
   const t = useTranslations("academics");
   const format = useFormatter();
@@ -284,7 +290,7 @@ export function AcademicPanel({
   const settled = () => {
     submitting.current = false;
   };
-  const refresh = async () => {
+  const refresh = async (result?: unknown) => {
     // These records also appear in rosters, workspaces and server-rendered headers.
     await Promise.all([
       utils.account.me.invalidate(),
@@ -300,6 +306,17 @@ export function AcademicPanel({
     ]);
     setSnapshot(null);
     setSaved(true);
+    const updatedVersion =
+      result &&
+      typeof result === "object" &&
+      "profileVersion" in result &&
+      typeof (result as { profileVersion?: unknown }).profileVersion === "number"
+        ? (result as { profileVersion: number }).profileVersion
+        : undefined;
+    if (updatedVersion !== undefined) {
+      onProfileVersionChange?.(updatedVersion);
+    }
+    onSaved?.();
     router.refresh();
   };
   const ownSave = api.account.updateAcademics.useMutation({
@@ -324,7 +341,10 @@ export function AcademicPanel({
       setSaved(false);
       setSnapshot({
         academic: data.academic,
-        profileVersion: data.profileVersion,
+        profileVersion: Math.max(
+          data.profileVersion,
+          profileVersion ?? data.profileVersion,
+        ),
         currentSchoolYear: policy.currentSchoolYear,
         offeredGrades: policy.offeredGrades,
       });
@@ -431,6 +451,7 @@ export function AcademicPanel({
               ) {
                 setSnapshot(null);
                 mutation.reset();
+                onProfileVersionChange?.(academicRead.value.data.profileVersion);
               } else {
                 setReloadFailed(true);
               }

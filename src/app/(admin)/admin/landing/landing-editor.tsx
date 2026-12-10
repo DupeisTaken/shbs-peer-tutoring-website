@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -212,6 +213,7 @@ export default function LandingAdminPage({
       };
     },
   });
+  const { submit: submitIntent, blocked: intentBlocked } = intent;
   const lease = useRef<{
     token: symbol;
     actorId: string;
@@ -225,66 +227,73 @@ export default function LandingAdminPage({
       setLeaseBusy(false);
     }
   }, [actorId]);
-  const maySynchronize = () =>
-    active.current &&
-    !!actorId &&
-    live.current.actorId === actorId &&
-    live.current.canSubmit;
-  const submit: LandingIntent["submit"] = async (
-    operation,
-    business,
-    raw,
-    handlers,
-  ) => {
-    const originalActor = live.current.actorId;
-    if (
-      !originalActor ||
-      !live.current.canSubmit ||
-      lease.current ||
-      intent.blocked
-    )
-      return { status: "BLOCKED" };
-    const token = Symbol(operation);
-    lease.current = { token, actorId: originalActor, accepted: false };
-    setLeaseBusy(true);
-    setSubmitFailed(false);
-    const owns = () =>
-      lease.current?.token === token &&
-      committedActor.current === originalActor;
-    const release = () => {
-      if (owns()) {
-        lease.current = null;
-        setLeaseBusy(false);
+  const blocked = intentBlocked || leaseBusy;
+  const maySynchronize = useCallback(
+    () =>
+      active.current &&
+      !!actorId &&
+      live.current.actorId === actorId &&
+      live.current.canSubmit,
+    [actorId],
+  );
+  const submit = useCallback<LandingIntent["submit"]>(
+    async (operation, business, raw, handlers) => {
+      const originalActor = live.current.actorId;
+      if (
+        !originalActor ||
+        !live.current.canSubmit ||
+        lease.current ||
+        intentBlocked
+      )
+        return { status: "BLOCKED" };
+      const token = Symbol(operation);
+      lease.current = { token, actorId: originalActor, accepted: false };
+      setLeaseBusy(true);
+      setSubmitFailed(false);
+      const owns = () =>
+        lease.current?.token === token &&
+        committedActor.current === originalActor;
+      const release = () => {
+        if (owns()) {
+          lease.current = null;
+          setLeaseBusy(false);
+        }
+      };
+      try {
+        const result = await submitIntent(operation, business, raw, {
+          onAccepted: async (receipt, context) => {
+            if (!owns()) return;
+            // Terminal evidence settles the original local lease before any read.
+            lease.current!.accepted = true;
+            const synchronize = context.synchronize && maySynchronize();
+            await handlers.onAccepted(receipt, { synchronize });
+            if (synchronize && maySynchronize()) release();
+          },
+          onStopped: async (receipt) => {
+            if (!owns()) return;
+            try {
+              await handlers.onStopped?.(receipt);
+            } finally {
+              release();
+            }
+          },
+        });
+        if (result.status === "BLOCKED") release();
+        // UNKNOWN retains the exact original lease until accepted/stop evidence.
+        return result;
+      } catch {
+        release();
+        if (committedActor.current === originalActor) setSubmitFailed(true);
+        return { status: "BLOCKED" };
       }
-    };
-    try {
-      const result = await intent.submit(operation, business, raw, {
-        onAccepted: async (receipt, context) => {
-          if (!owns()) return;
-          // Terminal evidence settles the original local lease before any read.
-          lease.current!.accepted = true;
-          const synchronize = context.synchronize && maySynchronize();
-          await handlers.onAccepted(receipt, { synchronize });
-          if (synchronize && maySynchronize()) release();
-        },
-        onStopped: async (receipt) => {
-          if (!owns()) return;
-          try {
-            await handlers.onStopped?.(receipt);
-          } finally {
-            release();
-          }
-        },
-      });
-      if (result.status === "BLOCKED") release();
-      // UNKNOWN retains the exact original lease until accepted/stop evidence.
-      return result;
-    } catch {
-      release();
-      if (committedActor.current === originalActor) setSubmitFailed(true);
-      return { status: "BLOCKED" };
-    }
-  };
+    },
+    [intentBlocked, submitIntent, maySynchronize],
+  );
+  const intentContextValue = useMemo<LandingIntent>(
+    () => ({ submit, blocked, maySynchronize }),
+    [submit, blocked, maySynchronize],
+  );
+  const imageList = useMemo(() => images.data ?? [], [images.data]);
   const reviewNow = useRef(review);
   useLayoutEffect(() => {
     reviewNow.current = review;
@@ -371,9 +380,7 @@ export default function LandingAdminPage({
   const activeDesc = tabs.find((tb) => tb.key === tab)?.desc;
 
   return (
-    <LandingIntentContext.Provider
-      value={{ submit, blocked: intent.blocked || leaseBusy, maySynchronize }}
-    >
+    <LandingIntentContext.Provider value={intentContextValue}>
       <LandingViewContext.Provider value={reportScene}>
         <LandingReviewContext.Provider value={review}>
           <div className="space-y-6">
@@ -463,48 +470,36 @@ export default function LandingAdminPage({
               queries remain lazy until a tab has actually been visited. */}
                   {(openedTabs.has("layout") || tab === "layout") && (
                     <div hidden={tab !== "layout"}>
-                      <LayoutEditor
-                        images={images.data ?? []}
-                        readOnly={readOnly}
-                      />
+                      <LayoutEditor images={imageList} readOnly={readOnly} />
                     </div>
                   )}
                   {(openedTabs.has("content") || tab === "content") && (
                     <div hidden={tab !== "content"}>
-                      <ContentEditor
-                        images={images.data ?? []}
-                        readOnly={readOnly}
-                      />
+                      <ContentEditor images={imageList} readOnly={readOnly} />
                     </div>
                   )}
                   {(openedTabs.has("sections") || tab === "sections") && (
                     <div hidden={tab !== "sections"}>
                       <SectionsManager
-                        images={images.data ?? []}
+                        images={imageList}
                         readOnly={readOnly}
                       />
                     </div>
                   )}
                   {(openedTabs.has("pages") || tab === "pages") && (
                     <div hidden={tab !== "pages"}>
-                      <PagesManager
-                        images={images.data ?? []}
-                        readOnly={readOnly}
-                      />
+                      <PagesManager images={imageList} readOnly={readOnly} />
                     </div>
                   )}
                   {(openedTabs.has("news") || tab === "news") && (
                     <div hidden={tab !== "news"}>
-                      <NewsManager
-                        images={images.data ?? []}
-                        readOnly={readOnly}
-                      />
+                      <NewsManager images={imageList} readOnly={readOnly} />
                     </div>
                   )}
                   {(openedTabs.has("images") || tab === "images") && (
                     <div hidden={tab !== "images"}>
                       <ImageLibrary
-                        images={images.data ?? []}
+                        images={imageList}
                         loading={images.isLoading}
                         readOnly={readOnly}
                         onChanged={() => images.refetch()}
@@ -1593,6 +1588,13 @@ function ImageLibrary({
   const [copied, setCopied] = useState<string | null>(null);
   const del = api.home.deleteImage.useMutation();
   const editAlt = api.home.setImageAlt.useMutation({ onSuccess: onChanged });
+  const { mutate: saveAlt } = editAlt;
+  const handleSaveAlt = useCallback(
+    (id: string, nextAlt: string, onSuccess: () => void) => {
+      saveAlt({ id, alt: nextAlt }, { onSuccess });
+    },
+    [saveAlt],
+  );
 
   const upload = async () => {
     const file = fileRef.current?.files?.[0];
@@ -1698,32 +1700,12 @@ function ImageLibrary({
               {img.alt ?? img.id.slice(0, 8)}
             </p>
             {!readOnly && (
-              <form
-                className="flex flex-wrap gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const value = new FormData(e.currentTarget).get("alt");
-                  editAlt.mutate({
-                    id: img.id,
-                    alt: typeof value === "string" ? value : "",
-                  });
-                }}
-              >
-                <input
-                  key={img.alt}
-                  className="input min-w-0 flex-1"
-                  name="alt"
-                  aria-label={t("admin.landing.images.upload.altPlaceholder")}
-                  defaultValue={img.alt ?? ""}
-                  maxLength={300}
-                />
-                <button
-                  className="btn-secondary btn-sm"
-                  disabled={editAlt.isPending}
-                >
-                  {t("common.save")}
-                </button>
-              </form>
+              <ImageAltField
+                key={img.id}
+                img={img}
+                saving={editAlt.isPending}
+                onSave={handleSaveAlt}
+              />
             )}
             <p className="muted text-[11px]">
               {Math.max(1, Math.round(img.byteSize / 1024))} KB
@@ -1788,6 +1770,58 @@ function ImageLibrary({
         </p>
       )}
     </div>
+  );
+}
+
+function ImageAltField({
+  img,
+  saving,
+  onSave,
+}: {
+  img: ImageInfo;
+  saving: boolean;
+  onSave: (id: string, alt: string, onSuccess: () => void) => void;
+}) {
+  const t = useTranslations();
+  const serverAlt = img.alt ?? "";
+  const [draft, setDraft] = useState<string | null>(null);
+  const [savedAlt, setSavedAlt] = useState<string | null>(null);
+  const [prevServerAlt, setPrevServerAlt] = useState(serverAlt);
+  if (prevServerAlt !== serverAlt) {
+    setPrevServerAlt(serverAlt);
+    if (savedAlt !== null) setSavedAlt(null);
+  }
+  const baseline = savedAlt ?? serverAlt;
+  const value = draft ?? baseline;
+
+  return (
+    <form
+      className="flex flex-wrap gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const submitted = value;
+        onSave(img.id, submitted, () => {
+          setSavedAlt(submitted);
+          setDraft((current) => (current === submitted ? null : current));
+        });
+      }}
+    >
+      <input
+        className="input min-w-0 flex-1"
+        name="alt"
+        aria-label={t("admin.landing.images.upload.altPlaceholder")}
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value;
+          setSavedAlt(null);
+          setDraft(next === baseline ? null : next);
+        }}
+        maxLength={300}
+      />
+      <button className="btn-secondary btn-sm" disabled={saving}>
+        {t("common.save")}
+      </button>
+    </form>
   );
 }
 
@@ -2371,6 +2405,38 @@ type LayoutEditorProps = {
   contentOnly?: boolean;
 };
 
+function jsonValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    typeof a !== "object" ||
+    a === null ||
+    typeof b !== "object" ||
+    b === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+      return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!jsonValuesEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const aObj = a as Record<string, unknown>;
+  const bObj = b as Record<string, unknown>;
+  for (const key of Object.keys(aObj)) {
+    const av = aObj[key];
+    const bv = bObj[key];
+    if (av === undefined && bv === undefined) continue;
+    if (!jsonValuesEqual(av, bv)) return false;
+  }
+  for (const key of Object.keys(bObj)) {
+    if (bObj[key] !== undefined && aObj[key] === undefined) return false;
+  }
+  return true;
+}
+
 export function LayoutEditor(props: LayoutEditorProps) {
   // A different document cannot inherit an old draft or late save callback.
   return <LayoutEditorSession key={props.owner ?? "landing"} {...props} />;
@@ -2404,15 +2470,61 @@ function LayoutEditorSession({
     { ready: !!layout.data && !!languages.data, denied, scope: locale },
     owner === "landing",
   );
+
   // Untouched content follows the read. The first edit captures its own baseline;
   // background refreshes cannot replace that draft or redefine dirty state.
+  const savedBlocks = useMemo(() => layout.data ?? [], [layout.data]);
+  const savedBlocksRef = useRef(savedBlocks);
+  useLayoutEffect(() => {
+    savedBlocksRef.current = savedBlocks;
+  }, [savedBlocks]);
   const [draft, setDraft] = useState<{
     blocks: Block[];
-    baseline: string;
+    baseline: Block[];
   } | null>(null);
   const blocks = draft?.blocks ?? layout.data;
-  const baseline = draft?.baseline ?? JSON.stringify(layout.data ?? []);
-  const setBlocks = (next: Block[]) => setDraft({ blocks: next, baseline });
+  const setBlocks = useCallback(
+    (updater: (prev: Block[]) => Block[]) => {
+      setDraft((current) => {
+        const prev = current?.blocks ?? savedBlocksRef.current;
+        const baseline = current?.baseline ?? savedBlocksRef.current;
+        const next = updater(prev);
+        return next === prev ? current : { blocks: next, baseline };
+      });
+    },
+    [setDraft],
+  );
+  const dirty = useMemo(
+    () => draft !== null && !jsonValuesEqual(draft.baseline, draft.blocks),
+    [draft],
+  );
+  const updateAt = useCallback(
+    (i: number, block: Block) =>
+      setBlocks((prev) => prev.map((b, idx) => (idx === i ? block : b))),
+    [setBlocks],
+  );
+  const removeAt = useCallback(
+    (i: number) => setBlocks((prev) => prev.filter((_, idx) => idx !== i)),
+    [setBlocks],
+  );
+  const moveAt = useCallback(
+    (i: number, dir: "up" | "down") =>
+      setBlocks((prev) => {
+        const j = dir === "up" ? i - 1 : i + 1;
+        if (j < 0 || j >= prev.length) return prev;
+        const next = [...prev];
+        const tmp = next[i]!;
+        next[i] = next[j]!;
+        next[j] = tmp;
+        return next;
+      }),
+    [setBlocks],
+  );
+  const append = useCallback(
+    (b: Block | Block[]) =>
+      setBlocks((prev) => [...prev, ...(Array.isArray(b) ? b : [b])]),
+    [setBlocks],
+  );
 
   if (layout.error) {
     return (
@@ -2437,14 +2549,13 @@ function LayoutEditorSession({
     return <p className="muted text-sm">{t("admin.landing.loading")}</p>;
   }
 
-  const dirty = baseline !== JSON.stringify(blocks);
   // Both save locations share a same-tick guard and the exact submitted snapshot.
   const saveLayout = () => {
     if (readOnly || !dirty || save.isPending || saveLock.current) return;
     saveLock.current = true;
-    const submitted = JSON.stringify(blocks);
+    const submitted = blocks;
     save.mutate(
-      { owner, blocks },
+      { owner, blocks: submitted },
       {
         onSuccess: () =>
           setDraft((current) =>
@@ -2458,22 +2569,6 @@ function LayoutEditorSession({
   };
   const present = new Set(blocks.map((b) => b.type));
   const missingSystem = SYSTEM_BLOCK_TYPES.filter((tp) => !present.has(tp));
-
-  const updateAt = (i: number, block: Block) =>
-    setBlocks(blocks.map((b, idx) => (idx === i ? block : b)));
-  const removeAt = (i: number) =>
-    setBlocks(blocks.filter((_, idx) => idx !== i));
-  const moveAt = (i: number, dir: "up" | "down") => {
-    const j = dir === "up" ? i - 1 : i + 1;
-    if (j < 0 || j >= blocks.length) return;
-    const next = [...blocks];
-    const tmp = next[i]!;
-    next[i] = next[j]!;
-    next[j] = tmp;
-    setBlocks(next);
-  };
-  const append = (b: Block | Block[]) =>
-    setBlocks([...blocks, ...(Array.isArray(b) ? b : [b])]);
 
   const addByValue = (value: string) => {
     if (value.startsWith("system:")) {
@@ -2555,9 +2650,9 @@ function LayoutEditorSession({
             locale={locale}
             images={images}
             readOnly={readOnly}
-            onChange={(b) => updateAt(i, b)}
-            onMove={(dir) => moveAt(i, dir)}
-            onRemove={() => removeAt(i)}
+            onChange={updateAt}
+            onMove={moveAt}
+            onRemove={removeAt}
           />
         ))}
         {blocks.length === 0 && (
@@ -2612,7 +2707,7 @@ function LayoutEditorSession({
   );
 }
 
-function BlockCard({
+const BlockCard = memo(function BlockCard({
   block,
   index,
   count,
@@ -2629,12 +2724,16 @@ function BlockCard({
   locale: string;
   images: ImageInfo[];
   readOnly: boolean;
-  onChange: (b: Block) => void;
-  onMove: (dir: "up" | "down") => void;
-  onRemove: () => void;
+  onChange: (index: number, b: Block) => void;
+  onMove: (index: number, dir: "up" | "down") => void;
+  onRemove: (index: number) => void;
 }) {
   const t = useTranslations();
   const system = isSystemBlock(block.type);
+  const handleChange = useCallback(
+    (next: Block) => onChange(index, next),
+    [onChange, index],
+  );
 
   return (
     <section className="card p-4">
@@ -2658,7 +2757,7 @@ function BlockCard({
               className="btn-secondary btn-sm"
               aria-label={t("admin.landing.sections.actions.moveUp")}
               disabled={index === 0}
-              onClick={() => onMove("up")}
+              onClick={() => onMove(index, "up")}
             >
               ↑
             </button>
@@ -2667,14 +2766,14 @@ function BlockCard({
               className="btn-secondary btn-sm"
               aria-label={t("admin.landing.sections.actions.moveDown")}
               disabled={index === count - 1}
-              onClick={() => onMove("down")}
+              onClick={() => onMove(index, "down")}
             >
               ↓
             </button>
             <button
               type="button"
               className="link-danger text-xs"
-              onClick={onRemove}
+              onClick={() => onRemove(index)}
             >
               {t("admin.landing.layout.remove")}
             </button>
@@ -2688,7 +2787,7 @@ function BlockCard({
             <RichTextBlockEditor
               block={block}
               locale={locale}
-              onChange={onChange}
+              onChange={handleChange}
             />
           )}
           {block.type === "IMAGE" && (
@@ -2696,14 +2795,14 @@ function BlockCard({
               block={block}
               locale={locale}
               images={images}
-              onChange={onChange}
+              onChange={handleChange}
             />
           )}
           {block.type === "BUTTONS" && (
             <ButtonsBlockEditor
               block={block}
               locale={locale}
-              onChange={onChange}
+              onChange={handleChange}
             />
           )}
           {block.type === "COLUMNS" && (
@@ -2711,14 +2810,14 @@ function BlockCard({
               block={block}
               locale={locale}
               images={images}
-              onChange={onChange}
+              onChange={handleChange}
             />
           )}
         </div>
       )}
     </section>
   );
-}
+});
 
 /** Editor for one leaf block inside a column (reuses the same field editors as the top level). */
 function LeafEditor({
@@ -3597,10 +3696,33 @@ function PageTitleField({
   const t = useTranslations();
   const guidanceId = useId();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [prevTitles, setPrevTitles] = useState<Record<string, string>>(
+    () => page.title,
+  );
+  const [editRevisions, setEditRevisions] = useState<Record<string, number>>(
+    {},
+  );
+  const [acceptedRevisions, setAcceptedRevisions] = useState<
+    Record<string, number>
+  >({});
   const owner = useLandingIntent();
   const edits = useRef<Record<string, number>>({});
   const attempted = useRef<Record<string, number>>({});
-  const val = drafts[locale] ?? page.title[locale] ?? "";
+  const serverVal = page.title[locale] ?? "";
+  if ((prevTitles[locale] ?? "") !== serverVal) {
+    setPrevTitles((previous) => ({ ...previous, [locale]: serverVal }));
+    if (
+      locale in drafts &&
+      (editRevisions[locale] ?? 0) <= (acceptedRevisions[locale] ?? 0)
+    ) {
+      setDrafts((previous) => {
+        const next = { ...previous };
+        delete next[locale];
+        return next;
+      });
+    }
+  }
+  const val = drafts[locale] ?? serverVal;
   return (
     <div className="space-y-1">
       {/* Save guidance describes the field without becoming part of its concise name. */}
@@ -3613,7 +3735,12 @@ function PageTitleField({
           disabled={owner.blocked}
           onChange={(e) => {
             if (owner.blocked) return;
-            edits.current[locale] = (edits.current[locale] ?? 0) + 1;
+            const nextRevision = (edits.current[locale] ?? 0) + 1;
+            edits.current[locale] = nextRevision;
+            setEditRevisions((previous) => ({
+              ...previous,
+              [locale]: nextRevision,
+            }));
             setDrafts((previous) => ({
               ...previous,
               [locale]: e.target.value,
@@ -3623,19 +3750,27 @@ function PageTitleField({
             const revision = edits.current[locale] ?? 0;
             if (
               owner.blocked ||
-              val === (page.title[locale] ?? "") ||
+              val === serverVal ||
               revision <= (attempted.current[locale] ?? 0)
             )
               return;
             // Closing/refocusing recovery never turns the prior blur into a new
             // UUID. A later deliberate edit owns the next independent intent.
             attempted.current[locale] = revision;
+            const submittedLocale = locale;
             void owner.submit(
               "home.setPageTitle",
-              { id: page.id, locale, value: val },
+              { id: page.id, locale: submittedLocale, value: val },
               (input) => setTitle.mutateAsync(input),
               {
                 onAccepted: async (_receipt, { synchronize }) => {
+                  setAcceptedRevisions((previous) => ({
+                    ...previous,
+                    [submittedLocale]: Math.max(
+                      previous[submittedLocale] ?? 0,
+                      revision,
+                    ),
+                  }));
                   if (synchronize) await onSaved();
                 },
               },

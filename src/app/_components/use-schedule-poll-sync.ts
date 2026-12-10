@@ -58,7 +58,7 @@ type BroadcastPayload =
       at: number;
     }
   | { type: "sse-status"; live: boolean }
-  | { type: "sse-change" }
+  | { type: "sse-change"; key?: string }
   | { type: "sse-auth-revoked" };
 
 function buildFingerprintUrl({
@@ -132,6 +132,7 @@ export function useSchedulePollSync({
   const lastActivityAtRef = useRef<number>(0);
   const idleStepRef = useRef<number>(0);
   const inFlightRef = useRef<boolean>(false);
+  const pendingResyncRef = useRef<boolean>(false);
 
   const flagsRef = useRef({
     utils,
@@ -269,7 +270,11 @@ export function useSchedulePollSync({
     };
 
     const pollNow = async (force = false) => {
-      if (disposed || inFlightRef.current || document.visibilityState === "hidden") {
+      if (disposed || document.visibilityState === "hidden") {
+        return;
+      }
+      if (inFlightRef.current) {
+        if (force) pendingResyncRef.current = true;
         return;
       }
       const now = Date.now();
@@ -286,6 +291,7 @@ export function useSchedulePollSync({
       inFlightRef.current = true;
       controller = new AbortController();
       let verifiedLive = false;
+      let unauthorized = false;
       try {
         const response = await fetch(url, {
           cache: "no-store",
@@ -296,6 +302,7 @@ export function useSchedulePollSync({
         });
         if (disposed || controller.signal.aborted) return;
         if (response.status === 401) {
+          unauthorized = true;
           window.dispatchEvent(new Event("session-identity-invalidated"));
           return;
         }
@@ -344,11 +351,24 @@ export function useSchedulePollSync({
         // Ignore transient network errors; next scheduled tick retries cleanly.
       } finally {
         inFlightRef.current = false;
-        const nextDelay = scheduleNext();
-        if (verifiedLive) {
-          emitIdentityVerified(
-            nextDelay > 0 ? nextDelay : peekDelayMs(false),
-          );
+        const shouldResync = pendingResyncRef.current;
+        pendingResyncRef.current = false;
+        const isHidden = () => document.visibilityState === "hidden";
+        if (
+          shouldResync &&
+          !unauthorized &&
+          !disposed &&
+          !isHidden()
+        ) {
+          if (verifiedLive) emitIdentityVerified(peekDelayMs(false));
+          void pollNow(true);
+        } else {
+          const nextDelay = scheduleNext();
+          if (verifiedLive) {
+            emitIdentityVerified(
+              nextDelay > 0 ? nextDelay : peekDelayMs(false),
+            );
+          }
         }
       }
     };
@@ -403,7 +423,7 @@ export function useSchedulePollSync({
       });
       const onServerPush = () => {
         if (disposed || eventSource !== es) return;
-        postChannel({ type: "sse-change" });
+        postChannel({ type: "sse-change", key: url });
         void pollNow(true);
       };
       es.addEventListener("change", onServerPush);
@@ -481,6 +501,8 @@ export function useSchedulePollSync({
             return;
           }
           if (msg.type === "sse-change") {
+            // Same-URL followers receive the leader's broadcast `fp` on poll completion.
+            if (msg.key && msg.key === url) return;
             void pollNow(true);
             return;
           }
@@ -540,6 +562,7 @@ export function useSchedulePollSync({
 
     return () => {
       disposed = true;
+      pendingResyncRef.current = false;
       clearTimeout(timer);
       stopSse();
       controller?.abort();

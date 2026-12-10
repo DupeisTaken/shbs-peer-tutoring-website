@@ -1,6 +1,14 @@
 "use client";
 
-import { useLayoutEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useLocale, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
@@ -44,8 +52,13 @@ type StringDraftState = {
 // Safety cap on how many rows one expanded group renders at once (most groups are far smaller).
 const MAX_ROWS_PER_GROUP = 300;
 
+function draftKey(language: string, key: string) {
+  return JSON.stringify([language, key]);
+}
+
 /** One editable string: seeded from its current value, saved on blur when changed. */
-function StringRow({
+const StringRow = memo(function StringRow({
+  draftId,
   locale,
   item,
   labelFor,
@@ -59,6 +72,7 @@ function StringRow({
   getDraft,
   onSubmit,
 }: {
+  draftId: string;
   locale: string;
   item: StringRowData;
   labelFor: (code: string) => string;
@@ -68,32 +82,36 @@ function StringRow({
   }) => Promise<unknown> | void;
   canPublish: boolean;
   draft: StringDraft | undefined;
-  onDraftChange: (update: Partial<StringDraft>) => void;
+  onDraftChange: (draftId: string, update: Partial<StringDraft>) => void;
   saveHelpId: string;
   blocked: boolean;
   readScope: { locale: string; refLocales: string[] };
-  getDraft: () => StringDraft | undefined;
-  onSubmit: (value: string) => void;
+  getDraft: (draftId: string) => StringDraft | undefined;
+  onSubmit: (
+    item: StringRowData,
+    value: string,
+    scope: { locale: string; refLocales: string[] },
+  ) => void;
 }) {
   const t = useTranslations();
   const current = item.override ?? item.base;
   const value = draft?.value ?? current;
   const submitted = draft?.submitted ?? null;
   const refreshSaved = async () => {
-    if (getDraft()?.pending) return;
-    onDraftChange({ pending: true });
+    if (getDraft(draftId)?.pending) return;
+    onDraftChange(draftId, { pending: true });
     try {
-      await onSaved(getDraft()?.readScope ?? readScope);
-      onDraftChange({ refreshFailed: false });
+      await onSaved(getDraft(draftId)?.readScope ?? readScope);
+      onDraftChange(draftId, { refreshFailed: false });
     } catch {
-      onDraftChange({ refreshFailed: true });
+      onDraftChange(draftId, { refreshFailed: true });
     } finally {
-      onDraftChange({ pending: false });
+      onDraftChange(draftId, { pending: false });
     }
   };
   const pending = !!draft?.pending;
   const submit = (nextValue: string) => {
-    const currentDraft = getDraft();
+    const currentDraft = getDraft(draftId);
     if (
       blocked ||
       currentDraft?.pending ||
@@ -101,7 +119,7 @@ function StringRow({
       nextValue === currentDraft?.acceptedValue
     )
       return;
-    onSubmit(nextValue);
+    onSubmit(item, nextValue, readScope);
   };
 
   const overridden = item.override !== null;
@@ -128,9 +146,13 @@ function StringRow({
             className="link control-compact inline-flex items-center text-xs"
             disabled={blocked || pending || draft?.refreshFailed}
             onClick={() => {
-              if (blocked || getDraft()?.pending || getDraft()?.refreshFailed)
+              if (
+                blocked ||
+                getDraft(draftId)?.pending ||
+                getDraft(draftId)?.refreshFailed
+              )
                 return;
-              onDraftChange({ value: item.base });
+              onDraftChange(draftId, { value: item.base });
               submit("");
             }}
           >
@@ -156,8 +178,12 @@ function StringRow({
         aria-label={item.key}
         aria-describedby={saveHelpId}
         onChange={(e) => {
-          if (!blocked && !getDraft()?.pending && !getDraft()?.refreshFailed)
-            onDraftChange({ value: e.target.value, success: false });
+          if (
+            !blocked &&
+            !getDraft(draftId)?.pending &&
+            !getDraft(draftId)?.refreshFailed
+          )
+            onDraftChange(draftId, { value: e.target.value, success: false });
         }}
         onBlur={() => {
           if (value !== current && value !== submitted) submit(value);
@@ -187,7 +213,7 @@ function StringRow({
       )}
     </div>
   );
-}
+});
 
 export function TranslationStrings({
   concealed = false,
@@ -222,18 +248,25 @@ export function TranslationStrings({
   });
   const draftsNow = useRef(draftState);
   const admissions = useRef(new Map<string, symbol>());
-  const updateDraft = (key: string, update: Partial<StringDraft>) => {
-    const previous = draftsNow.current;
-    const next = {
-      revision: previous.revision + 1,
-      values: {
-        ...previous.values,
-        [key]: { ...previous.values[key], ...update },
-      },
-    };
-    draftsNow.current = next;
-    setDraftState(next);
-  };
+  const updateDraft = useCallback(
+    (key: string, update: Partial<StringDraft>) => {
+      const previous = draftsNow.current;
+      const next = {
+        revision: previous.revision + 1,
+        values: {
+          ...previous.values,
+          [key]: { ...previous.values[key], ...update },
+        },
+      };
+      draftsNow.current = next;
+      setDraftState(next);
+    },
+    [],
+  );
+  const getDraft = useCallback(
+    (key: string) => draftsNow.current.values[key],
+    [],
+  );
   // Capability revocation removes unsent edits, while admitted/accepted rows
   // retain their receipt and lease. This pure projection runs before commit;
   // abandoned renders never prune the imperative event/callback owner.
@@ -269,12 +302,15 @@ export function TranslationStrings({
     if (draftsNow.current.revision < visibleDraftState.revision)
       draftsNow.current = visibleDraftState;
   }, [visibleDraftState]);
-  const draftKey = (language: string, key: string) =>
-    JSON.stringify([language, key]);
-
   const langOptions = useMemo(() => languages.data ?? [], [languages.data]);
-  const labelFor = (code: string) =>
-    langOptions.find((l) => l.code === code)?.label ?? code;
+  const langLabels = useMemo(
+    () => new Map(langOptions.map((l) => [l.code, l.label])),
+    [langOptions],
+  );
+  const labelFor = useCallback(
+    (code: string) => langLabels.get(code) ?? code,
+    [langLabels],
+  );
   // A removed language must not reach a query or reappear as a stale selection.
   // Row drafts remain separately owned by their language/key.
   const locale =
@@ -284,7 +320,10 @@ export function TranslationStrings({
       : selectedLocale;
   if (selectedLocale !== locale) setLocale(locale);
 
-  const stringsInput = { locale, refLocales };
+  const stringsInput = useMemo(
+    () => ({ locale, refLocales }),
+    [locale, refLocales],
+  );
   const strings = api.localization.strings.useQuery(stringsInput, {
     enabled: !concealed && access.edit,
   });
@@ -343,6 +382,28 @@ export function TranslationStrings({
       };
     },
   });
+  const liveRef = useRef({
+    t,
+    utils,
+    me,
+    languages,
+    setString,
+    controller,
+    canPublish: access.publish,
+    actorId: me.data?.id,
+  });
+  useLayoutEffect(() => {
+    liveRef.current = {
+      t,
+      utils,
+      me,
+      languages,
+      setString,
+      controller,
+      canPublish: access.publish,
+      actorId: me.data?.id,
+    };
+  });
   const [retrying, setRetrying] = useState(false);
   const retryLease = useRef(false);
   const retryReads = async () => {
@@ -380,12 +441,16 @@ export function TranslationStrings({
       if (arr) arr.push(s);
       else m.set(ns, [s]);
     }
-    return [...m.entries()].map(([ns, rows]) => ({ ns, rows }));
+    return [...m.entries()].map(([ns, rows]) => ({
+      ns,
+      rows,
+      edited: rows.filter((r) => r.override !== null).length,
+    }));
   }, [all]);
 
   const view = useMemo(() => {
     return groups
-      .map(({ ns, rows }) => {
+      .map(({ ns, rows, edited }) => {
         const shownRows = needle
           ? rows.filter(
               (s) =>
@@ -394,139 +459,164 @@ export function TranslationStrings({
                 (s.override ?? s.base).toLowerCase().includes(needle),
             )
           : rows;
-        return { ns, rows, shownRows };
+        return { ns, rows, edited, shownRows };
       })
       .filter((g) => !needle || g.shownRows.length > 0);
   }, [groups, needle]);
 
-  const totalShown = view.reduce((n, g) => n + g.shownRows.length, 0);
-  const onSaved = async (scope: { locale: string; refLocales: string[] }) => {
-    if (!ownerActive.current || !synchronizationAllowed.current)
-      throw new Error(t("translationEditor.refreshFailed"));
-    const invalidations = await Promise.allSettled([
-      invalidateAndReport(utils.localization.strings),
-      invalidateAndReport(utils.translationReview.list),
-    ]);
-    if (!ownerActive.current || !synchronizationAllowed.current)
-      throw new Error(t("translationEditor.refreshFailed"));
-    for (const result of invalidations) {
-      if (
-        result.status === "rejected" &&
-        viewAccessDenied(result.reason as { data?: { code?: string } })
-      )
-        throw result.reason as unknown;
-    }
-    await settleRefreshes([
-      async () => {
-        for (const result of invalidations)
-          if (result.status === "rejected") throw result.reason as unknown;
-      },
-      async () => {
-        const rows = await utils.localization.strings.fetch(scope, {
-          staleTime: 0,
-        });
-        if (!Array.isArray(rows))
-          throw new Error(t("translationEditor.readFailed"));
-      },
-      async () => {
-        await me.refetch({ throwOnError: true });
-      },
-      async () => {
-        await languages.refetch({ throwOnError: true });
-      },
-    ]);
-  };
-
-  const submitString = (
-    item: StringRowData,
-    value: string,
-    scope: { locale: string; refLocales: string[] },
-  ) => {
-    const key = draftKey(scope.locale, item.key);
-    const draft = draftsNow.current.values[key];
-    if (
-      !ownerActive.current ||
-      !readyNow.current ||
-      controller.blocked ||
-      admissions.current.has(key) ||
-      draft?.pending ||
-      draft?.refreshFailed ||
-      value === draft?.acceptedValue ||
-      !me.data?.id
-    )
-      return;
-    const actorId = me.data.id;
-    const lease = Symbol(key);
-    admissions.current.set(key, lease);
-    const release = () => {
-      if (admissions.current.get(key) !== lease) return;
-      admissions.current.delete(key);
-      updateDraft(key, { pending: false });
-    };
-    updateDraft(key, {
-      pending: true,
-      error: null,
-      success: false,
-      readScope: scope,
-      published: access.publish,
-    });
-    void controller
-      .submit(
-        "localization.setString",
-        { locale: scope.locale, key: item.key, value },
-        async (input) => {
-          try {
-            return await setString.mutateAsync(input);
-          } catch (error) {
-            // A stopped old transport can finish after a new deliberate row edit.
-            // Its error belongs only to the lease that originally sent it.
-            if (admissions.current.get(key) === lease)
-              updateDraft(key, {
-                error:
-                  error instanceof Error
-                    ? error.message
-                    : t("translationEditor.readFailed"),
-              });
-            throw error;
-          }
+  const totalShown = useMemo(
+    () => view.reduce((n, g) => n + g.shownRows.length, 0),
+    [view],
+  );
+  const onSaved = useCallback(
+    async (scope: { locale: string; refLocales: string[] }) => {
+      const {
+        t: translate,
+        utils: currentUtils,
+        me: currentMe,
+        languages: currentLanguages,
+      } = liveRef.current;
+      if (!ownerActive.current || !synchronizationAllowed.current)
+        throw new Error(translate("translationEditor.refreshFailed"));
+      const invalidations = await Promise.allSettled([
+        invalidateAndReport(currentUtils.localization.strings),
+        invalidateAndReport(currentUtils.translationReview.list),
+      ]);
+      if (!ownerActive.current || !synchronizationAllowed.current)
+        throw new Error(translate("translationEditor.refreshFailed"));
+      for (const result of invalidations) {
+        if (
+          result.status === "rejected" &&
+          viewAccessDenied(result.reason as { data?: { code?: string } })
+        )
+          throw result.reason as unknown;
+      }
+      await settleRefreshes([
+        async () => {
+          for (const result of invalidations)
+            if (result.status === "rejected") throw result.reason as unknown;
         },
-        {
-          onAccepted: async (receipt, { synchronize }) => {
-            // Acceptance is historical metadata for this original row, never the
-            // row/language that happens to be displayed when a late check finishes.
-            updateDraft(key, {
-              submitted: value || item.base,
-              acceptedValue: value,
-              published: receipt.mode === "PUBLISH",
-              success: true,
-              error: null,
-            });
+        async () => {
+          const rows = await currentUtils.localization.strings.fetch(scope, {
+            staleTime: 0,
+          });
+          if (!Array.isArray(rows))
+            throw new Error(translate("translationEditor.readFailed"));
+        },
+        async () => {
+          await currentMe.refetch({ throwOnError: true });
+        },
+        async () => {
+          await currentLanguages.refetch({ throwOnError: true });
+        },
+      ]);
+    },
+    [],
+  );
+
+  const submitString = useCallback(
+    (
+      item: StringRowData,
+      value: string,
+      scope: { locale: string; refLocales: string[] },
+    ) => {
+      const {
+        t: translate,
+        controller: currentController,
+        setString: currentSetString,
+        canPublish,
+        actorId,
+      } = liveRef.current;
+      const frozenScope = {
+        locale: scope.locale,
+        refLocales: [...scope.refLocales],
+      };
+      const key = draftKey(frozenScope.locale, item.key);
+      const draft = draftsNow.current.values[key];
+      if (
+        !ownerActive.current ||
+        !readyNow.current ||
+        currentController.blocked ||
+        admissions.current.has(key) ||
+        draft?.pending ||
+        draft?.refreshFailed ||
+        value === draft?.acceptedValue ||
+        !actorId
+      )
+        return;
+      const lease = Symbol(key);
+      admissions.current.set(key, lease);
+      const release = () => {
+        if (admissions.current.get(key) !== lease) return;
+        admissions.current.delete(key);
+        updateDraft(key, { pending: false });
+      };
+      updateDraft(key, {
+        pending: true,
+        error: null,
+        success: false,
+        readScope: frozenScope,
+        published: canPublish,
+      });
+      void currentController
+        .submit(
+          "localization.setString",
+          { locale: frozenScope.locale, key: item.key, value },
+          async (input) => {
             try {
-              if (
-                !synchronize ||
-                !ownerActive.current ||
-                !synchronizationAllowed.current ||
-                currentActor.current !== actorId
-              )
-                throw new Error(t("translationEditor.refreshFailed"));
-              await onSaved(scope);
-              updateDraft(key, { refreshFailed: false });
-            } catch {
-              updateDraft(key, { refreshFailed: true });
-            } finally {
-              release();
+              return await currentSetString.mutateAsync(input);
+            } catch (error) {
+              // A stopped old transport can finish after a new deliberate row edit.
+              // Its error belongs only to the lease that originally sent it.
+              if (admissions.current.get(key) === lease)
+                updateDraft(key, {
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : translate("translationEditor.readFailed"),
+                });
+              throw error;
             }
           },
-          onStopped: () => {
-            release();
-            updateDraft(key, { error: null });
+          {
+            onAccepted: async (receipt, { synchronize }) => {
+              // Acceptance is historical metadata for this original row, never the
+              // row/language that happens to be displayed when a late check finishes.
+              updateDraft(key, {
+                submitted: value || item.base,
+                acceptedValue: value,
+                published: receipt.mode === "PUBLISH",
+                success: true,
+                error: null,
+              });
+              try {
+                if (
+                  !synchronize ||
+                  !ownerActive.current ||
+                  !synchronizationAllowed.current ||
+                  currentActor.current !== actorId
+                )
+                  throw new Error(translate("translationEditor.refreshFailed"));
+                await onSaved(frozenScope);
+                updateDraft(key, { refreshFailed: false });
+              } catch {
+                updateDraft(key, { refreshFailed: true });
+              } finally {
+                release();
+              }
+            },
+            onStopped: () => {
+              release();
+              updateDraft(key, { error: null });
+            },
           },
-        },
-      )
-      .then((result) => {
-        if (result.status === "BLOCKED") release();
-      });
-  };
+        )
+        .then((result) => {
+          if (result.status === "BLOCKED") release();
+        });
+    },
+    [onSaved, updateDraft],
+  );
 
   const toggle = (ns: string) =>
     setExpanded((prev) => {
@@ -657,10 +747,10 @@ export function TranslationStrings({
           )}
 
           <div className="space-y-3">
-            {view.map(({ ns, rows, shownRows }) => {
+            {view.map(({ ns, rows, edited, shownRows }) => {
               const open = !!needle || expanded.has(ns);
-              const edited = rows.filter((r) => r.override !== null).length;
               const panelId = `${scopeId}-namespace-${encodeURIComponent(ns)}`;
+              const rowBlocked = !ready || retrying || controller.blocked;
               return (
                 <div key={ns} className="card overflow-hidden">
                   <button
@@ -691,32 +781,27 @@ export function TranslationStrings({
                       id={panelId}
                       className="border-t border-slate-100 px-4 pb-1"
                     >
-                      {shownRows.slice(0, MAX_ROWS_PER_GROUP).map((item) => (
-                        <StringRow
-                          key={`${locale}:${item.key}`}
-                          locale={locale}
-                          item={item}
-                          labelFor={labelFor}
-                          onSaved={onSaved}
-                          canPublish={access.publish}
-                          saveHelpId={saveHelpId}
-                          blocked={!ready || retrying || controller.blocked}
-                          readScope={{ locale, refLocales: [...refLocales] }}
-                          draft={drafts[draftKey(locale, item.key)]}
-                          getDraft={() =>
-                            draftsNow.current.values[draftKey(locale, item.key)]
-                          }
-                          onDraftChange={(update) =>
-                            updateDraft(draftKey(locale, item.key), update)
-                          }
-                          onSubmit={(value) =>
-                            submitString(item, value, {
-                              locale,
-                              refLocales: [...refLocales],
-                            })
-                          }
-                        />
-                      ))}
+                      {shownRows.slice(0, MAX_ROWS_PER_GROUP).map((item) => {
+                        const id = draftKey(locale, item.key);
+                        return (
+                          <StringRow
+                            key={`${locale}:${item.key}`}
+                            draftId={id}
+                            locale={locale}
+                            item={item}
+                            labelFor={labelFor}
+                            onSaved={onSaved}
+                            canPublish={access.publish}
+                            saveHelpId={saveHelpId}
+                            blocked={rowBlocked}
+                            readScope={stringsInput}
+                            draft={drafts[id]}
+                            getDraft={getDraft}
+                            onDraftChange={updateDraft}
+                            onSubmit={submitString}
+                          />
+                        );
+                      })}
                       {shownRows.length > MAX_ROWS_PER_GROUP && (
                         <p className="muted py-2 text-xs">
                           {t("localization.tooMany", {

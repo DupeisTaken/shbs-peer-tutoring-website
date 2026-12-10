@@ -18,6 +18,7 @@ import {
 } from "./helpers";
 
 import { returnDestination } from "~/lib/return-destination";
+import { canonicalOfferedGrades } from "~/server/program/profile-policy";
 import { emailOrigin, notificationDestination } from "~/server/email/urls";
 import { shortSignupHref } from "~/lib/public-signup-links";
 import {
@@ -1165,6 +1166,7 @@ describe("Cluster 4: Username policy, Latin name validation, legacy preservation
             offeredGrades: grades,
           });
           expect(parsed.offeredGrades.length).toBe(grades.length);
+          expect(canonicalOfferedGrades(grades)).toEqual(parsed.offeredGrades);
           for (let i = 1; i < parsed.offeredGrades.length; i++) {
             const prev = parsed.offeredGrades[i - 1] ?? 0;
             const cur = parsed.offeredGrades[i] ?? 0;

@@ -9,6 +9,7 @@ import type { TestSpecification } from "vitest/node";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { participantNameLabel } from "~/app/_components/participant-name";
+import { pruneAcceptedCalendarVersions } from "~/app/_components/school-calendar";
 import {
   createSessionAccessAuthority,
   reconcileSessionAccessDenied,
@@ -106,6 +107,7 @@ import {
   type WorkspaceNavLabels,
 } from "~/lib/workspace-navigation";
 import { validationSummary } from "~/server/api/trpc";
+import { notificationsForModelMutation } from "~/server/realtime/model-channels";
 import { CiShardSequencer } from "../../../scripts/ci-shard-sequencer";
 import shardTimings from "../../../scripts/ci-shard-timings.json";
 import {
@@ -3159,6 +3161,117 @@ describe("10. Pure CI shard sequencer, runtime image comparison & scheduling par
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 11. Realtime auth-revoke filtering & school calendar accepted-version pruning
+// ---------------------------------------------------------------------------
+describe("11. Realtime auth-revoke filtering & school calendar accepted-version pruning", () => {
+  const safeUserProfileFields = [
+    "name",
+    "preferredName",
+    "legalFirstName",
+    "legalLastName",
+    "username",
+    "email",
+    "grade",
+    "schoolClass",
+    "locale",
+    "profileVersion",
+    "updatedAt",
+  ] as const;
+
+  const authRevokeFields = [
+    "role",
+    "tutorId",
+    "tutorAccessRevoked",
+    "crewStatus",
+    "canTranslate",
+    "sessionVersion",
+    "suspendedAt",
+    "mergedIntoId",
+    "recoveryVoidedAt",
+    "historyAccessRevision",
+    "mustChangePassword",
+  ] as const;
+
+  it("never emits shbs_auth_revoke for user creates or non-auth profile updates, and always emits when an auth field is touched", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("update", "updateMany", "updateManyAndReturn"),
+        fc.uniqueArray(fc.constantFrom(...safeUserProfileFields), {
+          minLength: 1,
+          maxLength: 5,
+        }),
+        fc.option(fc.constantFrom(...authRevokeFields), { nil: undefined }),
+        (action, profileKeys, maybeAuthKey) => {
+          const data: Record<string, unknown> = {};
+          for (const key of profileKeys) data[key] = "v";
+          if (maybeAuthKey) data[maybeAuthKey] = "changed";
+
+          const entries = notificationsForModelMutation("user", action, [
+            { data },
+          ]);
+          const hasAuthRevoke = entries.some(
+            (entry) => entry.channel === "shbs_auth_revoke",
+          );
+          expect(hasAuthRevoke).toBe(maybeAuthKey !== undefined);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("create", "createMany", "createManyAndReturn"),
+        fc.constantFrom(...authRevokeFields),
+        (action, authKey) => {
+          const entries = notificationsForModelMutation("user", action, [
+            { data: { [authKey]: "initial" } },
+          ]);
+          expect(
+            entries.some((entry) => entry.channel === "shbs_auth_revoke"),
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("pruneAcceptedCalendarVersions clears queued locks when requested and removes saved locks once live versions advance", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(isoDateKeyArb, { minLength: 1, maxLength: 8 }),
+        fc.boolean(),
+        (dates, clearQueued) => {
+          const initial = new Map<string, "saved" | "queued">();
+          const days: { date: string; version: number }[] = [];
+          for (let i = 0; i < dates.length; i += 1) {
+            const date = dates[i]!;
+            const baseVersion = (i % 4) + 1;
+            const kind: "saved" | "queued" = i % 2 === 0 ? "saved" : "queued";
+            initial.set(`${date}:${baseVersion}`, kind);
+            // Advance version on half the dates; keep same version on the other half.
+            const liveVersion = i % 3 === 0 ? baseVersion + 1 : baseVersion;
+            days.push({ date, version: liveVersion });
+          }
+
+          const pruned = pruneAcceptedCalendarVersions(initial, days, clearQueued);
+          for (let i = 0; i < dates.length; i += 1) {
+            const date = dates[i]!;
+            const baseVersion = (i % 4) + 1;
+            const key = `${date}:${baseVersion}`;
+            const kind = i % 2 === 0 ? "saved" : "queued";
+            const advanced = i % 3 === 0;
+            const shouldRemain =
+              !advanced && !(clearQueued && kind === "queued");
+            expect(pruned.has(key)).toBe(shouldRemain);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });
