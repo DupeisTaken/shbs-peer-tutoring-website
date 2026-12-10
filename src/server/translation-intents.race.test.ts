@@ -400,3 +400,57 @@ it.each(["revoked", "suspended", "retired", "voided", "mode"] as const)(
   },
   35_000,
 );
+
+it.each([
+  "revoked",
+  "suspended",
+  "retired",
+  "voided",
+  "session",
+  "history",
+  "demote",
+] as const)(
+  "rechecks %s authority after a real namespace wait on keyless writes",
+  async (change) => {
+    const actor = change === "demote" ? "publisher" : "author";
+    const actorId = intentAccounts[actor].id;
+    await barrier(
+      "identity:username-namespace",
+      async ({ holder, holderPid, start, wait, release }) => {
+        const writing = start(intentWrites[0].run(intentCaller(actor)));
+        await wait(holderPid);
+        const statements = {
+          revoked: 'UPDATE "User" SET "canTranslate"=false WHERE id=$1',
+          suspended:
+            'UPDATE "User" SET "suspendedAt"=CURRENT_TIMESTAMP WHERE id=$1',
+          retired:
+            'UPDATE "User" SET "mergedIntoId"=\'intent-other\' WHERE id=$1',
+          voided:
+            'UPDATE "User" SET "recoveryVoidedAt"=CURRENT_TIMESTAMP WHERE id=$1',
+          session:
+            'UPDATE "User" SET "passwordHash"=\'synthetic-keyless-rotation\' WHERE id=$1',
+          history:
+            'UPDATE "User" SET "historyAccessRevision"="historyAccessRevision"+1 WHERE id=$1',
+          demote: "UPDATE \"User\" SET role='STUDENT' WHERE id=$1",
+        };
+        await holder.query(statements[change], [actorId]);
+        await release();
+        const code =
+          change === "demote"
+            ? "CONFLICT"
+            : ["retired", "voided", "session", "history"].includes(change)
+              ? "UNAUTHORIZED"
+              : "FORBIDDEN";
+        expect(await writing).toMatchObject({
+          status: "rejected",
+          reason: { code },
+        });
+      },
+    );
+    expect(await db.messageOverride.count()).toBe(0);
+    expect(await db.translationDraft.count()).toBe(0);
+    expect(await db.translationIntentReceipt.count()).toBe(0);
+    expect(await db.notification.count()).toBe(0);
+  },
+  35_000,
+);

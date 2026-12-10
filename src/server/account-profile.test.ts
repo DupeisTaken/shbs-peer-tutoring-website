@@ -1,3 +1,4 @@
+import { Client } from "pg";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -8,6 +9,7 @@ vi.mock("~/server/email/sender", () => ({
   isEmailDeliveryAvailable: () => true,
 }));
 import { db } from "~/server/db";
+import { utcDatabaseUrl } from "~/server/database-url";
 import { createCaller } from "~/server/api/root";
 import { updateAccountProfile } from "~/server/account-profile";
 import { historicalAcademicSnapshot } from "~/server/historical-academics";
@@ -455,3 +457,87 @@ it("suspended Head cannot rename an account", async () => {
   await db.user.update({ where: { id: "profile-admin" }, data: { suspendedAt: new Date() } });
   await expect(head.admin.updateAccountUsername({ userId: "profile-person", username: "denied", expectedProfileVersion: 0 })).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
+
+it("rejects self-service account.updateName after a concurrent suspension behind identity locks while keeping management edits working", async () => {
+  const holder = new Client({
+    connectionString: utcDatabaseUrl(process.env.DATABASE_URL!),
+    connectionTimeoutMillis: 3_000,
+    query_timeout: 3_000,
+  });
+  let open = false;
+  let updating: Promise<PromiseSettledResult<unknown>> | undefined;
+  try {
+    await holder.connect();
+    await holder.query("BEGIN");
+    open = true;
+    await holder.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      ["identity:username-namespace"],
+    );
+    const holderPid = (
+      await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")
+    ).rows[0]!.pid;
+    updating = caller("profile-person", "TUTOR")
+      .account.updateName({
+        name: "Suspended Rename",
+        firstName: "Suspended",
+        lastName: "Rename",
+        expectedProfileVersion: 0,
+      })
+      .then(
+        (value) => ({ status: "fulfilled" as const, value }),
+        (reason: unknown) => ({ status: "rejected" as const, reason }),
+      );
+    await vi.waitUntil(
+      async () => {
+        const rows = await holder.query<{ pid: number }>(
+          `SELECT waiter.pid FROM pg_locks waiter
+           JOIN pg_locks held ON waiter.locktype = held.locktype
+             AND waiter.database IS NOT DISTINCT FROM held.database
+             AND waiter.classid IS NOT DISTINCT FROM held.classid
+             AND waiter.objid IS NOT DISTINCT FROM held.objid
+             AND waiter.objsubid IS NOT DISTINCT FROM held.objsubid
+           WHERE held.pid = $1::int AND held.locktype = 'advisory' AND held.granted
+             AND NOT waiter.granted AND $1::int = ANY(pg_blocking_pids(waiter.pid))
+           LIMIT 1`,
+          [holderPid],
+        );
+        return rows.rows.length > 0;
+      },
+      { timeout: 5_000, interval: 20 },
+    );
+    await holder.query(
+      'UPDATE "User" SET "suspendedAt" = CURRENT_TIMESTAMP WHERE id = $1',
+      ["profile-person"],
+    );
+    await holder.query("COMMIT");
+    open = false;
+    expect(await updating).toMatchObject({
+      status: "rejected",
+      reason: { code: "FORBIDDEN" },
+    });
+  } finally {
+    if (open) await holder.query("ROLLBACK").catch(() => undefined);
+    await holder.end().catch(() => undefined);
+    if (updating) await updating;
+  }
+
+  expect(
+    await db.user.findUniqueOrThrow({ where: { id: "profile-person" } }),
+  ).toMatchObject({ name: "Original Person", profileVersion: 0 });
+  expect(
+    await db.tutor.findUniqueOrThrow({ where: { id: "profile-tutor" } }),
+  ).toMatchObject({ englishName: "Original Person" });
+  expect(
+    await db.tutee.findUniqueOrThrow({ where: { id: "profile-tutee" } }),
+  ).toMatchObject({ englishName: "Original Person" });
+
+  await expect(
+    caller("profile-admin", "ADMIN").admin.updateAccountProfile({
+      userId: "profile-person",
+      name: "Admin Edit",
+      alternativeNames: null,
+      expectedProfileVersion: 0,
+    }),
+  ).resolves.toEqual({ profileVersion: 1 });
+}, 35_000);
