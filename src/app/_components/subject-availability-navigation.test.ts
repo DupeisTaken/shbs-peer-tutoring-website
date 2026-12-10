@@ -63,10 +63,10 @@ it("groups management navigation by task while keeping subject availability with
   expect(sectionsByKey["admin.nav.sections.people"]).toEqual([
     "/admin/tutors",
     "/admin/tutees",
-    "/admin/subject-availability",
     "/admin/crew",
-    "/admin/users",
+    "/admin/subject-availability",
     "/admin/registration-codes",
+    "/admin/users",
   ]);
   expect(sectionsByKey["admin.nav.sections.sessions"]).toEqual([
     "/admin/pairings",
