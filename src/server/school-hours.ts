@@ -1504,7 +1504,8 @@ export async function changeSchoolHoursLink(
     // Revocation changes the reviewed link state too. Advancing its version
     // prevents an older reissue confirmation from silently undoing revocation.
     // A fresh repeat revoke is a no-op and does not consume another version.
-    if (!reissue && report.linkRevokedAt) return { revoked: true as const };
+    if (!reissue && report.linkRevokedAt)
+      return { revoked: true as const, linkVersion: report.linkVersion };
     const linkVersion = report.linkVersion + 1,
       token = reissue ? issueSchoolHoursToken(id, linkVersion) : null;
     await tx.schoolHoursReport.update({
@@ -1544,6 +1545,6 @@ export async function changeSchoolHoursLink(
     );
     return reissue
       ? { linkVersion, url: `/reports/service-hours/${token!}` }
-      : { revoked: true as const };
+      : { revoked: true as const, linkVersion };
   });
 }

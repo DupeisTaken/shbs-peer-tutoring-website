@@ -435,7 +435,7 @@ export async function editStudentAvailability(
       where: { tuteeId: row.tuteeId! },
     });
     if (old.length === ids.length && old.every((s) => ids.includes(s.slotId)))
-      return { ok: true };
+      return { ok: true, currentVersion: row.currentVersion };
     if (expectedVersion !== undefined && row.currentVersion !== expectedVersion)
       throw new TRPCError({
         code: "CONFLICT",
@@ -447,6 +447,10 @@ export async function editStudentAvailability(
     });
     // Original survey evidence stays untouched; synchronizeStudentSignupAnswers updates currentPayload, currentVersion and editedAt.
     await synchronizeStudentSignupAnswers(tx, row, userId, { slotIds: ids });
+    const updatedSurvey = await tx.studentSurvey.findUnique({
+      where: { id: row.id },
+      select: { currentVersion: true },
+    });
     const slots = await tx.timeSlot.findMany({
       where: {
         id: { in: [...new Set([...ids, ...old.map((slot) => slot.slotId)])] },
@@ -466,7 +470,10 @@ export async function editStudentAvailability(
       en: `${student?.englishName ?? "Tutee"} updated availability. Added: ${notificationList(added.map((slot) => notificationSchedule(slot, "en"))) || "none"}. Removed: ${notificationList(removed.map((slot) => notificationSchedule(slot, "en"))) || "none"}.`,
       zh: `${student?.englishName ?? "学习伙伴"}更新了可用时间。新增：${notificationList(added.map((slot) => notificationSchedule(slot, "zh"))) || "无"}。移除：${notificationList(removed.map((slot) => notificationSchedule(slot, "zh"))) || "无"}。`,
     });
-    return { ok: true };
+    return {
+      ok: true,
+      currentVersion: updatedSurvey?.currentVersion ?? row.currentVersion,
+    };
   });
 }
 

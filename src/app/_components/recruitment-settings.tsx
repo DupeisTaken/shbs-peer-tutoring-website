@@ -44,7 +44,9 @@ export function RecruitmentSettings(props: {
           setReloading(true);
           setReloadError(null);
           try {
-            const current = await utils.admin.currentPeriod.fetch();
+            const current = await utils.admin.currentPeriod.fetch(undefined, {
+              staleTime: 0,
+            });
             if (!current) throw new Error(common("loadFailed"));
             setSnapshot({
               termId: current.termId,
@@ -248,36 +250,37 @@ function Editor({
             />
             <span className="muted block text-xs">{t("previewHelp")}</span>
           </label>
-          {save.error?.data?.approvalId && (
-            <StatusToast tone="warning" announcement="status">
-              {approvals("queuedBody")}
-            </StatusToast>
-          )}
-          {(error || (save.error && !save.error.data?.approvalId)) && (
-            <StatusToast tone="error" announcement="alert">
-              {error || save.error?.message}
-            </StatusToast>
-          )}
-          <FormActions>
-            <button
-              className="btn-primary min-h-11 lg:min-h-10"
-              disabled={save.isPending}
-            >
-              {save.isPending
-                ? t("saving")
-                : canApply
-                  ? t("save")
-                  : approvals("requestAdmin")}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary min-h-11 lg:min-h-10"
-              onClick={() => void onReload()}
-            >
-              {common("reload")}
-            </button>
-          </FormActions>
         </fieldset>
+        {save.error?.data?.approvalId && (
+          <StatusToast tone="warning" announcement="status">
+            {approvals("queuedBody")}
+          </StatusToast>
+        )}
+        {(error || (save.error && !save.error.data?.approvalId)) && (
+          <StatusToast tone="error" announcement="alert">
+            {error || save.error?.message}
+          </StatusToast>
+        )}
+        <FormActions>
+          <button
+            className="btn-primary min-h-11 lg:min-h-10"
+            disabled={!admission.allowed || save.isPending || reloading}
+          >
+            {save.isPending
+              ? t("saving")
+              : canApply
+                ? t("save")
+                : approvals("requestAdmin")}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary min-h-11 lg:min-h-10"
+            disabled={save.isPending || reloading}
+            onClick={() => void onReload()}
+          >
+            {common("reload")}
+          </button>
+        </FormActions>
         <a
           className="link ml-4 inline-flex min-h-11 items-center"
           href={audience === "tutor" ? "/tutor" : "/tutee"}

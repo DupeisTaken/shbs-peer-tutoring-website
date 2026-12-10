@@ -79,6 +79,12 @@ export function MessageInbox({
     enabled: !accessLost && !dialog,
   });
   const { page, contactPage, search } = view;
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 150);
+    return () => clearTimeout(timer);
+  }, [search]);
+  const effectiveSearch = search === "" ? "" : debouncedSearch;
   const setPage = (page: number) =>
     setView((current) => ({ ...current, page }));
   const setContactPage = (contactPage: number) =>
@@ -110,7 +116,7 @@ export function MessageInbox({
       );
   }, [focusRequest]);
   const contactsInput = {
-    search,
+    search: effectiveSearch,
     page: contactPage,
     sessionCohortId,
   };
@@ -214,7 +220,7 @@ export function MessageInbox({
   }
   useSessionPageScroll({
     id: "message-inbox-v1",
-    scope: `${viewScope}:${page}:${contactPage}:${search}`,
+    scope: `${viewScope}:${page}:${contactPage}:${effectiveSearch}`,
     ready: !!contacts.data && !!inbox.data,
     enabled: !dialog && !concealScope,
   });
