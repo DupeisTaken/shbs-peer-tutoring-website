@@ -10,9 +10,11 @@ import {
   translatorProcedure,
 } from "~/server/api/trpc";
 import {
+  CUSTOM_LOCALE_CODE_PATTERN,
   DEFAULT_LOCALE,
   isDefaultEnabledLocale,
   isLocale,
+  isValidIntlLocale,
   LOCALE_LABELS,
 } from "~/i18n/config";
 import {
@@ -66,7 +68,11 @@ export const i18nRouter = createTRPCRouter({
           .string()
           .trim()
           .regex(
-            /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/,
+            CUSTOM_LOCALE_CODE_PATTERN,
+            "Use a code like “fr” or “pt-BR”.",
+          )
+          .refine(
+            (s) => isValidIntlLocale(s.toLowerCase()),
             "Use a code like “fr” or “pt-BR”.",
           )
           .transform((s) => s.toLowerCase()),
@@ -122,6 +128,12 @@ export const i18nRouter = createTRPCRouter({
         throw new TRPCError({
           code: "NOT_FOUND",
           message: "Language not found.",
+        });
+      }
+      if (input.enabled && !isValidIntlLocale(input.code)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "This language code is not a valid locale and can't be enabled.",
         });
       }
 
