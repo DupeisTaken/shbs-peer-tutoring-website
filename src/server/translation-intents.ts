@@ -249,8 +249,10 @@ async function validateFirstDestination(
     });
 }
 
-/** Dispatch BEFORE the caller's old destination wrapper. Keyless/internal
- * publication never acquires N; internal review never consumes an author key. */
+/** Dispatch BEFORE the caller's old destination wrapper. Internal review
+ * publication reuses the reviewer's lock and authority without consuming an
+ * author key; external keyless and keyed calls both recheck live actor
+ * authority after acquiring canonical N -> D -> account-profile -> User locks. */
 export async function dispatchTranslationWrite(options: {
   db: DomainDb;
   session: Session;
@@ -263,14 +265,43 @@ export async function dispatchTranslationWrite(options: {
   ) => Promise<TranslationWorkResult>;
 }): Promise<TranslationSetterResult> {
   const { db, session, operation, business, work } = options;
-  if (!options.intent || translationPublicationScope.getStore())
+  if (translationPublicationScope.getStore())
     return withTranslationWrite(
       db,
       async (tx) => (await work(tx, session)).result,
     );
+  const request = captureRequest(session);
+  if (!options.intent) {
+    const expectedMode: TranslationIntentMode =
+      session.role === "HEAD" || session.role === "ADMIN" ? "PUBLISH" : "DRAFT";
+    return inTransaction(db, async (tx) =>
+      databaseScope.run(tx, async () => {
+        const actor = await lockIntentActor(tx, request);
+        if (!actor.canTranslate || actor.role === "VIEWER")
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Translation access required.",
+          });
+        const mode: TranslationIntentMode =
+          actor.role === "HEAD" || actor.role === "ADMIN" ? "PUBLISH" : "DRAFT";
+        if (mode !== expectedMode)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Translation authority changed. Start a new request with the current submission mode.",
+          });
+        return (
+          await work(tx, {
+            ...session,
+            role: actor.role,
+            user: { ...session.user, id: actor.id, name: actor.name },
+          })
+        ).result;
+      }),
+    );
+  }
   const envelope = translationIntentEnvelope.parse(options.intent);
   sameActor(session, envelope.actorId);
-  const request = captureRequest(session);
   const inputHash = translationIntentInputHash(
     operation,
     envelope.mode,

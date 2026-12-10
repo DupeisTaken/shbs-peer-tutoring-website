@@ -1058,8 +1058,20 @@ export const accountRouter = createTRPCRouter({
             select: {
               emailVerifiedAt: true,
               mustChangePassword: true,
+              suspendedAt: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
             },
           });
+          if (liveUser.mergedIntoId || liveUser.recoveryVoidedAt) {
+            throw new TRPCError({ code: "UNAUTHORIZED" });
+          }
+          if (liveUser.suspendedAt) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Your account is suspended.",
+            });
+          }
           if (
             liveUser.mustChangePassword === true ||
             liveUser.emailVerifiedAt === null
