@@ -57,3 +57,51 @@ export function isLocale(value: string | undefined): value is Locale {
 export function isDefaultEnabledLocale(value: string): boolean {
   return (DEFAULT_ENABLED_LOCALES as readonly string[]).includes(value);
 }
+
+/** Allowed shape for translator-added custom locale codes (e.g. `fr`, `pt-br`, `zh-hans`, `es-419`). */
+export const CUSTOM_LOCALE_CODE_PATTERN = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+
+/**
+ * Returns true when `value` is a structurally valid BCP-47 / Unicode locale tag accepted by
+ * ECMAScript `Intl` APIs (`Intl.getCanonicalLocales` and `Intl.Locale`). Rejects codes such as
+ * `en-1a` or `xx-00` that match simple regexes yet throw `RangeError` in `Intl` formatters.
+ */
+export function isValidIntlLocale(value: string): boolean {
+  if (value.length === 0 || value.trim() !== value) return false;
+  try {
+    const canonical = Intl.getCanonicalLocales(value);
+    if (canonical.length !== 1) return false;
+    new Intl.Locale(canonical[0]!);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Validates both the custom code shape and `Intl` compatibility for translator-added languages. */
+export function isValidCustomLocaleCode(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    CUSTOM_LOCALE_CODE_PATTERN.test(trimmed) &&
+    isValidIntlLocale(trimmed.toLowerCase())
+  );
+}
+
+/**
+ * Resolves a requested locale against enabled language codes, falling back to `DEFAULT_LOCALE`
+ * whenever the code is absent, not enabled, or invalid for `Intl` (for example, a legacy row
+ * stored before BCP-47 validation).
+ */
+export function resolveActiveLocale(
+  requestedLocale: string | undefined,
+  enabledCodes: ReadonlySet<string>,
+): string {
+  if (
+    requestedLocale &&
+    enabledCodes.has(requestedLocale) &&
+    isValidIntlLocale(requestedLocale)
+  ) {
+    return requestedLocale;
+  }
+  return DEFAULT_LOCALE;
+}
