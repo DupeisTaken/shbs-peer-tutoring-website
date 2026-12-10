@@ -10,6 +10,7 @@ import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { api } from "~/trpc/react";
 import { useSessionAccessDenied } from "./session-view-state";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
@@ -158,7 +159,11 @@ export function TwoFactorSettings({
   const canToggle = enabled === true || canEnable === true;
   const blocked =
     !hasData || readError || loading || denied || update.isPending || committed;
-  const canSubmit = !blocked && Boolean(currentPassword) && canToggle;
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
+  const passwordMissing = !currentPassword;
+  const canSubmit = !blocked && canToggle;
   const retryBlocked = loading || update.isPending;
   const retry = () => {
     // A pending write owns the next post-write read. An earlier user retry must
@@ -255,6 +260,8 @@ export function TwoFactorSettings({
 
               {canToggle && (
                 <form
+                  ref={containerRef}
+                  noValidate
                   aria-busy={update.isPending || refreshing}
                   className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-end"
                   onSubmit={(event) => {
@@ -262,8 +269,13 @@ export function TwoFactorSettings({
                     // The ref also closes the same-turn gap before mutation state renders.
                     if (!canSubmit || admitted.current || reading.current)
                       return;
+                    if (passwordMissing) {
+                      markAttempted();
+                      return;
+                    }
                     admitted.current = true;
                     setSaved(false);
+                    resetValidation();
                     update.mutate({ enabled: !enabled, currentPassword });
                   }}
                 >
@@ -282,12 +294,27 @@ export function TwoFactorSettings({
                       type="password"
                       autoComplete="current-password"
                       maxLength={PASSWORD_MAX_LENGTH}
-                      aria-invalid={Boolean(update.error)}
+                      aria-invalid={
+                        Boolean(update.error) ||
+                        (attempted && passwordMissing)
+                      }
                       aria-describedby={
-                        update.error ? "two-factor-error" : undefined
+                        [
+                          update.error ? "two-factor-error" : null,
+                          attempted && passwordMissing
+                            ? "two-factor-password-error"
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
                       }
                       className="input min-h-11 lg:min-h-10"
                     />
+                    <FieldError id="two-factor-password-error">
+                      {attempted && passwordMissing
+                        ? validationText("enterPassword")
+                        : null}
+                    </FieldError>
                   </label>
                   <Button
                     type="submit"

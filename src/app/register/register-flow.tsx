@@ -7,6 +7,10 @@ import { normalizeRegCode } from "~/lib/registration-code";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { SignupError } from "~/app/_components/signup-error";
 import { InvitationRedemption } from "./invitation-redemption";
 
@@ -24,6 +28,9 @@ export function RegisterFlow({
   viewerSignupAvailable?: boolean;
 }) {
   const t = useTranslations("accountInvitation");
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const normalizedInitialCode = normalizeRegCode(initialCode);
   const [invitationId, setInvitationId] = useState(
     normalizedInitialCode ? "" : (initialInvitation ?? ""),
@@ -64,6 +71,9 @@ export function RegisterFlow({
   });
   const busy = enter.isPending || send.isPending || sendDisplayed.isPending;
   const error = enter.error ?? send.error ?? sendDisplayed.error;
+  const canonicalCode = normalizeRegCode(code);
+  const codeInvalid = !canonicalCode;
+  const emailInvalid = checked && !/^[^@\s]+@[^@\s]+$/.test(email.trim());
   if (invitationId)
     return (
       <InvitationRedemption
@@ -80,12 +90,17 @@ export function RegisterFlow({
     );
   return (
     <form
+      ref={containerRef}
+      noValidate
       className="space-y-5"
       onSubmit={(event) => {
         event.preventDefault();
         if (busy || admitted.current) return;
+        if (checked ? emailInvalid : codeInvalid) {
+          markAttempted();
+          return;
+        }
         admitted.current = true;
-        const canonicalCode = normalizeRegCode(code);
         if (checked) {
           if (displayedId)
             sendDisplayed.mutate({
@@ -127,20 +142,47 @@ export function RegisterFlow({
                 autoComplete="email"
                 required
                 maxLength={254}
+                aria-invalid={attempted && emailInvalid ? true : undefined}
+                aria-describedby={
+                  attempted && emailInvalid
+                    ? "registration-email-error"
+                    : undefined
+                }
                 value={email}
                 readOnly={boundEmail}
                 onChange={(event) => setEmail(event.target.value)}
               />
+              <FieldError id="registration-email-error">
+                {attempted && emailInvalid
+                  ? validationText("enterValidEmail")
+                  : null}
+              </FieldError>
             </label>
           </>
         ) : (
-          <CodeInput
-            purpose="invitation"
-            value={code}
-            onValueChange={setCode}
-            aria-invalid={Boolean(error)}
-            aria-describedby={error ? "registration-entry-error" : undefined}
-          />
+          <div>
+            <CodeInput
+              purpose="invitation"
+              value={code}
+              onValueChange={setCode}
+              aria-invalid={Boolean(error) || (attempted && codeInvalid)}
+              aria-describedby={
+                [
+                  error ? "registration-entry-error" : null,
+                  attempted && codeInvalid
+                    ? "registration-code-error"
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+            />
+            <FieldError id="registration-code-error">
+              {attempted && codeInvalid
+                ? validationText("enterInvitationCode")
+                : null}
+            </FieldError>
+          </div>
         )}
         {error && (
           <p
@@ -165,6 +207,7 @@ export function RegisterFlow({
               enter.reset();
               send.reset();
               sendDisplayed.reset();
+              resetValidation();
             }}
           >
             {t("back")}

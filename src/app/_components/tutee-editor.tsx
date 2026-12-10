@@ -3,7 +3,12 @@ import { useProfileReloadFocus } from "./use-profile-reload-focus";
 import { ProfileEditSection } from "./profile-edit-section";
 import { StatePanel } from "./ui/patterns";
 import { Button } from "./ui/button";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import { focusFirstInvalid } from "./ui/form-validation";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
 import {
   nameDraft,
   personNameEdit,
@@ -88,7 +93,8 @@ function TuteeProfileForm({
   const historySection = useRef<HTMLDetailsElement>(null);
   const [historyLinked, setHistoryLinked] = useState(false);
   const [names, setNames] = useState(() => nameDraft(row));
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const [originalNames, setOriginalNames] = useState(() => nameDraft(row));
   const [legacyName, setLegacyName] = useState(unsplitLegacyName(row));
   const identity = personNameEdit(names, originalNames, legacyName);
@@ -133,6 +139,7 @@ function TuteeProfileForm({
       setDraftKey((key) => key + 1);
       setRefreshFailed(false);
       setNeedsRefresh(false);
+      setValidationAttempted(false);
       committed.current = false;
       return true;
     } catch (error) {
@@ -191,6 +198,7 @@ function TuteeProfileForm({
         <form
           ref={formRef}
           key={draftKey}
+          noValidate
           className="mt-3 max-w-3xl"
           onChangeCapture={() => {
             if (!committed.current) setSaved(false);
@@ -198,7 +206,7 @@ function TuteeProfileForm({
           onSubmit={(e) => {
             e.preventDefault();
             if (
-              !namePolicyReady ||
+              !nameFields.ready ||
               busy ||
               submitting.current ||
               committed.current ||
@@ -207,6 +215,19 @@ function TuteeProfileForm({
               slots.isLoading
             )
               return;
+            if (
+              hasPersonNameErrors(names, nameFields.states, {
+                originalValue: originalNames,
+                legacyName,
+                showHidden: true,
+              }) ||
+              !e.currentTarget.checkValidity()
+            ) {
+              setValidationAttempted(true);
+              requestAnimationFrame(() => focusFirstInvalid(formRef.current));
+              return;
+            }
+            setValidationAttempted(false);
             const data = new FormData(e.currentTarget);
             const value = (key: string) =>
               (typeof data.get(key) === "string"
@@ -261,7 +282,7 @@ function TuteeProfileForm({
                 type="submit"
                 variant="primary"
                 disabled={
-                  !namePolicyReady ||
+                  !nameFields.ready ||
                   busy ||
                   reloading ||
                   needsRefresh ||
@@ -275,9 +296,10 @@ function TuteeProfileForm({
           >
             <div className="sm:col-span-2">
               <PersonNameFields
-                onPolicyAvailabilityChange={setNamePolicyReady}
+                onPolicyAvailabilityChange={nameFields.observe}
                 profileTarget={{ tuteeId: row.id }}
                 management
+                showValidation={validationAttempted}
                 value={names}
                 onChange={setNames}
                 legacyName={legacyName}

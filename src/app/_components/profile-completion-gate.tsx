@@ -13,6 +13,10 @@ import {
 } from "~/app/_components/profile-policy";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { NativeDialog } from "~/app/_components/ui/modal";
 import { InlineNotice } from "~/app/_components/ui/patterns";
 import { WorkloadPreferenceChoices } from "~/app/_components/workload-preference-choices";
@@ -198,6 +202,7 @@ export function ProfileCompletionDialog({
   const academicsText = useTranslations("academics");
   const accountProfileText = useTranslations("accountProfile");
   const workflowText = useTranslations("workflow");
+  const validationText = useTranslations("formValidation");
   const locale = useLocale();
   const router = useRouter();
   const utils = api.useUtils();
@@ -209,6 +214,9 @@ export function ProfileCompletionDialog({
   const usernameErrorId = useId();
   const academicStatusId = useId();
   const academicGradeId = useId();
+  const academicGradeErrorId = useId();
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLDivElement>();
 
   // Retain the captured server snapshot so background refetches never clobber user input.
   const [snapshot, setSnapshot] = useState<CompletionSnapshot>(initial);
@@ -251,6 +259,7 @@ export function ProfileCompletionDialog({
         : (next.tutor?.preferredAssignedBlocks ?? null),
     );
     setReloadError(null);
+    resetValidation();
   };
 
   const refreshAfterCommit = async () => {
@@ -375,10 +384,16 @@ export function ProfileCompletionDialog({
   const busy = save.isPending || refreshing;
   const controlsLocked = busy || committed;
 
-  const usernameInvalid =
-    usernameTouched &&
+  const usernameFormatInvalid =
+    (usernameTouched || attempted) &&
     username.trim().length > 0 &&
     !accountUsernameSchema.safeParse(username).success;
+  const usernameEmptyInvalid = attempted && username.trim().length === 0;
+  const usernameErrorMessage = usernameEmptyInvalid
+    ? validationText("enterUsername")
+    : usernameFormatInvalid
+      ? t("usernameInvalid")
+      : null;
 
   const expectedGradYear =
     academicStatus === "REPORTED" &&
@@ -399,7 +414,11 @@ export function ProfileCompletionDialog({
   };
 
   const handleProceed = () => {
-    if (!allReady || controlsLocked || submitting.current) return;
+    if (controlsLocked || submitting.current) return;
+    if (!allReady) {
+      markAttempted();
+      return;
+    }
     submitting.current = true;
     const payload: CompleteRequiredProfileInput = {
       expectedProfileVersion: snapshot.profileVersion,
@@ -440,13 +459,22 @@ export function ProfileCompletionDialog({
 
   const renderSection = (field: RequiredProfileField) => {
     const ready = fieldReadiness.get(field) ?? false;
-    const cardClass = `rounded-xl border p-4 transition-colors sm:p-5 ${
+    const sectionInvalid = attempted && !ready;
+    const cardClass = `rounded-xl border p-4 shadow-2xs transition-colors sm:p-5 ${
       ready
-        ? "border-emerald-200 bg-emerald-50/30"
-        : "border-slate-200 bg-slate-50/50"
+        ? "border-emerald-200/90 bg-emerald-50/25"
+        : "border-slate-200 bg-white"
     }`;
     const badge = (
-      <span className={ready ? "badge-green" : "badge-amber"}>
+      <span
+        className={
+          ready
+            ? "badge-green"
+            : sectionInvalid
+              ? "badge-red"
+              : "badge-amber"
+        }
+      >
         {t(ready ? "sectionReady" : "sectionRequired")}
       </span>
     );
@@ -467,7 +495,7 @@ export function ProfileCompletionDialog({
             </label>
             <input
               id={usernameId}
-              className="input mt-1 min-h-11 w-full aria-invalid:border-red-400 lg:min-h-10"
+              className="input mt-1 min-h-11 w-full lg:min-h-10"
               value={username}
               disabled={controlsLocked}
               required
@@ -475,9 +503,9 @@ export function ProfileCompletionDialog({
               pattern="[A-Za-z0-9]+"
               autoCapitalize="none"
               autoCorrect="off"
-              aria-invalid={usernameInvalid ? true : undefined}
+              aria-invalid={usernameErrorMessage ? true : undefined}
               aria-describedby={
-                usernameInvalid
+                usernameErrorMessage
                   ? `${usernameHelpId} ${usernameErrorId}`
                   : usernameHelpId
               }
@@ -487,18 +515,10 @@ export function ProfileCompletionDialog({
                 save.reset();
               }}
             />
+            <FieldError id={usernameErrorId}>{usernameErrorMessage}</FieldError>
             <p id={usernameHelpId} className="muted mt-1 text-xs">
               {t("usernameHelp")}
             </p>
-            {usernameInvalid && (
-              <p
-                id={usernameErrorId}
-                role="alert"
-                className="mt-1 text-sm text-red-700"
-              >
-                {t("usernameInvalid")}
-              </p>
-            )}
           </section>
         );
 
@@ -517,6 +537,7 @@ export function ProfileCompletionDialog({
               legacyName={snapshot.legacyName}
               states={snapshot.nameFieldPolicy}
               disabled={controlsLocked}
+              showValidation={attempted}
               onChange={(next) => {
                 setNames(next);
                 save.reset();
@@ -525,7 +546,9 @@ export function ProfileCompletionDialog({
           </section>
         );
 
-      case "academics":
+      case "academics": {
+        const gradeInvalid =
+          sectionInvalid && academicStatus === "REPORTED";
         return (
           <section key={field} className={cardClass}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -592,6 +615,10 @@ export function ProfileCompletionDialog({
                       <OfferedGradeSelect
                         id={academicGradeId}
                         required
+                        invalid={gradeInvalid}
+                        describedBy={
+                          gradeInvalid ? academicGradeErrorId : undefined
+                        }
                         value={grade}
                         disabled={controlsLocked}
                         offeredGrades={snapshot.offeredGrades}
@@ -600,6 +627,9 @@ export function ProfileCompletionDialog({
                           save.reset();
                         }}
                       />
+                      <FieldError id={academicGradeErrorId}>
+                        {gradeInvalid ? validationText("selectGrade") : null}
+                      </FieldError>
                     </div>
                   </div>
                 )}
@@ -625,6 +655,7 @@ export function ProfileCompletionDialog({
             </div>
           </section>
         );
+      }
 
       case "availability":
         return (
@@ -639,7 +670,10 @@ export function ProfileCompletionDialog({
               {t("availabilityHelp")}
               <FieldRequirement state="required" />
             </p>
-            <div className="space-y-3">
+            <div
+              data-invalid={sectionInvalid ? "true" : undefined}
+              className={`space-y-3 ${sectionInvalid ? "field-group-invalid" : "field-group-surface"}`}
+            >
               {slotsByDay.map(([day, daySlots]) => (
                 <div key={day}>
                   <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
@@ -675,11 +709,17 @@ export function ProfileCompletionDialog({
                   </div>
                 </div>
               ))}
-              <p role="status" className="text-sm text-slate-700">
-                {slotIds.length > 0
-                  ? t("slotsSelected", { count: slotIds.length })
-                  : t("selectAtLeastOneSlot")}
-              </p>
+              {sectionInvalid ? (
+                <FieldError className="mt-0">
+                  {t("selectAtLeastOneSlot")}
+                </FieldError>
+              ) : (
+                <p role="status" className="text-xs font-medium text-slate-600">
+                  {slotIds.length > 0
+                    ? t("slotsSelected", { count: slotIds.length })
+                    : t("selectAtLeastOneSlot")}
+                </p>
+              )}
             </div>
           </section>
         );
@@ -696,6 +736,8 @@ export function ProfileCompletionDialog({
             <WorkloadPreferenceChoices
               value={preferredSessions}
               disabled={controlsLocked}
+              invalid={sectionInvalid}
+              hideHeading
               emptyLabel={t("selectPreferredSessions")}
               onChange={(next) => {
                 setPreferredSessions(next);
@@ -706,8 +748,6 @@ export function ProfileCompletionDialog({
         );
     }
   };
-
-  const proceedDisabled = !allReady || controlsLocked;
 
   return (
     <NativeDialog
@@ -741,7 +781,10 @@ export function ProfileCompletionDialog({
             </div>
           </div>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div
+            ref={containerRef}
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-50/70 px-5 py-4"
+          >
             <div className="space-y-4">
               {snapshot.missing.map((field) => renderSection(field))}
             </div>
@@ -803,24 +846,14 @@ export function ProfileCompletionDialog({
             >
               {workflowText("signOut")}
             </Button>
-            {proceedDisabled && !busy ? (
-              <button
-                type="button"
-                disabled
-                className="btn control-standard cursor-not-allowed border border-slate-200 bg-slate-200 text-slate-600 disabled:opacity-100"
-              >
-                {t("proceed")}
-              </button>
-            ) : (
-              <Button
-                type="button"
-                variant="primary"
-                disabled={proceedDisabled}
-                onClick={handleProceed}
-              >
-                {t(busy ? "saving" : "proceed")}
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="primary"
+              disabled={controlsLocked}
+              onClick={handleProceed}
+            >
+              {t(busy ? "saving" : "proceed")}
+            </Button>
           </fieldset>
         </>
       )}

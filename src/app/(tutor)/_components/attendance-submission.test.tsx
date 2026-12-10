@@ -220,9 +220,13 @@ it("leaves a locally invalid draft editable without consuming submission admissi
   });
   await submit();
   expect(transport.requests).toHaveLength(0);
-  expect(screen.getByRole("alert").textContent).toContain(
-    "tutor.attendance.errors.absenceReason",
-  );
+  expect(
+    screen
+      .getAllByRole("alert")
+      .some((el) =>
+        el.textContent?.includes("tutor.attendance.errors.absenceReason"),
+      ),
+  ).toBe(true);
   fireEvent.change(
     screen.getByLabelText(/tutor\.attendance\.tutorAbsentReason/),
     {

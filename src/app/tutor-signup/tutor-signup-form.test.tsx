@@ -146,16 +146,18 @@ it.each(["subjects", "policy"])(
     ).toBe(true);
   },
 );
-it("renders a ready form but requires explicit input before submission", () => {
-  render(<TutorSignupForm />);
+it("renders a ready form with submit enabled and highlights missing fields before submission", () => {
+  const view = render(<TutorSignupForm />);
   expect(screen.getAllByRole("combobox")).toHaveLength(3);
+  const submitButton = screen.getByRole("button", {
+    name: "public.tutorSignup.submit",
+  });
+  expect(submitButton.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(submitButton);
+  expect(mocks.mutate).not.toHaveBeenCalled();
   expect(
-    screen
-      .getByRole("button", {
-        name: "public.tutorSignup.submit",
-      })
-      .hasAttribute("disabled"),
-  ).toBe(true);
+    view.container.querySelectorAll('[aria-invalid="true"]').length,
+  ).toBeGreaterThan(0);
 });
 it("preserves the successful outcome and points accepted applicants to registration", () => {
   mocks.submit.mockReturnValue({ isSuccess: true });

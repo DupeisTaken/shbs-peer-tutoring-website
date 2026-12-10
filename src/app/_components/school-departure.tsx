@@ -13,6 +13,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { QueryFeedback } from "./ui/query-feedback";
@@ -158,6 +159,13 @@ function SchoolDepartureEditor({
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
   const [expectedRevision, setExpectedRevision] = useState<number | null>(null);
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: departureFormRef,
+    attempted: departureAttempted,
+    markAttempted: markDepartureAttempted,
+    resetValidation: resetDepartureValidation,
+  } = useFormValidation<HTMLDivElement>();
   const submitting = useRef(false);
   const reading = useRef(false);
   const acceptedWrite = useRef(false);
@@ -487,7 +495,7 @@ function SchoolDepartureEditor({
         </p>
       )}
       {/* Keep the reason on its own full-width row at every viewport. */}
-      <div className="grid gap-3">
+      <div ref={departureFormRef} className="grid gap-3">
         <label className="block">
           <span className="label">{t("change")}</span>
           <select
@@ -521,34 +529,54 @@ function SchoolDepartureEditor({
               )}
           </select>
         </label>
-        <label className="block">
-          <span className="label">{t("reason")}</span>
-          <textarea
-            className="textarea w-full"
-            rows={2}
-            maxLength={1000}
-            value={explanation}
-            disabled={blocked || !canReview}
-            onChange={(e) => {
-              if (!blocked && canReview) setExplanation(e.target.value);
-            }}
-          />
-        </label>
+        <div>
+          <label className="block">
+            <span className="label">{t("reason")}</span>
+            <textarea
+              className="textarea w-full"
+              rows={2}
+              maxLength={1000}
+              aria-invalid={
+                departureAttempted && !explanation.trim() ? true : undefined
+              }
+              aria-describedby={
+                departureAttempted && !explanation.trim()
+                  ? "departure-reason-error"
+                  : undefined
+              }
+              value={explanation}
+              disabled={blocked || !canReview}
+              onChange={(e) => {
+                if (!blocked && canReview) setExplanation(e.target.value);
+              }}
+            />
+          </label>
+          <FieldError id="departure-reason-error">
+            {departureAttempted && !explanation.trim()
+              ? validationText("enterReason")
+              : null}
+          </FieldError>
+        </div>
       </div>
       <Button
-        disabled={!explanation.trim() || blocked || !canReview}
+        disabled={blocked || !canReview}
         onClick={() => {
           if (
-            !blocked &&
-            canReview &&
-            !submitting.current &&
-            !reading.current &&
-            !acceptedWrite.current &&
-            !completion &&
-            state.data &&
-            explanation.trim()
+            blocked ||
+            !canReview ||
+            submitting.current ||
+            reading.current ||
+            acceptedWrite.current ||
+            completion ||
+            !state.data
           )
-            setConfirming(true);
+            return;
+          if (!explanation.trim()) {
+            markDepartureAttempted();
+            return;
+          }
+          resetDepartureValidation();
+          setConfirming(true);
         }}
       >
         {t(

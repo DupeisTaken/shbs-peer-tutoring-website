@@ -6,7 +6,12 @@ import {
   InlineNotice,
 } from "~/app/_components/ui/patterns";
 import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
+import {
   ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
   useNameFieldPresentation,
 } from "~/app/_components/person-name-fields";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
@@ -101,9 +106,13 @@ export function TutorSignupForm() {
   const [names, setNames] = useState(() => nameDraft());
   const {
     ready: namePolicyReady,
+    states: nameFieldStates,
     hasLatinFields,
     observe: observeNamePolicy,
   } = useNameFieldPresentation();
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
+  const validationText = useTranslations("formValidation");
   const name = fullPersonName(names);
   const [email, setEmail] = useState("");
   const [preferredContact, setPreferredContact] = useState("");
@@ -148,20 +157,36 @@ export function TutorSignupForm() {
   const submitting = submit.isPending || submitSignedIn.isPending;
   const submitError = submitSignedIn.error ?? submit.error;
   const readOnly = status !== "open" || missing.length > 0;
-  const canSubmit =
-    (isSignedInReady || namePolicyReady) &&
-    !readOnly &&
-    !options.isError &&
-    !policy.isError &&
-    (isSignedInReady || email.trim()) &&
-    !fieldMissing(fields, "preferredContact", preferredContact) &&
-    requiredSubjectsComplete &&
-    qualificationsComplete &&
-    policy.data?.revision &&
-    chosen.length >= 1 &&
-    new Set(chosen).size === chosen.length &&
-    agreed &&
-    !submitting;
+  const systemBlocked =
+    (!isSignedInReady && !namePolicyReady) ||
+    readOnly ||
+    options.isError ||
+    policy.isError ||
+    !policy.data?.revision ||
+    submitting;
+  const namesInvalid =
+    !isSignedInReady && hasPersonNameErrors(names, nameFieldStates);
+  const emailInvalid =
+    !isSignedInReady && !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const preferredContactInvalid = fieldMissing(
+    fields,
+    "preferredContact",
+    preferredContact,
+  );
+  const duplicateSubjects = new Set(chosen).size !== chosen.length;
+  const subjectsInvalid =
+    !requiredSubjectsComplete ||
+    !qualificationsComplete ||
+    chosen.length < 1 ||
+    duplicateSubjects;
+  const agreedInvalid = !agreed;
+  const hasFieldIssues =
+    namesInvalid ||
+    emailInvalid ||
+    preferredContactInvalid ||
+    subjectsInvalid ||
+    agreedInvalid;
+  const canSubmit = !systemBlocked && !hasFieldIssues;
 
   if (submitSignedIn.isSuccess && isSignedInReady) {
     return (
@@ -324,10 +349,16 @@ export function TutorSignupForm() {
         </>
       )}
       <form
+        ref={containerRef}
+        noValidate
         className="card p-6"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!canSubmit || !policy.data) return;
+          if (systemBlocked || !policy.data) return;
+          if (!canSubmit) {
+            markAttempted();
+            return;
+          }
           const normalizedSubjects = rows.map((row, i) =>
             fields[subjectFieldKey(i)] === "hidden"
               ? { subjectId: "" }
@@ -394,6 +425,7 @@ export function TutorSignupForm() {
                       accountType="TUTOR"
                       value={names}
                       onChange={setNames}
+                      showValidation={attempted}
                     />
                   </div>
                   <label className="space-y-1">
@@ -408,7 +440,20 @@ export function TutorSignupForm() {
                       onChange={(e) => setEmail(e.target.value)}
                       autoComplete="email"
                       required
+                      aria-invalid={
+                        attempted && emailInvalid ? true : undefined
+                      }
+                      aria-describedby={
+                        attempted && emailInvalid
+                          ? "tutor-signup-email-error"
+                          : undefined
+                      }
                     />
+                    <FieldError id="tutor-signup-email-error">
+                      {attempted && emailInvalid
+                        ? validationText("enterValidEmail")
+                        : null}
+                    </FieldError>
                   </label>
                 </div>
 
@@ -430,10 +475,23 @@ export function TutorSignupForm() {
                     "public.tutorSignup.placeholders.preferredContact",
                   )}
                   required={fields.preferredContact === "required"}
+                  aria-invalid={
+                    attempted && preferredContactInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    attempted && preferredContactInvalid
+                      ? "tutor-signup-contact-error"
+                      : undefined
+                  }
                 />
                 <span className="muted text-xs">
                   {t("public.tutorSignup.help.preferredContact")}
                 </span>
+                <FieldError id="tutor-signup-contact-error">
+                  {attempted && preferredContactInvalid
+                    ? validationText("requiredField")
+                    : null}
+                </FieldError>
               </label>
             )}
           </FormSection>
@@ -454,10 +512,34 @@ export function TutorSignupForm() {
                   const selected = courses.find((c) => c.id === row.subjectId);
                   // Preview includes conditional AP questions without requiring a subject selection.
                   const isAp = readOnly || (selected?.level?.apScored ?? false);
+                  const subjectMissing =
+                    fieldMissing(fields, subjectFieldKey(i), row.subjectId) ||
+                    (i === 0 && chosen.length === 0);
+                  const subjectDuplicated =
+                    Boolean(row.subjectId) &&
+                    usedElsewhere.includes(row.subjectId);
+                  const rowMissingFields = row.subjectId
+                    ? new Set(
+                        missingTutorSubject(
+                          normalizeTutorSubject(row, fields, isAp),
+                          fields,
+                          isAp,
+                        ),
+                      )
+                    : new Set<string>();
+                  const rowHasError =
+                    attempted &&
+                    (subjectMissing ||
+                      subjectDuplicated ||
+                      rowMissingFields.size > 0);
                   return (
                     <div
                       key={i}
-                      className="space-y-3 rounded-lg border border-slate-200 p-3"
+                      className={`space-y-3 rounded-lg border p-3 transition-colors ${
+                        rowHasError
+                          ? "border-red-400 bg-red-50/30"
+                          : "border-slate-200"
+                      }`}
                     >
                       <div className="flex flex-wrap items-end gap-2">
                         <label className="min-w-0 flex-1 space-y-1">
@@ -469,8 +551,20 @@ export function TutorSignupForm() {
                           </span>
                           <select
                             className="select min-h-11 w-full max-w-full min-w-0 lg:min-h-10"
+                            aria-invalid={
+                              attempted && (subjectMissing || subjectDuplicated)
+                                ? true
+                                : undefined
+                            }
                             aria-describedby={
-                              selected ? `tutor-subject-${i}` : undefined
+                              [
+                                selected ? `tutor-subject-${i}` : null,
+                                attempted && (subjectMissing || subjectDuplicated)
+                                  ? `tutor-subject-${i}-error`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" ") || undefined
                             }
                             required={fields[subjectFieldKey(i)] === "required"}
                             value={row.subjectId}
@@ -501,6 +595,13 @@ export function TutorSignupForm() {
                                 </option>
                               ))}
                           </select>
+                          <FieldError id={`tutor-subject-${i}-error`}>
+                            {attempted && subjectDuplicated
+                              ? validationText("duplicateSubject")
+                              : attempted && subjectMissing
+                                ? validationText("selectSubject")
+                                : null}
+                          </FieldError>
                         </label>
                         {selected?.level && (
                           <span className="badge-slate mb-2">
@@ -529,6 +630,8 @@ export function TutorSignupForm() {
                               (key === "hasApScore" && !isAp)
                             )
                               return null;
+                            const qualMissing =
+                              attempted && rowMissingFields.has(key);
                             return (
                               <label
                                 key={key}
@@ -539,34 +642,49 @@ export function TutorSignupForm() {
                                   <FieldRequirement state={fields[key]} />
                                 </span>
                                 {fields[key] === "required" ? (
-                                  <select
-                                    className="select min-h-11 lg:min-h-10"
-                                    required
-                                    aria-label={t(
-                                      `public.tutorSignup.qual.${key}`,
-                                    )}
-                                    value={
-                                      row[key] == null ? "" : String(row[key])
-                                    }
-                                    onChange={(e) =>
-                                      setRow(i, {
-                                        [key]:
-                                          e.target.value === ""
-                                            ? undefined
-                                            : e.target.value === "true",
-                                      })
-                                    }
-                                  >
-                                    <option value="">
-                                      {t("signupFields.answer")}
-                                    </option>
-                                    <option value="true">
-                                      {t("signupFields.yes")}
-                                    </option>
-                                    <option value="false">
-                                      {t("signupFields.no")}
-                                    </option>
-                                  </select>
+                                  <div className="min-w-0">
+                                    <select
+                                      className="select min-h-11 lg:min-h-10"
+                                      required
+                                      aria-label={t(
+                                        `public.tutorSignup.qual.${key}`,
+                                      )}
+                                      aria-invalid={qualMissing ? true : undefined}
+                                      aria-describedby={
+                                        qualMissing
+                                          ? `tutor-subject-${i}-${key}-error`
+                                          : undefined
+                                      }
+                                      value={
+                                        row[key] == null ? "" : String(row[key])
+                                      }
+                                      onChange={(e) =>
+                                        setRow(i, {
+                                          [key]:
+                                            e.target.value === ""
+                                              ? undefined
+                                              : e.target.value === "true",
+                                        })
+                                      }
+                                    >
+                                      <option value="">
+                                        {t("signupFields.answer")}
+                                      </option>
+                                      <option value="true">
+                                        {t("signupFields.yes")}
+                                      </option>
+                                      <option value="false">
+                                        {t("signupFields.no")}
+                                      </option>
+                                    </select>
+                                    <FieldError
+                                      id={`tutor-subject-${i}-${key}-error`}
+                                    >
+                                      {qualMissing
+                                        ? validationText("selectOption")
+                                        : null}
+                                    </FieldError>
+                                  </div>
                                 ) : (
                                   <input
                                     type="checkbox"
@@ -595,6 +713,16 @@ export function TutorSignupForm() {
                             <input
                               className="input min-h-11 w-full lg:min-h-10"
                               required={fields.grade === "required"}
+                              aria-invalid={
+                                attempted && rowMissingFields.has("grade")
+                                  ? true
+                                  : undefined
+                              }
+                              aria-describedby={
+                                attempted && rowMissingFields.has("grade")
+                                  ? `tutor-subject-${i}-grade-error`
+                                  : undefined
+                              }
                               value={row.grade}
                               onChange={(e) =>
                                 setRow(i, { grade: e.target.value })
@@ -603,6 +731,11 @@ export function TutorSignupForm() {
                                 "public.tutorSignup.placeholders.grade",
                               )}
                             />
+                            <FieldError id={`tutor-subject-${i}-grade-error`}>
+                              {attempted && rowMissingFields.has("grade")
+                                ? validationText("requiredField")
+                                : null}
+                            </FieldError>
                           </label>
                         )}
 
@@ -619,6 +752,16 @@ export function TutorSignupForm() {
                             <input
                               className="input min-h-11 w-full lg:min-h-10"
                               required={fields.apScore === "required"}
+                              aria-invalid={
+                                attempted && rowMissingFields.has("apScore")
+                                  ? true
+                                  : undefined
+                              }
+                              aria-describedby={
+                                attempted && rowMissingFields.has("apScore")
+                                  ? `tutor-subject-${i}-ap-error`
+                                  : undefined
+                              }
                               value={row.apScore}
                               onChange={(e) =>
                                 setRow(i, { apScore: e.target.value })
@@ -627,6 +770,11 @@ export function TutorSignupForm() {
                                 "public.tutorSignup.placeholders.apScore",
                               )}
                             />
+                            <FieldError id={`tutor-subject-${i}-ap-error`}>
+                              {attempted && rowMissingFields.has("apScore")
+                                ? validationText("requiredField")
+                                : null}
+                            </FieldError>
                           </label>
                         )}
 
@@ -643,6 +791,18 @@ export function TutorSignupForm() {
                               className="textarea w-full"
                               rows={2}
                               required={fields.selfStudyNote === "required"}
+                              aria-invalid={
+                                attempted &&
+                                rowMissingFields.has("selfStudyNote")
+                                  ? true
+                                  : undefined
+                              }
+                              aria-describedby={
+                                attempted &&
+                                rowMissingFields.has("selfStudyNote")
+                                  ? `tutor-subject-${i}-selfstudy-error`
+                                  : undefined
+                              }
                               value={row.selfStudyNote}
                               onChange={(e) =>
                                 setRow(i, { selfStudyNote: e.target.value })
@@ -651,6 +811,14 @@ export function TutorSignupForm() {
                                 "public.tutorSignup.placeholders.selfStudyNote",
                               )}
                             />
+                            <FieldError
+                              id={`tutor-subject-${i}-selfstudy-error`}
+                            >
+                              {attempted &&
+                              rowMissingFields.has("selfStudyNote")
+                                ? validationText("requiredField")
+                                : null}
+                            </FieldError>
                           </label>
                         )}
                     </div>
@@ -667,6 +835,12 @@ export function TutorSignupForm() {
               appTitle={APP_TITLE}
               policy={policy.data}
               checked={agreed}
+              invalid={attempted && agreedInvalid}
+              errorMessage={
+                attempted && agreedInvalid
+                  ? validationText("agreePolicy")
+                  : undefined
+              }
               onChange={(value) =>
                 setAgreedRevision(
                   value ? (policy.data?.revision ?? null) : null,
@@ -686,7 +860,7 @@ export function TutorSignupForm() {
               type="submit"
               variant="primary"
               className="w-full"
-              disabled={!canSubmit}
+              disabled={systemBlocked}
             >
               {submitting
                 ? t("public.tutorSignup.submitting")

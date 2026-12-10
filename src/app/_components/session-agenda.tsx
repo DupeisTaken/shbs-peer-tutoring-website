@@ -13,6 +13,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { AttendanceForm } from "~/app/(tutor)/_components/attendance-form";
 import { ProfileDialog } from "./profile-dialog";
 import { Button, ChoiceButton } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import type {
   ScheduleView,
   SchedulePreviewItem,
@@ -2021,6 +2022,19 @@ function SessionPlanningEditor({
               : "reschedule",
   );
   const valid = !!value.date && (value.scope === "ALL" || !!value.tuteeId);
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: proposalFormRef,
+    attempted: proposalAttempted,
+    markAttempted: markProposalAttempted,
+    resetValidation: resetProposalValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const learnerInvalid =
+    (editor.mode === "propose" || editor.mode === "cancel") &&
+    editor.cohort.tutees.length > 1 &&
+    value.scope === "ONE" &&
+    !value.tuteeId;
+  const dateInvalid = editor.mode !== "cancel" && !value.date;
   const oddTime = editor.mode !== "cancel" && isOddSessionTime(value.startMin);
   const oddStart = minToHm(value.startMin);
   const oddEnd = minToHm((value.startMin + 45) % 1440);
@@ -2205,8 +2219,15 @@ function SessionPlanningEditor({
         />
       ) : (
         <form
+          ref={proposalFormRef}
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
+            if (!valid) {
+              markProposalAttempted();
+              return;
+            }
+            resetProposalValidation();
             void reviewProposal();
           }}
           className="space-y-3"
@@ -2238,28 +2259,43 @@ function SessionPlanningEditor({
                 <p className="text-sm">{editor.cohort.tutees[0]?.name}</p>
               ) : (
                 value.scope === "ONE" && (
-                  <label className="block space-y-1">
-                    <span className="label">{t("learner")}</span>
-                    <select
-                      className="select"
-                      value={value.tuteeId ?? ""}
-                      required
-                      onChange={(event) =>
-                        setValue({
-                          ...value,
-                          tuteeId: event.target.value,
-                          clientKey: crypto.randomUUID(),
-                        })
-                      }
-                    >
-                      <option value="">{t("chooseLearner")}</option>
-                      {editor.cohort.tutees.map((learner) => (
-                        <option key={learner.id} value={learner.id}>
-                          {learner.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <div>
+                    <label className="block space-y-1">
+                      <span className="label">{t("learner")}</span>
+                      <select
+                        className="select"
+                        value={value.tuteeId ?? ""}
+                        required
+                        aria-invalid={
+                          proposalAttempted && learnerInvalid ? true : undefined
+                        }
+                        aria-describedby={
+                          proposalAttempted && learnerInvalid
+                            ? `${scopeHelpId}-learner-err`
+                            : undefined
+                        }
+                        onChange={(event) =>
+                          setValue({
+                            ...value,
+                            tuteeId: event.target.value,
+                            clientKey: crypto.randomUUID(),
+                          })
+                        }
+                      >
+                        <option value="">{t("chooseLearner")}</option>
+                        {editor.cohort.tutees.map((learner) => (
+                          <option key={learner.id} value={learner.id}>
+                            {learner.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <FieldError id={`${scopeHelpId}-learner-err`}>
+                      {proposalAttempted && learnerInvalid
+                        ? validationText("selectOption")
+                        : null}
+                    </FieldError>
+                  </div>
                 )
               )}
               <p id={scopeHelpId} className="muted text-sm">
@@ -2291,6 +2327,8 @@ function SessionPlanningEditor({
               <SessionPlanTimeFields
                 value={value}
                 disabled={working || previewing}
+                dateInvalid={proposalAttempted && dateInvalid}
+                dateErrorMessage={validationText("selectDate")}
                 onChange={(time) =>
                   setValue({
                     ...value,
@@ -2327,7 +2365,7 @@ function SessionPlanningEditor({
             <Button
               type="submit"
               variant="primary"
-              disabled={blocked || !valid || previewing}
+              disabled={blocked || previewing}
             >
               {t(previewing ? "checkingLocation" : "review")}
             </Button>

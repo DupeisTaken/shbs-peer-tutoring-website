@@ -9,6 +9,10 @@ import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSafeLocale } from "./use-safe-locale";
 import { Pager } from "./student-portal";
 import { Button } from "./ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "./ui/form-validation";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { focusVisibleContext } from "./focus-visible-context";
@@ -63,6 +67,9 @@ export function MessageInbox({
   const planning = useTranslations("sessionPlanning");
   const recovery = useTranslations("participantRecovery");
   const roleLabel = useTranslations("admin.users.roles");
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const queryClient = useContext(QueryClientContext);
   const [accessLost, setAccessLost] = useState(false);
   const [recoveringScope, setRecoveringScope] = useState(false);
@@ -328,6 +335,8 @@ export function MessageInbox({
       </InlineNotice>
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <form
+          ref={containerRef}
+          noValidate
           aria-label={t("send")}
           aria-busy={send.isPending}
           className="card min-w-0 space-y-4 p-5"
@@ -337,11 +346,15 @@ export function MessageInbox({
               send.isPending ||
               sendAdmission.current ||
               !permissionReady ||
-              !selected.length ||
-              !body.trim()
+              permission.data?.restricted
             )
               return;
+            if (!selected.length || !body.trim()) {
+              markAttempted();
+              return;
+            }
             sendAdmission.current = true;
+            resetValidation();
             send.mutate({
               recipientIds: selected.map((c) => c.id),
               body,
@@ -443,7 +456,14 @@ export function MessageInbox({
               </ul>
             )}
             <div
-              className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-slate-200 p-2"
+              data-invalid={
+                attempted && !selected.length ? "true" : undefined
+              }
+              className={`max-h-64 space-y-1 overflow-y-auto rounded-lg border p-2 transition-colors ${
+                attempted && !selected.length
+                  ? "border-red-300 bg-red-50/25"
+                  : "border-slate-200"
+              }`}
               role="group"
               aria-label={m("results")}
             >
@@ -522,7 +542,15 @@ export function MessageInbox({
               <span className="label">{t("body")}</span>
               <textarea
                 ref={bodyField}
-                aria-describedby={replyTo ? "reply-context" : undefined}
+                aria-invalid={attempted && !body.trim() ? true : undefined}
+                aria-describedby={
+                  [
+                    replyTo ? "reply-context" : null,
+                    attempted && !body.trim() ? "message-body-error" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
                 className="input min-h-36 w-full"
                 required
                 maxLength={4000}
@@ -534,6 +562,11 @@ export function MessageInbox({
                   send.reset();
                 }}
               />
+              <FieldError id="message-body-error">
+                {attempted && !body.trim()
+                  ? validationText("enterMessage")
+                  : null}
+              </FieldError>
             </label>
           </div>
           <FormActions>
@@ -543,8 +576,6 @@ export function MessageInbox({
               disabled={
                 send.isPending ||
                 !permissionReady ||
-                !selected.length ||
-                !body.trim() ||
                 permission.data?.restricted
               }
             >

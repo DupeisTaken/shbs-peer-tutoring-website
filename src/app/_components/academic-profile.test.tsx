@@ -432,15 +432,22 @@ it("uses the program year and offered grades while preserving the draft's origin
   expect(
     screen.queryByRole("textbox", { name: en.academics.schoolYear }),
   ).toBeNull();
-  // The legacy grade remains visible, but cannot be submitted until a currently offered grade is selected.
+  // The legacy grade remains visible, and clicking Confirm highlights the select without saving.
+  const confirmButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.academics.confirm,
+  });
+  expect(confirmButton.disabled).toBe(false);
+  fireEvent.click(confirmButton);
+  expect(save).not.toHaveBeenCalled();
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: en.academics.confirm,
-    }).disabled,
-  ).toBe(true);
+    screen.getByLabelText(en.academics.grade).getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.change(screen.getByLabelText(en.academics.grade), {
     target: { value: "9" },
   });
+  expect(
+    screen.getByLabelText(en.academics.grade).getAttribute("aria-invalid"),
+  ).toBeNull();
   expect(screen.getByText("Expected graduation: 2031")).toBeTruthy();
   view.rerender(
     wrap(

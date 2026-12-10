@@ -419,11 +419,17 @@ it("withholds the link after observer access is revoked", () => {
 });
 it("requires a reason and consequence review before requesting a departure", () => {
   show(<SchoolDeparturePanel />);
+  const requestBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Request change",
+  });
+  expect(requestBtn.disabled).toBe(false);
+  fireEvent.click(requestBtn);
+  expect(fixture.request).not.toHaveBeenCalled();
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: "Request change",
-    }).disabled,
-  ).toBe(true);
+    screen
+      .getByRole("textbox", { name: "Reason for review" })
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.change(screen.getByRole("textbox", { name: "Reason for review" }), {
     target: { value: "Moving to a new school" },
   });

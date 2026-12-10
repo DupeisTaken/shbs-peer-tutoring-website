@@ -6,6 +6,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
@@ -212,6 +213,9 @@ function AccountDeletionReview({
     },
   });
   const pending = admitted || deletion.isPending || refreshing;
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const fresh =
     !!review &&
     !recoveryBlocked &&
@@ -235,6 +239,7 @@ function AccountDeletionReview({
       setError(null);
       setStale(false);
       setPassword("");
+      resetValidation();
     }
   }
   return (
@@ -266,7 +271,7 @@ function AccountDeletionReview({
                   type="submit"
                   form={formId}
                   disabled={
-                    pending || !fresh || !!review?.blockers.length || !password
+                    pending || !fresh || !!review?.blockers.length
                   }
                 >
                   {pending
@@ -382,6 +387,8 @@ function AccountDeletionReview({
                     </InlineNotice>
                   )}
                   <form
+                    ref={containerRef}
+                    noValidate
                     id={formId}
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -390,10 +397,13 @@ function AccountDeletionReview({
                         pending ||
                         !fresh ||
                         !review ||
-                        review.blockers.length ||
-                        !password
+                        review.blockers.length
                       )
                         return;
+                      if (!password) {
+                        markAttempted();
+                        return;
+                      }
                       const release = acquireAdmission();
                       if (!release) return;
                       releaseAdmission.current = release;
@@ -422,10 +432,23 @@ function AccountDeletionReview({
                         placeholder={common(
                           "admin.users.confirm.passwordPlaceholder",
                         )}
+                        aria-invalid={
+                          attempted && !password ? true : undefined
+                        }
+                        aria-describedby={
+                          attempted && !password
+                            ? `${passwordId}-error`
+                            : undefined
+                        }
                         value={password}
                         onChange={(event) => setPassword(event.target.value)}
                         className="input w-full"
                       />
+                      <FieldError id={`${passwordId}-error`}>
+                        {attempted && !password
+                          ? validationText("enterPassword")
+                          : null}
+                      </FieldError>
                     </fieldset>
                     {error && (
                       <p role="alert" className="mt-2 text-sm text-red-700">
