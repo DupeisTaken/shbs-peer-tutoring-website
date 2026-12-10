@@ -4,13 +4,17 @@ import type { Session } from "next-auth";
 import { TRPCError } from "@trpc/server";
 import { describe, expect, it, vi } from "vitest";
 import {
+  CUSTOM_LOCALE_CODE_PATTERN,
   DEFAULT_ENABLED_LOCALES,
   DEFAULT_LOCALE,
   LOCALE_LABELS,
   LOCALES,
   isDefaultEnabledLocale,
   isLocale,
+  isValidCustomLocaleCode,
+  isValidIntlLocale,
   localeDirection,
+  resolveActiveLocale,
 } from "~/i18n/config";
 import {
   getMessageFallback,
@@ -102,6 +106,7 @@ import { programDateKey } from "~/lib/program-time";
 import { APP_TITLE } from "~/lib/branding";
 import {
   buildStarterAboutBlocks,
+  buildStarterAboutTitle,
   getAboutContent,
 } from "~/lib/about-content";
 import {
@@ -306,6 +311,157 @@ describe("i18n config, RTL direction, fallback, language merging, override cache
             if (expectedDefault) {
               expect(isLocale(candidate)).toBe(true);
             }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isValidIntlLocale, isValidCustomLocaleCode, and resolveActiveLocale prevent Intl RangeError crashes (#973)", () => {
+    const digitCharArb = fc.constantFrom(..."0123456789".split(""));
+    const alphaCharArb = fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz".split(""));
+    const alnumCharArb = fc.constantFrom(
+      ..."abcdefghijklmnopqrstuvwxyz0123456789".split(""),
+    );
+
+    // Valid custom BCP-47 tags matching CUSTOM_LOCALE_CODE_PATTERN
+    const validPrimaryArb = lowerAlphaArb(2, 3);
+    const validRegionAlphaArb = lowerAlphaArb(2, 2);
+    const validRegionNumArb = fc.string({
+      unit: digitCharArb,
+      minLength: 3,
+      maxLength: 3,
+    });
+    const validScriptArb = lowerAlphaArb(4, 4);
+    const validVariantArb = fc.oneof(
+      fc
+        .tuple(
+          digitCharArb,
+          fc.string({ unit: alnumCharArb, minLength: 3, maxLength: 3 }),
+        )
+        .map(([d, rest]) => `${d}${rest}`),
+      fc.string({ unit: alnumCharArb, minLength: 5, maxLength: 8 }),
+    );
+    const validCustomCodeArb = fc.oneof(
+      validPrimaryArb,
+      fc
+        .tuple(
+          validPrimaryArb,
+          fc.oneof(
+            validRegionAlphaArb,
+            validRegionNumArb,
+            validScriptArb,
+            validVariantArb,
+          ),
+        )
+        .map(([primary, subtag]) => `${primary}-${subtag}`),
+      fc.constantFrom("pt-br", "zh-hans", "es-419", "zz", "zx", "qaa"),
+    );
+
+    // Regex-matching codes that are NOT structurally valid in Intl (e.g. en-1a, xx-00, en-abc, en-a123)
+    const regexValidButIntlInvalidSubtagArb = fc.oneof(
+      // 2-char containing at least one digit (e.g. 1a, 00, a9)
+      fc
+        .tuple(alnumCharArb, alnumCharArb)
+        .filter(([a, b]) => /\d/.test(a) || /\d/.test(b))
+        .map(([a, b]) => `${a}${b}`),
+      // 3-char containing at least one letter (neither 2-letter region nor 3-digit UN M.49)
+      fc
+        .tuple(alnumCharArb, alnumCharArb, alnumCharArb)
+        .filter(([a, b, c]) => /[a-z]/.test(a + b + c))
+        .map(([a, b, c]) => `${a}${b}${c}`),
+      // 4-char starting with a letter and containing at least one digit (neither 4-alpha script nor digit+3 variant)
+      fc
+        .tuple(
+          alphaCharArb,
+          fc.string({ unit: alnumCharArb, minLength: 3, maxLength: 3 }),
+        )
+        .filter(([, tail]) => /\d/.test(tail))
+        .map(([head, tail]) => `${head}${tail}`),
+    );
+    const regexValidButIntlInvalidCodeArb = fc.oneof(
+      fc.constantFrom("en-1a", "xx-00", "en-12", "en-abc", "zh-yue", "en-a123"),
+      fc
+        .tuple(validPrimaryArb, regexValidButIntlInvalidSubtagArb)
+        .map(([primary, badSubtag]) => `${primary}-${badSubtag}`),
+    );
+
+    // Every built-in locale is accepted and safe in Intl
+    for (const loc of LOCALES) {
+      expect(isValidIntlLocale(loc)).toBe(true);
+      expect(isValidCustomLocaleCode(loc)).toBe(true);
+    }
+
+    // Valid custom tags are accepted case-insensitively and never throw in Intl formatters
+    fc.assert(
+      fc.property(
+        validCustomCodeArb,
+        fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }),
+        (code, bits) => {
+          const mixed = randomizeCase(code, bits);
+          expect(CUSTOM_LOCALE_CODE_PATTERN.test(mixed)).toBe(true);
+          expect(isValidIntlLocale(mixed)).toBe(true);
+          expect(isValidCustomLocaleCode(` ${mixed} `)).toBe(true);
+          const stored = mixed.toLowerCase();
+          expect(() => new Intl.DateTimeFormat(stored)).not.toThrow();
+          expect(() => new Intl.NumberFormat(stored)).not.toThrow();
+          expect(() => new Intl.PluralRules(stored)).not.toThrow();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Codes matching the old regex but invalid in BCP-47 / Intl are strictly rejected
+    fc.assert(
+      fc.property(
+        regexValidButIntlInvalidCodeArb,
+        fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }),
+        (badCode, bits) => {
+          const mixed = randomizeCase(badCode, bits);
+          expect(CUSTOM_LOCALE_CODE_PATTERN.test(mixed)).toBe(true);
+          expect(isValidIntlLocale(mixed)).toBe(false);
+          expect(isValidCustomLocaleCode(mixed)).toBe(false);
+          expect(() => new Intl.DateTimeFormat(mixed.toLowerCase())).toThrow(
+            RangeError,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // resolveActiveLocale ALWAYS yields an Intl-valid locale, falling back to DEFAULT_LOCALE
+    // even when a legacy invalid language code is present in the enabled set
+    fc.assert(
+      fc.property(
+        fc.option(
+          fc.oneof(
+            validCustomCodeArb,
+            regexValidButIntlInvalidCodeArb,
+            localeArb,
+            prototypeKeyArb,
+            fc.string({ maxLength: 16 }),
+          ),
+          { nil: undefined },
+        ),
+        fc.array(
+          fc.oneof(validCustomCodeArb, regexValidButIntlInvalidCodeArb, localeArb),
+          { maxLength: 8 },
+        ),
+        (requested, enabledList) => {
+          const enabled = new Set<string>([DEFAULT_LOCALE, ...enabledList]);
+          const resolved = resolveActiveLocale(requested, enabled);
+          expect(isValidIntlLocale(resolved)).toBe(true);
+          expect(() => new Intl.DateTimeFormat(resolved)).not.toThrow();
+          expect(() => new Intl.NumberFormat(resolved)).not.toThrow();
+          if (
+            requested !== undefined &&
+            enabled.has(requested) &&
+            isValidIntlLocale(requested)
+          ) {
+            expect(resolved).toBe(requested);
+          } else {
+            expect(resolved).toBe(DEFAULT_LOCALE);
           }
         },
       ),
@@ -2411,40 +2567,50 @@ describe("CMS page blocks, home content/slugs/defaults/images & landing links (7
 //    event title
 // ===========================================================================
 describe("about content, privacy policy, branding config, theme, email locale & event title", () => {
-  it("getAboutContent and buildStarterAboutBlocks maintain EN/ZH structural parity and safe valid blocks", () => {
+  it("getAboutContent and buildStarterAboutBlocks maintain 8-locale structural parity and safe valid blocks", () => {
     const enAbout = getAboutContent("en");
-    const zhAbout = getAboutContent("zh");
-
     expect(enAbout.lang).toBe("en");
-    expect(zhAbout.lang).toBe("zh");
-    expect(enAbout.story.id).toBe(zhAbout.story.id);
-    expect(enAbout.howItWorks.id).toBe(zhAbout.howItWorks.id);
-    expect(enAbout.team.id).toBe(zhAbout.team.id);
-    expect(enAbout.audiences.id).toBe(zhAbout.audiences.id);
-    expect(enAbout.getInvolved.id).toBe(zhAbout.getInvolved.id);
-    expect(enAbout.story.paragraphs).toHaveLength(
-      zhAbout.story.paragraphs.length,
-    );
-    expect(enAbout.story.pillars).toHaveLength(zhAbout.story.pillars.length);
-    expect(enAbout.howItWorks.facts).toHaveLength(
-      zhAbout.howItWorks.facts.length,
-    );
-    expect(enAbout.howItWorks.admissionSteps).toHaveLength(
-      zhAbout.howItWorks.admissionSteps.length,
-    );
-    expect(enAbout.team.roles.map((r) => r.id)).toEqual(
-      zhAbout.team.roles.map((r) => r.id),
-    );
-    expect(enAbout.audiences.cards).toHaveLength(
-      zhAbout.audiences.cards.length,
-    );
+
+    for (const loc of LOCALES) {
+      const about = getAboutContent(loc);
+      expect(about.lang).toBe(loc);
+      expect(about.story.id).toBe(enAbout.story.id);
+      expect(about.howItWorks.id).toBe(enAbout.howItWorks.id);
+      expect(about.team.id).toBe(enAbout.team.id);
+      expect(about.audiences.id).toBe(enAbout.audiences.id);
+      expect(about.getInvolved.id).toBe(enAbout.getInvolved.id);
+      expect(about.story.paragraphs).toHaveLength(
+        enAbout.story.paragraphs.length,
+      );
+      expect(about.story.pillars).toHaveLength(enAbout.story.pillars.length);
+      expect(about.howItWorks.facts).toHaveLength(
+        enAbout.howItWorks.facts.length,
+      );
+      expect(about.howItWorks.admissionSteps).toHaveLength(
+        enAbout.howItWorks.admissionSteps.length,
+      );
+      expect(about.team.roles.map((r) => r.id)).toEqual(
+        enAbout.team.roles.map((r) => r.id),
+      );
+      expect(about.audiences.cards).toHaveLength(
+        enAbout.audiences.cards.length,
+      );
+      if (loc !== "en") {
+        expect(about.introduction).not.toBe(enAbout.introduction);
+      }
+    }
 
     fc.assert(
       fc.property(fc.string({ maxLength: 16 }), (loc) => {
-        expect(getAboutContent(loc).lang).toBe(loc === "zh" ? "zh" : "en");
+        expect(getAboutContent(loc).lang).toBe(isLocale(loc) ? loc : "en");
       }),
       { numRuns: PROP_RUNS.fast },
     );
+
+    const starterTitles = buildStarterAboutTitle();
+    for (const loc of LOCALES) {
+      expect(starterTitles[loc].trim().length).toBeGreaterThan(0);
+    }
 
     const starterBlocks = buildStarterAboutBlocks();
     expect(layoutSchema.parse(starterBlocks)).toEqual(starterBlocks);
@@ -2454,39 +2620,56 @@ describe("about content, privacy policy, branding config, theme, email locale & 
           if (btn.href !== "") {
             expect(isSafeBlockHref(btn.href)).toBe(true);
           }
-          expect(btn.label.en?.trim().length).toBeGreaterThan(0);
-          expect(btn.label.zh?.trim().length).toBeGreaterThan(0);
+          for (const loc of LOCALES) {
+            expect(btn.label[loc]?.trim().length).toBeGreaterThan(0);
+          }
         }
       } else if (block.type === "RICH_TEXT") {
-        expect(block.text.en?.trim().length).toBeGreaterThan(0);
-        expect(block.text.zh?.trim().length).toBeGreaterThan(0);
+        for (const loc of LOCALES) {
+          expect(block.text[loc]?.trim().length).toBeGreaterThan(0);
+        }
+      } else if (block.type === "COLUMNS") {
+        for (const col of block.columns) {
+          for (const leaf of col) {
+            if (leaf.type === "RICH_TEXT") {
+              for (const loc of LOCALES) {
+                expect(leaf.text[loc]?.trim().length).toBeGreaterThan(0);
+              }
+            }
+          }
+        }
       }
     }
   });
 
-  it("getPrivacyPolicy maintains EN/ZH structural parity and valid revision date", () => {
+  it("getPrivacyPolicy maintains 8-locale structural parity and valid revision date", () => {
     expect(PRIVACY_POLICY_UPDATED).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     const enPolicy = getPrivacyPolicy("en");
-    const zhPolicy = getPrivacyPolicy("zh");
-
     expect(enPolicy.lang).toBe("en");
-    expect(zhPolicy.lang).toBe("zh");
-    expect(enPolicy.sections.map((s) => s.id)).toEqual(
-      zhPolicy.sections.map((s) => s.id),
-    );
-    enPolicy.sections.forEach((sec, idx) => {
-      const zhSec = zhPolicy.sections[idx]!;
-      expect(sec.title.trim().length).toBeGreaterThan(0);
-      expect(zhSec.title.trim().length).toBeGreaterThan(0);
-      expect(sec.paragraphs).toHaveLength(zhSec.paragraphs.length);
-      for (const p of sec.paragraphs) expect(p.trim().length).toBeGreaterThan(0);
-      for (const p of zhSec.paragraphs)
-        expect(p.trim().length).toBeGreaterThan(0);
-    });
+
+    for (const loc of LOCALES) {
+      const policy = getPrivacyPolicy(loc);
+      expect(policy.lang).toBe(loc);
+      expect(policy.sections.map((s) => s.id)).toEqual(
+        enPolicy.sections.map((s) => s.id),
+      );
+      enPolicy.sections.forEach((sec, idx) => {
+        const locSec = policy.sections[idx]!;
+        expect(locSec.title.trim().length).toBeGreaterThan(0);
+        expect(locSec.paragraphs).toHaveLength(sec.paragraphs.length);
+        for (const p of locSec.paragraphs) {
+          expect(p.trim().length).toBeGreaterThan(0);
+        }
+      });
+      if (loc !== "en") {
+        expect(policy.title).not.toBe(enPolicy.title);
+        expect(policy.introduction).not.toBe(enPolicy.introduction);
+      }
+    }
 
     fc.assert(
       fc.property(fc.string({ maxLength: 16 }), (loc) => {
-        expect(getPrivacyPolicy(loc).lang).toBe(loc === "zh" ? "zh" : "en");
+        expect(getPrivacyPolicy(loc).lang).toBe(isLocale(loc) ? loc : "en");
       }),
       { numRuns: PROP_RUNS.fast },
     );

@@ -9,6 +9,7 @@ import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 
 const LANGUAGE = "zz";
+const EXTRA_TEST_LANGUAGES = ["pt-br", "zh-hans", "en-1a", "xx-00", "en-abc"];
 const adminSession: Session = {
   user: {
     id: "test-language-admin",
@@ -26,9 +27,10 @@ const publicCaller = () =>
   createCaller({ db, session: null, headers: new Headers() });
 
 async function cleanup() {
+  const testCodes = [LANGUAGE, ...EXTRA_TEST_LANGUAGES];
   await db.approvalRequest.deleteMany({ where: { requesterId: adminSession.user.id } });
-  await db.messageOverride.deleteMany({ where: { locale: LANGUAGE } });
-  await db.language.deleteMany({ where: { code: LANGUAGE } });
+  await db.messageOverride.deleteMany({ where: { locale: { in: testCodes } } });
+  await db.language.deleteMany({ where: { code: { in: testCodes } } });
 }
 
 /** Structural catalogue controls apply directly for both Admin and Head;
@@ -246,6 +248,70 @@ describe("language publishing", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(
       await db.language.findUnique({ where: { code: "arbitrary-code" } }),
+    ).toBeNull();
+  });
+
+  it.each(["en-1a", "xx-00", "en-abc"])(
+    "rejects Intl-invalid custom language code %s in addLanguage without inserting a row",
+    async (code) => {
+      await expect(
+        admin().i18n.addLanguage({ code, label: "Synthetic Invalid" }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await db.language.findUnique({ where: { code } })).toBeNull();
+    },
+  );
+
+  it.each([
+    ["pt-BR", "pt-br", "Português (Brasil)"],
+    ["zh-Hans", "zh-hans", "简体中文"],
+  ])(
+    "accepts valid custom BCP-47 locale %s and persists lowercase %s",
+    async (inputCode, storedCode, label) => {
+      await expect(
+        admin().i18n.addLanguage({ code: inputCode, label }),
+      ).resolves.toEqual({ ok: true });
+      expect(
+        await db.language.findUnique({ where: { code: storedCode } }),
+      ).toMatchObject({
+        code: storedCode,
+        label,
+        builtIn: false,
+        enabled: false,
+      });
+    },
+  );
+
+  it("refuses to enable a pre-existing Intl-invalid language row while allowing disable and delete", async () => {
+    await db.language.create({
+      data: {
+        code: "en-1a",
+        label: "Legacy Invalid",
+        builtIn: false,
+        enabled: true,
+        sortOrder: 2001,
+      },
+    });
+    await db.user.update({
+      where: { id: adminSession.user.id },
+      data: { role: "HEAD" },
+    });
+
+    await expect(
+      admin().i18n.setLanguageEnabled({ code: "en-1a", enabled: true }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    await applyStructural("i18n.setLanguageEnabled", () =>
+      admin().i18n.setLanguageEnabled({ code: "en-1a", enabled: false }),
+    );
+    expect(
+      await db.language.findUnique({ where: { code: "en-1a" } }),
+    ).toMatchObject({ enabled: false });
+
+    await applyStructural("i18n.deleteLanguage", () =>
+      admin().i18n.deleteLanguage({ code: "en-1a" }),
+    );
+    expect(
+      await db.language.findUnique({ where: { code: "en-1a" } }),
     ).toBeNull();
   });
 });

@@ -76,9 +76,10 @@ export async function LandingView({
   const draftLabel = t("preview.draftBadge");
   const help = await getTranslations("helpNav");
   const about = getAboutContent(locale);
+  const privacy = getPrivacyPolicy(locale);
   const informationItems = [
     { href: "/about", label: about.navTitle, lang: about.lang },
-    { href: "/privacy", label: getPrivacyPolicy(locale).title },
+    { href: "/privacy", label: privacy.title, lang: privacy.lang },
     ...navPages
       .filter((page) => page.slug !== "faq" && page.slug !== "about")
       .map((page) => ({
@@ -374,9 +375,10 @@ export async function LandingView({
           </span>
           <Link
             href="/privacy"
+            lang={privacy.lang}
             className="link inline-flex min-h-11 items-center px-3"
           >
-            {getPrivacyPolicy(locale).title}
+            {privacy.title}
           </Link>
         </div>
         {SUPPORT_EMAIL && (

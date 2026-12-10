@@ -21,6 +21,7 @@ import {
   ABOUT_CUSTOM_MODE_KEY,
   ABOUT_PAGE_SLUG,
   buildStarterAboutBlocks,
+  buildStarterAboutTitle,
 } from "~/lib/about-content";
 import { landingDefault } from "~/server/home/defaults";
 import {
@@ -775,10 +776,7 @@ export const homeRouter = createTRPCRouter({
           page = await tx.customPage.create({
             data: {
               slug: ABOUT_PAGE_SLUG,
-              title: {
-                en: "About SHBS Peer Tutoring",
-                zh: "关于宏润博源同伴辅导",
-              },
+              title: buildStarterAboutTitle(),
               published: true,
               showInNav: false,
               navOrder: 0,

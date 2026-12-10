@@ -266,6 +266,44 @@ it.each([undefined, "not-enabled"])(
   },
 );
 
+it.each(["en-1a", "xx-00", "en-abc"])(
+  "falls back to English when an enabled legacy language code is invalid for Intl: %s",
+  async (invalidLocale) => {
+    fixture.languages = ["en", "zh", invalidLocale];
+    fixture.overrides.set(invalidLocale, [
+      { key: "common.save", value: "Should Not Load" },
+    ]);
+
+    const config = await request(invalidLocale);
+
+    expect(config.locale).toBe("en");
+    expect(config.messages).toEqual(original.en);
+    expect(() => new Intl.DateTimeFormat(config.locale)).not.toThrow();
+    expect(() => new Intl.NumberFormat(config.locale)).not.toThrow();
+    expect(fixture.findMany).toHaveBeenCalledWith({
+      where: { locale: "en" },
+      select: { key: true, value: true },
+    });
+  },
+);
+
+it.each(["pt-br", "zh-hans", "zz"])(
+  "serves valid enabled custom locale codes cleanly for Intl formatters: %s",
+  async (customLocale) => {
+    fixture.languages = ["en", "zh", customLocale];
+    fixture.overrides.set(customLocale, [
+      { key: "common.save", value: `Save (${customLocale})` },
+    ]);
+
+    const config = await request(customLocale);
+
+    expect(config.locale).toBe(customLocale);
+    expect(config.messages.common.save).toBe(`Save (${customLocale})`);
+    expect(() => new Intl.DateTimeFormat(config.locale)).not.toThrow();
+    expect(() => new Intl.NumberFormat(config.locale)).not.toThrow();
+  },
+);
+
 it("retains shared formatter callbacks and resolves the current program time zone for each request", async () => {
   fixture.timeZone
     .mockResolvedValueOnce("Asia/Shanghai")

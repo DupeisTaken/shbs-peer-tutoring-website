@@ -114,7 +114,7 @@ resource CSP in report-only mode; see [browser response policy](../guides/deploy
 The report-only policy lists the main script origin but does not block additional
 resources. Before enforcing resource restrictions, inventory Aliyun's required
 script/frame/connect/image origins in a bounded real session. The script processes device/network/interaction
-signals in mainland China; the English/Chinese public privacy notice describes it.
+signals in mainland China; the localized public privacy notice describes it.
 
 Automated tests (`src/server/captcha/`) mock Aliyun and send no paid requests; they cover config errors, denial/outage/malformed responses, test-mode refusal, server enforcement, single-use action/email binding, concurrent replay, budgets, stale settings and open-form UI. Mocks cannot prove live provider connectivity, challenge keyboard support or mainland accessibility.
 

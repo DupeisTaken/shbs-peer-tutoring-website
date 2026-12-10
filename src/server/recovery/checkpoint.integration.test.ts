@@ -76,8 +76,10 @@ it("rejects a changed review fingerprint and counts later logical events rather 
     const before = await inspectRecoveryCheckpoint(tx, checkpoint);
     await tx.tutor.update({ where: { id: tutor.id }, data: { englishName: "Independent current name" } });
     await expect(applyRecoveryCheckpoint(tx, intent(checkpoint.checkpointId, before.fingerprint), actor)).rejects.toMatchObject({ code: "CONFLICT" });
-    // Synthetic event identities represent two distinct later committed actions.
-    // The real trigger's same-transaction row grouping is covered separately.
+    // Synthetic event identities represent two distinct later committed actions
+    // inside this single-transaction rollback fixture. Real multi-transaction
+    // txid_current() separation and trigger-driven row grouping are verified in
+    // checkpoint-multi-tx.integration.test.ts.
     for (const sequence of [1, 2]) {
       const event = await tx.recoveryEvent.create({ data: { actionId: checkpoint.actionId, transactionId: `synthetic-later-${sequence}`, kind: "UNSUPPORTED" } });
       for (let row = 0; row < sequence; row++) await tx.recoveryChange.create({ data: {

@@ -9,7 +9,10 @@ import { preserveHistoricalAcademics } from "./historical-academic-snapshot";
 import { withRecoveryDeliverySource } from "./recovery/delivery-effects";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import { accountHistoryReaderId } from "./account-history";
-import { releaseDisbandedPairingReservations } from "./participant-execution";
+import {
+  releaseDisbandedPairingReservations,
+  supersededPairingIds,
+} from "./participant-execution";
 
 /** Shared by intake, restoration and assignment paths, including approval replay. */
 export async function requireSchoolParticipation(db: DomainDb, userId: string) {
@@ -188,10 +191,49 @@ export async function changeSchoolDeparture(
           tx,
           links.map((l) => l.pairingId),
         );
-        await tx.tutee.updateMany({
-          where: { id: { in: links.map((l) => l.tuteeId) }, status: "ACTIVE" },
-          data: { status: "PENDING" },
-        });
+        const affectedTuteeIds = [...new Set(links.map((l) => l.tuteeId))];
+        if (affectedTuteeIds.length > 0) {
+          const superseded = await supersededPairingIds(tx);
+          // Releasing one departing tutor does not mean a multi-tutor student
+          // lost all active-term coverage. Only requeue ACTIVE tutees with no
+          // remaining live active-term pairing served by an eligible tutor.
+          await tx.tutee.updateMany({
+            where: {
+              id: { in: affectedTuteeIds },
+              status: "ACTIVE",
+              pairings: {
+                none: {
+                  pairing: {
+                    ...(superseded.length
+                      ? { id: { notIn: superseded } }
+                      : {}),
+                    term: { active: true },
+                    tutor: {
+                      status: "ACTIVE",
+                      OR: [
+                        { user: null },
+                        {
+                          user: {
+                            role: { not: "VIEWER" },
+                            tutorAccessRevoked: false,
+                            suspendedAt: null,
+                            mergedIntoId: null,
+                            recoveryVoidedAt: null,
+                            OR: [
+                              { schoolDeparture: { is: null } },
+                              { schoolDeparture: { is: { reason: null } } },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            },
+            data: { status: "PENDING" },
+          });
+        }
         await tx.tutorStatusRequest.updateMany({
           where: { tutorId: user.tutorId, state: "PENDING" },
           data: {

@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import PrivacyPage, { generateMetadata } from "./page";
+import { isLocale, LOCALES } from "~/i18n/config";
 import { getPrivacyPolicy } from "~/lib/privacy-policy";
 
 const mocks = vi.hoisted(() => ({ locale: "en", email: "" }));
@@ -28,14 +29,14 @@ afterEach(() => {
   mocks.locale = "en";
 });
 
-it.each(["en", "zh", "fr", "custom"])(
+it.each([...LOCALES, "custom"])(
   "renders a complete, navigable document for %s",
   async (locale) => {
     mocks.locale = locale;
     const policy = getPrivacyPolicy(locale);
     render(await PrivacyPage());
     const article = screen.getByRole("article", { name: policy.title });
-    expect(article.lang).toBe(locale === "zh" ? "zh" : "en");
+    expect(article.lang).toBe(isLocale(locale) ? locale : "en");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       policy.title,
     );
@@ -79,8 +80,17 @@ it("uses the configured support address and organization", async () => {
   expect(screen.getByText("Example school")).toBeTruthy();
 });
 
-it("keeps translated section anchors aligned", () => {
-  const ids = getPrivacyPolicy("en").sections.map(({ id }) => id);
+it("keeps translated section anchors aligned across all bundled locales", () => {
+  const en = getPrivacyPolicy("en");
+  const ids = en.sections.map(({ id }) => id);
   expect(new Set(ids).size).toBe(ids.length);
-  expect(getPrivacyPolicy("zh").sections.map(({ id }) => id)).toEqual(ids);
+  for (const locale of LOCALES) {
+    const policy = getPrivacyPolicy(locale);
+    expect(policy.lang).toBe(locale);
+    expect(policy.sections.map(({ id }) => id)).toEqual(ids);
+    if (locale !== "en") {
+      expect(policy.title).not.toBe(en.title);
+      expect(policy.introduction).not.toBe(en.introduction);
+    }
+  }
 });

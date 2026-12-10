@@ -8,6 +8,9 @@ import {
   within,
 } from "@testing-library/react";
 import { LandingView } from "./landing-view";
+import { isLocale, LOCALES } from "~/i18n/config";
+import { getAboutContent } from "~/lib/about-content";
+import { getPrivacyPolicy } from "~/lib/privacy-policy";
 
 const mocks = vi.hoisted(() => ({
   locale: "en",
@@ -95,34 +98,33 @@ it("carries each custom page label's language into the unified landing menu", as
   expect(menu.getByRole("link", { name: "中文导航" }).lang).toBe("zh");
 });
 
-it.each([
-  ["en", "About the Program", "Privacy policy"],
-  ["zh", "关于项目", "隐私政策"],
-  ["fr", "About the Program", "Privacy policy"],
-])(
+it.each([...LOCALES, "custom"])(
   "keeps the %s about and privacy links when landing content is empty without duplicating an about custom page",
-  async (locale, aboutLabel, privacyLabel) => {
-    mocks.locale = locale!;
+  async (locale) => {
+    mocks.locale = locale;
+    const expectedLang = isLocale(locale) ? locale : "en";
+    const aboutLabel = getAboutContent(locale).navTitle;
+    const privacyLabel = getPrivacyPolicy(locale).title;
     mocks.navPages = [
       { slug: "about", label: "Duplicate seed about", labelLocale: "en" },
     ];
     render(await LandingView({}));
     const footer = within(screen.getByRole("contentinfo"));
-    expect(footer.getByRole("link", { name: aboutLabel }).getAttribute("href")).toBe(
-      "/about",
-    );
-    expect(
-      footer.getByRole("link", { name: privacyLabel }).getAttribute("href"),
-    ).toBe("/privacy");
+    const footerAbout = footer.getByRole("link", { name: aboutLabel });
+    expect(footerAbout.getAttribute("href")).toBe("/about");
+    expect(footerAbout.lang).toBe(expectedLang);
+    const footerPrivacy = footer.getByRole("link", { name: privacyLabel });
+    expect(footerPrivacy.getAttribute("href")).toBe("/privacy");
+    expect(footerPrivacy.lang).toBe(expectedLang);
     const menu = "nav.signInAndJoin";
     fireEvent.click(screen.getByRole("button", { name: menu }));
     const dialog = within(screen.getByRole("dialog", { name: menu }));
-    expect(dialog.getByRole("link", { name: aboutLabel }).getAttribute("href")).toBe(
-      "/about",
-    );
-    expect(
-      dialog.getByRole("link", { name: privacyLabel }).getAttribute("href"),
-    ).toBe("/privacy");
+    const menuAbout = dialog.getByRole("link", { name: aboutLabel });
+    expect(menuAbout.getAttribute("href")).toBe("/about");
+    expect(menuAbout.lang).toBe(expectedLang);
+    const menuPrivacy = dialog.getByRole("link", { name: privacyLabel });
+    expect(menuPrivacy.getAttribute("href")).toBe("/privacy");
+    expect(menuPrivacy.lang).toBe(expectedLang);
     expect(dialog.queryByRole("link", { name: "Duplicate seed about" })).toBeNull();
   },
 );
