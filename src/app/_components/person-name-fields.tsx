@@ -21,6 +21,62 @@ import {
 import { api } from "~/trpc/react";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { Button } from "./ui/button";
+import { FieldError } from "./ui/form-validation";
+
+const NAME_FIELD_KEYS = [
+  "firstName",
+  "lastName",
+  "preferredName",
+  "alternativeNames",
+] as const;
+
+const REQUIRED_NAME_ERROR_KEY: Record<
+  keyof PersonNameDraft,
+  "enterFirstName" | "enterLastName" | "enterPreferredName" | "enterAlternativeNames"
+> = {
+  firstName: "enterFirstName",
+  lastName: "enterLastName",
+  preferredName: "enterPreferredName",
+  alternativeNames: "enterAlternativeNames",
+};
+
+/** Synchronous client-side check matching PersonNameFields's own required & Latin rules. */
+export function hasPersonNameErrors(
+  value: PersonNameDraft,
+  states: NameFieldStates = DEFAULT_NAME_FIELDS,
+  options?: {
+    originalValue?: PersonNameDraft;
+    legacyName?: string | null;
+    requireLastName?: boolean;
+    preserveLegacyRequiredFields?: boolean;
+    showHidden?: boolean;
+  },
+): boolean {
+  const preserved = preservesLegacyName(
+    value,
+    options?.originalValue,
+    options?.legacyName,
+  );
+  return NAME_FIELD_KEYS.some((key) => {
+    if (states[key] === "hidden" && !options?.showHidden) return false;
+    const required =
+      !(
+        preserved &&
+        (key === "firstName" ||
+          (options?.preserveLegacyRequiredFields &&
+            key !== "alternativeNames"))
+      ) &&
+      (states[key] === "required" ||
+        (key === "lastName" && Boolean(options?.requireLastName)));
+    if (required && !value[key].trim()) return true;
+    const invalidLatin =
+      key !== "alternativeNames" &&
+      !!value[key].trim() &&
+      value[key].trim() !== options?.originalValue?.[key].trim() &&
+      !isLatinPrimaryName(value[key]);
+    return invalidLatin;
+  });
+}
 
 /** Sync native custom validity via effect so React 19 never detaches/reattaches inline refs on every render. */
 function NameFieldInput({
@@ -45,6 +101,7 @@ export function PersonNameFields({
   showHidden = false,
   preserveLegacyRequiredFields = false,
   disabled = false,
+  showValidation = false,
 }: {
   value: PersonNameDraft;
   onChange: (value: PersonNameDraft) => void;
@@ -58,9 +115,12 @@ export function PersonNameFields({
    * promotion readiness is checked separately. Other editors keep their policy. */
   preserveLegacyRequiredFields?: boolean;
   disabled?: boolean;
+  /** Reveal missing-required and Latin-format highlights immediately after a submit attempt. */
+  showValidation?: boolean;
 }) {
   const t = useTranslations("personName");
   const policyText = useTranslations("profilePolicy");
+  const validationText = useTranslations("formValidation");
   const [touched, setTouched] = useState<
     Partial<Record<keyof PersonNameDraft, boolean>>
   >({});
@@ -78,20 +138,27 @@ export function PersonNameFields({
             {t(preserved ? "legacyPreserved" : "legacy", { name: legacyName })}
           </p>
         )}
-      {(
-        ["firstName", "lastName", "preferredName", "alternativeNames"] as const
-      ).map((key) => {
+      {NAME_FIELD_KEYS.map((key) => {
         if (states[key] === "hidden" && !showHidden) return null;
         const required =
           !(preserved && (key === "firstName" ||
             (preserveLegacyRequiredFields && key !== "alternativeNames"))) &&
           (states[key] === "required" ||
             (key === "lastName" && requireLastName));
-        const invalid =
+        const missingRequired = required && !value[key].trim();
+        const invalidLatin =
           key !== "alternativeNames" &&
           !!value[key].trim() &&
           value[key].trim() !== originalValue?.[key].trim() &&
           !isLatinPrimaryName(value[key]);
+        const showLatinError =
+          (Boolean(touched[key]) || showValidation) && invalidLatin;
+        const showRequiredError = showValidation && missingRequired;
+        const errorMessage = showRequiredError
+          ? validationText(REQUIRED_NAME_ERROR_KEY[key])
+          : showLatinError
+            ? policyText("latinRequired")
+            : null;
         return (
           <div
             key={key}
@@ -114,10 +181,10 @@ export function PersonNameFields({
               />
             </label>
             <NameFieldInput
-              customValidity={invalid ? policyText("latinRequired") : ""}
+              customValidity={invalidLatin ? policyText("latinRequired") : ""}
               id={`${id}-${key}`}
               name={key}
-              className="input min-h-11 w-full aria-invalid:border-red-400 lg:min-h-10"
+              className="input min-h-11 w-full lg:min-h-10"
               value={value[key]}
               disabled={disabled}
               required={required}
@@ -131,8 +198,8 @@ export function PersonNameFields({
                       ? "nickname"
                       : "off"
               }
-              aria-invalid={touched[key] && invalid ? true : undefined}
-              aria-describedby={`${id}-${key}-help${touched[key] && invalid ? ` ${id}-${key}-error` : ""}`}
+              aria-invalid={errorMessage ? true : undefined}
+              aria-describedby={`${id}-${key}-help${errorMessage ? ` ${id}-${key}-error` : ""}`}
               onBlur={() =>
                 setTouched((previous) => ({ ...previous, [key]: true }))
               }
@@ -140,20 +207,13 @@ export function PersonNameFields({
                 onChange({ ...value, [key]: event.target.value })
               }
             />
+            <FieldError id={`${id}-${key}-error`}>{errorMessage}</FieldError>
             <p className="muted mt-1 text-xs" id={`${id}-${key}-help`}>
               {t(`${key}Help`)}
               {states[key] === "hidden" && showHidden && (
                 <> {t("hiddenRetained")}</>
               )}
             </p>
-            {touched[key] && invalid && (
-              <p
-                id={`${id}-${key}-error`}
-                className="mt-1 text-sm text-red-700"
-              >
-                {policyText("latinRequired")}
-              </p>
-            )}
           </div>
         );
       })}
@@ -174,6 +234,7 @@ export function useNameFieldPresentation() {
   }, []);
   return {
     ready,
+    states,
     hasFields: !!states && hasVisibleNameFields(states),
     hasLatinFields: !!states && hasVisibleNameFields(states, true),
     observe,

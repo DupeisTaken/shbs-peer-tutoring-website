@@ -1,5 +1,9 @@
 "use client";
 import { CodeInput } from "~/app/_components/ui/code-field";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 
 import { useActionState, useEffect, useState } from "react";
@@ -10,10 +14,26 @@ import { signInAction } from "./actions";
 
 export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
   const t = useTranslations("auth");
+  const validationText = useTranslations("formValidation");
   const [state, formAction, pending] = useActionState(signInAction, {
     step: "password",
   });
-  const [codeValid, setCodeValid] = useState(false);
+  const [missingFields, setMissingFields] = useState({
+    identifier: false,
+    password: false,
+  });
+  const [code, setCode] = useState("");
+  const codeValid = isEmailCodeFormat(code);
+  const {
+    containerRef: passwordFormRef,
+    attempted: passwordAttempted,
+    markAttempted: markPasswordAttempted,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: codeFormRef,
+    attempted: codeAttempted,
+    markAttempted: markCodeAttempted,
+  } = useFormValidation<HTMLFormElement>();
 
   const stateCooldown =
     state.step === "code" ? (state.resendCooldownSeconds ?? 0) : 0;
@@ -45,9 +65,21 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
 
   if (state.step === "code") {
     const resendsExhausted = state.resendsRemaining === 0;
+    const showCodeValidation = codeAttempted && !codeValid;
     return (
       <div className="flex w-full flex-col gap-4">
-        <form action={formAction} className="flex w-full flex-col gap-4">
+        <form
+          ref={codeFormRef}
+          noValidate
+          action={formAction}
+          onSubmit={(event) => {
+            if (!codeValid) {
+              event.preventDefault();
+              markCodeAttempted();
+            }
+          }}
+          className="flex w-full flex-col gap-4"
+        >
           <input type="hidden" name="step" value="code" />
           <input type="hidden" name="callbackUrl" value={callbackUrl} />
 
@@ -60,14 +92,27 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
             </p>
           </div>
 
-          <CodeInput
-            purpose="email"
-            name="code"
-            disabled={pending}
-            aria-invalid={Boolean(state.error)}
-            aria-describedby={state.error ? "signin-code-error" : undefined}
-            onValueChange={(code) => setCodeValid(isEmailCodeFormat(code))}
-          />
+          <div>
+            <CodeInput
+              purpose="email"
+              name="code"
+              value={code}
+              disabled={pending}
+              aria-invalid={Boolean(state.error) || showCodeValidation}
+              aria-describedby={
+                [
+                  state.error ? "signin-code-error" : null,
+                  showCodeValidation ? "signin-code-validation-error" : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+              onValueChange={setCode}
+            />
+            <FieldError id="signin-code-validation-error">
+              {showCodeValidation ? validationText("enterCode") : null}
+            </FieldError>
+          </div>
 
           {state.notice && (
             <StatusToast tone="success" announcement="status">
@@ -87,7 +132,7 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
 
           <button
             type="submit"
-            disabled={pending || !codeValid}
+            disabled={pending}
             className="btn-primary mt-1 w-full"
           >
             {pending ? t("twoFactor.verifying") : t("twoFactor.verify")}
@@ -118,31 +163,89 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
     );
   }
 
+  const identifierInvalid = passwordAttempted && missingFields.identifier;
+  const passwordInvalid = passwordAttempted && missingFields.password;
+
   return (
-    <form action={formAction} className="flex w-full flex-col gap-4">
+    <form
+      ref={passwordFormRef}
+      noValidate
+      action={formAction}
+      onSubmit={(event) => {
+        // Read live DOM values so browser autofill without synthetic onChange submits cleanly.
+        const formData = new FormData(event.currentTarget);
+        const rawIdentifier = formData.get("identifier");
+        const rawPassword = formData.get("password");
+        const identifierMissing = !(
+          typeof rawIdentifier === "string" ? rawIdentifier : ""
+        ).trim();
+        const passwordMissing = !(
+          typeof rawPassword === "string" ? rawPassword : ""
+        );
+        setMissingFields({
+          identifier: identifierMissing,
+          password: passwordMissing,
+        });
+        if (identifierMissing || passwordMissing) {
+          event.preventDefault();
+          markPasswordAttempted();
+        }
+      }}
+      className="flex w-full flex-col gap-4"
+    >
       <input type="hidden" name="step" value="password" />
       <input type="hidden" name="callbackUrl" value={callbackUrl} />
-      <label className="space-y-1">
-        <span className="label">{t("identifier")}</span>
+      <div>
+        <label htmlFor="signin-identifier" className="label">
+          {t("identifier")}
+        </label>
         <input
+          id="signin-identifier"
           name="identifier"
           type="text"
           required
           autoComplete="username"
+          onInput={(event) => {
+            if (missingFields.identifier && event.currentTarget.value.trim()) {
+              setMissingFields((prev) => ({ ...prev, identifier: false }));
+            }
+          }}
+          aria-invalid={identifierInvalid ? true : undefined}
+          aria-describedby={
+            identifierInvalid ? "signin-identifier-error" : undefined
+          }
           className="input"
         />
-      </label>
+        <FieldError id="signin-identifier-error">
+          {identifierInvalid ? validationText("requiredField") : null}
+        </FieldError>
+      </div>
 
-      <label className="space-y-1">
-        <span className="label">{t("password")}</span>
+      <div>
+        <label htmlFor="signin-password" className="label">
+          {t("password")}
+        </label>
         <input
+          id="signin-password"
           name="password"
           type="password"
           required
           autoComplete="current-password"
+          onInput={(event) => {
+            if (missingFields.password && event.currentTarget.value) {
+              setMissingFields((prev) => ({ ...prev, password: false }));
+            }
+          }}
+          aria-invalid={passwordInvalid ? true : undefined}
+          aria-describedby={
+            passwordInvalid ? "signin-password-error" : undefined
+          }
           className="input"
         />
-      </label>
+        <FieldError id="signin-password-error">
+          {passwordInvalid ? validationText("enterPassword") : null}
+        </FieldError>
+      </div>
 
       {state.error && (
         <p role="alert" className="text-sm text-red-700">

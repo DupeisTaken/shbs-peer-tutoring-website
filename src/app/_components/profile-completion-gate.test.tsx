@@ -198,7 +198,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("auto-opens a non-dismissible dialog, keeps Proceed grey until all required fields are filled, then submits", () => {
+it("auto-opens a non-dismissible dialog, keeps Proceed enabled to highlight missing fields with warnings, then submits once complete", () => {
   renderGate();
   const dialog = screen.getByRole("dialog");
   expect(dialog.getAttribute("closedby")).toBe("none");
@@ -215,60 +215,56 @@ it("auto-opens a non-dismissible dialog, keeps Proceed grey until all required f
   expect(cancel.defaultPrevented).toBe(true);
   expect(screen.getByRole("dialog")).toBe(dialog);
 
-  // Proceed starts disabled and grey.
-  const initialProceed = within(dialog).getByRole<HTMLButtonElement>("button", {
+  // Proceed stays enabled as a primary action so clicking it diagnoses missing fields.
+  const proceed = within(dialog).getByRole<HTMLButtonElement>("button", {
     name: en.profileCompletion.proceed,
   });
-  expect(initialProceed.disabled).toBe(true);
-  expect(initialProceed.className).toContain("bg-slate-200");
+  expect(proceed.disabled).toBe(false);
+  expect(proceed.className).toContain("btn-primary");
 
-  // Fill Username.
-  fireEvent.change(within(dialog).getByLabelText(/^Username/), {
+  // Clicking Proceed before filling required fields must not submit, and highlights missing boxes + warnings.
+  fireEvent.click(proceed);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  const usernameInput = within(dialog).getByLabelText<HTMLInputElement>(/^Username/);
+  const firstNameInput = within(dialog).getByLabelText<HTMLInputElement>(/^First Name/);
+  const gradeSelect = within(dialog).getByLabelText<HTMLSelectElement>(/^Reported Grade/);
+  expect(usernameInput.getAttribute("aria-invalid")).toBe("true");
+  expect(firstNameInput.getAttribute("aria-invalid")).toBe("true");
+  expect(gradeSelect.getAttribute("aria-invalid")).toBe("true");
+  expect(within(dialog).getByText(en.formValidation.enterUsername)).toBeTruthy();
+  expect(within(dialog).getByText(en.formValidation.enterFirstName)).toBeTruthy();
+  expect(within(dialog).getByText(en.formValidation.selectGrade)).toBeTruthy();
+  expect(dialog.querySelectorAll('[data-invalid="true"]').length).toBe(2);
+
+  // Fill Username -> highlight clears for username, remaining sections still block submit.
+  fireEvent.change(usernameInput, {
     target: { value: "achen28" },
   });
-  expect(
-    within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: en.profileCompletion.proceed,
-    }).disabled,
-  ).toBe(true);
+  expect(usernameInput.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(proceed);
+  expect(mocks.mutate).not.toHaveBeenCalled();
 
   // Fill required First Name.
-  fireEvent.change(within(dialog).getByLabelText(/^First Name/), {
+  fireEvent.change(firstNameInput, {
     target: { value: "Alice" },
   });
-  expect(
-    within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: en.profileCompletion.proceed,
-    }).disabled,
-  ).toBe(true);
+  expect(firstNameInput.getAttribute("aria-invalid")).toBeNull();
 
   // Fill Academic Details (Grade 11).
-  fireEvent.change(within(dialog).getByLabelText(/^Reported Grade/), {
+  fireEvent.change(gradeSelect, {
     target: { value: "11" },
   });
-  expect(
-    within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: en.profileCompletion.proceed,
-    }).disabled,
-  ).toBe(true);
+  expect(gradeSelect.getAttribute("aria-invalid")).toBeNull();
 
   // Select a Time Availability slot.
   fireEvent.click(within(dialog).getByRole("button", { name: /Mon block A/ }));
-  expect(
-    within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: en.profileCompletion.proceed,
-    }).disabled,
-  ).toBe(true);
+  expect(dialog.querySelectorAll('[data-invalid="true"]').length).toBe(1);
 
-  // Select Preferred Sessions -> Proceed lights up as primary and enables!
+  // Select Preferred Sessions -> all highlights clear and Proceed submits!
   fireEvent.click(within(dialog).getByRole("button", { name: "2" }));
-  const enabledProceed = within(dialog).getByRole<HTMLButtonElement>("button", {
-    name: en.profileCompletion.proceed,
-  });
-  expect(enabledProceed.disabled).toBe(false);
-  expect(enabledProceed.className).toContain("btn-primary");
+  expect(dialog.querySelectorAll('[data-invalid="true"]').length).toBe(0);
 
-  fireEvent.click(enabledProceed);
+  fireEvent.click(proceed);
   expect(mocks.mutate).toHaveBeenCalledOnce();
   expect(mocks.mutate).toHaveBeenCalledWith({
     expectedProfileVersion: 3,

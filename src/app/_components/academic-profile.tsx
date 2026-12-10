@@ -14,6 +14,10 @@ import {
 } from "./profile-policy";
 import { academicInput, type AcademicSummary } from "~/lib/academics";
 import { useDialogBusy, useDialogPending } from "./ui/modal";
+import {
+  FieldError,
+  useFormValidation,
+} from "./ui/form-validation";
 import { StatusToast } from "./ui/top-toast";
 
 /** Grade and graduation share one reference year; participation never determines academics. */
@@ -108,6 +112,9 @@ export function AcademicForm({
 }) {
   const t = useTranslations("academics");
   const approvals = useTranslations("approvals");
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const dialogBusy = useDialogBusy();
   const busy = pending || dialogBusy || disabled;
   const [status, setStatus] = useState(snapshot.academic.status);
@@ -129,6 +136,10 @@ export function AcademicForm({
     reason: reason.trim() || undefined,
     expectedProfileVersion,
   };
+  const gradeInvalid =
+    status === "REPORTED" &&
+    (!grade || !offeredGrades.includes(Number(grade)));
+  const yearMissing = status === "REPORTED" && !schoolYear;
   const valid =
     academicInput.safeParse(draft).success &&
     (status !== "REPORTED" ||
@@ -142,10 +153,17 @@ export function AcademicForm({
       : null;
   return (
     <form
+      ref={containerRef}
+      noValidate
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (valid && !busy) onSave(draft);
+        if (busy || yearMissing) return;
+        if (!valid) {
+          markAttempted();
+          return;
+        }
+        onSave(draft);
       }}
     >
       {/* Keep the clipped absolute legend inside this form's scroll boundary. */}
@@ -168,15 +186,26 @@ export function AcademicForm({
         </label>
         {status === "REPORTED" && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block">
-              <span className="label">{t("grade")}</span>
-              <OfferedGradeSelect
-                required
-                value={grade}
-                onChange={setGrade}
-                offeredGrades={offeredGrades}
-              />
-            </label>
+            <div>
+              <label className="block">
+                <span className="label">{t("grade")}</span>
+                <OfferedGradeSelect
+                  required
+                  invalid={attempted && gradeInvalid}
+                  describedBy={
+                    attempted && gradeInvalid ? "academic-grade-error" : undefined
+                  }
+                  value={grade}
+                  onChange={setGrade}
+                  offeredGrades={offeredGrades}
+                />
+              </label>
+              <FieldError id="academic-grade-error">
+                {attempted && gradeInvalid
+                  ? validationText("selectGrade")
+                  : null}
+              </FieldError>
+            </div>
             <div className="space-y-1">
               <p className="label">{t("schoolYear")}</p>
               <p className="text-sm text-slate-700">
@@ -219,7 +248,7 @@ export function AcademicForm({
           <button
             type="submit"
             className="btn-primary min-h-11 lg:min-h-10"
-            disabled={!valid || busy}
+            disabled={busy || yearMissing}
           >
             {pending
               ? t("saving")

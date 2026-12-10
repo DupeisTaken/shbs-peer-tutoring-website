@@ -22,6 +22,7 @@ import { ConfiguredPersonNameFields as PersonNameFields } from "./person-name-fi
 import { FieldRequirement } from "./field-requirement";
 import { OfferedGradeSelect, useProfilePolicy } from "./profile-policy";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { StatusToast } from "./ui/top-toast";
 import {
   FormActions,
@@ -685,6 +686,9 @@ function OwnedSignupAppeal({
   readBlocked: boolean;
 }) {
   const t = useTranslations("signupAppeal");
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const mutation = api.studentWorkflow.appealOwnedSignup.useMutation();
   const [reason, setReason] = useState("");
   const [version, setVersion] = useState(request.invalidityVersion);
@@ -737,10 +741,13 @@ function OwnedSignupAppeal({
       readBlocked ||
       changed ||
       accepted ||
-      !request.canAppeal ||
-      !reason.trim()
+      !request.canAppeal
     )
       return;
+    if (!reason.trim()) {
+      markAttempted();
+      return;
+    }
     admitted.current = true;
     setWorking(true);
     setFailure(null);
@@ -815,6 +822,8 @@ function OwnedSignupAppeal({
       )}
       {!accepted && request.canAppeal && state !== "PENDING" && (
         <form
+          ref={containerRef}
+          noValidate
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -836,6 +845,12 @@ function OwnedSignupAppeal({
                 rows={4}
                 maxLength={2000}
                 required
+                aria-invalid={attempted && !reason.trim() ? true : undefined}
+                aria-describedby={
+                  attempted && !reason.trim()
+                    ? "owned-signup-appeal-reason-error"
+                    : undefined
+                }
                 value={reason}
                 onChange={(event) => {
                   setReason(event.target.value);
@@ -843,9 +858,14 @@ function OwnedSignupAppeal({
                   setHasAttempt(false);
                 }}
               />
+              <FieldError id="owned-signup-appeal-reason-error">
+                {attempted && !reason.trim()
+                  ? validationText("enterReason")
+                  : null}
+              </FieldError>
             </label>
             <FormActions>
-              <Button type="submit" variant="primary" disabled={!reason.trim()}>
+              <Button type="submit" variant="primary">
                 {t(working ? "submitting" : "submit")}
               </Button>
             </FormActions>

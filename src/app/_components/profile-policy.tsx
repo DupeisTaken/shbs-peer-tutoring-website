@@ -74,6 +74,8 @@ export function OfferedGradeSelect({
   offeredGrades,
   required = false,
   disabled = false,
+  invalid = false,
+  describedBy,
 }: {
   id?: string;
   name?: string;
@@ -84,6 +86,8 @@ export function OfferedGradeSelect({
   offeredGrades: number[];
   required?: boolean;
   disabled?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
 }) {
   const t = useTranslations();
   const unavailable =
@@ -98,6 +102,8 @@ export function OfferedGradeSelect({
       value={value}
       required={required}
       disabled={disabled}
+      aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       onChange={(event) => onChange(event.target.value)}
     >
       <option value="">

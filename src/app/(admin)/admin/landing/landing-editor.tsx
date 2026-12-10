@@ -23,6 +23,7 @@ import {
   StatePanel,
 } from "~/app/_components/ui/patterns";
 import { Button } from "~/app/_components/ui/button";
+import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { api } from "~/trpc/react";
 import { Markdown } from "~/app/_components/markdown";
 import { DisclosureIcon } from "~/app/_components/icons";
@@ -984,10 +985,18 @@ function NewsManager({
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: createSectionRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLElement>();
   const create = api.home.createNews.useMutation({
     onSuccess: () => {
       setTitle("");
       setBody("");
+      resetCreateValidation();
       refresh();
     },
   });
@@ -996,14 +1005,29 @@ function NewsManager({
   return (
     <div className="space-y-5">
       {!readOnly && (
-        <section className="card space-y-3 p-5">
+        <section ref={createSectionRef} className="card space-y-3 p-5">
           <h2 className="section-title">{t("admin.landing.news.new.title")}</h2>
-          <input
-            className="input w-full"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={t("admin.landing.news.new.titlePlaceholder")}
-          />
+          <div>
+            <input
+              className="input w-full"
+              value={title}
+              aria-invalid={
+                createAttempted && !title.trim() ? true : undefined
+              }
+              aria-describedby={
+                createAttempted && !title.trim()
+                  ? "landing-news-title-error"
+                  : undefined
+              }
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={t("admin.landing.news.new.titlePlaceholder")}
+            />
+            <FieldError id="landing-news-title-error">
+              {createAttempted && !title.trim()
+                ? validationText("titleRequired")
+                : null}
+            </FieldError>
+          </div>
           <textarea
             className="textarea w-full font-mono text-xs"
             rows={5}
@@ -1015,8 +1039,15 @@ function NewsManager({
             <button
               type="button"
               className="btn-primary btn-sm"
-              disabled={!title.trim() || create.isPending}
-              onClick={() => create.mutate({ title: title.trim(), body })}
+              disabled={create.isPending}
+              onClick={() => {
+                if (!title.trim()) {
+                  markCreateAttempted();
+                  return;
+                }
+                resetCreateValidation();
+                create.mutate({ title: title.trim(), body });
+              }}
             >
               {t("admin.landing.news.new.create")}
             </button>
@@ -1860,10 +1891,18 @@ function SectionsManager({
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: createSectionRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLElement>();
   const create = api.home.createSection.useMutation({
     onSuccess: () => {
       setTitle("");
       setBody("");
+      resetCreateValidation();
       refresh();
     },
   });
@@ -1885,16 +1924,31 @@ function SectionsManager({
   return (
     <div className="space-y-5">
       {!readOnly && (
-        <section className="card space-y-3 p-5">
+        <section ref={createSectionRef} className="card space-y-3 p-5">
           <h2 className="section-title">
             {t("admin.landing.sections.new.title")}
           </h2>
-          <input
-            className="input w-full"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={t("admin.landing.sections.new.titlePlaceholder")}
-          />
+          <div>
+            <input
+              className="input w-full"
+              value={title}
+              aria-invalid={
+                createAttempted && !title.trim() ? true : undefined
+              }
+              aria-describedby={
+                createAttempted && !title.trim()
+                  ? "landing-section-title-error"
+                  : undefined
+              }
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={t("admin.landing.sections.new.titlePlaceholder")}
+            />
+            <FieldError id="landing-section-title-error">
+              {createAttempted && !title.trim()
+                ? validationText("titleRequired")
+                : null}
+            </FieldError>
+          </div>
           <textarea
             className="textarea w-full font-mono text-xs"
             rows={4}
@@ -1906,8 +1960,15 @@ function SectionsManager({
             <button
               type="button"
               className="btn-primary btn-sm"
-              disabled={!title.trim() || create.isPending}
-              onClick={() => create.mutate({ title: title.trim(), body })}
+              disabled={create.isPending}
+              onClick={() => {
+                if (!title.trim()) {
+                  markCreateAttempted();
+                  return;
+                }
+                resetCreateValidation();
+                create.mutate({ title: title.trim(), body });
+              }}
             >
               {t("admin.landing.sections.new.create")}
             </button>
@@ -3277,9 +3338,17 @@ function PagesManager({
     void utils.home.aboutMode.invalidate();
   };
   const [title, setTitle] = useState("");
+  const validationText = useTranslations("formValidation");
+  const {
+    formRef: createSectionRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLElement>();
   const create = api.home.createPage.useMutation({
     onSuccess: () => {
       setTitle("");
+      resetCreateValidation();
       refresh();
     },
   });
@@ -3398,22 +3467,44 @@ function PagesManager({
       </section>
 
       {!readOnly && (
-        <section className="card space-y-3 p-5">
+        <section ref={createSectionRef} className="card space-y-3 p-5">
           <h2 className="section-title">
             {t("admin.landing.pages.new.title")}
           </h2>
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              className="input min-w-48 flex-1"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t("admin.landing.pages.new.placeholder")}
-            />
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="min-w-48 flex-1">
+              <input
+                className="input w-full"
+                value={title}
+                aria-invalid={
+                  createAttempted && !title.trim() ? true : undefined
+                }
+                aria-describedby={
+                  createAttempted && !title.trim()
+                    ? "landing-page-title-error"
+                    : undefined
+                }
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={t("admin.landing.pages.new.placeholder")}
+              />
+              <FieldError id="landing-page-title-error">
+                {createAttempted && !title.trim()
+                  ? validationText("titleRequired")
+                  : null}
+              </FieldError>
+            </div>
             <button
               type="button"
               className="btn-primary btn-sm"
-              disabled={!title.trim() || create.isPending}
-              onClick={() => create.mutate({ title: title.trim() })}
+              disabled={create.isPending}
+              onClick={() => {
+                if (!title.trim()) {
+                  markCreateAttempted();
+                  return;
+                }
+                resetCreateValidation();
+                create.mutate({ title: title.trim() });
+              }}
             >
               {t("admin.landing.pages.new.create")}
             </button>

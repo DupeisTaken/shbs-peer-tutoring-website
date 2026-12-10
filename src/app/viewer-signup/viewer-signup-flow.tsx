@@ -3,6 +3,7 @@ import { isEmailCodeFormat } from "~/lib/registration-code";
 import { CodeInput } from "~/app/_components/ui/code-field";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
   useNameFieldPresentation,
 } from "~/app/_components/person-name-fields";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
@@ -19,6 +20,10 @@ import Link from "next/link";
 import { useRef, useState, useTransition } from "react";
 import { Button } from "~/app/_components/ui/button";
 import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import {
   InvitationReceipt,
@@ -98,11 +103,25 @@ export function ViewerSignupFlow({
 function PublicViewerSignupFlow() {
   const t = useTranslations();
   const flow = useTranslations("registrationFlow");
+  const validationText = useTranslations("formValidation");
+  const {
+    containerRef: detailsFormRef,
+    attempted: detailsAttempted,
+    markAttempted: markDetailsAttempted,
+    resetValidation: resetDetailsValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: codeFormRef,
+    attempted: codeAttempted,
+    markAttempted: markCodeAttempted,
+    resetValidation: resetCodeValidation,
+  } = useFormValidation<HTMLFormElement>();
   const [step, setStep] = useState<Step>("details");
 
   const [names, setNames] = useState(() => nameDraft());
   const {
     ready: namePolicyReady,
+    states: nameFieldStates,
     hasLatinFields,
     observe: observeNamePolicy,
   } = useNameFieldPresentation();
@@ -121,6 +140,7 @@ function PublicViewerSignupFlow() {
       setReceipt(null);
       setCode("");
       verify.reset();
+      resetCodeValidation();
       setStep("code");
     },
   });
@@ -134,10 +154,12 @@ function PublicViewerSignupFlow() {
     },
   });
 
+  const namesInvalid = hasPersonNameErrors(names, nameFieldStates);
+  const affiliationInvalid = affiliation.trim().length === 0;
+  const emailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
   const detailsValid =
-    namePolicyReady &&
-    affiliation.trim().length > 0 &&
-    /^[^@\s]+@[^@\s]+$/.test(email.trim());
+    namePolicyReady && !namesInvalid && !affiliationInvalid && !emailInvalid;
+  const codeInvalid = !isEmailCodeFormat(code);
 
   const busy = start.isPending || verify.isPending || captcha.pending;
   const steps: Step[] = ["details", "code"];
@@ -151,10 +173,16 @@ function PublicViewerSignupFlow() {
     setCode("");
     start.reset();
     verify.reset();
+    resetDetailsValidation();
+    resetCodeValidation();
     setStep(next);
   }
   function sendIdentityCode() {
-    if (busy || !detailsValid) return;
+    if (busy || !namePolicyReady) return;
+    if (!detailsValid) {
+      markDetailsAttempted();
+      return;
+    }
     void captcha.run((captchaGrant) =>
       start.mutateAsync({
         ...names,
@@ -185,6 +213,8 @@ function PublicViewerSignupFlow() {
         {/* Step 1 — identity + email */}
         {step === "details" && (
           <form
+            ref={detailsFormRef}
+            noValidate
             className="space-y-5"
             onSubmit={(e) => {
               e.preventDefault();
@@ -196,6 +226,7 @@ function PublicViewerSignupFlow() {
               accountType="VIEWER"
               value={names}
               onChange={setNames}
+              showValidation={detailsAttempted}
             />
             {hasLatinFields && <ProfilePolicyHint />}
             <div>
@@ -208,13 +239,25 @@ function PublicViewerSignupFlow() {
                 required
                 value={affiliation}
                 onChange={(e) => setAffiliation(e.target.value)}
-                aria-describedby="obs-aff-hint"
+                aria-invalid={
+                  detailsAttempted && affiliationInvalid ? true : undefined
+                }
+                aria-describedby={
+                  detailsAttempted && affiliationInvalid
+                    ? "obs-aff-hint obs-aff-error"
+                    : "obs-aff-hint"
+                }
                 className="input w-full"
               />
+              <FieldError id="obs-aff-error">
+                {detailsAttempted && affiliationInvalid
+                  ? validationText("requiredField")
+                  : null}
+              </FieldError>
               {/* Examples wrap below the field instead of being clipped in a mobile placeholder. */}
               <p
                 id="obs-aff-hint"
-                className="mt-2 text-xs leading-5 text-slate-600"
+                className="mt-1.5 text-xs leading-5 text-slate-600"
               >
                 {t("public.viewerSignup.fields.affiliationPlaceholder")}
               </p>
@@ -231,8 +274,21 @@ function PublicViewerSignupFlow() {
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                aria-invalid={
+                  detailsAttempted && emailInvalid ? true : undefined
+                }
+                aria-describedby={
+                  detailsAttempted && emailInvalid
+                    ? "obs-email-error"
+                    : undefined
+                }
                 className="input w-full"
               />
+              <FieldError id="obs-email-error">
+                {detailsAttempted && emailInvalid
+                  ? validationText("enterValidEmail")
+                  : null}
+              </FieldError>
             </div>
             {start.error && (
               <p role="alert" className="text-sm text-red-700">
@@ -243,7 +299,7 @@ function PublicViewerSignupFlow() {
               type="submit"
               variant="primary"
               className="w-full"
-              disabled={!detailsValid || start.isPending || captcha.pending}
+              disabled={!namePolicyReady || start.isPending || captcha.pending}
             >
               {start.isPending
                 ? t("public.viewerSignup.sending")
@@ -255,29 +311,49 @@ function PublicViewerSignupFlow() {
         {/* Step 2 — email code */}
         {step === "code" && (
           <form
+            ref={codeFormRef}
+            noValidate
             className="space-y-5"
             onSubmit={(e) => {
               e.preventDefault();
               if (busy || verifying.current) return;
-              if (isEmailCodeFormat(code)) {
-                verifying.current = true;
-                verify.mutate({ email: email.trim(), code });
+              if (codeInvalid) {
+                markCodeAttempted();
+                return;
               }
+              verifying.current = true;
+              verify.mutate({ email: email.trim(), code });
             }}
           >
             <p className="text-sm text-slate-700">
               {t("public.viewerSignup.sent", { email })}
             </p>
-            <CodeInput
-              id="obs-code"
-              purpose="email"
-              value={code}
-              onValueChange={setCode}
-              aria-invalid={Boolean(verify.error)}
-              aria-describedby={
-                verify.error ? "viewer-verification-error" : undefined
-              }
-            />
+            <div>
+              <CodeInput
+                id="obs-code"
+                purpose="email"
+                value={code}
+                onValueChange={setCode}
+                aria-invalid={
+                  Boolean(verify.error) || (codeAttempted && codeInvalid)
+                }
+                aria-describedby={
+                  [
+                    verify.error ? "viewer-verification-error" : null,
+                    codeAttempted && codeInvalid
+                      ? "viewer-code-validation-error"
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+              />
+              <FieldError id="viewer-code-validation-error">
+                {codeAttempted && codeInvalid
+                  ? validationText("enterCode")
+                  : null}
+              </FieldError>
+            </div>
             {verify.error && (
               <p
                 role="alert"
@@ -296,7 +372,7 @@ function PublicViewerSignupFlow() {
               type="submit"
               variant="primary"
               className="w-full"
-              disabled={!isEmailCodeFormat(code) || verify.isPending}
+              disabled={verify.isPending}
             >
               {t("public.viewerSignup.verify")}
             </Button>

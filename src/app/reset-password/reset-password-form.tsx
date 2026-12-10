@@ -1,8 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { useTranslations } from "next-intl";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 
 import { resetPasswordAction } from "./actions";
 import {
@@ -12,10 +16,17 @@ import {
 
 export function ResetPasswordForm({ token }: { token: string }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const [state, formAction, pending] = useActionState(
     resetPasswordAction,
     undefined,
   );
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
+  const passwordTooShort = password.length < NEW_PASSWORD_MIN_LENGTH;
+  const confirmInvalid = !confirm || password !== confirm;
 
   if (state?.ok) {
     return (
@@ -40,7 +51,15 @@ export function ResetPasswordForm({ token }: { token: string }) {
 
   return (
     <form
+      ref={containerRef}
+      noValidate
       action={formAction}
+      onSubmit={(event) => {
+        if (passwordTooShort || confirmInvalid) {
+          event.preventDefault();
+          markAttempted();
+        }
+      }}
       className="flex w-full flex-col gap-4"
     >
       <input type="hidden" name="token" value={token} />
@@ -53,7 +72,14 @@ export function ResetPasswordForm({ token }: { token: string }) {
           required
           minLength={NEW_PASSWORD_MIN_LENGTH}
           maxLength={PASSWORD_MAX_LENGTH}
-          aria-describedby="reset-password-length"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          aria-invalid={attempted && passwordTooShort ? true : undefined}
+          aria-describedby={
+            attempted && passwordTooShort
+              ? "reset-password-length reset-password-error"
+              : "reset-password-length"
+          }
           autoComplete="new-password"
           className="input"
         />
@@ -63,6 +89,15 @@ export function ResetPasswordForm({ token }: { token: string }) {
             max: PASSWORD_MAX_LENGTH,
           })}
         </span>
+        <FieldError id="reset-password-error">
+          {attempted && passwordTooShort
+            ? password.length === 0
+              ? validationText("enterPassword")
+              : validationText("passwordMinLength", {
+                  min: NEW_PASSWORD_MIN_LENGTH,
+                })
+            : null}
+        </FieldError>
       </label>
 
       <label className="space-y-1">
@@ -73,9 +108,22 @@ export function ResetPasswordForm({ token }: { token: string }) {
           required
           minLength={NEW_PASSWORD_MIN_LENGTH}
           maxLength={PASSWORD_MAX_LENGTH}
+          value={confirm}
+          onChange={(event) => setConfirm(event.target.value)}
+          aria-invalid={attempted && confirmInvalid ? true : undefined}
+          aria-describedby={
+            attempted && confirmInvalid ? "reset-confirm-error" : undefined
+          }
           autoComplete="new-password"
           className="input"
         />
+        <FieldError id="reset-confirm-error">
+          {attempted && confirmInvalid
+            ? !confirm
+              ? validationText("enterPassword")
+              : validationText("passwordsMustMatch")
+            : null}
+        </FieldError>
       </label>
 
       {state?.error && (

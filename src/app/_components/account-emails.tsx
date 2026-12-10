@@ -8,6 +8,7 @@ import { api } from "~/trpc/react";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { QueryFeedback } from "./ui/query-feedback";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
@@ -27,6 +28,19 @@ export function AccountEmails() {
   const primary = useTranslations("emailChange");
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
+  const validationText = useTranslations("formValidation");
+  const {
+    containerRef: addFormRef,
+    attempted: addAttempted,
+    markAttempted: markAddAttempted,
+    resetValidation: resetAddValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: verifyFormRef,
+    attempted: verifyAttempted,
+    markAttempted: markVerifyAttempted,
+    resetValidation: resetVerifyValidation,
+  } = useFormValidation<HTMLFormElement>();
   const router = useRouter();
   const utils = api.useUtils();
   const settings = api.account.emailSettings.useQuery();
@@ -167,7 +181,12 @@ export function AccountEmails() {
                 <input
                   type="password"
                   aria-label={t("password")}
-                  aria-describedby="associated-email-password-help"
+                  aria-invalid={addAttempted && !password ? true : undefined}
+                  aria-describedby={
+                    addAttempted && !password
+                      ? "associated-email-password-help associated-email-password-error"
+                      : "associated-email-password-help"
+                  }
                   autoComplete="current-password"
                   maxLength={PASSWORD_MAX_LENGTH}
                   value={password}
@@ -180,6 +199,11 @@ export function AccountEmails() {
                 >
                   {t("passwordHelp")}
                 </span>
+                <FieldError id="associated-email-password-error">
+                  {addAttempted && !password
+                    ? validationText("enterPassword")
+                    : null}
+                </FieldError>
               </label>
             )}
             <ul className="divide-y divide-slate-100">
@@ -262,10 +286,20 @@ export function AccountEmails() {
             )}
             {data.secondaryEmailBindingEnabled && (
               <form
+                ref={addFormRef}
+                noValidate
                 className="space-y-1.5"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (busy || !data.deliveryAvailable || data.emails.length >= 6)
+                    return;
+                  const emailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+                  if (!password || emailInvalid) {
+                    markAddAttempted();
+                    return;
+                  }
                   clear();
+                  resetAddValidation();
                   request.mutate({ email, currentPassword: password });
                 }}
               >
@@ -275,7 +309,16 @@ export function AccountEmails() {
                     <input
                       type="email"
                       autoComplete="email"
-                      aria-describedby="associated-email-add-limit"
+                      aria-invalid={
+                        addAttempted && !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                          ? true
+                          : undefined
+                      }
+                      aria-describedby={
+                        addAttempted && !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                          ? "associated-email-add-limit associated-email-add-error"
+                          : "associated-email-add-limit"
+                      }
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       maxLength={254}
@@ -287,8 +330,6 @@ export function AccountEmails() {
                     className="btn-primary min-h-11 shrink-0 lg:min-h-10"
                     disabled={
                       busy ||
-                      !password ||
-                      !email.trim() ||
                       !data.deliveryAvailable ||
                       data.emails.length >= 6
                     }
@@ -296,6 +337,11 @@ export function AccountEmails() {
                     {t(busy ? "working" : "add")}
                   </button>
                 </div>
+                <FieldError id="associated-email-add-error">
+                  {addAttempted && !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                    ? validationText("enterValidEmail")
+                    : null}
+                </FieldError>
                 <p id="associated-email-add-limit" className="muted text-xs">
                   {t("limit")}
                 </p>
@@ -303,27 +349,53 @@ export function AccountEmails() {
             )}
             {selected && data.secondaryEmailBindingEnabled && (
               <form
+                ref={verifyFormRef}
+                noValidate
                 className="border-accent-200 bg-accent-50/50 space-y-3 rounded-lg border p-4"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (busy) return;
+                  if (!code.trim()) {
+                    markVerifyAttempted();
+                    return;
+                  }
                   clear();
+                  resetVerifyValidation();
                   confirm.mutate({ email: selected, code });
                 }}
               >
                 <p className="text-sm font-medium break-all">
                   {t("verifyAddress", { email: selected })}
                 </p>
-                <CodeInput
-                  purpose="email"
-                  value={code}
-                  onValueChange={setCode}
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={error ? "account-emails-error" : undefined}
-                />
+                <div>
+                  <CodeInput
+                    purpose="email"
+                    value={code}
+                    onValueChange={setCode}
+                    aria-invalid={
+                      Boolean(error) || (verifyAttempted && !code.trim())
+                    }
+                    aria-describedby={
+                      [
+                        error ? "account-emails-error" : null,
+                        verifyAttempted && !code.trim()
+                          ? "account-emails-code-error"
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
+                  />
+                  <FieldError id="account-emails-code-error">
+                    {verifyAttempted && !code.trim()
+                      ? validationText("enterCode")
+                      : null}
+                  </FieldError>
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     className="btn-primary min-h-11 lg:min-h-10"
-                    disabled={busy || !code.trim()}
+                    disabled={busy}
                   >
                     {t("verify")}
                   </button>
