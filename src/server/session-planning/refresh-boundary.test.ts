@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { plannedWindow } from "~/lib/session-planning";
+import { recordScheduledRefreshFailure } from "~/server/program/scheduled-refresh";
+import type { DomainDb } from "~/server/transactions";
 import {
   sessionExceedsRefresh,
   sessionRefreshSuppressed,
@@ -73,5 +75,109 @@ describe("exact scheduled refresh boundary", () => {
         new Date(window.endsAt.getTime() + 1),
       ),
     ).toBe(true);
+  });
+
+  it("keeps preannounced suppression intact across worker retry failures after lesson start while explicit reschedules preserve started lessons", async () => {
+    const savedAt = new Date("2026-11-26T01:00:00.000Z"); // 09:00 Asia/Shanghai
+    const executeAt = new Date("2026-11-26T02:00:00.000Z"); // 10:00 Asia/Shanghai
+    const lesson = {
+      startsAt: new Date("2026-11-26T02:05:00.000Z"), // 10:05 Asia/Shanghai
+      endsAt: new Date("2026-11-26T02:50:00.000Z"), // 10:50 Asia/Shanghai
+    };
+    const retryFailedAt = new Date("2026-11-26T02:06:00.000Z"); // 10:06 Asia/Shanghai
+    const readAt = new Date("2026-11-26T02:07:00.000Z"); // 10:07 Asia/Shanghai
+
+    const stored = {
+      id: "synthetic-refresh",
+      sourceTermId: "synthetic-term",
+      sourceSchoolYear: "26-27",
+      sourceQuarter: "Q1",
+      destinationSchoolYear: "26-27",
+      destinationQuarter: "Q2",
+      semesterMode: false,
+      executeAt,
+      timeZone: "Asia/Shanghai",
+      state: "SCHEDULED",
+      version: 1,
+      expectedPreparation: {},
+      authorizedById: "synthetic-head",
+      authorityRevision: 1,
+      authorizedByName: "Synthetic Head",
+      attempts: 0,
+      blockedReason: null as string | null,
+      completedAt: null as Date | null,
+      createdAt: savedAt,
+      updatedAt: savedAt,
+    };
+
+    const mockTx = {
+      $executeRaw: async () => 1,
+      $queryRaw: async () => [],
+      scheduledProgramRefresh: {
+        findUnique: async ({ where }: { where: { id: string } }) =>
+          where.id === stored.id ? { ...stored } : null,
+        update: async ({
+          data,
+        }: {
+          where: { id: string };
+          data: {
+            attempts: number;
+            version: { increment: number };
+            state: string;
+            blockedReason: string | null;
+            updatedAt?: Date;
+          };
+        }) => {
+          stored.attempts = data.attempts;
+          stored.version += data.version.increment;
+          stored.state = data.state;
+          stored.blockedReason = data.blockedReason;
+          // Mirror Prisma @updatedAt: advance to now unless explicitly preserved.
+          stored.updatedAt = data.updatedAt ?? retryFailedAt;
+          return { ...stored };
+        },
+      },
+      auditLog: { create: async () => ({ id: "synthetic-audit" }) },
+      user: { findMany: async () => [] },
+      notification: { createMany: async () => ({ count: 0 }) },
+    } as unknown as DomainDb;
+
+    expect(sessionRefreshSuppressed(lesson, stored, readAt)).toBe(true);
+
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      const updated = await recordScheduledRefreshFailure(
+        mockTx,
+        stored.id,
+        stored.version,
+      );
+      expect(updated).toMatchObject({
+        attempts: attempt,
+        state: "SCHEDULED",
+        blockedReason: "SCHEDULED_REFRESH_EXECUTION_FAILED",
+      });
+      expect(stored.updatedAt).toEqual(savedAt);
+      expect(sessionRefreshSuppressed(lesson, stored, readAt)).toBe(true);
+    }
+
+    // An explicit Head reschedule saved at or after lesson start advances updatedAt
+    // and preserves the already-started lesson.
+    const rescheduledAfterStart = {
+      ...stored,
+      executeAt: new Date("2026-11-26T02:30:00.000Z"),
+      updatedAt: retryFailedAt,
+    };
+    expect(sessionRefreshSuppressed(lesson, rescheduledAfterStart, readAt)).toBe(
+      false,
+    );
+
+    // The 5th consecutive failure transitions to terminal FAILED and clears suppression.
+    const failed = await recordScheduledRefreshFailure(
+      mockTx,
+      stored.id,
+      stored.version,
+    );
+    expect(failed).toMatchObject({ attempts: 5, state: "FAILED" });
+    expect(stored.updatedAt).toEqual(retryFailedAt);
+    expect(sessionRefreshSuppressed(lesson, stored, readAt)).toBe(false);
   });
 });

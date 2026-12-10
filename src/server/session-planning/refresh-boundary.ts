@@ -32,7 +32,8 @@ export function sessionExceedsRefresh(
 
 /** A cutoff saved before the lesson remains effective on a late first read.
  * Saving/changing it at or after the start cannot retrospectively cancel work
- * that had already started. Recorded evidence is excluded by each caller. */
+ * that had already started. Recorded evidence is excluded by each caller.
+ * Worker retry telemetry preserves updatedAt while state stays SCHEDULED. */
 export function sessionRefreshSuppressed(
   window: { startsAt: Date; endsAt: Date },
   schedule: SessionRefreshSchedule | undefined,
