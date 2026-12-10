@@ -301,7 +301,7 @@ export const studentWorkflowRouter = createTRPCRouter({
         .object({
           id,
           slotIds: z.array(id).min(1).max(100),
-          expectedVersion: z.number().int().nonnegative().default(0),
+          expectedVersion: z.number().int().nonnegative().optional(),
         })
         .strict(),
     )

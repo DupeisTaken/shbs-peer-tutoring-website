@@ -28,6 +28,8 @@ export interface SessionReadHistory {
 export interface SessionReadReceipts {
   getSnapshot(this: void): number;
   subscribe(this: void, listener: () => void): () => void;
+  getKeyRevision(this: void, queryHash: string): number;
+  subscribeKey(this: void, queryHash: string, listener: () => void): () => void;
   getOrder(this: void): number;
   read(this: void, query: SessionReadQuery): SessionReadHistory;
 }
@@ -70,12 +72,16 @@ export function installSessionReadReceipts(
   const firstDenialFences = new WeakMap<Promise<unknown>, number>();
   const observedStates = new WeakSet<object>();
   const listeners = new Set<() => void>();
+  const keyRevisions = new Map<string, number>();
+  const keyListeners = new Map<string, Set<() => void>>();
   let order = 0;
   let revision = 0;
 
-  const notify = () => {
+  const notify = (queryHash: string) => {
     revision += 1;
+    keyRevisions.set(queryHash, (keyRevisions.get(queryHash) ?? 0) + 1);
     listeners.forEach((listener) => listener());
+    keyListeners.get(queryHash)?.forEach((listener) => listener());
   };
   const eligible = (query: SessionReadQuery, proof: SessionReadProof) =>
     cache.get(query.queryHash) === query &&
@@ -91,6 +97,19 @@ export function installSessionReadReceipts(
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+    getKeyRevision: (queryHash: string) => keyRevisions.get(queryHash) ?? 0,
+    subscribeKey: (queryHash: string, listener: () => void) => {
+      let bucket = keyListeners.get(queryHash);
+      if (!bucket) {
+        bucket = new Set();
+        keyListeners.set(queryHash, bucket);
+      }
+      bucket.add(listener);
+      return () => {
+        bucket.delete(listener);
+        if (bucket.size === 0) keyListeners.delete(queryHash);
       };
     },
     read: (query: SessionReadQuery) => {
@@ -114,7 +133,7 @@ export function installSessionReadReceipts(
       });
       records.set(query, { history, withoutProof: history });
       order += 1;
-      notify();
+      notify(query.queryHash);
       return;
     }
     // Query creation/observer events may run during render. They neither prove
@@ -137,7 +156,7 @@ export function installSessionReadReceipts(
           action.type === "pause" ||
           action.type === "continue")
       )
-        notify();
+        notify(query.queryHash);
       return;
     }
 
@@ -188,12 +207,13 @@ export function installSessionReadReceipts(
           });
           records.set(query, { history: published, withoutProof: history });
           // Publication changes subscribers' snapshot, not the original read order.
-          notify();
+          notify(query.queryHash);
         },
         () => undefined,
       );
+      return;
     }
-    notify();
+    notify(query.queryHash);
   });
 
   return receipts;

@@ -1881,13 +1881,15 @@ it("a newer revocation defeats a stale reissue review and only a fresh review ca
     status: "ready",
   });
 
-  await changeSchoolHoursLink(
-    db,
-    reportId,
-    actorId,
-    false,
-    firstReview.linkVersion,
-  );
+  expect(
+    await changeSchoolHoursLink(
+      db,
+      reportId,
+      actorId,
+      false,
+      firstReview.linkVersion,
+    ),
+  ).toEqual({ revoked: true, linkVersion: 2 });
   const revoked = await db.schoolHoursReport.findUniqueOrThrow({
     where: { id: reportId },
   });
@@ -1930,7 +1932,7 @@ it("a newer revocation defeats a stale reissue review and only a fresh review ca
       false,
       freshReview.linkVersion,
     ),
-  ).toEqual({ revoked: true });
+  ).toEqual({ revoked: true, linkVersion: 2 });
   expect(
     await db.schoolHoursReport.findUniqueOrThrow({
       where: { id: reportId },

@@ -209,7 +209,7 @@ export function HistoricalRecordInvitation({
   }, [cancelDenied, revoke]);
   const unavailableForAction = busy || cancellation.busy || reading || unavailable || concealed;
   const disabled = unavailableForAction || uncertain;
-  const ready = status.data !== undefined && !status.error && !status.isFetching && !refreshRequired;
+  const ready = status.data !== undefined && !status.error && !refreshRequired;
   const cancellationDisabled = unavailableForAction || !ready || (uncertain && (
     !uncertainRevision || uncertainRevision !== status.data?.revision ||
     status.data?.attempt?.attemptId !== receipt?.attemptId ||

@@ -256,7 +256,6 @@ export function reconcileSessionAccessDenied(
   return { denied, slots, client: client ?? previous.client };
 }
 
-const noAccessSubscription = () => () => undefined;
 const emptyAccessSnapshot = () => 0;
 
 /** Conceal before commit; only proof for the exact newly admitted read releases
@@ -279,12 +278,48 @@ export function useSessionAccessDenied(...queries: SessionAccessQuery[]) {
           denialKey: undefined,
         }))
       : queries;
-  useSyncExternalStore(
-    receipts?.subscribe ?? noAccessSubscription,
-    receipts?.getSnapshot ?? emptyAccessSnapshot,
-    emptyAccessSnapshot,
-  );
   const [authority, setAuthority] = useState(createSessionAccessAuthority);
+  let watchedHashKey = "";
+  if (receipts && client) {
+    const hashes = new Set<string>();
+    for (const query of effectiveQueries) {
+      if (query.queryKey !== undefined) {
+        const queryHash =
+          client.defaultQueryOptions({ queryKey: query.queryKey }).queryHash ??
+          hashKey(query.queryKey);
+        hashes.add(queryHash);
+      }
+    }
+    for (const slot of authority.slots.values()) {
+      if (slot.binding?.queryHash) hashes.add(slot.binding.queryHash);
+    }
+    if (hashes.size > 0) watchedHashKey = JSON.stringify([...hashes].sort());
+  }
+  const watchedHashes = useMemo(
+    () => (watchedHashKey ? (JSON.parse(watchedHashKey) as string[]) : []),
+    [watchedHashKey],
+  );
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!receipts || watchedHashes.length === 0) return () => undefined;
+      const unsubscribes = watchedHashes.map((queryHash) =>
+        receipts.subscribeKey(queryHash, listener),
+      );
+      return () => {
+        for (const unsubscribe of unsubscribes) unsubscribe();
+      };
+    },
+    [receipts, watchedHashes],
+  );
+  const getSnapshot = useCallback(() => {
+    if (!receipts || watchedHashes.length === 0) return 0;
+    let total = 0;
+    for (const queryHash of watchedHashes) {
+      total += receipts.getKeyRevision(queryHash);
+    }
+    return total;
+  }, [receipts, watchedHashes]);
+  useSyncExternalStore(subscribe, getSnapshot, emptyAccessSnapshot);
   const next = reconcileSessionAccessDenied(
     authority,
     effectiveQueries,
@@ -332,14 +367,6 @@ export type SessionViewOptions<T extends ViewState> = {
 
 const VIEW_STORAGE_EVENT = "shbs:view-state-change";
 const emptyStorageSnapshot = () => null;
-function subscribeViewStorage(notify: () => void) {
-  window.addEventListener("storage", notify);
-  window.addEventListener(VIEW_STORAGE_EVENT, notify);
-  return () => {
-    window.removeEventListener("storage", notify);
-    window.removeEventListener(VIEW_STORAGE_EVENT, notify);
-  };
-}
 function subscribeViewport(notify: () => void) {
   window.addEventListener("resize", notify);
   window.addEventListener("popstate", notify);
@@ -373,7 +400,30 @@ export function useSessionViewState<T extends ViewState>(
   useLayoutEffect(() => {
     latest.current = options;
   });
+  const [writer] = useState(() => Symbol("view-state-writer"));
   const canRestore = !!key && active && enabled && restoreReady;
+  const subscribe = useCallback(
+    (notify: () => void) => {
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === null || event.key === key) notify();
+      };
+      const onViewStorage = (event: Event) => {
+        const detail = (
+          event as CustomEvent<{ key?: string; writer?: symbol }>
+        ).detail;
+        if (detail?.writer === writer) return;
+        if (detail?.key && detail.key !== key) return;
+        notify();
+      };
+      window.addEventListener("storage", onStorage);
+      window.addEventListener(VIEW_STORAGE_EVENT, onViewStorage);
+      return () => {
+        window.removeEventListener("storage", onStorage);
+        window.removeEventListener(VIEW_STORAGE_EVENT, onViewStorage);
+      };
+    },
+    [key, writer],
+  );
   const readSnapshot = useCallback(() => {
     if (!canRestore) return null;
     try {
@@ -385,7 +435,7 @@ export function useSessionViewState<T extends ViewState>(
   // Browser storage is an external source. The server snapshot stays empty so
   // hydration never renders another identity's remembered choice prematurely.
   const snapshot = useSyncExternalStore(
-    subscribeViewStorage,
+    subscribe,
     readSnapshot,
     emptyStorageSnapshot,
   );
@@ -414,7 +464,9 @@ export function useSessionViewState<T extends ViewState>(
   } else if (
     canRestore &&
     (!selection.restored ||
-      (snapshot !== null && selection.snapshot !== snapshot))
+      (!selection.explicit &&
+        snapshot !== null &&
+        selection.snapshot !== snapshot))
   ) {
     // An early explicit choice wins only within its original identity/path/scope.
     // An absent snapshot cannot erase a mounted selection: optional storage may
@@ -440,7 +492,16 @@ export function useSessionViewState<T extends ViewState>(
             : "remove",
     };
   }
-  selection = { ...selection, enabled, restored: canRestore, snapshot };
+  const nextSnapshot =
+    canRestore && selection.restored && selection.explicit
+      ? selection.snapshot
+      : snapshot;
+  selection = {
+    ...selection,
+    enabled,
+    restored: canRestore,
+    snapshot: nextSnapshot,
+  };
   if (enabled && restoreReady) {
     const parsed = options.parse(selection.value);
     if (parsed === undefined) {
@@ -448,6 +509,7 @@ export function useSessionViewState<T extends ViewState>(
         ...selection,
         value: options.initialState,
         explicit: false,
+        snapshot,
         persistence: "remove",
       };
     } else if (JSON.stringify(parsed) !== JSON.stringify(selection.value)) {
@@ -456,8 +518,16 @@ export function useSessionViewState<T extends ViewState>(
       selection = { ...selection, value: parsed, persistence: "write" };
     }
   }
-  if (JSON.stringify(selection) !== JSON.stringify(stored))
-    setStored(selection);
+  const selectionChanged =
+    selection.key !== stored.key ||
+    selection.explicit !== stored.explicit ||
+    selection.enabled !== stored.enabled ||
+    selection.restored !== stored.restored ||
+    selection.snapshot !== stored.snapshot ||
+    selection.persistence !== stored.persistence ||
+    (selection.value !== stored.value &&
+      JSON.stringify(selection.value) !== JSON.stringify(stored.value));
+  if (selectionChanged) setStored(selection);
   const value =
     enabled && restoreReady ? selection.value : options.initialState;
   const serialized = JSON.stringify(selection.value);
@@ -465,15 +535,20 @@ export function useSessionViewState<T extends ViewState>(
   useEffect(() => {
     if (!key) return;
     try {
+      const before = readViewStateSnapshot(window.sessionStorage, key);
       if (persistence === "remove") removeViewState(window.sessionStorage, key);
       else if (persistence === "write" && active && enabled && restoreReady)
         writeViewState(window.sessionStorage, key, JSON.parse(serialized) as T);
       else return;
-      window.dispatchEvent(new Event(VIEW_STORAGE_EVENT));
+      if (readViewStateSnapshot(window.sessionStorage, key) !== before) {
+        window.dispatchEvent(
+          new CustomEvent(VIEW_STORAGE_EVENT, { detail: { key, writer } }),
+        );
+      }
     } catch {
       /* Optional storage never takes ownership of the live selection. */
     }
-  }, [key, active, enabled, restoreReady, persistence, serialized]);
+  }, [key, active, enabled, restoreReady, persistence, serialized, writer]);
   const setValue = useCallback<Dispatch<SetStateAction<T>>>(
     (next) => {
       if (!enabled || !restoreReady) return;
