@@ -552,8 +552,14 @@ Available only after an official Q1 → Q2 or Q3 → Q4 refresh in quarter mode:
   enforce boundaries and poll every 30 s.
 - Closing public signup does not stop signed-in editing of an owned **OPEN**
   tutee request (saving sets and displays the **Edited** badge only when signup
-  answers actually change). Admin/Head review edits affecting already-assigned
-  subjects.
+  answers actually change). Routine detail, availability and unassigned-choice
+  changes belong in student self-edits; scheduling mismatches and drops belong
+  in tutor schedule-conflict review or reviewed withdrawal workflows.
+  Management **Edit signup answers** (`/admin/requests`) is a **last-resort
+  override** reserved for extraordinary cases or administrative corrections
+  (classified as a reversal: Admin/Head apply after a 5-second timed consequence
+  review; Coordinators can only propose; removing an assigned subject releases
+  its current assignment while keeping historical sessions and signed evidence).
 
 | Tutee request event | Identity & consent | Priority, deadline & records |
 | --- | --- | --- |
@@ -561,6 +567,7 @@ Available only after an official Q1 → Q2 or Q3 → Q4 refresh in quarter mode:
 | Same-email replacement | Fresh challenge + consent + existing login/MFA review | Keeps original timestamp, fixed deadline, assignments and original source |
 | Exact retry | Recovers bound receipt only | No duplicate revision, CAPTCHA, email or notice |
 | Signed-in owner edit | Explicit ownership + version; `Edited` badge set only if answers changed | Keeps priority and assigned choices; allowed after public closing |
+| Last-resort Admin/Head signup override | Admin/Head authority (Coordinators propose) + 5 s consequence review; `Edited` badge set only if answers changed | Reserved for extraordinary overrides when ordinary participant/review paths cannot resolve the case; releases affected assigned choices while keeping unrelated assignments, attendance, priority and signed evidence |
 | Policy updated after staging | Keeps stage-time signed revision | Separate current-policy gate still applies for participation |
 | Assigned before verification | Existing source or exact-intent proof completes verification | Fixed 7-day deadline (never extended by resends, edits or appeals) |
 | Invalid request under appeal | Reasoned appeal before period rollover; Admin/Head decide | Stays invalid/blocked during review; acceptance preserves priority |

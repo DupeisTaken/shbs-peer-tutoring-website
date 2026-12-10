@@ -184,7 +184,7 @@ After an official **Q1 → Q2** or **Q3 → Q4** refresh (quarter mode only), el
 | Need | Action | Result |
 | --- | --- | --- |
 | Correct details or unassigned subjects | Open the current request's signup editor | Updates answers on that open request (available even after signup closes); marks the request **Edited** only when answers actually change; keeps original priority, original verified request email, login identity, and signed evidence |
-| Change an assigned subject | Ask Admin/Head to review | Owners cannot drop assigned subjects; Admin/Head review release and edits together while retaining recorded sessions |
+| Change an assigned subject | Use ordinary paths first; Admin/Head override only as a last resort | Owners cannot drop assigned subjects. Prefer student self-edits for details/unassigned choices, tutor schedule-conflict review for scheduling mismatches, or reviewed withdrawal to exit the period. Admin/Head **Edit signup answers** is a last-resort override requiring a 5-second consequence review and releases affected assignments while retaining recorded sessions |
 | Cancel an unmatched request | Recall and confirm | Permanently closes the request; reapplying gets a new priority timestamp |
 | Leave after assignment | **Request withdrawal…** with a reason | Participation continues until approval; approval ends all tutoring for the current period |
 | Appeal an invalid request | Submit a reasoned appeal before period rollover | Request stays invalid during review; Admin/Head acceptance clears the flag with original priority; final rejection closes the request permanently |
@@ -197,7 +197,7 @@ If you own multiple open requests after a transfer, each request has its own con
 | --- | --- |
 | Recall unmatched request, propose tutor schedule conflict, decline withdrawal/conflict, assign tutor, confirm unqualified assignment | 2 seconds |
 | Request quarter/semester withdrawal, approve withdrawal or schedule conflict | 3 seconds |
-| Accept participation policy, edit signup answers, release assignment, decide signup appeal | 5 seconds |
+| Accept participation policy, Admin/Head edit signup answers, release assignment, decide signup appeal | 5 seconds |
 
 ### Withdrawal requests
 
@@ -469,6 +469,7 @@ In **Configuration → Subjects & Levels**, use the **Offered Course Catalogue**
 - Course-aware tutor selectors in **Signup Requests** and **Pairings** list qualified tutors first, then unqualified tutors (assigning an unqualified tutor requires a 2-second mismatch confirmation by both proposer and reviewer).
 - Selectors display each tutor's current-quarter approximate assigned-block workload and saved **Preferred Sessions** warning (advisory only; each valid combined group counts once; adding to an existing valid group adds no block).
 - Self-service cards place **Edit signup answers** last in header actions and **Release assignment** beside each assigned subject/tutor; the **Edited** badge appears only when signup answers actually change.
+- **Last-resort override (`Edit signup answers` on `/admin/requests`):** Treat staff editing of a student's signup answers as a **last-resort override**, not a routine day-to-day workflow. Use ordinary participant and review workflows first: student self-edits on `/student` for contact/grade details, availability, or unassigned subject choices; tutor schedule-conflict review on `/admin/tutee-requests`; reviewed withdrawal/drop workflows; or targeted **Release assignment** beside an assigned subject/tutor when only releasing a pairing is needed. Reserve **Edit signup answers** for extraordinary situations or administrative corrections that ordinary pathways cannot resolve: applying it requires **Admin/Head** authority (Coordinators can only propose via **Management Actions**) and a **5-second timed consequence review** (**Review signup changes**), and removing or replacing an assigned subject automatically releases that subject's current assignment while keeping unrelated assignments, historical sessions/attendance, original priority, login identity, and signed policy evidence intact.
 
 ### Planned rooms
 

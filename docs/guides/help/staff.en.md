@@ -116,6 +116,8 @@ The intended subject choice is assigned, or a clearly identified proposal waits 
 
 Self-service, Staff-entered and Earlier signup describe provenance. Earlier signup means the entry source is unknown, not that it has older priority. The verified survey retains its original submission priority.
 
+For routine changes after signup, rely on ordinary participant and review workflows first: student self-edits on /student for details, availability or unassigned choices, tutor schedule-conflict reviews, or reviewed withdrawal requests. Treat management Edit signup answers strictly as a last-resort Admin/Head override (Coordinators can only propose via Management Actions) because changing an assigned subject releases its current assignment after a 5-second consequence review.
+
 ### Troubleshooting
 
 - **A tutor cannot be selected or the request is blocked** Inspect the stated qualification, membership, verification, invalidity or period restriction. Fix that source through its owning workflow; changing filters or creating a duplicate request does not resolve it.

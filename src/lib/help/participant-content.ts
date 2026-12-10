@@ -1909,8 +1909,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Edit eligible current answers", "编辑可修改的当前答案"),
         body: t(
-          "Choose Edit Signup Answers and correct eligible names/contact/grade, availability or unassigned subject choices. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices cannot be dropped here; ask Admin/Head to review release and answer changes together.",
-          "选择编辑报名回答，更正允许修改的姓名／联系／年级、可用时间或尚未分配科目。核对草稿后选择保存报名回答；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。此处不能删除已分配科目；请管理员／负责人一并审核释放分配及答案更改。",
+          "Choose Edit Signup Answers and correct eligible names/contact/grade, availability or unassigned subject choices. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices cannot be dropped here: use tutor schedule-conflict review or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort in extraordinary situations.",
+          "选择编辑报名回答，更正允许修改的姓名／联系／年级、可用时间或尚未分配科目。核对草稿后选择保存报名回答；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。此处不能删除已分配科目：常规情况请通过辅导伙伴排课冲突审核或退出申请处理，仅在例外情况下作为最后手段联系管理员或负责人审核修改。",
         ),
       },
       {

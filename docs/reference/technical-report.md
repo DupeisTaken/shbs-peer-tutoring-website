@@ -106,7 +106,7 @@ There is no generic action registry or schema-driven form engine. `ReviewedActio
 | `RECALL`, `SCHEDULE`, `DENY`, `ASSIGN` | 2 s | 30 min | Single-request closure, conflict proposal, denial, or tutor assignment |
 | `ASSIGNMENT_OVERRIDE` | 2 s | 5 min | Named unqualified-tutor override (confirmed by proposer and reviewer) |
 | `ABORT`, `SURVEY_ABORT`, `APPROVE` | 3 s | 30 min | Quarter withdrawal or participation/assignment-ending approval |
-| `POLICY`, `SIGNUP_EDIT`, `SIGNUP_UNASSIGN`, `SIGNUP_APPEAL` | 5 s | 30 min | Policy consent (plus bottom-scroll check), signup edits, releases, and appeals |
+| `POLICY`, `SIGNUP_EDIT`, `SIGNUP_UNASSIGN`, `SIGNUP_APPEAL` | 5 s | 30 min | Policy consent (plus bottom-scroll check), last-resort management signup overrides, assignment releases, and appeals |
 
 `prepareStudentAction` and `prepareAssignmentOverride` return `readyAt`, `expiresAt`, and `serverNow`, anchored to `performance.now()` on receipt so readiness ignores client clock skew and expiry subtracts observed RTT. Zero never auto-submits; a ref blocks same-turn duplicate admission until rejection; server transactions enforce `readyAt <= now < expiresAt`, matching actor/action/target, and single use atomically.
 
@@ -287,7 +287,7 @@ Every management mutation is classified in [`approval-policy.ts`](../../src/lib/
 | Exact network retry | Returns bound acknowledgement/receipt before CAPTCHA or mail admission |
 | Resend verification link | Failed delivery preserves usable link; successful delivery replaces it |
 | Edit owned `OPEN` signup ([`student-signup-editor.ts`](../../src/server/student-signup-editor.ts), [`student-signup-answers.ts`](../../src/server/student-signup-answers.ts)) | Allowed after intake closes; preserves assigned choices (`StudentRequestExecutionAssignment`), original email/consent, and canonical identity; sets `editedAt` (displaying **Edited**) only when answers actually differ from the prior snapshot |
-| Admin/Head edit assigned choices | `headEditSignup` / `headUnassign` require Admin/Head + consequence ticket; releases exact execution authority while keeping historical sessions/attendance |
+| Last-resort Admin/Head signup override / release | `studentWorkflow.headEditSignup` / `studentWorkflow.headUnassign` (classified as `REVERSAL`): Admin/Head apply directly (Coordinators propose via Management Actions) after a 5 s consequence ticket (`SIGNUP_EDIT` / `SIGNUP_UNASSIGN`), with `releaseChangedAssignments: true` on edits; releases affected current execution assignments (and resolves pending schedule-conflict reviews on released pairings) while keeping unrelated assignments, historical sessions/attendance, priority, and signed evidence. Reserved as a last-resort override when student self-edits, tutor schedule-conflict review, or reviewed withdrawal workflows cannot resolve the case |
 | Recall unmatched request | Permanently closes request; reapplying gets a new priority |
 | Approve withdrawal ([`student-quarter-withdrawal.ts`](../../src/server/student-quarter-withdrawal.ts)) | Atomically ends all owned current-period requests/enrollments, releases assignments/future sessions, and blocks re-signup for the period |
 | Expire unverified assignment | Permanently disqualifies request after fixed 7-day `verificationDueAt` and releases assignments |
