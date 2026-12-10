@@ -2,11 +2,15 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { PrismaClient } from "../../generated/prisma";
 import type { DomainDb, TransactionDb } from "./transactions";
 import {
+  isNotifyTrackedModel,
   notificationsForModelMutation,
   WRITE_METHODS,
   type NotifyEntry,
 } from "./realtime/model-channels";
-import { publishPgNotifications } from "./realtime/notify-bus";
+import {
+  hasActiveNotifyListeners,
+  publishPgNotifications,
+} from "./realtime/notify-bus";
 
 /** Approval replay must include legacy helpers which import the shared db directly.
  * Async-local scope keeps those writes in the decision transaction without crossing requests. */
@@ -15,6 +19,14 @@ export const approvalScope = new AsyncLocalStorage<string>();
 const txNotifyScope = new AsyncLocalStorage<Map<string, NotifyEntry>>();
 const pendingBatchNotifies = new WeakMap<object, NotifyEntry[]>();
 const unwrappedPromises = new WeakMap<object, unknown>();
+const notifyDelegateCache = new WeakMap<object, WeakMap<object, object>>();
+
+function shouldTrackNotify(): boolean {
+  return (
+    (!process.env.VITEST && process.env.NODE_ENV !== "test") ||
+    hasActiveNotifyListeners()
+  );
+}
 
 export type AuditActor = { id: string; name: string | null; role: string };
 /** Evidence interception is request-local; secrets never become transport input. */
@@ -81,9 +93,12 @@ function recordNotifyEntries(
 function wrapDelegateWithNotify(
   modelName: string,
   delegate: object,
-  notifyBase: unknown,
+  notifyBase: object,
 ): object {
-  return new Proxy(delegate, {
+  let byBase = notifyDelegateCache.get(notifyBase);
+  const cached = byBase?.get(delegate);
+  if (cached) return cached;
+  const wrapped = new Proxy(delegate, {
     get(target, prop, receiver) {
       const value: unknown = Reflect.get(target, prop, receiver);
       if (
@@ -91,9 +106,7 @@ function wrapDelegateWithNotify(
         typeof value !== "function" ||
         !WRITE_METHODS.has(prop)
       ) {
-        return typeof value === "function"
-          ? (value as (...args: unknown[]) => unknown).bind(target)
-          : value;
+        return value;
       }
       const fn = value as (...args: unknown[]) => unknown;
       return (...args: unknown[]): unknown => {
@@ -154,6 +167,12 @@ function wrapDelegateWithNotify(
       };
     },
   });
+  if (!byBase) {
+    byBase = new WeakMap();
+    notifyDelegateCache.set(notifyBase, byBase);
+  }
+  byBase.set(delegate, wrapped);
+  return wrapped;
 }
 
 export function scopedDatabase(base: PrismaClient): PrismaClient {
@@ -181,73 +200,83 @@ export function scopedDatabase(base: PrismaClient): PrismaClient {
       if (typeof key === "string" && !key.startsWith("$") && value && typeof value === "object") {
         const capture = auditCaptureScope.getStore();
         const delegate = capture ? capture.delegate(key, value) : value;
-        return wrapDelegateWithNotify(key, delegate, target);
+        if (shouldTrackNotify() && isNotifyTrackedModel(key)) {
+          return wrapDelegateWithNotify(key, delegate, target);
+        }
+        return delegate;
       }
       if (!tx && key === "$transaction" && typeof value === "function") {
         const hasAuditCapture = Boolean(auditCaptureScope.getStore());
-        // Preserve the transaction owner's options/retry boundary while capturing
-        // committed model mutations for post-commit PG NOTIFY (without altering
-        // `databaseScope` unless `auditCaptureScope` is active).
-        return async (
-          work: ((client: TransactionDb) => Promise<unknown>) | Promise<unknown>[],
-          options?: unknown,
-        ) => {
-          const queue = hasAuditCapture ? afterCommitScope.getStore() : undefined;
-          const firstEffect = queue?.effects.length ?? 0;
-          const collector = new Map<string, NotifyEntry>();
-          let result: unknown;
-          try {
-            if (typeof work === "function") {
-              result = await Reflect.apply(
-                value as (...args: unknown[]) => unknown,
-                target,
-                [
-                  (inner: TransactionDb) => {
-                    const wrappedInner = scopedDatabase(inner as PrismaClient);
-                    const runWork = () =>
-                      txNotifyScope.run(collector, () => work(wrappedInner));
-                    return hasAuditCapture
-                      ? databaseScope.run(inner, runWork)
-                      : runWork();
-                  },
-                  options,
-                ],
-              );
-            } else {
-              const rawWork = work.map((item) => {
-                const candidate: unknown = item;
-                if (candidate && typeof candidate === "object") {
-                  const entries = pendingBatchNotifies.get(candidate);
-                  if (entries) {
-                    recordNotifyEntries(collector, entries);
-                    pendingBatchNotifies.delete(candidate);
-                  }
-                  const raw = unwrappedPromises.get(candidate);
-                  if (raw && typeof raw === "object") {
-                    pendingBatchNotifies.delete(raw);
-                    return raw;
-                  }
-                }
-                return candidate;
-              });
-              result = await Reflect.apply(
-                value as (...args: unknown[]) => unknown,
-                target,
-                [rawWork, options],
-              );
+        const trackNotify = shouldTrackNotify();
+        if (hasAuditCapture || trackNotify) {
+          // Preserve the transaction owner's options/retry boundary while making its
+          // explicitly passed client participate in evidence interception and post-commit
+          // PG NOTIFY (without altering `databaseScope` unless `auditCaptureScope` is active).
+          return async (
+            work: ((client: TransactionDb) => Promise<unknown>) | Promise<unknown>[],
+            options?: unknown,
+          ) => {
+            const queue = hasAuditCapture ? afterCommitScope.getStore() : undefined;
+            const firstEffect = queue?.effects.length ?? 0;
+            const collector = trackNotify ? new Map<string, NotifyEntry>() : null;
+            let result: unknown;
+            try {
+              if (typeof work === "function") {
+                result = await Reflect.apply(
+                  value as (...args: unknown[]) => unknown,
+                  target,
+                  [
+                    (inner: TransactionDb) => {
+                      const wrappedInner = scopedDatabase(inner as PrismaClient);
+                      const runWork = () =>
+                        collector
+                          ? txNotifyScope.run(collector, () => work(wrappedInner))
+                          : work(wrappedInner);
+                      return hasAuditCapture
+                        ? databaseScope.run(inner, runWork)
+                        : runWork();
+                    },
+                    options,
+                  ],
+                );
+              } else {
+                const rawWork = collector
+                  ? work.map((item) => {
+                      const candidate: unknown = item;
+                      if (candidate && typeof candidate === "object") {
+                        const entries = pendingBatchNotifies.get(candidate);
+                        if (entries) {
+                          recordNotifyEntries(collector, entries);
+                          pendingBatchNotifies.delete(candidate);
+                        }
+                        const raw = unwrappedPromises.get(candidate);
+                        if (raw && typeof raw === "object") {
+                          pendingBatchNotifies.delete(raw);
+                          return raw;
+                        }
+                      }
+                      return candidate;
+                    })
+                  : work;
+                result = await Reflect.apply(
+                  value as (...args: unknown[]) => unknown,
+                  target,
+                  [rawWork, options],
+                );
+              }
+            } catch (error) {
+              queue?.effects.splice(firstEffect);
+              throw error;
             }
-          } catch (error) {
-            queue?.effects.splice(firstEffect);
-            throw error;
-          }
-          if (hasAuditCapture) {
-            await flushCommittedEffects();
-          }
-          if (collector.size > 0) {
-            void publishPgNotifications(target, [...collector.values()]);
-          }
-          return result;
-        };
+            if (hasAuditCapture) {
+              await flushCommittedEffects();
+            }
+            if (collector && collector.size > 0) {
+              void publishPgNotifications(target, [...collector.values()]);
+            }
+            return result;
+          };
+        }
       }
       const bound: unknown =
         typeof value === "function" ? value.bind(client) : value;

@@ -49,6 +49,16 @@ export function isPgListenerConnected(): boolean {
   return Boolean(getState().shbsPgListenerConnected);
 }
 
+/** True when at least one in-process subscriber is attached to any notify channel. */
+export function hasActiveNotifyListeners(): boolean {
+  const map = getState().shbsPgChannelListeners;
+  if (!map?.size) return false;
+  for (const set of map.values()) {
+    if (set.size > 0) return true;
+  }
+  return false;
+}
+
 /** Subscribe to a PG NOTIFY channel (shared across Next.js route bundles via globalThis). */
 export function subscribeNotifyChannel(
   channel: NotifyChannel,

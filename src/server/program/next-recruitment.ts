@@ -258,21 +258,26 @@ function assertSnapshotMatchesEvidence(
   return snapshot;
 }
 
-/** Lock-free drift pre-check used by advance worker reviews before acquiring global barriers. */
-export async function checkNextRecruitmentRefreshReadOnly(
-  db: DomainDb,
-  evidence: NextRecruitmentRefreshEvidence,
-) {
-  const snapshot = await readNextRecruitmentSnapshot(db);
-  return assertSnapshotMatchesEvidence(snapshot, evidence);
-}
-
 /** Refresh must recheck the reviewed effects before archiving or activating anything. */
+export async function validateNextRecruitmentRefresh(
+  tx: DomainDb,
+  evidence: NextRecruitmentRefreshEvidence,
+  options: { readOnly: true },
+): Promise<Awaited<ReturnType<typeof readNextRecruitmentSnapshot>>>;
 export async function validateNextRecruitmentRefresh(
   tx: TransactionDb,
   evidence: NextRecruitmentRefreshEvidence,
-  options?: { prelocked?: boolean },
+  options?: { prelocked?: boolean; readOnly?: false },
+): Promise<Awaited<ReturnType<typeof readNextRecruitmentSnapshot>>>;
+export async function validateNextRecruitmentRefresh(
+  tx: DomainDb,
+  evidence: NextRecruitmentRefreshEvidence,
+  options?: { prelocked?: boolean; readOnly?: boolean },
 ) {
+  if (options?.readOnly) {
+    const snapshot = await readNextRecruitmentSnapshot(tx);
+    return assertSnapshotMatchesEvidence(snapshot, evidence);
+  }
   if (!options?.prelocked) await lockNextRecruitment(tx);
   const snapshot = await readLockedNextRecruitment(tx);
   return assertSnapshotMatchesEvidence(snapshot, evidence);

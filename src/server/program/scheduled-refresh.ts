@@ -20,7 +20,6 @@ import {
 } from "~/server/transactions";
 import {
   assertNextRecruitmentActor,
-  checkNextRecruitmentRefreshReadOnly,
   lockNextRecruitment,
   validateNextRecruitmentRefresh,
 } from "./next-recruitment";
@@ -101,7 +100,7 @@ async function validateAuthorizationReadOnly(
     expected.target.destinationQuarter !== row.destinationQuarter
   )
     changed();
-  await checkNextRecruitmentRefreshReadOnly(db, expected);
+  await validateNextRecruitmentRefresh(db, expected, { readOnly: true });
   const actor = await db.user.findUnique({
     where: { id: row.authorizedById },
     select: {
@@ -411,9 +410,10 @@ export async function processScheduledRefresh(
     try {
       await validateAuthorizationReadOnly(db, candidate);
       return null;
-    } catch {
-      // Drift or a transient validation mismatch falls through to the locked
-      // authoritative transaction below so blocking and audit stay atomic.
+    } catch (error) {
+      if (!blockingReason(error)) throw error;
+      // Recognized blocking drift falls through to the locked authoritative
+      // transaction below so blocking, audit, and notices stay atomic.
     }
   }
   return inTransaction(db, async (tx) => {

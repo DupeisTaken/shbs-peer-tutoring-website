@@ -141,6 +141,16 @@ function extractTargetUserId(modelName: string, args: unknown[]): string {
   return "*";
 }
 
+/** True if mutations on this Prisma model delegate map to any PG NOTIFY channel. */
+export function isNotifyTrackedModel(modelName: string): boolean {
+  return (
+    SCHEDULE_MODELS.has(modelName) ||
+    Object.prototype.hasOwnProperty.call(WORKER_ROUTES, modelName) ||
+    AUTH_REVOKE_MODELS.has(modelName) ||
+    Object.prototype.hasOwnProperty.call(I18N_MODEL_TAGS, modelName)
+  );
+}
+
 /**
  * Map a Prisma delegate write operation to its affected PostgreSQL NOTIFY channels.
  * Pure & allocation-light so non-write reads and irrelevant models return `[]` immediately.
