@@ -34,7 +34,7 @@ const change = (
   explanation: "Synthetic departure review",
 });
 
-beforeEach(async () => {
+async function truncateAllTables() {
   const tables = await db.$queryRaw<
     { tablename: string }[]
   >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
@@ -45,6 +45,10 @@ beforeEach(async () => {
         .join(",") +
       " CASCADE",
   );
+}
+
+beforeEach(async () => {
+  await truncateAllTables();
   await db.tutor.create({
     data: {
       id: tutorId,
@@ -76,7 +80,13 @@ beforeEach(async () => {
     data: { schoolYear: "26-27", quarter: "Q1", name: "Current", active: true },
   });
 });
-afterAll(() => db.$disconnect());
+afterAll(async () => {
+  // Clean up synthetic fixtures (including legacy retired-login rows with
+  // tutorId still set) so subsequent non-truncating integration suites can
+  // insert ProgramSettings without tripping combined_account_guard.
+  await truncateAllTables();
+  await db.$disconnect();
+});
 
 async function retiredDepartedSource() {
   await changeSchoolDeparture(db, change("TRANSFERRED"), head);

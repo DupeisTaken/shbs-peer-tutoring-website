@@ -237,7 +237,7 @@ afterAll(async () => {
       where: { id: "program" },
       data: previousSchedule,
     });
-  else await db.monthlyHoursSchedule.delete({ where: { id: "program" } });
+  else await db.monthlyHoursSchedule.deleteMany({ where: { id: "program" } });
   if (previousSettings)
     await db.programSettings.update({
       where: { id: "program" },
@@ -245,13 +245,13 @@ afterAll(async () => {
         emailNotificationsEnabled: previousSettings.emailNotificationsEnabled,
       },
     });
-  else await db.programSettings.delete({ where: { id: "program" } });
+  else await db.programSettings.deleteMany({ where: { id: "program" } });
   if (previousFeature)
     await db.programFeature.update({
       where: { key: "SERVICE_HOURS" },
       data: previousFeature,
     });
-  else await db.programFeature.delete({ where: { key: "SERVICE_HOURS" } });
+  else await db.programFeature.deleteMany({ where: { key: "SERVICE_HOURS" } });
   vi.unstubAllEnvs();
 });
 
