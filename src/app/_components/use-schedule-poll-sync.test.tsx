@@ -241,4 +241,65 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
 
     window.removeEventListener("session-identity-invalidated", invalidatedSpy);
   });
+
+  it("suspends periodic polling while SSE is live, reacts instantly to change push, and handles auth-revoked", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const listeners = new Map<string, Set<() => void>>();
+    const closeSpy = vi.fn();
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {}
+      addEventListener(type: string, cb: () => void) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(cb);
+      }
+      close() {
+        closeSpy();
+      }
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const invalidatedSpy = vi.fn();
+    window.addEventListener("session-identity-invalidated", invalidatedSpy);
+
+    render(<Harness role="tutee" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Server sends SSE `ready` -> periodic polling halts completely for 15 minutes!
+    await act(async () => {
+      for (const cb of listeners.get("ready") ?? []) cb();
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Server pushes `change` -> immediate fingerprint check invalidates ONLY agenda!
+    await act(async () => {
+      for (const cb of listeners.get("change") ?? []) cb();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateCalendar).not.toHaveBeenCalled();
+
+    // Server pushes `auth-revoked` -> closes SSE & triggers instant identity invalidation!
+    await act(async () => {
+      for (const cb of listeners.get("auth-revoked") ?? []) cb();
+    });
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(invalidatedSpy).toHaveBeenCalledTimes(1);
+
+    window.removeEventListener("session-identity-invalidated", invalidatedSpy);
+  });
 });

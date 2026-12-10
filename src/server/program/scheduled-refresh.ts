@@ -519,17 +519,22 @@ export async function sweepScheduledRefreshes(db: DomainDb) {
     }
   }
   if (hadError || candidates.some((row) => row.due)) {
-    return { nextCheckDelayMs: 30_000 };
+    return {
+      nextCheckDelayMs: 30_000,
+      nextWakeAt: new Date(Date.now() + 30_000),
+    };
   }
   if (!candidates.length) {
-    return { nextCheckDelayMs: 5 * 60_000 };
+    return { nextCheckDelayMs: 5 * 60_000, nextWakeAt: null };
   }
-  const earliestMs = candidates[0]!.executeAt.getTime() - Date.now();
+  const earliest = candidates[0]!.executeAt;
+  const earliestMs = earliest.getTime() - Date.now();
   return {
     nextCheckDelayMs:
       earliestMs > 2 * 60_000
         ? Math.min(5 * 60_000, Math.max(30_000, earliestMs - 60_000))
         : 30_000,
+    nextWakeAt: new Date(earliest.getTime() + 500),
   };
 }
 

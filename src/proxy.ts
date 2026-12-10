@@ -38,7 +38,9 @@ export default async function proxy(
   // Only these non-sensitive assets bypass auth, never an arbitrary font path.
   if (
     request.nextUrl.pathname === "/report-assets/geist-sans.woff2" ||
-    request.nextUrl.pathname === "/report-assets/OFL.txt"
+    request.nextUrl.pathname === "/report-assets/OFL.txt" ||
+    (request.method === "GET" &&
+      request.nextUrl.pathname.startsWith("/api/i18n/bundle/"))
   )
     return NextResponse.next();
   // The capability is checked by these two report-only handlers. A stale site
@@ -60,7 +62,8 @@ export default async function proxy(
   if (
     request.method === "GET" &&
     (request.nextUrl.pathname === "/api/schedule-fingerprint" ||
-      request.nextUrl.pathname === "/api/session-identity")
+      request.nextUrl.pathname === "/api/session-identity" ||
+      request.nextUrl.pathname === "/api/schedule-events")
   )
     return NextResponse.next();
   return withInFlightRequest(async () => {

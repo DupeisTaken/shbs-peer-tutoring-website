@@ -1,0 +1,180 @@
+export type NotifyChannel =
+  | "shbs_schedule"
+  | "shbs_workers"
+  | "shbs_auth_revoke"
+  | "shbs_i18n";
+
+export type NotifyEntry = {
+  channel: NotifyChannel;
+  payload: string;
+};
+
+export const WRITE_METHODS = new Set([
+  "create",
+  "createMany",
+  "createManyAndReturn",
+  "update",
+  "updateMany",
+  "updateManyAndReturn",
+  "upsert",
+  "delete",
+  "deleteMany",
+]);
+
+const SCHEDULE_MODELS = new Set([
+  "sessionPlan",
+  "sessionPlanAssignment",
+  "sessionPlanCohort",
+  "sessionPlanParticipant",
+  "sessionPlanContinuationMember",
+  "sessionPlanningSuggestion",
+  "sessionPlanningRequest",
+  "sessionPlanningOffer",
+  "sessionPlanningResponse",
+  "sessionNotice",
+  "sessionPlanExecution",
+  "sessionParticipantExecution",
+  "sessionResponseExecution",
+  "session",
+  "pairing",
+  "pairingGroup",
+  "pairingTutee",
+  "pairingExecutionSuccessor",
+  "room",
+  "roomAllowedSlot",
+  "roomUnavailability",
+  "timeSlot",
+  "schoolCalendarDay",
+  "programCalendarDay",
+  "scheduledProgramRefresh",
+  "programSettings",
+  "programFeature",
+  "term",
+  "tutorApplication",
+  "interviewAssignment",
+  "interviewVote",
+  "tutorMeeting",
+  "meetingAttendance",
+  "approvalRequest",
+  "tutor",
+  "tutee",
+  "studentProfileOwnership",
+  "participantConsolidation",
+  "schoolDeparture",
+  "policyAcceptance",
+]);
+
+const WORKER_ROUTES: Record<string, readonly string[]> = {
+  // session_planning
+  sessionNotice: ["session_planning"],
+  sessionPlanningRequest: ["session_planning"],
+  sessionPlanningOffer: ["session_planning"],
+  sessionPlanningResponse: ["session_planning"],
+  sessionPlanCohort: ["session_planning", "notifications"],
+  schedulingDirtyEvent: ["session_planning"],
+  schedulingMaintenanceState: ["session_planning"],
+  programCalendarDay: ["session_planning", "notifications"],
+  schoolCalendarDay: ["session_planning", "notifications"],
+  scheduledProgramRefresh: ["session_planning", "scheduled_refresh"],
+  pairing: ["session_planning", "notifications", "student_deadlines"],
+  pairingTutee: ["session_planning", "student_deadlines"],
+  term: ["session_planning", "student_deadlines", "scheduled_refresh"],
+  programSettings: ["session_planning", "notifications"],
+  // notifications
+  emailDelivery: ["notifications"],
+  notification: ["notifications"],
+  notificationPreference: ["notifications"],
+  tutorApplication: ["notifications"],
+  tutorMeeting: ["notifications"],
+  recoveryDeliveryEffect: ["notifications"],
+  recoveryDeliveryCancellation: ["notifications"],
+  // student_deadlines
+  studentSurvey: ["student_deadlines"],
+  studentSignupNotice: ["student_deadlines"],
+  studentContinuationAssignment: ["student_deadlines"],
+  studentActionConfirmation: ["student_deadlines"],
+  tutor: ["student_deadlines"],
+  tutorAvailability: ["student_deadlines"],
+  participantConsolidation: ["student_deadlines"],
+  pairingExecutionSuccessor: ["student_deadlines"],
+  // scheduled_refresh & school_hours
+  nextRecruitmentPreparation: ["scheduled_refresh"],
+  programFeature: ["scheduled_refresh", "school_hours"],
+  user: ["scheduled_refresh"],
+  schoolHoursSchedule: ["school_hours"],
+  schoolHoursReport: ["school_hours"],
+};
+
+const I18N_MODEL_TAGS: Record<string, string> = {
+  messageOverride: "override",
+  language: "language",
+  programSettings: "timezone",
+  programFeature: "features",
+};
+
+const AUTH_REVOKE_MODELS = new Set([
+  "user",
+  "schoolDeparture",
+  "retiredHistoryOwnership",
+  "historyRowOwnership",
+]);
+
+function extractTargetUserId(modelName: string, args: unknown[]): string {
+  const first = args[0];
+  if (!first || typeof first !== "object") return "*";
+  const record = first as Record<string, unknown>;
+  const where = record.where as Record<string, unknown> | undefined;
+  if (modelName === "user") {
+    if (typeof where?.id === "string" && where.id.length > 0) return where.id;
+    return "*";
+  }
+  if (modelName === "schoolDeparture") {
+    if (typeof where?.userId === "string" && where.userId.length > 0) {
+      return where.userId;
+    }
+    const data = record.data as Record<string, unknown> | undefined;
+    if (typeof data?.userId === "string" && data.userId.length > 0) {
+      return data.userId;
+    }
+    return "*";
+  }
+  return "*";
+}
+
+/**
+ * Map a Prisma delegate write operation to its affected PostgreSQL NOTIFY channels.
+ * Pure & allocation-light so non-write reads and irrelevant models return `[]` immediately.
+ */
+export function notificationsForModelMutation(
+  modelName: string,
+  method: string,
+  args: unknown[],
+): NotifyEntry[] {
+  if (!WRITE_METHODS.has(method)) return [];
+  const entries: NotifyEntry[] = [];
+
+  if (SCHEDULE_MODELS.has(modelName)) {
+    entries.push({ channel: "shbs_schedule", payload: modelName });
+  }
+
+  const workers = WORKER_ROUTES[modelName];
+  if (workers) {
+    for (const worker of workers) {
+      entries.push({ channel: "shbs_workers", payload: worker });
+    }
+  }
+
+  if (AUTH_REVOKE_MODELS.has(modelName)) {
+    entries.push({
+      channel: "shbs_auth_revoke",
+      payload: extractTargetUserId(modelName, args),
+    });
+  }
+
+  const i18nTag = I18N_MODEL_TAGS[modelName];
+  if (i18nTag) {
+    entries.push({ channel: "shbs_i18n", payload: i18nTag });
+  }
+
+  return entries;
+}

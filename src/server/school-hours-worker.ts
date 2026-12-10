@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { isPgListenerConnected } from "./realtime/notify-bus";
 import { sweepSchoolHours } from "./school-hours";
 import { safeErrorMeta } from "./transactions";
 
@@ -7,13 +8,22 @@ const state = globalThis as typeof globalThis & {
   schoolHoursShutdown?: boolean;
   schoolHoursActiveTick?: Promise<void>;
   schoolHoursNextAllowedAt?: number;
+  schoolHoursRunNow?: () => void;
 };
 
 const BLOCKED_BACKOFF_MS = 10 * 60_000;
+const NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 
-/** Clear adaptive idle backoff on this instance after a local schedule/settings write. */
-export function wakeSchoolHoursWorker() {
+/** Clear adaptive idle backoff on this instance after a local or PG-notified schedule/settings write. */
+export function wakeSchoolHoursWorker(options?: { immediate?: boolean }) {
   state.schoolHoursNextAllowedAt = 0;
+  if (
+    options?.immediate &&
+    state.schoolHoursWorker &&
+    !state.schoolHoursShutdown
+  ) {
+    state.schoolHoursRunNow?.();
+  }
 }
 
 /** One bounded domain sweep per tick. The persisted occurrence and predecessor,
@@ -30,13 +40,29 @@ export function startSchoolHoursWorker() {
     const tick = (async () => {
       try {
         const result = await sweepSchoolHours(db);
+        const nowMs = Date.now();
         if (
           result &&
           typeof result === "object" &&
           "blocked" in result &&
           result.blocked
         ) {
-          state.schoolHoursNextAllowedAt = Date.now() + BLOCKED_BACKOFF_MS;
+          state.schoolHoursNextAllowedAt = nowMs + BLOCKED_BACKOFF_MS;
+        } else if (
+          isPgListenerConnected() &&
+          result &&
+          typeof result === "object" &&
+          "nextWakeAt" in result
+        ) {
+          const nextWakeAt = result.nextWakeAt;
+          const sleepMs = nextWakeAt
+            ? Math.min(
+                NOTIFY_SAFETY_CAP_MS,
+                Math.max(60_000, nextWakeAt.getTime() - nowMs),
+              )
+            : NOTIFY_SAFETY_CAP_MS;
+          state.schoolHoursNextAllowedAt =
+            sleepMs > 60_000 ? nowMs + sleepMs : 0;
         } else if (
           result &&
           typeof result === "object" &&
@@ -44,7 +70,7 @@ export function startSchoolHoursWorker() {
           typeof result.nextCheckDelayMs === "number" &&
           result.nextCheckDelayMs > 60_000
         ) {
-          state.schoolHoursNextAllowedAt = Date.now() + result.nextCheckDelayMs;
+          state.schoolHoursNextAllowedAt = nowMs + result.nextCheckDelayMs;
         } else {
           state.schoolHoursNextAllowedAt = 0;
         }
@@ -62,6 +88,7 @@ export function startSchoolHoursWorker() {
     state.schoolHoursActiveTick = tick;
     await tick;
   };
+  state.schoolHoursRunNow = () => void run();
   state.schoolHoursWorker = setInterval(() => void run(), 60_000);
   state.schoolHoursWorker.unref();
   void run();
@@ -69,6 +96,7 @@ export function startSchoolHoursWorker() {
 
 export function stopSchoolHoursWorker(): Promise<void> {
   state.schoolHoursShutdown = true;
+  state.schoolHoursRunNow = undefined;
   if (state.schoolHoursWorker) {
     clearInterval(state.schoolHoursWorker);
     state.schoolHoursWorker = undefined;

@@ -1,0 +1,296 @@
+import { Client } from "pg";
+import { utcDatabaseUrl } from "~/server/database-url";
+import type { NotifyChannel, NotifyEntry } from "./model-channels";
+
+const ALL_CHANNELS: readonly NotifyChannel[] = [
+  "shbs_schedule",
+  "shbs_workers",
+  "shbs_auth_revoke",
+  "shbs_i18n",
+];
+
+const RECONNECT_INITIAL_MS = 1_000;
+const RECONNECT_MAX_MS = 30_000;
+const STOP_TIMEOUT_MS = 2_000;
+
+type ChannelListener = (payload: string) => void;
+type ReconnectListener = () => void;
+
+type RealtimeBusState = typeof globalThis & {
+  shbsPgListenerStarted?: boolean;
+  shbsPgListenerStopped?: boolean;
+  shbsPgListenerConnected?: boolean;
+  shbsPgListenerHasConnectedOnce?: boolean;
+  shbsPgListenerClient?: Client;
+  shbsPgListenerReconnectTimer?: ReturnType<typeof setTimeout>;
+  shbsPgListenerReconnectAttempt?: number;
+  shbsPgChannelListeners?: Map<NotifyChannel, Set<ChannelListener>>;
+  shbsPgReconnectListeners?: Set<ReconnectListener>;
+};
+
+function getState(): RealtimeBusState {
+  return globalThis;
+}
+
+function getChannelMap(): Map<NotifyChannel, Set<ChannelListener>> {
+  const s = getState();
+  s.shbsPgChannelListeners ??= new Map();
+  return s.shbsPgChannelListeners;
+}
+
+function getReconnectListeners(): Set<ReconnectListener> {
+  const s = getState();
+  s.shbsPgReconnectListeners ??= new Set();
+  return s.shbsPgReconnectListeners;
+}
+
+/** True only when this Node process currently holds an active PostgreSQL LISTEN connection. */
+export function isPgListenerConnected(): boolean {
+  return Boolean(getState().shbsPgListenerConnected);
+}
+
+/** Subscribe to a PG NOTIFY channel (shared across Next.js route bundles via globalThis). */
+export function subscribeNotifyChannel(
+  channel: NotifyChannel,
+  listener: ChannelListener,
+): () => void {
+  const map = getChannelMap();
+  let set = map.get(channel);
+  if (!set) {
+    set = new Set();
+    map.set(channel, set);
+  }
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) map.delete(channel);
+  };
+}
+
+/** Subscribe to PG LISTEN reconnect events (fires after a drop+reconnect, never initial boot). */
+export function subscribePgReconnect(listener: ReconnectListener): () => void {
+  const set = getReconnectListeners();
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+  };
+}
+
+export function dispatchLocalNotify(
+  channel: NotifyChannel,
+  payload: string,
+): void {
+  const listeners = getChannelMap().get(channel);
+  if (!listeners?.size) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener(payload);
+    } catch {
+      // Isolate individual subscriber failures so one handler never blocks fan-out.
+    }
+  }
+}
+
+function dispatchReconnect(): void {
+  const listeners = getReconnectListeners();
+  if (!listeners.size) return;
+  for (const listener of [...listeners]) {
+    try {
+      listener();
+    } catch {
+      // Isolate individual reconnect failures.
+    }
+  }
+}
+
+function dedupeEntries(entries: readonly NotifyEntry[]): NotifyEntry[] {
+  if (entries.length <= 1) return [...entries];
+  const seen = new Set<string>();
+  const out: NotifyEntry[] = [];
+  for (const entry of entries) {
+    const key = `${entry.channel}\0${entry.payload}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  return out;
+}
+
+/**
+ * Deliver committed mutation notifications immediately to in-process subscribers and
+ * broadcast across all replicas via one batched PostgreSQL `pg_notify` statement.
+ * Failures are swallowed so a notification hiccup can never fail a committed write.
+ */
+export async function publishPgNotifications(
+  baseDb: unknown,
+  entries: readonly NotifyEntry[],
+): Promise<void> {
+  const unique = dedupeEntries(entries);
+  if (!unique.length) return;
+
+  // Immediate local delivery gives 0ms latency on the originating replica even if
+  // the dedicated listener is reconnecting (all downstream listeners are idempotent).
+  for (const entry of unique) {
+    dispatchLocalNotify(entry.channel, entry.payload);
+  }
+
+  // Skip cross-process SQL NOTIFY in unit tests or synthetic mock databases.
+  if (process.env.VITEST || process.env.NODE_ENV === "test") return;
+  const executor = baseDb as {
+    $executeRawUnsafe?: (query: string, ...values: unknown[]) => Promise<unknown>;
+  } | null;
+  if (typeof executor?.$executeRawUnsafe !== "function") return;
+
+  const channels = unique.map((e) => e.channel);
+  const payloads = unique.map((e) => e.payload);
+  try {
+    await executor.$executeRawUnsafe(
+      `SELECT pg_notify(c, p) FROM unnest($1::text[], $2::text[]) AS t(c, p)`,
+      channels,
+      payloads,
+    );
+  } catch {
+    // Primary commit is already durable; workers and clients keep bounded safety sweeps.
+  }
+}
+
+function scheduleReconnect(connectionString: string): void {
+  const s = getState();
+  if (s.shbsPgListenerStopped || s.shbsPgListenerReconnectTimer) return;
+  const attempt = s.shbsPgListenerReconnectAttempt ?? 0;
+  const delay = Math.min(
+    RECONNECT_MAX_MS,
+    RECONNECT_INITIAL_MS * 2 ** Math.min(attempt, 5),
+  );
+  s.shbsPgListenerReconnectAttempt = attempt + 1;
+  s.shbsPgListenerReconnectTimer = setTimeout(() => {
+    s.shbsPgListenerReconnectTimer = undefined;
+    void connectListener(connectionString);
+  }, delay);
+  s.shbsPgListenerReconnectTimer.unref?.();
+}
+
+async function connectListener(connectionString: string): Promise<void> {
+  const s = getState();
+  if (s.shbsPgListenerStopped) return;
+
+  const client = new Client({
+    connectionString: utcDatabaseUrl(connectionString),
+    application_name: "shbs-pg-listener",
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
+    connectionTimeoutMillis: 10_000,
+  });
+  s.shbsPgListenerClient = client;
+
+  const handleDisconnect = () => {
+    if (s.shbsPgListenerClient === client) {
+      s.shbsPgListenerClient = undefined;
+    }
+    s.shbsPgListenerConnected = false;
+    client.removeAllListeners();
+    if (!s.shbsPgListenerStopped) {
+      scheduleReconnect(connectionString);
+    }
+  };
+
+  client.on("notification", (msg) => {
+    const channel = msg.channel as NotifyChannel;
+    if (ALL_CHANNELS.includes(channel)) {
+      dispatchLocalNotify(channel, msg.payload ?? "");
+    }
+  });
+  client.on("error", () => {
+    handleDisconnect();
+  });
+  client.on("end", () => {
+    handleDisconnect();
+  });
+
+  try {
+    await client.connect();
+    if (s.shbsPgListenerStopped) {
+      await client.end().catch(() => undefined);
+      return;
+    }
+    await client.query(
+      ALL_CHANNELS.map((channel) => `LISTEN ${channel}`).join("; "),
+    );
+    const wasReconnect = Boolean(s.shbsPgListenerHasConnectedOnce);
+    s.shbsPgListenerHasConnectedOnce = true;
+    s.shbsPgListenerConnected = true;
+    s.shbsPgListenerReconnectAttempt = 0;
+    if (wasReconnect) {
+      dispatchReconnect();
+    }
+  } catch {
+    await client.end().catch(() => undefined);
+    handleDisconnect();
+  }
+}
+
+/** Start the dedicated non-pooled PostgreSQL LISTEN client once per Node process. */
+export function startPgListener(connectionString?: string): void {
+  if (process.env.VITEST || process.env.NODE_ENV === "test") return;
+  const url = connectionString ?? process.env.DATABASE_URL;
+  if (!url) return;
+  const s = getState();
+  if (s.shbsPgListenerStarted) return;
+  s.shbsPgListenerStarted = true;
+  s.shbsPgListenerStopped = false;
+  s.shbsPgListenerReconnectAttempt = 0;
+  void connectListener(url);
+}
+
+/**
+ * Cleanly stop the PG listener during graceful shutdown.
+ * Returns immediately with zero timers created if the listener was never started.
+ */
+export async function stopPgListener(): Promise<void> {
+  const s = getState();
+  s.shbsPgListenerStopped = true;
+  s.shbsPgListenerConnected = false;
+  if (s.shbsPgListenerReconnectTimer) {
+    clearTimeout(s.shbsPgListenerReconnectTimer);
+    s.shbsPgListenerReconnectTimer = undefined;
+  }
+  const client = s.shbsPgListenerClient;
+  s.shbsPgListenerClient = undefined;
+  s.shbsPgListenerStarted = false;
+  if (!client) return;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      client.end().catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, STOP_TIMEOUT_MS);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Test-only helper to reset global listener/subscriber state cleanly. */
+export function resetNotifyBusForTest(): void {
+  const s = getState();
+  if (s.shbsPgListenerReconnectTimer) {
+    clearTimeout(s.shbsPgListenerReconnectTimer);
+    s.shbsPgListenerReconnectTimer = undefined;
+  }
+  s.shbsPgListenerStarted = false;
+  s.shbsPgListenerStopped = false;
+  s.shbsPgListenerConnected = false;
+  s.shbsPgListenerHasConnectedOnce = false;
+  s.shbsPgListenerClient = undefined;
+  s.shbsPgListenerReconnectAttempt = 0;
+  s.shbsPgChannelListeners?.clear();
+  s.shbsPgReconnectListeners?.clear();
+}
+
+/** Test-only helper to simulate listener connection state in worker tests. */
+export function setPgListenerConnectedForTest(connected: boolean): void {
+  getState().shbsPgListenerConnected = connected;
+}

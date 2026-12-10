@@ -4,21 +4,31 @@ import { deliverSignupNotices } from "./student-signup-appeals";
 import { settleActiveContinuationOpening } from "./program/continuation-opening";
 import { reconcileStudentContinuations } from "./student-continuation-assignment";
 import { safeErrorMeta } from "./transactions";
+import { isPgListenerConnected } from "./realtime/notify-bus";
 
 const state = globalThis as typeof globalThis & {
   studentDeadlineWorker?: ReturnType<typeof setInterval>;
   studentDeadlineShutdown?: boolean;
   studentDeadlineActiveTick?: Promise<void>;
   studentDeadlineNextFastProbeAt?: number;
+  studentDeadlineNextReconcileAt?: number;
+  studentDeadlineNextPruneAt?: number;
+  studentDeadlineRunNow?: () => void;
 };
 
 const RECONCILE_CONTINUATIONS_INTERVAL_MS = 15 * 60_000;
 const PRUNE_CONFIRMATIONS_INTERVAL_MS = 15 * 60_000;
 const IDLE_PROBE_BACKOFF_MS = 3 * 60_000;
+const NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 
-/** Clear adaptive idle backoff on this instance after local student workflow writes. */
-export function wakeStudentDeadlineWorker() {
+/** Clear adaptive idle backoff on this instance after local or PG-notified student workflow writes. */
+export function wakeStudentDeadlineWorker(options?: { immediate?: boolean }) {
   state.studentDeadlineNextFastProbeAt = 0;
+  state.studentDeadlineNextReconcileAt = 0;
+  state.studentDeadlineNextPruneAt = 0;
+  if (options?.immediate && state.studentDeadlineWorker && !state.studentDeadlineShutdown) {
+    state.studentDeadlineRunNow?.();
+  }
 }
 
 /** One lightweight worker per process; database locks make multiple instances safe. */
@@ -26,9 +36,9 @@ export function startStudentDeadlineWorker() {
   if (state.studentDeadlineWorker) return;
   state.studentDeadlineShutdown = false;
   state.studentDeadlineNextFastProbeAt = 0;
+  state.studentDeadlineNextReconcileAt = 0;
+  state.studentDeadlineNextPruneAt = 0;
   let running = false;
-  let nextReconcileAt = 0;
-  let nextPruneAt = 0;
   const run = async () => {
     if (running || state.studentDeadlineShutdown) return;
     running = true;
@@ -38,17 +48,31 @@ export function startStudentDeadlineWorker() {
         let runOpening = true;
         let runExpire = true;
         let runNotices = true;
+        let runReconcile = now >= (state.studentDeadlineNextReconcileAt ?? 0);
+        let runPrune = now >= (state.studentDeadlineNextPruneAt ?? 0);
         const canCombinedProbe =
           typeof (db as { $queryRaw?: unknown }).$queryRaw === "function";
+        const notifyActive = canCombinedProbe && isPgListenerConnected();
         if (canCombinedProbe) {
           if (now < (state.studentDeadlineNextFastProbeAt ?? 0)) {
             runOpening = false;
             runExpire = false;
             runNotices = false;
+            if (notifyActive) {
+              runReconcile = false;
+              runPrune = false;
+            }
           } else {
             try {
               const [probe] = await db.$queryRaw<
-                { openingDue: boolean; expiryDue: boolean; noticesDue: boolean }[]
+                {
+                  openingDue: boolean;
+                  expiryDue: boolean;
+                  noticesDue: boolean;
+                  pruneDue: boolean;
+                  hasAssignedContinuations: boolean;
+                  nextWakeAt: Date | null;
+                }[]
               >`
                 SELECT
                   EXISTS (
@@ -72,15 +96,77 @@ export function startStudentDeadlineWorker() {
                       AND state IN ('PENDING', 'FAILED')
                       AND attempts < 6
                       AND ("lastAttemptAt" IS NULL OR "lastAttemptAt" <= NOW() - INTERVAL '5 minutes')
-                  ) AS "noticesDue"`;
+                  ) AS "noticesDue",
+                  EXISTS (
+                    SELECT 1 FROM "StudentActionConfirmation"
+                    WHERE "expiresAt" < NOW()
+                  ) AS "pruneDue",
+                  EXISTS (
+                    SELECT 1 FROM "StudentContinuationAssignment" a
+                    JOIN "Term" t ON t.id = a."targetTermId"
+                    WHERE t.active = true
+                      AND a.status = 'ASSIGNED'
+                      AND a."tutorId" IS NOT NULL
+                  ) AS "hasAssignedContinuations",
+                  LEAST(
+                    (
+                      SELECT MIN(GREATEST("signupOpeningStateSince", COALESCE("signupOpensAt", "signupOpeningStateSince")))
+                      FROM "Term"
+                      WHERE active = true
+                        AND "signupFirstOpenedAt" IS NULL
+                        AND "signupOpeningStateSince" IS NOT NULL
+                        AND "signupEnabled" = true
+                        AND GREATEST("signupOpeningStateSince", COALESCE("signupOpensAt", "signupOpeningStateSince")) > NOW()
+                        AND ("signupClosesAt" IS NULL OR GREATEST("signupOpeningStateSince", COALESCE("signupOpensAt", "signupOpeningStateSince")) < "signupClosesAt")
+                    ),
+                    (
+                      SELECT MIN("verificationDueAt")
+                      FROM "StudentSurvey"
+                      WHERE state = 'OPEN'
+                        AND "confirmedAt" IS NULL
+                        AND "verificationDueAt" > NOW()
+                    ),
+                    (
+                      SELECT MIN("lastAttemptAt" + INTERVAL '5 minutes')
+                      FROM "StudentSignupNotice"
+                      WHERE kind <> 'INVALID_FLAGGED'
+                        AND state IN ('PENDING', 'FAILED')
+                        AND attempts < 6
+                        AND "lastAttemptAt" IS NOT NULL
+                        AND "lastAttemptAt" > NOW() - INTERVAL '5 minutes'
+                    ),
+                    (
+                      SELECT MIN("expiresAt")
+                      FROM "StudentActionConfirmation"
+                      WHERE "expiresAt" > NOW()
+                    )
+                  ) AS "nextWakeAt"`;
               if (probe) {
                 runOpening = probe.openingDue;
                 runExpire = probe.expiryDue;
                 runNotices = probe.noticesDue;
-                state.studentDeadlineNextFastProbeAt =
-                  !probe.openingDue && !probe.expiryDue && !probe.noticesDue
-                    ? Date.now() + IDLE_PROBE_BACKOFF_MS
-                    : 0;
+                runPrune = probe.pruneDue;
+                if (!probe.hasAssignedContinuations) {
+                  runReconcile = false;
+                }
+                const allIdle =
+                  !probe.openingDue &&
+                  !probe.expiryDue &&
+                  !probe.noticesDue &&
+                  !probe.pruneDue &&
+                  !runReconcile;
+                if (allIdle) {
+                  const cap = notifyActive
+                    ? NOTIFY_SAFETY_CAP_MS
+                    : IDLE_PROBE_BACKOFF_MS;
+                  const untilDue = probe.nextWakeAt
+                    ? Math.max(60_000, probe.nextWakeAt.getTime() - Date.now())
+                    : cap;
+                  state.studentDeadlineNextFastProbeAt =
+                    Date.now() + Math.min(cap, untilDue);
+                } else {
+                  state.studentDeadlineNextFastProbeAt = 0;
+                }
               }
             } catch {
               // Fall back to individual tasks if probe fails.
@@ -100,20 +186,23 @@ export function startStudentDeadlineWorker() {
           ...(runExpire
             ? ([["expire-requests", () => expireStudentRequests(db)]] as const)
             : []),
-          ...(now >= nextReconcileAt
+          ...(runReconcile
             ? ([
                 [
                   "reconcile-continuations",
                   async () => {
                     const res = await reconcileStudentContinuations(db);
-                    nextReconcileAt =
-                      Date.now() + RECONCILE_CONTINUATIONS_INTERVAL_MS;
+                    state.studentDeadlineNextReconcileAt =
+                      Date.now() +
+                      (notifyActive
+                        ? NOTIFY_SAFETY_CAP_MS
+                        : RECONCILE_CONTINUATIONS_INTERVAL_MS);
                     return res;
                   },
                 ],
               ] as const)
             : []),
-          ...(now >= nextPruneAt
+          ...(runPrune
             ? ([
                 [
                   "prune-confirmations",
@@ -121,7 +210,11 @@ export function startStudentDeadlineWorker() {
                     const res = await db.studentActionConfirmation.deleteMany({
                       where: { expiresAt: { lt: new Date() } },
                     });
-                    nextPruneAt = Date.now() + PRUNE_CONFIRMATIONS_INTERVAL_MS;
+                    state.studentDeadlineNextPruneAt =
+                      Date.now() +
+                      (notifyActive
+                        ? NOTIFY_SAFETY_CAP_MS
+                        : PRUNE_CONFIRMATIONS_INTERVAL_MS);
                     return res;
                   },
                 ],
@@ -159,6 +252,7 @@ export function startStudentDeadlineWorker() {
     state.studentDeadlineActiveTick = tick;
     await tick;
   };
+  state.studentDeadlineRunNow = () => void run();
   state.studentDeadlineWorker = setInterval(() => void run(), 60_000);
   state.studentDeadlineWorker.unref();
   void run();
@@ -166,6 +260,7 @@ export function startStudentDeadlineWorker() {
 
 export function stopStudentDeadlineWorker(): Promise<void> {
   state.studentDeadlineShutdown = true;
+  state.studentDeadlineRunNow = undefined;
   if (state.studentDeadlineWorker) {
     clearInterval(state.studentDeadlineWorker);
     state.studentDeadlineWorker = undefined;

@@ -5,6 +5,7 @@ type ShutdownGlobalState = typeof globalThis & {
   shbsInFlightRequests?: number;
   shbsInFlightWaiters?: Set<() => void>;
   shbsInFlightScope?: AsyncLocalStorage<boolean>;
+  shbsSseAbortControllers?: Set<AbortController>;
 };
 
 function getShutdownState(): ShutdownGlobalState {
@@ -126,10 +127,49 @@ export function waitForInFlightRequests(
   });
 }
 
+function getSseControllers(): Set<AbortController> {
+  const state = getShutdownState();
+  state.shbsSseAbortControllers ??= new Set();
+  return state.shbsSseAbortControllers;
+}
+
+/**
+ * Register a long-lived SSE stream's AbortController outside `withInFlightRequest`
+ * so graceful shutdown can close all open streams immediately without stalling drain.
+ */
+export function registerSseStream(controller: AbortController): () => void {
+  if (isShuttingDown()) {
+    controller.abort();
+    return () => undefined;
+  }
+  const set = getSseControllers();
+  set.add(controller);
+  return () => {
+    set.delete(controller);
+  };
+}
+
+/** Abort every open SSE stream immediately when graceful shutdown begins. */
+export function abortAllSseStreams(): void {
+  const set = getShutdownState().shbsSseAbortControllers;
+  if (!set?.size) return;
+  const snapshot = [...set];
+  set.clear();
+  for (const controller of snapshot) {
+    try {
+      controller.abort();
+    } catch {
+      // Ignore already-aborted controllers.
+    }
+  }
+}
+
 export function resetShutdownStateForTest(): void {
   const state = getShutdownState();
   delete state.shbsShuttingDown;
   delete state.shbsInFlightRequests;
   state.shbsInFlightWaiters?.clear();
   delete state.shbsInFlightWaiters;
+  state.shbsSseAbortControllers?.clear();
+  delete state.shbsSseAbortControllers;
 }

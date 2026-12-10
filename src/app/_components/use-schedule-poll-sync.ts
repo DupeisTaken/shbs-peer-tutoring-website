@@ -17,6 +17,9 @@ export const SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS = 300_000;
 /** User inactivity threshold before adaptive backoff begins (ms). */
 const USER_IDLE_THRESHOLD_MS = 120_000;
 const SCHEDULE_POLL_CHANNEL = "shbs-schedule-poll-v1";
+const SCHEDULE_SSE_LOCK = "shbs-schedule-sse-leader-v1";
+const SSE_RETRY_STEPS_MS = [30_000, 60_000, 120_000] as const;
+const SSE_IDENTITY_REFRESH_MS = 240_000;
 
 const WorkspacePanelVisibilityContext = createContext(true);
 
@@ -46,13 +49,17 @@ type PollFingerprint = {
   meetings?: string;
 };
 
-type BroadcastPayload = {
-  type: "fp";
-  key: string;
-  fp: PollFingerprint;
-  etag: string | null;
-  at: number;
-};
+type BroadcastPayload =
+  | {
+      type: "fp";
+      key: string;
+      fp: PollFingerprint;
+      etag: string | null;
+      at: number;
+    }
+  | { type: "sse-status"; live: boolean }
+  | { type: "sse-change" }
+  | { type: "sse-auth-revoked" };
 
 function buildFingerprintUrl({
   role,
@@ -169,8 +176,23 @@ export function useSchedulePollSync({
 
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let sseRetryTimer: ReturnType<typeof setTimeout> | undefined;
+    let sseKeepAliveTimer: ReturnType<typeof setInterval> | undefined;
+    let eventSource: EventSource | null = null;
+    let releaseLeaderLock: (() => void) | null = null;
+    let sseLive = false;
+    let sseRetryStep = 0;
     let controller: AbortController | undefined;
     let channel: BroadcastChannel | null = null;
+
+    const postChannel = (payload: BroadcastPayload) => {
+      if (!channel) return;
+      try {
+        channel.postMessage(payload);
+      } catch {
+        // Ignore BroadcastChannel closed/unsupported errors.
+      }
+    };
 
     const applyFingerprint = (next: PollFingerprint) => {
       const prev = previousRef.current;
@@ -234,7 +256,7 @@ export function useSchedulePollSync({
 
     const scheduleNext = () => {
       clearTimeout(timer);
-      if (disposed || document.visibilityState === "hidden") return 0;
+      if (disposed || document.visibilityState === "hidden" || sseLive) return 0;
       const delay = peekDelayMs(true);
       timer = setTimeout(() => {
         void pollNow();
@@ -327,12 +349,138 @@ export function useSchedulePollSync({
       }
     };
 
+    const stopSse = () => {
+      clearTimeout(sseRetryTimer);
+      clearInterval(sseKeepAliveTimer);
+      sseKeepAliveTimer = undefined;
+      if (eventSource) {
+        try {
+          eventSource.close();
+        } catch {
+          // Ignore close errors.
+        }
+        eventSource = null;
+      }
+      if (sseLive) {
+        sseLive = false;
+        postChannel({ type: "sse-status", live: false });
+      }
+      if (releaseLeaderLock) {
+        const release = releaseLeaderLock;
+        releaseLeaderLock = null;
+        release();
+      }
+    };
+
+    const openLeaderSse = () => {
+      if (
+        disposed ||
+        document.visibilityState === "hidden" ||
+        typeof EventSource !== "function" ||
+        eventSource
+      ) {
+        return;
+      }
+      const es = new EventSource("/api/schedule-events");
+      eventSource = es;
+      es.addEventListener("ready", () => {
+        if (disposed || eventSource !== es) return;
+        sseRetryStep = 0;
+        sseLive = true;
+        clearTimeout(timer);
+        postChannel({ type: "sse-status", live: true });
+        emitIdentityVerified(SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS);
+        clearInterval(sseKeepAliveTimer);
+        sseKeepAliveTimer = setInterval(() => {
+          if (!disposed && sseLive && document.visibilityState !== "hidden") {
+            emitIdentityVerified(SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS);
+          }
+        }, SSE_IDENTITY_REFRESH_MS);
+      });
+      const onServerPush = () => {
+        if (disposed || eventSource !== es) return;
+        postChannel({ type: "sse-change" });
+        void pollNow(true);
+      };
+      es.addEventListener("change", onServerPush);
+      es.addEventListener("resync", onServerPush);
+      es.addEventListener("auth-revoked", () => {
+        if (disposed || eventSource !== es) return;
+        postChannel({ type: "sse-auth-revoked" });
+        stopSse();
+        window.dispatchEvent(new Event("session-identity-invalidated"));
+      });
+      es.onerror = () => {
+        if (disposed || eventSource !== es) return;
+        stopSse();
+        scheduleNext();
+        const retryMs =
+          SSE_RETRY_STEPS_MS[Math.min(sseRetryStep, SSE_RETRY_STEPS_MS.length - 1)]!;
+        sseRetryStep = Math.min(sseRetryStep + 1, SSE_RETRY_STEPS_MS.length - 1);
+        sseRetryTimer = setTimeout(() => {
+          if (!disposed && document.visibilityState !== "hidden") {
+            startSseIfLeader();
+          }
+        }, retryMs);
+      };
+    };
+
+    const startSseIfLeader = () => {
+      if (
+        disposed ||
+        document.visibilityState === "hidden" ||
+        typeof EventSource !== "function" ||
+        eventSource
+      ) {
+        return;
+      }
+      const locks = navigator.locks;
+      if (locks && typeof locks.request === "function") {
+        void locks
+          .request(SCHEDULE_SSE_LOCK, { ifAvailable: true }, (lock) => {
+            if (!lock || disposed || document.visibilityState === "hidden") {
+              return;
+            }
+            return new Promise<void>((resolve) => {
+              releaseLeaderLock = resolve;
+              openLeaderSse();
+            });
+          })
+          .catch(() => {
+            openLeaderSse();
+          });
+      } else {
+        openLeaderSse();
+      }
+    };
+
     if (typeof BroadcastChannel === "function") {
       try {
         channel = new BroadcastChannel(SCHEDULE_POLL_CHANNEL);
         channel.onmessage = (event: MessageEvent<unknown>) => {
           const msg = event.data as Partial<BroadcastPayload> | null;
-          if (msg?.type !== "fp" || msg.key !== url || !msg.fp) return;
+          if (!msg) return;
+          if (msg.type === "sse-auth-revoked") {
+            stopSse();
+            window.dispatchEvent(new Event("session-identity-invalidated"));
+            return;
+          }
+          if (msg.type === "sse-status" && typeof msg.live === "boolean") {
+            sseLive = msg.live;
+            if (sseLive) {
+              clearTimeout(timer);
+              emitIdentityVerified(SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS);
+            } else {
+              scheduleNext();
+              startSseIfLeader();
+            }
+            return;
+          }
+          if (msg.type === "sse-change") {
+            void pollNow(true);
+            return;
+          }
+          if (msg.type !== "fp" || msg.key !== url || !msg.fp) return;
           if (typeof msg.at === "number" && msg.at > lastPollAtRef.current) {
             lastPollAtRef.current = msg.at;
           }
@@ -340,7 +488,7 @@ export function useSchedulePollSync({
           applyFingerprint(msg.fp);
           const nextDelay = scheduleNext();
           emitIdentityVerified(
-            nextDelay > 0 ? nextDelay : peekDelayMs(false),
+            nextDelay > 0 ? nextDelay : SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
           );
         };
       } catch {
@@ -354,6 +502,7 @@ export function useSchedulePollSync({
       lastActivityAtRef.current = now;
       idleStepRef.current = 0;
       if (
+        !sseLive &&
         wasIdle &&
         now - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS
       ) {
@@ -364,10 +513,12 @@ export function useSchedulePollSync({
     const onVisible = () => {
       if (document.visibilityState === "hidden") {
         clearTimeout(timer);
+        stopSse();
         return;
       }
       lastActivityAtRef.current = Date.now();
       idleStepRef.current = 0;
+      startSseIfLeader();
       if (Date.now() - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS) {
         void pollNow(true);
       } else {
@@ -375,8 +526,9 @@ export function useSchedulePollSync({
       }
     };
 
-    // Establish baseline fingerprint once on mount/panel return (or reuse fresh sibling broadcast).
+    // Establish baseline fingerprint once on mount/panel return and open 1 leader SSE stream.
     void pollNow(lastPollAtRef.current > 0);
+    startSseIfLeader();
     window.addEventListener("pointerdown", onActivity, { passive: true });
     window.addEventListener("keydown", onActivity, { passive: true });
     window.addEventListener("focus", onVisible);
@@ -385,6 +537,7 @@ export function useSchedulePollSync({
     return () => {
       disposed = true;
       clearTimeout(timer);
+      stopSse();
       controller?.abort();
       if (channel) {
         try {

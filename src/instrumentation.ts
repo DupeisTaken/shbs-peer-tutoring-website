@@ -33,6 +33,12 @@ async function closeSharedResources(
     } catch {
       /* Ignore transport close errors during shutdown. */
     }
+    try {
+      const { stopPgListener } = await import("./server/realtime/notify-bus");
+      await stopPgListener();
+    } catch {
+      /* Ignore PG listener teardown errors during shutdown. */
+    }
     let disconnectTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       const { db } = await import("./server/db");
@@ -96,7 +102,7 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
 
       try {
         const [
-          { getInFlightRequestCount, markShuttingDown, waitForInFlightRequests },
+          shutdownMod,
           { stopStudentDeadlineWorker },
           { stopScheduledRefreshWorker },
           { stopNotificationWorker },
@@ -110,7 +116,14 @@ export async function gracefulShutdown(signal?: NodeJS.Signals): Promise<void> {
           import("./server/session-planning-delivery"),
           import("./server/school-hours-worker"),
         ]);
+        const {
+          getInFlightRequestCount,
+          markShuttingDown,
+          waitForInFlightRequests,
+          abortAllSseStreams,
+        } = shutdownMod;
         markShuttingDown();
+        abortAllSseStreams?.();
 
         const drainDeadline = Date.now() + WORKER_DRAIN_GRACE_MS;
 
@@ -229,21 +242,107 @@ export async function register() {
   // and Turbopack can exclude PostgreSQL/fs from the Edge instrumentation bundle.
   if (process.env.NEXT_RUNTIME === "nodejs") {
     if (process.env.NODE_ENV === "test") return;
-    const { startStudentDeadlineWorker } =
-      await import("./server/student-deadline-worker");
-    startStudentDeadlineWorker();
-    const { startScheduledRefreshWorker } =
-      await import("./server/program/scheduled-refresh-worker");
-    startScheduledRefreshWorker();
-    const { startNotificationWorker } =
-      await import("./server/email/notification-delivery");
-    startNotificationWorker();
-    const { startSessionPlanningWorker } =
-      await import("./server/session-planning-delivery");
-    startSessionPlanningWorker();
-    const { startSchoolHoursWorker } =
-      await import("./server/school-hours-worker");
-    startSchoolHoursWorker();
+    const studentDeadlineMod = await import("./server/student-deadline-worker");
+    studentDeadlineMod.startStudentDeadlineWorker();
+    const scheduledRefreshMod = await import(
+      "./server/program/scheduled-refresh-worker"
+    );
+    scheduledRefreshMod.startScheduledRefreshWorker();
+    const notificationMod = await import("./server/email/notification-delivery");
+    notificationMod.startNotificationWorker();
+    const sessionPlanningMod = await import("./server/session-planning-delivery");
+    sessionPlanningMod.startSessionPlanningWorker();
+    const schoolHoursMod = await import("./server/school-hours-worker");
+    schoolHoursMod.startSchoolHoursWorker();
+
+    // Wire cross-instance PostgreSQL LISTEN/NOTIFY fan-out so workers sleep until
+    // exact deadlines and multi-replica caches invalidate in <100ms on commit.
+    try {
+      const wakeStudentDeadline =
+        "wakeStudentDeadlineWorker" in studentDeadlineMod
+          ? studentDeadlineMod.wakeStudentDeadlineWorker
+          : undefined;
+      const wakeScheduledRefresh =
+        "wakeScheduledRefreshWorker" in scheduledRefreshMod
+          ? scheduledRefreshMod.wakeScheduledRefreshWorker
+          : undefined;
+      const wakeNotification =
+        "wakeNotificationWorker" in notificationMod
+          ? notificationMod.wakeNotificationWorker
+          : undefined;
+      const wakeSessionPlanning =
+        "wakeSessionPlanningWorker" in sessionPlanningMod
+          ? sessionPlanningMod.wakeSessionPlanningWorker
+          : undefined;
+      const wakeSchoolHours =
+        "wakeSchoolHoursWorker" in schoolHoursMod
+          ? schoolHoursMod.wakeSchoolHoursWorker
+          : undefined;
+      const [
+        { startPgListener, subscribeNotifyChannel, subscribePgReconnect },
+        { invalidateMessageOverridesCache },
+        { invalidateLanguagesCache },
+        { invalidateProgramTimeZoneCache },
+        { invalidateFeaturesCache },
+      ] = await Promise.all([
+        import("./server/realtime/notify-bus"),
+        import("./server/i18n/message-overrides-cache"),
+        import("./server/i18n/languages"),
+        import("./server/program/time-zone"),
+        import("./server/program/features"),
+      ]);
+      const busState = globalThis as typeof globalThis & {
+        shbsRealtimeWired?: boolean;
+      };
+      if (!busState.shbsRealtimeWired) {
+        busState.shbsRealtimeWired = true;
+        subscribeNotifyChannel("shbs_workers", (target) => {
+          if (target === "session_planning" || target === "*") {
+            wakeSessionPlanning?.({ immediate: true });
+          }
+          if (target === "notifications" || target === "*") {
+            wakeNotification?.({ immediate: true });
+          }
+          if (target === "student_deadlines" || target === "*") {
+            wakeStudentDeadline?.({ immediate: true });
+          }
+          if (target === "scheduled_refresh" || target === "*") {
+            wakeScheduledRefresh?.({ immediate: true });
+          }
+          if (target === "school_hours" || target === "*") {
+            wakeSchoolHours?.({ immediate: true });
+          }
+        });
+        subscribeNotifyChannel("shbs_i18n", (tag) => {
+          if (tag === "override" || tag === "*") {
+            invalidateMessageOverridesCache();
+          }
+          if (tag === "language" || tag === "*") {
+            invalidateLanguagesCache();
+          }
+          if (tag === "timezone" || tag === "*") {
+            invalidateProgramTimeZoneCache();
+          }
+          if (tag === "features" || tag === "*") {
+            invalidateFeaturesCache();
+          }
+        });
+        subscribePgReconnect(() => {
+          invalidateMessageOverridesCache();
+          invalidateLanguagesCache();
+          invalidateProgramTimeZoneCache();
+          invalidateFeaturesCache();
+          wakeSessionPlanning?.({ immediate: true });
+          wakeNotification?.({ immediate: true });
+          wakeStudentDeadline?.({ immediate: true });
+          wakeScheduledRefresh?.({ immediate: true });
+          wakeSchoolHours?.({ immediate: true });
+        });
+      }
+      startPgListener();
+    } catch {
+      // Never prevent server startup if optional realtime bus fails to initialize.
+    }
 
     const shutdownState = globalThis as ShutdownState;
     if (!shutdownState.shbsShutdownRegistered) {

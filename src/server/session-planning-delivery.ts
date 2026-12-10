@@ -13,6 +13,7 @@ import { findAccountPolicy } from "~/server/policy-acceptance";
 import { portalAccess } from "~/lib/portal-access";
 import { ensureSessionPlanningWindow, lockSessionPlanning, markSessionResponseDelivered, sweepSessionPlanning } from "~/server/session-planning";
 import { SCHEDULING_MAINTENANCE_VERSION } from "./session-planning/maintenance";
+import { isPgListenerConnected } from "./realtime/notify-bus";
 import { sessionNoticeContext, sessionPlanningNoticeCopy } from "./session-planning-notice-copy";
 import { executionParticipantId, executionResponseActor } from "./participant-execution";
 import { readSessionRefreshSchedules, sessionExceedsRefresh, sessionRefreshSuppressed } from "./session-planning/refresh-boundary";
@@ -314,13 +315,20 @@ const state = globalThis as typeof globalThis & {
   sessionPlanningShutdown?: boolean;
   sessionPlanningActiveTick?: Promise<void>;
   sessionPlanningNextIdleProbeAt?: number;
+  sessionPlanningNextPrepAt?: number;
+  sessionPlanningRunNow?: () => void;
 };
 
 const SESSION_PLANNING_IDLE_STEPS_MS = [30_000, 60_000, 120_000] as const;
+const SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 
-/** Clear adaptive idle backoff on this instance after a local scheduling write. */
-export function wakeSessionPlanningWorker() {
+/** Clear adaptive idle backoff on this instance after a local or PG-notified scheduling write. */
+export function wakeSessionPlanningWorker(options?: { immediate?: boolean }) {
   state.sessionPlanningNextIdleProbeAt = 0;
+  state.sessionPlanningNextPrepAt = 0;
+  if (options?.immediate && state.sessionPlanningWorker && !state.sessionPlanningShutdown) {
+    state.sessionPlanningRunNow?.();
+  }
 }
 
 async function probeSessionPlanningWork(now: Date) {
@@ -367,9 +375,9 @@ async function probeSessionPlanningWork(now: Date) {
       ) AS "sweepNeeded",
       EXISTS (
         SELECT 1 FROM "SessionNotice"
-        WHERE status IN ('PENDING', 'FAILED')
+        WHERE status IN ('PENDING', 'SENDING')
           AND "availableAt" <= ${now}
-          AND ("leaseUntil" IS NULL OR "leaseUntil" < ${now})
+          AND ("leaseUntil" IS NULL OR "leaseUntil" <= ${now})
       ) AS "noticesDue",
       LEAST(
         (
@@ -397,7 +405,12 @@ async function probeSessionPlanningWork(now: Date) {
         (
           SELECT MIN("availableAt")
           FROM "SessionNotice"
-          WHERE status IN ('PENDING', 'FAILED') AND "availableAt" > ${now}
+          WHERE status IN ('PENDING', 'SENDING') AND "availableAt" > ${now}
+        ),
+        (
+          SELECT MIN("leaseUntil")
+          FROM "SessionNotice"
+          WHERE status IN ('PENDING', 'SENDING') AND "leaseUntil" > ${now}
         )
       ) AS "nextWakeAt"`;
   return probe ?? null;
@@ -407,22 +420,29 @@ export function startSessionPlanningWorker() {
   if (state.sessionPlanningWorker) return;
   state.sessionPlanningShutdown = false;
   state.sessionPlanningNextIdleProbeAt = 0;
+  state.sessionPlanningNextPrepAt = 0;
   let running = false;
-  let nextPreparationAt = 0;
   let idleStep = 0;
   const run = async () => {
     if (running || state.sessionPlanningShutdown) return;
     running = true;
     const tick = (async () => {
       try {
+        const canCombinedProbe =
+          typeof (db as { sessionNotice?: { findFirst?: unknown } })
+            .sessionNotice?.findFirst === "function" &&
+          typeof db.$queryRaw === "function";
+        const notifyActive = canCombinedProbe && isPgListenerConnected();
         // Sunday preparation also catches a server that was offline on Sunday. The
-        // idempotent publisher is bounded in frequency; response timers still sweep every 30s.
-        if (Date.now() >= nextPreparationAt) {
+        // idempotent publisher is bounded in frequency; response timers wake on exact deadlines.
+        if (Date.now() >= (state.sessionPlanningNextPrepAt ?? 0)) {
           try {
             await ensureSessionPlanningWindow(db, undefined, { skipLocksWhenClean: true });
-            nextPreparationAt = Date.now() + 15 * 60_000;
+            state.sessionPlanningNextPrepAt =
+              Date.now() +
+              (notifyActive ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS : 15 * 60_000);
           } catch (error) {
-            nextPreparationAt = Date.now() + 60_000;
+            state.sessionPlanningNextPrepAt = Date.now() + 60_000;
             console.error(
               "[session-planning] Publication catch-up failed; inspect database and source plans.",
               safeErrorMeta(error),
@@ -430,10 +450,6 @@ export function startSessionPlanningWorker() {
           }
         }
         if (state.sessionPlanningShutdown) return;
-        const canCombinedProbe =
-          typeof (db as { sessionNotice?: { findFirst?: unknown } })
-            .sessionNotice?.findFirst === "function" &&
-          typeof db.$queryRaw === "function";
         let runSweep = true;
         let runNotices = true;
         if (canCombinedProbe) {
@@ -447,22 +463,26 @@ export function startSessionPlanningWorker() {
               runSweep = probe.sweepNeeded;
               runNotices = probe.noticesDue;
               if (!runSweep && !runNotices) {
-                const stepDelay =
-                  SESSION_PLANNING_IDLE_STEPS_MS[
-                    Math.min(idleStep, SESSION_PLANNING_IDLE_STEPS_MS.length - 1)
-                  ]!;
-                idleStep = Math.min(
-                  idleStep + 1,
-                  SESSION_PLANNING_IDLE_STEPS_MS.length - 1,
-                );
+                const maxSleep = notifyActive
+                  ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS
+                  : SESSION_PLANNING_IDLE_STEPS_MS[
+                      Math.min(idleStep, SESSION_PLANNING_IDLE_STEPS_MS.length - 1)
+                    ]!;
+                if (!notifyActive) {
+                  idleStep = Math.min(
+                    idleStep + 1,
+                    SESSION_PLANNING_IDLE_STEPS_MS.length - 1,
+                  );
+                }
                 const untilDeadline = probe.nextWakeAt
-                  ? Math.max(
-                      30_000,
-                      probe.nextWakeAt.getTime() - nowMs,
-                    )
-                  : stepDelay;
+                  ? Math.max(30_000, probe.nextWakeAt.getTime() - nowMs)
+                  : maxSleep;
+                const untilPrep = Math.max(
+                  30_000,
+                  (state.sessionPlanningNextPrepAt ?? nowMs + maxSleep) - nowMs,
+                );
                 state.sessionPlanningNextIdleProbeAt =
-                  nowMs + Math.min(stepDelay, untilDeadline);
+                  nowMs + Math.min(maxSleep, untilDeadline, untilPrep);
                 return;
               }
               idleStep = 0;
@@ -507,6 +527,7 @@ export function startSessionPlanningWorker() {
     state.sessionPlanningActiveTick = tick;
     await tick;
   };
+  state.sessionPlanningRunNow = () => void run();
   state.sessionPlanningWorker = setInterval(() => void run(), 30_000);
   state.sessionPlanningWorker.unref();
   void run();
@@ -514,6 +535,7 @@ export function startSessionPlanningWorker() {
 
 export function stopSessionPlanningWorker(): Promise<void> {
   state.sessionPlanningShutdown = true;
+  state.sessionPlanningRunNow = undefined;
   if (state.sessionPlanningWorker) {
     clearInterval(state.sessionPlanningWorker);
     state.sessionPlanningWorker = undefined;
