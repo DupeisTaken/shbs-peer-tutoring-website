@@ -19,17 +19,20 @@ export function AccountUsernameEditor({
   username: initial,
   profileVersion,
   onSaved,
+  onProfileVersionChange,
   canApply = true,
 }: {
   userId: string;
   username?: string | null;
   profileVersion: number;
   onSaved?: () => void;
+  onProfileVersionChange?: (version: number) => void;
   canApply?: boolean;
 }) {
   const t = useTranslations("accountProfile");
   const common = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
+  const [savedUsername, setSavedUsername] = useState((initial ?? "").trim());
   const [username, setUsername] = useState(initial ?? "");
   const [saved, setSaved] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
@@ -63,6 +66,16 @@ export function AccountUsernameEditor({
   });
   const busy = useDialogPending(save.isPending);
   const controlsBusy = busy || reloading;
+  if (
+    profileVersion > expectedProfileVersion &&
+    username.trim() === savedUsername &&
+    !save.error &&
+    !needsRefresh &&
+    !save.isPending &&
+    !reloading
+  ) {
+    setExpectedProfileVersion(profileVersion);
+  }
   const reloadUsername = async (afterSave: boolean) => {
     reloadPending.current = true;
     setReloading(true);
@@ -73,6 +86,9 @@ export function AccountUsernameEditor({
           () => invalidateAndReport(utils.admin.accounts),
           () => invalidateAndReport(utils.admin.tutors),
           () => invalidateAndReport(utils.account.me),
+          ...(utils.admin?.accountAcademics
+            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+            : []),
         ]);
       }
       const accounts = await utils.admin.accounts.fetch(undefined, {
@@ -82,7 +98,9 @@ export function AccountUsernameEditor({
       if (latest?.profileVersion == null) throw new Error(common("loadFailed"));
       // Only this section adopts its fresh snapshot; sibling drafts are independent.
       setUsername(latest.username ?? "");
+      setSavedUsername((latest.username ?? "").trim());
       setExpectedProfileVersion(latest.profileVersion);
+      onProfileVersionChange?.(latest.profileVersion);
       setRefreshFailed(false);
       setNeedsRefresh(false);
       committed.current = false;

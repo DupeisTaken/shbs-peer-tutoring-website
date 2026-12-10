@@ -154,6 +154,7 @@ function SchoolDepartureEditor({
   const [selectedAction, setAction] = useState<
     "GRADUATED" | "TRANSFERRED" | "RETURN" | "REVOKE" | "RESTORE"
   >(initialAction);
+  const [actionEdited, setActionEdited] = useState(false);
   const [explanation, setExplanation] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [outcome, setOutcome] = useState<string | null>(null);
@@ -199,14 +200,24 @@ function SchoolDepartureEditor({
     try {
       // Invalidation can resolve with failed queries. Read this exact target too,
       // and wait for every related read before releasing the accepted-write lock.
-      const [, fresh] = await settleRefreshes<Awaited<
+      const invalidationTargets = [
+        utils.departure,
+        utils.account?.me,
+        utils.admin?.accounts,
+        utils.admin?.tutors,
+        utils.admin?.tutees,
+        utils.admin?.accountDetails,
+      ].filter((target): target is NonNullable<typeof target> =>
+        Boolean(target),
+      );
+      const [fresh] = await settleRefreshes<Awaited<
         ReturnType<typeof readCurrent>
       > | null>([
-        async () => {
-          await invalidateAndReport(utils);
-          return null;
-        },
         readCurrent,
+        ...invalidationTargets.map((target) => async () => {
+          await invalidateAndReport(target);
+          return null;
+        }),
       ]);
       if (!fresh) throw new Error("Departure refresh failed");
       setReadFailure(false);
@@ -271,16 +282,22 @@ function SchoolDepartureEditor({
     },
     { error, isSuccess: !error, isFetching: readPending },
   );
-  // A background read never lends a new version to an existing reason/action.
-  // Only the initial authorized read, explicit Reload or accepted-save read adopts it.
+  const conflict = error?.data?.code === "CONFLICT";
+  const serverRevision = state.data?.departure?.revision ?? 0;
+  const dirty = actionEdited || explanation.length > 0 || confirming;
+  // A background read never lends a new version to an edited reason/action or
+  // conflict state. Wait for fresh data on mount, and auto-adopt only while clean.
   if (
-    expectedRevision === null &&
     state.data &&
     !state.error &&
+    !state.isFetching &&
     !denied &&
-    !accepted
+    !accepted &&
+    !conflict &&
+    (expectedRevision === null ||
+      (!dirty && expectedRevision !== serverRevision))
   )
-    setExpectedRevision(state.data.departure?.revision ?? 0);
+    setExpectedRevision(serverRevision);
   const ownPending =
     save.isPending || request.isPending || writePending || readPending;
   const busy = useDialogPending(ownPending);
@@ -290,7 +307,10 @@ function SchoolDepartureEditor({
   // review remains mounted while any registered sibling write is still pending.
   if (completion && !busy) {
     setConfirming(false);
-    if (completion.clearDraft) setExplanation("");
+    if (completion.clearDraft) {
+      setExplanation("");
+      setActionEdited(false);
+    }
     setExpectedRevision(completion.revision);
     setOutcome(t(completion.requested ? "requested" : "saved"));
     setReleasedCompletions((previous) => previous + 1);
@@ -327,19 +347,18 @@ function SchoolDepartureEditor({
   const canReview = retired
     ? !!userId && departed && ["HEAD", "ADMIN"].includes(state.data?.role ?? "")
     : !["RETURN", "REVOKE", "RESTORE"].includes(action) || departed;
-  const conflict = error?.data?.code === "CONFLICT";
   const reloadNeeded =
     conflict ||
     (expectedRevision !== null &&
       !!state.data &&
-      expectedRevision !== (state.data.departure?.revision ?? 0));
+      !state.isFetching &&
+      expectedRevision !== serverRevision);
   const blocked =
     busy ||
     accepted ||
     !!completion ||
     denied ||
     !!state.error ||
-    state.isFetching ||
     readFailure ||
     conflict ||
     !state.data;
@@ -495,7 +514,10 @@ function SchoolDepartureEditor({
             value={action}
             disabled={blocked || (retired && !canReview)}
             onChange={(e) => {
-              if (!blocked) setAction(e.target.value as typeof selectedAction);
+              if (!blocked) {
+                setAction(e.target.value as typeof selectedAction);
+                setActionEdited(true);
+              }
             }}
           >
             {!retired && (
@@ -536,7 +558,12 @@ function SchoolDepartureEditor({
         </label>
       </div>
       <Button
-        disabled={!explanation.trim() || blocked || !canReview}
+        disabled={
+          !explanation.trim() ||
+          blocked ||
+          !canReview ||
+          expectedRevision === null
+        }
         onClick={() => {
           if (
             !blocked &&
@@ -615,7 +642,7 @@ function SchoolDepartureEditor({
             actions={
               <Button
                 variant="primary"
-                disabled={blocked || !canReview}
+                disabled={blocked || !canReview || expectedRevision === null}
                 onClick={submit}
               >
                 {t("confirm")}

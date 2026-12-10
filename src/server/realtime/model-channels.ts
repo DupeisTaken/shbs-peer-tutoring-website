@@ -119,6 +119,52 @@ const AUTH_REVOKE_MODELS = new Set([
   "historyRowOwnership",
 ]);
 
+/** Only User mutations touching auth/session/authority columns can revoke a live session. */
+const USER_AUTH_REVOKE_FIELDS = new Set([
+  "role",
+  "tutorId",
+  "tutorAccessRevoked",
+  "crewStatus",
+  "canTranslate",
+  "sessionVersion",
+  "suspendedAt",
+  "mergedIntoId",
+  "recoveryVoidedAt",
+  "historyAccessRevision",
+  "mustChangePassword",
+]);
+
+const USER_CREATE_METHODS = new Set([
+  "create",
+  "createMany",
+  "createManyAndReturn",
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object") return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function shouldEmitAuthRevoke(
+  modelName: string,
+  method: string,
+  args: unknown[],
+): boolean {
+  if (!AUTH_REVOKE_MODELS.has(modelName)) return false;
+  if (modelName !== "user") return true;
+  // New user registration never revokes an existing session.
+  if (USER_CREATE_METHODS.has(method)) return false;
+  if (method === "delete" || method === "deleteMany") return true;
+  const first = args[0];
+  if (!isPlainObject(first)) return true;
+  const payload = method === "upsert" ? first.update : first.data;
+  if (!isPlainObject(payload)) return true;
+  return Object.keys(payload).some(
+    (key) => USER_AUTH_REVOKE_FIELDS.has(key) && payload[key] !== undefined,
+  );
+}
+
 function extractTargetUserId(modelName: string, args: unknown[]): string {
   const first = args[0];
   if (!first || typeof first !== "object") return "*";
@@ -174,7 +220,7 @@ export function notificationsForModelMutation(
     }
   }
 
-  if (AUTH_REVOKE_MODELS.has(modelName)) {
+  if (shouldEmitAuthRevoke(modelName, method, args)) {
     entries.push({
       channel: "shbs_auth_revoke",
       payload: extractTargetUserId(modelName, args),

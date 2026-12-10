@@ -25,6 +25,7 @@ export function FeatureToggles() {
   const denied = useSessionAccessDenied(settings);
   const admission = useProgramWriteAdmission(!!settings.data?.canEdit && !settings.error && !denied);
   const admitted = useRef(false);
+  const nextRecruitmentReadPending = useRef(false);
   const modeReadPending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -35,21 +36,32 @@ export function FeatureToggles() {
   async function reload() {
     setBusy(true);
     try {
-      // A staged mode changes both next-period identities. Refresh their live
-      // evidence without replacing frozen recruitment drafts or review snapshots.
-      // Keep failed accepted-save recovery here so Retry never repeats the write.
+      // Every staged feature advances next-period refreshEvidence; QUARTER_SYSTEM also
+      // changes currentPeriod's next-period mode. Refresh live evidence without clobbering drafts.
+      const relatedReads: Promise<unknown>[] = [];
+      if (nextRecruitmentReadPending.current || modeReadPending.current) {
+        const nextRecruitment = utils.program?.nextRecruitment;
+        if (typeof nextRecruitment?.invalidate === "function") {
+          relatedReads.push(
+            nextRecruitment.invalidate(undefined, undefined, {
+              throwOnError: true,
+            }),
+          );
+        }
+      }
+      if (modeReadPending.current) {
+        const currentPeriod = utils.admin?.currentPeriod;
+        if (typeof currentPeriod?.invalidate === "function") {
+          relatedReads.push(
+            currentPeriod.invalidate(undefined, undefined, {
+              throwOnError: true,
+            }),
+          );
+        }
+      }
       const [settingsResult, ...relatedResults] = await Promise.allSettled([
         settings.refetch(),
-        ...(modeReadPending.current
-          ? [
-              utils.program.nextRecruitment.invalidate(undefined, undefined, {
-                throwOnError: true,
-              }),
-              utils.admin.currentPeriod.invalidate(undefined, undefined, {
-                throwOnError: true,
-              }),
-            ]
-          : []),
+        ...relatedReads,
       ] as const);
       if (
         settingsResult.status === "rejected" ||
@@ -57,6 +69,7 @@ export function FeatureToggles() {
         relatedResults.some((result) => result.status === "rejected")
       )
         throw new Error("Feature settings refresh failed");
+      nextRecruitmentReadPending.current = false;
       modeReadPending.current = false;
       setRefreshFailed(false);
     } catch {
@@ -83,6 +96,7 @@ export function FeatureToggles() {
     try {
       await setPending.mutateAsync({ key, enabled });
       setAccepted(true);
+      nextRecruitmentReadPending.current = true;
       modeReadPending.current = key === "QUARTER_SYSTEM";
       await reload();
     } catch {

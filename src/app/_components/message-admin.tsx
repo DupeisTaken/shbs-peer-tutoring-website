@@ -324,7 +324,7 @@ export function MessagePermissions() {
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {settings.data?.map((s) => (
             <PermissionEditor
-              key={`${s.role}:${s.groups.join()}`}
+              key={s.role}
               label={roles(s.role)}
               target={{ type: "ROLE", role: s.role }}
               groups={s.groups}
@@ -419,7 +419,7 @@ function UserPermission({
         })}
       </p>
       <PermissionEditor
-        key={`${permission.data.source}:${permission.data.groups.join()}`}
+        key={permission.data.source}
         label={t("effectivePermission")}
         target={{ type: "USER", userId: user.id }}
         groups={permission.data.groups}
@@ -483,13 +483,28 @@ function PermissionEditor({
     !identity.error && ["HEAD", "ADMIN"].includes(identity.data?.role ?? "");
   const admission = useProgramWriteAdmission(canEdit && !readFailed);
   const approvals = useTranslations("approvals");
+  const groupKey = (items: readonly string[]) => [...items].sort().join(",");
+  const [baseline, setBaseline] = useState(groups);
   const [value, setValue] = useState(groups);
   const [reason, setReason] = useState("");
   const save = api.messaging.setPermission.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
+      setReason("");
+      if (variables.groups !== null) {
+        setBaseline(variables.groups);
+        setValue(variables.groups);
+      } else {
+        setValue(baseline);
+      }
       await onSaved();
     },
   });
+  const isClean =
+    groupKey(value) === groupKey(baseline) && reason === "" && !save.isPending;
+  if (groupKey(groups) !== groupKey(baseline) && isClean) {
+    setBaseline(groups);
+    setValue(groups);
+  }
   return (
     <form
       className="card space-y-4 p-4"

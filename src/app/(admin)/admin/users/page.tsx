@@ -567,6 +567,7 @@ export default function UsersPage() {
         editingProfile?.userId &&
         editingProfile.profileVersion !== null && (
           <AccountProfileEditor
+            key={editingProfile.userId}
             profile={{
               userId: editingProfile.userId,
               username: editingProfile.username,

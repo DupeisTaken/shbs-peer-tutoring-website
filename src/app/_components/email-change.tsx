@@ -115,7 +115,6 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
     denied ||
     !settings.data ||
     !!settings.error ||
-    settings.isFetching ||
     busy ||
     committed ||
     refreshing;

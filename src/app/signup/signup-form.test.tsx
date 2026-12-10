@@ -818,7 +818,14 @@ it("retains entered identity and groups when cached prerequisites fail", () => {
 
 it("opens and closes a mounted form on server time while retaining its draft", async () => {
   vi.useFakeTimers({
-    toFake: ["setInterval", "clearInterval", "performance", "Date"],
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "performance",
+      "Date",
+    ],
   });
   vi.setSystemTime(new Date("1990-01-01"));
   const cached = mocks.options() as { data: object };
