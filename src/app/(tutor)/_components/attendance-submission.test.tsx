@@ -53,7 +53,9 @@ vi.mock("~/trpc/react", async () => {
           mySessions: { invalidate: transport.sessions },
         },
       }),
-      program: { features: { useQuery: () => ({ data: {} }) } },
+      program: {
+        features: { useQuery: () => ({ data: { DISCIPLINE: true } }) },
+      },
       tutor: {
         myPairings: {
           useQuery: () => ({
@@ -239,4 +241,167 @@ it("leaves a locally invalid draft editable without consuming submission admissi
     transport.requests[0]!.resolve();
   });
   await screen.findByRole("status");
+});
+
+it("submits TUTOR_ABSENT directly without selecting ratings first and omits hidden held-session edits", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <AttendanceForm
+        occurrence={attendanceOccurrence}
+        open
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  // Make hidden held-session edits (unexcused tutee + card with no reason), then switch to TUTOR_ABSENT.
+  fireEvent.change(
+    screen.getByLabelText("Remaining Learner tutor.attendance.tuteeAttendance"),
+    { target: { value: "UNEXCUSED_ABSENT" } },
+  );
+  fireEvent.change(
+    screen.getByLabelText("Remaining Learner tutor.attendance.cardsTitle"),
+    { target: { value: "YELLOW" } },
+  );
+  fireEvent.change(screen.getByLabelText("tutor.attendance.tutorStatus"), {
+    target: { value: "TUTOR_ABSENT" },
+  });
+  fireEvent.change(
+    screen.getByLabelText(/tutor\.attendance\.tutorAbsentReason/),
+    { target: { value: "Medical appointment" } },
+  );
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Will reschedule next week" },
+  });
+  await submit();
+  await waitFor(() => expect(transport.requests).toHaveLength(1));
+  expect(transport.requests[0]!.input).toMatchObject({
+    tutorStatus: "TUTOR_ABSENT",
+    tutorAbsentReason: "Medical appointment",
+    tutees: [
+      { tuteeId: "remaining", status: "PRESENT", absenceReason: undefined },
+    ],
+    ratingPreparedness: undefined,
+    ratingParticipation: undefined,
+    ratingUnderstanding: undefined,
+    ratingBehavior: undefined,
+    ratingProgress: undefined,
+    cards: undefined,
+  });
+});
+
+it("submits when all tutees are absent and optional ratings are left unchecked", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <AttendanceForm
+        occurrence={attendanceOccurrence}
+        open
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(
+    screen.getByLabelText("Remaining Learner tutor.attendance.tuteeAttendance"),
+    { target: { value: "UNEXCUSED_ABSENT" } },
+  );
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Learner did not show up" },
+  });
+  await submit();
+  await waitFor(() => expect(transport.requests).toHaveLength(1));
+  expect(transport.requests[0]!.input).toMatchObject({
+    tutorStatus: "PRESENT",
+    tutees: [{ tuteeId: "remaining", status: "UNEXCUSED_ABSENT" }],
+    ratingPreparedness: undefined,
+    ratingParticipation: undefined,
+    ratingUnderstanding: undefined,
+    ratingBehavior: undefined,
+    ratingProgress: undefined,
+  });
+});
+
+it("shows ratingsRequired when a held session has unchecked ratings and re-shows it after dismissal", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <AttendanceForm
+        occurrence={attendanceOccurrence}
+        open
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Held session missing ratings" },
+  });
+  await submit();
+  expect(transport.requests).toHaveLength(0);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "tutor.attendance.errors.ratingsRequired",
+  );
+  // Dismiss the validation toast, then submit again with the same missing ratings.
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await submit();
+  expect(transport.requests).toHaveLength(0);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "tutor.attendance.errors.ratingsRequired",
+  );
+});
+
+it("rejects non-increasing start/end times client-side including 00:00-00:00", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <AttendanceForm
+        occurrence={attendanceOccurrence}
+        open
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fill();
+  fireEvent.change(screen.getByLabelText("tutor.attendance.start"), {
+    target: { value: "00:00" },
+  });
+  fireEvent.change(screen.getByLabelText("tutor.attendance.end"), {
+    target: { value: "00:00" },
+  });
+  await submit();
+  expect(transport.requests).toHaveLength(0);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "End time must be after start time.",
+  );
+});
+
+it("strips previously selected ratings and blank excused-absence state when switching to TUTOR_ABSENT", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <AttendanceForm occurrence={attendanceOccurrence} open onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  fill();
+  fireEvent.change(
+    screen.getByLabelText("Remaining Learner tutor.attendance.tuteeAttendance"),
+    { target: { value: "EXCUSED_ABSENT" } },
+  );
+  fireEvent.change(screen.getByLabelText("tutor.attendance.tutorStatus"), {
+    target: { value: "TUTOR_ABSENT" },
+  });
+  fireEvent.change(
+    screen.getByLabelText(/tutor\.attendance\.tutorAbsentReason/),
+    { target: { value: "Illness" } },
+  );
+  await submit();
+  await waitFor(() => expect(transport.requests).toHaveLength(1));
+  expect(transport.requests[0]!.input).toMatchObject({
+    tutorStatus: "TUTOR_ABSENT",
+    tutorAbsentReason: "Illness",
+    tutees: [
+      { tuteeId: "remaining", status: "PRESENT", absenceReason: undefined },
+    ],
+    ratingPreparedness: undefined,
+    ratingParticipation: undefined,
+    ratingUnderstanding: undefined,
+    ratingBehavior: undefined,
+    ratingProgress: undefined,
+    cards: undefined,
+  });
 });

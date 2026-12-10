@@ -8,10 +8,12 @@ function fixture(
   origins: Origin[] = [],
   existing: { id: string; state: string; expected?: number } | null = null,
   merged = false,
+  tutorStatus: "PRESENT" | "RESCHEDULED" | "EXTRA" | "TUTOR_ABSENT" = "PRESENT",
 ) {
   const session = {
     id: "primary",
     tutorId: "tutor",
+    tutorStatus,
     date: new Date("2026-09-01T00:00:00Z"),
     startMin: 600,
     endMin: 660,
@@ -176,5 +178,27 @@ it("preserves submission-warning flags during crew sync and clears them when an 
   await reconsiderSessionFlag(f.db, "primary");
   expect(f.tx.sessionFlag.delete).toHaveBeenCalledWith({
     where: { id: "warn-flag" },
+  });
+});
+
+it("never raises a crew discrepancy flag on a TUTOR_ABSENT session and clears stale pending crew flags", async () => {
+  const absent = fixture([], null, false, "TUTOR_ABSENT");
+  expect(await syncSessionFlag(absent.db, "primary")).toEqual({
+    flagged: false,
+  });
+  expect(absent.tx.sessionFlag.create).not.toHaveBeenCalled();
+  expect(absent.tx.patrolObservation.findMany).not.toHaveBeenCalled();
+
+  const corrected = fixture(
+    [],
+    { id: "stale-crew-flag", state: "PENDING", expected: 2 },
+    false,
+    "TUTOR_ABSENT",
+  );
+  expect(await syncSessionFlag(corrected.db, "primary")).toEqual({
+    flagged: false,
+  });
+  expect(corrected.tx.sessionFlag.delete).toHaveBeenCalledWith({
+    where: { id: "stale-crew-flag" },
   });
 });
