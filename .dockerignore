@@ -26,6 +26,7 @@ src/test/
 **/*.test.mjs
 **/*.spec.ts
 **/test_*.py
+scripts/profile-scheduling-requests.ts
 scripts/scheduling-concurrency/
 scripts/scheduling-profile/
 **/reports/**/*.html
