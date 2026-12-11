@@ -10,6 +10,7 @@ import type { recoveryDraftReference } from "~/lib/recovery-workflow";
 import {
   nextStudentSignupEditedAt,
   studentSignupIntentDigest,
+  studentSignupIntentExpiresAt,
   studentSignupLocalAnswers,
 } from "./student-signup-answers";
 import {
@@ -242,12 +243,7 @@ export async function stageStudentSignupIntent(
       },
     });
     await assertSignupEditPeriod(tx, row);
-    const expiresAt = new Date(
-      Math.min(
-        +receivedAt + 86400000,
-        row.verificationDueAt ? +row.verificationDueAt : Infinity,
-      ),
-    );
+    const expiresAt = studentSignupIntentExpiresAt(receivedAt, row);
     const intent = await tx.studentSignupIntent.create({
       data: {
         keyHash: hashKey(clientKey),
