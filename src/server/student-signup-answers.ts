@@ -157,3 +157,23 @@ export function effectiveStudentSignupEditedAt(row: {
     ? null
     : row.editedAt;
 }
+
+export const STUDENT_SIGNUP_INTENT_TTL_MS = 86_400_000;
+
+/** Bound a staged signup intent's mailbox verification code to 24 hours, clamping to
+ * `verificationDueAt` only while the existing request is still unconfirmed. Confirmed
+ * requests retain their historical `verificationDueAt` as evidence, so clamping them
+ * would emit shortened or already-expired verification codes. */
+export function studentSignupIntentExpiresAt(
+  receivedAt: Date,
+  row: { confirmedAt: Date | null; verificationDueAt: Date | null },
+): Date {
+  return new Date(
+    Math.min(
+      +receivedAt + STUDENT_SIGNUP_INTENT_TTL_MS,
+      !row.confirmedAt && row.verificationDueAt
+        ? +row.verificationDueAt
+        : Infinity,
+    ),
+  );
+}

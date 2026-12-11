@@ -122,6 +122,11 @@ it("restores invitation proof on the canonical page without adding it to links",
       }),
     }),
   );
+  expect(
+    screen.getByRole("heading", {
+      name: en.accountInvitation.setupPageTitle,
+    }),
+  ).toBeTruthy();
   expect(state.registerProps).toHaveBeenCalledWith(
     expect.objectContaining({
       invitationId: "receipt123",

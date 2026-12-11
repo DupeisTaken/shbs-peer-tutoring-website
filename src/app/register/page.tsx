@@ -45,11 +45,19 @@ export default async function RegisterPage({
         session,
       })
     : null;
+  const initialProof = params?.invitation
+    ? (await cookies()).get(`invitation-${params.invitation}`)?.value
+    : undefined;
+  const hasVerifiedHandoff = Boolean(params?.invitation && initialProof);
   return (
     <PublicFormPage
       headerTitle={headerTitle}
       header={signedInHeader ?? undefined}
-      title={t("accountInvitation.pageTitle")}
+      title={t(
+        hasVerifiedHandoff
+          ? "accountInvitation.setupPageTitle"
+          : "accountInvitation.pageTitle",
+      )}
       backLabel={t("common.backToMain")}
       footer={
         signedIn ? undefined : (
@@ -80,11 +88,7 @@ export default async function RegisterPage({
           key={params?.invitation ?? "staff-key"}
           invitationId={params?.invitation}
           initialCode={params?.code?.slice(0, 12)}
-          initialProof={
-            params?.invitation
-              ? (await cookies()).get(`invitation-${params.invitation}`)?.value
-              : undefined
-          }
+          initialProof={initialProof}
           signedIn={signedIn}
           viewerSignupAvailable={features.VIEWER_SIGNUP}
         />

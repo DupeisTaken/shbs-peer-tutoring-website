@@ -43,7 +43,9 @@ import {
 import { consumeInvitationLogin, redeemAccountInvitation } from "./auth/account-invitations";
 import { verifyPassword } from "./auth/password";
 import { hashPasswordForTest } from "~/test/password-fixture";
-import { studentSignupLocalAnswers } from "./student-signup-answers";
+import { studentSignupLocalAnswers, STUDENT_SIGNUP_INTENT_TTL_MS } from "./student-signup-answers";
+import { emailDeadline } from "./email/direct-email-copy";
+import { getProgramTimeZone } from "./program/time-zone";
 import { verifySignupCaptcha } from "./captcha";
 import { withSignupLease } from "./signup-admission";
 import { studentRequestRows } from "./student-workflow";
@@ -885,6 +887,49 @@ it("accepts fresh exact-intent proof after the original link expires without ext
     verificationDueAt: row.verificationDueAt,
   });
   expect(confirmed.confirmedAt).toBeInstanceOf(Date);
+});
+
+it("gives a confirmed request with a past verificationDueAt a fresh 24-hour code expiry instead of emitting an already-expired code", async () => {
+  const { user, row, payload } = await existing({ confirmed: true });
+  const pastVerificationDueAt = new Date(Date.now() - 86400000 - 20 * 60_000);
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: { verificationDueAt: pastVerificationDueAt },
+  });
+
+  const accepted = await staged({
+    ...payload,
+    preferredContact: "Updated contact after past verificationDueAt",
+  });
+  expect(+accepted.intent.expiresAt).toBe(
+    +accepted.intent.receivedAt + STUDENT_SIGNUP_INTENT_TTL_MS,
+  );
+  expect(+accepted.intent.expiresAt).toBeGreaterThan(Date.now());
+
+  const message = fixtures.send.mock.calls.at(-1)![0];
+  const timeZone = await getProgramTimeZone(db);
+  expect(message.text).toContain(
+    emailDeadline(
+      { at: accepted.intent.expiresAt, timeZone },
+      { en: "Code expires", zh: "验证码有效期至" },
+      "en",
+    ),
+  );
+  expect(message.text).not.toContain(
+    emailDeadline(
+      { at: pastVerificationDueAt, timeZone },
+      { en: "Code expires", zh: "验证码有效期至" },
+      "en",
+    ),
+  );
+
+  await complete(accepted.intent.id, user.id);
+  const updated = await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } });
+  expect(updated.confirmedAt).toEqual(row.confirmedAt);
+  expect(updated.verificationDueAt).toEqual(pastVerificationDueAt);
+  expect((updated.currentPayload as Record<string, unknown>).preferredContact).toBe(
+    "Updated contact after past verificationDueAt",
+  );
 });
 
 it("preserves accepted demand on delivery failure; exact response recovery never resends and send-only retry creates no revision", async () => {

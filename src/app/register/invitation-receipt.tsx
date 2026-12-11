@@ -1,10 +1,10 @@
 "use client";
-import { CodeDisplay } from "~/app/_components/ui/code-field";
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { CodeDisplay } from "~/app/_components/ui/code-field";
 import { Modal } from "~/app/_components/ui/modal";
 import { Button } from "~/app/_components/ui/button";
 import { SignupError } from "~/app/_components/signup-error";
@@ -18,8 +18,9 @@ export type InvitationReceiptData = {
   email?: string;
 };
 
-/** Mailbox verification issues a receipt here; account review still follows. Closing retains it;
- * optional email failure never forces the applicant to repeat verification. */
+/** Mailbox verification issues a receipt here; account review still follows. The primary path
+ * continues directly in this browser, while the backup invitation code opens in a dedicated modal
+ * on demand (or automatically if the browser handoff fails). */
 export function InvitationReceipt({
   invitation,
   tuteeSignup = false,
@@ -34,7 +35,7 @@ export function InvitationReceipt({
   const continueLabel = tuteeSignup
     ? survey("stepReview")
     : t("continueSignup");
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const reopen = useRef<HTMLButtonElement>(null);
   const [ready, setReady] = useState(!invitation.proof);
   const [copied, setCopied] = useState(false);
@@ -53,7 +54,10 @@ export function InvitationReceipt({
       proof: invitation.proof,
     })
       .catch(() => {
-        if (active) setHandoffFailed(true);
+        if (active) {
+          setHandoffFailed(true);
+          setOpen(true);
+        }
       })
       .finally(() => {
         if (active) setReady(true);
@@ -67,64 +71,118 @@ export function InvitationReceipt({
     setOpen(false);
     requestAnimationFrame(() => reopen.current?.focus());
   };
+  const handoffNotice = handoffFailed ? (
+    <p
+      role="status"
+      className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-left text-xs text-amber-900"
+    >
+      {t("handoffRecovery")}
+    </p>
+  ) : null;
+
   return (
-    <section className="space-y-4 text-center">
+    <section className="text-center">
       {tuteeSignup ? (
-        <SignupProgress current={2} title={title} />
+        <div className="mb-4 text-left">
+          <SignupProgress current={2} title={title} />
+        </div>
       ) : (
-        <h2 className="section-title">{title}</h2>
+        <>
+          <div className="mx-auto mb-3 inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-green-50 text-green-700">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              fill="none"
+              className="h-5 w-5"
+            >
+              <path
+                d="M3.5 8.5 6.5 11.5 12.5 4.5"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+          <h2 className="section-title">{title}</h2>
+        </>
       )}
-      <p className="muted text-sm">{help}</p>
-      {/* Closing a receipt must leave the actual next step reachable, not only its code. */}
-      {!open &&
-        (ready && !send.isPending ? (
-          <Link className="btn-primary w-full text-center" href={href}>
+      {invitation.email && (
+        <div className="mt-2.5 flex justify-center">
+          <p className="inline-flex max-w-full items-center rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">
+            <span className="truncate">{invitation.email}</span>
+          </p>
+        </div>
+      )}
+      <p className="muted mx-auto mt-3 max-w-[36ch] text-sm">{help}</p>
+      {!open && handoffNotice && <div className="mt-4">{handoffNotice}</div>}
+      <div className="mt-6">
+        {ready && !send.isPending ? (
+          <Link
+            className="btn-primary control-standard w-full text-center"
+            href={href}
+          >
             {continueLabel}
           </Link>
         ) : (
-          <Button disabled className="w-full">
+          <Button variant="primary" disabled className="w-full">
             {continueLabel}
           </Button>
-        ))}
-      <Button ref={reopen} onClick={() => setOpen(true)}>
-        {t("showCode")}
-      </Button>
+        )}
+      </div>
+      <div className="mt-5 border-t border-slate-100 pt-3">
+        <button
+          ref={reopen}
+          type="button"
+          className="group text-accent-700 hover:text-accent-800 focus-visible:ring-accent-500 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium transition hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-10"
+          onClick={() => setOpen(true)}
+        >
+          <span>{t("backupCodeHelp")}</span>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            fill="none"
+            className="h-4 w-4 shrink-0 transition-transform group-hover:translate-x-0.5"
+          >
+            <path
+              d="M6 3.5 10.5 8 6 12.5"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      </div>
       {open && (
         <Modal
-          title={title}
-          description={help}
+          title={t("pageTitle")}
+          description={t("backupCodeModalHelp")}
           onClose={closeReceipt}
           busy={send.isPending || !ready}
           footer={
-            <>
-              {ready && !send.isPending ? (
-                <Link className="btn-primary w-full text-center" href={href}>
-                  {continueLabel}
-                </Link>
-              ) : (
-                <Button disabled className="w-full">
-                  {continueLabel}
-                </Button>
-              )}
-              <Button variant="secondary" onClick={closeReceipt}>
-                {t("close")}
-              </Button>
-            </>
+            <Button variant="secondary" onClick={closeReceipt}>
+              {t("close")}
+            </Button>
           }
         >
           <div className="space-y-4">
+            {handoffNotice}
             <div
               data-code-purpose="invitation"
               className="code-surface code-border rounded-xl border px-4 py-6 text-center"
             >
               <CodeDisplay code={invitation.code ?? ""} />
-              <p className="code-label mt-3 text-sm break-all">
-                {invitation.email}
-              </p>
+              {invitation.email && (
+                <p className="code-label mt-3 text-sm break-all">
+                  {invitation.email}
+                </p>
+              )}
             </div>
-            <div className="flex flex-wrap justify-center gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Button
                 variant="secondary"
+                className="w-full"
                 onClick={() => {
                   void navigator.clipboard
                     ?.writeText(invitation.code ?? "")
@@ -138,6 +196,7 @@ export function InvitationReceipt({
               </Button>
               <Button
                 variant="secondary"
+                className="w-full"
                 disabled={!invitation.proof || send.isPending || send.isSuccess}
                 onClick={() => {
                   if (
@@ -158,18 +217,13 @@ export function InvitationReceipt({
               </Button>
             </div>
             {send.isSuccess && (
-              <p role="status" className="text-sm text-slate-600">
+              <p role="status" className="text-center text-sm text-slate-600">
                 {t("emailSent")}
               </p>
             )}
             {send.error && (
-              <p role="alert" className="text-sm text-red-700">
+              <p role="alert" className="text-center text-sm text-red-700">
                 <SignupError error={send.error} />
-              </p>
-            )}
-            {handoffFailed && (
-              <p role="status" className="text-sm text-slate-600">
-                {t("handoffRecovery")}
               </p>
             )}
           </div>
