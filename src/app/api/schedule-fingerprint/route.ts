@@ -1,15 +1,33 @@
 import { TRPCError } from "@trpc/server";
 import { auth } from "~/server/auth";
+import { trustedClientIp } from "~/server/auth/client-ip";
 import {
   hasSessionCookie,
   readRequestSessionToken,
 } from "~/server/auth/request-token";
 import { db } from "~/server/db";
+import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 import {
   readSchedulePollFingerprint,
   type SchedulePollFingerprint,
 } from "~/server/session-planning/poll-fingerprint";
+
+const FP_WINDOW_MS = 60_000;
+const FP_MAX_PER_IP = 240;
+const FP_MAX_GLOBAL = 2_400;
+const FP_MAX_PER_USER = 60;
+
+function throttledFingerprintResponse(retryAfterMs: number): Response {
+  return new Response(null, {
+    status: 429,
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
+    },
+  });
+}
 
 function fingerprintEtag(fp: SchedulePollFingerprint): string {
   return `"${fp.agenda}.${fp.calendar}.${fp.interviews ?? ""}.${fp.meetings ?? ""}"`;
@@ -31,6 +49,21 @@ function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
  */
 export async function GET(request: Request) {
   return withInFlightRequest(async () => {
+    const ip = trustedClientIp(request.headers);
+    const ipLimit = rateLimit(`live-poll:fp:ip:${ip}`, {
+      max: FP_MAX_PER_IP,
+      windowMs: FP_WINDOW_MS,
+    });
+    if (!ipLimit.ok) return throttledFingerprintResponse(ipLimit.retryAfterMs);
+
+    const globalLimit = rateLimit("live-poll:fp:global", {
+      max: FP_MAX_GLOBAL,
+      windowMs: FP_WINDOW_MS,
+    });
+    if (!globalLimit.ok) {
+      return throttledFingerprintResponse(globalLimit.retryAfterMs);
+    }
+
     let actor:
       | {
           id: string;
@@ -67,6 +100,14 @@ export async function GET(request: Request) {
         historyAccessRevision: session.historyAccessRevision,
       };
     }
+    const userLimit = rateLimit(`live-poll:fp:user:${actor.id}`, {
+      max: FP_MAX_PER_USER,
+      windowMs: FP_WINDOW_MS,
+    });
+    if (!userLimit.ok) {
+      return throttledFingerprintResponse(userLimit.retryAfterMs);
+    }
+
     const { searchParams } = new URL(request.url);
     const roleParam = searchParams.get("role");
     if (roleParam !== "tutor" && roleParam !== "tutee") {

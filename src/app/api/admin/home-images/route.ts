@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 
+import { trustedClientIp } from "~/server/auth/client-ip";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { db } from "~/server/db";
@@ -12,11 +13,19 @@ import {
   isActiveDirectUploadHomeEditor,
   isAllowedImageType,
 } from "~/server/home/images";
+import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 import { safeErrorMeta } from "~/server/transactions";
 
 /** Allow a small amount of multipart/form-data framing overhead above MAX_IMAGE_BYTES. */
 const MAX_MULTIPART_BYTES = MAX_IMAGE_BYTES + 64 * 1024;
+const HOME_UPLOAD_WINDOW_MS = 15 * 60_000;
+const HOME_UPLOAD_MAX_PER_IP = 60;
+const HOME_UPLOAD_MAX_PER_USER = 30;
+const noStoreHeaders = {
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+};
 
 class HomeUploadForbiddenError extends Error {
   constructor() {
@@ -42,13 +51,58 @@ export async function POST(req: NextRequest) {
       );
     }
     if (req.headers.get("origin") !== expectedOrigin) {
-      return NextResponse.json({ error: "forbidden" }, { status: 403 });
+      return NextResponse.json(
+        { error: "forbidden" },
+        { status: 403, headers: noStoreHeaders },
+      );
+    }
+
+    const ip = trustedClientIp(req.headers);
+    const ipLimit = rateLimit(`home-images:ip:${ip}`, {
+      max: HOME_UPLOAD_MAX_PER_IP,
+      windowMs: HOME_UPLOAD_WINDOW_MS,
+    });
+    if (!ipLimit.ok) {
+      return NextResponse.json(
+        { error: "too many requests" },
+        {
+          status: 429,
+          headers: {
+            ...noStoreHeaders,
+            "Retry-After": String(
+              Math.max(1, Math.ceil(ipLimit.retryAfterMs / 1000)),
+            ),
+          },
+        },
+      );
     }
 
     try {
       const editor = await authorizeHomeEditor();
       if (!editor.ok || !editor.canDirectUpload || !editor.userId) {
-        return NextResponse.json({ error: "forbidden" }, { status: 403 });
+        return NextResponse.json(
+          { error: "forbidden" },
+          { status: 403, headers: noStoreHeaders },
+        );
+      }
+
+      const userLimit = rateLimit(`home-images:user:${editor.userId}`, {
+        max: HOME_UPLOAD_MAX_PER_USER,
+        windowMs: HOME_UPLOAD_WINDOW_MS,
+      });
+      if (!userLimit.ok) {
+        return NextResponse.json(
+          { error: "too many requests" },
+          {
+            status: 429,
+            headers: {
+              ...noStoreHeaders,
+              "Retry-After": String(
+                Math.max(1, Math.ceil(userLimit.retryAfterMs / 1000)),
+              ),
+            },
+          },
+        );
       }
 
       const contentLengthRaw = req.headers.get("content-length");
@@ -205,13 +259,16 @@ export async function POST(req: NextRequest) {
         return created;
       });
 
-      return NextResponse.json({
-        id: image.id,
-        url: `/api/images/${encodeURIComponent(image.id)}`,
-        alt: image.alt,
-        byteSize: image.byteSize,
-        createdAt: image.createdAt.toISOString(),
-      });
+      return NextResponse.json(
+        {
+          id: image.id,
+          url: `/api/images/${encodeURIComponent(image.id)}`,
+          alt: image.alt,
+          byteSize: image.byteSize,
+          createdAt: image.createdAt.toISOString(),
+        },
+        { headers: noStoreHeaders },
+      );
     } catch (error) {
       if (error instanceof HomeUploadForbiddenError) {
         return NextResponse.json({ error: "forbidden" }, { status: 403 });
