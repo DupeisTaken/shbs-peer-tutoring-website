@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   owner: vi.fn(),
   redeem: vi.fn(),
   cookie: vi.fn(),
+  cookieGet: vi.fn(),
   headers: new Headers(),
 }));
 vi.mock("~/server/auth", () => ({
@@ -16,7 +17,7 @@ vi.mock("~/server/auth", () => ({
 }));
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("next/headers", () => ({
-  cookies: async () => ({ set: state.cookie }),
+  cookies: async () => ({ set: state.cookie, get: state.cookieGet }),
   headers: async () => state.headers,
 }));
 vi.mock("~/server/auth/account-invitations", () => ({
@@ -24,7 +25,11 @@ vi.mock("~/server/auth/account-invitations", () => ({
   invitationEmailOwner: state.owner,
   redeemAccountInvitation: state.redeem,
 }));
-import { invitationSignIn, rememberInvitation } from "./actions";
+import {
+  invitationSignIn,
+  rememberInvitation,
+  resolveRememberedInvitation,
+} from "./actions";
 const input = { invitationId: "recipient-invitation", proof: "a".repeat(64) };
 
 it("scopes server-validated HttpOnly proof to the canonical account page", async () => {
@@ -45,6 +50,32 @@ it("scopes server-validated HttpOnly proof to the canonical account page", async
   state.inspect.mockRejectedValueOnce(Error("invalid proof"));
   await expect(rememberInvitation(handoff)).rejects.toThrow("invalid proof");
   expect(state.cookie).not.toHaveBeenCalled();
+});
+
+it("recovers only a server-validated HttpOnly handoff cookie for manual code entry", async () => {
+  const proof = "b".repeat(64);
+  state.cookieGet.mockReturnValueOnce({ value: proof });
+  await expect(resolveRememberedInvitation("receipt123")).resolves.toBe(proof);
+  expect(state.cookieGet).toHaveBeenCalledWith("invitation-receipt123");
+  expect(state.inspect).toHaveBeenCalledWith(
+    {},
+    {
+      invitationId: "receipt123",
+      proof,
+    },
+  );
+
+  state.cookieGet.mockReturnValueOnce(undefined);
+  await expect(resolveRememberedInvitation("receipt123")).resolves.toBeNull();
+
+  state.cookieGet.mockReturnValueOnce({ value: "not-hex" });
+  await expect(resolveRememberedInvitation("receipt123")).resolves.toBeNull();
+
+  state.cookieGet.mockReturnValueOnce({ value: proof });
+  state.inspect.mockRejectedValueOnce(Error("expired"));
+  await expect(resolveRememberedInvitation("receipt123")).resolves.toBeNull();
+
+  await expect(resolveRememberedInvitation("bad/id")).resolves.toBeNull();
 });
 beforeEach(() => {
   vi.clearAllMocks();
@@ -99,7 +130,9 @@ it("rate-limits rememberInvitation and invitationSignIn before touching inspectA
     await rememberInvitation(handoff);
   }
   state.inspect.mockClear();
-  await expect(rememberInvitation(handoff)).rejects.toThrow(/Too many attempts/);
+  await expect(rememberInvitation(handoff)).rejects.toThrow(
+    /Too many attempts/,
+  );
   expect(state.inspect).not.toHaveBeenCalled();
 
   for (let i = 0; i < 20; i++) {
@@ -138,7 +171,9 @@ it("rate-limits rememberInvitation and invitationSignIn before touching inspectA
     await rememberInvitation(handoff);
   }
   state.inspect.mockClear();
-  await expect(rememberInvitation(handoff)).rejects.toThrow(/Too many attempts/);
+  await expect(rememberInvitation(handoff)).rejects.toThrow(
+    /Too many attempts/,
+  );
   expect(state.inspect).not.toHaveBeenCalled();
 
   for (let i = 0; i < 20; i++) {
@@ -191,7 +226,9 @@ it("rate-limits rememberInvitation and invitationSignIn before touching inspectA
     await rememberInvitation(handoff);
   }
   state.inspect.mockClear();
-  await expect(rememberInvitation(handoff)).rejects.toThrow(/Too many attempts/);
+  await expect(rememberInvitation(handoff)).rejects.toThrow(
+    /Too many attempts/,
+  );
   expect(state.inspect).not.toHaveBeenCalled();
 
   for (let i = 0; i < 20; i++) {

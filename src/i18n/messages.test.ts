@@ -133,6 +133,9 @@ describe("UI recovery and persistent field labels", () => {
     "workflow.requestFilter.unverified",
     "workflow.requestFilter.invalid",
     "workflow.requestFilter.all",
+    "accountInvitation.setupPageTitle",
+    "accountInvitation.backupCodeHelp",
+    "accountInvitation.backupCodeModalHelp",
   ];
   function messageAt(messages: unknown, path: string): unknown {
     let value = messages;
@@ -638,7 +641,9 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
     }
     expect(en.admin.tuteeRequests.kind.VOLUNTARY).toBe("Withdrawal");
     expect(en.admin.tuteeRequests.removedHeading).toBe("Removed & Withdrawn");
-    expect(en.admin.tuteeRequests.removedOptOut).toBe("Withdrawn (via {tutor})");
+    expect(en.admin.tuteeRequests.removedOptOut).toBe(
+      "Withdrawn (via {tutor})",
+    );
     for (const locale of LOCALES) {
       const m = bundledMessages[locale];
       expect(m.auth.twoFactor.resend.trim()).not.toBe("");
@@ -741,9 +746,10 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     for (const locale of LOCALES) {
       const m = bundledMessages[locale] as unknown as Record<string, unknown>;
       for (const [navKey, headingKey] of navToHeadingPairs) {
-        expect(readKey(m, navKey), `${locale}: ${navKey} === ${headingKey}`).toBe(
-          readKey(m, headingKey),
-        );
+        expect(
+          readKey(m, navKey),
+          `${locale}: ${navKey} === ${headingKey}`,
+        ).toBe(readKey(m, headingKey));
       }
       expect(readKey(m, "admin.nav.links.history")).toBeUndefined();
     }
@@ -809,9 +815,7 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
       expect(t("profileCompletion.progress", { ready: 1, total: 3 })).toContain(
         "1",
       );
-      expect(
-        t("profileCompletion.slotsSelected", { count: 2 }),
-      ).toContain("2");
+      expect(t("profileCompletion.slotsSelected", { count: 2 })).toContain("2");
       expect(
         t("profileCompletion.previousAcademics", {
           grade: 10,
@@ -847,7 +851,9 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     expect(en.public.policy.done).toBe("I've read this");
     for (const locale of LOCALES) {
       const m = bundledMessages[locale];
-      expect(m.admin.tutorRequests.cooldownDone).toBe(m.admin.crew.cooldownDone);
+      expect(m.admin.tutorRequests.cooldownDone).toBe(
+        m.admin.crew.cooldownDone,
+      );
       for (const value of [
         m.assignmentQualification.unqualified,
         m.scheduledRefresh.statusReady,

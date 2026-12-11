@@ -73,17 +73,26 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it.each(["en", "zh"] as const)(
-  "keeps the %s account-review action reachable after closing a tutee receipt",
+  "keeps the %s account-review action directly reachable on a tutee receipt and locks it during email send",
   async (locale) => {
     const messages = locale === "en" ? en : zh;
     const { rerender } = render(view(locale, true));
-    expect(
-      screen.getByRole("dialog", { name: messages.survey.reviewTitle }),
-    ).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(messages.survey.reviewHelp)).toBeTruthy();
     const link = await screen.findByRole("link", {
       name: messages.survey.stepReview,
     });
     const href = link.getAttribute("href");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.accountInvitation.backupCodeHelp,
+      }),
+    );
+    expect(
+      screen.getByRole("dialog", {
+        name: messages.accountInvitation.pageTitle,
+      }),
+    ).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", { name: messages.accountInvitation.close }),
     );
@@ -93,7 +102,6 @@ it.each(["en", "zh"] as const)(
         .getByRole("link", { name: messages.survey.stepReview })
         .getAttribute("href"),
     ).toBe(href);
-    expect(screen.getByText(messages.survey.reviewHelp)).toBeTruthy();
     state.pending = true;
     rerender(view(locale, true));
     expect(
@@ -113,6 +121,9 @@ it("admits one email write per click burst and allows retry after failure", asyn
   await screen.findByRole("link", {
     name: en.accountInvitation.continueSignup,
   });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.accountInvitation.backupCodeHelp }),
+  );
   const send = screen.getByRole("button", {
     name: en.accountInvitation.emailCode,
   });
@@ -128,11 +139,12 @@ it("admits one email write per click burst and allows retry after failure", asyn
 });
 
 it.each(["en", "zh"] as const)(
-  "shows a retained %s popup with optional delivery and a code-only URL",
+  "renders %s inline confirmation first and opens a dedicated backup code modal on demand",
   async (locale) => {
     const t = (locale === "en" ? en : zh).accountInvitation;
     render(view(locale));
-    expect(screen.getByRole("dialog", { name: t.receiptTitle })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: t.receiptTitle })).toBeTruthy();
     const link = await screen.findByRole("link", { name: t.continueSignup });
     expect(link.getAttribute("href")).toBe(
       "/register?invitation=receipt123&code=AB3D7",
@@ -143,6 +155,13 @@ it.each(["en", "zh"] as const)(
       invitationId: invitation.invitationId,
       proof: invitation.proof,
     });
+    const backupTrigger = screen.getByRole("button", {
+      name: t.backupCodeHelp,
+    });
+    fireEvent.click(backupTrigger);
+    expect(screen.getByRole("dialog", { name: t.pageTitle })).toBeTruthy();
+    expect(screen.getByText(t.backupCodeModalHelp)).toBeTruthy();
+    expect(screen.getByText(invitation.code)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t.copyCode }));
     await screen.findByRole("button", { name: t.copied });
     fireEvent.click(screen.getByRole("button", { name: t.emailCode }));
@@ -153,25 +172,22 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(screen.getByRole("button", { name: t.close }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(
-      screen
-        .getByRole("link", { name: t.continueSignup })
-        .getAttribute("href"),
+      screen.getByRole("link", { name: t.continueSignup }).getAttribute("href"),
     ).toBe("/register?invitation=receipt123&code=AB3D7");
-    await waitFor(() =>
-      expect(document.activeElement).toBe(
-        screen.getByRole("button", { name: t.showCode }),
-      ),
-    );
-    fireEvent.click(screen.getByRole("button", { name: t.showCode }));
+    await waitFor(() => expect(document.activeElement).toBe(backupTrigger));
+    fireEvent.click(backupTrigger);
     expect(screen.getByText(invitation.code)).toBeTruthy();
   },
 );
 
-it("keeps the receipt after failed email and prevents leaving during a pending write", async () => {
+it("keeps the backup code modal after failed email and prevents closing or leaving during a pending write", async () => {
   const { rerender } = render(view());
   await screen.findByRole("link", {
     name: en.accountInvitation.continueSignup,
   });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.accountInvitation.backupCodeHelp }),
+  );
   state.pending = true;
   rerender(view());
   expect(
@@ -190,7 +206,7 @@ it("keeps the receipt after failed email and prevents leaving during a pending w
   ).toBeTruthy();
 });
 
-it("offers manual-verification recovery when the browser handoff fails", async () => {
+it("auto-opens the backup code modal with manual-verification recovery when the browser handoff fails", async () => {
   state.remember.mockRejectedValueOnce(Error("offline"));
   render(view());
   await waitFor(() =>
@@ -198,6 +214,10 @@ it("offers manual-verification recovery when the browser handoff fails", async (
       en.accountInvitation.handoffRecovery,
     ),
   );
+  expect(
+    screen.getByRole("dialog", { name: en.accountInvitation.pageTitle }),
+  ).toBeTruthy();
+  expect(screen.getByText(invitation.code)).toBeTruthy();
   expect(
     screen.getByRole("link", { name: en.accountInvitation.continueSignup }),
   ).toBeTruthy();
