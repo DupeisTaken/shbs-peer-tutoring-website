@@ -101,6 +101,7 @@ export function PersonNameFields({
   showHidden = false,
   preserveLegacyRequiredFields = false,
   disabled = false,
+  readOnly = false,
   showValidation = false,
 }: {
   value: PersonNameDraft;
@@ -115,6 +116,8 @@ export function PersonNameFields({
    * promotion readiness is checked separately. Other editors keep their policy. */
   preserveLegacyRequiredFields?: boolean;
   disabled?: boolean;
+  /** Keep configured fields visible and marked required/optional while locking account-prefilled values. */
+  readOnly?: boolean;
   /** Reveal missing-required and Latin-format highlights immediately after a submit attempt. */
   showValidation?: boolean;
 }) {
@@ -129,6 +132,7 @@ export function PersonNameFields({
   return (
     <div className="grid min-w-0 gap-4 sm:grid-cols-2">
       {legacyName &&
+        !readOnly &&
         !value.firstName &&
         (showHidden ||
           (["firstName", "lastName", "preferredName"] as const).every(
@@ -145,8 +149,9 @@ export function PersonNameFields({
             (preserveLegacyRequiredFields && key !== "alternativeNames"))) &&
           (states[key] === "required" ||
             (key === "lastName" && requireLastName));
-        const missingRequired = required && !value[key].trim();
+        const missingRequired = !readOnly && required && !value[key].trim();
         const invalidLatin =
+          !readOnly &&
           key !== "alternativeNames" &&
           !!value[key].trim() &&
           value[key].trim() !== originalValue?.[key].trim() &&
@@ -187,6 +192,7 @@ export function PersonNameFields({
               className="input min-h-11 w-full lg:min-h-10"
               value={value[key]}
               disabled={disabled}
+              readOnly={readOnly}
               required={required}
               maxLength={key === "alternativeNames" ? 200 : 100}
               autoComplete={
