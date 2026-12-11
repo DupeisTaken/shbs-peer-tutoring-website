@@ -23,12 +23,12 @@ async function state(tx: TransactionDb, id: string) {
 }
 function localChange(change: CheckpointJournalChange, sourceId: string, tuteeId: string | null) {
   const key = change.recordKey && typeof change.recordKey === "object" && !Array.isArray(change.recordKey) ? change.recordKey : {};
-  if (key.id === sourceId && fieldsOnly(change, "StudentSurvey", ["currentPayload", "currentVersion", "editedAt", "state", "resolvedAt", "firstAssignedAt", "verificationDueAt", "confirmedAt", "publicSignupEmailConfirmedAt", "tokenHash", "verificationAttempts", "emailCodeVersion", "expiresAt", "lastLinkSentAt", "invalidReason", "invalidatedAt", "invalidatedById", "invalidatedByName", "invalidityVersion"])) return true;
+  if (key.id === sourceId && fieldsOnly(change, "StudentSurvey", ["currentPayload", "currentVersion", "editedAt", "priorityAt", "state", "resolvedAt", "firstAssignedAt", "verificationDueAt", "confirmedAt", "publicSignupEmailConfirmedAt", "tokenHash", "verificationAttempts", "emailCodeVersion", "expiresAt", "lastLinkSentAt", "invalidReason", "invalidatedAt", "invalidatedById", "invalidatedByName", "invalidityVersion"])) return true;
   if (change.entity === "StudentSignupRevision" && change.operation === "INSERT" && key.surveyId === sourceId) return true;
   if (key.id === tuteeId && fieldsOnly(change, "Tutee", ["phone", "preferredContact", "firstChoiceId", "secondChoiceId", "updatedAt"])) return true;
   if (change.entity === "TuteeAvailability" && key.tuteeId === tuteeId && ["INSERT", "DELETE"].includes(change.operation)) return true;
   if (change.entity === "StudentRequestReview" && key.surveyId === sourceId && change.operation === "INSERT") return true;
-  if (fieldsOnly(change, "StudentRequestReview", ["state", "resolvedAt", "resolvedByUserId"]) && key.surveyId === sourceId) return true;
+  if (fieldsOnly(change, "StudentRequestReview", ["state", "resolvedAt", "resolvedByUserId", "subjectId", "reopenEligibleAt", "reopenedAt"]) && key.surveyId === sourceId) return true;
   if (change.entity === "StudentQuarterBlock" && change.operation === "INSERT" && key.surveyId === sourceId) return true;
   return false;
 }

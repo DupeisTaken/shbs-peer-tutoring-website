@@ -54,6 +54,15 @@ import {
   studentScheduleDetail,
   stampStudentAssignment,
 } from "./student-request-state";
+import { droppedSignupSubjects } from "./student-signup-state";
+import { recordDomainAudit } from "./audit/evidence";
+import {
+  SUBJECT_DROP_COOLDOWN_DAYS,
+  canReopenSubjectDrop,
+  canRequestSubjectDrop,
+  computeSubjectDropReopenEligibleAt,
+  isActiveSubjectDrop,
+} from "~/lib/subject-drop";
 
 function fail(message: string): never {
   throw new TRPCError({ code: "PRECONDITION_FAILED", message });
@@ -62,6 +71,8 @@ export const actionNames = [
   "RECALL",
   "ABORT",
   "SURVEY_ABORT",
+  "SUBJECT_DROP",
+  "SUBJECT_REOPEN",
   "SCHEDULE",
   "APPROVE",
   "DENY",
@@ -349,6 +360,12 @@ export async function assignStudentRequest(
     const input = surveyInput.parse(currentStudentSignupPayload(row));
     if (![input.firstChoiceId, input.secondChoiceId].includes(subjectId))
       fail("Choose a subject requested in this survey.");
+    const dropped = await droppedSignupSubjects(tx, row.id, [
+      input.firstChoiceId,
+      input.secondChoiceId,
+    ]);
+    if (dropped.subjectIds.includes(subjectId))
+      fail("This subject was dropped by the tutee and is locked until reopened.");
     const subject = await tx.subject.findUnique({ where: { id: subjectId } });
     const tutor = await tx.tutor.findUnique({ where: { id: tutorId } });
     if (!subject?.active || tutor?.status !== "ACTIVE")
@@ -648,6 +665,246 @@ export function studentAbortReceipt(
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, `student-abort:${ticket}`);
     return readStudentAbortReceipt(tx, userId, id, reasonHash, ticket);
+  });
+}
+
+/**
+ * Request to drop a single assigned subject while keeping participation in another subject.
+ * Requires staff review. Upon approval, the dropped subject stays locked on signup answers
+ * for SUBJECT_DROP_COOLDOWN_DAYS; reopening after cooldown resets queue priority.
+ */
+export async function applySubjectDrop(
+  db: DomainDb,
+  userId: string,
+  id: string,
+  pairingId: string,
+  reason: string,
+  ticket: string,
+) {
+  await expireStudentRequests(db);
+  return inTransaction(db, async (tx) => {
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    await lockCatalogue(tx);
+    const row = await ownedRequest(tx, userId, id);
+    await requireSchoolParticipation(tx, userId);
+    await consumeStudentAction(
+      tx,
+      ticket,
+      userId,
+      "SUBJECT_DROP",
+      `${id}:${pairingId}`,
+    );
+    const assignments = await studentRequestExecutionAssignments(tx, row);
+    const member = assignments.find((assignment) => assignment.pairingId === pairingId);
+    if (!member) fail("That subject assignment is no longer active.");
+    const pairing = await tx.pairing.findUnique({
+      where: { id: pairingId },
+      select: {
+        id: true,
+        subject: true,
+        tutor: { select: { englishName: true } },
+      },
+    });
+    if (!pairing) fail("That subject assignment is no longer active.");
+    const input = surveyInput.parse(currentStudentSignupPayload(row));
+    const choiceIds = [input.firstChoiceId, input.secondChoiceId].filter(
+      (value): value is string => typeof value === "string" && value.length > 0,
+    );
+    const choiceSubjects = await tx.subject.findMany({
+      where: { id: { in: choiceIds } },
+      select: { id: true, name: true },
+    });
+    const matchedSubject = choiceSubjects.find(
+      (subject) => subject.name === pairing.subject,
+    );
+    if (!matchedSubject)
+      fail("That assignment does not match one of your current requested subjects.");
+    if (
+      await tx.studentRequestReview.count({
+        where: { surveyId: id, kind: "STUDENT_ABORT", state: "PENDING" },
+      })
+    )
+      fail("A whole-period withdrawal request is already awaiting review.");
+    if (
+      await tx.studentRequestReview.count({
+        where: {
+          surveyId: id,
+          kind: "SUBJECT_DROP",
+          state: "PENDING",
+          OR: [{ pairingId }, { subjectId: matchedSubject.id }],
+        },
+      })
+    )
+      fail("A drop request for this subject is already awaiting review.");
+    const dropped = await droppedSignupSubjects(tx, row.id, choiceIds);
+    if (!canRequestSubjectDrop(choiceIds, matchedSubject.id, dropped.subjectIds))
+      fail(
+        "This is your only remaining subject. Use whole-period withdrawal instead.",
+      );
+    const review = await tx.studentRequestReview.create({
+      data: {
+        surveyId: id,
+        kind: "SUBJECT_DROP",
+        pairingId,
+        subjectId: matchedSubject.id,
+        requestedByUserId: userId,
+        reason: reason.trim(),
+      },
+    });
+    const name = input.englishName || "Tutee";
+    await notifyRequest(
+      tx,
+      row,
+      "student_subject_drop_pending",
+      {
+        en: `${name} requested to drop ${pairing.subject} (Tutor ${pairing.tutor.englishName}) while keeping other subjects. Participation continues until management approves.`,
+        zh: `${name} 申请退出 ${pairing.subject}（辅导伙伴 ${pairing.tutor.englishName}），保留其他科目。管理审批前辅导继续有效。`,
+      },
+      pairingId,
+      { entity: "StudentRequestReview", recordId: review.id },
+    );
+    return { ok: true, reviewId: review.id };
+  });
+}
+
+/**
+ * Reopen a previously dropped subject after its cooldown has elapsed.
+ * Unlocks the subject for matching and resets effective queue priority to `now`
+ * while preserving original immutable `submittedAt` evidence.
+ */
+export async function reopenDroppedSubject(
+  db: DomainDb,
+  userId: string,
+  id: string,
+  reviewId: string,
+  ticket: string,
+) {
+  await expireStudentRequests(db);
+  return inTransaction(db, async (tx) => {
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    const { withAutomaticRecoveryCheckpoint, resolveCheckpointProfileLockIds } =
+      await import("~/server/recovery/checkpoint");
+    const prelockedIds = await resolveCheckpointProfileLockIds(
+      tx,
+      "STUDENT_WORKFLOW",
+      id,
+      undefined,
+      userId,
+    );
+    for (const targetId of prelockedIds) {
+      await lockEntity(tx, `account-profile:${targetId}`);
+    }
+    const targetSet = new Set(prelockedIds);
+    const rowLockIds = [...new Set([...prelockedIds, userId])].sort();
+    for (const lockUserId of rowLockIds) {
+      if (targetSet.has(lockUserId)) {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${lockUserId} FOR UPDATE`;
+      } else {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${lockUserId} FOR SHARE`;
+      }
+    }
+    return withAutomaticRecoveryCheckpoint(
+      tx,
+      { adapter: "STUDENT_WORKFLOW", sourceId: id },
+      { id: userId },
+      async () => {
+        const row = await ownedRequest(tx, userId, id);
+        await requireSchoolParticipation(tx, userId);
+        await consumeStudentAction(
+          tx,
+          ticket,
+          userId,
+          "SUBJECT_REOPEN",
+          `${id}:${reviewId}`,
+        );
+        const review = await tx.studentRequestReview.findUnique({
+          where: { id: reviewId },
+        });
+        if (
+          review?.surveyId !== id ||
+          review.kind !== "SUBJECT_DROP" ||
+          review.state !== "APPROVED" ||
+          !review.subjectId
+        )
+          fail("No dropped subject record was found to reopen.");
+        if (review.reopenedAt) fail("This subject has already been reopened.");
+        const now = new Date();
+        if (!canReopenSubjectDrop(review, now))
+          fail("This subject cannot be reopened until the cooldown period ends.");
+        if (
+          await tx.studentRequestReview.count({
+            where: { surveyId: id, kind: "STUDENT_ABORT", state: "PENDING" },
+          })
+        )
+          fail("Cannot reopen a subject while a whole-period withdrawal is pending.");
+        const input = surveyInput.parse(currentStudentSignupPayload(row));
+        if (![input.firstChoiceId, input.secondChoiceId].includes(review.subjectId))
+          fail("This subject is no longer on your current signup request.");
+        const subject = await tx.subject.findUnique({
+          where: { id: review.subjectId },
+          select: { id: true, name: true, active: true },
+        });
+        if (!subject?.active)
+          fail("This subject is no longer active in the current program.");
+        const assignments = await studentRequestExecutionAssignments(tx, row);
+        const currentPairings = assignments.length
+          ? await tx.pairing.findMany({
+              where: { id: { in: assignments.map((a) => a.pairingId) } },
+              select: { subject: true },
+            })
+          : [];
+        if (currentPairings.some((pairing) => pairing.subject === subject.name))
+          fail("This subject is already assigned.");
+        const claimed = await tx.studentRequestReview.updateMany({
+          where: {
+            id: reviewId,
+            surveyId: id,
+            kind: "SUBJECT_DROP",
+            state: "APPROVED",
+            reopenedAt: null,
+          },
+          data: { reopenedAt: now },
+        });
+        if (claimed.count !== 1)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This subject was already reopened.",
+          });
+        await tx.studentSurvey.update({
+          where: { id },
+          data: { priorityAt: now },
+        });
+        await recordDomainAudit(tx, {
+          operation: "studentWorkflow.reopenDroppedSubject",
+          entity: "StudentSurvey",
+          entityId: id,
+          action: "Reopened dropped subject and reset queue priority",
+          before: { priorityAt: row.priorityAt, reviewId, reopenedAt: null },
+          after: { priorityAt: now, reviewId, reopenedAt: now },
+          effects: {
+            subjectId: subject.id,
+            priorityReset: true,
+          },
+        });
+        const name = input.englishName || "Tutee";
+        await notifyRequest(
+          tx,
+          row,
+          "student_subject_reopened",
+          {
+            en: `${name} reopened ${subject.name} for matching after the cooldown. Matching priority was reset to now.`,
+            zh: `${name} 在冷却期后重新开启了 ${subject.name} 的匹配，匹配优先级已重置为当前时间。`,
+          },
+          undefined,
+          { entity: "StudentRequestReview", recordId: reviewId },
+        );
+        return { ok: true, priorityAt: now };
+      },
+      { prelockedProfiles: true },
+    );
   });
 }
 
@@ -999,6 +1256,8 @@ export async function resolveStudentReview(
           });
           if (review.state !== "PENDING")
             fail("This application has already been processed.");
+          if (review.kind === "SUBJECT_DROP")
+            fail("Single-subject drop reviews apply only to self-service signup requests.");
           await consumeStudentAction(
             tx,
             ticket,
@@ -1083,6 +1342,126 @@ export async function resolveStudentReview(
         );
         // Every decision, including a denial, is the exact source of its notices.
         // Journal it first; subsequent domain validation rolls back this transaction.
+        if (review.kind === "SUBJECT_DROP") {
+          const input = surveyInput.parse(currentStudentSignupPayload(row));
+          const name = input.englishName || "Tutee";
+          if (approve) {
+            const currentPairingId = review.pairingId
+              ? await executionPairingId(tx, review.pairingId)
+              : null;
+            const member = (
+              await studentRequestExecutionAssignments(tx, row)
+            ).find((assignment) => assignment.pairingId === currentPairingId);
+            if (!member)
+              fail(
+                "This assignment changed after the drop request was submitted. Decline this outdated application.",
+              );
+            const pairing = await tx.pairing.findUnique({
+              where: { id: member.pairingId },
+              select: {
+                subject: true,
+                tutor: { select: { englishName: true } },
+              },
+            });
+            if (!pairing)
+              fail(
+                "This assignment changed after the drop request was submitted. Decline this outdated application.",
+              );
+            const choiceIds = [input.firstChoiceId, input.secondChoiceId].filter(
+              (value): value is string => typeof value === "string" && value.length > 0,
+            );
+            let subjectId = review.subjectId;
+            if (!subjectId) {
+              const choiceSubjects = await tx.subject.findMany({
+                where: { id: { in: choiceIds } },
+                select: { id: true, name: true },
+              });
+              subjectId =
+                choiceSubjects.find((s) => s.name === pairing.subject)?.id ?? null;
+            }
+            const dropped = await droppedSignupSubjects(tx, row.id, choiceIds);
+            if (
+              !subjectId ||
+              !canRequestSubjectDrop(choiceIds, subjectId, dropped.subjectIds)
+            )
+              fail(
+                "This is the tutee's only remaining subject. Decline this drop request and review whole-period withdrawal instead.",
+              );
+            const now = new Date();
+            const reopenEligibleAt = computeSubjectDropReopenEligibleAt(now);
+            await tx.studentRequestReview.update({
+              where: { id },
+              data: {
+                state: "APPROVED",
+                resolvedAt: now,
+                resolvedByUserId: userId,
+                subjectId,
+                reopenEligibleAt,
+              },
+            });
+            await tx.studentRequestReview.updateMany({
+              where: {
+                surveyId: row.id,
+                pairingId: member.pairingId,
+                kind: "SCHEDULE_CONFLICT",
+                state: "PENDING",
+              },
+              data: {
+                state: "DENIED",
+                resolvedAt: now,
+                resolvedByUserId: userId,
+              },
+            });
+            await notifyRequest(
+              tx,
+              row,
+              "student_subject_drop_approved",
+              {
+                en: `${name} dropped ${pairing.subject} (Tutor ${pairing.tutor.englishName}). Other subjects remain active. Reopening is available after ${SUBJECT_DROP_COOLDOWN_DAYS} days and resets matching priority.`,
+                zh: `${name} 已退出 ${pairing.subject}（辅导伙伴 ${pairing.tutor.englishName}），其他科目继续有效。${SUBJECT_DROP_COOLDOWN_DAYS} 天冷却期后可重新开启，并将重置匹配优先级。`,
+              },
+              member.pairingId,
+              { entity: "StudentRequestReview", recordId: id },
+            );
+            await preserveHistoricalAcademics(tx, "TUTEE", member.tuteeId);
+            await releaseStudentRequestExecution(tx, row, {
+              pairingId: member.pairingId,
+              unassignedStatus: "PENDING",
+            });
+          } else {
+            await tx.studentRequestReview.update({
+              where: { id },
+              data: {
+                state: "DENIED",
+                resolvedAt: new Date(),
+                resolvedByUserId: userId,
+              },
+            });
+            const pairing = review.pairingId
+              ? await tx.pairing.findUnique({
+                  where: { id: review.pairingId },
+                  select: {
+                    subject: true,
+                    tutor: { select: { englishName: true } },
+                  },
+                })
+              : null;
+            await notifyRequest(
+              tx,
+              row,
+              "student_subject_drop_declined",
+              pairing
+                ? {
+                    en: `${name}'s request to drop ${pairing.subject} (Tutor ${pairing.tutor.englishName}) was declined. The assignment remains unchanged.`,
+                    zh: `${name} 退出 ${pairing.subject}（辅导伙伴 ${pairing.tutor.englishName}）的申请未通过，分配保持不变。`,
+                  }
+                : undefined,
+              review.pairingId,
+              { entity: "StudentRequestReview", recordId: id },
+            );
+          }
+          return { ok: true };
+        }
         await tx.studentRequestReview.update({
           where: { id },
           data: {
@@ -1350,6 +1729,7 @@ export async function studentRequestRows(
           contact: input.preferredContact,
           tuteeId: row.tuteeId,
           submittedAt: row.submittedAt,
+          priorityAt: row.priorityAt,
           state: row.state,
           confirmedAt: row.confirmedAt,
           editedAt: effectiveStudentSignupEditedAt(row),
@@ -1367,6 +1747,37 @@ export async function studentRequestRows(
                 name: "Unavailable / 已停用",
               },
           ),
+          droppedSubjects: (() => {
+            const choiceIds = new Set(
+              [input.firstChoiceId, input.secondChoiceId].filter(
+                (value): value is string => typeof value === "string" && value.length > 0,
+              ),
+            );
+            const seen = new Set<string>();
+            const list: Array<{
+              reviewId: string;
+              subjectId: string;
+              subjectName: string;
+              droppedAt: Date;
+              reopenEligibleAt: Date | null;
+            }> = [];
+            for (const r of row.reviews) {
+              if (!isActiveSubjectDrop(r) || !r.subjectId) continue;
+              if (!choiceIds.has(r.subjectId) || seen.has(r.subjectId)) continue;
+              seen.add(r.subjectId);
+              const matched = subjects.find((s) => s.id === r.subjectId);
+              const pairing = reviewPairings.find((p) => p.id === r.pairingId);
+              list.push({
+                reviewId: r.id,
+                subjectId: r.subjectId,
+                subjectName:
+                  matched?.name ?? pairing?.subject ?? "Unavailable / 已停用",
+                droppedAt: r.resolvedAt ?? r.createdAt,
+                reopenEligibleAt: r.reopenEligibleAt,
+              });
+            }
+            return list;
+          })(),
           slots: profile
             ? profile.availabilities.map((a) => a.slot)
             : slots.filter((s) => input.slotIds.includes(s.id)),
@@ -1375,16 +1786,27 @@ export async function studentRequestRows(
               .find((source) => source.id === row.id)
               ?.assignments.some((assignment) => assignment.pairingId === pairing.id),
           ),
-          reviews: row.reviews.map((r) => ({
-            id: r.id,
-            kind: r.kind,
-            reason: r.reason,
-            state: r.state,
-            createdAt: r.createdAt,
-            resolvedAt: r.resolvedAt,
-            pairingId: r.pairingId,
-            assignment: reviewPairings.find((p) => p.id === r.pairingId) ?? null,
-          })),
+          reviews: row.reviews.map((r) => {
+            const assignment =
+              reviewPairings.find((p) => p.id === r.pairingId) ?? null;
+            const subject = r.subjectId
+              ? subjects.find((s) => s.id === r.subjectId)
+              : null;
+            return {
+              id: r.id,
+              kind: r.kind,
+              reason: r.reason,
+              state: r.state,
+              createdAt: r.createdAt,
+              resolvedAt: r.resolvedAt,
+              pairingId: r.pairingId,
+              subjectId: r.subjectId,
+              subjectName: subject?.name ?? assignment?.subject ?? null,
+              reopenEligibleAt: r.reopenEligibleAt,
+              reopenedAt: r.reopenedAt,
+              assignment,
+            };
+          }),
         };
       });
     },
