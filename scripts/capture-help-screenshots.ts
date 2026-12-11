@@ -328,7 +328,7 @@ type PlaywrightPage = {
   evaluate: <T, A = undefined>(fn: (arg: A) => T, arg?: A) => Promise<T>;
   locator: (sel: string) => {
     first: () => {
-      boundingBox: () => Promise<{
+      boundingBox: (opts?: { timeout?: number }) => Promise<{
         x: number;
         y: number;
         width: number;
@@ -574,7 +574,7 @@ async function run() {
             });
             if (recipe.readySelector) {
               await page
-                .waitForSelector(recipe.readySelector, { timeout: 10_000 })
+                .waitForSelector(recipe.readySelector, { timeout: 4_000 })
                 .catch(() => undefined);
             }
 
@@ -598,7 +598,7 @@ async function run() {
                 const box = await page
                   .locator(selector)
                   .first()
-                  .boundingBox()
+                  .boundingBox({ timeout: 500 })
                   .catch(() => null);
                 if (box && box.width >= 40 && box.height >= 40) {
                   const pad = budget.cropPaddingPx;
@@ -639,7 +639,7 @@ async function run() {
               const box = await page
                 .locator(calloutDef.selector)
                 .first()
-                .boundingBox()
+                .boundingBox({ timeout: 500 })
                 .catch(() => null);
               if (box && box.width > 0 && box.height > 0) {
                 measuredCallouts.push({
@@ -665,7 +665,7 @@ async function run() {
                 const box = await page
                   .locator(fallbackSelector)
                   .first()
-                  .boundingBox()
+                  .boundingBox({ timeout: 500 })
                   .catch(() => null);
                 if (
                   box &&
