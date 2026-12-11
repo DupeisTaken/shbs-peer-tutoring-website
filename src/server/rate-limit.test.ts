@@ -91,6 +91,54 @@ describe("rateLimit", () => {
       "public-endpoints",
     );
     expect(resolveRateLimitNamespace("pwreset:user:u-1")).toBe("recovery");
+    expect(resolveRateLimitNamespace("auth-route:post:ip:192.0.2.1")).toBe(
+      "auth-boundary",
+    );
+    expect(resolveRateLimitNamespace("signin-invitation:id:inv-1")).toBe(
+      "auth-boundary",
+    );
+    expect(resolveRateLimitNamespace("register-action:signin:ip:192.0.2.1")).toBe(
+      "auth-boundary",
+    );
+    expect(resolveRateLimitNamespace("live-poll:sse:ip:192.0.2.1")).toBe(
+      "live-poll",
+    );
+    expect(resolveRateLimitNamespace("i18n-bundle:ip:192.0.2.1")).toBe("i18n");
+    expect(resolveRateLimitNamespace("locale-action:ip:192.0.2.1")).toBe(
+      "i18n",
+    );
+    expect(resolveRateLimitNamespace("home-images:user:u-1")).toBe(
+      "authenticated",
+    );
+    expect(resolveRateLimitNamespace("trpc-unauth:ip:192.0.2.1")).toBe(
+      "public-endpoints",
+    );
+  });
+
+  it("isolates live-poll, i18n, and auth-boundary floods from authenticated and signin namespaces", () => {
+    for (let i = 0; i < 10_000; i++) {
+      expect(
+        rateLimit(`live-poll:fp:ip:192.0.2.${i}`, { max: 10, windowMs: 60_000 })
+          .ok,
+      ).toBe(true);
+    }
+    expect(
+      rateLimit("live-poll:fp:ip:overflow", { max: 10, windowMs: 60_000 }).ok,
+    ).toBe(false);
+    expect(
+      rateLimit("i18n-bundle:ip:192.0.2.1", { max: 10, windowMs: 60_000 }).ok,
+    ).toBe(true);
+    expect(
+      rateLimit("auth-route:post:ip:192.0.2.1", { max: 10, windowMs: 60_000 })
+        .ok,
+    ).toBe(true);
+    expect(
+      rateLimit("signin:id:member@example.test", { max: 10, windowMs: 60_000 })
+        .ok,
+    ).toBe(true);
+    expect(
+      rateLimit("password-confirmation:u-1", { max: 10, windowMs: 60_000 }).ok,
+    ).toBe(true);
   });
 
   it("isolates session-calendar capacity floods from other public-endpoints", () => {

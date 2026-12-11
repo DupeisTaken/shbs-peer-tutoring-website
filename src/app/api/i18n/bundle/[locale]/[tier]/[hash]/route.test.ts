@@ -1,8 +1,22 @@
-import { describe, expect, it } from "vitest";
-import { getCompiledClientI18nBundle } from "~/server/i18n/client-bundle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  compiledClientI18nCacheSizeForTest,
+  getCompiledClientI18nBundle,
+  resetCompiledClientI18nCacheForTest,
+} from "~/server/i18n/client-bundle";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { GET } from "./route";
 
 describe("GET /api/i18n/bundle/[locale]/[tier]/[hash]", () => {
+  beforeEach(() => {
+    resetRateLimitsForTest();
+    resetCompiledClientI18nCacheForTest();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetRateLimitsForTest();
+  });
   it("serves immutable content-hashed JS for matching hashes and no-store fallback on rolling-deploy mismatch", async () => {
     const compiled = await getCompiledClientI18nBundle("en", "signed-in");
     expect(compiled.hash).toMatch(/^[a-f0-9]{16}$/);
@@ -101,5 +115,98 @@ describe("GET /api/i18n/bundle/[locale]/[tier]/[hash]", () => {
       "private, max-age=31536000, immutable",
     );
     expect(adminRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(adminRes.headers.get("cross-origin-resource-policy")).toBe(
+      "same-origin",
+    );
+  });
+
+  it("rejects unknown locale slugs with 404 without growing the in-memory bundle cache", async () => {
+    vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+    const sizeBefore = compiledClientI18nCacheSizeForTest();
+    for (let i = 0; i < 40; i++) {
+      const slug = `evil_${i}`;
+      const res = await GET(
+        new Request(
+          `http://localhost/api/i18n/bundle/${slug}/admin/0000000000000000.js`,
+          { headers: { "x-signup-client-ip": "192.0.2.95" } },
+        ),
+        {
+          params: Promise.resolve({
+            locale: slug,
+            tier: "admin",
+            hash: "0000000000000000.js",
+          }),
+        },
+      );
+      expect(res.status).toBe(404);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+    expect(compiledClientI18nCacheSizeForTest()).toBe(sizeBefore);
+  });
+
+  it("rate-limits hash-miss fallback amplification and per-IP bundle floods with 429", async () => {
+    vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+    for (let i = 0; i < 30; i++) {
+      const res = await GET(
+        new Request(
+          "http://localhost/api/i18n/bundle/en/public/0000000000000000.js",
+          { headers: { "x-signup-client-ip": "192.0.2.96" } },
+        ),
+        {
+          params: Promise.resolve({
+            locale: "en",
+            tier: "public",
+            hash: "0000000000000000.js",
+          }),
+        },
+      );
+      expect(res.status).toBe(200);
+    }
+    const missBlocked = await GET(
+      new Request(
+        "http://localhost/api/i18n/bundle/en/public/0000000000000000.js",
+        { headers: { "x-signup-client-ip": "192.0.2.96" } },
+      ),
+      {
+        params: Promise.resolve({
+          locale: "en",
+          tier: "public",
+          hash: "0000000000000000.js",
+        }),
+      },
+    );
+    expect(missBlocked.status).toBe(429);
+    expect(missBlocked.headers.get("retry-after")).toBeTruthy();
+
+    // Valid exact-hash requests still have their own per-IP cap (120/min).
+    const compiled = await getCompiledClientI18nBundle("en", "public");
+    for (let i = 0; i < 120; i++) {
+      const res = await GET(
+        new Request(`http://localhost${compiled.scriptUrl}`, {
+          headers: { "x-signup-client-ip": "192.0.2.97" },
+        }),
+        {
+          params: Promise.resolve({
+            locale: "en",
+            tier: "public",
+            hash: `${compiled.hash}.js`,
+          }),
+        },
+      );
+      expect(res.status).toBe(200);
+    }
+    const ipBlocked = await GET(
+      new Request(`http://localhost${compiled.scriptUrl}`, {
+        headers: { "x-signup-client-ip": "192.0.2.97" },
+      }),
+      {
+        params: Promise.resolve({
+          locale: "en",
+          tier: "public",
+          hash: `${compiled.hash}.js`,
+        }),
+      },
+    );
+    expect(ipBlocked.status).toBe(429);
   });
 });

@@ -20,7 +20,7 @@ assert.equal(
   "Supply the origin, without an application path",
 );
 
-const EXPECTED_REPORT_ONLY_CSP_DIRECTIVES = [
+const EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self' https://o.alicdn.com",
   "style-src 'self' 'unsafe-inline'",
@@ -28,8 +28,17 @@ const EXPECTED_REPORT_ONLY_CSP_DIRECTIVES = [
   "font-src 'self'",
   "connect-src 'self'",
   "frame-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
   "form-action 'self'",
+  "frame-ancestors 'none'",
+  "upgrade-insecure-requests",
 ];
+
+const NONCE_SCRIPT_SRC_RE =
+  /^script-src 'self' 'nonce-[A-Za-z0-9+/=]{24}' 'strict-dynamic' https:\/\/o\.alicdn\.com$/;
+
+const STATIC_FALLBACK_ROUTES = new Set(["/icon.png"]);
 
 const routes = [
   "/",
@@ -68,26 +77,48 @@ for (const route of routes) {
       if (route !== "/__security_header_missing_page__")
         assert.notEqual(response.status, 404);
       const h = response.headers;
-      assert.equal(h.get("strict-transport-security"), "max-age=86400");
+      assert.equal(h.get("strict-transport-security"), "max-age=31536000");
       assert.equal(h.get("x-content-type-options"), "nosniff");
       assert.equal(h.get("referrer-policy"), "strict-origin-when-cross-origin");
       assert.equal(h.get("x-frame-options"), "DENY");
       assert.equal(
-        h.get("content-security-policy"),
-        "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'",
+        h.get("permissions-policy"),
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
       );
-      const observation = h.get("content-security-policy-report-only");
-      assert.ok(observation);
-      const observedDirectives = observation
+      assert.equal(h.get("cross-origin-opener-policy"), "same-origin");
+      assert.equal(h.get("cross-origin-resource-policy"), "same-origin");
+      assert.equal(h.get("x-permitted-cross-domain-policies"), "none");
+      assert.equal(h.get("origin-agent-cluster"), "?1");
+      assert.equal(h.get("content-security-policy-report-only"), null);
+
+      const csp = h.get("content-security-policy");
+      assert.ok(csp, "Enforced Content-Security-Policy header must be present");
+      const directives = csp
         .split(";")
         .map((directive) => directive.trim())
         .filter(Boolean);
-      assert.deepEqual(
-        observedDirectives,
-        EXPECTED_REPORT_ONLY_CSP_DIRECTIVES,
-      );
-      assert.doesNotMatch(observation, /report-uri|report-to/);
+      if (STATIC_FALLBACK_ROUTES.has(route)) {
+        assert.deepEqual(directives, EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES);
+      } else {
+        assert.equal(
+          directives.length,
+          EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES.length,
+        );
+        const scriptDirective = directives.find((d) =>
+          d.startsWith("script-src "),
+        );
+        assert.ok(scriptDirective, "script-src directive must be present");
+        assert.match(scriptDirective, NONCE_SCRIPT_SRC_RE);
+        assert.doesNotMatch(scriptDirective, /'unsafe-inline'|'unsafe-eval'/);
+        assert.deepEqual(
+          directives.filter((d) => !d.startsWith("script-src ")),
+          EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES.filter(
+            (d) => !d.startsWith("script-src "),
+          ),
+        );
+      }
       assert.equal(h.get("x-powered-by"), null);
+      assert.equal(h.get("server"), null);
       if (response.status >= 300 && response.status < 400) {
         const location = h.get("location");
         assert.ok(location, "Redirect must supply Location");
@@ -99,3 +130,22 @@ for (const route of routes) {
     }
   });
 }
+
+test("per-request CSP nonces are unique across consecutive document requests", async () => {
+  const nonces = new Set();
+  for (let i = 0; i < 2; i++) {
+    const response = await fetch(new URL("/", base), {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    try {
+      const csp = response.headers.get("content-security-policy") ?? "";
+      const match = /'nonce-([A-Za-z0-9+/=]{24})'/.exec(csp);
+      assert.ok(match, "Document response must carry a per-request CSP nonce");
+      nonces.add(match[1]);
+    } finally {
+      await response.body?.cancel();
+    }
+  }
+  assert.equal(nonces.size, 2, "Consecutive requests must not reuse a CSP nonce");
+});

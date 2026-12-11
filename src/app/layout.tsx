@@ -2,7 +2,7 @@ import "~/styles/globals.css";
 
 import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getLocale, getTimeZone } from "next-intl/server";
 
 import { IntlProvider } from "~/app/_components/intl-provider";
@@ -18,6 +18,7 @@ import { sessionIdentity } from "~/lib/session-identity";
 import { TranslationIntentRecoveryLink } from "~/app/_components/translation-intent-recovery-link";
 import { prepareRootClientI18nBundle } from "~/server/i18n/client-bundle";
 import { listLanguages } from "~/server/i18n/languages";
+import { CSP_NONCE_HEADER } from "~/server/security-headers";
 
 export async function generateMetadata() {
   return brandingMetadata();
@@ -26,14 +27,16 @@ export async function generateMetadata() {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [locale, timeZone, cookieStore, session, enabledLanguages] =
+  const [locale, timeZone, cookieStore, requestHeaders, session, enabledLanguages] =
     await Promise.all([
       getLocale(),
       getTimeZone(),
       cookies(),
+      headers(),
       auth(),
       listLanguages(),
     ]);
+  const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
   const languageOptions = enabledLanguages.map(({ code, label }) => ({
     code,
     label,
@@ -52,7 +55,7 @@ export default async function RootLayout({
     <html lang={locale} data-theme={theme} className={GeistSans.variable}>
       <head>
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
-        <script src={i18nBundle.scriptUrl} />
+        <script src={i18nBundle.scriptUrl} nonce={nonce} />
       </head>
       <body>
         <IntlProvider

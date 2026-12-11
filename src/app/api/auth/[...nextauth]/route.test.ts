@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_BODY_READ_TIMEOUT_MS } from "~/server/bounded-request-body";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import {
   getInFlightRequestCount,
   resetShutdownStateForTest,
@@ -15,15 +16,18 @@ vi.mock("~/server/auth", () => ({
   handlers: handlersMock,
 }));
 
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 beforeEach(() => {
   vi.resetAllMocks();
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
 });
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
 });
 
@@ -188,4 +192,56 @@ it("reconstructs and forwards normal POST bodies to handlers.POST with zero ling
   expect(handlersMock.POST).toHaveBeenCalledTimes(1);
   expect(getInFlightRequestCount()).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it("rate-limits excessive GET and POST auth boundary floods per IP with 429 and Retry-After without starving other IPs", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  handlersMock.POST.mockImplementation(async () => new Response("ok", { status: 200 }));
+  handlersMock.GET.mockImplementation(async () => new Response("ok", { status: 200 }));
+
+  for (let i = 0; i < 120; i++) {
+    const res = await POST(
+      new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+        method: "POST",
+        headers: { "x-signup-client-ip": "192.0.2.50" },
+      }),
+    );
+    expect(res.status).toBe(200);
+  }
+  const blockedPost = await POST(
+    new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+      method: "POST",
+      headers: { "x-signup-client-ip": "192.0.2.50" },
+    }),
+  );
+  expect(blockedPost.status).toBe(429);
+  expect(blockedPost.headers.get("retry-after")).toBeTruthy();
+  expect(blockedPost.headers.get("cache-control")).toBe("no-store");
+  expect(handlersMock.POST).toHaveBeenCalledTimes(120);
+
+  // Another client IP remains unaffected.
+  const otherIp = await POST(
+    new NextRequest("https://school.example.test/api/auth/callback/credentials", {
+      method: "POST",
+      headers: { "x-signup-client-ip": "192.0.2.51" },
+    }),
+  );
+  expect(otherIp.status).toBe(200);
+
+  for (let i = 0; i < 300; i++) {
+    const res = await GET(
+      new NextRequest("https://school.example.test/api/auth/csrf", {
+        headers: { "x-signup-client-ip": "192.0.2.60" },
+      }),
+    );
+    expect(res.status).toBe(200);
+  }
+  const blockedGet = await GET(
+    new NextRequest("https://school.example.test/api/auth/csrf", {
+      headers: { "x-signup-client-ip": "192.0.2.60" },
+    }),
+  );
+  expect(blockedGet.status).toBe(429);
+  expect(blockedGet.headers.get("retry-after")).toBeTruthy();
+  expect(handlersMock.GET).toHaveBeenCalledTimes(300);
 });

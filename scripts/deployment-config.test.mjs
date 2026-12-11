@@ -516,7 +516,7 @@ test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and e
   assert.match(entrypoint, /^exec node server\.js\s*$/m);
 });
 
-test("proxy policy preserves the single client-IP overwrite and separates enforced CSP from observation", () => {
+test("proxy policy preserves the single client-IP overwrite and enforces strict CSP and boundary headers", () => {
   // These are config invariants, not a substitute for Caddy adaptation and live responses.
   const caddy = readFileSync(path.join(root, "Caddyfile"), "utf8");
   assert.match(caddy, /request_body\s*\{\s*max_size\s+10MB\s*\}/);
@@ -538,14 +538,20 @@ test("proxy policy preserves the single client-IP overwrite and separates enforc
   assert.match(caddy, /replace token REDACTED/);
   assert.match(caddy, /path_regexp\s+\/reports\/service-hours\/\.\*/);
   assert.match(caddy, /header \{\s+defer/);
-  assert.match(caddy, /Strict-Transport-Security "max-age=86400"/);
+  assert.match(caddy, /Strict-Transport-Security "max-age=31536000"/);
   assert.match(caddy, /X-Content-Type-Options "nosniff"/);
   assert.match(caddy, /\?Referrer-Policy "strict-origin-when-cross-origin"/);
   assert.match(caddy, /X-Frame-Options "DENY"/);
   assert.match(
     caddy,
-    /\?Content-Security-Policy "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"/,
+    /\?Permissions-Policy "camera=\(\), microphone=\(\), geolocation=\(\), payment=\(\), usb=\(\), browsing-topics=\(\)"/,
   );
+  assert.match(caddy, /\?Cross-Origin-Opener-Policy "same-origin"/);
+  assert.match(caddy, /\?Cross-Origin-Resource-Policy "same-origin"/);
+  assert.match(caddy, /\?X-Permitted-Cross-Domain-Policies "none"/);
+  assert.match(caddy, /\?Origin-Agent-Cluster "\?1"/);
+  assert.doesNotMatch(caddy, /Content-Security-Policy-Report-Only/);
+
   const securityHeadersProbe = readFileSync(
     path.join(root, "scripts", "test-security-headers.mjs"),
     "utf8",
@@ -589,10 +595,34 @@ test("proxy policy preserves the single client-IP overwrite and separates enforc
       docPattern: /`X-Frame-Options:\s*([^`]+)`/,
     },
     {
-      name: "Content-Security-Policy",
-      caddyPattern: /\?Content-Security-Policy "([^"]+)"/,
-      probePattern: /h\.get\("content-security-policy"\),\s*"([^"]+)"/,
-      docPattern: /\| Framing\/context \|[^|\n]*Enforced `([^`]+)`/,
+      name: "Permissions-Policy",
+      caddyPattern: /\?Permissions-Policy "([^"]+)"/,
+      probePattern: /h\.get\("permissions-policy"\),\s*"([^"]+)"/,
+      docPattern: /`Permissions-Policy:\s*([^`]+)`/,
+    },
+    {
+      name: "Cross-Origin-Opener-Policy",
+      caddyPattern: /\?Cross-Origin-Opener-Policy "([^"]+)"/,
+      probePattern: /h\.get\("cross-origin-opener-policy"\),\s*"([^"]+)"/,
+      docPattern: /`Cross-Origin-Opener-Policy:\s*([^`]+)`/,
+    },
+    {
+      name: "Cross-Origin-Resource-Policy",
+      caddyPattern: /\?Cross-Origin-Resource-Policy "([^"]+)"/,
+      probePattern: /h\.get\("cross-origin-resource-policy"\),\s*"([^"]+)"/,
+      docPattern: /`Cross-Origin-Resource-Policy:\s*([^`]+)`/,
+    },
+    {
+      name: "X-Permitted-Cross-Domain-Policies",
+      caddyPattern: /\?X-Permitted-Cross-Domain-Policies "([^"]+)"/,
+      probePattern: /h\.get\("x-permitted-cross-domain-policies"\),\s*"([^"]+)"/,
+      docPattern: /`X-Permitted-Cross-Domain-Policies:\s*([^`]+)`/,
+    },
+    {
+      name: "Origin-Agent-Cluster",
+      caddyPattern: /\?Origin-Agent-Cluster "([^"]+)"/,
+      probePattern: /h\.get\("origin-agent-cluster"\),\s*"([^"]+)"/,
+      docPattern: /`Origin-Agent-Cluster:\s*([^`]+)`/,
     },
   ];
   for (const { name, caddyPattern, probePattern, docPattern } of enforcedHeaders) {
@@ -616,7 +646,7 @@ test("proxy policy preserves the single client-IP overwrite and separates enforc
       `docs/guides/deployment.md must match Caddyfile for ${name}`,
     );
   }
-  const expectedReportOnlyDirectives = [
+  const expectedEnforcedFallbackDirectives = [
     "default-src 'self'",
     "script-src 'self' https://o.alicdn.com",
     "style-src 'self' 'unsafe-inline'",
@@ -624,65 +654,62 @@ test("proxy policy preserves the single client-IP overwrite and separates enforc
     "font-src 'self'",
     "connect-src 'self'",
     "frame-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
     "form-action 'self'",
+    "frame-ancestors 'none'",
+    "upgrade-insecure-requests",
   ];
-  const caddyReportOnlyMatch = /Content-Security-Policy-Report-Only "([^"]+)"/.exec(
-    caddy,
-  );
-  assert.ok(
-    caddyReportOnlyMatch,
-    "Caddyfile must declare Content-Security-Policy-Report-Only",
-  );
-  const caddyReportOnlyDirectives = caddyReportOnlyMatch[1]
+  const caddyCspMatch = /\?Content-Security-Policy "([^"]+)"/.exec(caddy);
+  assert.ok(caddyCspMatch, "Caddyfile must declare enforced ?Content-Security-Policy");
+  const caddyCspDirectives = caddyCspMatch[1]
     .split(";")
     .map((directive) => directive.trim())
     .filter(Boolean);
   assert.deepEqual(
-    caddyReportOnlyDirectives,
-    expectedReportOnlyDirectives,
-    "Caddyfile Content-Security-Policy-Report-Only must match all 8 expected directives without widening or drift",
+    caddyCspDirectives,
+    expectedEnforcedFallbackDirectives,
+    "Caddyfile enforced ?Content-Security-Policy must match all 12 expected directives without widening or drift",
   );
-  assert.doesNotMatch(caddyReportOnlyMatch[1], /report-uri|report-to/);
+  const scriptSrcDirective = caddyCspDirectives.find((d) =>
+    d.startsWith("script-src "),
+  );
+  assert.ok(scriptSrcDirective);
+  assert.doesNotMatch(scriptSrcDirective, /'unsafe-inline'|'unsafe-eval'/);
+
   const probeDirectivesBlock =
-    /const EXPECTED_REPORT_ONLY_CSP_DIRECTIVES = \[([\s\S]*?)\];/.exec(
+    /const EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES = \[([\s\S]*?)\];/.exec(
       securityHeadersProbe,
     );
   assert.ok(
     probeDirectivesBlock,
-    "scripts/test-security-headers.mjs must declare EXPECTED_REPORT_ONLY_CSP_DIRECTIVES",
+    "scripts/test-security-headers.mjs must declare EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES",
   );
-  const probeReportOnlyDirectives = [
+  const probeFallbackDirectives = [
     ...probeDirectivesBlock[1].matchAll(/"([^"]+)"/g),
   ].map((match) => match[1]);
-  assert.equal(
-    probeReportOnlyDirectives.length,
-    expectedReportOnlyDirectives.length,
-    "scripts/test-security-headers.mjs must assert all 8 Content-Security-Policy-Report-Only directives",
-  );
   assert.deepEqual(
-    probeReportOnlyDirectives,
-    caddyReportOnlyDirectives,
-    "scripts/test-security-headers.mjs Content-Security-Policy-Report-Only directives must match Caddyfile",
+    probeFallbackDirectives,
+    caddyCspDirectives,
+    "scripts/test-security-headers.mjs fallback CSP directives must match Caddyfile",
   );
   assert.match(
     securityHeadersProbe,
-    /assert\.deepEqual\(\s*observedDirectives,\s*EXPECTED_REPORT_ONLY_CSP_DIRECTIVES,?\s*\)/,
-    "scripts/test-security-headers.mjs must enforce exact directive parity",
+    /h\.get\("content-security-policy-report-only"\),\s*null/,
   );
-  assert.match(
-    securityHeadersProbe,
-    /assert\.doesNotMatch\(observation,\s*\/report-uri\|report-to\/\)/,
+
+  const docCspMatch = /\| Content Security Policy \|([^\n]+)\|/.exec(
+    policySection,
   );
-  const docResourceCspMatch = /\| Resource CSP \|([^\n]+)\|/.exec(policySection);
   assert.ok(
-    docResourceCspMatch,
-    "docs/guides/deployment.md must document Resource CSP",
+    docCspMatch,
+    "docs/guides/deployment.md must document Content Security Policy",
   );
-  assert.match(docResourceCspMatch[1], /\*\*Report-only\*\*/);
-  assert.match(docResourceCspMatch[1], /no collector/);
-  assert.match(docResourceCspMatch[1], /first-party/);
-  assert.match(docResourceCspMatch[1], /Aliyun CAPTCHA script/);
+  assert.match(docCspMatch[1], /\*\*Enforced\*\*/);
+  assert.match(docCspMatch[1], /per-request/i);
+  assert.match(docCspMatch[1], /'strict-dynamic'/);
   assert.match(caddy, /-X-Powered-By/);
+  assert.match(caddy, /-Server/);
   assert.equal(caddy.match(/import browser_security_headers/g)?.length, 2);
   assert.match(
     caddy,
