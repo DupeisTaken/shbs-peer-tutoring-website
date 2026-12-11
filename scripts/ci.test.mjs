@@ -1092,11 +1092,44 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   const helpWorkflow = yaml.load(
     readFileSync(path.join(root, ".github/workflows/help-assets.yml"), "utf8"),
   );
-  assert.deepEqual(Object.keys(helpWorkflow.on), ["workflow_dispatch"]);
+  assert.deepEqual(Object.keys(helpWorkflow.on), ["push", "workflow_dispatch"]);
+  assert.deepEqual(helpWorkflow.on.push.branches, ["main"]);
+  assert.ok(
+    Array.isArray(helpWorkflow.on.push.paths) &&
+      helpWorkflow.on.push.paths.length > 0,
+    "help-assets.yml push trigger must be path-scoped",
+  );
+  for (const requiredPath of [
+    "src/app/**",
+    "src/styles/**",
+    "src/lib/help/**",
+    "src/server/help/**",
+    "messages/en.json",
+    "messages/zh.json",
+    "scripts/capture-help-screenshots.ts",
+    ".github/workflows/help-assets.yml",
+  ]) {
+    assert.ok(
+      helpWorkflow.on.push.paths.includes(requiredPath),
+      `help-assets.yml push.paths must include ${requiredPath}`,
+    );
+  }
+  assert.equal(
+    helpWorkflow.concurrency?.["cancel-in-progress"],
+    "${{ github.ref != 'refs/heads/main' }}",
+  );
   assert.deepEqual(helpWorkflow.permissions, { contents: "read" });
-  // Keep build/Playwright/server execution strictly read-only; isolate contents:write to publish.
+  // Keep build/Playwright/server execution strictly read-only; isolate write scopes to publish.
   assert.equal(helpWorkflow.jobs.bake.permissions, undefined);
   assert.equal(helpWorkflow.jobs.bake.env?.AUTH_TRUST_HOST, "true");
+  assert.equal(
+    helpWorkflow.jobs.bake.env?.HELP_IMAGE_MAX_KB,
+    "${{ inputs.max_image_kb || '110' }}",
+  );
+  assert.equal(
+    helpWorkflow.jobs.bake.env?.HELP_IMAGE_QUALITY,
+    "${{ inputs.quality || '85' }}",
+  );
   assert.equal(
     helpWorkflow.jobs.bake.outputs?.["bundle-artifact-id"],
     "${{ steps.upload-bundle.outputs.artifact-id }}",
@@ -1121,9 +1154,12 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   assert.equal(helpPublish.needs, "bake");
   assert.equal(
     helpPublish.if,
-    "github.ref == 'refs/heads/main' && inputs.publish_release == true",
+    "github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)",
   );
-  assert.deepEqual(helpPublish.permissions, { contents: "write" });
+  assert.deepEqual(helpPublish.permissions, {
+    contents: "write",
+    actions: "write",
+  });
   const downloadBundle = helpPublish.steps.find((step) =>
     step.name?.includes("Download verified screenshot bundle"),
   );
@@ -1141,6 +1177,14 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     step.name?.includes("Publish rolling help-assets-latest release"),
   );
   assert.ok(releaseStep);
+  const rebuildStep = helpPublish.steps.find((step) =>
+    step.name?.includes("Trigger image build with updated help assets"),
+  );
+  assert.ok(rebuildStep);
+  assert.match(
+    rebuildStep.run,
+    /gh workflow run docker-build\.yml --ref main --repo "\$GITHUB_REPOSITORY"/,
+  );
 });
 
 test("all CI workflows and composite actions enforce SHA-pinned actions, non-persisted checkout credentials, explicit permissions, and zero inline expression injection", () => {

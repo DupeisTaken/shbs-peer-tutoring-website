@@ -1682,6 +1682,7 @@ export const reviewSchema = {
       "tuteeId",
       "firstAssignedAt",
       "verificationDueAt",
+      "priorityAt",
       "editedAt",
       "resolvedAt",
       "lastLinkSentAt",
@@ -1861,6 +1862,7 @@ export const reviewSchema = {
   StudentRequestReview: {
     references: {
       surveyId: "StudentSurvey",
+      subjectId: "Subject",
     },
     enums: {
       kind: "StudentReviewKind",
@@ -1875,11 +1877,14 @@ export const reviewSchema = {
       "kind",
       "requestedByUserId",
       "pairingId",
+      "subjectId",
       "reason",
       "state",
       "createdAt",
       "resolvedAt",
       "resolvedByUserId",
+      "reopenEligibleAt",
+      "reopenedAt",
     ],
   },
   StudentQuarterBlock: {
@@ -2957,7 +2962,7 @@ export const reviewEnumValues = {
     "INVALID_REJECTED",
   ],
   StudentSignupAppealState: ["PENDING", "ACCEPTED", "REJECTED"],
-  StudentReviewKind: ["STUDENT_ABORT", "SCHEDULE_CONFLICT"],
+  StudentReviewKind: ["STUDENT_ABORT", "SCHEDULE_CONFLICT", "SUBJECT_DROP"],
   PersonResolutionState: ["GROUPED", "REVIEW_REQUIRED"],
   TuteeHistoryInvitationAttemptStatus: [
     "ADMITTED",
@@ -3364,4 +3369,7 @@ export const reviewFieldKeys = [
   "workloadPreferenceVersion",
   "schedulingEffect",
   "tutoringPauseSuppressed",
+  "priorityAt",
+  "reopenEligibleAt",
+  "reopenedAt",
 ] as const;

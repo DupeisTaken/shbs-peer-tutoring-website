@@ -23,6 +23,7 @@ import {
   encodeWithinBudget,
   resolveHelpImageBudget,
 } from "../src/lib/help/image-budget";
+import { layoutHelpCallouts } from "../src/app/help/screenshot-annotations";
 import { directionsSha256 } from "./help-capture-validation";
 
 export type DemoAccountKey =
@@ -314,24 +315,37 @@ type SharpFactory = (input: Uint8Array) => {
   metadata: () => Promise<{ width?: number; height?: number }>;
 };
 
+type PlaywrightLocator = {
+  count: () => Promise<number>;
+  first: () => PlaywrightLocator;
+  nth: (index: number) => PlaywrightLocator;
+  boundingBox: (opts?: { timeout?: number }) => Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>;
+  click: (opts?: { timeout?: number }) => Promise<void>;
+  selectOption: (
+    values: string | { index: number },
+    opts?: { timeout?: number },
+  ) => Promise<string[]>;
+  inputValue: (opts?: { timeout?: number }) => Promise<string>;
+};
+
 type PlaywrightPage = {
   goto: (url: string, opts?: Record<string, unknown>) => Promise<unknown>;
   addStyleTag: (opts: { content: string }) => Promise<unknown>;
+  waitForLoadState: (
+    state: string,
+    opts?: Record<string, unknown>,
+  ) => Promise<unknown>;
   waitForSelector: (
     sel: string,
     opts?: Record<string, unknown>,
   ) => Promise<unknown>;
   evaluate: <T, A = undefined>(fn: (arg: A) => T, arg?: A) => Promise<T>;
-  locator: (sel: string) => {
-    first: () => {
-      boundingBox: () => Promise<{
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-      } | null>;
-    };
-  };
+  locator: (sel: string) => PlaywrightLocator;
   screenshot: (opts: Record<string, unknown>) => Promise<Buffer>;
 };
 
@@ -340,6 +354,7 @@ type PlaywrightModule = {
     launch: (opts?: Record<string, unknown>) => Promise<{
       newContext: (opts?: Record<string, unknown>) => Promise<{
         addCookies: (cookies: Array<Record<string, unknown>>) => Promise<void>;
+        addInitScript: (script: string) => Promise<void>;
         newPage: () => Promise<PlaywrightPage>;
         close: () => Promise<void>;
       }>;
@@ -361,7 +376,7 @@ async function signIn(
   baseUrl: string,
   account: { identifier: string; password: string },
 ) {
-  await page.goto(`${baseUrl}/signin`, { waitUntil: "networkidle" });
+  await page.goto(`${baseUrl}/signin`, { waitUntil: "load" });
   const outcome = await page.evaluate(
     async ({ id, pw }: { id: string; pw: string }) => {
       const csrfRes = await fetch("/api/auth/csrf");
@@ -381,12 +396,15 @@ async function signIn(
         identifier: id,
         password: pw,
         csrfToken,
-        callbackUrl: "/",
-        json: "true",
+        callbackUrl: `${window.location.origin}/`,
       });
       const loginRes = await fetch("/api/auth/callback/credentials", {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "X-Auth-Return-Redirect": "1",
+        },
+        redirect: "manual",
         body: body.toString(),
       });
       const sessionRes = await fetch("/api/auth/session");
@@ -435,6 +453,74 @@ function normalizeCalloutBounds(
   };
 }
 
+/** Complete the mandatory ProfileCompletionGate dialog once on the disposable
+ * demo DB so signed-in demo accounts render clean workspaces without blocking modals. */
+async function ensureProfileComplete(
+  page: PlaywrightPage,
+  baseUrl: string,
+  accountKey: string,
+) {
+  await page.goto(`${baseUrl}/my-account`, {
+    waitUntil: "load",
+    timeout: 20_000,
+  });
+  await page
+    .waitForLoadState("networkidle", { timeout: 4_000 })
+    .catch(() => undefined);
+
+  await page
+    .waitForSelector("dialog[open]", { timeout: 1_500 })
+    .catch(() => undefined);
+  const dialogCount = await page.locator("dialog[open]").count();
+  if (dialogCount === 0) return;
+
+  // Fill any required <select> that still has an empty placeholder selected (e.g., Reported Grade).
+  const selects = page.locator("dialog[open] select");
+  const selectCount = await selects.count();
+  for (let i = 0; i < selectCount; i++) {
+    const sel = selects.nth(i);
+    const current = await sel.inputValue({ timeout: 1_000 }).catch(() => "ok");
+    if (!current) {
+      await sel.selectOption({ index: 1 }, { timeout: 2_000 });
+    }
+  }
+
+  // In each choice group / section with ChoiceButtons (e.g., Preferred Sessions, Availability),
+  // pick a non-zero option if nothing is pressed yet.
+  const sections = page.locator("dialog[open] section");
+  const sectionCount = await sections.count();
+  for (let i = 0; i < sectionCount; i++) {
+    const pressed = await page
+      .locator(`dialog[open] section:nth-of-type(${i + 1}) button[aria-pressed="true"]`)
+      .count();
+    if (pressed > 0) continue;
+    const choices = page.locator(
+      `dialog[open] section:nth-of-type(${i + 1}) button[aria-pressed="false"]`,
+    );
+    const choiceCount = await choices.count();
+    if (choiceCount > 0) {
+      // Prefer index 2 ("2" sessions) when available, otherwise the first option.
+      await choices
+        .nth(choiceCount >= 3 ? 2 : 0)
+        .click({ timeout: 2_000 });
+    }
+  }
+
+  await page.locator("dialog[open] button.btn-primary").first().click({
+    timeout: 2_000,
+  });
+  await page
+    .waitForSelector("dialog[open]", { state: "detached", timeout: 15_000 })
+    .catch(() => {
+      throw new Error(
+        `ProfileCompletionGate remained open for demo account '${accountKey}' after submitting required details`,
+      );
+    });
+  await page
+    .waitForLoadState("networkidle", { timeout: 3_000 })
+    .catch(() => undefined);
+}
+
 async function run() {
   const args = process.argv.slice(2);
   const arg = (prefix: string, fallback: string) =>
@@ -475,13 +561,28 @@ async function run() {
   const nextRequire = createRequire(require.resolve("next/package.json"));
   const sharp = nextRequire("sharp") as SharpFactory;
 
-  let playwright: PlaywrightModule;
+  let playwright: PlaywrightModule | undefined;
+  const playwrightPkg = "playwright";
   try {
-    const playwrightPkg = "playwright";
     playwright = (await import(playwrightPkg)) as PlaywrightModule;
   } catch {
+    for (const dir of (process.env.NODE_PATH ?? "")
+      .split(path.delimiter)
+      .filter(Boolean)) {
+      try {
+        const externalRequire = createRequire(
+          path.join(path.resolve(dir), "_"),
+        );
+        playwright = externalRequire(playwrightPkg) as PlaywrightModule;
+        break;
+      } catch {
+        // Continue checking remaining NODE_PATH entries.
+      }
+    }
+  }
+  if (!playwright) {
     throw new Error(
-      "Playwright is required to capture screenshots. Run inside `.github/workflows/help-assets.yml` or with `npx --yes -p playwright tsx --conditions=react-server scripts/capture-help-screenshots.ts`.",
+      "Playwright is required to capture screenshots. Run inside `.github/workflows/help-assets.yml` or install Playwright into an isolated prefix and pass `NODE_PATH=<prefix>/node_modules`.",
     );
   }
 
@@ -510,6 +611,11 @@ async function run() {
           deviceScaleFactor: 1,
           reducedMotion: "reduce",
         });
+        await context.addInitScript(
+          // Disable persistent SSE streams (/api/schedule-events) during static
+          // screenshot capture so networkidle settles once initial page data loads.
+          "Object.defineProperty(window, 'EventSource', { value: undefined, configurable: true });",
+        );
         await context.addCookies([
           {
             name: "NEXT_LOCALE",
@@ -521,8 +627,12 @@ async function run() {
         const page = await context.newPage();
         if (accountKey !== "guest") {
           await signIn(page, baseUrl, DEMO_ACCOUNTS[accountKey]);
+          await ensureProfileComplete(page, baseUrl, accountKey);
         }
 
+        console.log(
+          `Capturing ${group.length} ${locale} frames for ${accountKey}...`,
+        );
         for (const recipe of group) {
           const article = helpArticles.find((a) => a.slug === recipe.guideSlug);
           const step = article?.steps[recipe.stepIndex];
@@ -530,9 +640,12 @@ async function run() {
 
           try {
             await page.goto(`${baseUrl}${recipe.route}`, {
-              waitUntil: "networkidle",
+              waitUntil: "load",
               timeout: 20_000,
             });
+            await page
+              .waitForLoadState("networkidle", { timeout: 4_000 })
+              .catch(() => undefined);
             // Keep frames free of OS scrollbar chrome across all platforms.
             await page.addStyleTag({
               content:
@@ -540,7 +653,7 @@ async function run() {
             });
             if (recipe.readySelector) {
               await page
-                .waitForSelector(recipe.readySelector, { timeout: 10_000 })
+                .waitForSelector(recipe.readySelector, { timeout: 4_000 })
                 .catch(() => undefined);
             }
 
@@ -552,6 +665,8 @@ async function run() {
               ),
             );
 
+            const MIN_CROP_WIDTH = 360;
+            const MIN_CROP_HEIGHT = 280;
             let clip:
               | { x: number; y: number; width: number; height: number }
               | undefined;
@@ -564,28 +679,35 @@ async function run() {
                 const box = await page
                   .locator(selector)
                   .first()
-                  .boundingBox()
+                  .boundingBox({ timeout: 500 })
                   .catch(() => null);
                 if (box && box.width >= 40 && box.height >= 40) {
                   const pad = budget.cropPaddingPx;
+                  const targetW = Math.max(
+                    MIN_CROP_WIDTH,
+                    Math.ceil(box.width + pad * 2),
+                  );
+                  const targetH = Math.max(
+                    MIN_CROP_HEIGHT,
+                    Math.ceil(box.height + pad * 2),
+                  );
                   const x = Math.max(
                     0,
-                    Math.min(viewport.width - 40, Math.floor(box.x - pad)),
+                    Math.min(
+                      Math.max(0, viewport.width - targetW),
+                      Math.floor(box.x - pad),
+                    ),
                   );
                   const y = Math.max(
                     0,
-                    Math.min(Math.max(0, docHeight - 40), Math.floor(box.y - pad)),
+                    Math.min(
+                      Math.max(0, docHeight - targetH),
+                      Math.floor(box.y - pad),
+                    ),
                   );
-                  const width = Math.min(
-                    viewport.width - x,
-                    Math.ceil(box.width + pad * 2),
-                  );
-                  const height = Math.min(
-                    1400,
-                    Math.max(40, docHeight - y),
-                    Math.ceil(box.height + pad * 2),
-                  );
-                  if (width >= 40 && height >= 40) {
+                  const width = Math.min(viewport.width - x, targetW);
+                  const height = Math.min(1400, docHeight - y, targetH);
+                  if (width >= MIN_CROP_WIDTH && height >= MIN_CROP_HEIGHT) {
                     clip = { x, y, width, height };
                     break;
                   }
@@ -593,73 +715,112 @@ async function run() {
               }
             }
 
-            const frameOriginX = clip?.x ?? 0;
-            const frameOriginY = clip?.y ?? 0;
-            const frameWidth = clip?.width ?? viewport.width;
-            const frameHeight = clip?.height ?? viewport.height;
-            const measuredCallouts: Array<{
-              bounds: { x: number; y: number; width: number; height: number };
-              label: { en: string; zh: string };
-            }> = [];
-            for (const calloutDef of recipe.callouts ?? []) {
-              const box = await page
-                .locator(calloutDef.selector)
-                .first()
-                .boundingBox()
-                .catch(() => null);
-              if (box && box.width > 0 && box.height > 0) {
-                measuredCallouts.push({
-                  bounds: normalizeCalloutBounds(
-                    box,
-                    frameOriginX,
-                    frameOriginY,
-                    frameWidth,
-                    frameHeight,
-                  ),
-                  label: calloutDef.label,
-                });
-              }
-            }
-            if (measuredCallouts.length === 0) {
-              for (const fallbackSelector of [
-                "main h1",
-                "h1",
-                "main form button[type='submit']",
-                "main button",
-                "main input",
-              ]) {
+            const measureFrameCallouts = async (
+              originX: number,
+              originY: number,
+              fWidth: number,
+              fHeight: number,
+            ) => {
+              const result: Array<{
+                bounds: { x: number; y: number; width: number; height: number };
+                label: { en: string; zh: string };
+              }> = [];
+              for (const calloutDef of recipe.callouts ?? []) {
                 const box = await page
-                  .locator(fallbackSelector)
+                  .locator(calloutDef.selector)
                   .first()
-                  .boundingBox()
+                  .boundingBox({ timeout: 500 })
                   .catch(() => null);
-                if (
-                  box &&
-                  box.width > 12 &&
-                  box.height > 12 &&
-                  box.y + box.height > frameOriginY &&
-                  box.y < frameOriginY + frameHeight
-                ) {
-                  measuredCallouts.push({
+                if (box && box.width > 0 && box.height > 0) {
+                  result.push({
                     bounds: normalizeCalloutBounds(
                       box,
-                      frameOriginX,
-                      frameOriginY,
-                      frameWidth,
-                      frameHeight,
+                      originX,
+                      originY,
+                      fWidth,
+                      fHeight,
                     ),
-                    label: { en: step.title.en, zh: step.title.zh },
+                    label: calloutDef.label,
                   });
-                  break;
                 }
               }
+              if (result.length === 0) {
+                for (const fallbackSelector of [
+                  "main h1",
+                  "h1",
+                  "main form button[type='submit']",
+                  "main button",
+                  "main input",
+                ]) {
+                  const box = await page
+                    .locator(fallbackSelector)
+                    .first()
+                    .boundingBox({ timeout: 500 })
+                    .catch(() => null);
+                  if (
+                    box &&
+                    box.width > 12 &&
+                    box.height > 12 &&
+                    box.y + box.height > originY &&
+                    box.y < originY + fHeight
+                  ) {
+                    result.push({
+                      bounds: normalizeCalloutBounds(
+                        box,
+                        originX,
+                        originY,
+                        fWidth,
+                        fHeight,
+                      ),
+                      label: { en: step.title.en, zh: step.title.zh },
+                    });
+                    break;
+                  }
+                }
+              }
+              if (result.length === 0) {
+                result.push({
+                  bounds: { x: 0.04, y: 0.04, width: 0.35, height: 0.08 },
+                  label: { en: step.title.en, zh: step.title.zh },
+                });
+              }
+              return result;
+            };
+
+            let measuredCallouts = await measureFrameCallouts(
+              clip?.x ?? 0,
+              clip?.y ?? 0,
+              clip?.width ?? viewport.width,
+              clip?.height ?? viewport.height,
+            );
+            if (clip) {
+              const probe = {
+                id: recipe.id,
+                file: `${recipe.id}.${locale}.jpg`,
+                route: recipe.route,
+                locale,
+                capturedAt: new Date().toISOString(),
+                viewport: { width: clip.width, height: clip.height },
+                role: recipe.role,
+                sha256: "0".repeat(64),
+                callouts: measuredCallouts,
+              };
+              try {
+                layoutHelpCallouts(step, probe, "en");
+                layoutHelpCallouts(step, probe, "zh");
+              } catch {
+                // Fall back to full viewport if a focused crop cannot fit inline labels.
+                clip = undefined;
+                measuredCallouts = await measureFrameCallouts(
+                  0,
+                  0,
+                  viewport.width,
+                  viewport.height,
+                );
+              }
             }
-            if (measuredCallouts.length === 0) {
-              measuredCallouts.push({
-                bounds: { x: 0.04, y: 0.04, width: 0.35, height: 0.08 },
-                label: { en: step.title.en, zh: step.title.zh },
-              });
-            }
+            const frameWidth = clip?.width ?? viewport.width;
+            const frameHeight = clip?.height ?? viewport.height;
 
             const rawPng = await page.screenshot({
               type: "png",
