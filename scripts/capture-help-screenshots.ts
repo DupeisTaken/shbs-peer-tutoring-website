@@ -23,6 +23,7 @@ import {
   encodeWithinBudget,
   resolveHelpImageBudget,
 } from "../src/lib/help/image-budget";
+import { layoutHelpCallouts } from "../src/app/help/screenshot-annotations";
 import { directionsSha256 } from "./help-capture-validation";
 
 export type DemoAccountKey =
@@ -586,6 +587,8 @@ async function run() {
               ),
             );
 
+            const MIN_CROP_WIDTH = 360;
+            const MIN_CROP_HEIGHT = 280;
             let clip:
               | { x: number; y: number; width: number; height: number }
               | undefined;
@@ -602,24 +605,31 @@ async function run() {
                   .catch(() => null);
                 if (box && box.width >= 40 && box.height >= 40) {
                   const pad = budget.cropPaddingPx;
+                  const targetW = Math.max(
+                    MIN_CROP_WIDTH,
+                    Math.ceil(box.width + pad * 2),
+                  );
+                  const targetH = Math.max(
+                    MIN_CROP_HEIGHT,
+                    Math.ceil(box.height + pad * 2),
+                  );
                   const x = Math.max(
                     0,
-                    Math.min(viewport.width - 40, Math.floor(box.x - pad)),
+                    Math.min(
+                      Math.max(0, viewport.width - targetW),
+                      Math.floor(box.x - pad),
+                    ),
                   );
                   const y = Math.max(
                     0,
-                    Math.min(Math.max(0, docHeight - 40), Math.floor(box.y - pad)),
+                    Math.min(
+                      Math.max(0, docHeight - targetH),
+                      Math.floor(box.y - pad),
+                    ),
                   );
-                  const width = Math.min(
-                    viewport.width - x,
-                    Math.ceil(box.width + pad * 2),
-                  );
-                  const height = Math.min(
-                    1400,
-                    Math.max(40, docHeight - y),
-                    Math.ceil(box.height + pad * 2),
-                  );
-                  if (width >= 40 && height >= 40) {
+                  const width = Math.min(viewport.width - x, targetW);
+                  const height = Math.min(1400, docHeight - y, targetH);
+                  if (width >= MIN_CROP_WIDTH && height >= MIN_CROP_HEIGHT) {
                     clip = { x, y, width, height };
                     break;
                   }
@@ -627,73 +637,112 @@ async function run() {
               }
             }
 
-            const frameOriginX = clip?.x ?? 0;
-            const frameOriginY = clip?.y ?? 0;
-            const frameWidth = clip?.width ?? viewport.width;
-            const frameHeight = clip?.height ?? viewport.height;
-            const measuredCallouts: Array<{
-              bounds: { x: number; y: number; width: number; height: number };
-              label: { en: string; zh: string };
-            }> = [];
-            for (const calloutDef of recipe.callouts ?? []) {
-              const box = await page
-                .locator(calloutDef.selector)
-                .first()
-                .boundingBox({ timeout: 500 })
-                .catch(() => null);
-              if (box && box.width > 0 && box.height > 0) {
-                measuredCallouts.push({
-                  bounds: normalizeCalloutBounds(
-                    box,
-                    frameOriginX,
-                    frameOriginY,
-                    frameWidth,
-                    frameHeight,
-                  ),
-                  label: calloutDef.label,
-                });
-              }
-            }
-            if (measuredCallouts.length === 0) {
-              for (const fallbackSelector of [
-                "main h1",
-                "h1",
-                "main form button[type='submit']",
-                "main button",
-                "main input",
-              ]) {
+            const measureFrameCallouts = async (
+              originX: number,
+              originY: number,
+              fWidth: number,
+              fHeight: number,
+            ) => {
+              const result: Array<{
+                bounds: { x: number; y: number; width: number; height: number };
+                label: { en: string; zh: string };
+              }> = [];
+              for (const calloutDef of recipe.callouts ?? []) {
                 const box = await page
-                  .locator(fallbackSelector)
+                  .locator(calloutDef.selector)
                   .first()
                   .boundingBox({ timeout: 500 })
                   .catch(() => null);
-                if (
-                  box &&
-                  box.width > 12 &&
-                  box.height > 12 &&
-                  box.y + box.height > frameOriginY &&
-                  box.y < frameOriginY + frameHeight
-                ) {
-                  measuredCallouts.push({
+                if (box && box.width > 0 && box.height > 0) {
+                  result.push({
                     bounds: normalizeCalloutBounds(
                       box,
-                      frameOriginX,
-                      frameOriginY,
-                      frameWidth,
-                      frameHeight,
+                      originX,
+                      originY,
+                      fWidth,
+                      fHeight,
                     ),
-                    label: { en: step.title.en, zh: step.title.zh },
+                    label: calloutDef.label,
                   });
-                  break;
                 }
               }
+              if (result.length === 0) {
+                for (const fallbackSelector of [
+                  "main h1",
+                  "h1",
+                  "main form button[type='submit']",
+                  "main button",
+                  "main input",
+                ]) {
+                  const box = await page
+                    .locator(fallbackSelector)
+                    .first()
+                    .boundingBox({ timeout: 500 })
+                    .catch(() => null);
+                  if (
+                    box &&
+                    box.width > 12 &&
+                    box.height > 12 &&
+                    box.y + box.height > originY &&
+                    box.y < originY + fHeight
+                  ) {
+                    result.push({
+                      bounds: normalizeCalloutBounds(
+                        box,
+                        originX,
+                        originY,
+                        fWidth,
+                        fHeight,
+                      ),
+                      label: { en: step.title.en, zh: step.title.zh },
+                    });
+                    break;
+                  }
+                }
+              }
+              if (result.length === 0) {
+                result.push({
+                  bounds: { x: 0.04, y: 0.04, width: 0.35, height: 0.08 },
+                  label: { en: step.title.en, zh: step.title.zh },
+                });
+              }
+              return result;
+            };
+
+            let measuredCallouts = await measureFrameCallouts(
+              clip?.x ?? 0,
+              clip?.y ?? 0,
+              clip?.width ?? viewport.width,
+              clip?.height ?? viewport.height,
+            );
+            if (clip) {
+              const probe = {
+                id: recipe.id,
+                file: `${recipe.id}.${locale}.jpg`,
+                route: recipe.route,
+                locale,
+                capturedAt: new Date().toISOString(),
+                viewport: { width: clip.width, height: clip.height },
+                role: recipe.role,
+                sha256: "0".repeat(64),
+                callouts: measuredCallouts,
+              };
+              try {
+                layoutHelpCallouts(step, probe, "en");
+                layoutHelpCallouts(step, probe, "zh");
+              } catch {
+                // Fall back to full viewport if a focused crop cannot fit inline labels.
+                clip = undefined;
+                measuredCallouts = await measureFrameCallouts(
+                  0,
+                  0,
+                  viewport.width,
+                  viewport.height,
+                );
+              }
             }
-            if (measuredCallouts.length === 0) {
-              measuredCallouts.push({
-                bounds: { x: 0.04, y: 0.04, width: 0.35, height: 0.08 },
-                label: { en: step.title.en, zh: step.title.zh },
-              });
-            }
+            const frameWidth = clip?.width ?? viewport.width;
+            const frameHeight = clip?.height ?? viewport.height;
 
             const rawPng = await page.screenshot({
               type: "png",
