@@ -1,4 +1,5 @@
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { invalidateHomeCache } from "~/server/home/cache";
 import {
   isSerializationFailure,
   retryUsernameSnapshot,
@@ -1921,6 +1922,9 @@ export const approvalRouter = createTRPCRouter({
         throw cause;
       });
       // SMTP happens only after the durable decision commits. A failed send is explicitly retryable.
+      if (input.approve && result.operation.startsWith("home.")) {
+        invalidateHomeCache();
+      }
       let emailSent: boolean | null = null;
       if (input.approve && result.operation === "studentWorkflow.assign") {
         // All delivery preparation is post-commit too. A lookup/publication outage

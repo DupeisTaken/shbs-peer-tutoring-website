@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useFormatter, useTimeZone, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
@@ -13,6 +13,7 @@ import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 import { resolveSchoolCalendarDay } from "~/lib/school-calendar";
 import { SchoolCalendarDayContext } from "~/app/_components/school-calendar-notice";
+import { useVisibilityAwareInterval } from "~/app/_components/use-idle-poll";
 
 /** Personal query evidence stays outside RoomGrid. Transient read failures retain
  * partial content. Both readers share tutor authorization, so either denial hides all. */
@@ -38,23 +39,16 @@ export function TutorUpcoming({
   const [denied, setDenied] = useState(false);
   const [recovering, setRecovering] = useState(false);
   const recoveryAdmission = useRef(false);
-  useEffect(() => {
-    if (!active) return;
-    const update = () => setNow(new Date());
-    const timer = window.setInterval(update, 30_000);
-    window.addEventListener("focus", update);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", update);
-    };
-  }, [active]);
+  useVisibilityAwareInterval(() => setNow(new Date()), 30_000, active);
+  // Schedule polling is owned by useSchedulePollSync (SSE + 304 fingerprint) and focus
+  // revalidation; avoid redundant 60s full-payload background polling in TutorUpcoming.
   const pairings = api.tutor.myPairings.useQuery(undefined, {
     enabled: active && includeSessions,
-    refetchInterval: active && includeSessions ? 60_000 : false,
+    refetchInterval: false,
   });
   const interviews = api.tutor.myInterviews.useQuery(undefined, {
     enabled: active && interviewsEnabled,
-    refetchInterval: active && interviewsEnabled ? 60_000 : false,
+    refetchInterval: false,
   });
   const from = programDateKey(now, timeZone);
   const lastDate = new Date(`${from}T00:00:00Z`);
@@ -63,8 +57,7 @@ export function TutorUpcoming({
     { from, to: lastDate.toISOString().slice(0, 10) },
     {
       enabled: active && (includeSessions || interviewsEnabled),
-      refetchInterval:
-        active && (includeSessions || interviewsEnabled) ? 60_000 : false,
+      refetchInterval: false,
     },
   );
   const deniedNow =

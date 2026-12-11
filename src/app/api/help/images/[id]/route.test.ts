@@ -95,6 +95,12 @@ function expectPrivate(response: Response) {
   expect(response.headers.get("Vary")).toBe("Cookie");
   expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
 }
+function expectPrivateRevalidated(response: Response) {
+  expect(response.headers.get("Cache-Control")).toBe("private, no-cache");
+  expect(response.headers.get("ETag")).toBeTruthy();
+  expect(response.headers.get("Vary")).toBe("Cookie");
+  expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -114,10 +120,10 @@ afterEach(() => {
   resetRateLimitsForTest("authenticated");
 });
 
-it("serves the exact permitted public image bytes without requiring a login", async () => {
+it("serves the exact permitted public image bytes without requiring a login and supports 304 ETag revalidation", async () => {
   const response = await request("public-screen");
   expect(response.status).toBe(200);
-  expectPrivate(response);
+  expectPrivateRevalidated(response);
   expect(response.headers.get("Content-Type")).toBe("image/jpeg");
   expect(response.headers.get("Content-Security-Policy")).toBe(
     "default-src 'none'; sandbox",
@@ -131,6 +137,17 @@ it("serves the exact permitted public image bytes without requiring a login", as
       file: "public-screen.en.jpg",
     }),
   );
+
+  // Repeat request with matching ETag returns 304 with 0 bytes and 0 disk reads.
+  const etag = response.headers.get("ETag")!;
+  mock.read.mockClear();
+  const revalidated = await request("public-screen", "", {
+    "if-none-match": etag,
+  });
+  expect(revalidated.status).toBe(304);
+  expectPrivateRevalidated(revalidated);
+  expect((await revalidated.arrayBuffer()).byteLength).toBe(0);
+  expect(mock.read).not.toHaveBeenCalled();
 });
 
 it("returns the same missing response for restricted and unknown IDs without reading any bytes", async () => {
@@ -170,10 +187,17 @@ it("protects supplemental images through the same live article allowlist and rej
     audiences: ["public", "head"],
     canDownload: true,
   });
-  expect((await request("head-detail")).status).toBe(200);
+  const allowed = await request("head-detail");
+  expect(allowed.status).toBe(200);
+  const headEtag = allowed.headers.get("ETag")!;
   expect((await request("unbound-detail")).status).toBe(404);
+  // Revocation still returns 404 even when the client sends a previously valid ETag.
   mock.access.mockResolvedValue({ audiences: ["public"], canDownload: false });
-  expect((await request("head-detail")).status).toBe(404);
+  const revoked = await request("head-detail", "", {
+    "if-none-match": headEtag,
+  });
+  expect(revoked.status).toBe(404);
+  expectPrivate(revoked);
   expect(mock.read).toHaveBeenCalledTimes(1);
 });
 

@@ -51,9 +51,15 @@ export default async function AboutPage({
   ]);
   const content = getAboutContent(locale);
   const privacy = getPrivacyPolicy(locale);
-  const custom = await getCustomAboutRender(db, locale, {
-    allowPreview: wantPreview && editorAuth.ok,
-  });
+  // Start custom-page check and default-view stats/email/features in parallel so
+  // the standard built-in About page completes in 1 wave instead of 3 sequential waits.
+  const allowCustomPreview = wantPreview && editorAuth.ok;
+  const [custom, stats, headEmail, features] = await Promise.all([
+    getCustomAboutRender(db, locale, { allowPreview: allowCustomPreview }),
+    getAboutLiveStats(db),
+    getCurrentHeadEmail(db),
+    getFeatures(db),
+  ]);
   const headerTitle = custom ? custom.title : content.headerTitle;
   const signedInHeader = await getSignedInWorkspaceHeader({
     href: "/about",
@@ -108,11 +114,6 @@ export default async function AboutPage({
     );
   }
 
-  const [stats, headEmail, features] = await Promise.all([
-    getAboutLiveStats(db),
-    getCurrentHeadEmail(db),
-    getFeatures(db),
-  ]);
   const contactEmail = headEmail ?? (SUPPORT_EMAIL || null);
   const formatter = new Intl.NumberFormat(content.lang);
 

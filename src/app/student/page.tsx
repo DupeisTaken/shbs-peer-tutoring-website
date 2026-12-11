@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { pageMetadata } from "~/server/branding-metadata";
 import { auth } from "~/server/auth";
 import { randomUUID } from "node:crypto";
-import { accountPortalAccess } from "~/server/portal-access";
+import { portalAccess } from "~/lib/portal-access";
 import Link from "next/link";
 import { DepartureBanner } from "~/app/_components/school-departure";
 import { getTranslations } from "next-intl/server";
@@ -52,22 +52,29 @@ export default async function StudentPage({
     inTransaction(
       db,
       async (tx) => {
-        const currentPeriod = await getActivePeriodOrNull(tx);
-        const features = await getFeatures(tx);
-        const studentSettings = await tx.studentSettings.findUnique({
-          where: { id: "program" },
-          select: { shareFeedbackWithTutors: true },
-        });
-        const liveAccount = session?.user
-          ? await tx.user.findUnique({
-              where: { id: session.user.id },
-              select: {
-                role: true,
-                tutorId: true,
-                tutorAccessRevoked: true,
-              },
-            })
-          : null;
+        const [currentPeriod, features, studentSettings, liveAccount] =
+          await Promise.all([
+            getActivePeriodOrNull(tx),
+            getFeatures(tx),
+            tx.studentSettings.findUnique({
+              where: { id: "program" },
+              select: { shareFeedbackWithTutors: true },
+            }),
+            session?.user
+              ? tx.user.findUnique({
+                  where: { id: session.user.id },
+                  select: {
+                    role: true,
+                    tutorId: true,
+                    tutorAccessRevoked: true,
+                    suspendedAt: true,
+                    mergedIntoId: true,
+                    recoveryVoidedAt: true,
+                    schoolDeparture: true,
+                  },
+                })
+              : Promise.resolve(null),
+          ]);
         const restriction = session?.user
           ? await readStudentSignupRestriction(
               tx,
@@ -107,9 +114,7 @@ export default async function StudentPage({
     : canViewTutorSupport
       ? "/student-support"
       : "/student?view=attendance";
-  const access = session?.user
-    ? await accountPortalAccess(session.user.id)
-    : null;
+  const access = liveAccount ? portalAccess(liveAccount) : null;
   const view = resolveTuteeView(params.view);
   const viewScope = currentPeriod?.termId ?? "no-period";
   const period = currentPeriod

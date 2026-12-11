@@ -10,7 +10,7 @@ import { getLayout } from "~/server/home/blocks";
 import { authorizeHomeEditor } from "~/server/home/images";
 import { APP_TITLE } from "~/lib/branding";
 import type { LandingEditorView } from "~/lib/landing-editor-view";
-import { Markdown } from "~/app/_components/markdown";
+import { ServerMarkdown } from "~/app/_components/server-markdown";
 import { PageBlocks } from "~/app/_components/page-blocks";
 import { PublicHeader } from "~/app/_components/public-header";
 import {
@@ -34,7 +34,10 @@ export default async function SlugPage({
   if (slug === "about") redirect("/about");
   const locale = await getLocale();
 
-  const page = await getCustomPageBySlug(db, slug, locale);
+  const [page, section] = await Promise.all([
+    getCustomPageBySlug(db, slug, locale),
+    getSectionBySlug(db, slug, locale),
+  ]);
   if (page) {
     const editorView = await gateUnpublished(page.published);
     const [blocks, signedInLinks, signedInHeader] = await Promise.all([
@@ -63,7 +66,6 @@ export default async function SlugPage({
     );
   }
 
-  const section = await getSectionBySlug(db, slug, locale);
   if (section) {
     const editorView = await gateUnpublished(section.published);
     const [signedInLinks, signedInHeader] = editorView
@@ -83,7 +85,9 @@ export default async function SlugPage({
       >
         <article className="mx-auto max-w-3xl px-4 py-12">
           <div className="leading-relaxed text-slate-600">
-            <Markdown signedInLinks={signedInLinks}>{section.body}</Markdown>
+            <ServerMarkdown signedInLinks={signedInLinks}>
+              {section.body}
+            </ServerMarkdown>
           </div>
         </article>
       </Shell>

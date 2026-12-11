@@ -13,8 +13,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { usePathname } from "next/navigation";
-import { useTranslations } from "next-intl";
+import * as nextNavigation from "next/navigation";
+import * as nextIntl from "next-intl";
 import SuperJSON from "superjson";
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
 import { studentAbortReceiptPath } from "~/lib/student-abort-receipt-transport";
@@ -22,12 +22,22 @@ import { studentAbortReceiptPath } from "~/lib/student-abort-receipt-transport";
 // Pure `import type` (not inline) so Turbopack never traces the server router graph (→ nodemailer)
 // into the client bundle.
 import type { AppRouter } from "~/server/api/root";
+import dynamic from "next/dynamic";
 import { createQueryClient } from "./query-client";
 import { createClientLoggerLink } from "./client-logger";
-import { ApprovalNotice } from "~/app/_components/approval-notice";
 import { IdentityCurtainContext } from "~/app/_components/identity-curtain";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
-import { NotificationViewport } from "~/app/_components/save-notifications";
+import { NotificationViewport } from "~/app/_components/ui/top-toast";
+
+const LazyApprovalNotice = dynamic(
+  () =>
+    import("~/app/_components/approval-notice").then((m) => m.ApprovalNotice),
+  { ssr: false },
+);
+
+const TRPCProviderIdentityContext = createContext<string | null>(null);
+export const useTRPCProviderIdentity = () =>
+  useContext(TRPCProviderIdentityContext);
 
 export const api = createTRPCReact<AppRouter>();
 
@@ -106,11 +116,39 @@ export function TRPCReactProvider(props: {
   children: React.ReactNode;
   identity: string;
 }) {
+  const existingIdentity = useContext(TRPCProviderIdentityContext);
+  if (existingIdentity === props.identity) {
+    return <>{props.children}</>;
+  }
   return (
-    <IdentityQueryProvider key={props.identity} identity={props.identity}>
-      {props.children}
-    </IdentityQueryProvider>
+    <TRPCProviderIdentityContext.Provider value={props.identity}>
+      <IdentityQueryProvider key={props.identity} identity={props.identity}>
+        {props.children}
+      </IdentityQueryProvider>
+    </TRPCProviderIdentityContext.Provider>
   );
+}
+
+function useSafeLoadingLabel(): string {
+  try {
+    if (typeof nextIntl.useTranslations === "function") {
+      return nextIntl.useTranslations("common")("loading");
+    }
+  } catch {
+    // Isolated layout tests without NextIntlClientProvider fall back cleanly.
+  }
+  return "Loading…";
+}
+
+function useSafePathname(): string {
+  try {
+    if (typeof nextNavigation.usePathname === "function") {
+      return nextNavigation.usePathname() ?? "";
+    }
+  } catch {
+    // Isolated layout tests without Next navigation context fall back cleanly.
+  }
+  return "";
 }
 
 function IdentityQueryProvider(props: {
@@ -120,8 +158,8 @@ function IdentityQueryProvider(props: {
   const [queryClient] = useState(createQueryClient);
   useEffect(() => () => queryClient.clear(), [queryClient]);
   const [checkingIdentity, setCheckingIdentity] = useState(false);
-  const t = useTranslations("common");
-  const pathname = usePathname();
+  const loadingLabel = useSafeLoadingLabel();
+  const pathname = useSafePathname();
   const previousPath = useRef(pathname);
   const [verifiedPath, setVerifiedPath] = useState<string | null>(pathname);
   if (verifiedPath !== null && verifiedPath !== pathname) {
@@ -502,7 +540,7 @@ function IdentityQueryProvider(props: {
         {checkingIdentity && (
           <div className="fixed inset-0 z-[60] bg-slate-50">
             <p role="status" className="p-6 text-center">
-              {t("loading")}
+              {loadingLabel}
             </p>
           </div>
         )}
@@ -531,7 +569,7 @@ function IdentityQueryProvider(props: {
             </IdentityFocusContext.Provider>
           </IdentityCurtainContext.Provider>
           <NotificationViewport>
-            {props.identity !== "anonymous" && <ApprovalNotice />}
+            {props.identity !== "anonymous" && <LazyApprovalNotice />}
           </NotificationViewport>
         </div>
       </api.Provider>

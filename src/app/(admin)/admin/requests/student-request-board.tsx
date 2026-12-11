@@ -1,5 +1,6 @@
 "use client";
 import { Button } from "~/app/_components/ui/button";
+import { useIdlePollInterval } from "~/app/_components/use-idle-poll";
 import { WorkloadAssignmentConfirmation } from "~/app/_components/assignment-workload";
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import { isAssignableTutor } from "~/lib/assignment-qualification";
@@ -417,13 +418,23 @@ function StudentRequestBoardView({
 }: StudentRequestBoardProps) {
   const t = useTranslations("workflow");
   const ui = useTranslations("uiPatterns");
+  const boardUtils = api.useUtils();
+  const boardPollInterval = useIdlePollInterval({
+    enabled: !viewDenied,
+    activeIntervalMs: 60_000,
+    channelKey: "admin-student-requests",
+    onResume: () => {
+      void boardUtils.studentWorkflow.adminRequests.invalidate();
+      void boardUtils.studentWorkflow.legacyReviews.invalidate();
+    },
+  });
   const rows = api.studentWorkflow.adminRequests.useQuery(undefined, {
-    refetchInterval: 60_000,
+    refetchInterval: boardPollInterval,
     refetchIntervalInBackground: false,
   });
   const tutors = api.admin.tutors.useQuery();
   const legacyReviews = api.studentWorkflow.legacyReviews.useQuery(undefined, {
-    refetchInterval: 60_000,
+    refetchInterval: boardPollInterval,
     refetchIntervalInBackground: false,
   });
   const legacyProcessed = (legacyReviews.data ?? []).filter(

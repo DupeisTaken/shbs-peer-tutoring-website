@@ -13,6 +13,7 @@ import { Button } from "~/app/_components/ui/button";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 import { resolveSchoolCalendarDay } from "~/lib/school-calendar";
 import { SchoolCalendarDayContext } from "~/app/_components/school-calendar-notice";
+import { useVisibilityAwareInterval } from "~/app/_components/use-idle-poll";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import Link from "next/link";
 
@@ -52,16 +53,11 @@ export function DashboardTasks({
   const format = useFormatter();
   const timeZone = useTimeZone();
   const [now, setNow] = useState(initialNow);
-  useEffect(() => {
-    if (status !== "ACTIVE") return;
-    const update = () => setNow(new Date());
-    const timer = window.setInterval(update, 30_000);
-    window.addEventListener("focus", update);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", update);
-    };
-  }, [status]);
+  useVisibilityAwareInterval(
+    () => setNow(new Date()),
+    30_000,
+    status === "ACTIVE",
+  );
   const revealFrame = useRef<number | null>(null);
   const revealTask = useCallback((id: string) => {
     if (!taskTargets.has(id)) return;

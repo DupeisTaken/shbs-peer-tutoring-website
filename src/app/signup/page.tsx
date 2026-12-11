@@ -26,9 +26,12 @@ export const dynamic = "force-dynamic";
 export default async function SignupPage({
   searchParams = Promise.resolve({}),
 }: { searchParams?: Promise<{ recoveryDraft?: string | string[] }> } = {}) {
-  const t = await getTranslations();
-  const session = await auth();
-  const draftId = (await searchParams).recoveryDraft;
+  const [t, session, resolvedParams] = await Promise.all([
+    getTranslations(),
+    auth(),
+    searchParams,
+  ]);
+  const draftId = resolvedParams.recoveryDraft;
   let recoveryDraft;
   let draftConsumed = false;
   if (typeof draftId === "string") {
@@ -60,29 +63,30 @@ export default async function SignupPage({
       };
   }
 
-  const { transition, restriction } = await inTransaction(db, async (tx) => {
-    const transition = await readPublicSignupTransition(tx);
-    // Keep the active intake and account restriction in the transition's period
-    // barrier. An already consumed exact recovery receipt remains recoverable.
-    const restriction =
-      session?.user.id && !draftConsumed
-        ? await readStudentSignupRestriction(
-            tx,
-            transition.current?.termId ?? null,
-            session.user.id,
-          )
-        : null;
-    return { transition, restriction };
-  });
-
   const headerTitle = t("components.workspaceTitles.signupForms");
-  const signedInHeader = session?.user
-    ? await getSignedInWorkspaceHeader({
-        href: "/",
-        title: headerTitle,
-        session,
-      })
-    : null;
+  const [{ transition, restriction }, signedInHeader] = await Promise.all([
+    inTransaction(db, async (tx) => {
+      const transition = await readPublicSignupTransition(tx);
+      // Keep the active intake and account restriction in the transition's period
+      // barrier. An already consumed exact recovery receipt remains recoverable.
+      const restriction =
+        session?.user.id && !draftConsumed
+          ? await readStudentSignupRestriction(
+              tx,
+              transition.current?.termId ?? null,
+              session.user.id,
+            )
+          : null;
+      return { transition, restriction };
+    }),
+    session?.user
+      ? getSignedInWorkspaceHeader({
+          href: "/",
+          title: headerTitle,
+          session,
+        })
+      : Promise.resolve(null),
+  ]);
 
   return (
     <PublicFormPage
