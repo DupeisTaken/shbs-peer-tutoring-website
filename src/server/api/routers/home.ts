@@ -7,9 +7,25 @@ import { z } from "zod";
 
 import {
   createTRPCRouter,
-  translatorProcedure,
-  adminProcedure,
+  translatorProcedure as baseTranslatorProcedure,
+  adminProcedure as baseAdminProcedure,
 } from "~/server/api/trpc";
+import { invalidateHomeCache } from "~/server/home/cache";
+
+const invalidateOnHomeMutation = async <T>({
+  next,
+  type,
+}: {
+  next: () => Promise<T>;
+  type: string;
+}) => {
+  const result = await next();
+  if (type === "mutation") invalidateHomeCache();
+  return result;
+};
+
+const translatorProcedure = baseTranslatorProcedure.use(invalidateOnHomeMutation);
+const adminProcedure = baseAdminProcedure.use(invalidateOnHomeMutation);
 import {
   GLOBAL_LOCALE,
   HOME_FIELDS,

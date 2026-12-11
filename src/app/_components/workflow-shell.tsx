@@ -1,11 +1,14 @@
 import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
+import { sessionIdentity } from "~/lib/session-identity";
 import { WorkspaceHeader } from "./workspace-header";
 import { SectionLinks } from "./section-links";
 import { UserAvatar } from "./user-avatar";
+import { TRPCReactProvider } from "~/trpc/react";
 import {
   resolveWorkspaceNavigation,
   workspaceNavLabels,
@@ -25,22 +28,19 @@ export async function WorkflowShell({
   /** Use "narrow" (max-w-3xl) for centered single-column forms such as Account Settings. */
   width?: "default" | "narrow";
 }) {
-  const session = await auth();
+  const [session, rootT, features] = await Promise.all([
+    auth(),
+    getTranslations(),
+    getFeatures(db),
+  ]);
   if (!session?.user) redirect("/signin");
-  const user = await db.user.findUnique({
-    where: { id: session.user.id },
-    include: { tutor: { select: { status: true } }, schoolDeparture: true },
-  });
+  const user = await getRequestUser(session.user.id);
   if (!user || user.mergedIntoId || user.recoveryVoidedAt) redirect("/signin");
   if (user.suspendedAt) redirect("/suspended");
   if (!user.emailVerifiedAt || user.mustChangePassword)
     redirect("/onboarding/email");
   const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(user.role);
   if (management && !staff) redirect("/");
-  const [rootT, features] = await Promise.all([
-    getTranslations(),
-    getFeatures(db),
-  ]);
   const t = (key: string) => rootT(`workflows.${key}`);
   const common = (key: string) => rootT(`common.${key}`);
   const nav = resolveWorkspaceNavigation({
@@ -66,33 +66,35 @@ export async function WorkflowShell({
     },
   ];
   return (
-    <div className="min-h-screen">
-      <WorkspaceHeader
-        href="/"
-        title={title}
-        switcherItems={nav.items}
-        switcherLabels={workspaceSwitcherLabels(rootT)}
-        skipLabel={common("skipToContent")}
-        account={await UserAvatar({
-          name: user.name ?? user.username ?? user.email,
-          username: user.username,
-          email: user.email,
-          role: user.role,
-          compactAtDesktop: true,
-          items: avatarItems,
-        })}
-      />
-      <main
-        id="main-content"
-        tabIndex={-1}
-        className={`mx-auto ${width === "narrow" ? "max-w-3xl" : "max-w-5xl"} space-y-6 px-4 py-6 lg:px-6`}
-      >
-        <div className="space-y-3">
-          <h1 className="page-title">{title}</h1>
-          <SectionLinks label={title} items={taskItems} />
-        </div>
-        {children}
-      </main>
-    </div>
+    <TRPCReactProvider identity={sessionIdentity(session)}>
+      <div className="min-h-screen">
+        <WorkspaceHeader
+          href="/"
+          title={title}
+          switcherItems={nav.items}
+          switcherLabels={workspaceSwitcherLabels(rootT)}
+          skipLabel={common("skipToContent")}
+          account={await UserAvatar({
+            name: user.name ?? user.username ?? user.email,
+            username: user.username,
+            email: user.email,
+            role: user.role,
+            compactAtDesktop: true,
+            items: avatarItems,
+          })}
+        />
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={`mx-auto ${width === "narrow" ? "max-w-3xl" : "max-w-5xl"} space-y-6 px-4 py-6 lg:px-6`}
+        >
+          <div className="space-y-3">
+            <h1 className="page-title">{title}</h1>
+            <SectionLinks label={title} items={taskItems} />
+          </div>
+          {children}
+        </main>
+      </div>
+    </TRPCReactProvider>
   );
 }

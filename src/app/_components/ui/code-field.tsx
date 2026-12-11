@@ -18,9 +18,9 @@ type CodeInputProps = Omit<
   onValueChange?: (value: string) => void;
 };
 
-/** Keep the legacy single text box. Purpose changes only its background and
- * placeholder length; one native editor preserves selection, paste and autofill.
- * Compatibility limits deliberately accept complete outstanding codes. */
+/** Keep the legacy single text box. Purpose scopes its surface, border,
+ * placeholder and ink tokens; one native editor preserves selection, paste and
+ * autofill. Compatibility limits deliberately accept complete outstanding codes. */
 export function CodeInput({
   purpose,
   value,
@@ -131,10 +131,10 @@ export function CodeDisplay({
   const t = useTranslations("codes");
   return (
     <div className={`code-display ${className}`} data-code-purpose={purpose}>
-      <p className="mb-2 text-sm text-slate-600">{t(`${purpose}Label`)}</p>
+      <p className="code-label mb-2 text-sm">{t(`${purpose}Label`)}</p>
       <p
         dir="ltr"
-        className="text-2xl font-semibold tracking-[0.4em] break-all text-slate-900"
+        className="code-ink text-2xl font-semibold tracking-[0.4em] break-all"
       >
         {code}
       </p>

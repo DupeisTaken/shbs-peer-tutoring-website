@@ -1,5 +1,20 @@
 import { vi } from "vitest";
 import "dotenv/config";
+import {
+  SUPPORTED_ACCOUNT_ERROR_LOCALES,
+  getAccountErrorsForLocale,
+} from "~/lib/account-error-catalog";
+import { getAccountErrorRegistry } from "~/lib/account-error-message";
+
+// Register all bundled locale error tables for synchronous unit/property tests.
+// In production, only the active visitor locale is served via `/api/i18n/bundle/...`.
+{
+  const registry = getAccountErrorRegistry();
+  for (const locale of SUPPORTED_ACCOUNT_ERROR_LOCALES) {
+    const table = getAccountErrorsForLocale(locale);
+    if (table) registry[locale] = table;
+  }
+}
 
 // Provides env defaults before any module (env.js / db.ts) is imported by tests.
 // Real values can be provided by the environment or local .env (e.g. DATABASE_URL in CI).

@@ -289,11 +289,25 @@ it("loads diagnostics with bounded foreground polling and no automatic retry sto
       name: en.programEmail.checking,
     }).disabled,
   ).toBe(true);
-  expect(mock.query).toHaveBeenCalledWith(undefined, {
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
-    retry: false,
-  });
+  expect(mock.query).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({
+      refetchIntervalInBackground: false,
+      retry: false,
+    }),
+  );
+  const queryOpts = mock.query.mock.calls.at(-1)?.[1] as {
+    refetchInterval: (query: {
+      state: { data?: { retrying?: number } };
+    }) => number | false;
+  };
+  expect(typeof queryOpts.refetchInterval).toBe("function");
+  expect(queryOpts.refetchInterval({ state: { data: { retrying: 0 } } })).toBe(
+    false,
+  );
+  expect(queryOpts.refetchInterval({ state: { data: { retrying: 2 } } })).toBe(
+    60_000,
+  );
 });
 
 it.each([false, true])(

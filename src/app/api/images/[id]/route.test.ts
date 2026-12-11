@@ -41,6 +41,27 @@ it("serves images with nosniff and sandboxed CSP headers", async () => {
     "default-src 'none'; sandbox",
   );
   expect(res.headers.get("ETag")).toBe('"img_1"');
+
+  // Matching If-None-Match returns 304 without fetching the binary image payload.
+  findUnique.mockReset();
+  findUnique.mockResolvedValueOnce({ id: "img_1" });
+  const conditionalReq = new NextRequest(
+    "https://school.example/api/images/img_1",
+    { headers: { "x-signup-client-ip": "198.51.100.10", "if-none-match": '"img_1"' } },
+  );
+  const notModified = await GET(conditionalReq, {
+    params: Promise.resolve({ id: "img_1" }),
+  });
+  expect(notModified.status).toBe(304);
+  expect(notModified.headers.get("ETag")).toBe('"img_1"');
+  expect(notModified.headers.get("Cache-Control")).toBe(
+    "public, max-age=31536000, immutable",
+  );
+  expect((await notModified.arrayBuffer()).byteLength).toBe(0);
+  expect(findUnique).toHaveBeenCalledWith({
+    where: { id: "img_1" },
+    select: { id: true },
+  });
 });
 
 it("rejects invalid image IDs without querying the database", async () => {

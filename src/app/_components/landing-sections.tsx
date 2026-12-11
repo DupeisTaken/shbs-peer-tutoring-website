@@ -1,16 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Link from "next/link";
 
-import { Markdown } from "~/app/_components/markdown";
 import { DisclosureIcon } from "~/app/_components/icons";
-import type { SignedInLinkMap } from "~/lib/signed-in-landing-links";
 
 export type LandingSectionItem = {
   id: string;
   title: string;
-  body: string;
+  /** Pre-rendered server Markdown node so the landing page ships 0 KB of client markdown parser. */
+  bodyNode?: ReactNode;
   openByDefault: boolean;
   /** INLINE expands an accordion in place; PAGE links to its detail page. */
   mode: "INLINE" | "PAGE";
@@ -20,16 +19,14 @@ export type LandingSectionItem = {
 };
 
 /**
- * The public landing-page accordion: admin-authored expandable panels (markdown bodies). Uses the
- * shared DisclosureIcon so the ▸/▾ gesture matches the rest of the app. Each panel's initial
- * open state comes from `openByDefault`; visitors can toggle freely.
+ * The public landing-page accordion: admin-authored expandable panels (server-rendered markdown
+ * bodies). Uses the shared DisclosureIcon so the ▸/▾ gesture matches the rest of the app. Each
+ * panel's initial open state comes from `openByDefault`; visitors can toggle freely.
  */
 export function LandingSections({
   sections,
-  signedInLinks,
 }: {
   sections: LandingSectionItem[];
-  signedInLinks?: SignedInLinkMap;
 }) {
   const [open, setOpen] = useState<Set<string>>(
     () => new Set(sections.filter((s) => s.openByDefault).map((s) => s.id)),
@@ -80,7 +77,7 @@ export function LandingSections({
             </button>
             {isOpen && (
               <div className="pb-5 pl-7 text-sm leading-relaxed text-slate-600">
-                <Markdown signedInLinks={signedInLinks}>{s.body}</Markdown>
+                {s.bodyNode}
               </div>
             )}
           </li>

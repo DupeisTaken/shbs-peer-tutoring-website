@@ -29,6 +29,7 @@ import { ensureUserUsername, lockUsernameNamespace } from "./username";
 import { ensureNameFallbackForRole } from "~/server/program/name-fields";
 import { resolveTutorLink } from "./tutor-link";
 import { consumeInvitationLogin } from "./account-invitations";
+import { getRequestUser } from "./request-user";
 
 function bootstrapAdminEmails(): string[] {
   return (env.AUTH_BOOTSTRAP_ADMIN_EMAILS ?? "")
@@ -438,21 +439,9 @@ const {
         // Token reuse (no fresh sign-in): keep the linked `tutorId` in sync with the DB so a
         // can-tutor toggle — which links/creates the Tutor (or archives it) on `/admin/users` —
         // takes effect on the next request without forcing a re-login; roles and primary email
-        // refresh here too.
-        const dbUser = await db.user.findUnique({
-          where: { id: token.sub },
-          select: {
-            name: true,
-            email: true,
-            tutorId: true,
-            tutorAccessRevoked: true,
-            role: true,
-            sessionVersion: true,
-            historyAccessRevision: true,
-            mergedIntoId: true,
-            recoveryVoidedAt: true,
-          },
-        });
+        // refresh here too. Reuses the request-scoped `getRequestUser` cache so layouts and page
+        // guards in the same SSR render avoid 2–4 redundant sequential `User` lookups.
+        const dbUser = await getRequestUser(token.sub);
         // A deleted account must lose its session instead of bouncing between /student and /signin.
         if (
           !dbUser ||

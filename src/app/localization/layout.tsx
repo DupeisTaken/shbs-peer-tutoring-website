@@ -2,8 +2,10 @@ import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
+import { sessionIdentity } from "~/lib/session-identity";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
 import { UserAvatar } from "~/app/_components/user-avatar";
 import { translationAccess } from "~/lib/translation-access";
@@ -13,6 +15,7 @@ import {
   workspaceSwitcherLabels,
 } from "~/lib/workspace-navigation";
 import { TranslationIntentRecoveryEntry } from "~/app/_components/translation-intent-recovery";
+import { TRPCReactProvider } from "~/trpc/react";
 
 /**
  * The integrated editor admits assigned translators and management reviewers separately.
@@ -23,28 +26,14 @@ export default async function LocalizationLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await auth();
+  const [session, t, features] = await Promise.all([
+    auth(),
+    getTranslations(),
+    getFeatures(db),
+  ]);
   if (!session?.user) redirect("/signin");
 
-  const me = await db.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      name: true,
-      email: true,
-      username: true,
-      canTranslate: true,
-      role: true,
-      crewStatus: true,
-      tuteeMember: true,
-      studentId: true,
-      tutorId: true,
-      tutorAccessRevoked: true,
-      suspendedAt: true,
-      mergedIntoId: true,
-      schoolDeparture: true,
-      tutor: { select: { username: true, status: true } },
-    },
-  });
+  const me = await getRequestUser(session.user.id);
   if (!me) redirect("/signin");
   if (me.suspendedAt) redirect("/suspended");
   const access = translationAccess(me);
@@ -61,7 +50,6 @@ export default async function LocalizationLayout({
   const elevated = access.publish || access.request;
   const elevatedOrViewer = elevated || me.role === "VIEWER";
 
-  const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
   const nav = resolveWorkspaceNavigation({
     account: me,
     crewEnabled: features.CREW,
@@ -116,29 +104,31 @@ export default async function LocalizationLayout({
   const username = me.username ?? me.tutor?.username;
 
   return (
-    <div className="min-h-screen">
-      <WorkspaceHeader
-        href="/localization"
-        title={t("components.workspaceTitles.translations")}
-        switcherItems={nav.items}
-        switcherLabels={workspaceSwitcherLabels(t)}
-        skipLabel={t("common.skipToContent")}
-        account={
-          <UserAvatar
-            name={displayName}
-            username={username}
-            email={me.email ?? session.user.email}
-            role={me.role}
-            items={accountItems}
-            compactAtDesktop
-          />
-        }
-      />
+    <TRPCReactProvider identity={sessionIdentity(session)}>
+      <div className="min-h-screen">
+        <WorkspaceHeader
+          href="/localization"
+          title={t("components.workspaceTitles.translations")}
+          switcherItems={nav.items}
+          switcherLabels={workspaceSwitcherLabels(t)}
+          skipLabel={t("common.skipToContent")}
+          account={
+            <UserAvatar
+              name={displayName}
+              username={username}
+              email={me.email ?? session.user.email}
+              role={me.role}
+              items={accountItems}
+              compactAtDesktop
+            />
+          }
+        />
 
-      {/* Dedicated sidebar-free Translations workspace for every authorized editor and reviewer. */}
-      <main id="main-content" className="min-w-0">
-        {content}
-      </main>
-    </div>
+        {/* Dedicated sidebar-free Translations workspace for every authorized editor and reviewer. */}
+        <main id="main-content" className="min-w-0">
+          {content}
+        </main>
+      </div>
+    </TRPCReactProvider>
   );
 }

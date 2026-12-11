@@ -1,4 +1,5 @@
-import { accountPortalAccess } from "~/server/portal-access";
+import { portalAccess } from "~/lib/portal-access";
+import { sessionIdentity } from "~/lib/session-identity";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
 import { AdminPreferenceIdentity } from "~/app/_components/dismissible-notice";
 import {
@@ -8,12 +9,14 @@ import {
 } from "~/lib/workspace-navigation";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getMessages, getTranslations } from "next-intl/server";
+import * as nextIntlServer from "next-intl/server";
 import { MergedIntlProvider } from "~/i18n/merged-intl-provider";
 import { AdminSaveNotificationsPortal } from "~/i18n/admin-save-notifications-portal";
-import { pickAdminClientMessages } from "~/i18n/public-namespaces";
+import { prepareAdminClientI18nBundle } from "~/server/i18n/client-bundle";
+import { TRPCReactProvider } from "~/trpc/react";
 
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { UserAvatar } from "~/app/_components/user-avatar";
@@ -32,38 +35,30 @@ export default async function AdminLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const [session, t, messages] = await Promise.all([
+  const [session, t, locale, features] = await Promise.all([
     auth(),
-    getTranslations(),
-    getMessages(),
+    nextIntlServer.getTranslations(),
+    "getLocale" in nextIntlServer &&
+    typeof nextIntlServer.getLocale === "function"
+      ? nextIntlServer.getLocale()
+      : Promise.resolve("en"),
+    getFeatures(db),
   ]);
 
   if (!session?.user) redirect("/signin");
-  const access = await accountPortalAccess(session.user.id);
-  if (!access.canReadManagement) redirect("/");
-  const readOnly = access.managementReadOnly;
-
-  const me = await db.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      role: true,
-      name: true,
-      email: true,
-      username: true,
-      crewStatus: true,
-      canTranslate: true,
-      tutorAccessRevoked: true,
-      suspendedAt: true,
-      mergedIntoId: true,
-      recoveryVoidedAt: true,
-      schoolDeparture: true,
-      tutor: { select: { username: true, status: true } },
-    },
-  });
+  const [me, adminI18nBundle] = await Promise.all([
+    getRequestUser(session.user.id),
+    prepareAdminClientI18nBundle(locale),
+  ]);
   if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
   // A suspended viewer keeps their login but is routed to the suspension/appeal screen.
   if (me.suspendedAt) redirect("/suspended");
-  const features = await getFeatures(db);
+  const access = portalAccess({
+    ...me,
+    role: me.role ?? session.role,
+  });
+  if (!access.canReadManagement) redirect("/");
+  const readOnly = access.managementReadOnly;
   const nav = resolveWorkspaceNavigation({
     account: {
       role: me.role ?? session.role,
@@ -103,12 +98,19 @@ export default async function AdminLayout({
     },
   ];
 
-  const adminMessages = pickAdminClientMessages(messages ?? {});
-
   return (
-    <MergedIntlProvider messages={adminMessages}>
-      <AdminSaveNotificationsPortal />
-      <div className="admin-shell min-h-dvh lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
+    <TRPCReactProvider identity={sessionIdentity(session)}>
+      {/* Serve the ~230 KB immutable admin catalog delta via a browser-cached external
+          script instead of re-serializing it inline into every /admin/* SSR HTML document. */}
+      {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+      <script src={adminI18nBundle.scriptUrl} />
+      <MergedIntlProvider
+        bundleId={adminI18nBundle.bundleId}
+        scriptUrl={adminI18nBundle.scriptUrl}
+        overrides={adminI18nBundle.overrides}
+      >
+        <AdminSaveNotificationsPortal />
+        <div className="admin-shell min-h-dvh lg:flex lg:h-dvh lg:flex-col lg:overflow-hidden">
       {/* Unified top bar (all breakpoints): workspace selector left, global controls right. */}
       <WorkspaceHeader
         href="/admin"
@@ -180,6 +182,7 @@ export default async function AdminLayout({
         </main>
       </div>
     </div>
-    </MergedIntlProvider>
+      </MergedIntlProvider>
+    </TRPCReactProvider>
   );
 }

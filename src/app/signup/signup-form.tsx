@@ -106,9 +106,10 @@ export function SignupForm({
   const options = api.tutee.signupOptions.useQuery(undefined, {
     // Returning from the tutee workspace must recheck intake dates even while
     // the shared query cache considers the previous visit's options fresh.
+    // Boundary transitions (opensAt/closesAt/pendingActivation) are scheduled
+    // directly by useSignupClock + SignupTransitionNotice; idle tabs do not poll.
     refetchOnMount: "always",
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
+    refetchInterval: false,
   });
   const transition = options.data?.transition ?? initialTransition;
   const transitionNow = useSignupClock(transition?.serverNow, transition);

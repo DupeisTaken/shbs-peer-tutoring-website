@@ -44,8 +44,15 @@ export function CodeRecipe({ locale }: { locale: "en" | "zh" }) {
           aria-describedby={failed ? "code-example-error" : undefined}
         />
         <CodeInput purpose="email" value={email} onValueChange={setEmail} />
-        <CodeDisplay code="A2B3C" />
-        <CodeDisplay purpose="email" code="0123" />
+        <CodeDisplay
+          code="A2B3C"
+          className="code-border rounded-xl border px-4 py-5 text-center"
+        />
+        <CodeDisplay
+          purpose="email"
+          code="0123"
+          className="code-border rounded-xl border px-4 py-5 text-center"
+        />
       </fieldset>
       {failed && (
         <p
