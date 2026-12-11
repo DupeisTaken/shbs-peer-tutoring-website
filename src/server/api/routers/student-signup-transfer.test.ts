@@ -7,7 +7,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { surveyInput } from "~/lib/student-signup";
 import { studentSignupAnswersInput } from "~/server/student-signup-editor";
@@ -17,9 +17,10 @@ import { assertStudentRequestAssignable } from "~/server/student-request-state";
 import { assertIntakeEligibility } from "~/server/student-survey";
 import { sessionAttendanceContext } from "~/server/session-planning";
 import { createCaller } from "../root";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const password = "Synthetic-transfer-review-738!";
-const passwordHash = hashPassword(password);
+const passwordHash = hashPasswordForTest(password);
 const submittedAt = new Date("2026-09-01T00:00:00Z");
 const termId = "signup-transfer-term";
 let fixtureClock = new Date("2026-11-16T08:00:00Z").getTime();
@@ -39,11 +40,7 @@ type Caller = Awaited<ReturnType<typeof caller>>;
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   // Only Date is controlled: real database I/O and transaction timers keep running.
   vi.useFakeTimers({ toFake: ["Date"] });
   // The real in-process password limiter survives fixture truncation. Move the

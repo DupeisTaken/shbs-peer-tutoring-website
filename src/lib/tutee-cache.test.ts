@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { QueryObserver } from "@tanstack/react-query";
 import { invalidateTuteeViews } from "./tutee-cache";
+import { createTestQueryClient } from "~/test/query-client";
 it("refreshes every affected view and waits for completion", async () => {
   let finish!: () => void;
   const delayed = new Promise<void>((resolve) => {
@@ -147,7 +148,7 @@ it.each(["rejected", "synchronous"])(
 );
 
 it("reports an actual cached React Query refetch failure when the caller opts in", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const problem = new Error("Refresh unavailable");

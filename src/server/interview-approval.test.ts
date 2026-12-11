@@ -12,6 +12,7 @@ import { lockAccountProfile } from "~/server/account-profile";
 import { promoteApplicantToTutor } from "~/server/tutors/promote";
 import { reconcileApplication } from "~/server/tutors/application-status";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const session = (id = "chair"): Session => ({
   user: { id, name: `Synthetic ${id}`, email: `${id}@example.test` },
@@ -39,50 +40,42 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use the serial shbs_shipping_test database");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
-  await db.term.create({
-    data: {
-      name: "Approval Q1",
-      schoolYear: "26-27",
-      quarter: "Q1",
-      active: true,
-    },
-  });
-  for (const [id, role] of [
+  await resetTestDatabase(db);
+  const staff = [
     ["chair", "ADMIN"],
     ["head", "HEAD"],
     ["member", "TUTOR"],
     ["coordinator", "COORDINATOR"],
-  ] as const) {
-    await db.tutor.create({
+  ] as const;
+  await Promise.all([
+    db.term.create({
       data: {
+        name: "Approval Q1",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        active: true,
+      },
+    }),
+    db.tutor.createMany({
+      data: staff.map(([id]) => ({
         id: `${id}-tutor`,
         englishName: `Synthetic ${id}`,
         status: "ACTIVE",
-      },
-    });
-    await db.user.create({
-      data: {
-        id,
-        username: id,
-        role,
-        email: `${id}@example.test`,
-        tutorId: `${id}-tutor`,
-        emailVerifiedAt: new Date(),
-      },
-    });
-  }
-  await db.subject.create({
-    data: { id: "subject", name: "Synthetic Mathematics" },
+      })),
+    }),
+    db.subject.create({
+      data: { id: "subject", name: "Synthetic Mathematics" },
+    }),
+  ]);
+  await db.user.createMany({
+    data: staff.map(([id, role]) => ({
+      id,
+      username: id,
+      role,
+      email: `${id}@example.test`,
+      tutorId: `${id}-tutor`,
+      emailVerifiedAt: new Date(),
+    })),
   });
   await db.tutorQualification.create({
     data: {

@@ -10,13 +10,14 @@ vi.mock("~/server/email/sender", () => ({ emailSender: { send: mail.send }, isEm
 
 import { db } from "./db";
 import { createCaller } from "./api/root";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { startHistoryAccount, verifyHistoryAccount, completeHistoryAccount } from "./history-account-setup";
 import { issueHistoryAccountInvitation, redeemAccountInvitation } from "./auth/account-invitations";
 import { historyTokenDigest } from "./tutee-history";
 import { databaseScope } from "./db-scope";
 import { inviteExactHistory, type ExactHistorySource } from "./exact-history-invitations";
 import { previewTutorHistory, linkTutorHistory } from "./tutor-history";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const sources: ExactHistorySource[] = [{ kind: "TUTOR", id: "tutor" }, { kind: "TUTEE", id: "tutee" }];
 const email = "archive-recipient@example.test";
@@ -57,16 +58,15 @@ beforeEach(async () => {
   // follow the same isolation without disabling the actual limiter under test.
   const limits = (globalThis as { rateLimitStore?: Map<string, unknown> }).rateLimitStore;
   for (const id of ["recipient", "other"]) limits?.delete(`history-link:${id}`);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map((r) => '"' + r.tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   actorId = `exact-manager-${randomUUID()}`;
   vi.stubEnv("AUTH_URL", "https://history.example.test");
   mail.send.mockReset().mockResolvedValue(undefined);
   mail.available.mockReturnValue(true);
   await db.user.createMany({ data: [
-    { id: actorId, email: `${actorId}@example.test`, name: "Archive Manager", role: "ADMIN", emailVerifiedAt: new Date(), passwordHash: hashPassword(password) },
-    { id: "recipient", email, name: "Archive Recipient", role: "STUDENT", tuteeMember: false, tutorAccessRevoked: true, emailVerifiedAt: new Date(), passwordHash: hashPassword(password) },
-    { id: "other", email: "other@example.test", name: "Other Account", role: "STUDENT", emailVerifiedAt: new Date(), passwordHash: hashPassword(password) },
+    { id: actorId, email: `${actorId}@example.test`, name: "Archive Manager", role: "ADMIN", emailVerifiedAt: new Date(), passwordHash: hashPasswordForTest(password) },
+    { id: "recipient", email, name: "Archive Recipient", role: "STUDENT", tuteeMember: false, tutorAccessRevoked: true, emailVerifiedAt: new Date(), passwordHash: hashPasswordForTest(password) },
+    { id: "other", email: "other@example.test", name: "Other Account", role: "STUDENT", emailVerifiedAt: new Date(), passwordHash: hashPasswordForTest(password) },
   ] });
   await db.person.create({ data: { id: "archive-group" } });
   await db.term.createMany({ data: [
@@ -211,7 +211,7 @@ it.each(["member-add", "member-remove", "member-add-remove", "owner-roundtrip", 
   if (change === "recipient-password" || change === "issuer-password") {
     const accountId = change === "recipient-password" ? "recipient" : actorId;
     const account = await db.user.findUniqueOrThrow({ where: { id: accountId } });
-    await db.user.update({ where: { id: accountId }, data: { passwordHash: hashPassword("Changed-password-460!") } });
+    await db.user.update({ where: { id: accountId }, data: { passwordHash: hashPasswordForTest("Changed-password-460!") } });
     await db.user.update({ where: { id: accountId }, data: { passwordHash: account.passwordHash } });
   }
   if (change === "issuer-demotion") await db.user.update({ where: { id: actorId }, data: { role: "STUDENT" } });

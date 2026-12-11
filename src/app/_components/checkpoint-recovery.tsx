@@ -10,6 +10,7 @@ import type {
   CheckpointPlan,
 } from "~/server/recovery/checkpoint-contract";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
 import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
@@ -255,11 +256,18 @@ function CheckpointReview({
   onApply: (input: RestoreIntent) => Promise<{ receiptId: string }>;
 }) {
   const t = useTranslations("checkpointRecovery");
+  const validationText = useTranslations("formValidation");
   const locale = useLocale();
   const evidenceText = (message: string) =>
     checkpointEvidenceText(message, locale);
   const format = useFormatter();
   const reasonId = useId();
+  const {
+    formRef: reasonContainerRef,
+    attempted: reasonAttempted,
+    markAttempted: markReasonAttempted,
+    resetValidation: resetReasonValidation,
+  } = useFormValidation<HTMLDivElement>();
   const reviewed = memory?.reviewed ?? incoming;
   // Render typing synchronously; the cache still authorizes and retains every
   // accepted edit. Batched query notifications must not drop fast keystrokes.
@@ -495,7 +503,7 @@ function CheckpointReview({
         </p>
       )}
       {completed && <p role="status">{t("applied")}</p>}
-      <div className="space-y-2">
+      <div ref={reasonContainerRef} className="space-y-2">
         <label htmlFor={reasonId} className="block font-medium">
           {t("reason")}
         </label>
@@ -504,6 +512,14 @@ function CheckpointReview({
           className="input min-h-24 w-full"
           value={reason}
           maxLength={2000}
+          aria-invalid={
+            reasonAttempted && reason.trim().length < 5 ? true : undefined
+          }
+          aria-describedby={
+            reasonAttempted && reason.trim().length < 5
+              ? `${reasonId}-error`
+              : undefined
+          }
           disabled={pending || completed || !!queued || !!memory?.uncertain}
           onChange={(event) => {
             const value = event.target.value;
@@ -518,10 +534,24 @@ function CheckpointReview({
             if (saved) setReason(saved.reason ?? "");
           }}
         />
+        <FieldError id={`${reasonId}-error`}>
+          {reasonAttempted && reason.trim().length < 5
+            ? reason.trim()
+              ? validationText("minCharacters", { count: 5 })
+              : validationText("enterReason")
+            : null}
+        </FieldError>
         <Button
           variant="danger"
-          disabled={!eligible || blocked || reason.trim().length < 5}
-          onClick={() => setConfirming(true)}
+          disabled={!eligible || blocked}
+          onClick={() => {
+            if (reason.trim().length < 5) {
+              markReasonAttempted();
+              return;
+            }
+            resetReasonValidation();
+            setConfirming(true);
+          }}
         >
           {t(requestOnly ? (headOnly ? "requestHead" : "request") : "review")}
         </Button>
@@ -562,8 +592,21 @@ export function CheckpointRecovery({
   initialReceipt?: string;
 }) {
   const t = useTranslations("checkpointRecovery");
+  const validationText = useTranslations("formValidation");
   const format = useFormatter();
   const formId = useId();
+  const {
+    formRef: captureFormRef,
+    attempted: captureAttempted,
+    markAttempted: markCaptureAttempted,
+    resetValidation: resetCaptureValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    formRef: lookupFormRef,
+    attempted: lookupAttempted,
+    markAttempted: markLookupAttempted,
+    resetValidation: resetLookupValidation,
+  } = useFormValidation<HTMLFormElement>();
   const queryClient = useQueryClient();
   const utils = api.useUtils();
   const ledger = useQuery<RecoveryLedger>({
@@ -846,16 +889,17 @@ export function CheckpointRecovery({
       ) : (
         <>
           <form
+            ref={captureFormRef}
+            noValidate
             className="card space-y-4 p-4 sm:p-5"
             onSubmit={(event) => {
               event.preventDefault();
-              if (
-                busy ||
-                captureAccepted ||
-                captureLock.current ||
-                !sourceId.trim()
-              )
+              if (busy || captureAccepted || captureLock.current) return;
+              if (!sourceId.trim()) {
+                markCaptureAttempted();
                 return;
+              }
+              resetCaptureValidation();
               captureLock.current = true;
               setCaptureFailed(false);
               void capture
@@ -922,9 +966,21 @@ export function CheckpointRecovery({
                   className="input w-full"
                   value={sourceId}
                   maxLength={200}
-                  aria-describedby={`${formId}-help`}
+                  aria-invalid={
+                    captureAttempted && !sourceId.trim() ? true : undefined
+                  }
+                  aria-describedby={
+                    captureAttempted && !sourceId.trim()
+                      ? `${formId}-help ${formId}-source-error`
+                      : `${formId}-help`
+                  }
                   onChange={(event) => setSourceId(event.target.value)}
                 />
+                <FieldError id={`${formId}-source-error`}>
+                  {captureAttempted && !sourceId.trim()
+                    ? validationText("requiredField")
+                    : null}
+                </FieldError>
               </div>
             </fieldset>
             <p id={`${formId}-help`} className="muted">
@@ -934,7 +990,7 @@ export function CheckpointRecovery({
               <Button
                 type="submit"
                 variant="secondary"
-                disabled={busy || captureAccepted || !sourceId.trim()}
+                disabled={busy || captureAccepted}
               >
                 {t(capture.isPending ? "pending" : "capture")}
               </Button>
@@ -1037,13 +1093,19 @@ export function CheckpointRecovery({
             )}
           </section>
           <form
+            ref={lookupFormRef}
+            noValidate
             className="flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              if (!busy && lookup.trim()) {
-                if (lookup.trim() === checkpointId) void inspect.refetch();
-                else setCheckpointId(lookup.trim());
+              if (busy) return;
+              if (!lookup.trim()) {
+                markLookupAttempted();
+                return;
               }
+              resetLookupValidation();
+              if (lookup.trim() === checkpointId) void inspect.refetch();
+              else setCheckpointId(lookup.trim());
             }}
           >
             <div className="min-w-0 flex-1">
@@ -1058,11 +1120,24 @@ export function CheckpointRecovery({
                 className="input w-full"
                 value={lookup}
                 maxLength={200}
+                aria-invalid={
+                  lookupAttempted && !lookup.trim() ? true : undefined
+                }
+                aria-describedby={
+                  lookupAttempted && !lookup.trim()
+                    ? `${formId}-lookup-error`
+                    : undefined
+                }
                 disabled={busy}
                 onChange={(event) => setLookup(event.target.value)}
               />
+              <FieldError id={`${formId}-lookup-error`}>
+                {lookupAttempted && !lookup.trim()
+                  ? validationText("requiredField")
+                  : null}
+              </FieldError>
             </div>
-            <Button type="submit" disabled={busy || !lookup.trim()}>
+            <Button type="submit" disabled={busy}>
               {t("inspect")}
             </Button>
           </form>

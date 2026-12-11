@@ -293,7 +293,7 @@
   .input,
   .select,
   .textarea {
-    @apply focus:border-accent-500 focus:ring-accent-500 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm placeholder:text-slate-500 focus:ring-1 focus:outline-hidden lg:min-h-0;
+    @apply focus:border-accent-500 focus:ring-accent-500 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm transition-[border-color,box-shadow] placeholder:text-slate-500 focus:ring-1 focus:outline-hidden lg:min-h-0;
   }
   /* Context sizes shared by the gallery and product — declared after `.input` / `.select` /
      `.textarea` and button variants so `.control-compact` wins without per-caller overrides. */
@@ -343,9 +343,46 @@
   .select[aria-invalid="true"],
   .select[aria-invalid="true"]:enabled:hover,
   .textarea[aria-invalid="true"] {
-    @apply border-red-500 focus:border-red-500 focus:ring-red-500;
+    border-color: color-mix(
+      in srgb,
+      var(--color-red-600) 78%,
+      var(--color-slate-300)
+    );
+    background-color: var(--color-white);
+    box-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+  }
+  .input[aria-invalid="true"]:focus,
+  .select[aria-invalid="true"]:focus,
+  .textarea[aria-invalid="true"]:focus {
+    border-color: var(--color-red-600);
+    box-shadow: 0 0 0 3px
+      color-mix(in srgb, var(--color-red-600) 14%, transparent);
+  }
+  /* Calm resting container for multi-control groups (slot pickers, choice rows)
+     that transitions smoothly into .field-group-invalid with zero layout shift. */
+  .field-group-surface {
+    @apply rounded-lg border border-slate-200/90 bg-slate-50/50 p-3.5 transition-colors;
+  }
+  /* Highlight non-input required control groups (slot pickers, Likert rows, choice groups,
+     policy cards, recipient lists) with a restrained crimson hairline instead of a heavy red cage. */
+  .field-group-invalid {
+    border-radius: 0.5rem;
+    border: 1px solid
+      color-mix(in srgb, var(--color-red-600) 36%, var(--color-slate-200));
+    background-color: color-mix(
+      in srgb,
+      var(--color-red-50) 35%,
+      var(--color-white)
+    );
+    padding: 0.875rem;
+    transition:
+      border-color 150ms ease,
+      background-color 150ms ease;
   }
   @media (forced-colors: active) {
+    .field-group-invalid {
+      border-color: CanvasText;
+    }
     .select:not([multiple]):not([size]),
     .select[size="1"] {
       appearance: auto;

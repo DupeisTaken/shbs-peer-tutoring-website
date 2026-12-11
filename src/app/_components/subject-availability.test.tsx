@@ -10,9 +10,10 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import { SubjectAvailability } from "./subject-availability";
+import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({
   options: vi.fn(),
   qualify: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("~/trpc/react", () => ({
   },
 }));
 beforeEach(() => {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createTestQueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.clearAllMocks();
   mocks.options.mockReturnValue({
     data: {

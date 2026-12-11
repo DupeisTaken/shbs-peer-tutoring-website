@@ -22,6 +22,7 @@ import { ConfiguredPersonNameFields as PersonNameFields } from "./person-name-fi
 import { FieldRequirement } from "./field-requirement";
 import { OfferedGradeSelect, useProfilePolicy } from "./profile-policy";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { StatusToast } from "./ui/top-toast";
 import {
   FormActions,
@@ -109,6 +110,7 @@ function SignupEditorForm({
   const [review, setReview] = useState(false);
   const [approvalId, setApprovalId] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [hasAttempt, setHasAttempt] = useState(false);
   const admitted = useRef(false);
   const attempt = useRef<{
     clientKey: string;
@@ -141,8 +143,25 @@ function SignupEditorForm({
     });
   }, [revoked, queryClient, managed, requestId]);
 
-  // Seed exactly once. Later adoption is an explicit Reload or completed save refresh.
-  if (!snapshot && query.data && !revoked) {
+  // Seed once fresh data settles; while untouched, adopt background version updates cleanly.
+  const canSeed =
+    !snapshot && query.data && !query.isFetching && !query.error && !revoked;
+  const cleanDrift =
+    !!snapshot &&
+    !!draft &&
+    !!query.data &&
+    !query.isFetching &&
+    !query.error &&
+    !revoked &&
+    query.data.version !== snapshot.version &&
+    !busy &&
+    !hasAttempt &&
+    !review &&
+    !failure &&
+    acceptedVersion === null &&
+    !approvalId &&
+    JSON.stringify(draft) === JSON.stringify(snapshot.answers);
+  if (canSeed || cleanDrift) {
     setSnapshot(query.data);
     setDraft(query.data.answers);
   }
@@ -151,12 +170,14 @@ function SignupEditorForm({
     setDraft(fresh.answers);
     setOverrideReason("");
     attempt.current = null;
+    setHasAttempt(false);
     setAcceptedVersion(null);
     setFailure(null);
   };
   const change = (patch: Partial<Answers>) => {
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
     attempt.current = null;
+    setHasAttempt(false);
     setSaved(false);
   };
   const refresh = async (version?: number) => {
@@ -234,11 +255,14 @@ function SignupEditorForm({
     admitted.current = true;
     setWorking(true);
     setFailure(null);
-    attempt.current ??= {
-      clientKey: crypto.randomUUID(),
-      answers: structuredClone(draft),
-      ...(managed ? { reason: overrideReason.trim() } : {}),
-    };
+    if (!attempt.current) {
+      attempt.current = {
+        clientKey: crypto.randomUUID(),
+        answers: structuredClone(draft),
+        ...(managed ? { reason: overrideReason.trim() } : {}),
+      };
+      setHasAttempt(true);
+    }
     try {
       const { reason, ...baseAttempt } = attempt.current;
       const input = {
@@ -625,6 +649,7 @@ function SignupEditorForm({
                 onChange={(event) => {
                   setOverrideReason(event.target.value);
                   attempt.current = null;
+                  setHasAttempt(false);
                   setSaved(false);
                 }}
               />
@@ -699,6 +724,9 @@ function OwnedSignupAppeal({
   readBlocked: boolean;
 }) {
   const t = useTranslations("signupAppeal");
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const mutation = api.studentWorkflow.appealOwnedSignup.useMutation();
   const [reason, setReason] = useState("");
   const [version, setVersion] = useState(request.invalidityVersion);
@@ -706,9 +734,21 @@ function OwnedSignupAppeal({
   const [accepted, setAccepted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [hasAttempt, setHasAttempt] = useState(false);
   const busy = useDialogPending(working || mutation.isPending);
   const admitted = useRef(false);
   const attempt = useRef<{ reason: string; clientKey: string } | null>(null);
+  if (
+    request.invalidityVersion !== version &&
+    reason === "" &&
+    !hasAttempt &&
+    !accepted &&
+    !failure &&
+    !busy &&
+    !readBlocked
+  ) {
+    setVersion(request.invalidityVersion);
+  }
   const changed = request.invalidityVersion !== version;
   const refresh = async (adoptVersion = false) => {
     if (admitted.current || busy) return;
@@ -720,6 +760,7 @@ function OwnedSignupAppeal({
       if (adoptVersion) {
         setVersion(fresh.data.invalidityVersion);
         attempt.current = null;
+        setHasAttempt(false);
       }
       setRefreshFailed(false);
       setFailure(null);
@@ -738,17 +779,23 @@ function OwnedSignupAppeal({
       readBlocked ||
       changed ||
       accepted ||
-      !request.canAppeal ||
-      !reason.trim()
+      !request.canAppeal
     )
       return;
+    if (!reason.trim()) {
+      markAttempted();
+      return;
+    }
     admitted.current = true;
     setWorking(true);
     setFailure(null);
-    attempt.current ??= {
-      reason: reason.trim(),
-      clientKey: crypto.randomUUID(),
-    };
+    if (!attempt.current) {
+      attempt.current = {
+        reason: reason.trim(),
+        clientKey: crypto.randomUUID(),
+      };
+      setHasAttempt(true);
+    }
     try {
       await mutation.mutateAsync({
         id: request.id,
@@ -813,6 +860,8 @@ function OwnedSignupAppeal({
       )}
       {!accepted && request.canAppeal && state !== "PENDING" && (
         <form
+          ref={containerRef}
+          noValidate
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -834,15 +883,27 @@ function OwnedSignupAppeal({
                 rows={4}
                 maxLength={2000}
                 required
+                aria-invalid={attempted && !reason.trim() ? true : undefined}
+                aria-describedby={
+                  attempted && !reason.trim()
+                    ? "owned-signup-appeal-reason-error"
+                    : undefined
+                }
                 value={reason}
                 onChange={(event) => {
                   setReason(event.target.value);
                   attempt.current = null;
+                  setHasAttempt(false);
                 }}
               />
+              <FieldError id="owned-signup-appeal-reason-error">
+                {attempted && !reason.trim()
+                  ? validationText("enterReason")
+                  : null}
+              </FieldError>
             </label>
             <FormActions>
-              <Button type="submit" variant="primary" disabled={!reason.trim()}>
+              <Button type="submit" variant="primary">
                 {t(working ? "submitting" : "submit")}
               </Button>
             </FormActions>

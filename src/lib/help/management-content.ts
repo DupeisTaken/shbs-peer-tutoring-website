@@ -1418,21 +1418,21 @@ export const managementArticles: HelpArticle[] = [
       "管理巡视组申请及设置",
     ),
     summary: t(
-      "Review public applications, membership requests, the roster and patrol configuration in separate panels.",
-      "在独立面板审核公开申请、成员申请、名册及巡视配置。",
+      "Review public applications and membership requests in Crew Review, manage members in Crew Roster, set room patrol order in Rooms, and correct patrol logs in Attendance Submissions.",
+      "在巡查队审核处理公开申请与成员申请，在巡查队名册管理成员，在教室设置巡查顺序，并在考勤提交记录更正巡查记录。",
     ),
     route: "/admin/crew",
     screenshot: "admin-crew",
     focus: t(
-      "Use the Crew review, roster and patrol-settings panels.",
-      "使用巡视组审核、名册及巡视设置面板。",
+      "Use Crew Review, Crew Roster, Rooms patrol order and the Attendance Submissions patrol tab.",
+      "使用巡查队审核、巡查队名册、教室巡查顺序以及考勤提交记录中的巡查标签页。",
     ),
     steps: [
       [
         t("Review the application", "审核申请"),
         t(
-          "Open Crew review work and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.",
-          "打开巡视组审核，检查已验证申请及当前成员资格。阅读原因和身份后，批准或拒绝预期申请。",
+          "Open Action Queue → Crew Review and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.",
+          "打开待审队列 → 巡查队审核，检查已验证申请及当前成员资格。阅读原因和身份后，批准或拒绝预期申请。",
         ),
       ],
       [
@@ -1445,15 +1445,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review opt-out or reentry", "审核退出或重新加入"),
         t(
-          "Read membership requests separately. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.",
-          "单独阅读成员申请。退出批准需等待七天；重新加入无七天等待。确认前检查撤回及当前成员状态。",
+          "Read membership requests separately in Crew Review. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.",
+          "在巡查队审核中单独阅读成员申请。退出批准需等待七天；重新加入无七天等待。确认前检查撤回及当前成员状态。",
         ),
       ],
       [
-        t("Edit patrol settings", "编辑巡视设置"),
+        t("Edit patrol order and corrections", "编辑巡查顺序与更正记录"),
         t(
-          "Open the settings panel, review the labelled patrol requirements and save through the shown authority path. Read patrol history or use its correction workflow for an existing observation.",
-          "打开设置面板，审阅有标签的巡视要求，并按显示权限路径保存。已有观察记录应通过巡视历史或对应修正流程处理。",
+          "Manage active members in Members → Crew Roster, set room patrol order in Configuration → Rooms, and review or correct recorded patrols under Sessions → Attendance Submissions → Patrol Corrections.",
+          "在成员名册 → 巡查队名册管理在队成员，在配置 → 教室设置巡查顺序，并在辅导课次 → 考勤提交记录 → 巡查记录与更正查看或修正已有巡查记录。",
         ),
       ],
     ],
@@ -1480,7 +1480,11 @@ export const managementArticles: HelpArticle[] = [
       },
     ],
     sources: [
+      "src/app/(admin)/admin/crew-review/page.tsx",
       "src/app/(admin)/admin/crew/page.tsx",
+      "src/app/(admin)/admin/rooms/page.tsx",
+      "src/app/(admin)/admin/attendance/page.tsx",
+      "src/app/_components/patrol-order-section.tsx",
       "src/app/_components/patrol-corrections.tsx",
       "src/server/api/routers/crew.ts",
     ],

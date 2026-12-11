@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { parse } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import {
   act,
   cleanup,
@@ -13,7 +13,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import messages from "../../../../../messages/en.json";
 import chinese from "../../../../../messages/zh.json";
@@ -22,6 +22,7 @@ import { downloadCardImage } from "~/lib/download-card-image";
 import RegistrationCodesPage from "./page";
 import { type RegistrationKind } from "~/lib/registration-kind";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 let perfNow = 1_000;
 const advanceDelay = () => {
@@ -172,7 +173,7 @@ function show(readOnly = false, locale: "en" | "zh" = "en") {
 }
 let queryClient: QueryClient;
 beforeEach(() => {
-  queryClient = new QueryClient();
+  queryClient = createTestQueryClient();
   vi.clearAllMocks();
   perfNow = 1_000;
   vi.spyOn(performance, "now").mockImplementation(() => perfNow);
@@ -253,7 +254,7 @@ it.each([
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    const compiler = await compile(`${theme}\n@tailwind utilities;`);
+    const compiler = await getCachedTailwindCompiler(`${theme}\n@tailwind utilities;`);
     const candidates = [
       ...new Set(
         [...container.querySelectorAll("[class]")].flatMap((element) => [

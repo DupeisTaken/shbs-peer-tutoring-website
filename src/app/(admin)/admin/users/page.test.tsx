@@ -1938,8 +1938,15 @@ it("names the deletion dialog and binds a fresh password; idle Escape restores i
       name: messages.admin.users.delete,
     }).disabled,
   ).toBe(true);
+  advanceDelay();
+  expect(
+    within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: messages.admin.users.delete,
+    }).disabled,
+  ).toBe(false);
   fireEvent.submit(password.closest("form")!);
   expect(fixture.delete).not.toHaveBeenCalled();
+  expect(password.getAttribute("aria-invalid")).toBe("true");
   fireEvent(dialog, new Event("cancel", { bubbles: true, cancelable: true }));
   await waitFor(() => expect(document.activeElement).toBe(opener));
   openDeletion();
@@ -2043,17 +2050,19 @@ it.each(["HEAD", "ADMIN"])(
         name: messages.admin.users.confirm.deleteTitle,
       }),
     );
-    expect(
-      dialog.getByRole<HTMLButtonElement>("button", {
-        name: messages.admin.users.delete,
-      }).disabled,
-    ).toBe(true);
-    expect(
-      dialog.getByLabelText<HTMLInputElement>(
-        messages.admin.users.confirm.passwordLabel,
-      ).value,
-    ).toBe("");
+    const deleteBtn = dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.admin.users.delete,
+    });
+    expect(deleteBtn.disabled).toBe(true);
+    advanceDelay();
+    expect(deleteBtn.disabled).toBe(false);
+    const pwInput = dialog.getByLabelText<HTMLInputElement>(
+      messages.admin.users.confirm.passwordLabel,
+    );
+    expect(pwInput.value).toBe("");
+    fireEvent.submit(pwInput.closest("form")!);
     expect(fixture.delete).not.toHaveBeenCalled();
+    expect(pwInput.getAttribute("aria-invalid")).toBe("true");
   },
 );
 it.each([

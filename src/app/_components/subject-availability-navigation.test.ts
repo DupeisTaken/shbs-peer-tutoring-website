@@ -58,15 +58,16 @@ it("groups management navigation by task while keeping subject availability with
     "/admin/tutee-requests",
     "/admin/student-support",
     "/admin/session-flags",
+    "/admin/crew-review",
     "/admin/approvals",
   ]);
   expect(sectionsByKey["admin.nav.sections.people"]).toEqual([
     "/admin/tutors",
     "/admin/tutees",
-    "/admin/subject-availability",
     "/admin/crew",
-    "/admin/users",
+    "/admin/subject-availability",
     "/admin/registration-codes",
+    "/admin/users",
   ]);
   expect(sectionsByKey["admin.nav.sections.sessions"]).toEqual([
     "/admin/pairings",
@@ -187,6 +188,7 @@ it("titles the queue group 'Action Queue' for staff and 'Requests' for read-only
     "tuteeRequests",
     "studentSupport",
     "sessionFlags",
+    "crewReview",
     "approvals",
   ]);
 });

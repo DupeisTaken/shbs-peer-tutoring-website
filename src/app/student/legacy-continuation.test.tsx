@@ -7,11 +7,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import messages from "../../../messages/en.json";
 import { LegacyContinuation } from "./legacy-continuation";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -153,7 +154,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 function mount() {
-  const cache = new QueryClient({
+  const cache = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const tree = () => (
@@ -573,7 +574,7 @@ it("auto-hides an open review and continuation panel at the exact server-anchore
   agree();
   monotonic = 60 * 60_000 - 1;
   act(() => {
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(60_000);
   });
   expect(
     screen
@@ -582,7 +583,7 @@ it("auto-hides an open review and continuation panel at the exact server-anchore
   ).toBe(false);
   monotonic = 60 * 60_000;
   act(() => {
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(1);
   });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(
@@ -613,7 +614,7 @@ it("auto-hides a paused continuation panel once its server-anchored hour expires
   expect(screen.getByText(messages.legacyContinuation.status.paused)).toBeTruthy();
   monotonic = 60 * 60_000;
   act(() => {
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(60_000);
   });
   expect(
     screen.queryByRole("heading", { name: messages.legacyContinuation.title }),
@@ -639,7 +640,7 @@ it("keeps only read-only receipt recovery when the hour expires during Join and 
   );
   monotonic = 60 * 60_000;
   act(() => {
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(60_000);
   });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
@@ -679,7 +680,7 @@ it("retains an already-filed receipt after the continuation hour expires without
   expect(screen.getByText("Your signup request has been filed.")).toBeTruthy();
   monotonic = 60 * 60_000;
   act(() => {
-    vi.advanceTimersByTime(1_000);
+    vi.advanceTimersByTime(60_000);
   });
   expect(screen.getByText("Your signup request has been filed.")).toBeTruthy();
   expect(

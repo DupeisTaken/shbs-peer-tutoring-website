@@ -6,6 +6,7 @@ import { db } from "~/server/db";
 import { databaseScope } from "~/server/db-scope";
 import { lockEntity } from "~/server/transactions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -19,12 +20,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use the serial shbs_shipping_test database");
-  const tables = await db.$queryRaw<
-    Array<{ tablename: string }>
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    `TRUNCATE ${tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",")} CASCADE`,
-  );
+  await resetTestDatabase(db);
   await db.user.create({
     data: { emailVerifiedAt: new Date(), id: "reviewer", email: "reviewer@example.test", role: "HEAD" },
   });

@@ -9,6 +9,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { isAssignmentOperation } from "~/lib/assignment-qualification";
 import { AssignmentConfirmation } from "./assignment-confirmation";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Suspense, useContext, useEffect, useRef, useState } from "react";
 import {
   useSessionAccessDenied,
@@ -56,12 +57,20 @@ function RequestCard({
   onEmailRetryNeeded: () => void;
 }) {
   const t = useTranslations("approvals");
+  const validationText = useTranslations("formValidation");
   const titles = useTranslations();
   const editing = useTranslations("signupEditing");
   const appeals = useTranslations("signupAppeal");
   const format = useFormatter();
   const [note, setNote] = useState("");
   const [password, setPassword] = useState("");
+  const {
+    formRef: reviewContainerRef,
+    attempted: reviewAttempted,
+    markAttempted: markReviewAttempted,
+    resetValidation: resetReviewValidation,
+  } = useFormValidation<HTMLDivElement>();
+  const [attemptedAction, setAttemptedAction] = useState<"approve" | "reject" | null>(null);
   const needsPassword = request.operation === "admin.setUserRole";
   const headOnly =
     request.reviewerRoles?.every((role) => role === "HEAD") ??
@@ -245,7 +254,10 @@ function RequestCard({
             </div>
           )}
           {pending && canReview && (
-            <div className="space-y-3 border-t border-slate-100 pt-4">
+            <div
+              ref={reviewContainerRef}
+              className="space-y-3 border-t border-slate-100 pt-4"
+            >
               <h3 className="text-sm font-semibold text-slate-800">
                 {t("review.yourDecision")}
               </h3>
@@ -260,37 +272,80 @@ function RequestCard({
                     : "review.decisionHelp",
                 )}
               </p>
-              <label className="block">
-                <span className="label">{t("review.noteRequired")}</span>
-                <textarea
-                  className="input mt-1 w-full"
-                  rows={2}
-                  maxLength={2000}
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder={t("noteHint")}
-                />
-              </label>
-              {needsPassword && (
+              <div>
                 <label className="block">
-                  <span className="label">{t("review.confirmPassword")}</span>
-                  <input
-                    type="password"
-                    autoComplete="current-password"
-                    className="input min-h-11 w-full lg:min-h-10"
-                    value={password}
-                    disabled={busy}
-                    onChange={(event) => setPassword(event.target.value)}
+                  <span className="label">{t("review.noteRequired")}</span>
+                  <textarea
+                    className="input mt-1 w-full"
+                    rows={2}
+                    maxLength={2000}
+                    aria-invalid={
+                      reviewAttempted && !note.trim() ? true : undefined
+                    }
+                    aria-describedby={
+                      reviewAttempted && !note.trim()
+                        ? `approval-note-err-${request.id}`
+                        : undefined
+                    }
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder={t("noteHint")}
                   />
                 </label>
+                <FieldError id={`approval-note-err-${request.id}`}>
+                  {reviewAttempted && !note.trim()
+                    ? validationText("enterReason")
+                    : null}
+                </FieldError>
+              </div>
+              {needsPassword && (
+                <div>
+                  <label className="block">
+                    <span className="label">{t("review.confirmPassword")}</span>
+                    <input
+                      type="password"
+                      autoComplete="current-password"
+                      className="input min-h-11 w-full lg:min-h-10"
+                      aria-invalid={
+                        reviewAttempted &&
+                        attemptedAction === "approve" &&
+                        !password
+                          ? true
+                          : undefined
+                      }
+                      aria-describedby={
+                        reviewAttempted &&
+                        attemptedAction === "approve" &&
+                        !password
+                          ? `approval-pw-err-${request.id}`
+                          : undefined
+                      }
+                      value={password}
+                      disabled={busy}
+                      onChange={(event) => setPassword(event.target.value)}
+                    />
+                  </label>
+                  <FieldError id={`approval-pw-err-${request.id}`}>
+                    {reviewAttempted &&
+                    attemptedAction === "approve" &&
+                    !password
+                      ? validationText("enterPassword")
+                      : null}
+                  </FieldError>
+                </div>
               )}
               <div className="flex flex-wrap gap-2">
                 <button
                   className="btn-primary min-h-11 lg:min-h-10"
-                  disabled={
-                    busy || !note.trim() || (needsPassword && !password)
-                  }
+                  disabled={busy}
                   onClick={() => {
+                    if (!note.trim() || (needsPassword && !password)) {
+                      setAttemptedAction("approve");
+                      markReviewAttempted();
+                      return;
+                    }
+                    setAttemptedAction(null);
+                    resetReviewValidation();
                     if (confirmation) setConfirming(true);
                     else
                       void approve()?.catch(() => {
@@ -302,10 +357,17 @@ function RequestCard({
                 </button>
                 <Button
                   variant="danger"
-                  disabled={busy || !note.trim()}
-                  onClick={() =>
-                    decision.mutate({ id: request.id, approve: false, note })
-                  }
+                  disabled={busy}
+                  onClick={() => {
+                    if (!note.trim()) {
+                      setAttemptedAction("reject");
+                      markReviewAttempted();
+                      return;
+                    }
+                    setAttemptedAction(null);
+                    resetReviewValidation();
+                    decision.mutate({ id: request.id, approve: false, note });
+                  }}
                 >
                   {t("reject")}
                 </Button>

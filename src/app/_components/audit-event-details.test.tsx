@@ -8,11 +8,12 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { AuditEventDetails } from "./audit-event-details";
 import { TableDetails } from "./ui/summary-table";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({ query: vi.fn(), refetch: vi.fn() }));
 vi.mock("~/trpc/react", () => ({
@@ -424,7 +425,7 @@ function technicalDetails(label = "Technical Details") {
   );
 }
 beforeEach(() => {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createTestQueryClient({ defaultOptions: { queries: { retry: false } } });
   mocks.query.mockReturnValue(result());
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: {

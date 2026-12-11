@@ -255,6 +255,33 @@ export function UnifiedProgramRefreshEditor({
     timeInput: time,
   });
   const key = `program-refresh:${snapshot.next.target.sourceTermId}:${row?.version ?? 0}:${generation}`;
+  const sameActivePeriod =
+    data.activeSourceTermId === period.termId &&
+    next.target.sourceTermId === period.termId &&
+    next.target.sourceTermId === snapshot.next.target.sourceTermId;
+  const isClean =
+    confirm === "" &&
+    time === initialTime(snapshot.schedule, snapshot.next.timeZone) &&
+    !error &&
+    !approvalId &&
+    !reloading &&
+    !review.alertActive &&
+    !review.busy &&
+    !review.blocked(key);
+  if (
+    conditions.changed &&
+    !readFailed &&
+    !periodReadFailed &&
+    sameActivePeriod &&
+    isClean
+  ) {
+    setSnapshot({ schedule: data.schedule, next });
+    setTime(initialTime(data.schedule, next.timeZone));
+    const prevWasEmpty =
+      !snapshot.schedule || snapshot.schedule.state === "CANCELLED";
+    const nextIsEmpty = !data.schedule || data.schedule.state === "CANCELLED";
+    if (prevWasEmpty !== nextIsEmpty) setEditing(nextIsEmpty);
+  }
   const blocked =
     !admission.allowed ||
     reloading ||

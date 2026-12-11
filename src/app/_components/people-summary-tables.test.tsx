@@ -9,7 +9,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import UsersPage from "../(admin)/admin/users/page";
 import TutorsPage from "../(admin)/admin/tutors/page";
@@ -17,6 +17,7 @@ import TuteesPage from "../(admin)/admin/tutees/page";
 import CrewPage from "../(admin)/admin/crew/page";
 import { ReadOnlyProvider } from "./read-only";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   readOnly: false,
@@ -342,6 +343,7 @@ vi.mock("~/trpc/react", async () => ({
 
 let queryClient: QueryClient;
 let clockNow = 0;
+let nowSpy: { mockRestore: () => void } | undefined;
 
 function finishReviewDelay() {
   clockNow += INTERVENTION_REVIEW_DELAY_MS;
@@ -357,8 +359,8 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 );
 beforeEach(() => {
   clockNow = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
-  queryClient = new QueryClient({
+  nowSpy = vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   state.readOnly = false;
@@ -420,6 +422,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  nowSpy?.mockRestore();
+  nowSpy = undefined;
   vi.restoreAllMocks();
 });
 
@@ -577,11 +581,18 @@ describe("people summary tables", () => {
       ),
     );
     const dialog = screen.getByRole("dialog");
+    const deleteBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: en.admin.users.delete,
+    });
+    finishReviewDelay();
+    expect(deleteBtn.disabled).toBe(false);
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(state.deleteUser).not.toHaveBeenCalled();
     expect(
-      within(dialog).getByRole<HTMLButtonElement>("button", {
-        name: en.admin.users.delete,
-      }).disabled,
-    ).toBe(true);
+      within(dialog)
+        .getByPlaceholderText(en.admin.users.confirm.passwordPlaceholder)
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
     fireEvent.change(
       within(dialog).getByPlaceholderText(
         en.admin.users.confirm.passwordPlaceholder,
@@ -592,7 +603,6 @@ describe("people summary tables", () => {
       within(dialog).getByPlaceholderText(en.actionReview.reasonPlaceholder),
       { target: { value: "Verified duplicate cleanup" } },
     );
-    finishReviewDelay();
     fireEvent.submit(dialog.querySelector("form")!);
     expect(state.deleteUser).toHaveBeenCalledWith({
       userId: "viewer",
@@ -783,9 +793,6 @@ describe("people summary tables", () => {
 
   it("keeps Crew summary concise and confirms its named membership action", async () => {
     const { rerender } = render(<CrewPage />, { wrapper });
-    fireEvent.click(
-      screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
-    );
     const table = screen.getByRole("table", {
       name: en.admin.crew.rosterHeading,
     });

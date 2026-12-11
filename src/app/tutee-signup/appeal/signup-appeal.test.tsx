@@ -61,11 +61,13 @@ it("requires a reason and admits one pending write while retaining a failed reas
   );
   const mounted = render(view());
   await screen.findByRole("textbox");
-  expect(
-    screen
-      .getByRole("button", { name: en.signupAppeal.submit })
-      .hasAttribute("disabled"),
-  ).toBe(true);
+  const submitBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.signupAppeal.submit,
+  });
+  expect(submitBtn.disabled).toBe(false);
+  fireEvent.click(submitBtn);
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(screen.getByRole("textbox").getAttribute("aria-invalid")).toBe("true");
   fireEvent.change(screen.getByRole("textbox"), {
     target: { value: "This request describes my actual support needs." },
   });

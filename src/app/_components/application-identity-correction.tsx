@@ -7,12 +7,17 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { nameDraft, personNameEdit, unsplitLegacyName } from "~/lib/person-name";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { settleRefreshes } from "~/lib/settle-refreshes";
-import { ConfiguredPersonNameFields } from "./person-name-fields";
+import {
+  ConfiguredPersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "./person-name-fields";
 import { ProfileDialog } from "./profile-dialog";
 import { ProfilePolicyError } from "./profile-policy-error";
 import { useProfileReloadFocus } from "./use-profile-reload-focus";
 import { useSessionAccessDenied } from "./session-view-state";
 import { Button } from "./ui/button";
+import { FieldError, focusFirstInvalid } from "./ui/form-validation";
 import { useDialogPending } from "./ui/modal";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 
@@ -87,7 +92,7 @@ export function ApplicationIdentityCorrection(props: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="section-title">{t("title")}</h3>
         {props.canCorrect && snapshot.eligible && (
-          <Button size="compact" disabled={!!query.error || query.isFetching} onClick={() => { setStarted(true); setOpen(true); }}>
+          <Button size="compact" disabled={!!query.error} onClick={() => { setStarted(true); setOpen(true); }}>
             {t("edit")}
           </Button>
         )}
@@ -121,7 +126,7 @@ export function ApplicationIdentityCorrection(props: Props) {
         )}
       </details>
       {started && (
-        <IdentityCorrectionEditor {...props} initial={snapshot} open={open} onClose={() => setOpen(false)} readFailed={!!query.error} readPending={query.isFetching} />
+        <IdentityCorrectionEditor {...props} initial={snapshot} open={open} onClose={() => setOpen(false)} readFailed={!!query.error} readPending={false} />
       )}
     </section>
   );
@@ -145,7 +150,8 @@ function IdentityCorrectionEditor({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [reloading, setReloading] = useState(false);
   const [writing, setWriting] = useState(false);
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const [validationAttempted, setValidationAttempted] = useState(false);
   const inFlight = useRef(false);
   const committed = useRef(false);
   // A response can be lost after commit. Reuse the key only for the identical
@@ -166,6 +172,7 @@ function IdentityCorrectionEditor({
     setSnapshot(latest);
     setNames(nameDraft(latest.current));
     setReason("");
+    setValidationAttempted(false);
     setClientKey(crypto.randomUUID());
     lastPayload.current = null;
     setError(null);
@@ -214,7 +221,19 @@ function IdentityCorrectionEditor({
     }
   };
   const submit = async () => {
-    if (inFlight.current || committed.current || !props.canCorrect || !snapshot.eligible || !initial.eligible || readFailed || readPending || !namePolicyReady) return;
+    if (inFlight.current || committed.current || !props.canCorrect || !snapshot.eligible || !initial.eligible || readFailed || readPending || !nameFields.ready) return;
+    const namesInvalid = hasPersonNameErrors(names, nameFields.states, {
+      originalValue: originalNames,
+      legacyName,
+      preserveLegacyRequiredFields: true,
+      showHidden: true,
+    });
+    if (namesInvalid || !reason.trim()) {
+      setValidationAttempted(true);
+      requestAnimationFrame(() => focusFirstInvalid(formRef.current));
+      return;
+    }
+    setValidationAttempted(false);
     const payload = { id: props.applicationId, expectedUpdatedAt: snapshot.expectedUpdatedAt, ...identity.fields, reason: reason.trim() };
     const signature = JSON.stringify(payload);
     const key = lastPayload.current && lastPayload.current !== signature ? crypto.randomUUID() : clientKey;
@@ -265,12 +284,12 @@ function IdentityCorrectionEditor({
           {readFailed && <InlineNotice tone="error">{t("readFailedRetained")}</InlineNotice>}
           <fieldset disabled={writing || reloading || needsRefresh || accepted === "queued" || !props.canCorrect || !initial.eligible || readFailed || readPending} className="min-w-0 space-y-4">
             <RecordedNames value={snapshot.original} title={t("original")} />
-            <ConfiguredPersonNameFields accountType="TUTOR" management preserveLegacyRequiredFields value={names} originalValue={originalNames} legacyName={legacyName} onChange={(next) => { setNames(next); setAccepted(null); }} onPolicyAvailabilityChange={setNamePolicyReady} />
+            <ConfiguredPersonNameFields accountType="TUTOR" management preserveLegacyRequiredFields value={names} originalValue={originalNames} legacyName={legacyName} showValidation={validationAttempted} onChange={(next) => { setNames(next); setAccepted(null); }} onPolicyAvailabilityChange={nameFields.observe} />
             {identity.preserved && <InlineNotice tone="warning">{t("legacyRetained")}</InlineNotice>}
-            <ReasonField value={reason} onChange={(next) => { setReason(next); setAccepted(null); }} />
+            <ReasonField value={reason} invalid={validationAttempted && !reason.trim()} onChange={(next) => { setReason(next); setAccepted(null); }} />
             <p className="muted text-sm">{t("protectedEvidence")}</p>
             {props.invalid && <InlineNotice tone="warning">{t("invalidPreserved")}</InlineNotice>}
-            {!accepted && <Button type="submit" variant="primary" disabled={!namePolicyReady || !reason.trim()}>{t(props.canApply ? "apply" : "propose")}</Button>}
+            {!accepted && <Button type="submit" variant="primary" disabled={!nameFields.ready}>{t(props.canApply ? "apply" : "propose")}</Button>}
           </fieldset>
           {error != null && <p role="alert" className="text-sm text-red-700"><IdentityError message={error instanceof Error ? error.message : t("saveFailed")} /></p>}
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
@@ -285,13 +304,32 @@ function IdentityCorrectionEditor({
 
 function CorrectionForm({ busy, formRef, submit, children }: { busy: boolean; formRef: React.RefObject<HTMLFormElement | null>; submit: () => void; children: React.ReactNode }) {
   const pending = useDialogPending(busy);
-  return <form ref={formRef} className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!pending && event.currentTarget.reportValidity()) submit(); }}>{children}</form>;
+  return <form ref={formRef} noValidate className="space-y-4" onSubmit={(event) => { event.preventDefault(); if (!pending) submit(); }}>{children}</form>;
 }
 
-function ReasonField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function ReasonField({ value, invalid = false, onChange }: { value: string; invalid?: boolean; onChange: (value: string) => void }) {
   const t = useTranslations("applicationIdentity");
+  const validationText = useTranslations("formValidation");
   const id = useId();
-  return <div><label className="label" htmlFor={id}>{t("reason")}</label><textarea id={id} className="input min-h-24 w-full" required maxLength={1000} value={value} onChange={(event) => onChange(event.target.value)} aria-describedby={`${id}-help`} /><p id={`${id}-help`} className="muted mt-1 text-xs">{t("reasonHelp")}</p></div>;
+  return (
+    <div>
+      <label className="label" htmlFor={id}>{t("reason")}</label>
+      <textarea
+        id={id}
+        className="input min-h-24 w-full"
+        required
+        maxLength={1000}
+        aria-invalid={invalid ? true : undefined}
+        aria-describedby={invalid ? `${id}-help ${id}-error` : `${id}-help`}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <FieldError id={`${id}-error`}>
+        {invalid ? validationText("enterReason") : null}
+      </FieldError>
+      <p id={`${id}-help`} className="muted mt-1 text-xs">{t("reasonHelp")}</p>
+    </div>
+  );
 }
 
 /** Audit JSON is a stored snapshot, not an editable form or guessed name split. */

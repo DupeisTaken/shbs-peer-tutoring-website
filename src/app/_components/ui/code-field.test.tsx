@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { parse, type AnyNode, type Rule } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
 import { CodeDisplay, CodeInput } from "./code-field";
@@ -235,7 +235,7 @@ function luminance(color: string) {
 }
 
 describe("purpose-specific code display contrast", () => {
-  let compiler: Awaited<ReturnType<typeof compile>>;
+  let compiler: Awaited<ReturnType<typeof getCachedTailwindCompiler>>;
   beforeAll(async () => {
     const require = createRequire(import.meta.url);
     const stylesheet = parse(
@@ -254,7 +254,7 @@ describe("purpose-specific code display contrast", () => {
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    compiler = await compile(
+    compiler = await getCachedTailwindCompiler(
       `${theme}\n${fragments.join("\n")}\n@tailwind utilities;`,
     );
   });
@@ -417,7 +417,7 @@ function emittedDeclarations(
 }
 
 function placeholderContrast(
-  compiler: Awaited<ReturnType<typeof compile>>,
+  compiler: Awaited<ReturnType<typeof getCachedTailwindCompiler>>,
   control: HTMLInputElement | HTMLTextAreaElement,
 ) {
   const output = parse(compiler.build([...control.classList]));
@@ -469,8 +469,8 @@ function placeholderContrast(
 }
 
 describe("shared enabled placeholder contrast", () => {
-  let current: Awaited<ReturnType<typeof compile>>;
-  let legacy: Awaited<ReturnType<typeof compile>>;
+  let current: Awaited<ReturnType<typeof getCachedTailwindCompiler>>;
+  let legacy: Awaited<ReturnType<typeof getCachedTailwindCompiler>>;
   beforeAll(async () => {
     const require = createRequire(import.meta.url);
     const stylesheet = parse(
@@ -507,7 +507,7 @@ describe("shared enabled placeholder contrast", () => {
     });
     expect(replacements).toBe(1);
     const compileShared = (rule: Rule) =>
-      compile(
+      getCachedTailwindCompiler(
         `${theme}\n${fragments.join("\n")}\n@layer components {${rule.toString()}}\n@layer utilities {@tailwind utilities;}`,
       );
     current = await compileShared(shared[0]!);

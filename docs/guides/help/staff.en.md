@@ -602,7 +602,7 @@ Signup-invalidity appeals and disciplinary-card appeals are separate from withdr
 
 ## Manage Crew applications and patrol settings
 
-Review public applications, membership requests, the roster and patrol configuration in separate panels.
+Review public applications and membership requests in Crew Review, manage members in Crew Roster, set room patrol order in Rooms, and correct patrol logs in Attendance Submissions.
 
 Open: `/admin/crew`
 
@@ -612,15 +612,15 @@ Open: `/admin/crew`
 
 ### Walkthrough
 
-1. **Review the application** Open Crew review work and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.
+1. **Review the application** Open Action Queue → Crew Review and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.
 
-   Look for: Use the Crew review, roster and patrol-settings panels.
+   Look for: Use Crew Review, Crew Roster, Rooms patrol order and the Attendance Submissions patrol tab.
 
 2. **Follow invitation setup** An approved public applicant still completes fresh mailbox verification and the shared invitation/account review before Crew access is added. Check the displayed setup status instead of assuming approval created a login.
 
-3. **Review opt-out or reentry** Read membership requests separately. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.
+3. **Review opt-out or reentry** Read membership requests separately in Crew Review. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.
 
-4. **Edit patrol settings** Open the settings panel, review the labelled patrol requirements and save through the shown authority path. Read patrol history or use its correction workflow for an existing observation.
+4. **Edit patrol order and corrections** Manage active members in Members → Crew Roster, set room patrol order in Configuration → Rooms, and review or correct recorded patrols under Sessions → Attendance Submissions → Patrol Corrections.
 
 ### What happens next
 

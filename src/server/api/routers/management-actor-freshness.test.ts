@@ -2,9 +2,10 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "../root";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const actorId = "c000000000000000000000495";
 const targetId = "c000000000000000000000496";
@@ -19,14 +20,11 @@ beforeEach(async () => {
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Management actor freshness requires serial local shbs_shipping_test");
   (globalThis as { rateLimitStore?: Map<string, unknown> }).rateLimitStore?.delete(`password-confirmation:${actorId}`);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: ([
     [actorId, "ADMIN"], [headId, "HEAD"], [targetId, "STUDENT"],
   ] as const).map(([id, role]) => ({ id, role, email: `${id}@example.test`, emailVerifiedAt: new Date(),
-    name: role, passwordHash: hashPassword(password) })) });
+    name: role, passwordHash: hashPasswordForTest(password) })) });
 });
 afterAll(() => db.$disconnect());
 
@@ -86,7 +84,7 @@ it.each(["demoted", "suspended", "merged", "password"] as const)(
         state === "demoted" ? { role: "COORDINATOR" }
           : state === "suspended" ? { suspendedAt: new Date() }
             : state === "merged" ? { mergedIntoId: headId }
-              : { passwordHash: hashPassword("Replacement-current-password-492!") },
+              : { passwordHash: hashPasswordForTest("Replacement-current-password-492!") },
       });
     }, { timeout: 10_000 }).then(
       () => ({ status: "fulfilled" as const }),

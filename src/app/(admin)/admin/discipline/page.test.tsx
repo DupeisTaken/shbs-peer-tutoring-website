@@ -9,12 +9,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import CardsPage from "./page";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => {
   const options: {
@@ -128,7 +129,7 @@ async function confirmCardAction(
 beforeEach(() => {
   clockNow = 0;
   vi.spyOn(performance, "now").mockImplementation(() => clockNow);
-  queryClient = new QueryClient();
+  queryClient = createTestQueryClient();
   vi.clearAllMocks();
   state.pending = false;
   state.error = null;
@@ -319,7 +320,7 @@ it("keeps the review version until an explicit successful reload", async () => {
 });
 
 it("reloads the server version while the normal query cache is still fresh", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { staleTime: 30_000, retry: false } },
   });
   const queryKey = ["disciplinaryCards"];

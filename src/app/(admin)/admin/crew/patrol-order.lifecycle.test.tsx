@@ -64,7 +64,9 @@ vi.mock("~/trpc/react", async () => {
 import { api } from "~/trpc/react";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
+import { PatrolOrderSection } from "~/app/_components/patrol-order-section";
 import CrewPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -189,6 +191,30 @@ function show() {
         >
           <SessionViewProvider
             identity="coverage-head"
+            pathname="/admin/rooms"
+            verified
+          >
+            <ReadOnlyProvider value={false}>
+              <PatrolOrderSection />
+            </ReadOnlyProvider>
+          </SessionViewProvider>
+        </NextIntlClientProvider>
+      </api.Provider>
+    </QueryClientProvider>,
+  );
+}
+function showRoster() {
+  const client = api.createClient({ links: [transport()] });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <api.Provider client={client} queryClient={queryClient}>
+        <NextIntlClientProvider
+          locale="en"
+          timeZone="Asia/Shanghai"
+          messages={en}
+        >
+          <SessionViewProvider
+            identity="coverage-head"
             pathname="/admin/crew"
             verified
           >
@@ -219,11 +245,7 @@ function saveButton() {
   });
 }
 async function openOrder() {
-  await act(async () => {
-    fireEvent.click(
-      screen.getByRole("tab", { name: en.admin.crew.panels.patrol }),
-    );
-  });
+  // PatrolOrderSection renders directly under Configuration -> Rooms.
 }
 async function ready() {
   show();
@@ -274,11 +296,6 @@ it("retains a dirty order through a real background read and panel visits and ad
   });
   expect(fixture.readOrder).toHaveBeenCalledTimes(2);
   expect(queryClient.getQueryData(key())).toEqual(fixture.serverOrder);
-  expect(displayedOrder()).toEqual(staged);
-  fireEvent.click(
-    screen.getByRole("tab", { name: en.admin.crew.panels.review }),
-  );
-  await openOrder();
   expect(displayedOrder()).toEqual(staged);
   const write = deferred<void>();
   const read = deferred<Room[]>();
@@ -439,20 +456,18 @@ it("gates crew member deletion to Admin/Head with destructive styling and hides 
     },
   ];
   fixture.role = "COORDINATOR";
-  show();
-  fireEvent.click(screen.getByRole("tab", { name: en.admin.crew.panels.roster }));
+  showRoster();
   await screen.findByText("Crew Member One");
   expect(
     screen.queryByRole("button", { name: en.admin.crew.delete }),
   ).toBeNull();
 
   cleanup();
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   fixture.role = "ADMIN";
-  show();
-  fireEvent.click(screen.getByRole("tab", { name: en.admin.crew.panels.roster }));
+  showRoster();
   const delBtn = await screen.findByRole("button", { name: en.admin.crew.delete });
   expect(delBtn.className).toContain("table-action-danger");
 });

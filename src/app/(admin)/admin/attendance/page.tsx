@@ -1,39 +1,48 @@
 "use client";
-import {
-  useSessionViewState,
-  useSessionPageScroll,
-  useSessionAccessDenied,
-} from "~/app/_components/session-view-state";
-import {
-  attendanceViewParser,
-  type AttendanceView,
-} from "~/lib/management-view-state";
-import { viewAccessDenied } from "~/lib/session-view-state";
-import {
-  ParticipantName,
-  participantNameLabel,
-} from "~/app/_components/participant-name";
 
 import { useEffect, useId, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
-import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
-import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
-import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { Button } from "~/app/_components/ui/button";
 
 import { api } from "~/trpc/react";
-import { SessionRecordDetails } from "~/app/_components/session-record-details";
 import { AttendanceCorrection } from "~/app/_components/attendance-correction";
+import {
+  ParticipantName,
+  participantNameLabel,
+} from "~/app/_components/participant-name";
+import { PastTutorsToggle } from "~/app/_components/past-tutors-toggle";
+import {
+  PatrolCorrections,
+  type PatrolViewReadState,
+} from "~/app/_components/patrol-corrections";
 import { useReadOnly } from "~/app/_components/read-only";
-import { currentMonth } from "~/lib/time";
+import { SessionRecordDetails } from "~/app/_components/session-record-details";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+  useSessionViewState,
+} from "~/app/_components/session-view-state";
+import { Button } from "~/app/_components/ui/button";
+import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import {
   SummaryTable,
   TableActions,
   TableDetails,
 } from "~/app/_components/ui/summary-table";
+import {
+  ATTENDANCE_PANELS,
+  attendancePanelParser,
+  attendanceViewParser,
+  type AttendancePanel,
+  type AttendanceView,
+} from "~/lib/management-view-state";
+import { REFERENCE_STALE_TIME } from "~/lib/query";
+import { viewAccessDenied } from "~/lib/session-view-state";
+import { currentMonth } from "~/lib/time";
+import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { visibleTutors } from "~/lib/tutor-visibility";
-import { PastTutorsToggle } from "~/app/_components/past-tutors-toggle";
 
 export default function SubmissionsPage() {
   const programFormat = useFormatter();
@@ -41,8 +50,20 @@ export default function SubmissionsPage() {
   const readOnly = useReadOnly();
   const filterId = useId();
   const queryClient = useQueryClient();
+
+  const features = api.program.features.useQuery(undefined, {
+    staleTime: REFERENCE_STALE_TIME,
+  });
+  const crewEnabled = features.data?.CREW === true;
+
   const [deniedTutors, setDeniedTutors] = useState(false);
   const [deniedSessions, setDeniedSessions] = useState(false);
+  const [patrolRead, setPatrolRead] = useState<PatrolViewReadState>({
+    ready: false,
+    denied: false,
+    page: 0,
+  });
+
   const tutors = api.admin.tutors.useQuery(undefined, {
     enabled: !deniedTutors,
   });
@@ -81,16 +102,53 @@ export default function SubmissionsPage() {
     queryKey: trpcQueryKey(api.admin.sessions, ["admin", "sessions"], input),
     denialKey: "attendance-sessions",
   });
+
+  const availablePanels = ATTENDANCE_PANELS.filter((candidate) =>
+    candidate === "submissions"
+      ? !tutorsHidden && !sessionsHidden
+      : crewEnabled && !patrolRead.denied,
+  );
+  const [rememberedPanel, setRememberedPanel] =
+    useSessionViewState<AttendancePanel>({
+      id: "attendance-panel-v1",
+      initialState: "submissions",
+      parse: attendancePanelParser(availablePanels),
+      enabled: crewEnabled && availablePanels.length > 0,
+    });
+  const [recoveryPanel, setRecoveryPanel] = useState<AttendancePanel | null>(
+    null,
+  );
+  const panel: AttendancePanel = crewEnabled
+    ? (recoveryPanel ?? rememberedPanel)
+    : "submissions";
+  const setPanel = (next: AttendancePanel) => {
+    if (availablePanels.includes(next)) {
+      setRecoveryPanel(null);
+      setRememberedPanel(next);
+    } else setRecoveryPanel(next);
+  };
+
+  const submissionsReady =
+    tutors.data !== undefined &&
+    sessions.data !== undefined &&
+    !tutorsHidden &&
+    !sessionsHidden;
   useSessionPageScroll({
     id: "attendance-v1",
-    scope: JSON.stringify(view),
+    scope:
+      panel === "patrols"
+        ? `patrols:${patrolRead.page}`
+        : JSON.stringify(view),
     ready:
-      tutors.data !== undefined &&
-      sessions.data !== undefined &&
-      !tutorsHidden &&
-      !sessionsHidden,
-    enabled: !tutorsHidden && !sessionsHidden,
+      panel === "patrols"
+        ? patrolRead.ready && !patrolRead.denied
+        : submissionsReady,
+    enabled:
+      panel === "patrols"
+        ? !patrolRead.denied
+        : !tutorsHidden && !sessionsHidden,
   });
+
   // Bridge denial into the earlier query/view hooks before commit. The feature
   // keeps ownership of its exact-tutor and all-session cache eviction below.
   if (deniedTutors !== tutorsHidden) setDeniedTutors(tutorsHidden);
@@ -114,10 +172,8 @@ export default function SubmissionsPage() {
     }
   }, [deniedSessions, queryClient]);
 
-  return (
+  const submissionsPanel = (
     <div className="space-y-6">
-      <h1 className="page-title">{t("admin.submissions.title")}</h1>
-
       <FilterToolbar label={t("admin.submissions.title")}>
         <label htmlFor={`${filterId}-month`}>
           <span className="label">{t("admin.submissions.monthLabel")}</span>
@@ -141,9 +197,12 @@ export default function SubmissionsPage() {
             <option value="">{t("admin.submissions.allTutors")}</option>
             {visibleTutors(tutorsHidden ? [] : (tutors.data ?? []), showPast, [
               tutorId,
-            ]).map((t) => (
-              <option key={t.id} value={t.id}>
-                <ParticipantName name={t.englishName} username={t.username} />
+            ]).map((tutor) => (
+              <option key={tutor.id} value={tutor.id}>
+                <ParticipantName
+                  name={tutor.englishName}
+                  username={tutor.username}
+                />
               </option>
             ))}
           </select>
@@ -292,6 +351,31 @@ export default function SubmissionsPage() {
             </tbody>
           </SummaryTable>
         </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-6">
+      <h1 className="page-title">{t("admin.submissions.title")}</h1>
+
+      {crewEnabled ? (
+        <SectionTabs
+          label={t("admin.submissions.title")}
+          value={panel}
+          onChange={setPanel}
+          items={ATTENDANCE_PANELS.map((value) => ({
+            value,
+            label: t(`admin.submissions.panels.${value}`),
+          }))}
+        >
+          <div hidden={panel !== "submissions"}>{submissionsPanel}</div>
+          <div hidden={panel !== "patrols"}>
+            <PatrolCorrections onViewReadState={setPatrolRead} />
+          </div>
+        </SectionTabs>
+      ) : (
+        submissionsPanel
       )}
     </div>
   );

@@ -309,7 +309,14 @@ it("requires a reason to inspect content and sends moderation as a separate audi
   const review = screen.getByRole<HTMLButtonElement>("button", {
     name: en.messaging.openReview,
   });
-  expect(review.disabled).toBe(true);
+  expect(review.disabled).toBe(false);
+  fireEvent.click(review);
+  expect(mocks.review).not.toHaveBeenCalled();
+  expect(
+    screen
+      .getByRole("textbox", { name: en.messaging.reason })
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.change(screen.getByRole("textbox", { name: en.messaging.reason }), {
     target: { value: "Review a reported concern" },
   });

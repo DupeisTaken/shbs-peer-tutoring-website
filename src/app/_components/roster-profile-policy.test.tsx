@@ -8,12 +8,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import type { ComponentProps } from "react";
 import en from "../../../messages/en.json";
 import { TutorProfileEditor } from "./tutor-profile-editor";
 import { TuteeEditor } from "./tutee-editor";
+import { createTestQueryClient } from "~/test/query-client";
 const mock = vi.hoisted(() => {
   const freshRow: Record<string, unknown> = {};
   return {
@@ -136,7 +137,7 @@ beforeEach(() => {
   mock.fetch.mockReset().mockImplementation(async () => [mock.freshRow]);
 });
 function renderEditor(children: React.ReactNode) {
-  const client = new QueryClient();
+  const client = createTestQueryClient();
   clients.add(client);
   const view = render(
     <QueryClientProvider client={client}>{children}</QueryClientProvider>,

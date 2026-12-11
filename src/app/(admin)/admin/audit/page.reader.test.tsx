@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import de from "../../../../../messages/de.json";
 import el from "../../../../../messages/el.json";
 import en from "../../../../../messages/en.json";
@@ -21,6 +21,7 @@ import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import AuditPage from "./page";
 import type * as AuditFiltersModule from "~/app/_components/audit-filters";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   detail: vi.fn(),
@@ -109,7 +110,7 @@ beforeEach(() => {
     approvalId: null,
     undoData: null,
   });
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = createTestQueryClient({ defaultOptions: { queries: { retry: false } } });
   mocks.detail.mockReturnValue({
     data: {
       id: "event-1",

@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type * as AuditFiltersModule from "./audit-filters";
 import zh from "../../../messages/zh.json";
 import messages from "../../../messages/en.json";
@@ -22,6 +22,7 @@ import { SessionViewProvider } from "./session-view-state";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import type { RouterOutputs } from "~/trpc/react";
+import { createTestQueryClient } from "~/test/query-client";
 
 vi.mock("./school-hours-panel", () => ({ SchoolHoursPanel: () => null }));
 
@@ -376,6 +377,7 @@ vi.mock("~/trpc/react", () => ({
 
 let queryClient: QueryClient;
 let clockNow = 0;
+let nowSpy: { mockRestore: () => void } | undefined;
 
 function finishReviewDelay() {
   clockNow += INTERVENTION_REVIEW_DELAY_MS;
@@ -395,8 +397,8 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 );
 beforeEach(() => {
   clockNow = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
-  queryClient = new QueryClient({
+  nowSpy = vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   sessionStorage.clear();
@@ -423,6 +425,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  nowSpy?.mockRestore();
+  nowSpy = undefined;
   vi.restoreAllMocks();
 });
 

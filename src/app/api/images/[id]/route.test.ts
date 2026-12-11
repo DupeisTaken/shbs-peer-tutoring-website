@@ -1,10 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 
 const findUnique = vi.hoisted(() => vi.fn());
 vi.mock("~/server/db", () => ({
@@ -16,14 +12,12 @@ import { GET } from "./route";
 beforeEach(() => {
   findUnique.mockReset();
   resetRateLimitsForTest("public-endpoints");
-  resetShutdownStateForTest();
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest("public-endpoints");
-  resetShutdownStateForTest();
 });
 
 function imageRequest(id: string, ip = "198.51.100.10") {
@@ -135,34 +129,4 @@ it("rate-limits globally across distinct IPs without letting invalid IDs exhaust
     "default-src 'none'; sandbox",
   );
   expect(findUnique).not.toHaveBeenCalled();
-});
-
-it("tracks in-flight requests during image GET and returns count to 0 after settlement", async () => {
-  let release: (() => void) | undefined;
-  findUnique.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        release = () =>
-          resolve({
-            data: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
-            mimeType: "image/png",
-            byteSize: 4,
-          });
-      }),
-  );
-  const pending = GET(imageRequest("img_inflight", "198.51.100.90"), {
-    params: Promise.resolve({ id: "img_inflight" }),
-  });
-  try {
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
-  }
 });

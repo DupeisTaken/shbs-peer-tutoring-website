@@ -531,13 +531,16 @@ describe("public unsubscribe confirmation", () => {
     await screen.findByText(
       en.unsubscribe.already.replace("{category}", en.unsubscribe.messages),
     );
-    expect((submitButton() as HTMLButtonElement).disabled).toBe(true);
+    expect((submitButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(submitButton());
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(en.formValidation.selectCategory)).toBeTruthy();
     fireEvent.click(
       screen.getByRole("checkbox", {
         name: (name) => name.startsWith(en.unsubscribe.announcements),
       }),
     );
-    expect((submitButton() as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(en.formValidation.selectCategory)).toBeNull();
     fireEvent.click(submitButton());
     await screen.findByText(
       en.unsubscribe.successCategory.replace(

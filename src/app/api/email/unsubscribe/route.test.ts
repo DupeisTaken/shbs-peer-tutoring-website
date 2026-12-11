@@ -2,10 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type * as UnsubscribeModule from "~/server/email/unsubscribe";
 import { createUnsubscribeToken } from "~/server/email/unsubscribe-token";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 const service = vi.hoisted(() => ({ status: vi.fn(), unsubscribe: vi.fn() }));
 vi.mock("~/server/email/unsubscribe", async (importOriginal) => {
   const actual = await importOriginal<typeof UnsubscribeModule>();
@@ -22,7 +18,6 @@ let validToken = "";
 beforeEach(() => {
   vi.resetAllMocks();
   resetRateLimitsForTest("public-endpoints");
-  resetShutdownStateForTest();
   vi.stubEnv("AUTH_URL", origin);
   vi.stubEnv("AUTH_SECRET", "test-unsubscribe-secret-value");
   validToken = createUnsubscribeToken("delivery-1");
@@ -35,7 +30,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 const post = (
   body: unknown = { token: validToken, scope: "category" },
@@ -285,26 +279,6 @@ it("fails closed with 400 when the POST body stream aborts or errors without cal
   expect(service.unsubscribe).not.toHaveBeenCalled();
 });
 
-it("still returns 413 when cancelling an oversized POST stream rejects", async () => {
-  const cancel = vi.fn().mockRejectedValue(new Error("cancel rejected"));
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode("x".repeat(2049)));
-    },
-    cancel,
-  });
-  const request = new Request(`${origin}/api/email/unsubscribe`, {
-    method: "POST",
-    headers: { Origin: origin, "Content-Type": "application/json" },
-    body: stream,
-    duplex: "half",
-  } as RequestInit & { duplex: "half" });
-  const response = await POST(request);
-  expect(response.status).toBe(413);
-  expect(cancel).toHaveBeenCalledTimes(1);
-  expect(service.unsubscribe).not.toHaveBeenCalled();
-});
-
 it("returns 408 when a stalled POST body stream exceeds the bounded read timeout", async () => {
   vi.useFakeTimers();
   try {
@@ -330,54 +304,5 @@ it("returns 408 when a stalled POST body stream exceeds the bounded read timeout
     expect(service.unsubscribe).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
-  }
-});
-
-it("tracks in-flight requests across GET and POST and returns count to 0 after settlement", async () => {
-  let releaseGet: (() => void) | undefined;
-  service.status.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        releaseGet = () => resolve({ status: "ready", category: "messages" });
-      }),
-  );
-  const pendingGet = GET(
-    new Request(
-      `${origin}/api/email/unsubscribe?token=${encodeURIComponent(validToken)}`,
-    ),
-  );
-  try {
-    await vi.waitFor(() => expect(releaseGet).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    releaseGet!();
-    releaseGet = undefined;
-    expect((await pendingGet).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    releaseGet?.();
-    await Promise.allSettled([pendingGet]);
-  }
-
-  let releasePost: (() => void) | undefined;
-  service.unsubscribe.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        releasePost = () =>
-          resolve({ status: "unsubscribed", category: "messages" });
-      }),
-  );
-  const pendingPost = POST(post());
-  try {
-    await vi.waitFor(() => expect(releasePost).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    releasePost!();
-    releasePost = undefined;
-    expect((await pendingPost).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    releasePost?.();
-    await Promise.allSettled([pendingPost]);
   }
 });

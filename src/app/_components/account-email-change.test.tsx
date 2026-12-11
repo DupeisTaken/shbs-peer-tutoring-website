@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -143,6 +143,7 @@ vi.mock("~/trpc/react", async () => {
 });
 
 import { AccountSettings } from "./account-settings";
+import { createTestQueryClient } from "~/test/query-client";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -162,7 +163,7 @@ it.each([
       ["zh", zh],
     ] as const) {
       cleanup();
-      const qc = new QueryClient({
+      const qc = createTestQueryClient({
         defaultOptions: { queries: { retry: false } },
       });
       render(

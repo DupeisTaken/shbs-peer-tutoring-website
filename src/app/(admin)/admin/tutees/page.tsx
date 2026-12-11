@@ -8,7 +8,15 @@ import {
 } from "~/app/_components/session-view-state";
 import { useRosterSort } from "~/app/_components/roster-view-state";
 import { viewEnum, viewSearch } from "~/lib/session-view-state";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import {
   ParticipantName,
   participantNameLabel,
@@ -133,6 +141,7 @@ function StatsCells({
 
 export default function TuteesPage() {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const locale = useLocale();
   const h = useTranslations("tuteeHistory");
   const [detailsId, setDetailsId] = useState<string | null>(null);
@@ -237,7 +246,13 @@ export default function TuteesPage() {
   }, [creationOpen]);
 
   const [names, setNames] = useState(() => nameDraft());
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const {
+    formRef: createFormRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLFormElement>();
   const name = fullPersonName(names);
   const [gradeLevel, setGradeLevel] = useState("");
   const [firstChoiceId, setFirstChoiceId] = useState("");
@@ -528,17 +543,29 @@ export default function TuteesPage() {
           <p className="muted mt-1 text-sm">{t("admin.tutees.addDraftHelp")}</p>
           <ProfilePolicyHint />
           <form
+            ref={createFormRef}
+            noValidate
             className="mt-3"
             aria-busy={create.isPending}
             onSubmit={(e) => {
               e.preventDefault();
               if (
                 create.isPending ||
-                !namePolicyReady ||
-                !reason.trim() ||
+                !nameFields.ready ||
                 creationSubmitting.current
               )
                 return;
+              const reasonTrimmed = reason.trim();
+              if (
+                hasPersonNameErrors(names, nameFields.states, {
+                  showHidden: true,
+                }) ||
+                !reasonTrimmed
+              ) {
+                markCreateAttempted();
+                return;
+              }
+              resetCreateValidation();
               // Block a second submit before the pending render disables the
               // form, so only one request owns this draft until it settles.
               creationSubmitting.current = true;
@@ -554,7 +581,7 @@ export default function TuteesPage() {
                   firstChoiceId: firstChoiceId || undefined,
                   secondChoiceId: secondChoiceId || undefined,
                   status: "ACTIVE",
-                  reason: reason.trim(),
+                  reason: reasonTrimmed,
                 },
                 {
                   onSuccess: () => {
@@ -579,9 +606,10 @@ export default function TuteesPage() {
               className="grid max-w-2xl min-w-0 gap-4 [&_.input:disabled]:bg-slate-50 [&_.select:disabled]:bg-slate-50"
             >
               <PersonNameFields
-                onPolicyAvailabilityChange={setNamePolicyReady}
+                onPolicyAvailabilityChange={nameFields.observe}
                 accountType="STUDENT"
                 management
+                showValidation={createAttempted}
                 value={names}
                 onChange={setNames}
               />
@@ -639,26 +667,41 @@ export default function TuteesPage() {
                   </select>
                 </label>
               </div>
-              <label className="min-w-0 space-y-1">
-                <span className="label">
-                  {t("actionReview.reasonLabel")}
-                  <FieldRequirement state="required" />
-                </span>
-                <textarea
-                  name="reason"
-                  required
-                  maxLength={1000}
-                  rows={3}
-                  placeholder={t("actionReview.reasonPlaceholder")}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  className="input min-h-24 w-full"
-                />
-              </label>
+              <div className="min-w-0">
+                <label className="block min-w-0 space-y-1">
+                  <span className="label">
+                    {t("actionReview.reasonLabel")}
+                    <FieldRequirement state="required" />
+                  </span>
+                  <textarea
+                    name="reason"
+                    required
+                    maxLength={1000}
+                    rows={3}
+                    placeholder={t("actionReview.reasonPlaceholder")}
+                    value={reason}
+                    aria-invalid={
+                      createAttempted && !reason.trim() ? true : undefined
+                    }
+                    aria-describedby={
+                      createAttempted && !reason.trim()
+                        ? "create-tutee-reason-error"
+                        : undefined
+                    }
+                    onChange={(e) => setReason(e.target.value)}
+                    className="input min-h-24 w-full"
+                  />
+                </label>
+                <FieldError id="create-tutee-reason-error">
+                  {createAttempted && !reason.trim()
+                    ? validationText("enterReason")
+                    : null}
+                </FieldError>
+              </div>
               <div className="flex flex-wrap gap-3">
                 <button
                   className="btn-primary min-h-11 lg:min-h-10"
-                  disabled={create.isPending || !namePolicyReady || !reason.trim()}
+                  disabled={create.isPending || !nameFields.ready}
                 >
                   {t("admin.tutees.addTuteeBtn")}
                 </button>

@@ -8,12 +8,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import { AcademicPanel } from "./academic-profile";
 import { ProfileDialog } from "./profile-dialog";
 import { useDialogBusy } from "./ui/modal";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mock = vi.hoisted(() => ({
   academicRead: vi.fn(),
@@ -152,7 +153,7 @@ beforeEach(() => {
       data: { code: "CONFLICT" },
     }),
   );
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 });

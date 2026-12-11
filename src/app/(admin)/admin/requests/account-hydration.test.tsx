@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { useState } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
@@ -10,6 +10,7 @@ import {
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import RequestsPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   accountId: undefined as string | undefined,
@@ -247,7 +248,7 @@ const pending: PageOptions = {
   scopeLoading: true,
 };
 function ActualRequestsPage() {
-  const [client] = useState(() => new QueryClient());
+  const [client] = useState(() => createTestQueryClient());
   return (
     <QueryClientProvider client={client}>
       <SessionViewProvider

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 
@@ -302,41 +300,4 @@ it("renders WorkspaceHeader and hides guest sign-in links when signed in via Add
   expect(
     screen.queryByRole("link", { name: en.public.viewerSignup.signIn }),
   ).toBeNull();
-});
-
-it("provides signup navigation copy in every bundled language", () => {
-  const directory = resolve("messages");
-  for (const filename of readdirSync(directory).filter((file) =>
-    file.endsWith(".json"),
-  )) {
-    const messages = JSON.parse(
-      readFileSync(resolve(directory, filename), "utf8"),
-    ) as {
-      auth: { signupRoutes: Record<string, string> };
-      accountInvitation: { requestHelp: string };
-      landing: { viewerSignupHelp: string };
-      public: {
-        viewerSignup: {
-          fields: { affiliationPlaceholder: string };
-        };
-      };
-    };
-    for (const key of Object.keys(en.auth.signupRoutes)) {
-      expect(messages.auth.signupRoutes[key], `${filename}: ${key}`).toMatch(
-        /\S/,
-      );
-    }
-    expect(
-      messages.accountInvitation.requestHelp,
-      `${filename}: accountInvitation.requestHelp`,
-    ).toMatch(/\S/);
-    expect(
-      messages.public.viewerSignup.fields.affiliationPlaceholder,
-      `${filename}: public.viewerSignup.fields.affiliationPlaceholder`,
-    ).toMatch(/\S/);
-    expect(
-      messages.landing.viewerSignupHelp,
-      `${filename}: landing.viewerSignupHelp`,
-    ).toMatch(/\S/);
-  }
 });

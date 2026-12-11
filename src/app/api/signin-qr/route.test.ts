@@ -3,21 +3,15 @@ import jsQR from "jsqr";
 import { PNG } from "pngjs";
 import QRCode from "qrcode";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 import { GET } from "./route";
 
 beforeEach(() => {
   resetRateLimitsForTest("public-endpoints");
-  resetShutdownStateForTest();
 });
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 
 it("downloads a real scannable PNG containing only the configured sign-in URL", async () => {
@@ -61,6 +55,9 @@ it("fails closed in production when AUTH_URL is missing or loopback instead of r
 it("rate-limits repeated requests per trusted IP", async () => {
   vi.stubEnv("AUTH_URL", "https://tutoring.example.edu");
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  vi.spyOn(QRCode, "toBuffer").mockResolvedValue(
+    Buffer.from([0x89, 0x50, 0x4e, 0x47]) as never,
+  );
   const req = () =>
     new Request("https://internal:3000/api/signin-qr", {
       headers: { "x-signup-client-ip": "192.0.2.88" },
@@ -110,27 +107,4 @@ it("enforces a global rate limit across distinct IPs without letting one IP drai
   expect(blocked.status).toBe(429);
   expect(blocked.headers.get("Cache-Control")).toBe("no-store");
   expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
-});
-
-it("tracks in-flight requests during signin QR GET and returns count to 0 after settlement", async () => {
-  vi.stubEnv("AUTH_URL", "https://tutoring.example.edu");
-  let release: (() => void) | undefined;
-  const deferred = new Promise<Buffer>((resolve) => {
-    release = () => resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-  });
-  const spy = vi
-    .spyOn(QRCode, "toBuffer")
-    .mockReturnValueOnce(deferred as never);
-  const pending = GET(new Request("https://internal:3000/api/signin-qr"));
-  try {
-    await vi.waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
-  }
 });

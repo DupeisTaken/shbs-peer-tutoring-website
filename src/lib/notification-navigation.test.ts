@@ -50,6 +50,9 @@ it.each([
   ["/admin/crew#request-abc-123", true],
   ["/admin/crew#application-abc123", true],
   ["/admin/crew#application-" + "a".repeat(128), true],
+  ["/admin/crew-review#request-abc-123", true],
+  ["/admin/crew-review#application-abc123", true],
+  ["/admin/crew-review#application-" + "a".repeat(128), true],
   ["/admin/tutor-requests#request-", false],
   ["/admin/tutor-requests#request-" + "a".repeat(129), false],
   ["/admin/tutor-requests#request-abc%2Fdef", false],
@@ -99,6 +102,8 @@ it.each([
   ["/admin/tutor-requests", "request-"],
   ["/admin/crew", "request-"],
   ["/admin/crew", "application-"],
+  ["/admin/crew-review", "request-"],
+  ["/admin/crew-review", "application-"],
 ])("delegates %s %s navigation and repeated clicks to the owning record adapter exactly once", (page, prefix) => {
   const state = { __NA: true, retainedRouterTree: [page], independentDraft: "retained" };
   window.history.replaceState(state, "", `${page}#${prefix}old`);

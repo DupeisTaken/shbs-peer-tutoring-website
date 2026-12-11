@@ -18,6 +18,7 @@ import { lockUsernameNamespace } from "~/server/auth/username";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { databaseScope } from "~/server/db-scope";
 import { lockApplicationReview } from "~/server/request-invalidity";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const originalPanel = [
   "old-chair",
@@ -45,17 +46,7 @@ const caller = (id = "head") =>
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.create({
     data: {
       id: "historical-q1",

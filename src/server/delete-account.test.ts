@@ -14,7 +14,7 @@ vi.mock("~/server/email/sender", () => ({
 import { db } from "./db";
 import { deleteAccount, previewDeleteAccount } from "./delete-account";
 import { createCaller } from "./api/root";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { isSessionCurrent } from "./auth/session-version";
 import { verifySigninPassword } from "./auth/credentials";
 import { lockUsernameNamespace } from "./auth/username";
@@ -26,6 +26,7 @@ import {
   consumeInvitationLogin,
 } from "./auth/account-invitations";
 import { resetPassword } from "./auth/password-reset";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Delete-account-375!";
@@ -45,22 +46,13 @@ const input = async (userId = targetId) => ({
 
 beforeEach(async () => {
   mail.send.mockReset().mockResolvedValue(undefined);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   headId = (
     await db.user.create({
       data: {
         email: "head375@example.test",
         role: "HEAD",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
         username: "head375",
       },
@@ -73,7 +65,7 @@ beforeEach(async () => {
         email: "casey375@example.test",
         role: "STUDENT",
         username: "casey375",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
     })
@@ -417,7 +409,7 @@ it.each(["identity", "credentials", "dependency", "signup"])(
     if (change === "credentials")
       await db.user.update({
         where: { id: targetId },
-        data: { passwordHash: hashPassword("New375!") },
+        data: { passwordHash: hashPasswordForTest("New375!") },
       });
     if (change === "dependency")
       await db.notification.create({

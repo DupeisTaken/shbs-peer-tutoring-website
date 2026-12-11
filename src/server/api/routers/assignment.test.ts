@@ -7,6 +7,7 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { approveQualification } from "~/server/qualifications";
 import { ApprovalQueued } from "~/server/approvals";
 import type { AssignmentOperation } from "~/lib/assignment-qualification";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // This suite resets fixtures only after the repository's loopback database guard passes.
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -22,16 +23,7 @@ const actor = (id = "assignment-admin", role: Session["role"] = "ADMIN") =>
     },
   });
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: [
       { emailVerifiedAt: new Date(),

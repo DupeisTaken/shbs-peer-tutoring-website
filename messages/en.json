@@ -1003,7 +1003,7 @@
       "available": "Available: {list}",
       "reach": "Reach: {contact}",
       "signed": "Signed: ✓ {name}",
-      "notSigned": "Signed: — not signed",
+      "notSigned": "Not signed",
       "banFlag": "possible re-signup",
       "banFlagTitle": "Matches a tutee removed this quarter ({fields}). Vet before assigning.",
       "banField": {
@@ -1054,8 +1054,9 @@
         "tuteeRequests": "Tutee Withdrawals",
         "reports": "Reports",
         "sessionFlags": "Attendance Flags",
-        "crew": "Crew",
-        "landing": "Landing Page"
+        "crew": "Crew Roster",
+        "landing": "Landing Page",
+        "crewReview": "Crew Review"
       }
     },
     "dashboard": {
@@ -1546,7 +1547,7 @@
         "OPT_OUT": "Opt-Out",
         "REENTRY": "Reentry"
       },
-      "cooldownDone": "Cooldown Elapsed — Ready to Approve",
+      "cooldownDone": "Ready to approve",
       "cooldownUntil": "Approvable After {date}",
       "affected": "{count} {count, plural, one {tutee} other {tutees}} affected",
       "notYet": "The one-week cooldown hasn't elapsed yet.",
@@ -1572,7 +1573,11 @@
       "duration": "{minutes} minutes",
       "hourFactor": "Factor: {factor}",
       "selfEvaluation": "Self Evaluation",
-      "comments": "Comments"
+      "comments": "Comments",
+      "panels": {
+        "submissions": "Attendance Submissions",
+        "patrols": "Patrol Corrections"
+      }
     },
     "meetings": {
       "title": "Tutor Meetings",
@@ -2223,7 +2228,7 @@
       "crewCaption": "Patrols and attendance flags"
     },
     "crew": {
-      "title": "Crew",
+      "title": "Crew Roster",
       "subtitle": "Set the order the crew walks the rooms, and choose who's on the crew.",
       "orderHeading": "Patrol Order",
       "orderHelp": "Rooms are visited top to bottom. Use the arrows to reorder.",
@@ -2280,7 +2285,8 @@
         "review": "Review",
         "roster": "Roster",
         "patrol": "Patrol Settings"
-      }
+      },
+      "rosterSubtitle": "View crew members, patrol counts, and service hours, and manage active membership status."
     },
     "sessionFlags": {
       "title": "Attendance Flags",
@@ -2557,6 +2563,10 @@
         "pages": "Standalone pages at /p/… for the nav menu or links.",
         "images": "Upload and manage images used across the page."
       }
+    },
+    "crewReview": {
+      "title": "Crew Review",
+      "subtitle": "Review pending crew applications, issued invitation codes, and opt-out or reentry requests."
     },
     "interventions": {
       "staffProfileNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot.",
@@ -3064,7 +3074,7 @@
       "mustRead": "Open and read the policy to the end before agreeing.",
       "scrollPrompt": "Scroll to the end to continue.",
       "readPrompt": "You've reached the end.",
-      "done": "Done — I've read this",
+      "done": "I've read this",
       "close": "Close"
     },
     "crewSignup": {
@@ -3878,8 +3888,8 @@
     "effects": {
       "PENDING": "Not applied — awaiting an authorized reviewer.",
       "APPROVED": "Applied when approved. The values below describe that request; live records may have changed since then.",
-      "REJECTED": "Not applied — rejected with feedback.",
-      "CANCELLED": "Not applied — withdrawn by the requester."
+      "REJECTED": "Not applied.",
+      "CANCELLED": "Not applied."
     },
     "review": {
       "affected": "Affected record",
@@ -5579,7 +5589,7 @@
     "unavailableCourse": "This subject or level is archived and cannot be assigned.",
     "choose": "Choose a tutor",
     "qualified": "Qualified for this subject",
-    "unqualified": "Not qualified — confirmation required",
+    "unqualified": "Not qualified",
     "groupHelp": "Approved qualifications appear first; other tutors require an explicit override.",
     "noneQualified": "No tutors have an approved qualification for this subject. You can select another tutor with confirmation.",
     "chooseCourse": "Choose a subject to see tutor qualifications.",
@@ -7548,7 +7558,7 @@
     "needsRoomReservations": "Needs room ({count} reservations)"
   },
   "tutorUpcoming": {
-    "interviewsTitle": "Upcoming Interviews — Next 7 Days",
+    "interviewsTitle": "Upcoming Interviews",
     "interviewsHelp": "Scheduled interviews today and the next six dates in {timeZone}. Open the interview workflow to review or change their details.",
     "interviewsEmpty": "No scheduled interviews in this window.",
     "unresolved": "{count, plural, one {# recurring block needs time review} other {# recurring blocks need time review}} because the local time is skipped or repeated by a time-zone change.",
@@ -7559,7 +7569,7 @@
     "interviews": "Interviews",
     "help": "Today and the next six dates in {timeZone}. Confirmed current-period plans only; calendar notices do not cancel recurring sessions. This view does not record attendance or reserve rooms.",
     "detailsFor": "View workflow for {name}",
-    "title": "Upcoming — Next 7 Days",
+    "title": "Upcoming",
     "session": "Confirmed recurring session",
     "loading": "Loading {source}…",
     "denied": "Access to {source} is unavailable. Retained entries are hidden.",
@@ -8508,8 +8518,8 @@
     "notScheduledBadge": "Not scheduled",
     "dueBadge": "Due now",
     "retryingBadge": "Retrying ({attempts}/5)",
-    "statusReady": "Scheduled — will run automatically",
-    "statusDue": "Scheduled time reached — running soon",
+    "statusReady": "Scheduled",
+    "statusDue": "Scheduled time reached",
     "statusRetrying": "Retrying automatic refresh (attempt {attempts} of 5)",
     "statusPaused": "Will not run automatically",
     "statusReadyHelp": "Runs automatically when due (checked every 30s, with catch-up) while period, openings, staged features, timezone, and Head approval stay unchanged.",
@@ -9183,5 +9193,40 @@
       "availability": "Time Availability",
       "preferredSessions": "Preferred Sessions"
     }
+  },
+  "formValidation": {
+    "requiredField": "This field is required.",
+    "selectOption": "Select an option.",
+    "enterValidEmail": "Enter a valid email address.",
+    "enterUsername": "Enter a username.",
+    "enterFirstName": "Enter your first name.",
+    "enterLastName": "Enter your last name.",
+    "enterPreferredName": "Enter your preferred name.",
+    "enterAlternativeNames": "Enter a name in another language.",
+    "selectGrade": "Select your current grade level.",
+    "selectSubject": "Select a subject.",
+    "duplicateSubject": "Choose a different subject for each entry.",
+    "selectAtLeastOneSlot": "Select at least one time slot.",
+    "agreePolicy": "Read and agree to the policy before submitting.",
+    "enterSignature": "Enter your name to sign.",
+    "enterCode": "Enter the 4-character verification code.",
+    "enterInvitationCode": "Enter your invitation code.",
+    "enterPassword": "Enter your password.",
+    "passwordMinLength": "Use at least {min} characters.",
+    "passwordsMustMatch": "Passwords must match.",
+    "confirmReview": "Confirm that you have reviewed the details above.",
+    "enterReason": "Enter a reason.",
+    "minCharacters": "Enter at least {min} characters.",
+    "titleRequired": "Enter a title.",
+    "enterName": "Enter a name.",
+    "selectRecipient": "Select at least one recipient.",
+    "enterMessage": "Enter a message.",
+    "selectCategory": "Select at least one notification category.",
+    "enterComment": "Enter your comment.",
+    "selectRating": "Select a rating for this item.",
+    "enterAmount": "Enter a positive number of hours.",
+    "invalidTimeRange": "End time must be after start time.",
+    "selectDate": "Select a date.",
+    "enterId": "Enter a record ID."
   }
 }

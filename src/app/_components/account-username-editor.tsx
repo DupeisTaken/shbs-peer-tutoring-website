@@ -4,6 +4,7 @@ import { useDialogPending } from "./ui/modal";
 import { InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ProfileEditSection } from "./profile-edit-section";
 import { FieldRequirement } from "./field-requirement";
 
@@ -20,18 +21,28 @@ export function AccountUsernameEditor({
   username: initial,
   profileVersion,
   onSaved,
+  onProfileVersionChange,
   canApply = true,
 }: {
   userId: string;
   username?: string | null;
   profileVersion: number;
   onSaved?: () => void;
+  onProfileVersionChange?: (version: number) => void;
   canApply?: boolean;
 }) {
   const t = useTranslations("accountProfile");
   const common = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
   const actionReview = useTranslations("actionReview");
+  const validationText = useTranslations("formValidation");
+  const {
+    containerRef: validationRef,
+    attempted,
+    markAttempted,
+    resetValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const [savedUsername, setSavedUsername] = useState((initial ?? "").trim());
   const [username, setUsername] = useState(initial ?? "");
   const [reason, setReason] = useState("");
   const [saved, setSaved] = useState(false);
@@ -66,6 +77,16 @@ export function AccountUsernameEditor({
   });
   const busy = useDialogPending(save.isPending);
   const controlsBusy = busy || reloading;
+  if (
+    profileVersion > expectedProfileVersion &&
+    username.trim() === savedUsername &&
+    !save.error &&
+    !needsRefresh &&
+    !save.isPending &&
+    !reloading
+  ) {
+    setExpectedProfileVersion(profileVersion);
+  }
   const reloadUsername = async (afterSave: boolean) => {
     reloadPending.current = true;
     setReloading(true);
@@ -76,6 +97,9 @@ export function AccountUsernameEditor({
           () => invalidateAndReport(utils.admin.accounts),
           () => invalidateAndReport(utils.admin.tutors),
           () => invalidateAndReport(utils.account.me),
+          ...(utils.admin?.accountAcademics
+            ? [() => invalidateAndReport(utils.admin.accountAcademics)]
+            : []),
         ]);
       }
       const accounts = await utils.admin.accounts.fetch(undefined, {
@@ -86,7 +110,10 @@ export function AccountUsernameEditor({
       // Only this section adopts its fresh snapshot; sibling drafts are independent.
       setUsername(latest.username ?? "");
       if (afterSave) setReason("");
+      resetValidation();
+      setSavedUsername((latest.username ?? "").trim());
       setExpectedProfileVersion(latest.profileVersion);
+      onProfileVersionChange?.(latest.profileVersion);
       setRefreshFailed(false);
       setNeedsRefresh(false);
       committed.current = false;
@@ -104,9 +131,24 @@ export function AccountUsernameEditor({
     }
   };
   const trimmedReason = reason.trim();
+  const usernameMissing = !username.trim();
+  const usernameInvalidFormat =
+    !usernameMissing && !/^[A-Za-z0-9]+$/.test(username.trim());
+  const usernameError =
+    attempted && (usernameMissing || usernameInvalidFormat)
+      ? usernameMissing
+        ? validationText("enterUsername")
+        : t("usernameHelp")
+      : null;
+  const reasonError =
+    attempted && !trimmedReason ? validationText("enterReason") : null;
   return (
     <form
-      ref={formRef}
+      ref={(node) => {
+        formRef.current = node;
+        validationRef.current = node;
+      }}
+      noValidate
       className="warning-surface mt-5 space-y-3 rounded-lg border p-4"
       onChangeCapture={() => {
         if (!committed.current) setSaved(false);
@@ -117,11 +159,14 @@ export function AccountUsernameEditor({
           busy ||
           submitting.current ||
           reloadPending.current ||
-          committed.current ||
-          !username.trim() ||
-          !trimmedReason
+          committed.current
         )
           return;
+        if (usernameMissing || usernameInvalidFormat || !trimmedReason) {
+          markAttempted();
+          return;
+        }
+        resetValidation();
         submitting.current = true;
         save.mutate({
           userId,
@@ -148,10 +193,7 @@ export function AccountUsernameEditor({
           });
         }}
         actions={
-          <Button
-            type="submit"
-            disabled={controlsBusy || !username.trim() || !trimmedReason}
-          >
+          <Button type="submit" disabled={controlsBusy}>
             {canApply ? t("saveUsername") : approvals("requestAdmin")}
           </Button>
         }
@@ -168,24 +210,42 @@ export function AccountUsernameEditor({
             pattern="[A-Za-z0-9]+"
             autoCapitalize="none"
             autoCorrect="off"
+            aria-invalid={usernameError ? true : undefined}
+            aria-describedby={
+              usernameError ? `account-username-${userId}-error` : undefined
+            }
           />
           <span className="muted text-xs">{t("usernameHelp")}</span>
+          <FieldError id={`account-username-${userId}-error`}>
+            {usernameError}
+          </FieldError>
         </label>
-        <label className="block">
-          <span className="label">
-            {actionReview("reasonLabel")}
-            <FieldRequirement state="required" />
-          </span>
-          <textarea
-            className="textarea w-full"
-            rows={2}
-            required
-            maxLength={500}
-            placeholder={actionReview("reasonPlaceholder")}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </label>
+        <div>
+          <label className="block">
+            <span className="label">
+              {actionReview("reasonLabel")}
+              <FieldRequirement state="required" />
+            </span>
+            <textarea
+              className="textarea w-full"
+              rows={2}
+              required
+              maxLength={500}
+              placeholder={actionReview("reasonPlaceholder")}
+              aria-invalid={reasonError ? true : undefined}
+              aria-describedby={
+                reasonError
+                  ? `account-username-reason-${userId}-error`
+                  : undefined
+              }
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          <FieldError id={`account-username-reason-${userId}-error`}>
+            {reasonError}
+          </FieldError>
+        </div>
         {save.error?.data?.approvalId && <InlineNotice tone="warning" announcement="status">{approvals("queuedBody")}</InlineNotice>}
         {save.error && !save.error.data?.approvalId && (
           <StatusToast tone="error" announcement="alert">

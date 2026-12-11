@@ -17,6 +17,7 @@ import {
   validateApplicationIdentityCorrection,
   type ApplicationIdentityCorrectionInput,
 } from "./application-identity";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const head = { id: "identity-head" };
 const acceptedAt = new Date("2026-08-19T09:11:12.123Z");
@@ -68,11 +69,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use the serial shbs_shipping_test database");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  // Full isolated resets deliberately use TRUNCATE: operational DELETE must retain audit evidence.
-  await db.$executeRawUnsafe("TRUNCATE " + tables
-    .map((table) => '"' + table.tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   for (const role of ["HEAD", "ADMIN", "COORDINATOR", "VIEWER", "TUTOR", "STUDENT", "CREW"] as const)
     await db.user.create({ data: { id: `identity-${role.toLowerCase()}`, role,
       name: `Synthetic ${role}`, username: `identity-${role.toLowerCase()}`,

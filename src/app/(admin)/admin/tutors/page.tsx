@@ -12,7 +12,12 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
-import { ConfiguredPersonNameFields as PersonNameFields } from "~/app/_components/person-name-fields";
+import {
+  ConfiguredPersonNameFields as PersonNameFields,
+  hasPersonNameErrors,
+  useNameFieldPresentation,
+} from "~/app/_components/person-name-fields";
+import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { matchesPersonSearch } from "~/lib/person-search";
 import { nameDraft } from "~/lib/person-name";
@@ -47,6 +52,7 @@ import { PastTutorsToggle } from "~/app/_components/past-tutors-toggle";
 
 export default function TutorsPage() {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const locale = useLocale();
   const policy = useProfilePolicy();
   const readOnly = useReadOnly();
@@ -73,7 +79,13 @@ export default function TutorsPage() {
     enabled: !denied,
   });
   const [names, setNames] = useState(() => nameDraft());
-  const [namePolicyReady, setNamePolicyReady] = useState(false);
+  const nameFields = useNameFieldPresentation();
+  const {
+    formRef: createFormRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLFormElement>();
   const [email, setEmail] = useState("");
   const [grade, setGrade] = useState("");
   const [reason, setReason] = useState("");
@@ -232,19 +244,38 @@ export default function TutorsPage() {
             <ProfilePolicyHint field="legal" />
           </div>
           <form
+            ref={createFormRef}
+            noValidate
             onSubmit={(e) => {
               e.preventDefault();
-              if (!create.isPending && namePolicyReady && reason.trim())
-                create.mutate({
-                  ...names,
-                  email: email.trim() || undefined,
-                  gradeLevel:
-                    grade && grade !== GRADUATED_GRADE
-                      ? Number(grade)
-                      : undefined,
-                  academicallyGraduated: grade === GRADUATED_GRADE,
-                  reason: reason.trim(),
-                });
+              if (create.isPending || !nameFields.ready) return;
+              const emailTrimmed = email.trim();
+              const emailInvalid =
+                Boolean(emailTrimmed) &&
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed);
+              const reasonTrimmed = reason.trim();
+              if (
+                hasPersonNameErrors(names, nameFields.states, {
+                  showHidden: true,
+                }) ||
+                emailInvalid ||
+                !reasonTrimmed ||
+                !e.currentTarget.checkValidity()
+              ) {
+                markCreateAttempted();
+                return;
+              }
+              resetCreateValidation();
+              create.mutate({
+                ...names,
+                email: emailTrimmed || undefined,
+                gradeLevel:
+                  grade && grade !== GRADUATED_GRADE
+                    ? Number(grade)
+                    : undefined,
+                academicallyGraduated: grade === GRADUATED_GRADE,
+                reason: reasonTrimmed,
+              });
             }}
           >
             <fieldset
@@ -254,9 +285,10 @@ export default function TutorsPage() {
               <legend className="sr-only">{t("admin.tutors.addTutor")}</legend>
               <div className="min-w-0">
                 <PersonNameFields
-                  onPolicyAvailabilityChange={setNamePolicyReady}
+                  onPolicyAvailabilityChange={nameFields.observe}
                   value={names}
                   onChange={setNames}
+                  showValidation={createAttempted}
                   accountType="TUTOR"
                   management
                 />
@@ -264,20 +296,42 @@ export default function TutorsPage() {
               {/* Single-line controls live inside labels, never as stretchable peers
               of the multirow name block. Labels can wrap without sizing inputs. */}
               <div className="flex min-w-0 flex-col gap-4">
-                <label className="block min-w-0">
-                  <span className="label">
-                    {t("admin.tutors.colEmail")}
-                    <FieldRequirement state="optional" />
-                  </span>
-                  <input
-                    name="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    type="email"
-                    autoComplete="email"
-                    className="input min-h-11 w-full lg:min-h-10"
-                  />
-                </label>
+                {(() => {
+                  const emailInvalid =
+                    Boolean(email.trim()) &&
+                    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+                  return (
+                    <div className="min-w-0">
+                      <label className="block min-w-0">
+                        <span className="label">
+                          {t("admin.tutors.colEmail")}
+                          <FieldRequirement state="optional" />
+                        </span>
+                        <input
+                          name="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          type="email"
+                          autoComplete="email"
+                          aria-invalid={
+                            createAttempted && emailInvalid ? true : undefined
+                          }
+                          aria-describedby={
+                            createAttempted && emailInvalid
+                              ? "create-tutor-email-error"
+                              : undefined
+                          }
+                          className="input min-h-11 w-full lg:min-h-10"
+                        />
+                      </label>
+                      <FieldError id="create-tutor-email-error">
+                        {createAttempted && emailInvalid
+                          ? validationText("enterValidEmail")
+                          : null}
+                      </FieldError>
+                    </div>
+                  );
+                })()}
                 <label className="block min-w-0">
                   <span className="label">
                     {t("admin.tutors.colGrade")}
@@ -290,25 +344,40 @@ export default function TutorsPage() {
                     includeGraduated
                   />
                 </label>
-                <label className="block min-w-0">
-                  <span className="label">
-                    {t("actionReview.reasonLabel")}
-                    <FieldRequirement state="required" />
-                  </span>
-                  <textarea
-                    name="reason"
-                    required
-                    maxLength={1000}
-                    rows={3}
-                    placeholder={t("actionReview.reasonPlaceholder")}
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    className="input min-h-24 w-full"
-                  />
-                </label>
+                <div className="min-w-0">
+                  <label className="block min-w-0">
+                    <span className="label">
+                      {t("actionReview.reasonLabel")}
+                      <FieldRequirement state="required" />
+                    </span>
+                    <textarea
+                      name="reason"
+                      required
+                      maxLength={1000}
+                      rows={3}
+                      placeholder={t("actionReview.reasonPlaceholder")}
+                      value={reason}
+                      aria-invalid={
+                        createAttempted && !reason.trim() ? true : undefined
+                      }
+                      aria-describedby={
+                        createAttempted && !reason.trim()
+                          ? "create-tutor-reason-error"
+                          : undefined
+                      }
+                      onChange={(e) => setReason(e.target.value)}
+                      className="input min-h-24 w-full"
+                    />
+                  </label>
+                  <FieldError id="create-tutor-reason-error">
+                    {createAttempted && !reason.trim()
+                      ? validationText("enterReason")
+                      : null}
+                  </FieldError>
+                </div>
                 <button
                   className="btn-primary min-h-11 self-start lg:min-h-10"
-                  disabled={create.isPending || !namePolicyReady || !reason.trim()}
+                  disabled={create.isPending || !nameFields.ready}
                 >
                   {t("admin.tutors.addTutor")}
                 </button>

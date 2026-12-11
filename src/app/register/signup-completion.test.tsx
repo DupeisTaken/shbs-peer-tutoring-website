@@ -176,10 +176,17 @@ it.each(["en", "zh"] as const)(
         new RegExp(`^${(locale === "en" ? en : zh).personName.firstName}`),
       ).value,
     ).toBe("Person");
+    const acceptButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: copy.accept,
+    });
+    expect(acceptButton.disabled).toBe(false);
+    fireEvent.click(acceptButton);
+    expect(state.complete).not.toHaveBeenCalled();
     expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: copy.accept })
-        .disabled,
-    ).toBe(true);
+      screen
+        .getByLabelText(new RegExp(`^${copy.password}`))
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
   },
 );
 

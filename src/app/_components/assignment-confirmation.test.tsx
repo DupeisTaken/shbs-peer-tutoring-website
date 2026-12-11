@@ -286,7 +286,7 @@ it("uses named native groups, preserves selectable unqualified tutors, and updat
       .textContent,
   ).toBe("Ben (?)");
   expect(
-    screen.getByRole("group", { name: "Not qualified — confirmation required" })
+    screen.getByRole("group", { name: "Not qualified" })
       .textContent,
   ).toBe("Ada (?)");
   const control = screen.getByRole("combobox", { name: "Tutor" });

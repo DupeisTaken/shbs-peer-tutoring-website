@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
   fireEvent,
@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { StudentWithdrawals } from "./student-withdrawals";
+import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   loaded: true,
@@ -93,7 +94,7 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
 }));
 let client: QueryClient;
 beforeEach(() => {
-  client = new QueryClient();
+  client = createTestQueryClient();
   mocks.loaded = true;
   mocks.error = null;
   mocks.mutate.mockClear();

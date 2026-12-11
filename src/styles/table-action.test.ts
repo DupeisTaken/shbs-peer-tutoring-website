@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parse, type AnyNode, type Declaration } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import { beforeAll, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
@@ -39,7 +39,7 @@ beforeAll(async () => {
     expect(matches).toBe(1);
   }
   const theme = readFileSync(require.resolve("tailwindcss/theme.css"), "utf8");
-  const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+  const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
   output = parse(compiler.build([]));
 });
 

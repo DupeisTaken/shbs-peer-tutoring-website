@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
 import type { RouterOutputs } from "~/trpc/react";
@@ -24,6 +24,7 @@ import {
 } from "./school-hours-preview";
 import { SchoolHoursReport } from "./school-hours-report";
 import { ReadOnlyProvider } from "./read-only";
+import { createTestQueryClient } from "~/test/query-client";
 
 const remote = vi.hoisted(() => ({
   settings: vi.fn(),
@@ -260,7 +261,7 @@ function report(): RouterOutputs["schoolHours"]["report"] {
 let client: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   remote.settings.mockResolvedValue(settings());

@@ -10,6 +10,10 @@ import { ParticipantName } from "~/app/_components/participant-name";
 import { useTranslations } from "next-intl";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { useRef, useState } from "react";
 import Link from "next/link";
 
@@ -480,46 +484,65 @@ function CreateAdjustmentForm({
   onSubmit: () => void;
 }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
-  const canSubmit =
-    !!tutorId &&
-    Number(amount) > 0 &&
-    reason.trim().length > 0 &&
-    !busy &&
-    delay.remaining === 0;
+  const amt = Number(amount);
+  const amountInvalid = !Number.isFinite(amt) || !(amt > 0);
+  const reasonInvalid = !reason.trim();
+  const hasFieldErrors = !tutorId || amountInvalid || reasonInvalid;
   return (
     <>
       <fieldset disabled={busy} className="space-y-4">
         <PastTutorsToggle showPast={showPast} onChange={onShowPastChange} />
         <form
+          ref={containerRef}
+          noValidate
           className={styles.form}
           onSubmit={(e) => {
             e.preventDefault();
-            if (!delay.ready() || !reason.trim()) return;
+            if (hasFieldErrors) {
+              markAttempted();
+              return;
+            }
+            if (!delay.ready()) return;
+            resetValidation();
             onSubmit();
           }}
         >
-          <label>
-            <span className="label">{t("admin.adjustments.table.tutor")}</span>
-            <select
-              value={tutorId}
-              aria-label={t("admin.adjustments.table.tutor")}
-              onChange={(e) => onTutorChange(e.target.value)}
-              className="select"
-            >
-              <option value="">
-                {t("admin.adjustments.form.tutorPlaceholder")}
-              </option>
-              {visibleTutors(tutors, showPast, [tutorId]).map((tu) => (
-                <option key={tu.id} value={tu.id}>
-                  <ParticipantName
-                    name={tu.englishName}
-                    username={tu.username}
-                  />
+          <div>
+            <label className="block">
+              <span className="label">
+                {t("admin.adjustments.table.tutor")}
+              </span>
+              <select
+                value={tutorId}
+                aria-label={t("admin.adjustments.table.tutor")}
+                aria-invalid={attempted && !tutorId ? true : undefined}
+                aria-describedby={
+                  attempted && !tutorId ? "adjustment-tutor-error" : undefined
+                }
+                onChange={(e) => onTutorChange(e.target.value)}
+                className="select"
+              >
+                <option value="">
+                  {t("admin.adjustments.form.tutorPlaceholder")}
                 </option>
-              ))}
-            </select>
-          </label>
+                {visibleTutors(tutors, showPast, [tutorId]).map((tu) => (
+                  <option key={tu.id} value={tu.id}>
+                    <ParticipantName
+                      name={tu.englishName}
+                      username={tu.username}
+                    />
+                  </option>
+                ))}
+              </select>
+            </label>
+            <FieldError id="adjustment-tutor-error">
+              {attempted && !tutorId ? validationText("selectOption") : null}
+            </FieldError>
+          </div>
           <label>
             <span className="label">{t("admin.adjustments.table.month")}</span>
             <input
@@ -548,29 +571,59 @@ function CreateAdjustmentForm({
               </option>
             </select>
           </label>
-          <label>
-            <span className="label">{t("admin.adjustments.table.amount")}</span>
-            <input
-              type="number"
-              aria-label={t("admin.adjustments.table.amount")}
-              step="0.5"
-              min="0"
-              value={amount}
-              onChange={(e) => onAmountChange(e.target.value)}
-              className="input"
-            />
-          </label>
-          <label className={styles.reasonInput}>
-            <span className="label">{t("admin.adjustments.table.reason")}</span>
-            <input
-              required
-              value={reason}
-              aria-label={t("admin.adjustments.table.reason")}
-              onChange={(e) => onReasonChange(e.target.value)}
-              placeholder={t("admin.adjustments.form.reasonPlaceholder")}
-              className="input"
-            />
-          </label>
+          <div>
+            <label className="block">
+              <span className="label">
+                {t("admin.adjustments.table.amount")}
+              </span>
+              <input
+                type="number"
+                aria-label={t("admin.adjustments.table.amount")}
+                step="0.5"
+                min="0"
+                aria-invalid={attempted && amountInvalid ? true : undefined}
+                aria-describedby={
+                  attempted && amountInvalid
+                    ? "adjustment-amount-error"
+                    : undefined
+                }
+                value={amount}
+                onChange={(e) => onAmountChange(e.target.value)}
+                className="input"
+              />
+            </label>
+            <FieldError id="adjustment-amount-error">
+              {attempted && amountInvalid
+                ? validationText("enterAmount")
+                : null}
+            </FieldError>
+          </div>
+          <div className={styles.reasonInput}>
+            <label className="block">
+              <span className="label">
+                {t("admin.adjustments.table.reason")}
+              </span>
+              <input
+                required
+                value={reason}
+                aria-label={t("admin.adjustments.table.reason")}
+                aria-invalid={attempted && reasonInvalid ? true : undefined}
+                aria-describedby={
+                  attempted && reasonInvalid
+                    ? "adjustment-reason-error"
+                    : undefined
+                }
+                onChange={(e) => onReasonChange(e.target.value)}
+                placeholder={t("admin.adjustments.form.reasonPlaceholder")}
+                className="input"
+              />
+            </label>
+            <FieldError id="adjustment-reason-error">
+              {attempted && reasonInvalid
+                ? validationText("enterReason")
+                : null}
+            </FieldError>
+          </div>
           <div className="col-span-full">
             <ReviewCountdown
               id={delay.descriptionId}
@@ -579,7 +632,7 @@ function CreateAdjustmentForm({
           </div>
           <button
             className={`btn-danger ${styles.add}`}
-            disabled={!canSubmit}
+            disabled={busy || (!hasFieldErrors && delay.remaining > 0)}
             aria-describedby={
               delay.remaining > 0 ? delay.descriptionId : undefined
             }

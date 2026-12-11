@@ -28,7 +28,7 @@ import {
 import { requestAppealToken } from "./email/request-appeal-token";
 import { queueRequestNotice } from "./email/request-notice";
 import { deliverNotifications } from "./email/notification-delivery";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { manageSecondaryEmail } from "./auth/account-emails";
 import {
   requestAppealStatus,
@@ -45,19 +45,11 @@ import {
   editOwnedStudentSignup,
   studentSignupAnswersInput,
 } from "./student-signup-editor";
+import { resetTestDatabase } from "~/test/db-reset";
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   send.mockReset().mockResolvedValue(undefined);
   await db.term.create({
     data: {
@@ -816,7 +808,7 @@ it.each([false, true])(
     const password = "Synthetic-alias-review!";
     await db.user.update({
       where: { id: "owner" },
-      data: { passwordHash: hashPassword(password) },
+      data: { passwordHash: hashPasswordForTest(password) },
     });
     const owner = await db.user.findUniqueOrThrow({ where: { id: "owner" } });
     let release!: () => void;

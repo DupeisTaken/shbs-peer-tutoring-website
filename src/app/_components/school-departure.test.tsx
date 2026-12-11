@@ -10,7 +10,6 @@ import {
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import {
-  QueryClient,
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
@@ -26,6 +25,7 @@ import {
 } from "./school-departure";
 import { ProfileDialog } from "./profile-dialog";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 let perfNow = 1_000;
 const advanceReviewDelay = () => {
@@ -77,7 +77,17 @@ vi.mock("./management-actions", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ invalidate: fixture.invalidate }),
+    useUtils: () => ({
+      invalidate: fixture.invalidate,
+      departure: { invalidate: fixture.invalidate },
+      account: { me: { invalidate: vi.fn().mockResolvedValue(undefined) } },
+      admin: {
+        accounts: { invalidate: vi.fn().mockResolvedValue(undefined) },
+        tutors: { invalidate: vi.fn().mockResolvedValue(undefined) },
+        tutees: { invalidate: vi.fn().mockResolvedValue(undefined) },
+        accountDetails: { invalidate: vi.fn().mockResolvedValue(undefined) },
+      },
+    }),
     departure: {
       state: {
         useQuery: (input: { userId?: string }) =>
@@ -435,11 +445,17 @@ it("withholds the link after observer access is revoked", () => {
 });
 it("requires a reason and consequence review before requesting a departure", () => {
   show(<SchoolDeparturePanel />);
+  const requestBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Request change",
+  });
+  expect(requestBtn.disabled).toBe(false);
+  fireEvent.click(requestBtn);
+  expect(fixture.request).not.toHaveBeenCalled();
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: "Request change",
-    }).disabled,
-  ).toBe(true);
+    screen
+      .getByRole("textbox", { name: "Reason for review" })
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.change(screen.getByRole("textbox", { name: "Reason for review" }), {
     target: { value: "Moving to a new school" },
   });
@@ -660,7 +676,7 @@ it("recovers accepted saves and queued proposals with read-only Retry refresh wi
 });
 
 it("conceals cached departure evidence on authoritative denial until retry succeeds", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   installSessionReadReceipts(client);
@@ -717,7 +733,7 @@ it("conceals cached departure evidence on authoritative denial until retry succe
 });
 
 it("reports active query GET failures through invalidateAndReport + settleRefreshes on a real QueryClient", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const okCalls = vi.fn().mockResolvedValue({ ok: true });

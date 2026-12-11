@@ -106,4 +106,41 @@ describe("GET /api/schedule-events (SSE push)", () => {
     expect(done.done).toBe(true);
     expect(getActiveSseStreamCount()).toBe(0);
   });
+
+  it("returns 401 when unauthenticated or when a session cookie carries a stale sessionVersion", async () => {
+    mocks.auth.mockResolvedValueOnce(null);
+    const unauth = await GET(new Request("http://localhost/api/schedule-events"));
+    expect(unauth.status).toBe(401);
+    expect(unauth.headers.get("cache-control")).toBe("private, no-store");
+
+    mocks.hasSessionCookie.mockReturnValueOnce(true);
+    mocks.readRequestSessionToken.mockResolvedValueOnce({
+      sub: "user-sse-1",
+      sessionVersion: 2,
+    });
+    mocks.isSessionCurrent.mockResolvedValueOnce(false);
+    const stale = await GET(new Request("http://localhost/api/schedule-events"));
+    expect(stale.status).toBe(401);
+    expect(stale.headers.get("cache-control")).toBe("private, no-store");
+    expect(getActiveSseStreamCount()).toBe(0);
+  });
+
+  it("returns 503 with Retry-After when a single user exceeds the per-user SSE stream cap", async () => {
+    const opened: Response[] = [];
+    let capped: Response | null = null;
+    for (let i = 0; i < 20; i++) {
+      const res = await GET(new Request("http://localhost/api/schedule-events"));
+      if (res.status === 503) {
+        capped = res;
+        break;
+      }
+      expect(res.status).toBe(200);
+      opened.push(res);
+    }
+    expect(opened.length).toBeGreaterThan(0);
+    expect(capped).not.toBeNull();
+    expect(capped!.status).toBe(503);
+    expect(capped!.headers.get("retry-after")).toBe("30");
+    expect(capped!.headers.get("cache-control")).toBe("private, no-store");
+  });
 });

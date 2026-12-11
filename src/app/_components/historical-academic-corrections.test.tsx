@@ -10,7 +10,6 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  QueryClient,
   QueryObserver,
   type InvalidateQueryFilters,
   type InvalidateOptions,
@@ -24,6 +23,7 @@ import {
   type HistoricalCorrectionInput,
 } from "~/lib/historical-academics";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
@@ -575,7 +575,7 @@ it.each(["failure-first", "failure-last", "synchronous-failure"] as const)(
 );
 
 it("reports a real QueryClient read error only after both active record variants settle", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const first = deferred<string>();

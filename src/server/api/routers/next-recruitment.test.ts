@@ -16,6 +16,7 @@ import * as audit from "~/server/audit/log";
 import { databaseScope } from "~/server/db-scope";
 import { lockEntity } from "~/server/transactions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const sourceId = "next-recruitment-source";
 const opening = new Date("2030-11-01T00:00:00.000Z");
@@ -54,8 +55,7 @@ beforeEach(async () => {
   const url = new URL(process.env.DATABASE_URL!);
   if (!["127.0.0.1", "localhost"].includes(url.hostname) || url.pathname !== "/shbs_shipping_test")
     throw new Error("Next recruitment integration tests require local shbs_shipping_test");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: (["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] as const).map((role) => ({ emailVerifiedAt: new Date(),
     id: `next-${role}`, role, name: `Synthetic ${role}`, email: `${role}@example.test`,
   })) });

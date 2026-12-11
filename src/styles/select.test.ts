@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse, type AnyNode, type Declaration } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import ts from "typescript";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -46,7 +46,7 @@ beforeAll(async () => {
     });
   });
   const theme = readFileSync(require.resolve("tailwindcss/theme.css"), "utf8");
-  const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+  const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
   output = parse(compiler.build([]));
 });
 
@@ -217,7 +217,9 @@ describe("shared .select and .popover-surface styles", () => {
     expect(
       invalidRules.some((r) =>
         r.decls.some(
-          (d) => d.prop === "border-color" && d.value === "var(--color-red-500)",
+          (d) =>
+            d.prop === "border-color" &&
+            d.value.includes("var(--color-red-600)"),
         ),
       ),
     ).toBe(true);

@@ -5,6 +5,7 @@ import { createCallerFactory, createTRPCRouter } from "../trpc";
 import { personalScheduleRouter } from "./personal-schedule";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import type { PersonalScheduleCursor } from "~/lib/personal-schedule";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const createCaller = createCallerFactory(
   createTRPCRouter({ personalSchedule: personalScheduleRouter }),
@@ -24,16 +25,7 @@ const caller = (id = "owner") =>
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   await db.tutor.createMany({

@@ -1003,7 +1003,7 @@
       "available": "Verfügbar: {list}",
       "reach": "Erreichbar: {contact}",
       "signed": "Unterschrieben: ✓ {name}",
-      "notSigned": "Unterschrieben: — nicht unterschrieben",
+      "notSigned": "Nicht unterschrieben",
       "banFlag": "mögliche Neuanmeldung",
       "banFlagTitle": "Stimmt mit einer in diesem Quartal entfernten lernenden Person überein ({fields}). Vor der Zuteilung prüfen.",
       "banField": {
@@ -1054,8 +1054,9 @@
         "tuteeRequests": "Tutee-Abmeldungen",
         "reports": "Berichte",
         "sessionFlags": "Anwesenheitsmarkierungen",
-        "crew": "Rundgang",
-        "landing": "Startseite"
+        "crew": "Rundgang-Liste",
+        "landing": "Startseite",
+        "crewReview": "Rundgang-Prüfung"
       }
     },
     "dashboard": {
@@ -1546,7 +1547,7 @@
         "OPT_OUT": "Austritt",
         "REENTRY": "Wiedereintritt"
       },
-      "cooldownDone": "Wartezeit abgelaufen – bereit zur Genehmigung",
+      "cooldownDone": "Bereit zur Genehmigung",
       "cooldownUntil": "Genehmigbar ab {date}",
       "affected": "{count} {count, plural, one {Lernender betroffen} other {Lernende betroffen}}",
       "notYet": "Die einwöchige Wartezeit ist noch nicht abgelaufen.",
@@ -1572,7 +1573,11 @@
       "duration": "{minutes} Minuten",
       "hourFactor": "Faktor: {factor}",
       "selfEvaluation": "Selbsteinschätzung",
-      "comments": "Kommentare"
+      "comments": "Kommentare",
+      "panels": {
+        "submissions": "Anwesenheitseinträge",
+        "patrols": "Rundgang-Korrekturen"
+      }
     },
     "meetings": {
       "title": "Tutor-Treffen",
@@ -2223,7 +2228,7 @@
       "crewCaption": "Rundgänge und Anwesenheitsmarkierungen"
     },
     "crew": {
-      "title": "Rundgang",
+      "title": "Rundgang-Liste",
       "subtitle": "Legen Sie die Reihenfolge fest, in der der Rundgang die Räume abgeht, und wählen Sie die Rundgang-Mitglieder.",
       "orderHeading": "Rundgang-Reihenfolge",
       "orderHelp": "Die Räume werden von oben nach unten besucht. Mit den Pfeilen umsortieren.",
@@ -2280,7 +2285,8 @@
         "review": "Prüfung",
         "roster": "Mitgliederliste",
         "patrol": "Rundgang-Einstellungen"
-      }
+      },
+      "rosterSubtitle": "Rundgang-Mitglieder, Rundgänge und Dienststunden einsehen sowie den Mitgliedsstatus verwalten."
     },
     "sessionFlags": {
       "title": "Anwesenheitsmarkierungen",
@@ -2557,6 +2563,10 @@
         "pages": "Eigenständige Seiten unter /p/… für Menü oder Links.",
         "images": "Bilder der Seite hochladen und verwalten."
       }
+    },
+    "crewReview": {
+      "title": "Rundgang-Prüfung",
+      "subtitle": "Offene Rundgang-Bewerbungen, ausgestellte Einladungscodes sowie Austritts- und Wiedereintrittsanträge prüfen."
     },
     "interventions": {
       "staffProfileNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot.",
@@ -3064,7 +3074,7 @@
       "mustRead": "Richtlinie öffnen und bis zum Ende lesen, bevor Sie zustimmen.",
       "scrollPrompt": "Bis zum Ende scrollen, um fortzufahren.",
       "readPrompt": "Sie haben das Ende erreicht.",
-      "done": "Fertig — ich habe dies gelesen",
+      "done": "Ich habe dies gelesen",
       "close": "Schließen"
     },
     "crewSignup": {
@@ -3878,8 +3888,8 @@
     "effects": {
       "PENDING": "Nicht angewendet — wartet auf einen berechtigten Prüfer.",
       "APPROVED": "Bei Genehmigung angewendet. Die folgenden Werte beschreiben diese Anfrage; Live-Datensätze können sich seitdem geändert haben.",
-      "REJECTED": "Nicht angewendet — mit Rückmeldung abgelehnt.",
-      "CANCELLED": "Nicht angewendet — vom Antragsteller zurückgezogen."
+      "REJECTED": "Nicht angewendet.",
+      "CANCELLED": "Nicht angewendet."
     },
     "review": {
       "affected": "Betroffener Datensatz",
@@ -5579,7 +5589,7 @@
     "unavailableCourse": "Dieses Fach oder diese Stufe ist archiviert und kann nicht zugewiesen werden.",
     "choose": "Tutor wählen",
     "qualified": "Für dieses Fach qualifiziert",
-    "unqualified": "Nicht qualifiziert — Bestätigung erforderlich",
+    "unqualified": "Nicht qualifiziert",
     "groupHelp": "Genehmigte Qualifikationen stehen oben; andere Tutoren erfordern eine ausdrückliche Ausnahme.",
     "noneQualified": "Kein Tutor hat eine genehmigte Qualifikation für dieses Fach. Sie können mit Bestätigung einen anderen Tutor wählen.",
     "chooseCourse": "Wählen Sie ein Fach, um Tutorenqualifikationen zu sehen.",
@@ -7548,7 +7558,7 @@
     "needsRoomReservations": "Raum erforderlich ({count} Reservierungen)"
   },
   "tutorUpcoming": {
-    "interviewsTitle": "Bevorstehende Interviews · nächste 7 Tage",
+    "interviewsTitle": "Bevorstehende Interviews",
     "interviewsHelp": "Geplante Interviews heute und an den nächsten sechs Tagen in {timeZone}. Details lassen sich im Interviewablauf prüfen oder ändern.",
     "interviewsEmpty": "Keine geplanten Interviews in diesem Zeitraum.",
     "unresolved": "{count, plural, one {# wiederkehrender Zeitblock benötigt eine Zeitprüfung} other {# wiederkehrende Zeitblöcke benötigen eine Zeitprüfung}}, weil die Ortszeit durch eine Zeitzonenänderung entfällt oder doppelt vorkommt.",
@@ -7559,7 +7569,7 @@
     "interviews": "Interviews",
     "help": "Heute und die nächsten sechs Tage in {timeZone}. Nur bestätigte Pläne des aktuellen Zeitraums; Kalenderhinweise sagen wiederkehrende Sitzungen nicht ab. Diese Ansicht erfasst keine Anwesenheit und reserviert keine Räume.",
     "detailsFor": "Zugehörige Aktionen für {name} anzeigen",
-    "title": "Bevorstehend — Nächste 7 Tage",
+    "title": "Bevorstehend",
     "session": "Bestätigte wiederkehrende Sitzung",
     "loading": "{source} wird geladen…",
     "denied": "Der Zugriff auf {source} ist nicht verfügbar. Beibehaltene Einträge werden ausgeblendet.",
@@ -8508,8 +8518,8 @@
     "notScheduledBadge": "Nicht geplant",
     "dueBadge": "Jetzt fällig",
     "retryingBadge": "Wiederholung ({attempts}/5)",
-    "statusReady": "Geplant — wird automatisch ausgeführt",
-    "statusDue": "Geplante Zeit erreicht — wird in Kürze ausgeführt",
+    "statusReady": "Geplant",
+    "statusDue": "Geplante Zeit erreicht",
     "statusRetrying": "Automatische Aktualisierung wird wiederholt (Versuch {attempts} von 5)",
     "statusPaused": "Wird nicht automatisch ausgeführt",
     "statusReadyHelp": "Wird bei Fälligkeit automatisch ausgeführt (Prüfung alle 30 s, mit Nachholung), solange Zeitraum, Öffnungen, vorgemerkte Funktionen, Zeitzone und Leiter-Genehmigung unverändert bleiben.",
@@ -9183,5 +9193,40 @@
       "availability": "Zeitliche Verfügbarkeit",
       "preferredSessions": "Bevorzugte Sitzungen"
     }
+  },
+  "formValidation": {
+    "requiredField": "Dieses Feld ist erforderlich.",
+    "selectOption": "Wähle eine Option aus.",
+    "enterValidEmail": "Gib eine gültige E-Mail-Adresse ein.",
+    "enterUsername": "Gib einen Benutzernamen ein.",
+    "enterFirstName": "Gib deinen Vornamen ein.",
+    "enterLastName": "Gib deinen Nachnamen ein.",
+    "enterPreferredName": "Gib deinen bevorzugten Namen ein.",
+    "enterAlternativeNames": "Gib einen Namen in einer anderen Sprache ein.",
+    "selectGrade": "Wähle deine aktuelle Klassenstufe aus.",
+    "selectSubject": "Wähle ein Fach aus.",
+    "duplicateSubject": "Wähle für jeden Eintrag ein anderes Fach aus.",
+    "selectAtLeastOneSlot": "Wähle mindestens ein Zeitfenster aus.",
+    "agreePolicy": "Lies und akzeptiere die Richtlinie vor dem Absenden.",
+    "enterSignature": "Gib deinen Namen als Unterschrift ein.",
+    "enterCode": "Gib den 4-stelligen Bestätigungscode ein.",
+    "enterInvitationCode": "Gib deinen Einladungscode ein.",
+    "enterPassword": "Gib dein Passwort ein.",
+    "passwordMinLength": "Verwende mindestens {min} Zeichen.",
+    "passwordsMustMatch": "Die Passwörter müssen übereinstimmen.",
+    "confirmReview": "Bestätige, dass du die obigen Angaben geprüft hast.",
+    "enterReason": "Gib einen Grund ein.",
+    "minCharacters": "Gib mindestens {min} Zeichen ein.",
+    "titleRequired": "Gib einen Titel ein.",
+    "enterName": "Gib einen Namen ein.",
+    "selectRecipient": "Wähle mindestens einen Empfänger aus.",
+    "enterMessage": "Gib eine Nachricht ein.",
+    "selectCategory": "Wähle mindestens eine Benachrichtigungskategorie aus.",
+    "enterComment": "Gib deinen Kommentar ein.",
+    "selectRating": "Wähle eine Bewertung für diesen Punkt aus.",
+    "enterAmount": "Gib eine positive Stundenzahl ein.",
+    "invalidTimeRange": "Die Endzeit muss nach der Startzeit liegen.",
+    "selectDate": "Wähle ein Datum aus.",
+    "enterId": "Gib eine Datensatz-ID ein."
   }
 }

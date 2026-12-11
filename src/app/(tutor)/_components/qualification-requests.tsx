@@ -7,6 +7,10 @@ import {
   FormActions,
   StatePanel,
 } from "~/app/_components/ui/patterns";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -37,6 +41,9 @@ export function QualificationRequests({
 }) {
   const t = useTranslations("qualificationRequests");
   const recovery = useTranslations("participantRecovery");
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const format = useFormatter();
   const utils = api.useUtils();
   const { confirm, dialog } = useDialog();
@@ -119,6 +126,7 @@ export function QualificationRequests({
       recall.reset();
       setSubjectId("");
       setReason("");
+      resetValidation();
       await utils.qualificationApplication.mine.invalidate();
     },
   });
@@ -199,11 +207,17 @@ export function QualificationRequests({
             >
               <p className="muted mb-4 text-sm leading-relaxed">{t("help")}</p>
               <form
+                ref={containerRef}
+                noValidate
                 className="space-y-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!submit.isPending && subjectId && reason.trim())
-                    submit.mutate({ subjectId, reason });
+                  if (submit.isPending) return;
+                  if (!subjectId || !reason.trim()) {
+                    markAttempted();
+                    return;
+                  }
+                  submit.mutate({ subjectId, reason });
                 }}
               >
                 <div className="space-y-1.5">
@@ -218,6 +232,12 @@ export function QualificationRequests({
                     className="select min-h-11 w-full lg:min-h-10"
                     value={subjectId}
                     required
+                    aria-invalid={attempted && !subjectId ? true : undefined}
+                    aria-describedby={
+                      attempted && !subjectId
+                        ? "qualification-subject-error"
+                        : undefined
+                    }
                     disabled={submit.isPending || !query.data.options.length}
                     onChange={(event) => setSubjectId(event.target.value)}
                   >
@@ -228,6 +248,11 @@ export function QualificationRequests({
                       </option>
                     ))}
                   </select>
+                  <FieldError id="qualification-subject-error">
+                    {attempted && !subjectId
+                      ? validationText("selectSubject")
+                      : null}
+                  </FieldError>
                   {!query.data.options.length && (
                     <p className="muted text-sm">{t("noOptions")}</p>
                   )}
@@ -246,9 +271,22 @@ export function QualificationRequests({
                     required
                     maxLength={2000}
                     value={reason}
+                    aria-invalid={
+                      attempted && !reason.trim() ? true : undefined
+                    }
+                    aria-describedby={
+                      attempted && !reason.trim()
+                        ? "qualification-reason-error"
+                        : undefined
+                    }
                     disabled={submit.isPending}
                     onChange={(event) => setReason(event.target.value)}
                   />
+                  <FieldError id="qualification-reason-error">
+                    {attempted && !reason.trim()
+                      ? validationText("enterReason")
+                      : null}
+                  </FieldError>
                 </div>
                 <FormActions>
                   {/* Both actions use the same context size; color owns emphasis. */}
@@ -256,7 +294,7 @@ export function QualificationRequests({
                     type="submit"
                     variant="primary"
                     className="max-w-full whitespace-normal"
-                    disabled={submit.isPending || !subjectId || !reason.trim()}
+                    disabled={submit.isPending || !query.data.options.length}
                   >
                     {submit.isPending ? t("saving") : t("submit")}
                   </Button>
@@ -270,6 +308,7 @@ export function QualificationRequests({
                       // whereas Close/Escape preserves the draft for reopen.
                       setSubjectId("");
                       setReason("");
+                      resetValidation();
                       submit.reset();
                       closeRequest();
                     }}

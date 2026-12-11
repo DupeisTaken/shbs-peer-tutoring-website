@@ -9,6 +9,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -46,6 +47,44 @@ const SESSION_IDENTITY_CHANNEL = "shbs-session-identity-v1";
 type SessionIdentityBroadcast =
   | { type: "verified"; identity: string; deferMs: number; etag?: string | null }
   | { type: "invalidated"; identity: string };
+
+type SavedFocusState = {
+  element: HTMLElement;
+  selectionStart: number | null;
+  selectionEnd: number | null;
+  selectionDirection: "forward" | "backward" | "none" | null;
+};
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+function captureActiveFocus(): SavedFocusState | null {
+  if (typeof document === "undefined") return null;
+  const active = document.activeElement;
+  if (
+    !(active instanceof HTMLElement) ||
+    active === document.body ||
+    active === document.documentElement
+  ) {
+    return null;
+  }
+  let selectionStart: number | null = null;
+  let selectionEnd: number | null = null;
+  let selectionDirection: "forward" | "backward" | "none" | null = null;
+  if (
+    active instanceof HTMLInputElement ||
+    active instanceof HTMLTextAreaElement
+  ) {
+    try {
+      selectionStart = active.selectionStart;
+      selectionEnd = active.selectionEnd;
+      selectionDirection = active.selectionDirection;
+    } catch {
+      // Non-text input types (checkbox, radio, date, etc.) reject selection reads.
+    }
+  }
+  return { element: active, selectionStart, selectionEnd, selectionDirection };
+}
 
 /**
  * Inference helper for inputs.
@@ -96,6 +135,9 @@ function IdentityQueryProvider(props: {
   const identityEtag = useRef<string | null>(null);
   const invalidated = useRef(false);
   const identityChannelRef = useRef<BroadcastChannel | null>(null);
+  const checkingIdentityRef = useRef(false);
+  const wasCheckingIdentityRef = useRef(false);
+  const savedFocusRef = useRef<SavedFocusState | null>(null);
 
   const postIdentityBroadcast = useCallback((msg: SessionIdentityBroadcast) => {
     const ch = identityChannelRef.current;
@@ -114,6 +156,8 @@ function IdentityQueryProvider(props: {
       if (broadcast && props.identity !== "anonymous") {
         postIdentityBroadcast({ type: "invalidated", identity: props.identity });
       }
+      savedFocusRef.current = null;
+      checkingIdentityRef.current = true;
       setVerifiedPath(null);
       setCheckingIdentity(true);
       controller.current?.abort();
@@ -135,7 +179,13 @@ function IdentityQueryProvider(props: {
       if (document.visibilityState === "hidden" || invalidated.current) return;
       focusRequested.current ||= fromFocus;
       refreshRequested.current ||= refresh;
-      if (!quiet) setCheckingIdentity(true);
+      if (!quiet) {
+        if (!checkingIdentityRef.current) {
+          savedFocusRef.current = captureActiveFocus();
+        }
+        checkingIdentityRef.current = true;
+        setCheckingIdentity(true);
+      }
       if (inFlight.current) return inFlight.current;
       const request = new AbortController();
       controller.current = request;
@@ -184,6 +234,7 @@ function IdentityQueryProvider(props: {
           }
           // Verification authorizes the existing mounted UI immediately. Background
           // data refreshes (and their retries) must never extend the privacy curtain.
+          checkingIdentityRef.current = false;
           setCheckingIdentity(false);
           // The existing route effect tracks the latest path across shared requests.
           setVerifiedPath(previousPath.current);
@@ -272,7 +323,17 @@ function IdentityQueryProvider(props: {
       }
     };
     const onLiveInvalidated = () => {
-      if (props.identity !== "anonymous") discardIdentity();
+      if (props.identity === "anonymous" || invalidated.current) return;
+      clearTimeout(timer);
+      identityEtag.current = null;
+      if (document.visibilityState === "hidden") return;
+      // Re-verify live identity against the server before discarding active forms,
+      // aborting any pre-revocation in-flight check so it cannot lift the curtain.
+      controller.current?.abort();
+      inFlight.current = null;
+      const pending = verify(false, false, false);
+      if (pending) void pending.finally(() => schedule());
+      else schedule();
     };
     if (typeof BroadcastChannel === "function") {
       try {
@@ -353,6 +414,51 @@ function IdentityQueryProvider(props: {
       unsubscribeMutations();
     };
   }, [queryClient, props.identity, discardIdentity]);
+
+  // Restore focus and caret selection after a same-identity curtain check lifts
+  // so window focus checks never kick users out of an active form field.
+  useIsomorphicLayoutEffect(() => {
+    const wasChecking = wasCheckingIdentityRef.current;
+    wasCheckingIdentityRef.current = checkingIdentity;
+    if (!wasChecking || checkingIdentity || invalidated.current) return;
+    const saved = savedFocusRef.current;
+    savedFocusRef.current = null;
+    if (!saved) return;
+    const { element, selectionStart, selectionEnd, selectionDirection } = saved;
+    if (!element.isConnected) return;
+    if (
+      "disabled" in element &&
+      Boolean((element as HTMLInputElement).disabled)
+    ) {
+      return;
+    }
+    const active = document.activeElement;
+    if (
+      active &&
+      active !== document.body &&
+      active !== document.documentElement &&
+      active !== element
+    ) {
+      return;
+    }
+    element.focus({ preventScroll: true });
+    if (
+      (element instanceof HTMLInputElement ||
+        element instanceof HTMLTextAreaElement) &&
+      selectionStart !== null &&
+      selectionEnd !== null
+    ) {
+      try {
+        element.setSelectionRange(
+          selectionStart,
+          selectionEnd,
+          selectionDirection ?? undefined,
+        );
+      } catch {
+        // Ignore input types that reject setSelectionRange.
+      }
+    }
+  }, [checkingIdentity]);
 
   // Route changes share an in-flight verification. They do not abort the request
   // responsible for restoring visibility, which could strand rapid navigation.

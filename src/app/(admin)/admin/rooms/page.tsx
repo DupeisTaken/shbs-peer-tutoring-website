@@ -10,9 +10,14 @@ import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { ChoiceButton } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { RoomOrderEditor } from "~/app/_components/room-order-editor";
+import { PatrolOrderSection } from "~/app/_components/patrol-order-section";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import {
   useSessionAccessDenied,
@@ -1567,6 +1572,9 @@ export default function RoomsPage() {
   const me = api.account.me.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
   });
+  const features = api.program.features.useQuery(undefined, {
+    staleTime: REFERENCE_STALE_TIME,
+  });
   const denied = useSessionAccessDenied(rooms, timeSlots, me);
   useSessionPageScroll({
     id: "rooms-v1",
@@ -1578,14 +1586,22 @@ export default function RoomsPage() {
     viewer ||
     !me.data ||
     !["ADMIN", "HEAD", "COORDINATOR"].includes(me.data.role);
-  // The management booking grid consumes this same query; invalidate it after
-  // live writes so returning to Pairings shows the latest room availability.
-  const invalidate = () => utils.admin.rooms.invalidate();
+  // The management booking grid and crew patrol order consume room changes;
+  // invalidate both so Pairings and Patrol Order stay in sync after live writes.
+  const invalidate = () =>
+    Promise.all([
+      utils.admin.rooms.invalidate(),
+      utils.admin.patrolOrder?.invalidate(),
+    ]);
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const [name, setName] = useState("");
   const [feedback, setFeedback] = useState<Feedback>(null);
   const create = api.admin.createRoom.useMutation({
     onSuccess: async () => {
       setName("");
+      resetValidation();
       setFeedback({ message: t("saved") });
       await invalidate();
     },
@@ -1646,27 +1662,41 @@ export default function RoomsPage() {
       </p>
       {!readOnly && (
         <form
-          className="flex flex-wrap items-end gap-2"
+          ref={containerRef}
+          noValidate
+          className="flex flex-wrap items-start gap-2"
           onSubmit={(event) => {
             event.preventDefault();
-            if (name.trim() && !create.isPending) {
-              setFeedback(null);
-              create.mutate({ name: name.trim() });
+            if (create.isPending) return;
+            if (!name.trim()) {
+              markAttempted();
+              return;
             }
+            setFeedback(null);
+            create.mutate({ name: name.trim() });
           }}
         >
-          <label className="min-w-0 text-sm font-medium">
-            {t("namePlaceholder")}
-            <input
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className={`input mt-1 ${control}`}
-            />
-          </label>
+          <div className="min-w-0">
+            <label className="block min-w-0 text-sm font-medium">
+              {t("namePlaceholder")}
+              <input
+                required
+                aria-invalid={attempted && !name.trim() ? true : undefined}
+                aria-describedby={
+                  attempted && !name.trim() ? "room-create-name-error" : undefined
+                }
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className={`input mt-1 ${control}`}
+              />
+            </label>
+            <FieldError id="room-create-name-error">
+              {attempted && !name.trim() ? validationText("enterName") : null}
+            </FieldError>
+          </div>
           <button
-            className={`btn-primary ${control}`}
-            disabled={!name.trim() || create.isPending}
+            className={`btn-primary mt-6 ${control}`}
+            disabled={create.isPending}
           >
             {coordinator ? t("requestAddRoom") : t("addRoom")}
           </button>
@@ -1737,6 +1767,7 @@ export default function RoomsPage() {
       {rooms.data?.length === 0 && (
         <p className="card p-6 text-sm text-slate-500">{t("empty")}</p>
       )}
+      {features.data?.CREW && <PatrolOrderSection />}
     </div>
   );
 }

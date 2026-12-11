@@ -411,11 +411,17 @@ it.each([false, true])(
       dialog.getByLabelText<HTMLInputElement>(en.admin.adjustments.table.reason)
         .value,
     ).toBe("");
+    const addButton = dialog.getByRole<HTMLButtonElement>("button", {
+      name: en.admin.adjustments.form.add,
+    });
+    expect(addButton.disabled).toBe(false);
+    fireEvent.click(addButton);
+    expect(state.create).toHaveBeenCalledTimes(1);
     expect(
-      dialog.getByRole<HTMLButtonElement>("button", {
-        name: en.admin.adjustments.form.add,
-      }).disabled,
-    ).toBe(true);
+      dialog
+        .getByLabelText<HTMLSelectElement>(en.admin.adjustments.table.tutor)
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
   },
 );
 

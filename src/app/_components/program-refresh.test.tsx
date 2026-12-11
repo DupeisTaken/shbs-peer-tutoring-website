@@ -10,13 +10,13 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { ProgramRefresh } from "./program-refresh";
 import type { NextRecruitmentSettingsData } from "./next-recruitment-settings";
 import type { Schedule, ScheduleData } from "./scheduled-program-refresh";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   write: vi.fn(),
@@ -442,7 +442,7 @@ it("replaces current-editor snapshots only after an accepted refresh has been re
 });
 
 it("cancels a pre-refresh QueryClient read instead of accepting its old current period", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   let resolveOld!: (value: typeof period) => void;

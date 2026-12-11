@@ -5,6 +5,7 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 
@@ -17,9 +18,7 @@ async function caller(id: string, role: Session["role"] = "ADMIN") {
 }
 
 async function clearFixture() {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
 }
 
 async function assign(sourceUserId: string, readerUserId: string | null) {

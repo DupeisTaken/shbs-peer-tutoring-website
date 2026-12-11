@@ -6,6 +6,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
@@ -222,6 +223,9 @@ function AccountDeletionReview({
     },
   });
   const pending = admitted || deletion.isPending || refreshing;
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const fresh =
     !!review &&
     !recoveryBlocked &&
@@ -245,6 +249,7 @@ function AccountDeletionReview({
       setError(null);
       setStale(false);
       setPassword("");
+      resetValidation();
     }
   }
   return (
@@ -285,8 +290,6 @@ function AccountDeletionReview({
                     pending ||
                     !fresh ||
                     !!review?.blockers.length ||
-                    !password ||
-                    !reasonValid ||
                     delay.remaining > 0
                   }
                   aria-describedby={
@@ -406,6 +409,8 @@ function AccountDeletionReview({
                     </InlineNotice>
                   )}
                   <form
+                    ref={containerRef}
+                    noValidate
                     id={formId}
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -415,11 +420,13 @@ function AccountDeletionReview({
                         !fresh ||
                         !review ||
                         review.blockers.length ||
-                        !password ||
-                        !reasonValid ||
                         !delay.ready()
                       )
                         return;
+                      if (!password || !reasonValid) {
+                        markAttempted();
+                        return;
+                      }
                       const release = acquireAdmission();
                       if (!release) return;
                       releaseAdmission.current = release;
@@ -450,10 +457,23 @@ function AccountDeletionReview({
                           placeholder={common(
                             "admin.users.confirm.passwordPlaceholder",
                           )}
+                          aria-invalid={
+                            attempted && !password ? true : undefined
+                          }
+                          aria-describedby={
+                            attempted && !password
+                              ? `${passwordId}-error`
+                              : undefined
+                          }
                           value={password}
                           onChange={(event) => setPassword(event.target.value)}
                           className="input w-full"
                         />
+                        <FieldError id={`${passwordId}-error`}>
+                          {attempted && !password
+                            ? validationText("enterPassword")
+                            : null}
+                        </FieldError>
                       </div>
                       <div className="space-y-1">
                         <label className="label" htmlFor={reasonId}>
@@ -467,10 +487,25 @@ function AccountDeletionReview({
                           maxLength={500}
                           rows={2}
                           placeholder={actionReview("reasonPlaceholder")}
+                          aria-invalid={
+                            attempted && !reasonValid ? true : undefined
+                          }
+                          aria-describedby={
+                            attempted && !reasonValid
+                              ? `${reasonId}-error`
+                              : undefined
+                          }
                           value={reason}
                           onChange={(event) => setReason(event.target.value)}
                           className="textarea w-full"
                         />
+                        <FieldError id={`${reasonId}-error`}>
+                          {attempted && !reasonValid
+                            ? trimmedReason
+                              ? validationText("minCharacters", { min: 5 })
+                              : validationText("enterReason")
+                            : null}
+                        </FieldError>
                       </div>
                     </fieldset>
                     {error && (

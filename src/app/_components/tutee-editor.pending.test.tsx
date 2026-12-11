@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  QueryClient,
+  type QueryClient,
   QueryClientProvider,
   QueryObserver,
   type QueryFilters,
@@ -21,6 +21,7 @@ import { useState, type ComponentProps } from "react";
 import en from "../../../messages/en.json";
 import { TuteeEditor } from "./tutee-editor";
 import type { RouterOutputs } from "~/trpc/react";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mock = vi.hoisted(() => ({
   save: vi.fn(),
@@ -292,7 +293,7 @@ beforeEach(() => {
     mock.refreshTutors,
   ])
     refresh.mockImplementation(() => mock.invalidate() as Promise<void>);
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
   });
 });

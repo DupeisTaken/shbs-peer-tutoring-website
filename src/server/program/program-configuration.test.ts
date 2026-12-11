@@ -37,7 +37,7 @@ import {
   setEmailVerification,
   confirmEmailCode,
 } from "~/server/auth/registration";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { promoteApplicantToTutor } from "~/server/tutors/promote";
 import { currentPolicy } from "~/server/policy-acceptance";
 import {
@@ -50,6 +50,7 @@ import { stageCrewVerification } from "~/server/crew/signup";
 import { issueRegistrationCode } from "~/server/auth/registration";
 import { fingerprint, queueProposal } from "~/server/approvals";
 import * as sessionPlanning from "~/server/session-planning";
+import { resetTestDatabase } from "~/test/db-reset";
 
 /** Reconstruct an old Admin request without calling today's direct mutation. */
 async function legacyCalendarProposal(operation: string, input: unknown) {
@@ -87,16 +88,7 @@ const setNames = async (
   });
 };
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   for (const role of [
     "HEAD",
     "ADMIN",
@@ -865,7 +857,7 @@ it("reserves fallback handles atomically on a role change and both sides of lead
   const password = "ReviewTestPassword42";
   await db.user.update({
     where: { id: "program-review-HEAD" },
-    data: { passwordHash: hashPassword(password) },
+    data: { passwordHash: hashPasswordForTest(password) },
   });
   await setNames("ADMIN", hidden);
   await setNames("HEAD", hidden);

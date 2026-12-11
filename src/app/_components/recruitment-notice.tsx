@@ -1,27 +1,65 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations, useLocale, useTimeZone } from "next-intl";
 import { recruitmentStatus, type RecruitmentWindow } from "~/lib/recruitment";
 import { Markdown } from "~/app/_components/markdown";
 
-/** Advance from server time, not the visitor's wall clock. Options refetch separately for admin edits. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function parseBoundaryMs(value?: string | Date | null): number | null {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Advance from server time at open/close boundaries only — zero per-second re-renders while open. */
 export function useRecruitmentStatus(
   window?: RecruitmentWindow & { serverNow: string },
 ) {
-  const [clock, setClock] = useState({ anchor: window?.serverNow, elapsed: 0 });
+  const serverNow = window?.serverNow;
+  const enabled = window?.enabled;
+  const opensAtMs = parseBoundaryMs(window?.opensAt);
+  const closesAtMs = parseBoundaryMs(window?.closesAt);
+  const [clock, setClock] = useState({ anchor: serverNow, elapsed: 0 });
+  const anchorRef = useRef<{ anchor: string | undefined; startedAt: number }>({
+    anchor: undefined,
+    startedAt: 0,
+  });
   useEffect(() => {
-    const start = performance.now();
-    const timer = setInterval(
-      () =>
-        setClock({
-          anchor: window?.serverNow,
-          elapsed: performance.now() - start,
-        }),
-      1_000,
-    );
-    return () => clearInterval(timer);
-  }, [window?.serverNow]);
+    if (!serverNow || !enabled) return;
+    const serverAnchorMs = new Date(serverNow).getTime();
+    if (!Number.isFinite(serverAnchorMs)) return;
+    if (anchorRef.current.anchor !== serverNow) {
+      anchorRef.current = { anchor: serverNow, startedAt: performance.now() };
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const elapsed = Math.max(0, performance.now() - anchorRef.current.startedAt);
+      const nowMs = serverAnchorMs + elapsed;
+      if (closesAtMs !== null && nowMs >= closesAtMs) return;
+      const nextMs =
+        opensAtMs !== null && nowMs < opensAtMs
+          ? opensAtMs
+          : closesAtMs !== null && nowMs < closesAtMs
+            ? closesAtMs
+            : null;
+      if (nextMs === null) return;
+      const delay = Math.min(Math.max(nextMs - nowMs, 1), MAX_TIMEOUT_MS);
+      timer = setTimeout(() => {
+        const nextElapsed = Math.max(
+          0,
+          performance.now() - anchorRef.current.startedAt,
+        );
+        setClock({ anchor: serverNow, elapsed: nextElapsed });
+        schedule();
+      }, delay);
+    };
+    schedule();
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [serverNow, enabled, opensAtMs, closesAtMs]);
   return window
     ? recruitmentStatus(
         window,

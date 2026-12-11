@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import type { CheckpointPlan } from "~/server/recovery/checkpoint-contract";
@@ -19,6 +19,7 @@ import {
   RecoveryOwnerFollowUp,
 } from "./checkpoint-recovery";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 let perfNow = 1_000;
 const advanceDelay = () => {
@@ -161,7 +162,7 @@ beforeEach(() => {
   perfNow = 1_000;
   vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   authority = "synthetic-authority-v1";
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   for (const mock of [
@@ -1135,7 +1136,7 @@ it("drops old authority intent and ignores its late completion after the provide
   await waitFor(() => expect(mocks.restore).toHaveBeenCalledTimes(1));
   const retiredClient = queryClient;
   retiredClient.clear();
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   authority = "synthetic-other-actor-role-and-revisions";

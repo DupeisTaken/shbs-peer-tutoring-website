@@ -5,6 +5,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const headCaller = () =>
   createCaller({
@@ -39,17 +40,7 @@ const MEETING_ID = "cmeeting00000000000000001";
 
 async function resetDb() {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => `"${row.tablename.replaceAll('"', '""')}"`)
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
 }
 
 async function seedMeeting(minutesAhead = 120) {

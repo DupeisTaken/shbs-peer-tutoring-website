@@ -580,3 +580,20 @@ it("renders the shared prompt and actions in Chinese", () => {
     screen.queryByRole("button", { name: zh.qualificationRequests.reject }),
   ).toBeNull();
 });
+
+it.each(["COORDINATOR", "VIEWER", "TUTOR"])(
+  "hides decision controls and shows reviewer notice for %s",
+  (role) => {
+    mocks.role = role;
+    show();
+    expect(
+      screen.queryByRole("button", { name: "Approve without Interview" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Approve qualification" }),
+    ).toBeNull();
+    expect(
+      screen.getByText("Another Admin or Head must review this request."),
+    ).toBeTruthy();
+  },
+);

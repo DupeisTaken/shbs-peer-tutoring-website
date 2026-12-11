@@ -6,9 +6,10 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { fingerprint, queueProposal } from "~/server/approvals";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { requestMembership } from "~/server/membership";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const head = "c000000000000000000000491";
 const admin = "c000000000000000000000492";
@@ -30,14 +31,11 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Review reconciliation owns only serial shbs_shipping_test fixtures");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: ([
     [head, "HEAD"], [admin, "STUDENT"], [coordinator, "COORDINATOR"], [requester, "ADMIN"],
   ] as const).map(([id, role]) => ({ emailVerifiedAt: new Date(), id, role, email: `${id}@example.test`,
-    name: role, passwordHash: hashPassword(password) })) });
+    name: role, passwordHash: hashPasswordForTest(password) })) });
   await db.term.create({ data: { id: "notification-cutover-term", schoolYear: "26-27",
     quarter: "Q1", name: "Notification cutover", active: true } });
 });
@@ -76,14 +74,14 @@ async function pendingDomainQueues() {
     email: "domain-applicant@example.test", message: "Original application evidence" } });
   await db.notification.createMany({ data: [
     { userId: head, title: "Original Head tutor queue notice", event: "tutor_optout_requested", link: "/admin/tutor-requests" },
-    { userId: head, title: "Original Head crew queue notice", event: "crew_optout_requested", link: "/admin/crew" },
-    { userId: head, title: "Original Head application queue notice", event: "crew_application_pending", link: "/admin/crew" },
+    { userId: head, title: "Original Head crew queue notice", event: "crew_optout_requested", link: "/admin/crew-review" },
+    { userId: head, title: "Original Head application queue notice", event: "crew_application_pending", link: "/admin/crew-review" },
   ] });
   const originalNotices = await db.notification.findMany({ orderBy: { id: "asc" } });
   const links = [
     `/admin/tutor-requests#request-${tutorRequest.id}`,
-    `/admin/crew#request-${crewRequest.id}`,
-    `/admin/crew#application-${application.id}`,
+    `/admin/crew-review#request-${crewRequest.id}`,
+    `/admin/crew-review#application-${application.id}`,
   ];
   return { tutor, owner, tutorRequest, crewRequest, application, originalNotices, links };
 }
@@ -234,7 +232,7 @@ it("recognizes canonical notices from actual new membership submissions without 
     tutorId: tutor.id, crewStatus: "ACTIVE" } });
   const tutorRequest = await requestMembership(db, { kind: "tutor", id: tutor.id }, "OPT_OUT", "New tutor request");
   const crewRequest = await requestMembership(db, { kind: "crew", id: owner.id }, "OPT_OUT", "New crew request");
-  const links = [`/admin/tutor-requests#request-${tutorRequest.id}`, `/admin/crew#request-${crewRequest.id}`];
+  const links = [`/admin/tutor-requests#request-${tutorRequest.id}`, `/admin/crew-review#request-${crewRequest.id}`];
   const notices = await sourceNotices(links);
   expect(notices).toHaveLength(2);
   expect(notices.every((notice) => notice.userId === admin)).toBe(true);

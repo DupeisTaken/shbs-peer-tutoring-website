@@ -289,10 +289,12 @@ it.each([
     expect(mocks.featuresRefetch).toHaveBeenCalledOnce();
     view.rerender(wrap(locale));
     expect(screen.getByText(labels.saved)).toBeTruthy();
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", { name: labels.enable })
-        .disabled,
-    ).toBe(true);
+    const enableButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: labels.enable,
+    });
+    expect(enableButton.disabled).toBe(false);
+    fireEvent.click(enableButton);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
   },
 );
 

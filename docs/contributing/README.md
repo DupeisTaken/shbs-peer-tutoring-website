@@ -19,8 +19,9 @@ operate it. Proposed designs stay in issues until reviewed and delivered.
    and the [extension recipe](implementation.md#add-an-action-or-feature). Inspect
    the real caller and [gallery recipe](ui-recipes.md) before broadening a component.
 4. Implement the focused change, document its core ideas, add behavior coverage
-   after a feature, consider adding or updating [property-based regression tests](verification.md#property-based-regression-suites)
-   when fixing bugs or changing domain invariants, and run the
+   following the [test-authoring rubrics](verification.md#rubrics-for-adding-and-maintaining-tests)
+   (including [property-based regression tests](verification.md#property-based-regression-suites)
+   when fixing bugs or changing domain invariants), and run the
    [required checks](verification.md#required-checks).
    UI changes also need screenshots of the gallery and affected real pages.
 5. Update the owning documentation and prepare a [PR](pull-requests.md) with its
@@ -58,7 +59,7 @@ operate it. Proposed designs stay in issues until reviewed and delivered.
 | Choose state, dialog, form, navigation or recovery behavior        | [Interaction patterns](interaction-patterns.md) |
 | Find a reusable example and its production caller                  | [Gallery recipes](ui-recipes.md)                |
 | Extend a feature, classify its action or edit localized wording    | [Implementation guidance](implementation.md)    |
-| Choose tests, capture UI evidence and report verification          | [Verification and handoff](verification.md)     |
+| Choose tests, author new suites, capture UI evidence and report verification | [Verification and handoff](verification.md)     |
 | Propose a change or report a problem                               | [Issue conventions](issues.md)                  |
 | Prepare a PR and understand size labels                            | [Pull requests](pull-requests.md)               |
 | Place or maintain documentation and historical evidence            | [Documentation ownership](documentation.md)     |

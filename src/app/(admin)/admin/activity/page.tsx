@@ -186,14 +186,14 @@ export default function ActivityPage() {
             label: t("admin.activity.counters.crewApplications"),
             value: openCrewApps.length,
             tone: "teal" as const,
-            href: "/admin/crew",
+            href: "/admin/crew-review",
           },
           {
             key: "crewReq",
             label: t("admin.activity.counters.crewRequests"),
             value: openCrewReqs.length,
             tone: "amber" as const,
-            href: "/admin/crew",
+            href: "/admin/crew-review",
           },
         ]
       : []),
@@ -581,7 +581,7 @@ export default function ActivityPage() {
           <Panel
             title={t("admin.activity.panels.crewApplications.title")}
             count={openCrewApps.length}
-            href="/admin/crew"
+            href="/admin/crew-review"
             empty={t("admin.activity.panels.crewApplications.empty")}
             manageLabel={t("admin.activity.manage")}
           >
@@ -606,7 +606,7 @@ export default function ActivityPage() {
           <Panel
             title={t("admin.activity.panels.crewRequests.title")}
             count={openCrewReqs.length}
-            href="/admin/crew"
+            href="/admin/crew-review"
             empty={t("admin.activity.panels.crewRequests.empty")}
             manageLabel={t("admin.activity.manage")}
           >

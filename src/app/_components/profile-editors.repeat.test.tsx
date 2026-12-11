@@ -377,7 +377,8 @@ it.each(kinds)(
     const { close } = mount(kind);
     for (let cycle = 0; cycle < 3; cycle++) {
       const field = currentField(kind);
-      const draft = kind === "username" ? `save${cycle}` : `Save${cycle}`;
+      const latinDrafts = ["SaveOne", "SaveTwo", "SaveThree"] as const;
+      const draft = kind === "username" ? `save${cycle}` : latinDrafts[cycle]!;
       const expected =
         kind === "account" || kind === "username"
           ? { expectedProfileVersion: 7 + cycle }

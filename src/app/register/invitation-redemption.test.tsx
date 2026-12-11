@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -14,6 +14,7 @@ import {
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import { InvitationRedemption } from "./invitation-redemption";
+import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({
   inspect:
     vi.fn<
@@ -151,7 +152,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   // jsdom has no layout scrolling; focus behavior uses the browser API.
   vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
-  client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  client = createTestQueryClient({ defaultOptions: { mutations: { retry: false } } });
   mocks.inspect.mockResolvedValue(info);
   mocks.login.mockResolvedValue({ signedIn: true, completedLogin: false });
   mocks.invalidate.mockResolvedValue(undefined);

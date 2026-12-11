@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -590,7 +591,7 @@ it("does not implicitly send while a keyboard user searches or explores recipien
   expect(fireEvent.keyDown(checkbox, { key: "Enter" })).toBe(false);
   expect(mocks.send).not.toHaveBeenCalled();
 });
-it("paginates recipients while retaining selections and resets paging for a new search", () => {
+it("paginates recipients while retaining selections and resets paging for a new search", async () => {
   mocks.more = true;
   show();
   fireEvent.click(screen.getByRole("checkbox", { name: /Pat @pat/ }));
@@ -607,7 +608,7 @@ it("paginates recipients while retaining selections and resets paging for a new 
   fireEvent.change(screen.getByRole("textbox", { name: en.workflows.search }), {
     target: { value: "Alex" },
   });
-  expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+  await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(2));
   expect(within(recipients).getByRole("status").textContent).toContain("1");
 });
 
@@ -627,7 +628,7 @@ it("uses the selected accent for recipients and a neutral supervision notice", (
     screen.getByText("Incoming message 1").closest("article")?.className,
   ).toContain("border-l-accent-500");
 });
-it("provides explicit loading, error retry and no-match states", () => {
+it("provides explicit loading, error retry and no-match states", async () => {
   mocks.loading = true;
   mocks.error = true;
   show();
@@ -644,7 +645,7 @@ it("provides explicit loading, error retry and no-match states", () => {
   fireEvent.change(screen.getByRole("textbox", { name: en.workflows.search }), {
     target: { value: "Nobody" },
   });
-  expect(screen.getByText(en.messaging.noMatches)).toBeTruthy();
+  expect(await screen.findByText(en.messaging.noMatches)).toBeTruthy();
 });
 
 // General messages and replies are separate in-memory payloads, including retry keys.

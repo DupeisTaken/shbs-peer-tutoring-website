@@ -25,6 +25,7 @@ import {
   applicationClientIp,
   applicationLimitKey,
 } from "~/server/public-application-intake";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const client = (ip = "192.0.2.1") =>
   createCaller({
@@ -88,16 +89,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use shbs_shipping_test");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   vi.mocked(notifyAdmins).mockClear();
   mail.send.mockReset().mockResolvedValue(undefined);
   for (const role of ["HEAD", "ADMIN", "COORDINATOR"] as const)

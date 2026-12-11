@@ -8,11 +8,12 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
 import { HistoryClaim } from "./history-claim";
+import { createTestQueryClient } from "~/test/query-client";
 
 type ClaimInspection = {
   name: string;
@@ -110,7 +111,7 @@ function deferred<T>() {
 }
 beforeEach(() => {
   vi.resetAllMocks();
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity },
       mutations: { retry: false },

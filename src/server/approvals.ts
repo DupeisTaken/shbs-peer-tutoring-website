@@ -65,6 +65,7 @@ import {
 } from "~/lib/next-recruitment";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import { ALL_GRADES, profilePolicySchema } from "~/lib/profile-policy";
+import { canonicalOfferedGrades } from "./program/profile-policy";
 import {
   SIGNUP_FIELDS,
   signupFormSchema,
@@ -2640,7 +2641,9 @@ export async function proposalTargets(
         requireLatinLegalNames: false,
         usePreferredNames: settings?.usePreferredNames ?? true,
         showAlternateNames: settings?.showAlternateNames ?? false,
-        offeredGrades: settings?.offeredGrades ?? [...ALL_GRADES],
+        offeredGrades: canonicalOfferedGrades(
+          settings?.offeredGrades ?? ALL_GRADES,
+        ),
       };
       if (JSON.stringify(beforePolicy) !== JSON.stringify(expectedPolicy))
         throw new TRPCError({

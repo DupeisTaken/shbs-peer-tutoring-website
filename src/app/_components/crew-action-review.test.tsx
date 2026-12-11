@@ -11,18 +11,19 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { compile } from "tailwindcss";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { SessionViewProvider } from "./session-view-state";
-import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import CrewPage from "../(admin)/admin/crew/page";
+import CrewReviewPage from "../(admin)/admin/crew-review/page";
 import { ReadOnlyProvider } from "./read-only";
 import {
   HIGH_RISK_REVIEW_DELAY_MS,
   INTERVENTION_REVIEW_DELAY_MS,
 } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   status: "ACTIVE",
@@ -160,7 +161,7 @@ function finishReviewDelay(ms: number) {
 
 beforeEach(() => {
   clockNow = 0;
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   state.status = "ACTIVE";
@@ -199,10 +200,7 @@ it.each(["crew.handle", null])(
   (username) => {
     state.canonicalName = "  ";
     state.username = username;
-    show(true);
-    fireEvent.click(
-      screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
-    );
+    showRoster(true);
     const label = username ?? en.participantNames.unnamed;
     expect(screen.getByRole("cell", { name: label })).toBeTruthy();
     fireEvent.click(
@@ -214,7 +212,28 @@ it.each(["crew.handle", null])(
   },
 );
 // Mirror the verified management layout so remounts exercise real session state.
-const show = (readOnly = false, locale = "en") =>
+const showReview = (readOnly = false, locale = "en") =>
+  render(<CrewReviewPage />, {
+    wrapper: ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <NextIntlClientProvider
+          locale={locale}
+          messages={locale === "zh" ? zh : en}
+          timeZone="UTC"
+        >
+          <SessionViewProvider
+            identity="head"
+            pathname="/admin/crew-review"
+            verified
+          >
+            <ReadOnlyProvider value={readOnly}>{children}</ReadOnlyProvider>
+          </SessionViewProvider>
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    ),
+  });
+
+const showRoster = (readOnly = false, locale = "en") =>
   render(<CrewPage />, {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>
@@ -251,7 +270,7 @@ it.each(["en", "zh"])(
         expiresAt: new Date("2030-01-01T00:00:00Z"),
       },
     ];
-    const { container } = show(false, locale);
+    const { container } = showReview(false, locale);
     expect(
       screen.getByRole("heading", { name: messages.admin.crew.issuedHeading }),
     ).toBeTruthy();
@@ -270,7 +289,7 @@ it.each(["en", "zh"])(
 
     // Exercise the real owner and installed utilities; JSDOM does not prove
     // document scroll geometry. Native short-window checks establish that.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     stylesheet.textContent = compiler.build([
       ...surface.classList,
@@ -309,12 +328,7 @@ it.each(["en", "zh"])(
   (locale) => {
     state.patrols = 0;
     state.hours = 0;
-    show(true, locale);
-    fireEvent.click(
-      screen.getByRole("tab", {
-        name: (locale === "zh" ? zh : en).admin.crew.panels.roster,
-      }),
-    );
+    showRoster(true, locale);
     const row = screen.getByText("Synthetic crew member").closest("tr")!;
     expect(within(row).getByRole("cell", { name: "0" })).toBeTruthy();
     expect(within(row).getByRole("cell", { name: "0.0 h" })).toBeTruthy();
@@ -360,7 +374,7 @@ const cases = [
 ] as const;
 
 it("keeps full application/request evidence readable before a decision, including for read-only viewers", () => {
-  show(true);
+  showReview(true);
   for (const [kind, name, text] of [
     ["Application", "Synthetic applicant", "Full application evidence."],
     ["Request", "Synthetic requester", "Full request evidence."],
@@ -382,7 +396,7 @@ it("keeps full application/request evidence readable before a decision, includin
 });
 
 it("places complete original evidence inside the existing consequential review", () => {
-  show();
+  showReview();
   fireEvent.click(screen.getByRole("button", { name: en.admin.crew.accept }));
   expect(
     screen.getByRole("dialog").textContent?.split("Full application evidence."),
@@ -398,7 +412,7 @@ it("places complete original evidence inside the existing consequential review",
 it("distinguishes one failed initial queue from loaded empty and keeps sibling queues usable", () => {
   state.coldRead = "crewApplications";
   state.readError = { scope: "crewApplications" };
-  show();
+  showReview();
   expect(screen.queryByText(en.admin.crew.applicationsEmpty)).toBeNull();
   expect(screen.getByText("Synthetic requester")).toBeTruthy();
   fireEvent.click(
@@ -411,25 +425,25 @@ it("distinguishes one failed initial queue from loaded empty and keeps sibling q
 });
 
 it("revokes only the affected review and keeps denied evidence concealed until successful recovery", () => {
-  const view = show();
+  const view = showReview();
   queryClient.setQueryData(["crewApplications"], [{ message: "Private" }]);
   fireEvent.click(screen.getByRole("button", { name: en.admin.crew.accept }));
-  state.readError = { scope: "crewRoster" };
-  view.rerender(<CrewPage />);
+  state.readError = { scope: "crewRequests" };
+  view.rerender(<CrewReviewPage />);
   expect(screen.getByRole("dialog").textContent).toContain(
     "Full application evidence.",
   );
   state.readError = { scope: "crewApplications", code: "FORBIDDEN" };
-  view.rerender(<CrewPage />);
+  view.rerender(<CrewReviewPage />);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(queryClient.getQueryData(["crewApplications"])).toBeUndefined();
   state.readError = { scope: "crewApplications" };
-  view.rerender(<CrewPage />);
+  view.rerender(<CrewReviewPage />);
   expect(
     screen.queryByRole("button", { name: en.admin.crew.accept }),
   ).toBeNull();
   state.readError = null;
-  view.rerender(<CrewPage />);
+  view.rerender(<CrewReviewPage />);
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: en.admin.crew.accept }));
   expect(screen.getByRole("dialog").textContent).toContain(
@@ -441,11 +455,9 @@ it.each(cases)(
   "reviews %s without writing on Cancel and retains a rejected action",
   async (label, operation, input, name) => {
     state.error = new Error("Synthetic crew rejection");
-    show();
     if (operation === "setCrewStatus" || operation === "deleteCrewMember")
-      fireEvent.click(
-        screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
-      );
+      showRoster();
+    else showReview();
     fireEvent.click(screen.getByRole("button", { name: label }));
     expect(screen.getByRole("dialog").textContent).toContain(name);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -482,10 +494,7 @@ it("holds every refresh after accepted crew activation and retries only reads", 
         })
       : Promise.reject(new Error("Read failed")),
   );
-  show();
-  fireEvent.click(
-    screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
-  );
+  showRoster();
   fireEvent.click(screen.getByRole("button", { name: en.admin.crew.enable }));
   finishReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   fireEvent.click(
@@ -493,7 +502,7 @@ it("holds every refresh after accepted crew activation and retries only reads", 
       name: en.admin.crew.enable,
     }),
   );
-  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(5));
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(2));
   expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
   await act(async () => resolve());
   expect(screen.getByRole("alert").textContent).toContain(
@@ -512,7 +521,11 @@ it("holds every refresh after accepted crew activation and retries only reads", 
   });
 });
 it("withholds consequential actions from a viewer", () => {
-  show(true);
+  showReview(true);
+  for (const [label] of cases)
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+  cleanup();
+  showRoster(true);
   for (const [label] of cases)
     expect(screen.queryByRole("button", { name: label })).toBeNull();
 });
@@ -523,7 +536,7 @@ it.each(["en", "zh"])(
     const messages = locale === "zh" ? zh : en;
     state.requestKind = "REENTRY";
     state.error = new Error("ACADEMIC_CONFIRMATION_REQUIRED");
-    show(false, locale);
+    showReview(false, locale);
     fireEvent.click(
       screen.getByRole("button", { name: messages.admin.crew.approve }),
     );
@@ -542,31 +555,13 @@ it.each(["en", "zh"])(
   },
 );
 
-it("restores an authorized crew panel without retaining reviewed decisions", () => {
-  const view = show(true);
-  fireEvent.click(
-    screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
-  );
-  view.unmount();
-  show(true);
-  expect(
-    screen
-      .getByRole("tab", { name: en.admin.crew.panels.roster })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(state.commit).not.toHaveBeenCalled();
-});
-
 it.each([
   ["application-app-1", "crewApplications"],
   ["request-request-1", "crewRequests"],
 ] as const)(
-  "reveals a delayed canonical %s source ahead of a remembered roster without replacing it",
+  "reveals a delayed canonical %s source on Crew Review",
   async (anchor, source) => {
-    const key = viewStateKey("head", "/admin/crew", "crew-panel-v1", "");
-    writeViewState(sessionStorage, key, "roster");
-    window.history.replaceState(null, "", `/admin/crew#${anchor}`);
+    window.history.replaceState(null, "", `/admin/crew-review#${anchor}`);
     state.coldRead = source;
     // Geometry is explicit: this verifies selection/focus lifetime, not layout.
     const rects = vi
@@ -584,29 +579,13 @@ it.each([
       value: scroll,
     });
     try {
-      const view = show(false);
-      expect(
-        screen
-          .getByRole("tab", { name: en.admin.crew.panels.review })
-          .getAttribute("aria-selected"),
-      ).toBe("true");
+      const view = showReview(false);
       expect(document.getElementById(anchor)).toBeNull();
       state.coldRead = "";
-      view.rerender(<CrewPage />);
+      view.rerender(<CrewReviewPage />);
       await waitFor(() =>
         expect(document.activeElement).toBe(document.getElementById(anchor)),
       );
-      expect(scroll).toHaveBeenCalledOnce();
-      expect(JSON.parse(sessionStorage.getItem(key)!)).toBe("roster");
-      fireEvent.click(
-        screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
-      );
-      view.rerender(<CrewPage />);
-      expect(
-        screen
-          .getByRole("tab", { name: en.admin.crew.panels.roster })
-          .getAttribute("aria-selected"),
-      ).toBe("true");
       expect(scroll).toHaveBeenCalledOnce();
       expect(state.commit).not.toHaveBeenCalled();
     } finally {
@@ -622,20 +601,9 @@ it.each([
     }
   },
 );
-it("drops a denied remembered roster but still lets staff visit its read-only Retry state", () => {
-  const key = viewStateKey("head", "/admin/crew", "crew-panel-v1", "");
-  writeViewState(sessionStorage, key, "roster");
+it("conceals a denied crew roster and lets staff recover via read-only Retry", () => {
   state.readError = { scope: "crewRoster", code: "FORBIDDEN" };
-  const view = show(true);
-  expect(
-    screen
-      .getByRole("tab", { name: en.admin.crew.panels.review })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
-  expect(JSON.parse(sessionStorage.getItem(key)!)).toBe("review");
-  fireEvent.click(
-    screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
-  );
+  const view = showRoster(true);
   expect(
     screen.getByRole("button", {
       name: `Retry ${en.admin.crew.rosterHeading}`,

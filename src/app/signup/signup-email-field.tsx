@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { FieldRequirement } from "~/app/_components/field-requirement";
+import { FieldError } from "~/app/_components/ui/form-validation";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 
 /** A focusable field label exposes guidance without making the resting form taller. */
@@ -10,15 +11,20 @@ export function SignupEmailField({
   value,
   onChange,
   disabled = false,
+  invalid = false,
+  errorMessage,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  invalid?: boolean;
+  errorMessage?: string;
 }) {
   const t = useTranslations();
   const id = useId();
   const labelId = `${id}-label`;
   const helpId = `${id}-help`;
+  const errorId = `${id}-error`;
   const rootRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"closed" | "transient" | "pinned">("closed");
   const open = mode !== "closed" && !disabled;
@@ -135,7 +141,10 @@ export function SignupEmailField({
         type="email"
         autoComplete="email"
         aria-labelledby={labelId}
-        aria-describedby={helpId}
+        aria-invalid={invalid || undefined}
+        aria-describedby={
+          invalid && errorMessage ? `${helpId} ${errorId}` : helpId
+        }
         className="input min-h-11 lg:min-h-10"
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -143,6 +152,9 @@ export function SignupEmailField({
         disabled={disabled}
         maxLength={254}
       />
+      <FieldError id={errorId}>
+        {invalid && errorMessage ? errorMessage : null}
+      </FieldError>
     </div>
   );
 }

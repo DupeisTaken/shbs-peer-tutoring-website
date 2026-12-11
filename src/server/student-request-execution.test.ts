@@ -8,13 +8,13 @@ import { admitStudentRequestExecution, recordStudentRequestExecution, releaseStu
 import { applyScheduleRejection, assignStudentRequest, resolveStudentReview, studentScheduleRequestSources } from "./student-workflow";
 import { lockEntity } from "./transactions";
 import { transferredPlanIsCurrent } from "./participant-execution";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const originalTime = new Date("2026-09-01T00:00:00Z");
 const deadline = new Date("2099-09-08T00:00:00Z");
 async function clearFixture() {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
 }
 beforeEach(async () => {
   await clearFixture();

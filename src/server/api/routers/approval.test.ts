@@ -16,6 +16,7 @@ import { notifyAdmins } from "~/server/notifications/create";
 import { APPROVAL_OPERATIONS } from "~/lib/approval-policy";
 import { appRouter } from "../root";
 import type { AnyTRPCProcedure } from "@trpc/server";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const actor = (id: string, role: Session["role"] = "COORDINATOR") =>
   createCaller({
@@ -64,16 +65,7 @@ beforeEach(async () => {
     )
   )
     throw Error("Approval tests require the dedicated local database");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: [
       ["approval-coordinator", "COORDINATOR", "Alex Newcomer"],

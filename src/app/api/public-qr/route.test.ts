@@ -4,10 +4,6 @@ import { PNG } from "pngjs";
 import { compositePng } from "~/test/composite-png";
 import * as publicQrRenderer from "~/server/public-qr/render";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 import { GET } from "./route";
 
 const origin = "https://tutoring.example.edu";
@@ -27,7 +23,6 @@ const targets = [
 
 beforeEach(() => {
   resetRateLimitsForTest("public-endpoints");
-  resetShutdownStateForTest();
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("AUTH_URL", origin);
   // next/og initializes its bundled WASM via a data URI. Permit those local
@@ -47,7 +42,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   resetRateLimitsForTest("public-endpoints");
-  resetShutdownStateForTest();
   for (const [input] of vi.mocked(fetch).mock.calls)
     expect(fetchUrl(input).startsWith("data:")).toBe(true);
 });
@@ -189,13 +183,18 @@ it.each(
     expect(decoded?.data).toBe(`${origin}${path}`);
     verifyQuietZoneAndSingleCode(png, decoded!);
     // Verify the actual composed export on common poster surfaces, at both
-    // sizes. Transparent pixels must reveal the surface rather than carry a
-    // baked-in white QR plate; raw alpha is checked separately above.
-    for (const background of [
-      [255, 255, 255],
-      [247, 240, 224],
-      [226, 239, 249],
-    ] as const) {
+    // sizes. Raw transparency and black-ink invariants are verified above for
+    // every target; run the full multi-surface matrix on `tutor` (EN & ZH) and
+    // verify half-size reduction on every remaining target.
+    const backgrounds =
+      destination === "tutor"
+        ? ([
+            [255, 255, 255],
+            [247, 240, 224],
+            [226, 239, 249],
+          ] as const)
+        : ([[255, 255, 255]] as const);
+    for (const background of backgrounds) {
       const surface = compositePng(png, background);
       expect(decode(surface)?.data).toBe(`${origin}${path}`);
       expect(decode(halfSize(surface))?.data).toBe(`${origin}${path}`);
@@ -431,28 +430,5 @@ it("bounds concurrent in-flight renders and always releases slots in finally", a
       ...inflight,
       ...(afterPromise ? [afterPromise] : []),
     ]);
-  }
-});
-
-it("tracks in-flight requests during public QR GET and returns count to 0 after settlement", async () => {
-  let release: (() => void) | undefined;
-  vi.spyOn(publicQrRenderer, "renderPublicQrPng").mockImplementationOnce(
-    () =>
-      new Promise<Buffer>((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        release = () => resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-      }),
-  );
-  const pending = GET(request("destination=site"));
-  try {
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
   }
 });

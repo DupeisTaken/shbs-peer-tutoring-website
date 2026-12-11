@@ -512,7 +512,7 @@ it.each(["head-to-admin", "admin-to-student", "admin-suspended"] as const)(
           title: "Synthetic review request",
           link:
             event === "crew_application_pending"
-              ? "/admin/crew#application-synthetic"
+              ? "/admin/crew-review#application-synthetic"
               : "/admin/tutor-requests#request-synthetic",
           context: {
             inAppDetail: {

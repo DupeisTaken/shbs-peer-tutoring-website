@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  QueryClient,
+  type QueryClient,
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
@@ -23,6 +23,7 @@ import {
 import { TutorWorkloadPreference } from "~/app/_components/tutor-workload-preference";
 import type { RouterOutputs } from "~/trpc/react";
 import type { InvalidationTarget } from "~/lib/invalidate-refresh";
+import { createTestQueryClient } from "~/test/query-client";
 
 type Pairing = RouterOutputs["tutor"]["myPairings"][number];
 type GroupState = RouterOutputs["pairingGroups"]["mine"];
@@ -150,7 +151,7 @@ function AdminWorkload({ variant }: { variant: string }) {
 }
 
 beforeEach(() => {
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, refetchOnWindowFocus: false },
       mutations: { retry: false },

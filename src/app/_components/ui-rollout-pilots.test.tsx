@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 /** @vitest-environment jsdom */
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import MeetingsPage from "../(admin)/admin/meetings/page";
 import LandingPage from "../(admin)/admin/landing/page";
 import MyAccountPage from "../my-account/page";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   account: {
@@ -222,7 +223,7 @@ vi.mock("~/trpc/react", async () => ({
 
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider
-    client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    client={createTestQueryClient({ defaultOptions: { queries: { retry: false } } })}
   >
     <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
       {children}
@@ -231,6 +232,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 );
 
 let clockNow = 0;
+let nowSpy: { mockRestore: () => void } | undefined;
 
 function finishReviewDelay() {
   clockNow += INTERVENTION_REVIEW_DELAY_MS;
@@ -239,7 +241,7 @@ function finishReviewDelay() {
 
 beforeEach(() => {
   clockNow = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+  nowSpy = vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   vi.clearAllMocks();
   mocks.saveAttendance.mockResolvedValue(undefined);
   mocks.deleteMeeting.mockResolvedValue(undefined);
@@ -267,6 +269,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  nowSpy?.mockRestore();
+  nowSpy = undefined;
   vi.restoreAllMocks();
 });
 

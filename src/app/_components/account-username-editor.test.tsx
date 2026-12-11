@@ -9,11 +9,11 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { AccountUsernameEditor } from "./account-username-editor";
 import { ProfileDialog } from "./profile-dialog";
+import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   invalidate: vi.fn(),
@@ -74,7 +74,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 it("requires a successful server read before replacing a username from a fresh cache", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { staleTime: 30_000, retry: false } },
   });
   const queryKey = ["accounts"];

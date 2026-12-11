@@ -11,6 +11,7 @@ import { api } from "~/trpc/react";
 import { recoveryEvidenceMessage } from "~/lib/recovery-evidence";
 import { checkpointEvidenceText } from "~/lib/checkpoint-evidence";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
 import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
@@ -94,8 +95,15 @@ function RecoveryPlan({
   actorId?: string;
 }) {
   const t = useTranslations("recovery");
+  const validationText = useTranslations("formValidation");
   const format = useFormatter();
   const locale = useLocale();
+  const {
+    formRef: reasonContainerRef,
+    attempted: reasonAttempted,
+    markAttempted: markReasonAttempted,
+    resetValidation: resetReasonValidation,
+  } = useFormValidation<HTMLDivElement>();
   const [plan, setPlan] = useState(incomingPlan);
   const changed = incomingPlan.fingerprint !== plan.fingerprint;
   const reviewBlocked = changed || refreshing || readFailed;
@@ -461,7 +469,7 @@ function RecoveryPlan({
         </p>
       )}
       {eligible && (
-        <div className="space-y-2">
+        <div ref={reasonContainerRef} className="space-y-2">
           <label className="block font-medium" htmlFor="recovery-reason">
             {t("reason")}
           </label>
@@ -471,22 +479,41 @@ function RecoveryPlan({
             value={reason}
             disabled={apply.isPending}
             maxLength={2000}
-            aria-describedby="recovery-reason-help"
+            aria-invalid={
+              reasonAttempted && reason.trim().length < 5 ? true : undefined
+            }
+            aria-describedby={
+              reasonAttempted && reason.trim().length < 5
+                ? "recovery-reason-help recovery-reason-error"
+                : "recovery-reason-help"
+            }
             onChange={(event) => {
               setReason(event.target.value);
               clientKey.current = null;
               setFailed(false);
             }}
           />
+          <FieldError id="recovery-reason-error">
+            {reasonAttempted && reason.trim().length < 5
+              ? reason.trim()
+                ? validationText("minCharacters", { count: 5 })
+                : validationText("enterReason")
+              : null}
+          </FieldError>
           <p id="recovery-reason-help" className="muted">
             {t("reasonHelp")}
           </p>
           <Button
             variant="danger"
-            disabled={
-              reason.trim().length < 5 || apply.isPending || reviewBlocked
-            }
-            onClick={() => setConfirm(true)}
+            disabled={apply.isPending || reviewBlocked}
+            onClick={() => {
+              if (reason.trim().length < 5) {
+                markReasonAttempted();
+                return;
+              }
+              resetReasonValidation();
+              setConfirm(true);
+            }}
           >
             {t(coordinator ? "reviewRequest" : "reviewApply")}
           </Button>
@@ -527,7 +554,14 @@ export function AdmissionRecovery({
   actorId?: string;
 }) {
   const t = useTranslations("recovery");
+  const validationText = useTranslations("formValidation");
   const format = useFormatter();
+  const {
+    formRef: lookupFormRef,
+    attempted: lookupAttempted,
+    markAttempted: markLookupAttempted,
+    resetValidation: resetLookupValidation,
+  } = useFormValidation<HTMLFormElement>();
   const [actionId, setActionId] = useState(initialAction);
   const [lookup, setLookup] = useState(initialAction);
   const [receiptId, setReceiptId] = useState(initialReceipt);
@@ -643,9 +677,16 @@ export function AdmissionRecovery({
       <div className="card space-y-4 p-4 sm:p-5">
         {!denied && (
           <form
+            ref={lookupFormRef}
+            noValidate
             className="space-y-2"
             onSubmit={(event) => {
               event.preventDefault();
+              if (!lookup.trim()) {
+                markLookupAttempted();
+                return;
+              }
+              resetLookupValidation();
               setActionId(lookup.trim());
             }}
           >
@@ -657,13 +698,25 @@ export function AdmissionRecovery({
               className="input w-full font-mono text-xs"
               value={lookup}
               maxLength={200}
-              aria-describedby="recovery-action-help"
+              aria-invalid={
+                lookupAttempted && !lookup.trim() ? true : undefined
+              }
+              aria-describedby={
+                lookupAttempted && !lookup.trim()
+                  ? "recovery-action-help recovery-action-error"
+                  : "recovery-action-help"
+              }
               onChange={(event) => setLookup(event.target.value)}
             />
+            <FieldError id="recovery-action-error">
+              {lookupAttempted && !lookup.trim()
+                ? validationText("requiredField")
+                : null}
+            </FieldError>
             <p id="recovery-action-help" className="muted">
               {t("actionIdHelp")}
             </p>
-            <Button type="submit" size="compact" disabled={!lookup.trim()}>
+            <Button type="submit" size="compact">
               {t("inspect")}
             </Button>
           </form>

@@ -97,7 +97,7 @@ export function selectManagementReviewers<T extends { id: string; role: string }
 }
 
 export function managementReviewSourceLink(source: DomainReviewSource, id: string) {
-  const page = source === "TutorStatusRequest" ? "/admin/tutor-requests" : "/admin/crew";
+  const page = source === "TutorStatusRequest" ? "/admin/tutor-requests" : "/admin/crew-review";
   const anchor = source === "CrewApplication" ? "application" : "request";
   return `${page}#${anchor}-${encodeURIComponent(id)}`;
 }

@@ -3,6 +3,7 @@ import { afterAll, beforeEach, expect, it } from "vitest";
 import { db } from "~/server/db";
 import type { TransactionDb } from "~/server/transactions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { correctAttendance } from "~/server/corrections/attendance";
 import { reviewCard } from "~/server/corrections/card";
 import {
@@ -57,15 +58,9 @@ async function resetFixture(statementTimeoutMs: 2_000 | 6_000 = 6_000) {
         await tx.$executeRawUnsafe(
           `SET LOCAL statement_timeout = '${statementTimeoutMs}ms'`,
         );
-        nextPhase("catalog");
-        const tables = await tx.$queryRaw<
-          Array<{ tablename: string }>
-        >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'_prisma_migrations'`;
-        tableCount = tables.length;
         nextPhase("truncate");
-        await tx.$executeRawUnsafe(
-          `TRUNCATE ${tables.map((row) => '"' + row.tablename.replaceAll('"', '""') + '"').join(",")} CASCADE`,
-        );
+        await resetTestDatabase(tx);
+        tableCount = 0;
         nextPhase("seed");
         await tx.user.create({
           data: {

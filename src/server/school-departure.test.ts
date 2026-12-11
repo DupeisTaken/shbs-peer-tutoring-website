@@ -5,6 +5,7 @@ import { createCaller } from "./api/root";
 import { changeSchoolDeparture } from "./school-departure";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const head = "c194000000000000000000001";
@@ -35,16 +36,7 @@ const change = (
 });
 
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.tutor.create({
     data: {
       id: tutorId,
@@ -76,7 +68,13 @@ beforeEach(async () => {
     data: { schoolYear: "26-27", quarter: "Q1", name: "Current", active: true },
   });
 });
-afterAll(() => db.$disconnect());
+afterAll(async () => {
+  // Clean up synthetic fixtures (including legacy retired-login rows with
+  // tutorId still set) so subsequent non-truncating integration suites can
+  // insert ProgramSettings without tripping combined_account_guard.
+  await resetTestDatabase(db);
+  await db.$disconnect();
+});
 
 async function retiredDepartedSource() {
   await changeSchoolDeparture(db, change("TRANSFERRED"), head);

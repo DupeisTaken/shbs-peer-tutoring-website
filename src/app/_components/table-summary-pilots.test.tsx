@@ -10,13 +10,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import TimeSlotsPage from "../(admin)/admin/time-slots/page";
 import PairingsPage from "../(admin)/admin/pairings/page";
 import MeetingsPage from "../(admin)/admin/meetings/page";
 import AdminHome from "../(admin)/admin/page";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   readOnly: false,
@@ -263,6 +264,7 @@ vi.mock("~/trpc/react", () => ({
 
 let queryClient: QueryClient;
 let clockNow = 0;
+let nowSpy: { mockRestore: () => void } | undefined;
 
 function finishReviewDelay() {
   clockNow += INTERVENTION_REVIEW_DELAY_MS;
@@ -278,8 +280,8 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 );
 beforeEach(() => {
   clockNow = 0;
-  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
-  queryClient = new QueryClient();
+  nowSpy = vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+  queryClient = createTestQueryClient();
   vi.clearAllMocks();
   mocks.readOnly = false;
   mocks.pending = false;
@@ -301,6 +303,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  nowSpy?.mockRestore();
+  nowSpy = undefined;
   vi.restoreAllMocks();
 });
 
@@ -389,11 +393,15 @@ it("rejects invalid time ranges and cancels the slot draft without a write", () 
   fireEvent.change(within(dialog).getByLabelText("End"), {
     target: { value: "14:00" },
   });
+  const saveBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Save changes",
+  });
+  expect(saveBtn.disabled).toBe(false);
+  fireEvent.click(saveBtn);
+  expect(mocks.updateSlot).not.toHaveBeenCalled();
   expect(
-    within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: "Save changes",
-    }).disabled,
-  ).toBe(true);
+    within(dialog).getByLabelText("End").getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(mocks.updateSlot).not.toHaveBeenCalled();

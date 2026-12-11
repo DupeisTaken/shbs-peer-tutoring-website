@@ -12,7 +12,7 @@ vi.mock("~/server/email/sender", () => ({
 
 import { db } from "./db";
 import { createCaller } from "./api/root";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { accountHistoryIds } from "./account-history";
 import { ownedTutorHistory } from "./personal-tutor-history";
 import { ownedStudentIds } from "./student-ownership";
@@ -29,10 +29,11 @@ import {
   inviteExactHistory,
   previewExactHistoryInvitation,
 } from "./exact-history-invitations";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Synthetic-partition-review-460!";
-const passwordHash = hashPassword(password);
+const passwordHash = hashPasswordForTest(password);
 const reason = "Reviewed original evidence and corrected the mistaken directory grouping";
 const personId = "mistaken-group";
 const user = (id: string) => ({ kind: "USER" as const, id });
@@ -41,12 +42,7 @@ const tutee = (id: string) => ({ kind: "TUTEE" as const, id });
 
 /** This file owns only the guarded disposable test database during its serial run. */
 async function clearFixture(client: Pick<typeof db, "$queryRaw" | "$executeRawUnsafe"> = db) {
-  const tables = await client.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await client.$executeRawUnsafe(
-    "TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE",
-  );
+  await resetTestDatabase(client);
 }
 
 beforeEach(async () => {
