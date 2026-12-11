@@ -152,14 +152,23 @@ it("requires a non-blank reason and lets an Admin directly flag an application w
   const submitBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
     name: en.requestInvalidity.flag,
   });
-  expect(submitBtn.disabled).toBe(true);
-
   const textarea = within(dialog).getByRole<HTMLTextAreaElement>("textbox");
+
+  // Submit button stays enabled and surfaces inline validation on empty/blank submission.
+  expect(submitBtn.disabled).toBe(false);
+  fireEvent.click(submitBtn);
+  expect(within(dialog).getByText(en.formValidation.enterReason)).toBeTruthy();
+  expect(textarea.getAttribute("aria-invalid")).toBe("true");
+  expect(mocks.setApplicationInvalidity).not.toHaveBeenCalled();
+
   fireEvent.change(textarea, { target: { value: "   " } });
-  expect(submitBtn.disabled).toBe(true);
+  fireEvent.click(submitBtn);
+  expect(within(dialog).getByText(en.formValidation.enterReason)).toBeTruthy();
+  expect(mocks.setApplicationInvalidity).not.toHaveBeenCalled();
 
   fireEvent.change(textarea, { target: { value: "  Duplicate submission  " } });
-  expect(submitBtn.disabled).toBe(false);
+  expect(within(dialog).queryByText(en.formValidation.enterReason)).toBeNull();
+  expect(textarea.getAttribute("aria-invalid")).toBeNull();
 
   fireEvent.click(submitBtn);
 
