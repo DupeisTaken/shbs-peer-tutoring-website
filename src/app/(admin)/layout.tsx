@@ -7,12 +7,14 @@ import {
   workspaceNavLabels,
   workspaceSwitcherLabels,
 } from "~/lib/workspace-navigation";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import * as nextIntlServer from "next-intl/server";
 import { MergedIntlProvider } from "~/i18n/merged-intl-provider";
 import { AdminSaveNotificationsPortal } from "~/i18n/admin-save-notifications-portal";
 import { prepareAdminClientI18nBundle } from "~/server/i18n/client-bundle";
+import { CSP_NONCE_HEADER } from "~/server/security-headers";
 import { TRPCReactProvider } from "~/trpc/react";
 
 import { auth } from "~/server/auth";
@@ -46,9 +48,17 @@ export default async function AdminLayout({
   ]);
 
   if (!session?.user) redirect("/signin");
-  const [me, adminI18nBundle] = await Promise.all([
+  const readNonce = async (): Promise<string | undefined> => {
+    try {
+      return (await headers()).get(CSP_NONCE_HEADER) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const [me, adminI18nBundle, nonce] = await Promise.all([
     getRequestUser(session.user.id),
     prepareAdminClientI18nBundle(locale),
+    readNonce(),
   ]);
   if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
   // A suspended viewer keeps their login but is routed to the suspension/appeal screen.
@@ -103,7 +113,7 @@ export default async function AdminLayout({
       {/* Serve the ~230 KB immutable admin catalog delta via a browser-cached external
           script instead of re-serializing it inline into every /admin/* SSR HTML document. */}
       {/* eslint-disable-next-line @next/next/no-sync-scripts */}
-      <script src={adminI18nBundle.scriptUrl} />
+      <script src={adminI18nBundle.scriptUrl} nonce={nonce} />
       <MergedIntlProvider
         bundleId={adminI18nBundle.bundleId}
         scriptUrl={adminI18nBundle.scriptUrl}

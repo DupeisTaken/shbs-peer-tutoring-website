@@ -457,15 +457,16 @@ and verified email sender/subject after SMTP or branding edits.
 
 ### Browser response policy and rollout
 
-[Caddyfile](../../Caddyfile) writes deferred headers (also on upstream errors)
-and `next.config.js` disables `X-Powered-By`:
+[Caddyfile](../../Caddyfile) and [proxy.ts](../../src/proxy.ts) enforce layered
+boundary headers (including on redirects and upstream errors), while
+`next.config.js` disables `X-Powered-By` and Caddy strips `Server`:
 
 | Policy | Current behavior |
 | --- | --- |
-| HTTPS/HSTS | Auto HTTPS; `max-age=86400` on exact host (no `includeSubDomains`/`preload`) |
-| Framing/context | Enforced `frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'` + `X-Frame-Options: DENY` |
-| MIME/referrer | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` |
-| Resource CSP | **Report-only** (no collector; lists first-party, Aliyun CAPTCHA script, `data:`/`blob:`, inline styles) — do not flip to enforced without per-request nonces |
+| HTTPS/HSTS | Auto HTTPS; `max-age=31536000` on exact host (no `includeSubDomains`/`preload`) |
+| Framing & isolation | `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Resource-Policy: same-origin`, `Origin-Agent-Cluster: ?1`, `X-Permitted-Cross-Domain-Policies: none` |
+| MIME, referrer & capabilities | `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin` (stricter `no-referrer` / `same-origin` retained on capability routes), `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()` |
+| Content Security Policy | **Enforced** per-request 128-bit nonce CSP (`script-src 'self' 'nonce-<random>' 'strict-dynamic' https://o.alicdn.com`, zero `'unsafe-inline'`/`'unsafe-eval'` in production, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`, `upgrade-insecure-requests` on HTTPS) from Next.js proxy; Caddy enforces the matching static fallback CSP on static assets, 404s, and upstream errors |
 | Proxy IP headers | Overwrites `X-Signup-Client-IP`, `X-Real-IP`, and `X-Forwarded-For` with `{remote_host}` (never appends) |
 | Request body cap | Enforces `request_body { max_size 10MB }` at the reverse proxy boundary (Node tRPC ingress also maintains separate 32-slot public and 32-slot authenticated concurrency pools, with `/api/trpc/health` exempt) |
 

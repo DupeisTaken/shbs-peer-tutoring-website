@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
@@ -26,6 +27,7 @@ import { GET } from "./route";
 describe("GET /api/schedule-fingerprint", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetRateLimitsForTest();
     mocks.hasSessionCookie.mockReturnValue(false);
     mocks.readRequestSessionToken.mockResolvedValue(null);
     mocks.auth.mockResolvedValue({
@@ -134,5 +136,31 @@ describe("GET /api/schedule-fingerprint", () => {
     );
     expect(invalid.status).toBe(401);
     expect(mocks.auth).not.toHaveBeenCalled();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetRateLimitsForTest();
+  });
+
+  it("rate-limits per-user and per-IP schedule-fingerprint floods before executing the DB CTE", async () => {
+    vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+    for (let i = 0; i < 60; i++) {
+      const res = await GET(
+        new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
+          headers: { "x-signup-client-ip": "192.0.2.80" },
+        }),
+      );
+      expect(res.status).toBe(200);
+    }
+    mocks.readSchedulePollFingerprint.mockClear();
+    const userThrottled = await GET(
+      new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
+        headers: { "x-signup-client-ip": "192.0.2.80" },
+      }),
+    );
+    expect(userThrottled.status).toBe(429);
+    expect(userThrottled.headers.get("retry-after")).toBeTruthy();
+    expect(mocks.readSchedulePollFingerprint).not.toHaveBeenCalled();
   });
 });

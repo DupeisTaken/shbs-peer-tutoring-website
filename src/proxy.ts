@@ -16,6 +16,15 @@ import {
   withoutSessionRefreshCookies,
 } from "~/server/auth/session-recovery";
 import { isHealthProbeRequest } from "~/server/health-probe";
+import {
+  API_ENFORCED_CSP,
+  CSP_NONCE_HEADER,
+  applyBoundarySecurityHeaders,
+  attachProxyRequestHeaderOverrides,
+  buildEnforcedCsp,
+  generateCspNonce,
+  isHttpsRequest,
+} from "~/server/security-headers";
 import { withInFlightRequest } from "~/server/shutdown";
 
 // Next 16 Proxy runs in Node: reject revoked credentials before page rendering and clear
@@ -30,6 +39,33 @@ const { auth } = NextAuth(runtimeAuthConfig);
 // a callback wrapper would override Auth.js's default unauthenticated redirect.
 const authenticatePage = auth as unknown as NextMiddleware;
 
+function applyDocumentCspAndHeaders(
+  response: Response,
+  request: NextRequest,
+): Response {
+  const nonce = generateCspNonce();
+  const csp = buildEnforcedCsp({
+    nonce,
+    isDev: process.env.NODE_ENV === "development",
+    upgradeInsecureRequests: isHttpsRequest(request),
+  });
+  attachProxyRequestHeaderOverrides(response, request.headers, {
+    [CSP_NONCE_HEADER]: nonce,
+    "content-security-policy": csp,
+  });
+  applyBoundarySecurityHeaders(response, { csp });
+  return response;
+}
+
+function apiPassThrough(): NextResponse {
+  const response = NextResponse.next();
+  applyBoundarySecurityHeaders(response, {
+    csp: API_ENFORCED_CSP,
+    skipReferrerPolicy: true,
+  });
+  return response;
+}
+
 export default async function proxy(
   request: NextRequest,
   event: NextFetchEvent,
@@ -41,20 +77,25 @@ export default async function proxy(
     request.nextUrl.pathname === "/report-assets/OFL.txt" ||
     (request.method === "GET" &&
       request.nextUrl.pathname.startsWith("/api/i18n/bundle/"))
-  )
-    return NextResponse.next();
+  ) {
+    return apiPassThrough();
+  }
   // The capability is checked by these two report-only handlers. A stale site
   // session must not redirect a school recipient away from their report link.
+  // Report routes own their bespoke stricter CSP and Referrer-Policy headers.
   if (
     /^\/reports\/service-hours\/[^/]+(?:\/csv)?\/?$/.test(
       request.nextUrl.pathname,
     )
-  )
-    return NextResponse.next();
+  ) {
+    const response = NextResponse.next();
+    applyBoundarySecurityHeaders(response, { skipReferrerPolicy: true });
+    return response;
+  }
   // Bodyless GET /api/trpc/health readiness probes bypass shutdown in-flight
   // tracking and DB-backed session recovery, preserving probeHealth()'s
   // bounded timeout, coalescing, caching, and immediate 503 during drain.
-  if (isHealthProbeRequest(request)) return NextResponse.next();
+  if (isHealthProbeRequest(request)) return apiPassThrough();
   // Read-only live-auth polling endpoints enforce fail-closed live Postgres
   // session checks inside their own handlers (and track in-flight requests
   // themselves). Bypassing proxy session recovery avoids duplicate User PK
@@ -67,15 +108,25 @@ export default async function proxy(
       request.nextUrl.pathname === "/api/internal/metrics" ||
       request.nextUrl.pathname === "/api/internal/status")
   )
-    return NextResponse.next();
+    return apiPassThrough();
   return withInFlightRequest(async () => {
+    const isApi = request.nextUrl.pathname.startsWith("/api/");
     const recovery = await recoverInvalidSession(
       request,
       runtimeAuthConfig.secret,
       (token) => isSessionCurrent(db, token),
     );
-    if (recovery) return recovery;
-    if (request.nextUrl.pathname.startsWith("/api/")) return NextResponse.next();
+    if (recovery) {
+      if (isApi) {
+        applyBoundarySecurityHeaders(recovery, {
+          csp: API_ENFORCED_CSP,
+          skipReferrerPolicy: true,
+        });
+        return recovery;
+      }
+      return applyDocumentCspAndHeaders(recovery, request);
+    }
+    if (isApi) return apiPassThrough();
     const response = await authenticatePage(request, event);
     if (
       response &&
@@ -84,8 +135,7 @@ export default async function proxy(
     ) {
       // The sign-in render still reads the incoming marker, then the response
       // consumes it so a later voluntary sign-out has no stale recovery notice.
-      const secureFlag =
-        request.nextUrl.protocol === "https:" ? "; Secure" : "";
+      const secureFlag = isHttpsRequest(request) ? "; Secure" : "";
       response.headers.append(
         "set-cookie",
         `${SESSION_RECOVERY_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
@@ -99,14 +149,16 @@ export default async function proxy(
     ) {
       // A fresh GET /signin always renders the password step (including account switching);
       // clear any lingering pending 2FA cookie so it cannot be replayed later.
-      const secureFlag =
-        request.nextUrl.protocol === "https:" ? "; Secure" : "";
+      const secureFlag = isHttpsRequest(request) ? "; Secure" : "";
       response.headers.append(
         "set-cookie",
         `${PENDING_2FA_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`,
       );
     }
-    return response ? withoutSessionRefreshCookies(response, request) : response;
+    const finalResponse = response
+      ? withoutSessionRefreshCookies(response, request)
+      : NextResponse.next();
+    return applyDocumentCspAndHeaders(finalResponse, request);
   });
 }
 

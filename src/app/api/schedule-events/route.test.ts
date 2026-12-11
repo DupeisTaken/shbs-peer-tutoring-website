@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import {
   dispatchLocalNotify,
   resetNotifyBusForTest,
@@ -35,6 +36,7 @@ import { GET } from "./route";
 describe("GET /api/schedule-events (SSE push)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetRateLimitsForTest();
     resetNotifyBusForTest();
     resetSseHubForTest();
     resetShutdownStateForTest();
@@ -49,9 +51,11 @@ describe("GET /api/schedule-events (SSE push)", () => {
 
   afterEach(() => {
     abortAllSseStreams();
+    resetRateLimitsForTest();
     resetSseHubForTest();
     resetNotifyBusForTest();
     resetShutdownStateForTest();
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -142,5 +146,28 @@ describe("GET /api/schedule-events (SSE push)", () => {
     expect(capped!.status).toBe(503);
     expect(capped!.headers.get("retry-after")).toBe("30");
     expect(capped!.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("rate-limits unauthenticated SSE connect floods per IP before running auth/DB checks", async () => {
+    vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+    mocks.auth.mockResolvedValue(null);
+    for (let i = 0; i < 120; i++) {
+      const res = await GET(
+        new Request("http://localhost/api/schedule-events", {
+          headers: { "x-signup-client-ip": "192.0.2.70" },
+        }),
+      );
+      expect(res.status).toBe(401);
+    }
+    mocks.auth.mockClear();
+    const blocked = await GET(
+      new Request("http://localhost/api/schedule-events", {
+        headers: { "x-signup-client-ip": "192.0.2.70" },
+      }),
+    );
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBeTruthy();
+    expect(blocked.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(mocks.auth).not.toHaveBeenCalled();
   });
 });

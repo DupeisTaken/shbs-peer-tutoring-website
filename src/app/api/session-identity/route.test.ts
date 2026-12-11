@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import {
   getInFlightRequestCount,
   resetShutdownStateForTest,
@@ -12,10 +13,13 @@ import { GET } from "./route";
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
 });
 
@@ -121,4 +125,27 @@ it("ensures every src/app/**/route.ts handler participates in the shutdown in-fl
   }
 
   expect(missing).toEqual([]);
+});
+
+it("rate-limits /api/session-identity floods per IP before invoking auth()", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  mocks.auth.mockResolvedValue(null);
+  for (let i = 0; i < 240; i++) {
+    const res = await GET(
+      new Request("http://localhost/api/session-identity", {
+        headers: { "x-signup-client-ip": "192.0.2.90" },
+      }),
+    );
+    expect(res.status).toBe(200);
+  }
+  mocks.auth.mockClear();
+  const blocked = await GET(
+    new Request("http://localhost/api/session-identity", {
+      headers: { "x-signup-client-ip": "192.0.2.90" },
+    }),
+  );
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("retry-after")).toBeTruthy();
+  expect(blocked.headers.get("cache-control")).toBe("private, no-store");
+  expect(mocks.auth).not.toHaveBeenCalled();
 });
