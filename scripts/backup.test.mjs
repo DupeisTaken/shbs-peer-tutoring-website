@@ -55,9 +55,17 @@ function fixture(t, options = {}) {
     "",
   ].join("\n"));
   const stubs = {};
-  for (const command of ["bash", "dirname", "mkdir", "rm", "rmdir", "awk", "find"]) {
+  for (const command of ["bash", "dirname", "mkdir", "rm", "rmdir", "awk", "find", "sha256sum", "wc", "sort"]) {
     stubs[command] = `#!/bin/bash\nexec /usr/bin/${command} "$@"\n`;
   }
+  stubs.df = `#!/bin/bash
+[[ "$1" = -Pk && "$2" = -- ]] || exit 88
+if [[ "$SCENARIO" = low-disk ]]; then
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 41700000 100000 99%% /\\n'
+else
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 10000000 31943040 24%% /\\n'
+fi
+`;
   stubs.timeout = `#!/bin/bash
 [[ $# -ge 3 && "$1" = -- && "$2" =~ ^[0-9]+$ ]] || exit 89
 printf '%s %s\\n' "$2" "$3" >> timeouts.log
@@ -80,7 +88,18 @@ fi
 `;
   stubs.docker = `#!/bin/bash
 printf 'docker\\n' >> calls.log
-[[ $# = 8 && "$1" = compose && "$2" = exec && "$3" = -T && "$4" = db && "$5" = pg_dump && "$6" = -U && "$7" = fixture_user && "$8" = fixture ]] || exit 94
+[[ "$1" = compose && "$2" = exec && "$3" = -T && "$4" = db && "$5" = pg_dump ]] || exit 94
+args="$*"
+[[ "$args" == *"--encoding=UTF8"* ]] || exit 94
+[[ "$args" == *"--no-owner"* ]] || exit 94
+[[ "$args" == *"--no-privileges"* ]] || exit 94
+[[ "$args" == *"--lock-wait-timeout="* ]] || exit 94
+[[ "$args" == *'--exclude-table-data=public."SignupLease"'* ]] || exit 94
+[[ "$args" == *'--exclude-table-data=public."CaptchaGrant"'* ]] || exit 94
+[[ "$args" == *'--exclude-table-data=public."CaptchaProof"'* ]] || exit 94
+[[ "$args" == *'--exclude-table-data=public."SignupQuota"'* ]] || exit 94
+[[ "$args" == *'--exclude-table-data=public."PublicApplicationRateLimit"'* ]] || exit 94
+[[ "$args" == *"-U fixture_user fixture" ]] || exit 94
 if [[ "$SCENARIO" = barrier ]]; then
   : > ready
   for ((attempt=0; attempt<500; attempt++)); do
@@ -100,7 +119,7 @@ esac
 printf '%s\\n' '-- PostgreSQL database dump' 'SELECT 1;' '-- PostgreSQL database dump complete'
 `;
   stubs.gzip = `#!/bin/bash
-if [[ $# = 0 ]]; then
+if [[ $# = 0 || ( $# = 1 && "$1" =~ ^-[1-9]$ ) ]]; then
   printf 'compress\\n' >> calls.log
   case "$SCENARIO" in
     compress-fail) /usr/bin/cat >/dev/null; printf 'partial'; exit 5 ;;
@@ -119,6 +138,11 @@ fi
 exec /usr/bin/gzip "$@"
 `;
   stubs.ln = `#!/bin/bash
+if [[ $# = 4 && "$1" = -T && "$2" = -- && "$3" = */.backup.lock/dump.partial.*.sha256 && "$4" = */fixture-daily-${timestamp}-*.sql.gz.sha256 ]]; then
+  printf 'publish-sha\\n' >> calls.log
+  /usr/bin/ln "$@" || exit $?
+  exit 0
+fi
 [[ $# = 4 && "$1" = -T && "$2" = -- && "$3" = */.backup.lock/dump.partial.* && "$4" = */fixture-daily-${timestamp}-*.sql.gz ]] || exit 98
 /usr/bin/gzip -t -- "$3" || exit 99
 printf 'publish\\n' >> calls.log
@@ -135,9 +159,16 @@ if [[ "$SCENARIO" = current-old ]]; then /usr/bin/touch -t 200001010000 "$4"; fi
     stubs[tool] = `#!/bin/bash
 set -e
 ${contract}
-[[ "$file" = */fixture-daily-${timestamp}-*.sql.gz && -f "$file" ]]
-/usr/bin/gzip -t -- "$file"
-printf '${tool}\\n' >> calls.log
+if [[ "$file" = */fixture-daily-${timestamp}-*.sql.gz ]]; then
+  [[ -f "$file" ]]
+  /usr/bin/gzip -t -- "$file"
+  printf '${tool}\\n' >> calls.log
+elif [[ "$file" = */fixture-daily-${timestamp}-*.sql.gz.sha256 ]]; then
+  [[ -f "$file" ]]
+  printf '${tool}-sha\\n' >> calls.log
+else
+  exit 93
+fi
 # Each configured transfer must precede deletion of the expired owned fixture.
 [[ ! -e require-old || -f "$BACKUP_DIR/${oldName}" ]]
 [[ "$SCENARIO" != ${tool}-fail ]]
@@ -235,7 +266,9 @@ test("publishes validated private output atomically with unique same-second name
   const firstBytes = readFileSync(path.join(f.backup, firstName));
   assert.equal(gunzipSync(firstBytes).toString(), sql);
   if (process.platform !== "win32") assert.equal(statSync(f.backup).mode & 0o777, 0o700);
-  assert.deepEqual(f.calls().filter((call) => call !== "docker" && call !== "compress"), ["integrity", "framing", "publish"]);
+  assert.deepEqual(f.calls().filter((call) => call !== "docker" && call !== "compress"), ["integrity", "framing", "publish", "publish-sha"]);
+  const shaSidecar = readFileSync(path.join(f.backup, `${firstName}.sha256`), "utf8").trim();
+  assert.match(shaSidecar, new RegExp(`^[0-9a-f]{64}  ${firstName.replaceAll(".", "\\.")}$`));
   const second = f.run();
   assert.equal(second.status, 0, second.stderr);
   assert.equal(f.files().length, 2);
@@ -472,6 +505,45 @@ test("parses .env without executing shell commands, normalizes S3 URI without tr
     "1800 rclone",
     "1800 aws",
     "1800 scp",
+    "1800 rclone",
+    "1800 aws",
+    "1800 scp",
   ]);
+  assertClean(f);
+});
+
+test("preflight headroom check refuses to dump when free disk space is below BACKUP_MIN_FREE_MIB", (t) => {
+  const f = fixture(t);
+  const old = f.seed();
+  const result = f.run("low-disk");
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Insufficient free space/);
+  assert.deepEqual(f.calls(), []);
+  assert.deepEqual(f.files(), [oldName]);
+  assert.ok(existsSync(old));
+  assertClean(f);
+});
+
+test("rotates paired .sha256 sidecars with expired archives and enforces optional BACKUP_MAX_LOCAL_MIB budget", (t) => {
+  const f = fixture(t);
+  const envFile = path.join(f.directory, ".env");
+  writeFileSync(envFile, readFileSync(envFile, "utf8") + "BACKUP_MAX_LOCAL_MIB=1\n");
+  const bigPayload = Buffer.alloc(700_000, 0x61);
+  const oldest = f.seed("fixture-daily-20261101-030000-AAAAAAAAAA.sql.gz", 2 * day, bigPayload);
+  writeFileSync(`${oldest}.sha256`, `${"a".repeat(64)}  fixture-daily-20261101-030000-AAAAAAAAAA.sql.gz\n`);
+  const newer = f.seed("fixture-daily-20261102-030000-BBBBBBBBBB.sql.gz", 1 * day, bigPayload);
+  writeFileSync(`${newer}.sha256`, `${"b".repeat(64)}  fixture-daily-20261102-030000-BBBBBBBBBB.sql.gz\n`);
+  const held = f.seed("fixture-daily-20261031-030000-CCCCCCCCCC.sql.gz", 3 * day, bigPayload);
+  writeFileSync(`${held}.hold`, "retain\n");
+  writeFileSync(`${held}.sha256`, `${"c".repeat(64)}  fixture-daily-20261031-030000-CCCCCCCCCC.sql.gz\n`);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  // Oldest unheld archive + sidecar pruned to fit 1 MiB budget; newer + current + held remain.
+  assert.equal(existsSync(oldest), false);
+  assert.equal(existsSync(`${oldest}.sha256`), false);
+  assert.equal(existsSync(newer), true);
+  assert.equal(existsSync(`${newer}.sha256`), true);
+  assert.equal(existsSync(held), true);
+  assert.equal(existsSync(`${held}.sha256`), true);
   assertClean(f);
 });
