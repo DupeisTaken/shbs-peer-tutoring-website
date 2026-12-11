@@ -5,7 +5,7 @@ and Caddy (automatic HTTPS). Heavy image builds run in **GitHub Actions → GHCR
 the VPS only pulls. Always check actual filesystem headroom with the
 [storage preflight](#storage-capacity-preflight).
 
-**Quick jump:** [Architecture](#architecture) · [Start fresh](#start-fresh-from-an-existing-deployment) · [Prerequisites](#1-prerequisites) · [Host setup](#2-host-setup-once) · [Runtime settings](#3-configure-runtime-settings-and-secrets) · [Email & quota](#email--aliyun-direct-mail-邮件推送) · [Image build](#4-image-build-ci--ghcr) · [Deploy & bootstrap](#5-deploy) · [Updates](#6-updates) · [Backups](#7-backups) · [Troubleshooting](#troubleshooting) · [Notification & hours delivery](#optional-notification-delivery)
+**Quick jump:** [Architecture](#architecture) · [Start fresh](#start-fresh-from-an-existing-deployment) · [Prerequisites](#1-prerequisites) · [Host setup](#2-host-setup-once) · [Runtime settings](#3-configure-runtime-settings-and-secrets) · [Email & quota](#email--aliyun-direct-mail-邮件推送) · [Image build](#4-image-build-ci--ghcr) · [Deploy & bootstrap](#5-deploy) · [Updates](#6-updates) · [Backups](#7-backups) · [Observability & watchdog](#observability--watchdog-alerting) · [Troubleshooting](#troubleshooting) · [Notification & hours delivery](#optional-notification-delivery)
 
 ## Architecture
 
@@ -224,9 +224,12 @@ Keep production secrets strictly in VPS `.env` (never Git, build args, or
 | `DATABASE_URL`, `AUTH_URL`, `AUTH_TRUST_HOST`, `SIGNUP_TRUST_PROXY`, `NODE_ENV`, `NEXT_MANUAL_SIG_HANDLE` | Derived by `docker-compose.yml` (`https://${DOMAIN}`, `true`, `true`, `production`, `"1"`) | Do not override in `.env` (non-Compose defaults `SIGNUP_TRUST_PROXY=false`; unsetting `NEXT_MANUAL_SIG_HANDLE` restores Next.js default signal handling) |
 | `DOMAIN` | VPS `.env` (real DNS hostname) | Update DNS; recreate `app` **and** `caddy` |
 | `APP_IMAGE` | VPS `.env` (`ghcr.io/<owner>/shbs-peer-tutoring-website:latest`) | Pull and recreate `app` |
-| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_LOCK_WAIT_TIMEOUT`, `BACKUP_GZIP_LEVEL`, `BACKUP_MIN_FREE_MIB`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_LOCAL_MIB`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; `3600` s dump / `1800` s upload / `60000` ms lock wait; gzip `9`; `512` MiB free headroom; `14`-day age rotation; optional local MiB cap) | Next `backup.sh` run |
+| `OPS_METRICS_TOKEN` | VPS `.env` (read directly from `process.env` outside `src/env.js`; optional bearer token for `/api/internal/metrics` and `/api/internal/status`) | Recreate `app` (also read by `ops-watchdog.sh` and `deploy.sh`) |
+| `OPS_ALERT_WEBHOOK_URL` | Host `.env` (optional webhook for `scripts/ops-watchdog.sh` sanitized JSON alerts; optional `OPS_BACKUP_MAX_AGE_SECONDS` defaults to `93600` s and `OPS_ALERT_COOLDOWN_SECONDS` to `1800` s) | Next `ops-watchdog.sh` run |
+| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_LOCK_WAIT_TIMEOUT`, `BACKUP_GZIP_LEVEL`, `BACKUP_MIN_FREE_MIB`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_LOCAL_MIB`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST`, `BACKUP_HEARTBEAT_URL` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; `3600` s dump / `1800` s upload / `60000` ms lock wait; gzip `9`; `512` MiB free headroom; `14`-day age rotation; optional local MiB cap and dead-man's-switch URL) | Next `backup.sh` run |
 
 - Leave `SKIP_ENV_VALIDATION` unset in production (any non-empty string disables validation).
+- Leave `SKIP_MIGRATIONS` unset (default `0`) for standard single-slot `docker-compose.yml` stacks so `entrypoint.sh` runs `prisma migrate deploy` on boot. `docker-compose.bluegreen.yml` sets `SKIP_MIGRATIONS=1` on `app-blue`/`app-green` because `scripts/deploy.sh` applies pending migrations in a pre-cutover one-shot container.
 - Editing `POSTGRES_*` after volume initialization does **not** change Postgres credentials — it breaks app connections and backups.
 - All app/Prisma/CLI connections enforce **UTC** sessions independently of the school program timezone or host OS timezone; use `SET TIME ZONE 'UTC'` for manual SQL.
 
@@ -281,15 +284,27 @@ failures never affect SMTP delivery.
 ## 4. Image build (CI → GHCR)
 
 Pushing to `main` triggers [`.github/workflows/docker-build.yml`](../../.github/workflows/docker-build.yml),
-which runs static checks + 3 parallel test shards, unpacks CI-baked Help
+which runs static checks (including the SQL migration safety lint gate
+[`scripts/check-migrations.mjs`](../../scripts/check-migrations.mjs) on new
+`prisma/migrations/*.sql` files) + 3 parallel test shards, unpacks CI-baked Help
 screenshots via `scripts/unpack-help-assets.mjs` from the rolling
 `help-assets-latest` release (override via `HELP_ASSETS_RELEASE_TAG`; see
 [Help CI baking](help/README.md#ci-baked-screenshots-clean-git-repository)),
-builds and smoke-tests the production image, runs scoped `image-storage` checks,
-and promotes the verified image artifact by exact ID to `:sha-<7-char>` and
-`:latest` (rechecking `origin/main` before each push).
+builds the production image, scans it with **Trivy**
+(`aquasecurity/trivy-action`, failing on fixable `HIGH`/`CRITICAL` OS CVEs),
+smoke-tests the image, runs scoped `image-storage` checks, promotes the verified
+image artifact by exact ID to `:sha-<7-char>` and `:latest` (rechecking
+`origin/main` before each push), and pushes a **SLSA build provenance
+attestation** (`actions/attest-build-provenance`) for the published digest to
+GHCR.
 
-- CI imports build cache (`cache-from: type=gha`) with **no `cache-to` export**.
+- `image` imports BuildKit cache read-only (`cache-from` GHCR `:buildcache` and
+  `type=gha`) with **no `cache-to` export** on the required build path; after
+  `publish` promotes the image on `main`, a best-effort post-publish step warms
+  `ghcr.io/<owner>/<repo>:buildcache` (`--target runtime-files`, `mode=max`).
+- [`.github/dependabot.yml`](../../.github/dependabot.yml) opens weekly grouped
+  update PRs for GitHub Actions, Docker base images, and npm minor/patch
+  updates.
 - Local/source Docker builds (`docker compose up --build`) fall back cleanly to
   text-only Help unless you first run `npm run help:unpack` or
   `npm run help:capture`.
@@ -366,6 +381,43 @@ docker compose up -d app
 
 `app` applies pending Prisma migrations automatically while preserving `db-data`,
 `.env`, published policies/landing content and translations.
+
+### Zero-downtime blue/green updates
+
+For zero-downtime single-VPS cutovers, combine `docker-compose.yml` with
+[`docker-compose.bluegreen.yml`](../../docker-compose.bluegreen.yml) via
+[`scripts/deploy.sh`](../../scripts/deploy.sh):
+
+```bash
+cd /opt/shbs
+bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website:sha-<7-char>
+# Or pin by immutable digest:
+# bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website@sha256:<64-hex>
+```
+
+- **Immutable pin & preflights:** Rejects mutable tags (such as `:latest`)
+  unless `--allow-mutable` is explicitly passed. Refuses to deploy while
+  `$BACKUP_DIR/.backup.lock` exists, runs `scripts/check-storage-capacity.sh`
+  (default `4` GiB peak budget via `--storage-peak-gib`, skip with
+  `--skip-storage-check`), pulls the image, and targets the inactive slot
+  (`app-blue` vs `app-green`, persisted in `.caddy-state/upstream.caddy` and
+  imported by [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)).
+- **Pre-deploy backup & bounded-lock migration:** Checks `prisma migrate status`
+  in a one-shot container (aborting immediately on failed or diverged history);
+  when pending migrations exist, runs `scripts/backup.sh` and writes a
+  `<archive>.hold` marker (skip with `--skip-backup`), then runs
+  `prisma migrate deploy` in a one-shot container with
+  `PRISMA_MIGRATE_PGOPTIONS="-c lock_timeout=5000 -c statement_timeout=60000"`
+  (merged into `DATABASE_URL` options by `prisma.config.ts`). Any migration
+  failure aborts before cutover with zero downtime on the active slot.
+- **Cutover & automatic rollback:** Starts the target slot with
+  `SKIP_MIGRATIONS=1`, waits for internal `/api/trpc/health` and healthy
+  `/api/internal/status` readiness (default 60 s), atomically writes
+  `.caddy-state/upstream.caddy`, reloads Caddy (`Caddyfile.bluegreen`), and
+  verifies live HTTPS health (`https://${DOMAIN}/api/trpc/health`). If reload or
+  post-cutover verification fails, `deploy.sh` automatically restores
+  `.caddy-state/upstream.caddy`, reloads Caddy, and stops the failed slot; on
+  success it gracefully stops the previous slot (`--timeout 20`).
 
 ### Retain current and previous tested images
 
@@ -462,6 +514,21 @@ TEST_BASE_URL=https://<host> node --test scripts/test-security-headers.mjs
   `SIGKILL`/power loss, `.backup.lock` deliberately blocks subsequent runs until
   an operator confirms no dump/upload child is running and moves the stale lock
   directory to quarantine.
+- **Dead-man's-switch heartbeats (`BACKUP_HEARTBEAT_URL`):** When set in `.env`
+  (`http://` or `https://`), `backup.sh` pings `${BACKUP_HEARTBEAT_URL}/start`
+  after acquiring `.backup.lock`, `${BACKUP_HEARTBEAT_URL}` on exit `0`, and
+  `${BACKUP_HEARTBEAT_URL}/fail` on any failure — including when a run is
+  blocked by an existing or stale `.backup.lock` (10 s `curl` timeout; network
+  errors warn without masking the backup exit code).
+- **Prometheus status telemetry (`.backup-status.prom`):** On every exit
+  (including lock-blocked runs), `backup.sh` atomically writes
+  `$BACKUP_DIR/.backup-status.prom` with gauges
+  `shbs_backup_last_attempt_timestamp_seconds`,
+  `shbs_backup_last_success_timestamp_seconds` (retaining the prior success
+  timestamp on failures), `shbs_backup_last_exit_code`,
+  `shbs_backup_lock_blocked`, `shbs_backup_size_bytes`, and
+  `shbs_backup_duration_seconds` for `scripts/ops-watchdog.sh` or a host
+  `node_exporter` textfile collector.
 - **Bounded PostgreSQL & table retention:** `docker-compose.yml` bounds WAL
   growth (`max_wal_size=256MB`, `wal_compression=pglz`) and tightens autovacuum
   (`autovacuum_vacuum_scale_factor=0.05`) for 40 GiB hosts, while
@@ -478,6 +545,47 @@ database on exit):
 ```bash
 bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
 ```
+
+## Observability & watchdog alerting
+
+- **Internal telemetry endpoints (blocked at public edge):**
+  [`Caddyfile`](../../Caddyfile) responds `404` to `/api/internal` and
+  `/api/internal/*` on the public proxy, restricting both endpoints to the
+  internal Docker network or `docker compose exec`:
+  - `GET /api/internal/metrics`: Prometheus text exposition
+    (`text/plain; version=0.0.4`) covering DB pool gauges and acquire latency,
+    PostgreSQL `LISTEN` state, background worker health, tRPC duration/error
+    metrics, SMTP delivery telemetry, ingress/SSE stats, event-loop lag, and
+    queue backlogs.
+  - `GET /api/internal/status`: JSON operational snapshot (`ok`, `degraded`,
+    `shuttingDown`, `reasons`, `dbPool`, `pgListener`, `workers`, `sse`,
+    `ingress`, `queues`, `runtime`; returns HTTP `503` while shutting down,
+    `200` otherwise).
+  - Both return `Cache-Control: private, no-store`. Set `OPS_METRICS_TOKEN` in
+    `.env` to require `Authorization: Bearer <token>` (constant-time SHA-256
+    check; `401` on mismatch); leave unset when relying solely on internal
+    network isolation.
+- **PostgreSQL diagnostics:** `docker-compose.yml` starts `db` with
+  `shared_preload_libraries=pg_stat_statements`,
+  `log_min_duration_statement=500` (slow queries `>= 500 ms`),
+  `log_lock_waits=on`, and `deadlock_timeout=1s` to surface slow statements and
+  lock contention in `docker compose logs db` and `pg_stat_statements`.
+- **Single-VPS watchdog (`scripts/ops-watchdog.sh`):** Schedule every minute via
+  cron or a systemd timer:
+  ```bash
+  # Cron example (every minute):
+  # * * * * *  /opt/shbs/scripts/ops-watchdog.sh >> /var/log/shbs-watchdog.log 2>&1
+  ```
+  Probes `/api/internal/status` inside the active Compose app container
+  (detecting `app-blue`/`app-green` from `.caddy-upstream.conf` or falling back
+  to `app`; override with `OPS_STATUS_URL`) and inspects
+  `$BACKUP_DIR/.backup-status.prom` for missing status, lock-blocked runs,
+  non-zero exit codes, or stale backups older than `OPS_BACKUP_MAX_AGE_SECONDS`
+  (default `93600` s / 26 h; set `OPS_CHECK_BACKUP=0` to skip). Exits non-zero
+  while any alert is active, deduplicates identical alert signatures in
+  `$BACKUP_DIR/.ops-watchdog-state` for `OPS_ALERT_COOLDOWN_SECONDS` (default
+  `1800` s / 30 m), and posts sanitized JSON `alert` / `resolved` payloads (zero
+  secrets or PII) to optional `OPS_ALERT_WEBHOOK_URL`.
 
 ## Troubleshooting
 

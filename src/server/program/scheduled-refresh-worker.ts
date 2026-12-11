@@ -1,6 +1,12 @@
 import { db } from "~/server/db";
 import { isPgListenerConnected } from "~/server/realtime/notify-bus";
 import { safeErrorMeta } from "~/server/transactions";
+import {
+  recordWorkerNextWake,
+  recordWorkerStart,
+  recordWorkerStop,
+  recordWorkerTick,
+} from "~/server/observability/worker-monitor";
 import { sweepScheduledRefreshes } from "./scheduled-refresh";
 
 const state = globalThis as typeof globalThis & {
@@ -16,6 +22,7 @@ const NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 /** Clear adaptive idle backoff on this instance after scheduling a refresh or PG NOTIFY. */
 export function wakeScheduledRefreshWorker(options?: { immediate?: boolean }) {
   state.scheduledRefreshNextAllowedAt = 0;
+  recordWorkerNextWake("scheduled-refresh", Date.now());
   if (
     options?.immediate &&
     state.scheduledRefreshWorker &&
@@ -30,6 +37,7 @@ export function startScheduledRefreshWorker() {
   if (state.scheduledRefreshWorker) return;
   state.scheduledRefreshShutdown = false;
   state.scheduledRefreshNextAllowedAt = 0;
+  recordWorkerStart("scheduled-refresh", 30_000);
   let running = false;
   const run = async () => {
     if (running || state.scheduledRefreshShutdown) return;
@@ -37,40 +45,51 @@ export function startScheduledRefreshWorker() {
     running = true;
     const tick = (async () => {
       try {
-        const result = await sweepScheduledRefreshes(db);
-        const nowMs = Date.now();
-        if (
-          isPgListenerConnected() &&
-          result &&
-          typeof result === "object" &&
-          "nextWakeAt" in result
-        ) {
-          const nextWakeAt = result.nextWakeAt;
-          const sleepMs = nextWakeAt
-            ? Math.min(
-                NOTIFY_SAFETY_CAP_MS,
-                Math.max(30_000, nextWakeAt.getTime() - nowMs),
-              )
-            : NOTIFY_SAFETY_CAP_MS;
-          state.scheduledRefreshNextAllowedAt =
-            sleepMs > 30_000 ? nowMs + sleepMs : 0;
-        } else {
-          const delay =
-            result &&
-            typeof result === "object" &&
-            "nextCheckDelayMs" in result &&
-            typeof result.nextCheckDelayMs === "number" &&
-            result.nextCheckDelayMs > 30_000
-              ? result.nextCheckDelayMs
-              : 0;
-          state.scheduledRefreshNextAllowedAt = delay > 0 ? nowMs + delay : 0;
-        }
-      } catch (error) {
-        state.scheduledRefreshNextAllowedAt = 0;
-        console.error(
-          "[scheduled-refresh] sweep failed; schedules will retry on the next sweep.",
-          safeErrorMeta(error),
-        );
+        await recordWorkerTick("scheduled-refresh", async ({ markFailed }) => {
+          try {
+            const result = await sweepScheduledRefreshes(db);
+            const nowMs = Date.now();
+            if (
+              isPgListenerConnected() &&
+              result &&
+              typeof result === "object" &&
+              "nextWakeAt" in result
+            ) {
+              const nextWakeAt = result.nextWakeAt;
+              const sleepMs = nextWakeAt
+                ? Math.min(
+                    NOTIFY_SAFETY_CAP_MS,
+                    Math.max(30_000, nextWakeAt.getTime() - nowMs),
+                  )
+                : NOTIFY_SAFETY_CAP_MS;
+              state.scheduledRefreshNextAllowedAt =
+                sleepMs > 30_000 ? nowMs + sleepMs : 0;
+            } else {
+              const delay =
+                result &&
+                typeof result === "object" &&
+                "nextCheckDelayMs" in result &&
+                typeof result.nextCheckDelayMs === "number" &&
+                result.nextCheckDelayMs > 30_000
+                  ? result.nextCheckDelayMs
+                  : 0;
+              state.scheduledRefreshNextAllowedAt =
+                delay > 0 ? nowMs + delay : 0;
+            }
+            recordWorkerNextWake(
+              "scheduled-refresh",
+              state.scheduledRefreshNextAllowedAt || null,
+            );
+          } catch (error) {
+            state.scheduledRefreshNextAllowedAt = 0;
+            recordWorkerNextWake("scheduled-refresh", null);
+            markFailed(error);
+            console.error(
+              "[scheduled-refresh] sweep failed; schedules will retry on the next sweep.",
+              safeErrorMeta(error),
+            );
+          }
+        });
       } finally {
         running = false;
         state.scheduledRefreshActiveTick = undefined;
@@ -88,6 +107,7 @@ export function startScheduledRefreshWorker() {
 export function stopScheduledRefreshWorker(): Promise<void> {
   state.scheduledRefreshShutdown = true;
   state.scheduledRefreshRunNow = undefined;
+  recordWorkerStop("scheduled-refresh");
   if (state.scheduledRefreshWorker) {
     clearInterval(state.scheduledRefreshWorker);
     state.scheduledRefreshWorker = undefined;

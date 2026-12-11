@@ -8,9 +8,11 @@ setup. A documentation change needs no running app, browser or database.
 
 Run all commands from the repository root:
 
-- `npm run check` runs `next typegen`, ESLint with `--max-warnings=0`, and
-  `tsc --noEmit` (works in a fresh checkout without starting the dev server). Fix
-  warning root causes instead of suppressing diagnostics.
+- `npm run check` runs `next typegen`, ESLint with
+  `--max-warnings=0 --cache --cache-location .eslintcache`, and `tsc --noEmit`
+  (incremental `tsconfig.tsbuildinfo`; works in a fresh checkout without
+  starting the dev server). Fix warning root causes instead of suppressing
+  diagnostics.
 - Typed lint can exceed Node's 4 GiB heap; CI scopes
   `NODE_OPTIONS=--max-old-space-size=6144` to `npm run check` only. Scope the same
   override locally if needed and restore the environment afterward.
@@ -33,15 +35,23 @@ database per [test setup](local-development.md#5-run-the-tests); never run
 destructive tests or demo seeds against real program data.
 
 The [CI workflow](../../.github/workflows/docker-build.yml) runs `checks`
-(`npm run check`, `npm run docs:check`, `npm run test:ci`, `npm run test:lint-glob`,
-`npm run test:pr-size`, `npm run test:recovery`, `npm audit`, plus recovery
-rehearsal scope detection), three parallel test shards, `image` (unpacking
-CI-baked Help screenshots via `scripts/unpack-help-assets.mjs`, production Docker
-build, and image/CLI smoke), `image-storage` (layout comparison on packaging
-changes), `recovery-rehearsal` (isolated dual-PostgreSQL recovery rehearsal via
+(caching `.eslintcache` and `tsconfig.tsbuildinfo`, then running
+`npm run check`, SQL migration safety linting via
+[`scripts/check-migrations.mjs`](../../scripts/check-migrations.mjs) on new
+migrations, `npm run docs:check`, `npm run test:ci`, `npm run test:lint-glob`,
+`npm run test:pr-size`, `npm run test:deployment`,
+`python3 scripts/test_image_storage_metrics.py`,
+`python3 -B scripts/test_help_font.py`, `npm run test:recovery`, `npm audit`,
+plus recovery rehearsal scope detection), three parallel test shards, `image`
+(unpacking CI-baked Help screenshots via `scripts/unpack-help-assets.mjs`,
+production Docker build, Trivy scan for fixable `HIGH`/`CRITICAL` OS CVEs, and
+image/CLI smoke), `image-storage` (layout comparison on packaging changes),
+`recovery-rehearsal` (isolated dual-PostgreSQL recovery rehearsal via
 [recovery-rehearsal.yml](../../.github/workflows/recovery-rehearsal.yml) on PRs
-touching schema or recovery paths), and the required `verify` gate. Always cite
-the current revision's CI run rather than historical test totals.
+touching schema or recovery paths), the required `verify` gate, and `publish`
+on `main` (promoting the verified image artifact, attaching a SLSA build
+provenance attestation, and warming the GHCR BuildKit cache). Always cite the
+current revision's CI run rather than historical test totals.
 
 ## CI capacity and queue discipline
 
@@ -121,24 +131,37 @@ main-branch runs, manual campaigns and other repos share the same pool.
   and `vite` pinned to a patched release) without disabling lint rules or audit
   checks. Run `npm run test:lint-glob` and `npm audit` when changing lint or test
   toolchain dependencies, and remove scoped overrides once upstream ships clean chains.
-- **Docker cache & promotion:** `image` imports GHA cache (`cache-from: type=gha`)
-  without exporting cache, because unbounded BuildKit cache export previously
-  stalled jobs before smoke checks. `main` runs save the smoke-tested image as a
-  one-day artifact and promote it by verified image ID without rebuilding.
-  Because `verify` depends on conditional `recovery-rehearsal` (skipped on `main`),
+- **Docker cache & promotion:** `image` imports cache read-only from GHCR
+  (`type=registry,ref=ghcr.io/<repo>:buildcache`) and GHA (`type=gha`) without
+  exporting cache on the required build path, because unbounded BuildKit cache
+  export previously stalled jobs before smoke checks. Before running
+  `scripts/smoke-image.sh`, `image` scans the built container with Trivy
+  (`aquasecurity/trivy-action`) and fails on fixable `HIGH`/`CRITICAL` OS CVEs.
+  `main` runs save the smoke-tested image as a one-day artifact; `publish`
+  promotes it by verified image ID without rebuilding, pushes a SLSA build
+  provenance attestation (`actions/attest-build-provenance`,
+  `push-to-registry: true`) for the published digest, and then runs a
+  best-effort (`continue-on-error: true`) BuildKit cache-warming step exporting
+  `--target runtime-files` to `ghcr.io/<repo>:buildcache` (`mode=max`). Because
+  `verify` depends on conditional `recovery-rehearsal` (skipped on `main`),
   `publish` gates explicitly with `always() && !cancelled()` plus `verify` and
   `image` success (and `main` `push`/`workflow_dispatch`) instead of relying on
   GitHub Actions' implicit transitive `success()` check.
-- **Runtime packaging & CLI smoke:** [Dockerfile](../../Dockerfile) prunes
-  production dependencies after build and [assemble-runtime.mjs](../../scripts/assemble-runtime.mjs)
-  stages disjoint, deduplicated dependency and application trees (pruning
-  build/Studio/pglite/non-PostgreSQL `node_modules` bloat and automatically
-  bundling the complete `admin:create`, `identity:reconcile`, and `recovery` CLI
-  source graphs from `scripts/runtime-cli-graph.mjs` into three runner layers).
-  Image smoke verifies all three CLIs in addition to web boot. Packaging changes
-  trigger `image-storage`, which audits baseline vs. candidate `/app`
-  inventories (allowing only pruned `node_modules/` bloat removals), runtime
-  configuration, and two-release layer-growth proxies. See
+- **Runtime packaging & CLI smoke:** [Dockerfile](../../Dockerfile) installs
+  production dependencies in a parallel `prod-deps` stage with BuildKit cache
+  mounts (avoiding serial post-build `npm prune`) and runs
+  [assemble-runtime.mjs](../../scripts/assemble-runtime.mjs) with
+  `--app-root /app` to stage disjoint, deduplicated dependency and application
+  trees — pruning build/Studio/pglite/non-PostgreSQL `node_modules` bloat and
+  automatically bundling the complete `admin:create`, `identity:reconcile`, and
+  `recovery` CLI source graphs from `scripts/runtime-cli-graph.mjs` into three
+  runner layers without manual per-file `COPY` lists.
+  `npm run test:deployment` guards those CLI graphs (production-only packages
+  and database-only environment contracts), and image smoke verifies all three
+  CLIs in addition to web boot. Packaging changes trigger `image-storage`, which
+  audits baseline vs. candidate `/app` inventories (allowing only pruned
+  `node_modules/` bloat removals), runtime configuration, and two-release
+  layer-growth proxies. See
   [local packaging checks](local-development.md#runtime-packaging-checks).
 
 ## Verify and document a UI change

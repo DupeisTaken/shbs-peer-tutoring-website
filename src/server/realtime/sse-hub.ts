@@ -1,5 +1,9 @@
 import { registerSseStream } from "~/server/shutdown";
 import {
+  recordSseRejection,
+  setSseActiveStreams,
+} from "~/server/observability/metrics";
+import {
   subscribeNotifyChannel,
   subscribePgReconnect,
 } from "./notify-bus";
@@ -15,10 +19,23 @@ export type SseClientHandle = {
   close: () => void;
 };
 
+export interface SseHubStats {
+  activeStreams: number;
+  activeUsers: number;
+  maxGlobalStreams: number;
+  maxStreamsPerUser: number;
+  rejections: {
+    globalCap: number;
+    userCap: number;
+  };
+}
+
 type SseHubState = typeof globalThis & {
   shbsSseWired?: boolean;
   shbsSseStreamsByUser?: Map<string, Set<SseClientHandle>>;
   shbsSseTotalStreams?: number;
+  shbsSseGlobalCapRejections?: number;
+  shbsSseUserCapRejections?: number;
   shbsSseChangeTimer?: ReturnType<typeof setTimeout>;
   shbsSsePendingModels?: Set<string>;
 };
@@ -106,6 +123,20 @@ export function getActiveSseStreamCount(): number {
   return getHubState().shbsSseTotalStreams ?? 0;
 }
 
+export function getSseStats(): SseHubStats {
+  const s = getHubState();
+  return {
+    activeStreams: s.shbsSseTotalStreams ?? 0,
+    activeUsers: s.shbsSseStreamsByUser?.size ?? 0,
+    maxGlobalStreams: SSE_MAX_GLOBAL_STREAMS,
+    maxStreamsPerUser: SSE_MAX_STREAMS_PER_USER,
+    rejections: {
+      globalCap: s.shbsSseGlobalCapRejections ?? 0,
+      userCap: s.shbsSseUserCapRejections ?? 0,
+    },
+  };
+}
+
 /**
  * Admit a new SSE client under per-user and global concurrency caps and register
  * its AbortController with graceful shutdown. Returns null when over capacity.
@@ -118,10 +149,14 @@ export function admitSseClient(
   const map = getUserMap();
   const total = s.shbsSseTotalStreams ?? 0;
   const userSet = map.get(handle.userId);
-  if (
-    total >= SSE_MAX_GLOBAL_STREAMS ||
-    (userSet && userSet.size >= SSE_MAX_STREAMS_PER_USER)
-  ) {
+  if (total >= SSE_MAX_GLOBAL_STREAMS) {
+    s.shbsSseGlobalCapRejections = (s.shbsSseGlobalCapRejections ?? 0) + 1;
+    recordSseRejection("global_cap");
+    return null;
+  }
+  if (userSet && userSet.size >= SSE_MAX_STREAMS_PER_USER) {
+    s.shbsSseUserCapRejections = (s.shbsSseUserCapRejections ?? 0) + 1;
+    recordSseRejection("user_cap");
     return null;
   }
 
@@ -132,6 +167,7 @@ export function admitSseClient(
   }
   set.add(handle);
   s.shbsSseTotalStreams = total + 1;
+  setSseActiveStreams(s.shbsSseTotalStreams);
   const unregisterShutdown = registerSseStream(handle.controller);
 
   let released = false;
@@ -143,6 +179,7 @@ export function admitSseClient(
     if (currentSet?.delete(handle)) {
       if (currentSet.size === 0) map.delete(handle.userId);
       s.shbsSseTotalStreams = Math.max(0, (s.shbsSseTotalStreams ?? 1) - 1);
+      setSseActiveStreams(s.shbsSseTotalStreams);
     }
   };
 }
@@ -156,5 +193,8 @@ export function resetSseHubForTest(): void {
   s.shbsSsePendingModels?.clear();
   s.shbsSseStreamsByUser?.clear();
   s.shbsSseTotalStreams = 0;
+  s.shbsSseGlobalCapRejections = 0;
+  s.shbsSseUserCapRejections = 0;
   s.shbsSseWired = false;
+  setSseActiveStreams(0);
 }

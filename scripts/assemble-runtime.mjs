@@ -12,6 +12,7 @@ import {
   symlinkSync,
   utimesSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { regularRuntimeSource, requiredOperatorGraph } from "./runtime-cli-graph.mjs";
@@ -465,6 +466,44 @@ function materialize(entries, destination) {
   }
 }
 
+function operatorEntriesFor(operatorRoot) {
+  // Load graph inspection lazily so 3-argument assembly runs never load TypeScript.
+  const require = createRequire(import.meta.url);
+  const { regularRuntimeSource, requiredOperatorFiles } = require(
+    "./runtime-cli-graph.mjs",
+  );
+  const required = requiredOperatorFiles(operatorRoot);
+  const entries = new Map();
+  const files = [...required]
+    .filter((file) => !file.startsWith("generated/"))
+    .sort();
+  for (const file of files) {
+    if (file === "node_modules" || file.startsWith("node_modules/"))
+      throw new Error(
+        `Operator file must not overlap with node_modules: ${file}`,
+      );
+    const source = regularRuntimeSource(operatorRoot, file);
+    const parts = file.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      const relativeDir = path.join(...parts.slice(0, depth));
+      if (!entries.has(relativeDir)) {
+        const dirSource = path.join(operatorRoot, ...parts.slice(0, depth));
+        entries.set(relativeDir, {
+          source: dirSource,
+          metadata: lstatSync(dirSource),
+          type: "directory",
+        });
+      }
+    }
+    entries.set(path.join(...parts), {
+      source,
+      metadata: lstatSync(source),
+      type: "file",
+    });
+  }
+  return entries;
+}
+
 /** Assemble fresh disjoint trees; production dependencies win file collisions.
  * When `options.appRoot` is provided, performs consolidated production staging:
  * - Prunes dev/studio/build/non-Postgres bloat from `node_modules` while keeping
@@ -489,10 +528,20 @@ export function assembleRuntime(
     realpathSync(path.dirname(output)),
     path.basename(output),
   );
+  let operatorRoot = null;
+  if (options?.includeOperatorCli !== undefined) {
+    if (
+      typeof options.includeOperatorCli !== "string" ||
+      options.includeOperatorCli.length === 0
+    )
+      throw new Error("Operator CLI root must be a non-empty directory path");
+    operatorRoot = sourceDirectory(options.includeOperatorCli);
+  }
   if (
     overlaps(standalone, productionModules) ||
     overlaps(standalone, physicalOutput) ||
     overlaps(productionModules, physicalOutput) ||
+    (operatorRoot !== null && overlaps(operatorRoot, physicalOutput)) ||
     (appRoot && overlaps(appRoot, physicalOutput))
   )
     throw new Error("Source and output trees must not overlap");
@@ -513,7 +562,7 @@ export function assembleRuntime(
       app.set(relative, entry);
     }
   }
-
+  let finalApp = app;
   let dependencies;
   let selectedPackages = null;
   if (appRoot) {
@@ -554,46 +603,66 @@ export function assembleRuntime(
       addFileEntry(app, appRoot, file);
     }
   } else {
+    if (operatorRoot !== null) {
+      finalApp = overlay(app, operatorEntriesFor(operatorRoot));
+    }
     dependencies = overlay(tracedModules, inventory(productionModules));
   }
-
   mkdirSync(output);
   const appPath = path.join(output, "app");
   const dependenciesPath = path.join(output, "dependencies", "node_modules");
   mkdirSync(path.dirname(dependenciesPath));
-  materialize(app, appPath);
+  materialize(finalApp, appPath);
   materialize(dependencies, dependenciesPath);
   return { appPath, dependenciesPath, selectedPackages };
+}
+
+function parseCliArgs(argv) {
+  const positional = [];
+  const options = {};
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--app-root") {
+      const value = argv[++i];
+      if (!value || options.appRoot || options.includeOperatorCli) return null;
+      options.appRoot = value;
+    } else if (arg === "--include-operator-cli") {
+      const value = argv[++i];
+      if (!value || options.appRoot || options.includeOperatorCli) return null;
+      options.includeOperatorCli = value;
+    } else if (arg.startsWith("--")) {
+      return null;
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (positional.length !== 3) return null;
+  return {
+    standalonePath: positional[0],
+    productionModulesPath: positional[1],
+    outputPath: positional[2],
+    options,
+  };
 }
 
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
 ) {
-  const args = process.argv.slice(2);
-  let appRoot;
-  const positional = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--app-root") {
-      appRoot = args[++i];
-      if (!appRoot) {
-        positional.length = 0;
-        break;
-      }
-    } else {
-      positional.push(args[i]);
-    }
-  }
-  if (positional.length !== 3) {
+  const parsed = parseCliArgs(process.argv.slice(2));
+  if (!parsed) {
     console.error(
-      "Usage: node scripts/assemble-runtime.mjs STANDALONE PRODUCTION_NODE_MODULES FRESH_OUTPUT [--app-root APP_ROOT]",
+      "Usage: node scripts/assemble-runtime.mjs STANDALONE PRODUCTION_NODE_MODULES FRESH_OUTPUT [--app-root APP_ROOT | --include-operator-cli REPO_ROOT]",
     );
     process.exitCode = 64;
   } else {
     try {
-      assembleRuntime(positional[0], positional[1], positional[2], {
-        ...(appRoot ? { appRoot } : {}),
-      });
+      assembleRuntime(
+        parsed.standalonePath,
+        parsed.productionModulesPath,
+        parsed.outputPath,
+        parsed.options,
+      );
     } catch (error) {
       console.error(`Runtime assembly failed: ${error.message}`);
       process.exitCode = 1;

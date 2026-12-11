@@ -1,39 +1,51 @@
 # syntax=docker/dockerfile:1
 
 ############################
-# 1. Install dependencies
+# 1. Shared build base
 ############################
-FROM node:22-alpine AS deps
+FROM node:22-alpine AS base
 WORKDIR /app
 # openssl + libc6-compat are needed by Prisma's engines on Alpine.
 RUN apk add --no-cache libc6-compat openssl
+
+############################
+# 2. Install dependencies
+############################
+FROM base AS deps
 # .npmrc carries legacy-peer-deps=true (next-auth v5 ⇄ nodemailer optional-peer clash), so
-# `npm ci` needs it to resolve. Schema is needed because `postinstall` runs `prisma generate`.
+# `npm ci` needs it to resolve. Skip root `postinstall` (`prisma generate`) so schema edits
+# do not invalidate dependency layers, and fetch Prisma's schema-engine binary explicitly.
 COPY package.json package-lock.json .npmrc ./
 # The development-only Next lint override is a local package required by npm ci.
 COPY tools/next-lint-glob ./tools/next-lint-glob
-COPY prisma ./prisma
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts \
+    && node node_modules/@prisma/engines/scripts/postinstall.js \
+    && node node_modules/esbuild/install.js
+
+# Parallel production-only dependency install (avoids serial `npm prune` after build).
+FROM base AS prod-deps
+COPY package.json package-lock.json .npmrc ./
+COPY tools/next-lint-glob ./tools/next-lint-glob
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --ignore-scripts \
+    && node node_modules/@prisma/engines/scripts/postinstall.js \
+    && node node_modules/esbuild/install.js
 
 ############################
-# 2. Build
+# 3. Build
 ############################
-FROM node:22-alpine AS build
-WORKDIR /app
-RUN apk add --no-cache libc6-compat openssl
+FROM base AS build
 COPY --from=deps /app/node_modules ./node_modules
+# Generate Prisma client once; cached unless schema, config, or dependencies change.
+COPY prisma ./prisma
+COPY prisma.config.ts package.json tsconfig.json ./
+COPY src/server/database-url.ts ./src/server/database-url.ts
+RUN npx prisma generate
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 # Env is validated at runtime, not build time. Branding is read by the running server.
 # Never pass production secrets or branding as build arguments.
 ENV SKIP_ENV_VALIDATION=1
-RUN npx prisma generate
-RUN npm run build
-
-# Keep build-generated Prisma configuration caches as well as the complete
-# production graph. Pruning from deps loses files created during generation.
-FROM build AS runtime-deps
-RUN npm prune --omit=dev --ignore-scripts
+RUN --mount=type=cache,target=/app/.next/cache npm run build
 
 # Assemble two disjoint, deduplicated runtime trees before creating final image
 # layers:
@@ -48,11 +60,11 @@ RUN npm prune --omit=dev --ignore-scripts
 # Staging everything here eliminates 120+ intermediate COPY layers and prevents
 # overlapping runner layers from storing duplicate bytes across retained releases.
 FROM build AS runtime-files
-COPY --from=runtime-deps /app/node_modules /runtime-production/node_modules
+COPY --from=prod-deps /app/node_modules /runtime-production/node_modules
 RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --app-root /app
 
 ############################
-# 3. Runtime (slim, non-root)
+# 4. Runtime (slim, non-root)
 ############################
 FROM node:22-alpine AS runner
 WORKDIR /app

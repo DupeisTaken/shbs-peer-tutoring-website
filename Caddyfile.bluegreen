@@ -1,0 +1,88 @@
+# Blue/green Caddyfile for zero-downtime single-VPS cutovers.
+# Mounted at /etc/caddy/Caddyfile by docker-compose.bluegreen.yml alongside the
+# host-persisted upstream directory ./.caddy-state:/etc/caddy/state:ro.
+#
+# scripts/deploy.sh atomically writes ./.caddy-state/upstream.caddy and reloads
+# Caddy so both live cutovers and container restarts / VPS reboots preserve the
+# active upstream slot (app-blue:3000 or app-green:3000).
+
+(browser_security_headers) {
+	# Apply at the public boundary after upstream headers, including redirects.
+	# Only this hostname opts into HSTS; do not includeSubDomains or preload.
+	header {
+		defer
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		?Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		?Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()"
+		?Cross-Origin-Opener-Policy "same-origin"
+		?Cross-Origin-Resource-Policy "same-origin"
+		?X-Permitted-Cross-Domain-Policies "none"
+		?Origin-Agent-Cluster "?1"
+		# Dynamic HTML responses carry per-request nonce CSP from Next.js proxy;
+		# this fallback strictly enforces CSP on static assets, 404s, and upstream errors.
+		?Content-Security-Policy "default-src 'self'; script-src 'self' https://o.alicdn.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+		-X-Powered-By
+		-Server
+	}
+}
+
+(proxy_common) {
+	lb_try_duration 3s
+	lb_try_interval 250ms
+	fail_duration 10s
+	health_uri /api/trpc/health
+	health_interval 2s
+	health_timeout 2s
+	# Single public proxy: overwrite, never append a client-supplied identity.
+	header_up X-Signup-Client-IP {remote_host}
+	header_up X-Real-IP {remote_host}
+	header_up X-Forwarded-For {remote_host}
+}
+
+{$DOMAIN} {
+	import browser_security_headers
+	encode zstd gzip
+	# Ensure immutable static assets retain long-lived browser caching if upstream omits Cache-Control.
+	@immutable_static path /_next/static/* /report-assets/* /fonts/*
+	header @immutable_static {
+		defer
+		?Cache-Control "public, max-age=31536000, immutable"
+	}
+	request_body {
+		max_size 10MB
+	}
+	handle /api/internal {
+		respond 404
+	}
+	handle /api/internal/* {
+		respond 404
+	}
+	handle {
+		import /etc/caddy/state/upstream.caddy
+	}
+	# Optional redacted access log template: if enabling HTTP access logs, always strip
+	# capability query strings and sensitive token/calendar routes before persisting logs.
+	# log {
+	# 	output file /data/access.log
+	# 	format filter {
+	# 		wrap json
+	# 		fields {
+	# 			request>uri query {
+	# 				replace token REDACTED
+	# 				replace callbackUrl REDACTED
+	# 			}
+	# 			request>uri path_regexp /reports/service-hours/.* /reports/service-hours/REDACTED
+	# 			request>headers>Cookie delete
+	# 			request>headers>Authorization delete
+	# 		}
+	# 	}
+	# }
+	# Deferred response headers do not run when an upstream connection fails.
+	# Reuse the policy on that error path without exposing internal error details.
+	handle_errors {
+		import browser_security_headers
+		respond "" {err.status_code}
+	}
+}

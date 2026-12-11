@@ -80,6 +80,15 @@ function runtimeSourceCopies(dockerfile = readFileSync(path.join(root, "Dockerfi
     for (const baseAsset of ["generated", "prisma", "prisma.config.ts", "public", ".next/static", "entrypoint.sh"]) {
       direct.push({ source: baseAsset, target: baseAsset });
     }
+  } else if (
+    /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --include-operator-cli \/app\s*$/m.test(
+      prepared,
+    )
+  ) {
+    for (const file of requiredOperatorFiles(root)) {
+      if (file.startsWith("generated/")) continue;
+      direct.push({ source: file, target: file });
+    }
   }
   for (const line of prepared.split(/\r?\n/)) {
     const copy = /^COPY --from=build \/app\/(\S+) \/runtime-output\/app\/(\S+)\s*$/.exec(line);
@@ -190,6 +199,7 @@ test("runner stage stays consolidated to 3 layers with zero duplicate overlays",
     `Expected exactly 3 runner filesystem layers (OS setup, dependencies, consolidated app), got ${layerCommands.length}`,
   );
   assert.ok(!runner.includes("/app/src/server/history-row-ownership.ts"));
+  assert.doesNotMatch(runner, /^COPY\s+--from=build\b[^\r\n]*\/app\/(?:src|scripts)\//m);
   assert.ok(!runner.includes("chmod +x ./entrypoint.sh"));
   const prepared = dockerfile.split(/^FROM .+ AS runtime-files\s*$/m)[1]?.split(/^FROM /m)[0] ?? "";
   const preparedLayerCommands = prepared
@@ -505,6 +515,9 @@ test("production Compose enforces bounded log rotation and least-privilege servi
   assert.match(dbCmd, /max_wal_size=256MB/, "db must bound WAL growth for 40 GiB hosts");
   assert.match(dbCmd, /wal_compression=pglz/, "db must enable WAL compression");
   assert.match(dbCmd, /autovacuum_vacuum_scale_factor=0\.05/, "db must reclaim dead tuples promptly");
+  assert.match(dbCmd, /shared_preload_libraries=pg_stat_statements/, "db must enable pg_stat_statements");
+  assert.match(dbCmd, /log_min_duration_statement=500/, "db must log slow statements");
+  assert.match(dbCmd, /log_lock_waits=on/, "db must log lock waits");
 });
 
 test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and exec server handoff", () => {
@@ -512,7 +525,8 @@ test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and e
   assert.equal(entrypoint.includes("\r"), false, "entrypoint.sh must use LF line endings");
   assert.match(entrypoint, /^#!\/bin\/sh\n/);
   assert.match(entrypoint, /^set -e$/m);
-  assert.match(entrypoint, /^node node_modules\/prisma\/build\/index\.js migrate deploy$/m);
+  assert.match(entrypoint, /SKIP_MIGRATIONS/);
+  assert.match(entrypoint, /^\s*node node_modules\/prisma\/build\/index\.js migrate deploy$/m);
   assert.match(entrypoint, /^exec node server\.js\s*$/m);
 });
 
@@ -719,4 +733,11 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     caddy,
     /(?:header_up|header_down) (?:[+-]?Cookie|[+-]?Set-Cookie)|tls internal/,
   );
+  assert.match(
+    caddy,
+    /handle\s+\/api\/internal\/\*\s*\{[^}]*respond\s+(?:""\s+)?404\b/s,
+    "Caddyfile must block /api/internal/* at the public edge with 404",
+  );
+  assert.match(caddy, /\blb_try_duration\b/);
+  assert.match(caddy, /\bhealth_uri\s+\/api\/trpc\/health\b/);
 });

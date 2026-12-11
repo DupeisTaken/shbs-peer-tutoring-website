@@ -3,6 +3,7 @@ const DB_DISCONNECT_GRACE_MS = 5_000;
 
 type ShutdownState = typeof globalThis & {
   shbsShutdownRegistered?: boolean;
+  shbsUnhandledRejectionRegistered?: boolean;
   shbsShuttingDown?: boolean;
   shbsShutdownPromise?: Promise<void>;
   shbsResourcesClosed?: boolean;
@@ -27,6 +28,14 @@ async function closeSharedResources(
   if (process.env.NEXT_RUNTIME === "nodejs") {
     if (shutdownState.shbsResourcesClosed) return;
     shutdownState.shbsResourcesClosed = true;
+    try {
+      const { stopEventLoopMonitor } = await import(
+        "./server/observability/metrics"
+      );
+      stopEventLoopMonitor();
+    } catch {
+      /* Ignore event loop monitor teardown errors during shutdown. */
+    }
     try {
       const { closeTransports } = await import("./server/email/sender");
       closeTransports();
@@ -255,6 +264,15 @@ export async function register() {
     const schoolHoursMod = await import("./server/school-hours-worker");
     schoolHoursMod.startSchoolHoursWorker();
 
+    try {
+      const { startEventLoopMonitor } = await import(
+        "./server/observability/metrics"
+      );
+      startEventLoopMonitor();
+    } catch {
+      /* Ignore optional event loop monitor initialization errors. */
+    }
+
     // Wire cross-instance PostgreSQL LISTEN/NOTIFY fan-out so workers sleep until
     // exact deadlines and multi-replica caches invalidate in <100ms on commit.
     try {
@@ -340,11 +358,36 @@ export async function register() {
         });
       }
       startPgListener();
-    } catch {
+    } catch (error) {
       // Never prevent server startup if optional realtime bus fails to initialize.
+      try {
+        const { extractSafeErrorMeta, logWarn } = await import(
+          "./server/observability/logger"
+        );
+        logWarn("realtime", "init_failed", extractSafeErrorMeta(error));
+      } catch {
+        /* Ignore logging errors during startup. */
+      }
     }
 
     const shutdownState = globalThis as ShutdownState;
+    if (!shutdownState.shbsUnhandledRejectionRegistered) {
+      shutdownState.shbsUnhandledRejectionRegistered = true;
+      try {
+        const { extractSafeErrorMeta, logError } = await import(
+          "./server/observability/logger"
+        );
+        process.on("unhandledRejection", (reason) => {
+          logError(
+            "process",
+            "unhandled_rejection",
+            extractSafeErrorMeta(reason),
+          );
+        });
+      } catch {
+        /* Ignore optional unhandledRejection logger setup failure. */
+      }
+    }
     if (!shutdownState.shbsShutdownRegistered) {
       shutdownState.shbsShutdownRegistered = true;
       // Use `process.on` rather than `process.once` so a duplicate signal arriving

@@ -1,0 +1,77 @@
+# Zero-downtime blue/green deployment overlay for single-VPS cutovers.
+# Used together with docker-compose.yml by scripts/deploy.sh:
+#   docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml ...
+#
+# Both slots run with SKIP_MIGRATIONS=1 because scripts/deploy.sh applies Prisma
+# migrations in a dedicated pre-cutover one-shot container before starting the
+# inactive slot. Caddy mounts Caddyfile.bluegreen and ./.caddy-state:/etc/caddy/state:ro
+# so both live reloads and container restarts / VPS reboots preserve the active slot.
+
+x-app-slot: &app-slot
+  image: ${APP_IMAGE:-ghcr.io/OWNER/shbs-peer-tutoring-website:latest}
+  env_file:
+    - .env
+  environment:
+    NODE_ENV: production
+    # Let src/instrumentation.ts drain background workers and close DB/SMTP pools
+    # on SIGTERM/SIGINT before exiting inside the 20s stop_grace_period.
+    NEXT_MANUAL_SIG_HANDLE: "1"
+    # Migrations are applied in a one-shot pre-cutover container by scripts/deploy.sh.
+    SKIP_MIGRATIONS: "1"
+    # App talks to the db service over the internal network.
+    DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    # Behind Caddy's TLS-terminating proxy.
+    AUTH_TRUST_HOST: "true"
+    SIGNUP_TRUST_PROXY: "true"
+    AUTH_URL: https://${DOMAIN}
+  expose:
+    - "3000" # internal only — NOT published to the host
+  healthcheck:
+    test:
+      [
+        "CMD",
+        "node",
+        "-e",
+        "fetch('http://127.0.0.1:3000/api/trpc/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+      ]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+  depends_on:
+    db:
+      condition: service_healthy
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+  stop_grace_period: 20s
+  restart: unless-stopped
+
+services:
+  app:
+    profiles:
+      - legacy-single-slot
+
+  app-blue:
+    <<: *app-slot
+    image: ${APP_BLUE_IMAGE:-${APP_IMAGE:-ghcr.io/OWNER/shbs-peer-tutoring-website:latest}}
+
+  app-green:
+    <<: *app-slot
+    image: ${APP_GREEN_IMAGE:-${APP_IMAGE:-ghcr.io/OWNER/shbs-peer-tutoring-website:latest}}
+
+  caddy:
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile.bluegreen:/etc/caddy/Caddyfile:ro
+      - ./.caddy-state:/etc/caddy/state:ro
+      - caddy-data:/data # certificates / ACME state
+      - caddy-config:/config
+    depends_on: !reset []

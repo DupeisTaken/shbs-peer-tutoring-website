@@ -1,6 +1,11 @@
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { isHealthProbeRequest } from "~/server/health-probe";
+import { logWarn } from "./observability/logger";
+import {
+  recordIngressRejection,
+  setIngressInFlight,
+} from "./observability/metrics";
 import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "./shutdown";
 import {
@@ -84,13 +89,80 @@ const SESSION_COOKIE_RE =
   /(?:^|;\s*)(?:__Secure-)?authjs\.session-token(?:\.\d+)?=/;
 const AUTH_IN_FLIGHT_MAX = 32;
 const PUBLIC_IN_FLIGHT_MAX = 32;
-let authInFlight = 0;
-let publicInFlight = 0;
+const SATURATION_WARN_INTERVAL_MS = 10_000;
+
+export interface IngressStats {
+  authInFlight: number;
+  authMax: number;
+  publicInFlight: number;
+  publicMax: number;
+  rejections: {
+    auth: number;
+    public: number;
+    other: number;
+  };
+}
+
+type IngressState = typeof globalThis & {
+  shbsIngressAuthInFlight?: number;
+  shbsIngressPublicInFlight?: number;
+  shbsIngressAuthRejections?: number;
+  shbsIngressPublicRejections?: number;
+  shbsIngressOtherRejections?: number;
+  shbsIngressLastSatWarnAt?: number;
+};
+
+function getIngressState(): IngressState {
+  return globalThis;
+}
+
+export function getIngressStats(): IngressStats {
+  const s = getIngressState();
+  return {
+    authInFlight: s.shbsIngressAuthInFlight ?? 0,
+    authMax: AUTH_IN_FLIGHT_MAX,
+    publicInFlight: s.shbsIngressPublicInFlight ?? 0,
+    publicMax: PUBLIC_IN_FLIGHT_MAX,
+    rejections: {
+      auth: s.shbsIngressAuthRejections ?? 0,
+      public: s.shbsIngressPublicRejections ?? 0,
+      other: s.shbsIngressOtherRejections ?? 0,
+    },
+  };
+}
+
 export async function signupIngress(
   req: Request,
   handle: (request: Request) => Promise<Response>,
 ): Promise<Response> {
-  const reject = (status: number, message: string, retry = 60) => {
+  const s = getIngressState();
+  const reject = (
+    status: number,
+    message: string,
+    retry = 60,
+    pool: "auth" | "public" | "unknown" = "unknown",
+  ) => {
+    recordIngressRejection(pool, status);
+    if (pool === "auth") {
+      s.shbsIngressAuthRejections = (s.shbsIngressAuthRejections ?? 0) + 1;
+    } else if (pool === "public") {
+      s.shbsIngressPublicRejections = (s.shbsIngressPublicRejections ?? 0) + 1;
+    } else {
+      s.shbsIngressOtherRejections = (s.shbsIngressOtherRejections ?? 0) + 1;
+    }
+    if (status === 429) {
+      const now = Date.now();
+      if (now - (s.shbsIngressLastSatWarnAt ?? 0) >= SATURATION_WARN_INTERVAL_MS) {
+        s.shbsIngressLastSatWarnAt = now;
+        logWarn("ingress", "rate_limited", {
+          pool,
+          status,
+          retryAfterSeconds: retry,
+          authInFlight: s.shbsIngressAuthInFlight ?? 0,
+          publicInFlight: s.shbsIngressPublicInFlight ?? 0,
+        });
+      }
+    }
     // Match tRPC's SuperJSON error envelope so browser clients retain translated codes.
     const error = { error: { json: { message, code: status === 429 ? -32029 : -32600,
       data: { code: status === 429 ? "TOO_MANY_REQUESTS" : "BAD_REQUEST", httpStatus: status, retryAfterSeconds: retry } } } };
@@ -127,14 +199,17 @@ export async function signupIngress(
       req.headers.get("cookie") ?? "",
     );
     const publicRequest = lanes.some(Boolean) || !hasSessionCookie;
+    const pool = publicRequest ? "public" : "auth";
     if (publicRequest) {
-      if (publicInFlight >= PUBLIC_IN_FLIGHT_MAX)
-        return reject(429, "SIGNUP_RETRY", 5);
-      publicInFlight++;
+      if ((s.shbsIngressPublicInFlight ?? 0) >= PUBLIC_IN_FLIGHT_MAX)
+        return reject(429, "SIGNUP_RETRY", 5, "public");
+      s.shbsIngressPublicInFlight = (s.shbsIngressPublicInFlight ?? 0) + 1;
+      setIngressInFlight("public", s.shbsIngressPublicInFlight);
     } else {
-      if (authInFlight >= AUTH_IN_FLIGHT_MAX)
-        return reject(429, "SIGNUP_RETRY", 5);
-      authInFlight++;
+      if ((s.shbsIngressAuthInFlight ?? 0) >= AUTH_IN_FLIGHT_MAX)
+        return reject(429, "SIGNUP_RETRY", 5, "auth");
+      s.shbsIngressAuthInFlight = (s.shbsIngressAuthInFlight ?? 0) + 1;
+      setIngressInFlight("auth", s.shbsIngressAuthInFlight);
     }
     try {
       // Count every public operation, including malformed JSON/input, and mixed batches.
@@ -158,6 +233,7 @@ export async function signupIngress(
             429,
             "SIGNUP_RETRY",
             Math.max(1, Math.ceil(ipLimit.retryAfterMs / 1000)),
+            pool,
           );
         }
         const globalLimit = rateLimit("trpc-unauth:global", {
@@ -169,22 +245,23 @@ export async function signupIngress(
             429,
             "SIGNUP_RETRY",
             Math.max(1, Math.ceil(globalLimit.retryAfterMs / 1000)),
+            pool,
           );
         }
       }
       // Record-transfer accepts 5 MiB plus JSON escaping/base64 overhead.
       const maxBytes = publicRequest ? 32_768 : 32 * 1_048_576;
       if (Number(req.headers.get("content-length")) > maxBytes)
-        return reject(413, "Request too large");
+        return reject(413, "Request too large", 60, pool);
       let guarded = req;
       if (req.body) {
         const bodyResult = await readBoundedRequestBody(req, { maxBytes });
         if (bodyResult.status === "too_large")
-          return reject(413, "Request too large");
+          return reject(413, "Request too large", 60, pool);
         if (bodyResult.status === "timeout")
-          return reject(408, "Request timed out");
+          return reject(408, "Request timed out", 60, pool);
         if (bodyResult.status === "invalid")
-          return reject(400, "Invalid request body");
+          return reject(400, "Invalid request body", 60, pool);
         // Next can proxy its Request; Undici's copy constructor reads private state
         // through that proxy and fails. Rebuild from the public HTTP properties.
         guarded = new Request(req.url, {
@@ -198,12 +275,24 @@ export async function signupIngress(
     } catch (error) {
       const cause: unknown = error instanceof Error ? error.cause : null;
       if (cause instanceof SignupRetry)
-        return reject(429, "SIGNUP_RETRY", cause.retryAfterSeconds);
-      if (error instanceof URIError) return reject(400, "Invalid path");
+        return reject(429, "SIGNUP_RETRY", cause.retryAfterSeconds, pool);
+      if (error instanceof URIError)
+        return reject(400, "Invalid path", 60, pool);
       throw error;
     } finally {
-      if (publicRequest) publicInFlight--;
-      else authInFlight--;
+      if (publicRequest) {
+        s.shbsIngressPublicInFlight = Math.max(
+          0,
+          (s.shbsIngressPublicInFlight ?? 1) - 1,
+        );
+        setIngressInFlight("public", s.shbsIngressPublicInFlight);
+      } else {
+        s.shbsIngressAuthInFlight = Math.max(
+          0,
+          (s.shbsIngressAuthInFlight ?? 1) - 1,
+        );
+        setIngressInFlight("auth", s.shbsIngressAuthInFlight);
+      }
     }
   });
 }

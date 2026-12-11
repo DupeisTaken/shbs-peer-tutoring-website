@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Pool } from "pg";
 import type { PrismaClient } from "../../generated/prisma";
+import {
+  getDbPoolMetrics,
+  resetObservabilityForTest,
+} from "./observability/metrics";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
+  prismaPool: Pool | undefined;
   prismaDatabaseUrl: string | undefined;
 };
 
@@ -12,16 +18,24 @@ const ISOLATED_TEST_URL =
 beforeEach(() => {
   vi.resetModules();
   globalForPrisma.prisma = undefined;
+  globalForPrisma.prismaPool = undefined;
   globalForPrisma.prismaDatabaseUrl = undefined;
+  resetObservabilityForTest();
 });
 
 afterEach(async () => {
   const cached = globalForPrisma.prisma;
+  const cachedPool = globalForPrisma.prismaPool;
   globalForPrisma.prisma = undefined;
+  globalForPrisma.prismaPool = undefined;
   globalForPrisma.prismaDatabaseUrl = undefined;
   if (cached) {
     await cached.$disconnect();
   }
+  if (cachedPool && !cachedPool.ended) {
+    await cachedPool.end().catch(() => undefined);
+  }
+  resetObservabilityForTest();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.resetModules();
@@ -95,8 +109,11 @@ describe("db PrismaClient singleton caching", () => {
     vi.stubEnv("DATABASE_URL", ISOLATED_TEST_URL);
 
     const adapterCalls: Array<{
-      poolConfig: Record<string, unknown>;
-      options: { onPoolError?: (error: unknown) => void };
+      poolOrConfig: Pool | Record<string, unknown>;
+      options: {
+        disposeExternalPool?: boolean;
+        onPoolError?: (error: unknown) => void;
+      };
     }> = [];
     const errorSpy = vi
       .spyOn(console, "error")
@@ -105,10 +122,13 @@ describe("db PrismaClient singleton caching", () => {
     vi.doMock("@prisma/adapter-pg", () => ({
       PrismaPg: class MockPrismaPg {
         constructor(
-          poolConfig: Record<string, unknown>,
-          options: { onPoolError?: (error: unknown) => void },
+          poolOrConfig: Pool | Record<string, unknown>,
+          options: {
+            disposeExternalPool?: boolean;
+            onPoolError?: (error: unknown) => void;
+          },
         ) {
-          adapterCalls.push({ poolConfig, options });
+          adapterCalls.push({ poolOrConfig, options });
         }
       },
     }));
@@ -121,7 +141,10 @@ describe("db PrismaClient singleton caching", () => {
     try {
       await import("./db");
       expect(adapterCalls).toHaveLength(1);
-      expect(adapterCalls[0]?.poolConfig).toMatchObject({
+      const passed = adapterCalls[0]?.poolOrConfig;
+      expect(passed).toBeInstanceOf(Pool);
+      const poolOptions = passed instanceof Pool ? passed.options : passed;
+      expect(poolOptions).toMatchObject({
         max: 20,
         connectionTimeoutMillis: 10_000,
         idleTimeoutMillis: 30_000,
@@ -130,6 +153,7 @@ describe("db PrismaClient singleton caching", () => {
         idle_in_transaction_session_timeout: 30_000,
         application_name: "shbs-web",
       });
+      expect(adapterCalls[0]?.options.disposeExternalPool).toBe(true);
       const onPoolError = adapterCalls[0]?.options.onPoolError;
       expect(onPoolError).toBeTypeOf("function");
 
@@ -146,6 +170,11 @@ describe("db PrismaClient singleton caching", () => {
       expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(
         "super-secret-password",
       );
+      expect(getDbPoolMetrics()).toMatchObject({
+        configured: true,
+        max: 20,
+        errorsTotal: 1,
+      });
     } finally {
       vi.doUnmock("@prisma/adapter-pg");
       vi.doUnmock("../../generated/prisma");
