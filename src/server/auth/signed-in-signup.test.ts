@@ -3,8 +3,11 @@ import { signedInSurveyAnswersInput } from "~/lib/student-signup";
 import { signedInCrewApplicationInput } from "~/server/crew/signup";
 import {
   canonicalAccountDisplayName,
+  resolveSignedInAccountPrefills,
   resolveSignedInSignupAccount,
+  signedInAccountIdentityFields,
   signedInWorkspaceHref,
+  type SignedInSignupUser,
 } from "./signed-in-signup";
 
 function makeDb(user: unknown) {
@@ -23,6 +26,7 @@ const baseUser = {
   firstName: "Alex",
   lastName: "Student",
   preferredName: null,
+  legacyName: null,
   alternativeNames: null,
   role: "STUDENT" as const,
   username: "astudent",
@@ -188,5 +192,72 @@ describe("Signed-in signup schemas omit email and name fields", () => {
     });
     expect(parsed).toEqual({ gradeLevel: 10, message: "Happy to help" });
     expect("email" in parsed).toBe(false);
+  });
+});
+
+describe("signedInAccountIdentityFields and resolveSignedInAccountPrefills", () => {
+  it("returns structured identity fields with canonical display name", () => {
+    expect(
+      signedInAccountIdentityFields(baseUser as unknown as SignedInSignupUser),
+    ).toEqual({
+      name: "Alex Student",
+      firstName: "Alex",
+      lastName: "Student",
+      preferredName: null,
+      alternativeNames: null,
+      legacyName: null,
+      email: "Student@Example.Test",
+    });
+  });
+
+  it("prefers newest owned tutee active slots and falls back to tutor availability", async () => {
+    const db = {
+      tutee: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            phone: "555-1234",
+            preferredContact: "WeChat: alex",
+            availabilities: [{ slotId: "inactive-slot" }, { slotId: "slot-2" }],
+          },
+        ]),
+      },
+      tutorApplication: { findFirst: vi.fn().mockResolvedValue(null) },
+      crewApplication: { findFirst: vi.fn().mockResolvedValue(null) },
+      tutorAvailability: {
+        findMany: vi.fn().mockResolvedValue([{ slotId: "slot-1" }]),
+      },
+    } as unknown as Parameters<typeof resolveSignedInAccountPrefills>[0];
+
+    const fromTutee = await resolveSignedInAccountPrefills(
+      db,
+      { ...baseUser, tutorId: "tutor-1" } as unknown as SignedInSignupUser,
+      ["student@example.test"],
+      ["tutee-1"],
+      ["slot-1", "slot-2"],
+    );
+    expect(fromTutee).toEqual({
+      phone: "555-1234",
+      preferredContact: "WeChat: alex",
+      accountSlotIds: ["slot-2"],
+    });
+
+    (
+      db.tutee.findMany as ReturnType<typeof vi.fn>
+    ).mockResolvedValueOnce([]);
+    (
+      db.tutorApplication.findFirst as ReturnType<typeof vi.fn>
+    ).mockResolvedValueOnce({ preferredContact: "Email after 3pm" });
+    const fromTutor = await resolveSignedInAccountPrefills(
+      db,
+      { ...baseUser, tutorId: "tutor-1" } as unknown as SignedInSignupUser,
+      ["student@example.test"],
+      [],
+      ["slot-1", "slot-2"],
+    );
+    expect(fromTutor).toEqual({
+      phone: null,
+      preferredContact: "Email after 3pm",
+      accountSlotIds: ["slot-1"],
+    });
   });
 });

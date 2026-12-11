@@ -58,6 +58,9 @@ vi.mock("./navigation", () => ({
   ),
 }));
 vi.mock("./tutee-overview", () => ({ TuteeOverview: () => null }));
+vi.mock("./tutee-availability-editor", () => ({
+  TuteeScheduleAvailability: () => null,
+}));
 vi.mock("./legacy-participation", () => ({ LegacyParticipation: () => null }));
 vi.mock("./legacy-continuation", () => ({
   LegacyContinuation: () => <section data-testid="continuation" />,

@@ -257,7 +257,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("Signed-in tutee signup", () => {
-  it("hides email/name fields and submits directly without CAPTCHA or email verification", async () => {
+  it("shows prefilled read-only required identity fields and submits directly without CAPTCHA or email verification", async () => {
     mocks.tuteeOptions.mockReturnValue({
       isFetchedAfterMount: true,
       data: {
@@ -265,10 +265,10 @@ describe("Signed-in tutee signup", () => {
         slots: [],
         fields: signupSettings({
           tutee: {
-            preferredContact: "hidden",
+            preferredContact: "optional",
             availability: "hidden",
             signatureName: "hidden",
-            phone: "hidden",
+            phone: "optional",
             secondSubject: "hidden",
             gradeLevel: "optional",
           },
@@ -278,9 +278,17 @@ describe("Signed-in tutee signup", () => {
           ready: true,
           needsOnboarding: false,
           name: "Alex Student",
+          firstName: "Alex",
+          lastName: "Student",
+          preferredName: "Al",
+          alternativeNames: null,
+          legacyName: null,
           email: "alex@example.test",
           role: "STUDENT",
           gradeLevel: "10",
+          phone: "555-0100",
+          preferredContact: "WeChat: alex10",
+          accountSlotIds: [],
           hasOpenConfirmedRequest: false,
         },
       },
@@ -296,8 +304,25 @@ describe("Signed-in tutee signup", () => {
       ),
     );
 
-    expect(view.container.querySelector('input[type="email"]')).toBeNull();
-    expect(view.container.querySelector('input[name="firstName"]')).toBeNull();
+    const emailInput = view.container.querySelector<HTMLInputElement>(
+      'input[type="email"]',
+    );
+    const firstNameInput = view.container.querySelector<HTMLInputElement>(
+      'input[name="firstName"]',
+    );
+    const lastNameInput = view.container.querySelector<HTMLInputElement>(
+      'input[name="lastName"]',
+    );
+    expect(emailInput?.value).toBe("alex@example.test");
+    expect(emailInput?.readOnly).toBe(true);
+    expect(emailInput?.required).toBe(true);
+    expect(firstNameInput?.value).toBe("Alex");
+    expect(firstNameInput?.readOnly).toBe(true);
+    expect(firstNameInput?.required).toBe(true);
+    expect(lastNameInput?.value).toBe("Student");
+    expect(lastNameInput?.readOnly).toBe(true);
+    expect(screen.getByDisplayValue("555-0100")).toBeTruthy();
+    expect(screen.getByDisplayValue("WeChat: alex10")).toBeTruthy();
     expect(screen.getByText(/Alex Student/)).toBeTruthy();
     expect(screen.getByText(/alex@example.test/)).toBeTruthy();
     expect(screen.queryByText(en.survey.stepVerify)).toBeNull();
@@ -325,6 +350,8 @@ describe("Signed-in tutee signup", () => {
       expectedTermId: "q1",
       firstChoiceId: "math",
       gradeLevel: "10",
+      phone: "555-0100",
+      preferredContact: "WeChat: alex10",
       agreed: true,
       policyRevision: "r1",
     });
@@ -334,6 +361,112 @@ describe("Signed-in tutee signup", () => {
     expect(
       screen.getByRole("link", { name: en.tuteePortal.viewMyRequests }),
     ).toBeTruthy();
+  });
+
+  it("lets signed-in tutees choose between saved account availability and custom times", async () => {
+    mocks.tuteeOptions.mockReturnValue({
+      isFetchedAfterMount: true,
+      data: {
+        subjects: [{ id: "math", name: "Math" }],
+        slots: [
+          {
+            id: "slot-mon",
+            label: "Mon block A",
+            dayOfWeek: 1,
+            startMin: 930,
+            endMin: 990,
+          },
+          {
+            id: "slot-wed",
+            label: "Wed block A",
+            dayOfWeek: 3,
+            startMin: 960,
+            endMin: 1020,
+          },
+        ],
+        fields: signupSettings({
+          tutee: {
+            preferredContact: "hidden",
+            availability: "required",
+            signatureName: "hidden",
+            phone: "hidden",
+            secondSubject: "hidden",
+            gradeLevel: "optional",
+          },
+        }).tutee,
+        transition: transitionFixture(),
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Alex Student",
+          firstName: null,
+          lastName: null,
+          preferredName: null,
+          alternativeNames: null,
+          legacyName: "Alex Student",
+          email: "alex@example.test",
+          role: "STUDENT",
+          gradeLevel: "10",
+          phone: null,
+          preferredContact: null,
+          accountSlotIds: ["slot-mon"],
+          hasOpenConfirmedRequest: false,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    const view = render(wrap(<SignupForm />));
+
+    // Unsplit legacy accounts still get a prefilled, read-only, required Name box.
+    const fallbackName = view.container.querySelector<HTMLInputElement>(
+      'input[name="name"]',
+    );
+    expect(fallbackName?.value).toBe("Alex Student");
+    expect(fallbackName?.readOnly).toBe(true);
+    expect(fallbackName?.required).toBe(true);
+
+    const useAccountButton = screen.getByRole("button", {
+      name: en.public.signedInSignup.useAccountAvailability,
+    });
+    const customButton = screen.getByRole("button", {
+      name: en.public.signedInSignup.chooseDifferentTimes,
+    });
+    expect(useAccountButton.getAttribute("aria-pressed")).toBe("true");
+    expect(customButton.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText(/Mon block A/)).toBeTruthy();
+
+    // Switching to custom times seeds from saved slots and allows editing.
+    fireEvent.click(customButton);
+    expect(customButton.getAttribute("aria-pressed")).toBe("true");
+    const checkboxes = view.container.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]',
+    );
+    // Two slot checkboxes plus policy checkbox; Mon is pre-selected, Wed is not.
+    const monBox = checkboxes[0]!;
+    const wedBox = checkboxes[1]!;
+    expect(monBox.checked).toBe(true);
+    expect(wedBox.checked).toBe(false);
+    fireEvent.click(wedBox);
+    expect(wedBox.checked).toBe(true);
+
+    fireEvent.change(
+      screen.getByRole("combobox", { name: /First Choice/i }),
+      { target: { value: "math" } },
+    );
+    fireEvent.click(screen.getByLabelText("Accept policy"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.public.signedInSignup.tuteeSubmit,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.tuteeSubmitSignedIn).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.tuteeSubmitSignedIn.mock.calls[0]?.[0]).toMatchObject({
+      slotIds: ["slot-mon", "slot-wed"],
+    });
   });
 
   it("directs signed-in accounts with an open confirmed request to the student workspace", () => {
@@ -395,7 +528,7 @@ describe("Signed-in tutee signup", () => {
 });
 
 describe("Signed-in crew signup", () => {
-  it("submits directly without email input, tabs, CAPTCHA, or mailbox verification", async () => {
+  it("shows prefilled read-only identity fields and submits directly without tabs, CAPTCHA, or mailbox verification", async () => {
     mocks.crewMyApplication.mockReturnValue({
       isLoading: false,
       isError: false,
@@ -405,17 +538,34 @@ describe("Signed-in crew signup", () => {
         ready: true,
         needsOnboarding: false,
         name: "Casey Member",
+        firstName: "Casey",
+        lastName: "Member",
+        preferredName: null,
+        alternativeNames: null,
+        legacyName: null,
         email: "casey@example.test",
         role: "STUDENT",
         crewStatus: null,
         gradeLevel: "11",
+        preferredContact: "Text 555-0199",
         application: null,
       },
     });
 
     const view = render(wrap(<CrewSignupForm signedIn />));
-    expect(view.container.querySelector("#crew-email")).toBeNull();
-    expect(view.container.querySelector('input[name="firstName"]')).toBeNull();
+    const crewEmail =
+      view.container.querySelector<HTMLInputElement>("#crew-email");
+    const crewFirst = view.container.querySelector<HTMLInputElement>(
+      'input[name="firstName"]',
+    );
+    expect(crewEmail?.value).toBe("casey@example.test");
+    expect(crewEmail?.readOnly).toBe(true);
+    expect(crewEmail?.required).toBe(true);
+    expect(crewFirst?.value).toBe("Casey");
+    expect(crewFirst?.readOnly).toBe(true);
+    expect(
+      view.container.querySelector<HTMLInputElement>("#crew-contact")?.value,
+    ).toBe("Text 555-0199");
     expect(screen.queryByRole("tab")).toBeNull();
     expect(screen.getByText(/Casey Member/)).toBeTruthy();
 
@@ -432,7 +582,7 @@ describe("Signed-in crew signup", () => {
     expect(mocks.captchaRun).not.toHaveBeenCalled();
     expect(mocks.crewSubmitSignedIn).toHaveBeenCalledWith({
       gradeLevel: 11,
-      preferredContact: undefined,
+      preferredContact: "Text 555-0199",
       message: "Happy to patrol",
     });
   });
@@ -476,13 +626,13 @@ describe("Signed-in crew signup", () => {
 });
 
 describe("Signed-in tutor signup", () => {
-  it("hides email/name fields and calls submitSignedIn with canonical identity on server", () => {
+  it("shows prefilled read-only identity fields and calls submitSignedIn with canonical identity on server", () => {
     mocks.tutorOptions.mockReturnValue({
       data: {
         subjects: [{ id: "math", name: "Math", level: null }],
         fields: signupSettings({
           tutor: {
-            preferredContact: "hidden",
+            preferredContact: "optional",
             secondSubject: "hidden",
             thirdSubject: "hidden",
             takenClass: "hidden",
@@ -497,8 +647,14 @@ describe("Signed-in tutor signup", () => {
           ready: true,
           needsOnboarding: false,
           name: "Taylor Peer",
+          firstName: "Taylor",
+          lastName: "Peer",
+          preferredName: null,
+          alternativeNames: null,
+          legacyName: null,
           email: "taylor@example.test",
           role: "STUDENT",
+          preferredContact: "Email after 4pm",
           tutorId: null,
           tutorStatus: null,
           tutorAccessRevoked: false,
@@ -509,8 +665,18 @@ describe("Signed-in tutor signup", () => {
     });
 
     const view = render(wrap(<TutorSignupForm />));
-    expect(view.container.querySelector('input[type="email"]')).toBeNull();
-    expect(view.container.querySelector('input[name="firstName"]')).toBeNull();
+    const emailInput = view.container.querySelector<HTMLInputElement>(
+      'input[type="email"]',
+    );
+    const firstNameInput = view.container.querySelector<HTMLInputElement>(
+      'input[name="firstName"]',
+    );
+    expect(emailInput?.value).toBe("taylor@example.test");
+    expect(emailInput?.readOnly).toBe(true);
+    expect(emailInput?.required).toBe(true);
+    expect(firstNameInput?.value).toBe("Taylor");
+    expect(firstNameInput?.readOnly).toBe(true);
+    expect(screen.getByDisplayValue("Email after 4pm")).toBeTruthy();
     expect(screen.getByText(/Taylor Peer/)).toBeTruthy();
 
     fireEvent.change(screen.getByRole("combobox"), {
@@ -522,6 +688,11 @@ describe("Signed-in tutor signup", () => {
     );
 
     expect(mocks.tutorSubmitSignedIn).toHaveBeenCalledTimes(1);
+    expect(mocks.tutorSubmitSignedIn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        preferredContact: "Email after 4pm",
+      }),
+    );
     expect(mocks.tutorSubmit).not.toHaveBeenCalled();
   });
 

@@ -12,8 +12,11 @@ import { recordAudit } from "~/server/audit/log";
 import { lockAccountProfile } from "~/server/account-profile";
 import {
   canonicalAccountDisplayName,
+  resolveSignedInAccountPrefills,
   resolveSignedInSignupAccount,
+  signedInAccountIdentityFields,
 } from "~/server/auth/signed-in-signup";
+import { ownedStudentIds } from "~/server/student-ownership";
 import { requireSchoolParticipation } from "~/server/school-departure";
 import {
   deliverAccountInvitation,
@@ -761,11 +764,17 @@ export async function getSignedInCrewStatus(client: DomainDb, userId: string) {
         invitationState = "UNAVAILABLE";
       else invitationState = "AVAILABLE";
     }
+    const owned = await ownedStudentIds(tx, user.id);
+    const prefills = await resolveSignedInAccountPrefills(
+      tx,
+      user,
+      verifiedEmails,
+      owned,
+    );
     return {
       ready: true as const,
       needsOnboarding: false as const,
-      name: canonicalAccountDisplayName(user),
-      email: user.email,
+      ...signedInAccountIdentityFields(user),
       role: user.role,
       crewStatus: user.crewStatus,
       gradeLevel:
@@ -773,6 +782,7 @@ export async function getSignedInCrewStatus(client: DomainDb, userId: string) {
         user.academicProfile.gradeLevel != null
           ? String(user.academicProfile.gradeLevel)
           : null,
+      preferredContact: prefills.preferredContact,
       application: application
         ? {
             id: application.id,
