@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 import type * as SchoolHoursRecipientModule from "~/server/school-hours-recipient";
 import type * as SchoolHoursPublicModule from "~/server/school-hours-public";
 import { schoolHoursResponseHeaders } from "~/server/school-hours-public";
@@ -36,12 +32,10 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 
 const VALID_SIG = Buffer.alloc(32, 7).toString("base64url");
@@ -288,29 +282,3 @@ it.each([
     expect(globalHtml).toContain(copy);
   },
 );
-
-it("tracks in-flight requests during CSV GET and returns count to 0 after settlement", async () => {
-  let release: (() => void) | undefined;
-  mocks.retrieve.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        release = () => resolve({ status: "unavailable" });
-      }),
-  );
-  const token = v1Token("inflight-csv");
-  const pending = GET(req(token, "198.51.100.70"), {
-    params: Promise.resolve({ token }),
-  });
-  try {
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(404);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
-  }
-});

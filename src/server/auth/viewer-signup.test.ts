@@ -16,6 +16,7 @@ import {
 } from "./viewer-signup";
 import { verifyPassword } from "./password";
 import { resetSignupBurstsForTest } from "~/server/signup-admission";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const email = "viewer-proof@example.test";
 const password = "ViewerPassword123!";
@@ -34,16 +35,7 @@ beforeEach(async () => {
     url.pathname !== "/shbs_shipping_test"
   )
     throw Error("Dedicated local test database required");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
 });
 afterEach(() => {
   resetSignupBurstsForTest();

@@ -7,7 +7,7 @@ vi.mock("~/server/email/sender", () => ({
 import { db } from "~/server/db";
 import { lockAccountProfile } from "~/server/account-profile";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
-import { hashPassword } from "./password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { hashCode } from "./registration";
 import {
   requestSecondaryEmail,
@@ -17,22 +17,14 @@ import {
 import { requestEmailChange } from "./email-change";
 import { issueStepUpCode } from "./step-up";
 import { issueLoginCode } from "./two-factor";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Retired-email-test-190!";
 let userId: string;
 let survivorId: string;
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   survivorId = (
     await db.user.create({
@@ -43,7 +35,7 @@ beforeEach(async () => {
     await db.user.create({
       data: {
         email: "old-email190@example.test",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
         role: "STUDENT",
       },

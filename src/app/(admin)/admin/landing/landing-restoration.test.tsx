@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../../../messages/en.json";
 import fr from "../../../../../messages/fr.json";
 import zh from "../../../../../messages/zh.json";
@@ -12,6 +12,7 @@ import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
 import type { LandingEditorView } from "~/lib/landing-editor-view";
+import { createTestQueryClient } from "~/test/query-client";
 
 let queryClient: QueryClient;
 
@@ -96,7 +97,7 @@ const tree = (
   </QueryClientProvider>
 );
 beforeEach(() => {
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   installSessionReadReceipts(queryClient);

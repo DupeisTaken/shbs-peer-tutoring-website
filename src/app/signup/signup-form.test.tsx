@@ -8,7 +8,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import {
-  QueryClient,
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
@@ -22,6 +21,7 @@ import { SignupIntro } from "./signup-intro";
 import type { PublicSignupTransition } from "~/lib/public-signup-transition";
 import type { RouterOutputs } from "~/trpc/react";
 import type { RecoverySignupDraft } from "~/lib/recovery-workflow";
+import { createTestQueryClient } from "~/test/query-client";
 
 type OptionsMockResult = {
   data?: Partial<RouterOutputs["tutee"]["signupOptions"]>;
@@ -865,7 +865,7 @@ it.each(["scheduled", "ended"])(
   "rechecks a cached open window before enabling the form when it is now %s",
   async (state) => {
     const cached = (mocks.options() as { data: object }).data;
-    const client = new QueryClient({
+    const client = createTestQueryClient({
       defaultOptions: { queries: { staleTime: 30_000, retry: false } },
     });
     const recruitment = {
@@ -932,7 +932,7 @@ it.each(["scheduled", "ended"])(
 
 it("does not unlock cached fields after a failed entry check, then recovers without discarding drafts", async () => {
   const cached = (mocks.options() as { data: object }).data;
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { staleTime: 30_000, retry: false } },
   });
   client.setQueryData(["signup-options"], cached);

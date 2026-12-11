@@ -8,11 +8,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import TuteesPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({ create: vi.fn(), invalidate: vi.fn() }));
 vi.mock("~/lib/tutee-cache", () => ({
@@ -79,7 +80,7 @@ function deferred() {
 
 function mount(locale: "en" | "zh" = "en") {
   const messages = locale === "en" ? en : zh;
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { mutations: { retry: false } },
   });
   clients.push(client);

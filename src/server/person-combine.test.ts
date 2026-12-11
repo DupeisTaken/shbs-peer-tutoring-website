@@ -6,7 +6,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { db } from "./db";
 import { createCaller } from "./api/root";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { isSessionCurrent } from "./auth/session-version";
 import { accountHistoryIds, accountRetirementChain } from "./account-history";
 import {
@@ -22,10 +22,11 @@ import { deleteAccount, previewDeleteAccount } from "./delete-account";
 import { lockEntity } from "./transactions";
 import { recordCsv } from "~/lib/record-transfer";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Unified-person-review-fixture-2026!";
-const passwordHash = hashPassword(password);
+const passwordHash = hashPasswordForTest(password);
 const reason = "Staff reviewed original records and confirmed the exact person";
 type Selection = Parameters<typeof previewPersonCombine>[1];
 const user = (id: string) => ({ kind: "USER" as const, id });
@@ -64,16 +65,7 @@ async function reauthenticatedCaller(id: string) {
 /** New identity tables participate in the same disposable fixture as source rows.
  * Dynamic truncation handles restrictive FKs without production deletion bypasses. */
 async function clearFixture() {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
 }
 
 beforeEach(async () => {

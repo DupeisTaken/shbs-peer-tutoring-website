@@ -9,13 +9,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import UsersPage from "../(admin)/admin/users/page";
 import TutorsPage from "../(admin)/admin/tutors/page";
 import TuteesPage from "../(admin)/admin/tutees/page";
 import CrewPage from "../(admin)/admin/crew/page";
 import { ReadOnlyProvider } from "./read-only";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   readOnly: false,
@@ -346,7 +347,7 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
   </QueryClientProvider>
 );
 beforeEach(() => {
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   state.readOnly = false;

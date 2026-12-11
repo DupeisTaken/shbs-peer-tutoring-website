@@ -9,9 +9,10 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import messages from "../../../../../messages/en.json";
 import TimeSlotsPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   mutate: vi.fn(),
@@ -111,7 +112,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 const wrapper = ({ children }: { children: React.ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>
+  <QueryClientProvider client={createTestQueryClient()}>
     <NextIntlClientProvider locale="en" messages={messages}>
       {children}
     </NextIntlClientProvider>

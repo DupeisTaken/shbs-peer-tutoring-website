@@ -4,6 +4,7 @@ import { db } from "~/server/db";
 import { createCaller } from "../root";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { tutorUpcoming } from "~/lib/tutor-upcoming";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // These destructive fixtures use only the batch's owned loopback test database.
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -22,16 +23,7 @@ const caller = (id = "owner") =>
     },
   });
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((r) => '"' + r.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   // This fixture intentionally teaches on a Sunday make-up school day.
   await db.schoolCalendarDay.create({ data: { date: "2026-10-18", isSchoolDay: true } });
   const tutor = await db.tutor.create({

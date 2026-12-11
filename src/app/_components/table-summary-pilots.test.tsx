@@ -10,12 +10,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import TimeSlotsPage from "../(admin)/admin/time-slots/page";
 import PairingsPage from "../(admin)/admin/pairings/page";
 import MeetingsPage from "../(admin)/admin/meetings/page";
 import AdminHome from "../(admin)/admin/page";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
   readOnly: false,
@@ -267,7 +268,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   </QueryClientProvider>
 );
 beforeEach(() => {
-  queryClient = new QueryClient();
+  queryClient = createTestQueryClient();
   vi.clearAllMocks();
   mocks.readOnly = false;
   mocks.pending = false;

@@ -48,6 +48,7 @@ import { aliyunProvider } from "./aliyun";
 import { withProtectedSignup } from "./index";
 import { emailSender } from "../email/sender";
 import { APPROVAL_OPERATIONS } from "~/lib/approval-policy";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const headers = new Headers({ "x-signup-client-ip": "192.0.2.182" });
 const caller = (role?: Session["role"]) =>
@@ -86,16 +87,7 @@ async function enable() {
 }
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   for (const role of [
     "HEAD",
     "ADMIN",

@@ -10,7 +10,7 @@ vi.mock("~/server/email/sender", () => ({
 
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 
 let prefix = "";
 let serial = 0;
@@ -50,7 +50,7 @@ beforeEach(async () => {
   admin2Id = `${prefix}-admin2`;
   coordinatorId = `${prefix}-coord`;
   viewerId = `${prefix}-viewer`;
-  const passwordHash = hashPassword("AppealTestPassword123!");
+  const passwordHash = hashPasswordForTest("AppealTestPassword123!");
 
   await db.user.createMany({
     data: [

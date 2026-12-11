@@ -13,6 +13,7 @@ import {
   validateNextRecruitmentRefresh,
   validateNextRecruitmentWrite,
 } from "./next-recruitment";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const actor = { id: "next-recruitment-helper-head", name: "Preparation Head" };
@@ -22,10 +23,7 @@ const head = () => createCaller({ db, headers: new Headers(), session: {
 const firstOpening = new Date("2027-01-12T02:00:00.000Z");
 
 beforeEach(async () => {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.create({ data: { emailVerifiedAt: new Date(), ...actor, role: "HEAD", username: "preparation-head",
     email: "preparation-head@example.test" } });
   await db.term.create({ data: { id: "source", schoolYear: "26-27", quarter: "Q1",

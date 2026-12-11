@@ -8,6 +8,7 @@ import { approveQualification } from "~/server/qualifications";
 import { workloadPreferenceInput } from "~/server/tutor-workload";
 import { safeAuditSnapshot } from "~/server/audit/evidence";
 import { ApprovalQueued } from "~/server/approvals";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const caller = (id = "staff", role: Session["role"] = "ADMIN") =>
@@ -26,16 +27,7 @@ let otherTutorId: string;
 let termId: string;
 let tuteeId: string;
 beforeEach(async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   const tutor = await db.tutor.create({
     data: {
       englishName: "Synthetic Workload Tutor",

@@ -7,6 +7,7 @@ import { databaseScope } from "./db-scope";
 import { TRANSLATION_BASELINE } from "./translation-destination";
 import { proposeTranslation } from "./translation-drafts";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const user = (id: string, role: Session["role"], client = db) =>
   createCaller({
@@ -115,16 +116,7 @@ beforeEach(async () => {
     !url.pathname.endsWith("_test")
   )
     throw Error("Translation tests need an isolated local test database");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: [
       { emailVerifiedAt: new Date(),

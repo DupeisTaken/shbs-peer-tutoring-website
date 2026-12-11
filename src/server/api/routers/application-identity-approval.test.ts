@@ -7,6 +7,7 @@ import { createCaller } from "../root";
 import { db } from "~/server/db";
 import { ApprovalQueued, fingerprint, proposalTargets } from "~/server/approvals";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // Stale Head claims deliberately exercise current database authority before interception.
 const caller = (id: string) => createCaller({
@@ -32,10 +33,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use the serial shbs_shipping_test database");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables
-    .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: ([
     ["head", "HEAD"], ["admin", "ADMIN"], ["other-admin", "ADMIN"],
     ["coordinator", "COORDINATOR"], ["other-coordinator", "COORDINATOR"], ["viewer", "VIEWER"], ["tutor", "TUTOR"],

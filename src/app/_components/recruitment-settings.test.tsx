@@ -7,7 +7,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import { RecruitmentSettings } from "./recruitment-settings";
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
@@ -85,7 +85,7 @@ it.each([
 
     // Use the actual utilities on the form and labels: clipped absolute labels
     // still need a positioned ancestor. JSDOM cannot prove document scroll geometry.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     stylesheet.textContent = compiler.build([
       ...fieldset.classList,

@@ -26,6 +26,7 @@ import {
 import { setApplicationInvalidity } from "~/server/request-invalidity";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 let ip = 0;
 
 it("bounds replacement-code retries when the random source repeatedly returns the prior code", () => {
@@ -64,16 +65,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw Error("Dedicated local test database required");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].map((role) => ({
       id: role.toLowerCase(),

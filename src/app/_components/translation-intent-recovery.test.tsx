@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createTranslationIntentClient,
@@ -25,6 +25,7 @@ import type {
   AcceptedTranslationReceipt,
   TranslationIntentEnvelope,
 } from "~/lib/translation-intent";
+import { createTestQueryClient } from "~/test/query-client";
 
 const transport = vi.hoisted(() => ({
   get: vi.fn(),
@@ -99,7 +100,7 @@ const metadata = {
 let queryClient: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 });

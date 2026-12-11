@@ -9,13 +9,14 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { MonthlyHoursPanel } from "./monthly-hours-panel";
 import { MonthlyHoursReport } from "./monthly-hours-report";
 import { ReadOnlyProvider } from "./read-only";
+import { createTestQueryClient } from "~/test/query-client";
 
 const remote = vi.hoisted(() => ({
   settings: vi.fn(),
@@ -184,7 +185,7 @@ const report = () => ({
   ],
 });
 beforeEach(() => {
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   vi.clearAllMocks();

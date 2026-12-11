@@ -17,6 +17,7 @@ import {
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import * as nextRecruitmentDomain from "~/server/program/next-recruitment";
 import * as refreshDomain from "~/server/program/refresh";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const source = "scheduled-refresh-source";
 const roles = ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] as const;
@@ -40,15 +41,7 @@ beforeEach(async () => {
     throw new Error(
       "Scheduled refresh tests require serial isolated shbs_shipping_test",
     );
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: roles.map((role) => ({ emailVerifiedAt: new Date(),
       id: `scheduled-refresh-${role}`,

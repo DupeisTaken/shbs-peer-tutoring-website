@@ -30,6 +30,7 @@ import {
   REQUEST_APPEAL_TTL_MS,
 } from "./request-appeal-token";
 import { requestAppealStatus, submitRequestAppeal } from "./request-appeal";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const mailbox = "submitted-only@example.test";
 const privateReason = "Private reason: participant-name and answer-sentinel";
@@ -63,15 +64,7 @@ const flag = (id: string, expectedInvalidityVersion = 0, invalid = true) => ({
 // reset. The runtime owner supplies the isolated database and runs files serially.
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: (["ADMIN", "HEAD", "COORDINATOR", "VIEWER", "STUDENT"] as const).map(
       (role) => ({

@@ -12,6 +12,7 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { applyRecoveryCheckpoint, applyRecoveryCheckpointFromOperator, captureRecoveryCheckpoint, inspectRecoveryCheckpoint } from "./checkpoint";
 import type { CheckpointAdapterId } from "./checkpoint-contract";
 import { quarterWithdrawalRecoveryBlocker, studentQuarterWithdrawalCheckpointAdapter } from "./adapters/student-quarter-withdrawal";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
@@ -29,10 +30,7 @@ const ids = {
 beforeEach(async () => {
   // These committed fixtures deliberately exercise the root-client transaction
   // branch. A rollback-wrapped fixture would hide forbidden FOR SHARE/UPDATE.
-  const tables = await db.$queryRaw<Array<{ tablename: string }>>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.create({ data: { id: ids.head, role: "HEAD", email: "readonly-head@example.test" } });
   await db.term.create({ data: { id: ids.term, name: "Synthetic read-only term", schoolYear: "26-27", quarter: "Q1", active: true } });
   await db.programSettings.create({ data: { signupFields: {}, nameFields: {}, emailNotificationsEnabled: false } });

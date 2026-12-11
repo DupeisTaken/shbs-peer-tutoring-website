@@ -10,7 +10,7 @@ import {
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { NextIntlClientProvider } from "next-intl";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { ProfileDialog } from "./profile-dialog";
@@ -91,7 +91,7 @@ it.each(["default", "wide"] as const)(
 
     // Compile the shipped utilities rather than simulating their CSS. This checks
     // the containment contract; actual overlap and hit-testing require browser QA.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     stylesheet.textContent = compiler.build([
       ...header.classList,

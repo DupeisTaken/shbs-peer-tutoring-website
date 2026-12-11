@@ -6,9 +6,10 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { fingerprint, queueProposal } from "~/server/approvals";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { requestMembership } from "~/server/membership";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const head = "c000000000000000000000491";
 const admin = "c000000000000000000000492";
@@ -30,14 +31,11 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Review reconciliation owns only serial shbs_shipping_test fixtures");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: ([
     [head, "HEAD"], [admin, "STUDENT"], [coordinator, "COORDINATOR"], [requester, "ADMIN"],
   ] as const).map(([id, role]) => ({ emailVerifiedAt: new Date(), id, role, email: `${id}@example.test`,
-    name: role, passwordHash: hashPassword(password) })) });
+    name: role, passwordHash: hashPasswordForTest(password) })) });
   await db.term.create({ data: { id: "notification-cutover-term", schoolYear: "26-27",
     quarter: "Q1", name: "Notification cutover", active: true } });
 });

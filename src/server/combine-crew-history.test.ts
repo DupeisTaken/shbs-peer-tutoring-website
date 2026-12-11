@@ -5,8 +5,9 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { previewPersonCombine } from "./person-combine";
 import { reviewedLoginRetirement } from "~/test/person-combine-fixture";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 async function reauthenticatedCaller(id: string) {
@@ -24,22 +25,13 @@ afterAll(async () => {
 });
 
 it("shows one crew member with both patrol histories and refuses merge-family deletion", async () => {
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   const password = "Crew-combine-test-190!";
   const head = await db.user.create({
     data: {
       email: "crew-head190@example.test",
       role: "HEAD",
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
       emailVerifiedAt: new Date(),
     },
   });
@@ -53,7 +45,7 @@ it("shows one crew member with both patrol histories and refuses merge-family de
       role: "TUTOR",
       tutorId: tutor.id,
       crewStatus: "ACTIVE",
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
       emailVerifiedAt: new Date(),
     },
   });

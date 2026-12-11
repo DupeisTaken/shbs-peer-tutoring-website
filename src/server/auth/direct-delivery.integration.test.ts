@@ -32,12 +32,13 @@ import { createCaller } from "~/server/api/root";
 import { databaseScope } from "~/server/db-scope";
 import { runAuditedMutation } from "~/server/audit/evidence";
 import { rateLimit, resetRateLimitsForTest } from "~/server/rate-limit";
-import { hashPassword } from "./password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { issueTutorSetupLink } from "./password-reset";
 import { deliverAccountInvitation, inspectAccountInvitation, verifyAccountInvitation } from "./account-invitations";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const password = "SyntheticPassword733!";
-const passwordHash = hashPassword(password);
+const passwordHash = hashPasswordForTest(password);
 let headId = "";
 let userId = "";
 let tutorId = "";
@@ -67,9 +68,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use the isolated shbs_shipping_test database.");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map((row) => '"' + row.tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   smtp.configured = true;
   smtp.production = true;
   smtp.send.mockReset().mockResolvedValue(accepted());

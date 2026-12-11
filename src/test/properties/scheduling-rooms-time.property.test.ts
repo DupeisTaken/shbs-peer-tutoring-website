@@ -29,6 +29,12 @@ import {
   pairingScheduleText,
 } from "~/lib/pairing-schedule";
 import {
+  blockOverlapsSlot,
+  slotBlockingReasons,
+  summarizeRoomCatalogSlots,
+  summarizeSharedRoomRules,
+} from "~/lib/room-schedule-summary";
+import {
   crossesSemester,
   crossesYear,
   graduationYear,
@@ -3215,6 +3221,123 @@ describe("10. Awaiting schedules, mutual availability, RFC 5545 ICS folding, rec
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("room-schedule-summary preserves overlap symmetry, catalog slot partition conservation, and shared-rule invariants", () => {
+    const intervalArb = fc
+      .tuple(
+        fc.integer({ min: 0, max: 6 }),
+        fc.integer({ min: 480, max: 1140 }),
+        fc.integer({ min: 15, max: 180 }),
+      )
+      .map(([dayOfWeek, startMin, duration]) => ({
+        dayOfWeek,
+        startMin,
+        endMin: startMin + duration,
+      }));
+
+    fc.assert(
+      fc.property(intervalArb, intervalArb, (a, b) => {
+        const overlaps = blockOverlapsSlot(a, b);
+        expect(overlaps).toBe(blockOverlapsSlot(b, a));
+        expect(overlaps).toBe(
+          a.dayOfWeek === b.dayOfWeek &&
+            a.startMin < b.endMin &&
+            a.endMin > b.startMin,
+        );
+        // Touching endpoints never overlap
+        expect(
+          blockOverlapsSlot(a, {
+            dayOfWeek: a.dayOfWeek,
+            startMin: a.endMin,
+            endMin: a.endMin + 30,
+          }),
+        ).toBe(false);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const slotArb = fc
+      .tuple(safeIdArb(2, 8), intervalArb, fc.boolean())
+      .map(([id, iv, active]) => ({
+        id,
+        label: `Slot ${id}`,
+        ...iv,
+        active,
+      }));
+    const blockArb = fc
+      .tuple(
+        safeIdArb(2, 8),
+        intervalArb,
+        fc.option(fc.constantFrom("Exam", "  Exam  ", "Maintenance", "   "), {
+          nil: null,
+        }),
+      )
+      .map(([id, iv, reason]) => ({ id, ...iv, reason }));
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(slotArb, { selector: (s) => s.id, maxLength: 10 }),
+        fc.uniqueArray(blockArb, { selector: (b) => b.id, maxLength: 8 }),
+        fc.boolean(),
+        (slots, unavailabilities, restrictToAllowedSlots) => {
+          const allowedSlots = slots
+            .filter((_, i) => i % 2 === 0)
+            .map((s) => ({ slotId: s.id }));
+          const summary = summarizeRoomCatalogSlots(
+            { restrictToAllowedSlots, allowedSlots, unavailabilities },
+            slots,
+          );
+          const activeSlots = slots.filter((s) => s.active);
+          const allowedIdSet = new Set(allowedSlots.map((a) => a.slotId));
+          const activeAllowedCount = activeSlots.filter(
+            (s) => !restrictToAllowedSlots || allowedIdSet.has(s.id),
+          ).length;
+          expect(summary.activeTotal).toBe(activeSlots.length);
+          expect(summary.openCount + summary.blockedCount).toBe(
+            activeAllowedCount,
+          );
+          for (const st of summary.visibleSlots) {
+            expect(st.effectiveOpen).toBe(
+              st.slot.active && st.allowed && !st.blocked,
+            );
+            expect(st.reasons).toEqual(slotBlockingReasons(st.blockers));
+            // Reasons are trimmed, non-empty, and deduplicated
+            expect(new Set(st.reasons).size).toBe(st.reasons.length);
+            for (const r of st.reasons) expect(r).toBe(r.trim());
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(blockArb, { minLength: 0, maxLength: 6 }),
+        fc.integer({ min: 1, max: 4 }),
+        (sharedBlocks, roomCount) => {
+          const rooms = Array.from({ length: roomCount }, (_, idx) => ({
+            id: `room-${idx}`,
+            name: `Room ${idx}`,
+            unavailabilities: sharedBlocks.map((b, bi) => ({
+              ...b,
+              id: `b-${idx}-${bi}`,
+            })),
+          }));
+          const rules = summarizeSharedRoomRules(rooms);
+          if (roomCount < 2) {
+            expect(rules).toEqual([]);
+          } else {
+            for (const rule of rules) {
+              expect(rule.roomIds.length).toBeGreaterThanOrEqual(2);
+              expect(rule.allRooms).toBe(rule.roomIds.length === roomCount);
+              expect(rule.roomNames.length).toBe(rule.roomIds.length);
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

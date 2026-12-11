@@ -8,12 +8,13 @@ import {
   screen,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../messages/en.json";
 import chinese from "../../../messages/zh.json";
 import PatrolPage from "./page";
 import type { RouterInputs } from "~/trpc/react";
+import { createTestQueryClient } from "~/test/query-client";
 
 type PatrolInput = RouterInputs["crew"]["submitPatrol"];
 
@@ -142,7 +143,7 @@ beforeEach(() => {
       this.open = false;
     },
   });
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   state.mutate.mockReset();

@@ -43,6 +43,7 @@ import {
   redeemAccountInvitation,
 } from "./auth/account-invitations";
 import { RECORD_TABLES } from "./record-transfer";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const reason =
   "Reviewed historical identity and accessible school archive email";
@@ -147,15 +148,7 @@ function faultClient(
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((table) => '"' + table.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   vi.stubEnv("AUTH_URL", "https://history.example.test");
   Object.assign(smtp.env, {
     NODE_ENV: "production",

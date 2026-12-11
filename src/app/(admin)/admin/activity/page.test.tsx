@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { parse } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import { afterEach, expect, it, vi } from "vitest";
 
 const state = vi.hoisted((): {
@@ -311,7 +311,7 @@ it("bounds the populated mobile hero grid without changing desktop columns or qu
   // Real EN/ZH 390px/200% geometry remains a separate browser check.
   const require = createRequire(import.meta.url);
   const theme = readFileSync(require.resolve("tailwindcss/theme.css"), "utf8");
-  const compiler = await compile(`${theme}\n@tailwind utilities;`);
+  const compiler = await getCachedTailwindCompiler(`${theme}\n@tailwind utilities;`);
   const output = parse(compiler.build([...hero.classList]));
   const columns: Record<string, string> = {};
   output.walkRules((rule) => {

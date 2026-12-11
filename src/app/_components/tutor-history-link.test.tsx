@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
@@ -17,6 +17,7 @@ import { TutorHistorySection } from "./tutor-history-link";
 import { ProfileDialog } from "./profile-dialog";
 import { useDialogPending } from "./ui/modal";
 import type { RouterInputs, RouterOutputs } from "~/trpc/react";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mock = vi.hoisted(() => ({
   preview: vi.fn(),
@@ -171,7 +172,7 @@ beforeEach(() => {
     outcome: "GROUPED",
     retiredUserIds: [],
   });
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 });

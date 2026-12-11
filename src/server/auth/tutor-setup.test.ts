@@ -15,9 +15,11 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { issueTutorSetupLink, resetPassword } from "./password-reset";
-import { hashPassword, verifyPassword } from "./password";
+import { verifyPassword } from "./password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { lockUsernameNamespace } from "./username";
 import { linkTutorHistory, previewTutorHistory } from "../tutor-history";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const password = "OriginalPassword123!";
 const caller = (role: Session["role"]) =>
@@ -39,16 +41,7 @@ beforeEach(async () => {
     url.pathname !== "/shbs_shipping_test"
   )
     throw Error("Dedicated local test database required");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   mail.available = true;
 });
@@ -72,7 +65,7 @@ it(
           email: "current@example.test",
           role: "STUDENT",
           tutorId: tutor.id,
-          passwordHash: hashPassword(password),
+          passwordHash: hashPasswordForTest(password),
           emailVerifiedAt: new Date(),
         },
       ],
@@ -130,7 +123,7 @@ it.each([
           email: "target@example.test",
           role: targetRole,
           tutorId: tutor.id,
-          passwordHash: hashPassword(password),
+          passwordHash: hashPasswordForTest(password),
           emailVerifiedAt: new Date(),
         },
       ],
@@ -227,7 +220,7 @@ it("rechecks retained ownership after setup waits behind a historical-link trans
         name: "Historical owner",
         email: "owner@example.test",
         role: "STUDENT",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
     ],

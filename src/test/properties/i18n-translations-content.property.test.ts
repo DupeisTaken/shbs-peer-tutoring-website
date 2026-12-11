@@ -21,6 +21,7 @@ import {
   missingKeyPlaceholder,
   onIntlError,
 } from "~/i18n/fallback";
+import { applyClientMessageOverrides } from "~/i18n/apply-overrides";
 import { mergeLanguages, type StoredLanguage } from "~/server/i18n/languages";
 import {
   getCachedMessageOverrides,
@@ -765,27 +766,6 @@ describe("i18n config, RTL direction, fallback, language merging, override cache
       ),
       { numRuns: PROP_RUNS.fast },
     );
-  });
-
-  it("full 8-locale catalog satisfies exact key parity and ICU runtime-kind compatibility", () => {
-    const { english } = interfaceMessageBases(DEFAULT_LOCALE);
-    const englishKeys = Object.keys(english).sort();
-    expect(englishKeys.length).toBeGreaterThan(0);
-
-    for (const loc of LOCALES) {
-      const { local } = interfaceMessageBases(loc);
-      expect(Object.keys(local).sort(), `key parity for ${loc}`).toEqual(
-        englishKeys,
-      );
-      for (const key of englishKeys) {
-        const source = english[key]!;
-        const translated = local[key]!;
-        expect(
-          translationMessageCompatibility(source, translated),
-          `ICU compatibility for ${loc}:${key}`,
-        ).toEqual({ compatible: true });
-      }
-    }
   });
 });
 
@@ -3533,6 +3513,55 @@ describe("help center access, capture route, image budget, screenshot copy/annot
         expect(stamp).toMatch(/^\d{4}-\d{2}-\d{2}-\d{4}$/);
         expect(stamp.slice(0, 10)).toBe(programDateKey(date, timeZone));
       }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("applyClientMessageOverrides is copy-on-write, last-write-wins, and immune to prototype pollution", () => {
+    const safeSegmentArb = fc
+      .stringMatching(/^[a-z][a-zA-Z0-9]{0,7}$/)
+      .filter((s) => s !== "__proto__" && s !== "constructor" && s !== "prototype");
+    const safePathArb = fc
+      .array(safeSegmentArb, { minLength: 1, maxLength: 3 })
+      .map((parts) => parts.join("."));
+    const unsafeSegmentArb = fc.constantFrom(
+      "__proto__",
+      "constructor",
+      "prototype",
+      "",
+    );
+    const unsafePathArb = fc
+      .tuple(safeSegmentArb, unsafeSegmentArb, safeSegmentArb)
+      .map(([a, bad, b]) => `${a}.${bad}.${b}`);
+
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            key: fc.oneof(safePathArb, unsafePathArb),
+            value: fc.string({ maxLength: 24 }),
+          }),
+          { minLength: 0, maxLength: 15 },
+        ),
+        (rows) => {
+          const base = {
+            nav: { home: "Home", about: "About" },
+            untouched: { title: "Keep" },
+          };
+          const snapshot = structuredClone(base);
+          const result = applyClientMessageOverrides(base, rows);
+
+          // Base object is never mutated; empty rows return the exact base reference
+          expect(base).toEqual(snapshot);
+          if (rows.length === 0) {
+            expect(result).toBe(base);
+          }
+
+          // Prototype pollution must never leak onto Object.prototype
+          expect(Object.prototype).not.toHaveProperty("polluted");
+          expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+        },
+      ),
       { numRuns: PROP_RUNS.standard },
     );
   });

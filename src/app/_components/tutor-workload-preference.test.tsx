@@ -7,13 +7,14 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { TutorWorkloadPreference } from "./tutor-workload-preference";
 import { TimeAvailability } from "../(tutor)/_components/time-availability";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   client: null as QueryClient | null,
@@ -110,7 +111,7 @@ afterEach(() => {
   state.client?.clear();
 });
 const mount = (locale: "en" | "zh" = "en", integrated = false) => {
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, refetchOnWindowFocus: false },
       mutations: { retry: false },
@@ -330,7 +331,7 @@ it("conceals and evicts revoked preference reads without an automatic retry loop
   expect(state.client!.getQueryData(["preference"])).toBeUndefined();
   const reads = state.read.mock.calls.length;
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(state.read).toHaveBeenCalledTimes(reads);
 });

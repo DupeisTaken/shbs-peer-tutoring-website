@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import {
-  QueryClient,
+  type QueryClient,
   QueryClientProvider,
   useMutation,
 } from "@tanstack/react-query";
@@ -17,6 +17,7 @@ import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../../../messages/en.json";
 import type { RouterOutputs } from "~/trpc/react";
 import { UserDetails } from "./user-details";
+import { createTestQueryClient } from "~/test/query-client";
 
 type Detail = RouterOutputs["admin"]["accountDetails"];
 const remote = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn() }));
@@ -164,7 +165,7 @@ beforeEach(() => {
   remote.save.mockResolvedValue(undefined);
   // Match the production freshness window: reopening well inside 30 seconds must
   // still load the changed authority/ownership rather than trust a fresh cache.
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: {
       queries: { staleTime: 30_000, retry: false },
       mutations: { retry: false },

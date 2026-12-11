@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -11,6 +11,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AttendanceForm } from "./attendance-form";
 import { attendanceOccurrence } from "./attendance-test-data";
+import { createTestQueryClient } from "~/test/query-client";
 vi.mock("~/app/_components/profile-dialog", () => ({
   ProfileDialog: ({ children }: { children: React.ReactNode }) => (
     <div role="dialog">{children}</div>
@@ -101,7 +102,7 @@ beforeEach(() => {
   transport.totals.mockReset().mockResolvedValue(undefined);
   transport.sessions.mockReset().mockResolvedValue(undefined);
   transport.refresh.mockClear();
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { mutations: { retry: false }, queries: { retry: false } },
   });
 });

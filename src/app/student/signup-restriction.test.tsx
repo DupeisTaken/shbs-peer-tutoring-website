@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   StudentSignupAction,
@@ -15,6 +15,7 @@ import {
   StudentSignupRestrictionProvider,
   useStudentSignupRestriction,
 } from "./signup-restriction";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), refresh: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -89,7 +90,7 @@ const view = (blocked = false, key = snapshot, term = "current") => (
 );
 beforeEach(() => {
   vi.clearAllMocks();
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   mocks.read.mockResolvedValue(initial());

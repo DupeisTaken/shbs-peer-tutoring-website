@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import {
@@ -457,7 +457,7 @@ it.each(
 
     // Compile the real utilities and find the closest positioned ancestor.
     // JSDOM proves this local contract; native checks own document/header geometry.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     stylesheet.textContent = compiler.build(
       [fieldset, legend, gradeLegend].flatMap((node) => [...node.classList]),

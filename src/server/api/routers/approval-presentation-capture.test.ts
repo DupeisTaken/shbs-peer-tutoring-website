@@ -13,6 +13,7 @@ import {
 } from "~/server/approvals";
 import { DEFAULT_FEATURES } from "~/server/program/features";
 import { captureReviewReferences } from "~/server/approval-reference-capture";
+import { resetTestDatabase } from "~/test/db-reset";
 
 type Request = Awaited<ReturnType<typeof db.approvalRequest.findUniqueOrThrow>>;
 const actor = (id: string, role: Session["role"]) =>
@@ -119,16 +120,7 @@ beforeEach(async () => {
     throw new Error(
       "Capture tests require the dedicated local shipping database",
     );
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((table) => '"' + table.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: [
       { emailVerifiedAt: new Date(),

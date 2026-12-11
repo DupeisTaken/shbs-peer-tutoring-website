@@ -2,10 +2,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import { NextRecruitmentEditor, type NextRecruitmentSettingsData } from "./next-recruitment-settings";
 import type { NextRecruitmentPreparationEvidence, PrepareNextRecruitmentInput } from "~/lib/next-recruitment";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({ write: vi.fn<(input: PrepareNextRecruitmentInput) => Promise<NextRecruitmentPreparationEvidence>>(), fetch: vi.fn(), cancel: vi.fn(), approvalFetch: vi.fn(), approvalCancel: vi.fn() }));
 vi.mock("~/trpc/react", () => ({ api: {
@@ -168,7 +168,7 @@ it("retries only reads after an accepted save and failed synchronization", async
 });
 
 it("forces a real QueryClient read even when cached preparation has an infinite freshness period", async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+  const client = createTestQueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   client.setQueryData(["preparation"], data());
   const fresh = data();
   fresh.preparations.tutor = { target, version: 1, opensAt: null, timeZone: fresh.timeZone, matchesTarget: true };
@@ -183,7 +183,7 @@ it("forces a real QueryClient read even when cached preparation has an infinite 
 });
 
 it("cancels an installed QueryClient read started before the save and waits for a new matching receipt read", async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const client = createTestQueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const old = deferred<NextRecruitmentSettingsData>();
   const next = deferred<NextRecruitmentSettingsData>();
   const network = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(next.promise);

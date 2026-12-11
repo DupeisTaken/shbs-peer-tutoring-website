@@ -10,6 +10,7 @@ import { lockEntity } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import * as audit from "~/server/audit/log";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
@@ -26,10 +27,7 @@ const caller = (role: "HEAD" | "ADMIN" | "COORDINATOR" = "HEAD") => createCaller
 });
 
 beforeEach(async () => {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: (["HEAD", "ADMIN", "COORDINATOR"] as const).map((role) => ({ emailVerifiedAt: new Date(),
     id: `next-approval-${role}`, role, name: role, email: `${role}@example.test`,
   })) });

@@ -2,11 +2,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { compile } from "tailwindcss";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { QualifiedTutorSelect } from "./qualified-tutor-select";
+import { createTestQueryClient } from "~/test/query-client";
 const state = vi.hoisted(() => ({
   active: true,
   loading: false,
@@ -43,7 +44,7 @@ afterEach(() => {
 it("keeps companions on the control row with native labels, optgroups and described guidance", () => {
   const change = vi.fn();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={createTestQueryClient()}>
       <NextIntlClientProvider locale="en" messages={en}>
         <QualifiedTutorSelect
           tutors={[{ id: "tutor", englishName: "Tutor" }]}
@@ -77,7 +78,7 @@ it("keeps companions on the control row with native labels, optgroups and descri
 it("keeps the original default field and disables inactive subjects", () => {
   state.active = false;
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={createTestQueryClient()}>
       <NextIntlClientProvider locale="en" messages={en}>
         <QualifiedTutorSelect
           tutors={[]}
@@ -100,7 +101,7 @@ it("keeps blank participant options identifiable without changing assignment IDs
     { id: "decorated", englishName: "", username: "other.handle" },
   ];
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={createTestQueryClient()}>
       <NextIntlClientProvider locale="en" messages={en}>
         <QualifiedTutorSelect
           tutors={tutors}
@@ -144,7 +145,7 @@ it.each(["en", "zh"] as const)(
   (locale) => {
     const messages = locale === "zh" ? zh : en;
     render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={createTestQueryClient()}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           <QualifiedTutorSelect
             className="lg:col-start-2 lg:grid-rows-subgrid"
@@ -187,7 +188,7 @@ it.each(["loading", "failed"] as const)(
     state.loading = readState === "loading";
     state.error = readState === "failed" ? new Error("Offline") : null;
     render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={createTestQueryClient()}>
         <NextIntlClientProvider locale="en" messages={en}>
           <QualifiedTutorSelect
             className="lg:grid-rows-subgrid"
@@ -221,7 +222,7 @@ it.each(["en", "zh"] as const)(
   async (locale) => {
     const messages = locale === "zh" ? zh : en;
     render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={createTestQueryClient()}>
         <NextIntlClientProvider locale={locale} messages={messages}>
           {(["pairing", "legacy-request", "self-service-request"] as const).map(
             (layout) => (
@@ -278,7 +279,7 @@ it.each(["en", "zh"] as const)(
 
     // Exercise the installed utilities and real description nodes. JSDOM can
     // prove local containing blocks; native checks own scroll geometry.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     const utilities = [...descriptions, ...helpers].flatMap((element) => [
       ...element.classList,

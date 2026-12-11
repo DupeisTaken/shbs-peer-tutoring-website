@@ -19,6 +19,7 @@ import {
   invalidateReconciledSchedulingMaintenance,
   RECOVERY_SCHEDULING_INVALIDATION_SOURCE,
 } from "./operator-maintenance";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
@@ -76,18 +77,7 @@ const invalidate = () =>
 beforeEach(async () => {
   // Explicitly guarded, disposable committed fixtures are required for xmin and
   // late-commit tests. Run this suite serially with other database suites.
-  const tables = await db.$queryRaw<Array<{ tablename: string }>>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public'
-      AND tablename<>'_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(
-          ({ tablename }) => 'public."' + tablename.replaceAll('"', '""') + '"',
-        )
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.programSettings.create({ data: { timeZone: window.timeZone } });
   await db.term.create({
     data: {

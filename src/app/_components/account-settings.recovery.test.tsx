@@ -8,7 +8,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import {
-  QueryClient,
+  type QueryClient,
   QueryClientProvider,
   useQuery,
 } from "@tanstack/react-query";
@@ -16,6 +16,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
 import { AccountSettings } from "./account-settings";
+import { createTestQueryClient } from "~/test/query-client";
 const state = vi.hoisted(() => {
   const initialReads: { feature: boolean | undefined } = { feature: false };
   return {
@@ -137,7 +138,7 @@ function first() {
   return screen.getByLabelText<HTMLInputElement>("First Name Required");
 }
 beforeEach(() => {
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   state.initial = true;
@@ -330,7 +331,7 @@ it("evicts a denied shared query once per episode with an enabled sibling subscr
   });
   await screen.findByText(en.participantRecovery.accessDenied);
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(evict).toHaveBeenCalledOnce();
   expect(state.read.mock.calls.length).toBeLessThanOrEqual(2);
@@ -366,7 +367,7 @@ it("evicts a denied shared query once per episode with an enabled sibling subscr
   });
   await screen.findByText(en.participantRecovery.accessDenied);
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
   expect(evict).toHaveBeenCalledTimes(2);
   expect(screen.queryByLabelText("First Name Required")).toBeNull();

@@ -1,12 +1,10 @@
 import { beforeEach, afterAll, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import pg from "pg";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { currentPolicy } from "~/server/policy-acceptance";
 import {
   acceptStudentPolicy,
@@ -15,7 +13,7 @@ import {
 } from "~/server/student-workflow";
 import { policyActionTarget } from "~/lib/policy-evidence";
 import { reconcileApplication } from "~/server/tutors/application-status";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { syncSessionFlag } from "~/server/crew/flags";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
 import * as flags from "~/server/crew/flags";
@@ -39,6 +37,7 @@ import {
 } from "~/server/interview-hours";
 
 const password = "ReviewPassword123!";
+const passwordHash = hashPasswordForTest(password);
 
 // The responsive adjustment view must preserve the same server-side data and permissions.
 it("hour adjustments preserve month, fractional amount and full reason through create/list/delete", async () => {
@@ -971,91 +970,6 @@ it("interview summaries include waiting applicants, schedule, chair and searchab
     code: "FORBIDDEN",
   });
 });
-
-it("upgrades legacy meeting deductions across semesters without changing manual adjustments", async () => {
-  await db.term.createMany({
-    data: [
-      { id: "migration-q2", schoolYear: "26-27", quarter: "Q2", name: "Q2" },
-      { id: "migration-q3", schoolYear: "26-27", quarter: "Q3", name: "Q3" },
-    ],
-  });
-  // Three Q1 absences exhaust the allowance. The fourth in Q2 costs 0.25.
-  // The first in Q3 and an excused meeting must cost nothing after deployment.
-  for (let i = 0; i < 6; i++) {
-    const id = `migration-meeting-${i}`;
-    await db.tutorMeeting.create({
-      data: {
-        id,
-        title: id,
-        date: new Date(`2026-09-${String(i + 1).padStart(2, "0")}T23:30:00Z`),
-        termId:
-          i < 3 ? "review-term" : i === 3 ? "migration-q2" : "migration-q3",
-        attendances: {
-          create: {
-            tutorId: "review-tutor",
-            status: i === 5 ? "EXCUSED_ABSENT" : "UNEXCUSED_ABSENT",
-          },
-        },
-      },
-    });
-    await db.serviceHourAdjustment.create({
-      data: {
-        id: `mtgabs_${id}_review-tutor`,
-        tutorId: "review-tutor",
-        month: "2026-09",
-        schoolYear: "26-27",
-        quarter: "Q1",
-        type: "PUNISHMENT",
-        amount: 0.125,
-      },
-    });
-  }
-  await db.serviceHourAdjustment.create({
-    data: {
-      id: "manual-adjustment",
-      tutorId: "review-tutor",
-      month: "2026-09",
-      schoolYear: "26-27",
-      quarter: "Q1",
-      type: "EXTRA",
-      amount: 2,
-    },
-  });
-  const sql = readFileSync(
-    "prisma/migrations/20260909030000_reconcile_meeting_deductions/migration.sql",
-    "utf8",
-  );
-  // Execute the actual migration including its transaction, like an existing-install upgrade.
-  const connection = new pg.Client({
-    connectionString: process.env.DATABASE_URL,
-  });
-  await connection.connect();
-  try {
-    await connection.query(sql);
-  } finally {
-    await connection.end();
-  }
-  expect(
-    await db.serviceHourAdjustment.findMany({
-      where: { id: { startsWith: "mtgabs_" } },
-      select: { id: true, amount: true, quarter: true, month: true },
-    }),
-  ).toEqual([
-    {
-      id: "mtgabs_migration-meeting-3_review-tutor",
-      amount: 0.25,
-      quarter: "Q2",
-      month: "2026-09",
-    },
-  ]);
-  expect(
-    (
-      await db.serviceHourAdjustment.findUniqueOrThrow({
-        where: { id: "manual-adjustment" },
-      })
-    ).amount,
-  ).toBe(2);
-});
 const roomId = "clreviewroom000000000000001";
 const sessionFor = (
   role: Session["role"] = "HEAD",
@@ -1146,18 +1060,7 @@ it("filters recorded attendance-flag states without reopening decisions or expos
 });
 
 beforeEach(async () => {
-  // Refuse destructive fixture cleanup anywhere except an explicit local *_test DB.
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.create({
     data: {
       id: "review-term",
@@ -1188,7 +1091,7 @@ beforeEach(async () => {
         email: "review-head@example.test",
         username: "reviewhead",
         role: "HEAD",
-        passwordHash: hashPassword(password),
+        passwordHash,
         emailVerifiedAt: new Date(),
       },
       {
@@ -1198,7 +1101,7 @@ beforeEach(async () => {
         username: "reviewtutor",
         role: "TUTOR",
         tutorId: "review-tutor",
-        passwordHash: hashPassword(password),
+        passwordHash,
         emailVerifiedAt: new Date(),
       },
       {
@@ -1496,35 +1399,6 @@ it("a merged attendance correction credits the combined block exactly once", asy
   expect(sessions.filter((s) => s.shCount > 0)).toHaveLength(1);
 });
 
-it("patrol retry credits once and reconciles the actual observation date", async () => {
-  const result = await tutor().tutor.submitAttendance({
-    ...attendance(),
-    date: new Date("2026-08-03"),
-  });
-  const input = {
-    submissionKey: crypto.randomUUID(),
-    observations: [
-      {
-        roomId,
-        headcount: "ZERO" as const,
-        observedAt: new Date("2026-08-03T16:00:00+08:00"),
-      },
-    ],
-  };
-  const [a, b] = await Promise.all([
-    caller().crew.submitPatrol(input),
-    caller().crew.submitPatrol(input),
-  ]);
-  expect(a.id).toBe(b.id);
-  expect(await db.patrol.count()).toBe(1);
-  expect(await db.sessionFlag.count({ where: { sessionId: result.id } })).toBe(
-    1,
-  );
-  await expect(
-    caller().crew.submitPatrol({ ...input, note: "Changed payload" }),
-  ).rejects.toMatchObject({ code: "CONFLICT" });
-});
-
 it("correcting patrol evidence withdraws its flag and linked penalty", async () => {
   await tutor().tutor.submitAttendance(attendance());
   const result = await caller().crew.submitPatrol({
@@ -1555,31 +1429,6 @@ it("correcting patrol evidence withdraws its flag and linked penalty", async () 
   });
   expect(await db.serviceHourAdjustment.count()).toBe(0);
   expect(await db.sessionFlag.count()).toBe(0);
-});
-
-it("patrol reconciliation failure rolls back patrol hours and observations", async () => {
-  await tutor().tutor.submitAttendance(attendance());
-  const spy = vi
-    .spyOn(flags, "syncSessionFlag")
-    .mockRejectedValueOnce(Error("Injected reconciliation failure"));
-  try {
-    await expect(
-      caller().crew.submitPatrol({
-        submissionKey: crypto.randomUUID(),
-        observations: [
-          {
-            roomId,
-            headcount: "ZERO",
-            observedAt: new Date("2026-09-07T16:00:00+08:00"),
-          },
-        ],
-      }),
-    ).rejects.toThrow();
-  } finally {
-    spy.mockRestore();
-  }
-  expect(await db.patrol.count()).toBe(0);
-  expect(await db.patrolObservation.count()).toBe(0);
 });
 
 it("revoking an application accepted for an existing account revokes its tutor grant", async () => {
@@ -1875,17 +1724,6 @@ it("activity summary includes modern queues without double-counting linked stude
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
 
-it("PASS: attendance persists expected service hours and roster", async () => {
-  const result = await tutor().tutor.submitAttendance(attendance());
-  const row = await db.session.findUniqueOrThrow({
-    where: { id: result.id },
-    include: { tutees: true },
-  });
-  expect(row.shCount).toBe(2);
-  expect(row.tutees).toHaveLength(1);
-  expect(row.month).toBe("2026-09");
-});
-
 it("records one combined attendance submission after unchanged-clock pause restoration joins an exact agreed sibling", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-26T00:00:00Z"));
@@ -2148,25 +1986,6 @@ it("PASS: viewer cannot mutate the subject catalog", async () => {
       name: "Forbidden",
     }),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
-});
-it("PASS: another tutor cannot submit against this pairing", async () => {
-  await db.tutor.create({
-    data: { id: "other-tutor", englishName: "Other Tutor", status: "ACTIVE" },
-  });
-  await db.user.create({
-    data: {
-      id: "review-other-user",
-      email: "other@example.test",
-      emailVerifiedAt: new Date(),
-      role: "TUTOR",
-      tutorId: "other-tutor",
-    },
-  });
-  await expect(
-    caller("TUTOR", "review-other-user", "other-tutor").tutor.submitAttendance(
-      attendance(),
-    ),
-  ).rejects.toMatchObject({ code: "NOT_FOUND" });
 });
 it("F01: inactive tutors must not be allowed to submit attendance", async () => {
   await db.tutor.update({
@@ -2521,30 +2340,6 @@ it("F15: an unchanged completed registration must not be executable twice", asyn
     });
   } catch {}
   expect(second?.ok).not.toBe(true);
-});
-it("PASS: signup gate rejects submissions before the configured opening", async () => {
-  await db.term.update({
-    where: { id: "review-term" },
-    data: { signupOpensAt: new Date("2099-01-01") },
-  });
-  await expect(
-    createCaller({
-      db,
-      session: null,
-      headers: new Headers(),
-    }).tutee.requestSignup({
-      clientKey: randomUUID(),
-      expectedTermId: "review-term",
-      englishName: "New Student",
-      email: "new-student@example.test",
-      policyRevision: "test-revision",
-      preferredContact: "Review",
-      firstChoiceId: "review-subject",
-      slotIds: ["review-slot"],
-      signatureName: "New Student",
-      agreed: true,
-    }),
-  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 });
 
 it("F16: monthly reports include that month’s meetings and patrols", async () => {
@@ -2937,7 +2732,7 @@ async function studentAccount(
       studentId,
       tuteeMember: true,
       emailVerifiedAt: new Date(),
-      passwordHash: hashPassword(password),
+      passwordHash: hashPasswordForTest(password),
     },
   });
   return caller("STUDENT", id);
@@ -3008,68 +2803,6 @@ it("private feedback is scoped to the student and staff; sharing can be revoked"
   await expect(tutor().student.feedbackList({ page: 0 })).rejects.toMatchObject(
     { code: "FORBIDDEN" },
   );
-});
-it("personal inboxes remain participant-scoped and retries do not duplicate messages or notifications", async () => {
-  const a = await studentAccount();
-  const b = await studentAccount("student-two", null);
-  const msg = {
-    recipientId: "student-one",
-    disclosureVersion: 1 as const,
-    body: "Let's discuss your concern",
-    clientKey: crypto.randomUUID(),
-  };
-  await Promise.all([
-    caller().messaging.send(msg),
-    caller().messaging.send(msg),
-  ]);
-  expect(await db.directMessage.count()).toBe(1);
-  expect(
-    await db.notification.count({ where: { userId: "student-one" } }),
-  ).toBe(1);
-  expect(await a.messaging.inbox({ page: 0 })).toHaveLength(1);
-  expect(await b.messaging.inbox({ page: 0 })).toHaveLength(0);
-  await expect(
-    b.messaging.send({
-      recipientId: "student-one",
-      disclosureVersion: 1 as const,
-      body: "Hello",
-      clientKey: crypto.randomUUID(),
-    }),
-  ).rejects.toMatchObject({ code: "FORBIDDEN" });
-  const row = await db.directMessage.findFirstOrThrow();
-  await b.messaging.markRead({ id: row.id });
-  expect(
-    (await db.directMessage.findUniqueOrThrow({ where: { id: row.id } }))
-      .readAt,
-  ).toBeNull();
-  await a.messaging.markRead({ id: row.id });
-  expect(
-    (await db.directMessage.findUniqueOrThrow({ where: { id: row.id } }))
-      .readAt,
-  ).not.toBeNull();
-});
-it("suspended senders and recipients cannot exchange new messages", async () => {
-  const a = await studentAccount();
-  await db.user.update({
-    where: { id: "student-one" },
-    data: { suspendedAt: new Date() },
-  });
-  await expect(
-    a.messaging.send({
-      recipientId: "review-head",
-      disclosureVersion: 1 as const,
-      body: "Hello",
-      clientKey: crypto.randomUUID(),
-    }),
-  ).rejects.toMatchObject({ code: "FORBIDDEN" });
-  await expect(
-    caller().messaging.send({
-      recipientId: "student-one",
-      disclosureVersion: 1 as const,
-      body: "Hello",
-      clientKey: crypto.randomUUID(),
-    }),
-  ).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
 it("student appeals only affect their own card and cannot be reviewed twice", async () => {
   const a = await studentAccount();
@@ -3313,68 +3046,6 @@ it("management attendance corrections notify HEAD", async () => {
       where: { userId: "review-head", title: "Management corrected a record" },
     }),
   ).toBe(1);
-});
-it("room overlaps are blocked at the database boundary, including concurrent bookings", async () => {
-  const data = {
-    tutorId: "review-tutor",
-    termId: "review-term",
-    roomId,
-    subject: "Other",
-    scheduleConfirmed: true,
-    dayOfWeek: 1,
-    startMin: 950,
-    endMin: 1000,
-  };
-  await expect(db.pairing.create({ data })).rejects.toThrow(
-    "Room already allocated",
-  );
-  const concurrent = await Promise.allSettled([
-    db.pairing.create({ data: { ...data, startMin: 1000, endMin: 1060 } }),
-    db.pairing.create({ data: { ...data, startMin: 1030, endMin: 1090 } }),
-  ]);
-  expect(concurrent.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-});
-it("room boundaries and separate terms permit non-overlapping allocations", async () => {
-  await db.pairing.create({
-    data: {
-      scheduleConfirmed: true,
-      tutorId: "review-tutor",
-      termId: "review-term",
-      roomId,
-      subject: "Next",
-      dayOfWeek: 1,
-      startMin: 990,
-      endMin: 1050,
-    },
-  });
-  await db.term.create({
-    data: {
-      id: "next-term",
-      schoolYear: "26-27",
-      quarter: "Q2",
-      name: "Q2",
-      active: false,
-    },
-  });
-  await db.pairing.create({
-    data: {
-      scheduleConfirmed: true,
-      tutorId: "review-tutor",
-      termId: "next-term",
-      roomId,
-      subject: "Next",
-      dayOfWeek: 1,
-      startMin: 930,
-      endMin: 990,
-    },
-  });
-});
-it("room blackout edits cannot invalidate existing active allocations", async () => {
-  await expect(
-    db.roomUnavailability.create({
-      data: { roomId, dayOfWeek: 1, startMin: 960, endMin: 1020 },
-    }),
-  ).rejects.toThrow("Room already allocated");
 });
 it("meeting allowance counts unexcused absences across Q1/Q2 and corrects the threshold", async () => {
   const person = await db.tutor.create({

@@ -9,6 +9,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { utcDatabaseUrl } from "~/server/database-url";
 import { db } from "~/server/db";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // Validate before fixture setup or the separate lock-holding connection can
 // reach a database. Root supplies an isolated local *_test target; no fixed port.
@@ -35,16 +36,7 @@ function caller(actor: keyof typeof accounts) {
 }
 
 beforeEach(async () => {
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: Object.entries(accounts).map(([actor, account]) => ({ emailVerifiedAt: new Date(),
       ...account,

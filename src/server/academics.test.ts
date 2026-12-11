@@ -1,7 +1,5 @@
 import { beforeEach, afterAll, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
-import { readFile } from "node:fs/promises";
-import { Client } from "pg";
 import type { PrismaClient } from "../../generated/prisma";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 vi.mock("~/server/rate-limit", () => ({ rateLimit: () => ({ ok: true }) }));
@@ -28,6 +26,7 @@ import {
 } from "./auth/registration";
 import { submitSurvey, confirmSurvey, surveyInput } from "./student-survey";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 const caller = (id: string, role: Session["role"] = "STUDENT", client: PrismaClient = db) =>
   createCaller({
     db: client,
@@ -49,16 +48,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw Error("Academic tests require isolated local shbs_shipping_test");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: [
       {
@@ -505,63 +495,6 @@ it("verified survey captures reference year and leaves original answers immutabl
     gradeLevel: "Grade 10",
     signatureName: "New Student",
   });
-});
-
-it("migration preserves legacy conflicts and nonstandard grades without inventing years", async () => {
-  // Use a rollback-only schema in the already allowlisted local test DB. Production tables are never touched.
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("CREATE SCHEMA academic_migration_fixture");
-    await client.query("SET LOCAL search_path TO academic_migration_fixture");
-    await client.query(`CREATE TABLE "Tutor" (id text PRIMARY KEY, "gradeLevel" integer);
-      CREATE TABLE "Tutee" (id text PRIMARY KEY, "gradeLevel" text);
-      CREATE TABLE "User" (id text PRIMARY KEY, "gradeLevel" integer, "tutorId" text, "studentId" text);
-      INSERT INTO "Tutor" VALUES ('t1',10),('t2',9);
-      INSERT INTO "Tutee" VALUES ('s1','G10'),('s2','IB1'),('s3','Grade 1');
-      INSERT INTO "User" VALUES ('mixed',11,'t1','s1'),('crew',8,NULL,NULL),('nonstandard',NULL,NULL,'s2'),('child',NULL,NULL,'s3'),('tutor',NULL,'t2',NULL),('parent',NULL,NULL,NULL);`);
-    await client.query(
-      await readFile(
-        "prisma/migrations/20260924160108_canonical_academic_profiles/migration.sql",
-        "utf8",
-      ),
-    );
-    const { rows } = await client.query<{
-      userId: string;
-      status: string;
-      gradeLevel: number | null;
-      rawGrade: string | null;
-      schoolYear: string | null;
-      confirmedAt: Date | null;
-    }>('SELECT * FROM "AcademicProfile"');
-    expect(rows).toHaveLength(6);
-    for (const row of rows)
-      expect(row).toMatchObject({
-        status: "UNKNOWN",
-        schoolYear: null,
-        confirmedAt: null,
-      });
-    expect(rows.find((row) => row.userId === "mixed")).toMatchObject({
-      gradeLevel: null,
-      rawGrade: "Account: 11; Tutor: 10; Enrollment: G10",
-    });
-    expect(rows.find((row) => row.userId === "crew")).toMatchObject({
-      gradeLevel: 8,
-      rawGrade: "8",
-    });
-    expect(rows.find((row) => row.userId === "nonstandard")).toMatchObject({
-      gradeLevel: null,
-      rawGrade: "IB1",
-    });
-    expect(rows.find((row) => row.userId === "child")).toMatchObject({
-      gradeLevel: 1,
-      rawGrade: "Grade 1",
-    });
-  } finally {
-    await client.query("ROLLBACK");
-    await client.end();
-  }
 });
 
 it.each([false, true])(

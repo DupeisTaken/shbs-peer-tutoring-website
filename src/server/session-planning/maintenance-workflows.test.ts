@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { db } from "~/server/db";
 import { utcDatabaseUrl } from "~/server/database-url";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { plannedWindow, planningWeeks } from "~/lib/session-planning";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 import { ensureSessionPlanningWindow, lockSessionPlanning, readSessionAgenda, sweepSessionPlanning } from ".";
@@ -212,10 +213,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   // This fixture follows the repository's guarded, serial integration contract.
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public'
-      AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => 'public."' + tablename.replaceAll('"', '""') + '"').join(","));
+  await resetTestDatabase(db);
   await db.programSettings.create({ data: { timeZone: window.timeZone } });
   await db.term.create({ data: {
     id: "maintenance-term", schoolYear: "26-27", quarter: "Q1", name: "Synthetic maintenance",

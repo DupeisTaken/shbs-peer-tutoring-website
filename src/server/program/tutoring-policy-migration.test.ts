@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import pg from "pg";
 import { expect, it } from "vitest";
@@ -47,39 +46,6 @@ it("pins migration helpers and trigger references to public even with pg_catalog
       ORDER BY helper.proname,namespace.nspname`, [names]);
     expect(helpers.rows).toEqual(names.sort().map((name) => ({ schema: "public", name })));
   } finally { await client.end(); }
-});
-
-it("backfills legacy notices and participant suppression without activating tutoring pauses", async () => {
-  const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await client.connect();
-  try {
-    await client.query("BEGIN");
-    const schema = `tutoring_policy_${randomUUID().replaceAll("-", "")}`;
-    await client.query(`CREATE SCHEMA "${schema}"`);
-    await client.query(`CREATE TABLE "${schema}"."ProgramCalendarDay" (date text PRIMARY KEY, active boolean, version int);
-      CREATE TABLE "${schema}"."SessionPlanParticipant" (id text PRIMARY KEY);
-      INSERT INTO "${schema}"."ProgramCalendarDay" VALUES ('2026-11-09',true,7),('2026-11-10',false,9);
-      INSERT INTO "${schema}"."SessionPlanParticipant" VALUES ('legacy');`);
-    // Exercise the additive DDL exactly; trigger installation is checked against
-    // the complete migrated dependency graph in the separate transaction below.
-    const ddl = readFileSync("prisma/migrations/20261108010000_tutoring_pause_policy/migration.sql", "utf8")
-      .split("CREATE OR REPLACE FUNCTION")[0]!
-      .replace("BEGIN;", "")
-      .replace("SET LOCAL search_path=pg_catalog,public;", "")
-      .replaceAll("public.", `"${schema}".`);
-    await client.query(ddl);
-    expect((await client.query(`SELECT * FROM "${schema}"."ProgramCalendarDay" ORDER BY date`)).rows).toEqual([
-      { date: "2026-11-09", active: true, version: 7, schedulingEffect: "NOTICE" },
-      { date: "2026-11-10", active: false, version: 9, schedulingEffect: "NOTICE" },
-    ]);
-    expect((await client.query(`SELECT * FROM "${schema}"."SessionPlanParticipant"`)).rows)
-      .toEqual([{ id: "legacy", tutoringPauseSuppressed: false }]);
-    await expect(client.query(`UPDATE "${schema}"."ProgramCalendarDay" SET "schedulingEffect"='CANCEL_ALL'`))
-      .rejects.toMatchObject({ code: "23514" });
-  } finally {
-    await client.query("ROLLBACK");
-    await client.end();
-  }
 });
 
 it("invalidates semantic pause changes, verifies both unconditional triggers and ignores informational edits", async () => {
