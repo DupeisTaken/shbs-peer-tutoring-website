@@ -317,6 +317,10 @@ type SharpFactory = (input: Uint8Array) => {
 type PlaywrightPage = {
   goto: (url: string, opts?: Record<string, unknown>) => Promise<unknown>;
   addStyleTag: (opts: { content: string }) => Promise<unknown>;
+  waitForLoadState: (
+    state: string,
+    opts?: Record<string, unknown>,
+  ) => Promise<unknown>;
   waitForSelector: (
     sel: string,
     opts?: Record<string, unknown>,
@@ -340,6 +344,7 @@ type PlaywrightModule = {
     launch: (opts?: Record<string, unknown>) => Promise<{
       newContext: (opts?: Record<string, unknown>) => Promise<{
         addCookies: (cookies: Array<Record<string, unknown>>) => Promise<void>;
+        addInitScript: (script: string) => Promise<void>;
         newPage: () => Promise<PlaywrightPage>;
         close: () => Promise<void>;
       }>;
@@ -361,7 +366,7 @@ async function signIn(
   baseUrl: string,
   account: { identifier: string; password: string },
 ) {
-  await page.goto(`${baseUrl}/signin`, { waitUntil: "networkidle" });
+  await page.goto(`${baseUrl}/signin`, { waitUntil: "load" });
   const outcome = await page.evaluate(
     async ({ id, pw }: { id: string; pw: string }) => {
       const csrfRes = await fetch("/api/auth/csrf");
@@ -528,6 +533,11 @@ async function run() {
           deviceScaleFactor: 1,
           reducedMotion: "reduce",
         });
+        await context.addInitScript(
+          // Disable persistent SSE streams (/api/schedule-events) during static
+          // screenshot capture so networkidle settles once initial page data loads.
+          "Object.defineProperty(window, 'EventSource', { value: undefined, configurable: true });",
+        );
         await context.addCookies([
           {
             name: "NEXT_LOCALE",
@@ -541,6 +551,9 @@ async function run() {
           await signIn(page, baseUrl, DEMO_ACCOUNTS[accountKey]);
         }
 
+        console.log(
+          `Capturing ${group.length} ${locale} frames for ${accountKey}...`,
+        );
         for (const recipe of group) {
           const article = helpArticles.find((a) => a.slug === recipe.guideSlug);
           const step = article?.steps[recipe.stepIndex];
@@ -548,9 +561,12 @@ async function run() {
 
           try {
             await page.goto(`${baseUrl}${recipe.route}`, {
-              waitUntil: "networkidle",
+              waitUntil: "load",
               timeout: 20_000,
             });
+            await page
+              .waitForLoadState("networkidle", { timeout: 4_000 })
+              .catch(() => undefined);
             // Keep frames free of OS scrollbar chrome across all platforms.
             await page.addStyleTag({
               content:
