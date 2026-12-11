@@ -711,7 +711,7 @@ function mountLinked(unmountOnClose = false) {
     en.tuteeHistory.evidence,
   );
   const reason = screen.getByLabelText<HTMLTextAreaElement>(
-    en.academics.reason,
+    new RegExp(`^${en.academics.reason}`),
   );
   const grade = screen.getByRole<HTMLSelectElement>("combobox", {
     name: en.academics.grade,

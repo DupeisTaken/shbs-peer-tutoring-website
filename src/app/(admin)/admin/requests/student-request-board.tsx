@@ -25,6 +25,8 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { StudentSignupEditor } from "~/app/_components/student-signup-editor";
+import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
+import { FieldRequirement } from "~/app/_components/field-requirement";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -89,6 +91,7 @@ function SignupReviewAction({
   description,
   makeIntent,
   refresh,
+  requireReason = false,
   wrapLabel = false,
   onAttention,
 }: {
@@ -98,14 +101,19 @@ function SignupReviewAction({
   action: "SIGNUP_UNASSIGN" | "SIGNUP_APPEAL";
   target: string;
   description: string;
-  makeIntent: (clientKey: string) => (signedTicket: string) => Promise<unknown>;
+  makeIntent: (
+    clientKey: string,
+  ) => (signedTicket: string, reason?: string) => Promise<unknown>;
   refresh: () => Promise<unknown>;
+  requireReason?: boolean;
   wrapLabel?: boolean;
   onAttention?: () => void;
 }) {
   const t = useTranslations("signupEditing");
+  const reasonId = useId();
+  const [reason, setReason] = useState("");
   const [intent, setIntent] = useState<{
-    commit: (ticket: string) => Promise<unknown>;
+    commit: (ticket: string, reason?: string) => Promise<unknown>;
     target: string;
     action: "SIGNUP_UNASSIGN" | "SIGNUP_APPEAL";
   } | null>(null);
@@ -135,14 +143,22 @@ function SignupReviewAction({
     }
   };
   const commit = async (ticket: string) => {
-    if (admitted.current || accepted || !intent) return;
+    const trimmedReason = requireReason ? reason.trim() : undefined;
+    if (
+      admitted.current ||
+      accepted ||
+      !intent ||
+      (requireReason && !trimmedReason)
+    )
+      return;
     admitted.current = true;
     setWorking(true);
     setError(undefined);
     try {
-      await intent.commit(ticket);
+      await intent.commit(ticket, trimmedReason);
       setAccepted(true);
       setIntent(null);
+      setReason("");
       try {
         await refresh();
       } catch {
@@ -179,6 +195,7 @@ function SignupReviewAction({
         disabled={working || accepted}
         onClick={() => {
           setError(undefined);
+          setReason("");
           const captured = makeIntent(crypto.randomUUID());
           setIntent({ commit: captured, target, action });
         }}
@@ -193,11 +210,35 @@ function SignupReviewAction({
           message={description}
           busy={working}
           error={error}
+          canConfirm={!requireReason || reason.trim().length > 0}
           onCancel={() => {
-            if (!admitted.current) setIntent(null);
+            if (!admitted.current) {
+              setIntent(null);
+              setReason("");
+            }
           }}
           onConfirm={commit}
-        />
+        >
+          {requireReason && (
+            <div className="space-y-1">
+              <label htmlFor={reasonId} className="label">
+                {t("managedReasonLabel")}
+                <FieldRequirement state="required" />
+              </label>
+              <textarea
+                id={reasonId}
+                className="input min-h-24 w-full"
+                rows={3}
+                required
+                maxLength={1000}
+                placeholder={t("managedReasonPlaceholder")}
+                value={reason}
+                disabled={working}
+                onChange={(event) => setReason(event.target.value)}
+              />
+            </div>
+          )}
+        </TimedActionDialog>
       )}
       {needsRefresh && (
         <InlineNotice
@@ -251,6 +292,7 @@ export function SignupAssignmentRelease({
       action="SIGNUP_UNASSIGN"
       target={`${row.id}:${pairing.id}`}
       description={t("unassignConsequences")}
+      requireReason
       makeIntent={(clientKey) => {
         const input = {
           id: row.id,
@@ -258,8 +300,8 @@ export function SignupAssignmentRelease({
           expectedVersion: row.currentVersion,
           clientKey,
         };
-        return (signedTicket) =>
-          mutation.mutateAsync({ ...input, signedTicket });
+        return (signedTicket, reason) =>
+          mutation.mutateAsync({ ...input, signedTicket, reason });
       }}
       refresh={() =>
         settleRefreshes([
@@ -788,6 +830,7 @@ function RequestCard({
   const readOnly = useReadOnly();
   const account = api.account.me.useQuery().data;
   const editing = useTranslations("signupEditing");
+  const [editRiskOpen, setEditRiskOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const detailsId = useId();
   const choicesId = useId();
@@ -953,7 +996,8 @@ function RequestCard({
             <Button
               variant="secondary"
               size="compact"
-              onClick={() => setEditorOpen(true)}
+              aria-haspopup="dialog"
+              onClick={() => setEditRiskOpen(true)}
             >
               {editing("edit")}
             </Button>
@@ -961,6 +1005,16 @@ function RequestCard({
         </div>
       </header>
       {row.isInvalid && <InvalidityNotice />}
+      {editRiskOpen && (
+        <CreationRiskDialog
+          kind="signupEdit"
+          onCancel={() => setEditRiskOpen(false)}
+          onContinue={() => {
+            setEditRiskOpen(false);
+            setEditorOpen(true);
+          }}
+        />
+      )}
       {editorOpen && (
         <StudentSignupEditor
           managed

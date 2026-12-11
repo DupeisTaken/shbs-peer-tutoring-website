@@ -96,6 +96,10 @@ export const managementArticles: HelpArticle[] = [
         "Navigation follows both current permissions and effective feature switches. Read-only observers have a different, masked view and cannot submit management writes.",
         "导航同时受当前权限和生效功能开关控制。只读观察者看到经过遮蔽的内容，不能提交管理写入。",
       ),
+      t(
+        "All direct Admin/Head intervention is a last resort, except program settings and manual assignments (matching verified requests, assigning interview panels and allocating rooms). Let participants use their own self-service workflows and handle routine work through review queues before using direct overrides, manual creation, profile/account edits, attendance/hour corrections or reversals.",
+        "除项目设置与手动分配（匹配已验证申请、分配面试评委组及分配教室）外，所有管理员或负责人直接修改均属最后手段。日常工作应优先引导参与者使用自助流程并通过审核队列处理，仅在常规流程无法解决时才使用直接覆盖、手动创建、资料或账号修改、出勤或学时修正及逆转操作。",
+      ),
     ],
     troubleshooting: [
       {
@@ -170,6 +174,10 @@ export const managementArticles: HelpArticle[] = [
       t(
         "Self-service, Staff-entered and Earlier signup describe provenance. Earlier signup means the entry source is unknown, not that it has older priority. The verified survey retains its original submission priority.",
         "自助报名、工作人员录入及早期报名描述来源。早期报名表示来源不明，不代表更早的优先级。已验证问卷保留原始提交优先级。",
+      ),
+      t(
+        "For routine changes after signup, rely on ordinary participant and review workflows first: student self-edits on /student for details, availability or unassigned choices, tutor schedule-conflict reviews, or reviewed withdrawal requests. Treat management Edit signup answers strictly as a last-resort Admin/Head override (Coordinators can only propose via Management Actions) because changing an assigned subject releases its current assignment after a 5-second consequence review.",
+        "报名后的日常变更应优先通过常规流程处理：学习伙伴在 /student 自行编辑信息、可用时间或未分配志愿，辅导伙伴提交排课冲突审核，或按流程提交退出申请。管理端的编辑报名回答仅作为最后手段由管理员或负责人使用（协调员只能在管理操作中提出申请），因为修改已分配科目会在 5 秒后果复核后解除对应当前安排。",
       ),
     ],
     troubleshooting: [
@@ -288,63 +296,63 @@ export const managementArticles: HelpArticle[] = [
     slug: "revise-student-signup",
     audience: "admin",
     title: t(
-      "Revise signup answers and release assignments",
-      "修订报名答案并解除分配",
+      "Override signup answers or release assignments (last resort)",
+      "作为最后手段修改报名回答或解除安排",
     ),
     summary: t(
-      "Review changed subject choices and their explicit assignment consequences.",
-      "审阅变更的科目志愿及其明确的分配后果。",
+      "Last-resort Admin/Head override for extraordinary signup-answer corrections or assignment releases when ordinary participant and review workflows cannot resolve the case.",
+      "当常规参与者或审核流程无法解决例外情况时，由管理员或负责人作为最后手段修改报名回答或解除安排。",
     ),
     route: "/admin/requests",
     screenshot: "admin-requests",
     focus: t(
-      "Open the request's answer editor and review affected assigned choices.",
-      "打开申请答案编辑器并审阅受影响的已分配志愿。",
+      "Open the request's answer editor only as a last resort and review affected assigned choices.",
+      "仅在最后手段时打开申请的编辑报名回答并复核受影响的已分配志愿。",
     ),
     prerequisites: [
       t(
-        "Admin or Head access and the exact current student request. Review the original submission before editing.",
-        "需要管理员或负责人权限及准确的当前学习伙伴申请。编辑前阅读原始提交。",
+        "Admin or Head access (Coordinators can only propose via Management Actions) and confirmation that ordinary pathways—student self-edits of unassigned details/choices, tutor schedule-conflict review, or reviewed withdrawal workflows—cannot resolve the situation. Review the original submission before editing.",
+        "需要管理员或负责人权限（协调员只能在管理操作中提出申请），并确认常规流程（学习伙伴自行编辑未分配志愿或信息、辅导伙伴排课冲突审核、或退出审核流程）无法解决。编辑前请先核对原始提交。",
       ),
     ],
     steps: [
       [
-        t("Read original and current answers", "阅读原始及当前答案"),
+        t("Confirm ordinary paths cannot resolve it", "确认常规流程无法解决"),
         t(
-          "Open the student's request and choose Edit signup answers. Compare the current answers with the retained original signature and policy revision. Confirm the subject and period you intend to change.",
-          "打开学习伙伴申请并选择“编辑报名答案”。将当前答案与保留的原签名及政策版本对照。确认要更改的科目和学期。",
+          "Check first whether the student can self-edit details, availability or unassigned choices on /student, whether a tutor schedule-conflict review or reviewed withdrawal applies, or whether targeted Release assignment is enough. Only if an extraordinary override is needed, open the student's request and choose Edit signup answers, then compare current answers with the retained original signature and policy revision.",
+          "先确认学习伙伴能否在 /student 自行修改信息、可用时间或未分配志愿，是否适用辅导伙伴排课冲突审核或退出审核，或仅使用解除安排即可。仅在确需例外覆盖时，打开学习伙伴申请并选择编辑报名回答，将当前回答与保留的原签名及政策版本对照。",
         ),
       ],
       [
-        t("Edit the intended answers", "编辑预期答案"),
+        t("Edit only the necessary answers", "仅修改必要回答"),
         t(
-          "Update the needed fields in Edit signup answers. Check which subjects are assigned on the request. Owners can edit unassigned choices. A staff change to an assigned choice can release that assignment.",
-          "在“编辑报名答案”中更新所需字段。先查看申请中哪些科目已分配。申请人可以编辑未分配的志愿。工作人员更改已分配的志愿可能会解除对应分配。",
+          "Update only the required fields in Edit signup answers and check which subjects are already assigned. Changing or removing an assigned subject is high-consequence: saving will automatically release that subject's current assignment.",
+          "在编辑报名回答中仅更新必要字段，并核对哪些科目已分配。更改或移除已分配科目影响重大：保存会自动解除该科目的当前安排。",
         ),
       ],
       [
-        t("Review releases explicitly", "明确审阅解除分配"),
+        t("Complete the timed consequence review", "完成定时后果复核"),
         t(
-          "Choose Review signup changes. Check the identified student and the release consequences. Match the affected subjects and assignments to the original request. Cancel returns to the draft.",
-          "选择“审核报名更改”。核对学习伙伴及解除分配的后果，并与原申请中的科目和分配对照。“取消”会返回草稿。",
+          "Choose Review signup changes and wait through the 5-second consequence review. Verify the identified student, changed answers and every assignment that will be released before confirming. Cancel returns to the draft without writing.",
+          "选择复核报名修改并等待 5 秒后果复核。确认前请核对学习伙伴身份、修改后的回答以及将被解除的每一项安排。取消会返回草稿而不写入。",
         ),
       ],
       [
-        t("Verify the revised request", "验证修订申请"),
+        t("Verify the revised request", "验证修改后的申请"),
         t(
-          "After saving, check the current choices and assignment status. Reopen the editor to verify the retained signature and policy version. If the list failed to refresh, retry the read.",
-          "保存后检查当前志愿和分配状态。重新打开编辑器，核对保留的签名和政策版本。如果列表未刷新，请重试读取。",
+          "After saving, verify the updated choices, Edited badge and assignment status. Reopen the editor to confirm the retained signature and policy version. If the list failed to refresh, use read-only Retry refresh rather than re-submitting.",
+          "保存后核对更新后的志愿、已编辑标记和分配状态。重新打开编辑器确认原签名和政策版本仍被保留。如果列表未能刷新，请使用只读重试刷新，不要重复提交。",
         ),
       ],
     ],
     expected: t(
-      "Only the reviewed answers and assignment releases change; the request's evidence remains readable.",
-      "只有已审阅的答案及解除分配发生变化，申请证据仍可读取。",
+      "Only the reviewed answers and affected current assignments change; unrelated assignments, completed lessons, attendance and original evidence remain intact.",
+      "仅已复核的回答和受影响的当前安排发生变化；无关安排、已完成课程、考勤与原始证据保持不变。",
     ),
     explanation: [
       t(
-        "Signup-answer changes do not rewrite shared account identity, original policy signatures, completed lessons or attendance. A release must be reviewed as an assignment consequence, not treated as an ordinary profile edit.",
-        "报名答案变更不会重写共享账号身份、原始政策签名、已完成课程或出勤。解除分配必须作为分配后果审阅，不能当作普通资料编辑。",
+        "Management Edit signup answers is a last-resort override, not a routine day-to-day tool—following the general rule that all direct Admin/Head interventions outside program settings and manual assignments are a last resort. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.",
+        "管理端的编辑报名回答是最后手段，不是日常操作工具——遵循除项目设置与手动分配外所有管理员或负责人直接修改均属最后手段的总体原则。应用修改需要管理员或负责人权限（协调员只能提交申请等待管理员或负责人审核）并经过 5 秒定时后果复核。修改不会重写共享账号身份、原排队优先级、原政策签名、已完成课程或考勤记录，解除已分配科目必须作为高影响后果明确复核。",
       ),
     ],
     troubleshooting: [
@@ -746,8 +754,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Opening details grants no role-edit permission. A linked login and historical ownership are distinct from current participation. Legacy unsplit full names can be preserved when unrelated profile fields are edited.",
-        "打开详情不会授予角色编辑权限。关联登录、历史归属与当前参与资格不同。编辑其他资料字段时可以保留旧的未拆分全名。",
+        "Opening details grants no role-edit permission. Direct roster edits, status changes and manual Add Tutor creation are last-resort interventions—only program settings and manual assignments are routine direct admin actions; prefer tutor self-service and application/membership review workflows first. A linked login and historical ownership are distinct from current participation. Legacy unsplit full names can be preserved when unrelated profile fields are edited.",
+        "打开详情不会授予角色编辑权限。直接编辑名册、更改状态和手动添加辅导伙伴均属最后手段——只有项目设置与手动分配属于常规直接管理操作，日常应优先使用辅导伙伴自助及申请、成员审核流程。关联登录、历史归属与当前参与资格不同。编辑其他资料字段时可以保留旧的未拆分全名。",
       ),
     ],
     troubleshooting: [
@@ -826,8 +834,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Accountless tutees remain in the roster. Historical ownership alone does not enable current-account verification. Observers see enrollment/subjects, while private contacts and history retain staff authorization.",
-        "无账号学习伙伴仍保留在名册中。历史归属本身不会启用当前账号验证。观察者可看入组与科目，私人联系方式和历史仍需要工作人员权限。",
+        "Direct tutee-roster edits and manual Add a Tutee creation are last-resort interventions—only program settings and manual assignments are routine direct admin actions; prefer student self-service, matching and withdrawal review workflows first. Accountless tutees remain in the roster. Historical ownership alone does not enable current-account verification. Observers see enrollment/subjects, while private contacts and history retain staff authorization.",
+        "直接编辑学习伙伴名册和手动添加学习伙伴均属最后手段——只有项目设置与手动分配属于常规直接管理操作，日常应优先使用学习伙伴自助、匹配及退出审核流程。无账号学习伙伴仍保留在名册中。历史归属本身不会启用当前账号验证。观察者可看入组与科目，私人联系方式和历史仍需要工作人员权限。",
       ),
     ],
     troubleshooting: [
@@ -906,8 +914,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Sharing a time or attendance submission does not combine independent bookings. Only explicit combined groups share the primary assignment's recurring schedule and planned room.",
-        "相同时间或共同出勤提交不会合并独立预约。只有明确合并组才共享主配对固定排期及计划教室。",
+        "While matching verified requests is a routine manual assignment, manual New Pairing creation and direct edits or removals of active pairings are last-resort interventions—use Signup Requests matching and participant scheduling/review workflows first. Sharing a time or attendance submission does not combine independent bookings. Only explicit combined groups share the primary assignment's recurring schedule and planned room.",
+        "匹配已验证申请属于常规手动分配，但手动新建配对以及直接编辑或移除活跃配对均属最后手段——应优先使用报名申请匹配及参与者排课、审核流程。相同时间或共同出勤提交不会合并独立预约。只有明确合并组才共享主配对固定排期及计划教室。",
       ),
     ],
     troubleshooting: [
@@ -1619,8 +1627,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Planned schedules and actual records are different evidence. A correction can reverse already reviewed effects, so the entire consequence set follows current review authority rather than applying safe-looking fields early.",
-        "计划排期和实际记录是不同证据。修正可能逆转已审阅后果，因此全部后果须遵循当前审核权限，不能提前应用看似简单的字段。",
+        "Direct attendance corrections are a last-resort intervention for documented errors—only program settings and manual assignments are routine direct admin actions. Planned schedules and actual records are different evidence. A correction can reverse already reviewed effects, so the entire consequence set follows current review authority rather than applying safe-looking fields early.",
+        "直接修正出勤仅作为针对已确认错误的最后手段——只有项目设置与手动分配属于常规直接管理操作。计划排期和实际记录是不同证据。修正可能逆转已审阅后果，因此全部后果须遵循当前审核权限，不能提前应用看似简单的字段。",
       ),
     ],
     troubleshooting: [
@@ -2008,8 +2016,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Adjustments are distinct source records. The creation draft survives closing/reopening during this visit, while navigating away or reloading does not store it.",
-        "调整是独立来源记录。创建草稿会在本次访问关闭再打开时保留，但离开或重载页面不提供存储。",
+        "Manual hour adjustments and reversals are last-resort interventions for documented exceptions—only program settings and manual assignments are routine direct admin actions. Adjustments are distinct source records. The creation draft survives closing/reopening during this visit, while navigating away or reloading does not store it.",
+        "手动学时调整及逆转仅作为针对已确认例外的最后手段——只有项目设置与手动分配属于常规直接管理操作。调整是独立来源记录。创建草稿会在本次访问关闭再打开时保留，但离开或重载页面不提供存储。",
       ),
     ],
     troubleshooting: [
@@ -2824,8 +2832,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Legacy profiles can retain an unsplit full name when other fields change. Changing First Name, Last Name or Preferred Name requires a valid Latin First Name; Name in Another Language supports another writing system.",
-        "旧资料在改其他字段时可以保留未拆分全名。修改名、姓或偏好名需要有效拉丁字母名字；其他语言姓名支持其他文字系统。",
+        "Direct staff edits to names or account academics are a last-resort intervention when participants cannot update their own Account Settings—only program settings and manual assignments are routine direct admin actions. Legacy profiles can retain an unsplit full name when other fields change. Changing First Name, Last Name or Preferred Name requires a valid Latin First Name; Name in Another Language supports another writing system.",
+        "由工作人员直接编辑姓名或账号学业资料仅在参与者无法通过账号设置自行更新时作为最后手段使用——只有项目设置与手动分配属于常规直接管理操作。旧资料在改其他字段时可以保留未拆分全名。修改名、姓或偏好名需要有效拉丁字母名字；其他语言姓名支持其他文字系统。",
       ),
     ],
     troubleshooting: [
@@ -2910,8 +2918,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Management role and participation badges are separate. Granting management rank does not automatically grant Tutor/Crew/Translator participation. Setup complete is a credential predicate, not a guarantee of unsuspended access.",
-        "管理角色与参与标记彼此独立。授予管理职级不会自动授予辅导伙伴、巡视或翻译资格。设置完成是凭据条件，不保证未暂停访问。",
+        "Direct account interventions—changing access or badges, suspending or restoring logins, and deleting eligible accounts—are last-resort actions reserved for cases that ordinary invitation, application and self-service recovery flows cannot resolve. Management role and participation badges are separate. Granting management rank does not automatically grant Tutor/Crew/Translator participation. Setup complete is a credential predicate, not a guarantee of unsuspended access.",
+        "直接账号修改操作——更改权限或标记、暂停或恢复登录以及删除符合条件的账号——均属最后手段，仅用于常规邀请、申请及自助恢复流程无法解决的情况。管理角色与参与标记彼此独立。授予管理职级不会自动授予辅导伙伴、巡视或翻译资格。设置完成是凭据条件，不保证未暂停访问。",
       ),
     ],
     troubleshooting: [

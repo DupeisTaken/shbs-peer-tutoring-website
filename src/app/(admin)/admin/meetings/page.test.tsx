@@ -14,6 +14,7 @@ import { ReadOnlyProvider } from "~/app/_components/read-only";
 import MeetingsPage from "./page";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey } from "~/lib/session-view-state";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const state = vi.hoisted(() => ({
   quarters: true,
@@ -138,10 +139,17 @@ vi.mock("~/trpc/react", () => ({
       createMeeting: { useMutation: () => ({ mutate: state.createMeeting }) },
       deleteMeeting: { useMutation: () => ({ mutate: vi.fn() }) },
       recordMeetingAttendance: {
-        useMutation: (options: { onSuccess: () => Promise<void> }) => ({
+        useMutation: (options?: { onSuccess?: () => Promise<void> }) => ({
           mutate: (input: unknown) => {
             state.save(input);
-            state.completion = options.onSuccess;
+            state.completion = options?.onSuccess;
+          },
+          mutateAsync: async (input: unknown) => {
+            state.save(input);
+            if (state.error)
+              throw Object.assign(new Error(state.error.message), state.error);
+            await options?.onSuccess?.();
+            return undefined;
           },
           reset: state.reset,
           isPending: state.pending,
@@ -628,36 +636,62 @@ it("keeps an unrecorded past tutor available in summary details without inventin
   expect(state.save).not.toHaveBeenCalled();
 });
 
-it("identifies a recorded attendance correction and keeps queued changes out of saved state", () => {
-  state.attendances = [
-    {
-      tutorId: "active",
-      status: "PRESENT",
-      excusedAt: null,
-      reason: null,
-      tutor: { englishName: state.longName },
-    },
-  ];
-  state.error = { message: "Queued", data: { approvalId: "request-1" } };
-  mount();
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: messages.admin.meetings.status.unexcusedAbsent,
-    }),
-  );
-  expect(screen.getByText(messages.approvals.reversalHelp)).toBeTruthy();
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: messages.admin.meetings.correctAttendance,
-    }),
-  );
-  expect(state.save).toHaveBeenCalledWith({
-    meetingId: "meeting",
-    entries: [{ tutorId: "active", status: "UNEXCUSED_ABSENT" }],
-  });
-  expect(screen.getByText(messages.approvals.queuedBody)).toBeTruthy();
-  expect(screen.queryByText(messages.admin.meetings.saved)).toBeNull();
-  expect(screen.queryByRole("alert")).toBeNull();
+it("identifies a recorded attendance correction and keeps queued changes out of saved state", async () => {
+  let clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+  try {
+    state.attendances = [
+      {
+        tutorId: "active",
+        status: "PRESENT",
+        excusedAt: null,
+        reason: null,
+        tutor: { englishName: state.longName },
+      },
+    ];
+    state.error = { message: "Queued", data: { approvalId: "request-1" } };
+    mount();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.admin.meetings.status.unexcusedAbsent,
+      }),
+    );
+    expect(
+      screen.getByText(messages.admin.interventions.staffMeetingOverrideWarning),
+    ).toBeTruthy();
+    expect(screen.getByText(messages.approvals.reversalHelp)).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.admin.meetings.correctAttendance,
+      }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(state.save).not.toHaveBeenCalled();
+    fireEvent.change(within(dialog).getByRole("textbox"), {
+      target: { value: "Verified late arrival" },
+    });
+    clockNow += INTERVENTION_REVIEW_DELAY_MS;
+    fireEvent.focus(window);
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", {
+          name: messages.admin.meetings.correctAttendance,
+        }),
+      );
+    });
+    expect(state.save).toHaveBeenCalledWith({
+      meetingId: "meeting",
+      entries: [{ tutorId: "active", status: "UNEXCUSED_ABSENT" }],
+      reason: "Verified late arrival",
+    });
+    expect(
+      within(dialog).getByText(messages.actionReview.queued),
+    ).toBeTruthy();
+    expect(screen.queryByText(messages.admin.meetings.saved)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 const sessionMeetingPage = () => (

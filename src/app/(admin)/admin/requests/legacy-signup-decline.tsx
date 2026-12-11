@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -55,6 +56,7 @@ export function LegacySignupDeclineActions({
   children: ReactNode;
 }) {
   const t = useTranslations("legacySignupDecline");
+  const reviewText = useTranslations("actionReview");
   const account = api.account.me.useQuery();
   const accountRetry = useRef<HTMLButtonElement>(null);
   const role = account.data?.role;
@@ -144,6 +146,12 @@ export function LegacySignupDeclineActions({
               }),
               description: t(proposal ? "requestConsequence" : "consequence"),
               confirmLabel: t(proposal ? "requestConfirm" : "confirm"),
+              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+              reason: {
+                label: reviewText("reasonLabel"),
+                placeholder: reviewText("reasonPlaceholder"),
+                required: true,
+              },
               // Only outside recovery owns this ref; frozen details keep their
               // separate live feedback consumer inside the closing dialog.
               returnFocusFallback: () => accountRetry.current,
@@ -153,7 +161,7 @@ export function LegacySignupDeclineActions({
                   <DeclineAccountFeedback />
                 </div>
               ),
-              commit: () => {
+              commit: (reason) => {
                 const latest = actorNow.current;
                 if (
                   actorGeneration.current !== capturedActorGeneration ||
@@ -165,7 +173,7 @@ export function LegacySignupDeclineActions({
                 if (!latest) {
                   return Promise.reject(new Error(t("actorUnavailable")));
                 }
-                return mutation.mutateAsync(input);
+                return mutation.mutateAsync({ ...input, reason });
               },
               refresh,
               approvalId: queuedApprovalId,

@@ -25,6 +25,7 @@ import {
   actionNames,
   prepareStudentAction,
   cancelStudentAction,
+  consumeStudentAction,
   acceptStudentPolicy,
   studentPolicyStatus,
   assignStudentRequest,
@@ -48,6 +49,7 @@ import {
   editOwnedStudentSignup,
   studentSignupEditInput,
 } from "~/server/student-signup-editor";
+import { editStudentSignupAnswers } from "~/server/student-signup-state";
 import {
   headSignupUnassignInput,
   unassignStudentSignup,
@@ -101,14 +103,22 @@ export const studentWorkflowRouter = createTRPCRouter({
         .extend({
           signedTicket: ticket,
           releaseChangedAssignments: z.literal(true),
+          reason: z.string().trim().min(1).max(1000).optional(),
         })
         .strict(),
     )
     .mutation(({ ctx, input }) =>
-      editOwnedStudentSignup(ctx.db, ctx.session.user.id, input, {
-        signedTicket: input.signedTicket,
-        releaseChangedAssignments: true,
-      }),
+      editStudentSignupAnswers(
+        ctx.db,
+        ctx.session.user.id,
+        input,
+        {
+          signedTicket: input.signedTicket,
+          releaseChangedAssignments: true,
+          reason: input.reason,
+        },
+        consumeStudentAction,
+      ),
     ),
   headUnassign: adminProcedure
     .input(headSignupUnassignInput)

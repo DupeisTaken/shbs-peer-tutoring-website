@@ -5,7 +5,15 @@ import { useTranslations } from "next-intl";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
 
-export type CreationRiskKind = "tutor" | "tutee" | "pairing";
+export type CreationRiskKind =
+  | "tutor"
+  | "tutee"
+  | "pairing"
+  | "signupEdit"
+  | "hourAdjustment"
+  | "registrationCode"
+  | "attendanceCorrection"
+  | "patrolCorrection";
 
 /** Mount a fresh gate for each opening. This acknowledgment opens an editor;
  * the feature still owns its retained draft, permissions and actual write. */

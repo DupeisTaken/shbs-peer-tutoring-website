@@ -21,6 +21,7 @@ import zh from "../../../messages/zh.json";
 import SessionFlagsPage from "../(admin)/admin/session-flags/page";
 import ServiceHoursPage from "../(admin)/admin/service-hours/(roster)/page";
 import { ReadOnlyProvider } from "./read-only";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 vi.mock("./school-hours-panel", () => ({ SchoolHoursPanel: () => null }));
 
@@ -140,7 +141,16 @@ vi.mock("~/trpc/react", () => ({
   },
 }));
 let client: QueryClient;
+let clockNow = 0;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   client = createQueryClient();
   const defaults = client.getDefaultOptions();
   client.setDefaultOptions({
@@ -173,6 +183,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.restoreAllMocks();
 });
 
 const flags = (readOnly = false) => (
@@ -229,6 +240,7 @@ it("retains review inputs through pending writes and read/write failures, then r
   });
   fireEvent.change(note, { target: { value: "Synthetic review note" } });
   fireEvent.change(hours, { target: { value: "1.25" } });
+  finishReviewDelay();
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
       name: en.admin.sessionFlags.penalize,

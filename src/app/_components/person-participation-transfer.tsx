@@ -238,7 +238,7 @@ export function PersonParticipationTransfer({ personId, unavailable = false, acc
     const labels: Record<string, string> = { SCHEDULED: t("state.SCHEDULED"), RECORDED: t("state.RECORDED"), COMPLETED: t("state.COMPLETED"), CANCELLED: t("state.CANCELLED"), PENDING: t("state.PENDING"), ACCEPTED: t("state.ACCEPTED"), REJECTED: t("state.REJECTED"), DECLINED: t("state.DECLINED"), EXPIRED: t("state.EXPIRED"), SUPERSEDED: t("state.SUPERSEDED") };
     return labels[value] ?? t("otherState", { state: value });
   };
-  return <div className="space-y-4">
+  return <div className="warning-surface space-y-4 rounded-lg border p-4">
     <p className="text-sm">{t("intro")}</p>
     {frozenIntent && <p className="muted break-all text-xs">{common("operationReference", { id: frozenIntent.operationId })}</p>}
     {receipt && <InlineNotice tone="success" announcement="status"><p>{t("saved")}</p><p className="mt-1 break-all text-xs">{common("receipt", { id: receipt.receiptId })}</p><p className="mt-2 text-sm">{t("successors", { count: receipt.successorPairingIds.length })}</p></InlineNotice>}

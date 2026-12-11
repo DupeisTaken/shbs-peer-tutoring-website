@@ -152,7 +152,11 @@ it.each([
         },
       );
     }
-    fireEvent.submit(document.querySelector("form")!);
+    const form = document.querySelector("form")!;
+    fireEvent.change(form.querySelector('[name="reason"]')!, {
+      target: { value: "Offline paper registration" },
+    });
+    fireEvent.submit(form);
     expect(mock.mutate).toHaveBeenCalledOnce();
     // A rejected mutation leaves its error beside the same form and retains the user's input.
     mock.error = { message };

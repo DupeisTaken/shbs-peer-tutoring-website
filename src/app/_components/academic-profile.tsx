@@ -14,11 +14,13 @@ import {
 } from "./profile-policy";
 import { academicInput, type AcademicSummary } from "~/lib/academics";
 import { useDialogBusy, useDialogPending } from "./ui/modal";
+import { InlineNotice } from "./ui/patterns";
 import {
   FieldError,
   useFormValidation,
 } from "./ui/form-validation";
 import { StatusToast } from "./ui/top-toast";
+import { FieldRequirement } from "./field-requirement";
 
 /** Grade and graduation share one reference year; participation never determines academics. */
 export function AcademicDetails({
@@ -98,6 +100,7 @@ export function AcademicForm({
   pending,
   disabled = false,
   canApply = true,
+  requireReason = false,
   error,
   onSave,
   onCancel,
@@ -106,6 +109,7 @@ export function AcademicForm({
   pending: boolean;
   disabled?: boolean;
   canApply?: boolean;
+  requireReason?: boolean;
   error?: string;
   onSave: (draft: AcademicDraft) => void;
   onCancel: () => void;
@@ -139,11 +143,13 @@ export function AcademicForm({
   const gradeInvalid =
     status === "REPORTED" &&
     (!grade || !offeredGrades.includes(Number(grade)));
+  const reasonInvalid = requireReason && !reason.trim();
   const yearMissing = status === "REPORTED" && !schoolYear;
   const valid =
     academicInput.safeParse(draft).success &&
     (status !== "REPORTED" ||
-      (!!schoolYear && offeredGrades.includes(Number(grade))));
+      (!!schoolYear && offeredGrades.includes(Number(grade)))) &&
+    (!requireReason || reason.trim().length > 0);
   const graduation =
     status === "REPORTED" &&
     schoolYear &&
@@ -233,17 +239,30 @@ export function AcademicForm({
             <span className="muted text-xs">{t("rawHelp")}</span>
           </label>
         )}
-        <label className="block">
-          <span className="label">{t("reason")}</span>
-          <textarea
-            className="textarea w-full"
-            rows={2}
-            value={reason}
-            maxLength={500}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </label>
-        <p className="muted text-sm">{t("confirmHelp")}</p>
+        <div>
+          <label className="block">
+            <span className="label">
+              {t("reason")}
+              {requireReason && <FieldRequirement state="required" />}
+            </span>
+            <textarea
+              className="textarea w-full"
+              rows={2}
+              required={requireReason}
+              aria-invalid={attempted && reasonInvalid ? true : undefined}
+              aria-describedby={
+                attempted && reasonInvalid ? "academic-reason-error" : undefined
+              }
+              value={reason}
+              maxLength={500}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          <FieldError id="academic-reason-error">
+            {attempted && reasonInvalid ? validationText("enterReason") : null}
+          </FieldError>
+        </div>
+        {!requireReason && <p className="muted text-sm">{t("confirmHelp")}</p>}
         <div className="flex flex-wrap gap-2">
           <button
             type="submit"
@@ -398,10 +417,17 @@ export function AcademicPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="section-title">{t("title")}</h2>
-          <p className="muted mt-1 max-w-prose text-sm">{t("help")}</p>
+          {!userId && (
+            <p className="muted mt-1 max-w-prose text-sm">{t("help")}</p>
+          )}
         </div>
         {!actions && editAction}
       </div>
+      {userId && (
+        <InlineNotice tone="warning">
+          {t("staffOverrideNotice")}
+        </InlineNotice>
+      )}
       {actions && (
         <div className="flex flex-wrap items-center gap-3">
           {editAction}
@@ -427,6 +453,7 @@ export function AcademicPanel({
           snapshot={snapshot}
           pending={mutation.isPending}
           canApply={canApply}
+          requireReason={!!userId}
           disabled={reloading}
           error={
             mutation.error?.data?.approvalId

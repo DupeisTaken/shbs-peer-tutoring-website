@@ -364,7 +364,12 @@ export async function editStudentSignupAnswers(
   db: DomainDb,
   userId: string,
   input: z.infer<typeof studentSignupEditInput>,
-  management?: { signedTicket: string; releaseChangedAssignments: true; recoveryActionId?: string },
+  management?: {
+    signedTicket: string;
+    releaseChangedAssignments: true;
+    recoveryActionId?: string;
+    reason?: string;
+  },
   consumeManagementAction?: SignupActionConsumer,
 ) {
   // Ordinary management edits must consume the same authenticated action proof.
@@ -588,9 +593,12 @@ export async function editStudentSignupAnswers(
         : "studentWorkflow.editSignup",
       entity: "StudentSurvey",
       entityId: row.id,
-      action: "Edited own signup answers",
+      action: management
+        ? "Management edited student signup answers"
+        : "Edited own signup answers",
       before: { currentVersion: row.currentVersion },
       after: { currentVersion: version },
+      reason: management?.reason,
       effects: {
         originalEvidencePreserved: true,
         assignmentsPreserved: !removedPairingIds.length,

@@ -1,5 +1,9 @@
 "use client";
 import { useDialogPending } from "./ui/modal";
+import { Button } from "./ui/button";
+import { InlineNotice } from "./ui/patterns";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -76,7 +80,7 @@ export function MembershipEditor({
       className={
         selfService
           ? "card space-y-4 p-4 sm:p-5"
-          : "mt-5 space-y-4 border-t border-slate-200 pt-5"
+          : "warning-surface mt-5 space-y-4 rounded-lg border p-4"
       }
     >
       <div>
@@ -85,6 +89,11 @@ export function MembershipEditor({
           {t(canApply && !selfService ? "headHelp" : "requestHelp")}
         </p>
       </div>
+      {!selfService && (
+        <InlineNotice tone="warning">
+          {t("staffOverrideNotice")}
+        </InlineNotice>
+      )}
       <label className="block space-y-1">
         <span className="label">{t("rank")}</span>
         <select
@@ -196,33 +205,24 @@ export function MembershipEditor({
           )}
       </div>
       {transfer && (
-        <div
-          data-tone="warning"
-          className="card warning-surface space-y-3 p-4"
-        >
-          <p className="text-sm">{t("transferHelp")}</p>
-          <button
-            type="button"
-            className="btn-primary min-h-11 lg:min-h-10"
-            disabled={pending || !password}
-            onClick={() => {
-              if (
-                pending ||
-                submitting.current ||
-                !password ||
-                !isHead ||
-                selfService ||
-                !transfer
-              )
-                return;
-              submitting.current = true;
-              setOutcome(null);
-              makeHead.mutate({ userId, confirmPassword: password });
-            }}
-          >
-            {t("confirmTransfer")}
-          </button>
-        </div>
+        <TransferHeadConfirmation
+          pending={pending}
+          hasPassword={Boolean(password)}
+          onConfirm={() => {
+            if (
+              pending ||
+              submitting.current ||
+              !password ||
+              !isHead ||
+              selfService ||
+              !transfer
+            )
+              return;
+            submitting.current = true;
+            setOutcome(null);
+            makeHead.mutate({ userId, confirmPassword: password });
+          }}
+        />
       )}
       {outcome && (
         <p role="status" className="text-sm">
@@ -235,5 +235,34 @@ export function MembershipEditor({
         </p>
       )}
     </section>
+  );
+}
+
+function TransferHeadConfirmation({
+  pending,
+  hasPassword,
+  onConfirm,
+}: {
+  pending: boolean;
+  hasPassword: boolean;
+  onConfirm: () => void;
+}) {
+  const t = useTranslations("membership");
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+  return (
+    <div data-tone="warning" className="card warning-surface space-y-3 p-4">
+      <p className="text-sm">{t("transferHelp")}</p>
+      <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
+      <Button
+        variant="danger"
+        disabled={pending || !hasPassword || delay.remaining > 0}
+        aria-describedby={delay.remaining > 0 ? delay.descriptionId : undefined}
+        onClick={() => {
+          if (delay.ready()) onConfirm();
+        }}
+      >
+        {t("confirmTransfer")}
+      </Button>
+    </div>
   );
 }

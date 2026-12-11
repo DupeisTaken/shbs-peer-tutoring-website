@@ -344,6 +344,7 @@ function RequestInvalidityReview({
           title={t(clearing ? "reviewTitle" : "flagTitle", { name })}
           description={t(clearing ? "clearHelp" : "flagHelp")}
           busy={pending || emailSession.writing}
+          tone={clearing ? "default" : "warning"}
           onClose={close}
           footer={
             <>

@@ -21,6 +21,7 @@ import ServiceHoursPage from "../(admin)/admin/service-hours/(roster)/page";
 import TimeSlotsPage from "../(admin)/admin/time-slots/page";
 import PairingsPage from "../(admin)/admin/pairings/page";
 import { ReadOnlyProvider } from "./read-only";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 vi.mock("./school-hours-panel", () => ({ SchoolHoursPanel: () => null }));
 
@@ -76,6 +77,7 @@ vi.mock("~/trpc/react", async () => {
         student: { me: refresh },
         studentWorkflow: { mine: refresh },
         pairingGroups: { mine: refresh },
+        sessionPlanning: { agenda: refresh },
         notification: { list: refresh, unreadCount: refresh },
       }),
       account: { me: read(["account", "me"], remote.identity) },
@@ -196,6 +198,13 @@ const totals = {
   ],
 };
 let client: QueryClient;
+let clockNow = 0;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 function mount(ui: ReactElement, locale = "en", readOnly = false) {
   return render(
     <QueryClientProvider client={client}>
@@ -219,6 +228,8 @@ const message = (
   section: string,
 ) => en.managementRecovery[key].replace("{section}", section);
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   client = createQueryClient();
   const defaults = client.getDefaultOptions();
   client.setDefaultOptions({
@@ -247,6 +258,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.restoreAllMocks();
 });
 const cases = [
   {
@@ -427,12 +439,28 @@ it("retains pairing edits, identifies the failed prerequisite and preserves an a
   fireEvent.click(
     screen.getByRole("button", { name: "Confirm admitted assignment" }),
   );
+  const overrideDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmPairingOverrideTitle,
+  });
+  fireEvent.change(within(overrideDialog).getByRole("textbox"), {
+    target: { value: "Approved pairing override" },
+  });
+  finishReviewDelay();
+  fireEvent.click(
+    within(overrideDialog).getByRole("button", {
+      name: en.admin.pairings.saveChanges,
+    }),
+  );
   await waitFor(() => expect(remote.write).toHaveBeenCalledTimes(1));
   expect(remote.write).toHaveBeenCalledWith(
-    expect.objectContaining({ id: "pair", overrideTicket: "existing-ticket" }),
+    expect.objectContaining({
+      id: "pair",
+      overrideTicket: "existing-ticket",
+      reason: "Approved pairing override",
+    }),
   );
   expect(
-    await screen.findByText(en.roomAllocation.outcome.RETAINED),
+    await within(overrideDialog).findByText(en.roomAllocation.outcome.RETAINED),
   ).toBeTruthy();
 });
 it("retains recorded service-hour totals beside background recovery", async () => {

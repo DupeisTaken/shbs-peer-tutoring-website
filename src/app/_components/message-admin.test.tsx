@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,6 +15,15 @@ import zh from "../../../messages/zh.json";
 import { MessageAdmin, MessagePermissions } from "./message-admin";
 import { SessionViewProvider } from "./session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+
+let perfNow = 1_000;
+const advanceDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 const mocks = vi.hoisted(() => ({
   role: "HEAD",
   review: vi.fn(),
@@ -59,15 +70,26 @@ vi.mock("~/trpc/react", () => ({
         },
       },
       review: {
-        useMutation: () => ({
-          mutate: mocks.review,
+        useMutation: (options?: { onSuccess?: () => void }) => ({
+          mutate: (input: unknown) => {
+            mocks.review(input);
+            options?.onSuccess?.();
+          },
           reset: mocks.reset,
           data: mocks.opened
             ? { id: "m1", body: "Original evidence", history: [] }
             : null,
         }),
       },
-      moderate: { useMutation: () => ({ mutate: mocks.moderate }) },
+      moderate: {
+        useMutation: () => ({
+          mutate: mocks.moderate,
+          mutateAsync: async (input: unknown) => {
+            mocks.moderate(input);
+            return {};
+          },
+        }),
+      },
       settings: {
         useQuery: () => ({
           data: [
@@ -97,19 +119,44 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       setPermission: { useMutation: () => ({ mutate: mocks.save }) },
-      restrict: { useMutation: () => ({ mutate: mocks.restrict }) },
+      restrict: {
+        useMutation: () => ({
+          mutate: mocks.restrict,
+          mutateAsync: async (input: unknown) => {
+            mocks.restrict(input);
+            return {};
+          },
+        }),
+      },
     },
   },
 }));
 beforeEach(() => {
   window.sessionStorage.clear();
   vi.clearAllMocks();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
   mocks.opened = false;
   mocks.more = false;
   mocks.peopleMore = false;
   mocks.supervisionCode = undefined;
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 const ui = () => (
   <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
     <MessageAdmin />
@@ -256,7 +303,7 @@ it("restores visibility and public-list pagination while private message search 
       .value,
   ).toBe("");
 });
-it("requires a reason to inspect content and sends moderation as a separate audited action", () => {
+it("requires a reason to inspect content and sends moderation as a separate audited action", async () => {
   const rendered = render(ui());
   expect(screen.queryByText("Original evidence")).toBeNull();
   const review = screen.getByRole<HTMLButtonElement>("button", {
@@ -278,15 +325,36 @@ it("requires a reason to inspect content and sends moderation as a separate audi
     id: "m1",
     reason: "Review a reported concern",
   });
+  // Shared review reason clears after opening so it cannot unlock unlimited reads.
+  expect(
+    screen.getByRole<HTMLInputElement>("textbox", { name: en.messaging.reason })
+      .value,
+  ).toBe("");
   mocks.opened = true;
   rendered.rerender(ui());
   expect(screen.getByText("Original evidence")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: en.messaging.hide }));
-  expect(mocks.moderate).toHaveBeenCalledWith({
-    id: "m1",
-    hide: true,
-    reason: "Review a reported concern",
+  expect(mocks.moderate).not.toHaveBeenCalled();
+  const dialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmMessageModerateTitle,
   });
+  fireEvent.change(
+    within(dialog).getByLabelText(
+      new RegExp(`^${en.actionReview.reasonLabel}`),
+    ),
+    { target: { value: "Confirmed safeguarding policy violation" } },
+  );
+  advanceDelay();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.messaging.hide }),
+  );
+  await waitFor(() =>
+    expect(mocks.moderate).toHaveBeenCalledWith({
+      id: "m1",
+      hide: true,
+      reason: "Confirmed safeguarding policy violation",
+    }),
+  );
 });
 it("shows effective user permissions, saves an empty override, and explicitly restores inheritance", () => {
   render(

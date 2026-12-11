@@ -16,6 +16,7 @@ import { parse } from "postcss";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import styles from "./page.module.css";
 
 const layout = parse(
@@ -174,16 +175,32 @@ vi.mock("~/trpc/react", () => ({
 
 import AdjustmentsPage from "./page";
 const originalAdjustment = state.rows[0]!;
+let clockNow = 0;
+
+function finishReviewDelay(ms = INTERVENTION_REVIEW_DELAY_MS) {
+  clockNow += ms;
+  fireEvent.focus(window);
+}
+
+function openCreateDialog(locale = "en") {
+  const messages = locale === "zh" ? zh : en;
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.adjustments.create }),
+  );
+  const gate = screen.getByRole("dialog");
+  fireEvent.click(within(gate).getByRole("checkbox"));
+  fireEvent.click(
+    within(gate).getByRole("button", {
+      name: messages.admin.creationRisk.continue,
+    }),
+  );
+}
 
 it.each(["en", "zh"])(
   "keeps persistent visible %s labels on all five creation fields",
   (locale) => {
     renderPage(locale);
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: (locale === "zh" ? zh : en).admin.adjustments.create,
-      }),
-    );
+    openCreateDialog(locale);
     const labels = (locale === "zh" ? zh : en).admin.adjustments.table;
     for (const name of [
       labels.tutor,
@@ -215,6 +232,8 @@ function renderPage(locale = "en", readOnly = false) {
 }
 
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   state.rows = [
     {
       ...originalAdjustment,
@@ -244,21 +263,23 @@ beforeEach(() => {
     },
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 // Completing the write must retire its draft even though the list underneath
 // the modal also refreshes. An unchanged Add button must not duplicate hours.
 it("audit: retires an accepted hour adjustment before another Add can replay it", async () => {
   renderPage();
-  fireEvent.click(
-    screen.getByRole("button", { name: en.admin.adjustments.create }),
-  );
+  openCreateDialog();
   fireEvent.change(screen.getByLabelText(en.admin.adjustments.table.tutor), {
     target: { value: "synthetic-tutor" },
   });
   fireEvent.change(screen.getByLabelText(en.admin.adjustments.table.reason), {
     target: { value: "Synthetic accepted adjustment" },
   });
+  finishReviewDelay();
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.adjustments.form.add }),
   );
@@ -274,15 +295,14 @@ it("audit: retires an accepted hour adjustment before another Add can replay it"
 });
 
 function openAdjustmentDraft() {
-  fireEvent.click(
-    screen.getByRole("button", { name: en.admin.adjustments.create }),
-  );
+  openCreateDialog();
   fireEvent.change(screen.getByLabelText(en.admin.adjustments.table.tutor), {
     target: { value: "synthetic-tutor" },
   });
   fireEvent.change(screen.getByLabelText(en.admin.adjustments.table.reason), {
     target: { value: "Retained synthetic reason" },
   });
+  finishReviewDelay();
   return screen
     .getByLabelText(en.admin.adjustments.table.reason)
     .closest("form")!;
@@ -407,9 +427,7 @@ it.each([false, true])(
 
 it("reveals past choices and retains a selected past tutor after hiding the others", () => {
   renderPage();
-  fireEvent.click(
-    screen.getByRole("button", { name: en.admin.adjustments.create }),
-  );
+  openCreateDialog();
   expect(
     screen.queryByRole("option", { name: "Past Archived Tutor" }),
   ).toBeNull();
@@ -534,9 +552,7 @@ it.each(
 
 it("submits the selected month, half-hour amount and trimmed reason unchanged", () => {
   renderPage();
-  fireEvent.click(
-    screen.getByRole("button", { name: en.admin.adjustments.create }),
-  );
+  openCreateDialog();
   fireEvent.change(screen.getByRole("combobox", { name: "Tutor" }), {
     target: { value: "synthetic-tutor" },
   });
@@ -552,6 +568,7 @@ it("submits the selected month, half-hour amount and trimmed reason unchanged", 
   fireEvent.change(screen.getByRole("textbox", { name: "Reason" }), {
     target: { value: "  Synthetic reason  " },
   });
+  finishReviewDelay();
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(state.create).toHaveBeenCalledWith({
     tutorId: "synthetic-tutor",
@@ -572,11 +589,19 @@ it("reviews the selected record, cancels without a write and deletes only after 
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(state.remove).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: /^Delete:/ }));
+  fireEvent.change(
+    within(screen.getByRole("dialog")).getByRole("textbox"),
+    { target: { value: "Duplicate entry" } },
+  );
+  finishReviewDelay();
   fireEvent.click(screen.getByRole("button", { name: "Delete adjustment" }));
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toContain("Change applied"),
   );
-  expect(state.remove).toHaveBeenCalledWith({ id: "synthetic-adjustment" });
+  expect(state.remove).toHaveBeenCalledWith({
+    id: "synthetic-adjustment",
+    reason: "Duplicate entry",
+  });
   view.unmount();
   state.pending = true;
   renderPage();
@@ -586,6 +611,11 @@ it("retains the adjustment and exact review after a failed deletion", async () =
   state.deleteError = new Error("Synthetic delete failure");
   renderPage();
   fireEvent.click(screen.getByRole("button", { name: /^Delete:/ }));
+  fireEvent.change(
+    within(screen.getByRole("dialog")).getByRole("textbox"),
+    { target: { value: "Retry deletion reason" } },
+  );
+  finishReviewDelay();
   fireEvent.click(screen.getByRole("button", { name: "Delete adjustment" }));
   expect((await screen.findByRole("alert")).textContent).toBe(
     "Synthetic delete failure",
