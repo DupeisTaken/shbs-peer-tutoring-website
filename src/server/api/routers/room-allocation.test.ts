@@ -19,6 +19,7 @@ import {
 } from "~/server/room-allocation";
 import { ensureSessionPlanningWindow } from "~/server/session-planning";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 // These fixtures reset a dedicated, local integration database before each case.
 // Guard during module evaluation so even teardown cannot reach another database.
@@ -174,19 +175,9 @@ async function resetFixture(statementTimeoutMs = 6_000) {
         await tx.$executeRawUnsafe(
           `SET LOCAL statement_timeout = '${statementTimeoutMs}ms'`,
         );
-        nextPhase("catalog");
-        const tables = await tx.$queryRaw<
-          { tablename: string }[]
-        >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-        tableCount = tables.length;
         nextPhase("truncate");
-        await tx.$executeRawUnsafe(
-          "TRUNCATE " +
-            tables
-              .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-              .join(",") +
-            " CASCADE",
-        );
+        await resetTestDatabase(tx);
+        tableCount = 0;
         nextPhase("seed");
         await tx.term.create({
           data: {

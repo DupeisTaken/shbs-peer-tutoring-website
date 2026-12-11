@@ -1,0 +1,677 @@
+import { randomUUID } from "node:crypto";
+import type { Session } from "next-auth";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("~/server/auth", () => ({ auth: async () => null }));
+
+import { createCaller } from "~/server/api/root";
+import { db } from "~/server/db";
+import { resetTestDatabase } from "~/test/db-reset";
+import { hashPasswordForTest } from "~/test/password-fixture";
+
+function makeSession(
+  id: string,
+  role: Session["role"],
+  name: string,
+  email: string,
+  tutorId: string | null = null,
+): Session {
+  return {
+    user: { id, name, email },
+    role,
+    tutorId,
+    expires: "2099-01-01T00:00:00.000Z",
+  };
+}
+
+const callerFor = (session: Session | null) =>
+  createCaller({ db, session, headers: new Headers() });
+
+beforeEach(async () => {
+  await resetTestDatabase(db);
+});
+
+afterAll(async () => {
+  await db.$disconnect();
+});
+
+describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSignupReceipt)", () => {
+  async function seedTuteeIntakeFixture() {
+    const [term, math, physics, slot, user] = await Promise.all([
+      db.term.create({
+        data: {
+          schoolYear: "25-26",
+          quarter: "Q3",
+          name: "25-26 Q3",
+          active: true,
+          signupEnabled: true,
+        },
+      }),
+      db.subject.create({ data: { name: "Algebra II", active: true } }),
+      db.subject.create({ data: { name: "Physics", active: true } }),
+      db.timeSlot.create({
+        data: {
+          label: "Mon 3:30-4:30",
+          dayOfWeek: 1,
+          startMin: 930,
+          endMin: 990,
+          active: true,
+        },
+      }),
+      db.user.create({
+        data: {
+          id: "signed-in-viewer",
+          name: "Jordan Lee",
+          email: "jordan.lee@example.test",
+          role: "VIEWER",
+          passwordHash: hashPasswordForTest("ReadyPass123!"),
+          emailVerifiedAt: new Date(),
+          mustChangePassword: false,
+        },
+      }),
+    ]);
+
+    await db.policyDocument.create({
+      data: {
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Tutee Handbook",
+        body: "Attend sessions on time and respect your tutor.",
+        version: "2026.1",
+      },
+    });
+
+    const policy = await callerFor(null).tutee.surveyPolicy({ locale: "en" });
+    if (!policy) throw new Error("Expected published tutee policy.");
+
+    const session = makeSession(user.id, "VIEWER", user.name!, user.email);
+    return { term, math, physics, slot, user, policy, session };
+  }
+
+  it("submits a confirmed signed-in survey, promotes VIEWER to STUDENT, supports idempotent retries and receipt recovery", async () => {
+    const { term, math, physics, slot, user, policy, session } =
+      await seedTuteeIntakeFixture();
+    const client = callerFor(session);
+    const clientKey = randomUUID();
+    const answers = {
+      expectedTermId: term.id,
+      preferredContact: "Discord @jordan",
+      gradeLevel: "10",
+      firstChoiceId: math.id,
+      secondChoiceId: physics.id,
+      slotIds: [slot.id],
+      signatureName: "Jordan Lee",
+      agreed: true as const,
+      policyRevision: policy.revision,
+    };
+
+    const receipt = await client.tutee.submitSignedInSurvey({
+      ...answers,
+      clientKey,
+    });
+    expect(receipt).toMatchObject({
+      ok: true,
+      confirmed: true,
+    });
+
+    const updatedUser = await db.user.findUniqueOrThrow({
+      where: { id: user.id },
+    });
+    expect(updatedUser.role).toBe("STUDENT");
+    expect(updatedUser.tuteeMember).toBe(true);
+    expect(updatedUser.studentId).toBeTruthy();
+
+    const survey = await db.studentSurvey.findUniqueOrThrow({
+      where: { id: receipt.surveyId },
+    });
+    expect(survey.confirmedAt).toBeInstanceOf(Date);
+    expect(survey.currentVersion).toBe(1);
+    expect(survey.tuteeId).toBe(updatedUser.studentId);
+
+    expect(
+      await db.policyAcceptance.count({
+        where: { userId: user.id, slug: "tutee-policy", revision: policy.revision },
+      }),
+    ).toBe(1);
+
+    // Exact retry with the same clientKey returns the identical receipt without duplicating rows.
+    const retried = await client.tutee.submitSignedInSurvey({
+      ...answers,
+      clientKey,
+    });
+    expect(retried).toEqual(receipt);
+    expect(await db.studentSurvey.count()).toBe(1);
+
+    // signedInSignupReceipt recovers the committed receipt, returns null for unknown keys,
+    // and rejects mutated answers under the same clientKey.
+    await expect(
+      client.tutee.signedInSignupReceipt({ clientKey, answers }),
+    ).resolves.toEqual(receipt);
+    await expect(
+      client.tutee.signedInSignupReceipt({ clientKey: randomUUID(), answers }),
+    ).resolves.toBeNull();
+    await expect(
+      client.tutee.signedInSignupReceipt({
+        clientKey,
+        answers: { ...answers, preferredContact: "Changed contact" },
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT", message: "SIGNUP_RETRY_CHANGED" });
+
+    // A second distinct submission in the same term is rejected with CONFLICT.
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("enforces period fence, policy revision, recruitment window, and authentication", async () => {
+    const { term, math, slot, policy, session } = await seedTuteeIntakeFixture();
+    const answers = {
+      expectedTermId: term.id,
+      preferredContact: "Email",
+      gradeLevel: "10",
+      firstChoiceId: math.id,
+      slotIds: [slot.id],
+      signatureName: "Jordan Lee",
+      agreed: true as const,
+      policyRevision: policy.revision,
+    };
+
+    await expect(
+      callerFor(null).tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    const client = callerFor(session);
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        expectedTermId: "wrong-term",
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "SIGNUP_PERIOD_CHANGED",
+    });
+
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        policyRevision: "stale-revision",
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    await db.term.update({
+      where: { id: term.id },
+      data: { signupEnabled: false },
+    });
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+});
+
+describe("signed-in crew intake (crew.myApplication, crew.submitSignedInApplication, crew.claimMyInvitation)", () => {
+  async function createVerifiedUser(overrides: {
+    id?: string;
+    email?: string;
+    name?: string;
+    passwordHash?: string | null;
+    crewStatus?: "ACTIVE" | "OPTED_OUT" | "INACTIVE" | null;
+  } = {}) {
+    const id = overrides.id ?? "crew-applicant-1";
+    const email = overrides.email ?? "sam.chen@example.test";
+    const name = overrides.name ?? "Sam Chen";
+    const user = await db.user.create({
+      data: {
+        id,
+        name,
+        email,
+        role: "STUDENT",
+        passwordHash:
+          overrides.passwordHash === undefined
+            ? hashPasswordForTest("CrewPass123!")
+            : overrides.passwordHash,
+        emailVerifiedAt: new Date(),
+        mustChangePassword: false,
+        crewStatus: overrides.crewStatus ?? null,
+      },
+    });
+    return {
+      user,
+      session: makeSession(user.id, "STUDENT", name, email),
+    };
+  }
+
+  it("tracks status via myApplication, submits idempotently, and claims a displayed invitation once accepted", async () => {
+    const { user, session } = await createVerifiedUser();
+    const client = callerFor(session);
+
+    const initial = await client.crew.myApplication();
+    expect(initial).toMatchObject({
+      ready: true,
+      needsOnboarding: false,
+      name: "Sam Chen",
+      email: "sam.chen@example.test",
+      crewStatus: null,
+      application: null,
+    });
+
+    // Claiming before acceptance fails cleanly.
+    await expect(client.crew.claimMyInvitation()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "SIGNUP_CREW_INVALID",
+    });
+
+    const submitted = await client.crew.submitSignedInApplication({
+      gradeLevel: 11,
+      preferredContact: "WeChat",
+      message: "Available Tue/Thu afternoons",
+    });
+    expect(submitted).toMatchObject({
+      ok: true,
+      status: "PENDING",
+      alreadyPending: false,
+    });
+
+    // Second submission while PENDING is idempotent and returns the same applicationId.
+    const duplicate = await client.crew.submitSignedInApplication({
+      gradeLevel: 11,
+      preferredContact: "WeChat",
+    });
+    expect(duplicate).toEqual({
+      ok: true,
+      status: "PENDING",
+      applicationId: submitted.applicationId,
+      alreadyPending: true,
+    });
+    expect(await db.crewApplication.count()).toBe(1);
+
+    const pendingStatus = await client.crew.myApplication();
+    expect(pendingStatus).toMatchObject({
+      ready: true,
+      application: {
+        id: submitted.applicationId,
+        status: "PENDING",
+        invitationState: null,
+      },
+    });
+
+    // Accept the application and issue an active CREW registration grant.
+    await db.crewApplication.update({
+      where: { id: submitted.applicationId },
+      data: { status: "ACCEPTED", decidedAt: new Date() },
+    });
+    const code = await db.registrationCode.create({
+      data: {
+        code: "CR7K9",
+        kind: "CREW",
+        email: user.email,
+        crewApplicationId: submitted.applicationId,
+        expiresAt: new Date(Date.now() + 7 * 86_400_000),
+      },
+    });
+
+    const acceptedStatus = await client.crew.myApplication();
+    expect(acceptedStatus).toMatchObject({
+      ready: true,
+      application: {
+        id: submitted.applicationId,
+        status: "ACCEPTED",
+        invitationState: "AVAILABLE",
+      },
+    });
+
+    const receipt = await client.crew.claimMyInvitation();
+    expect(receipt).toMatchObject({
+      email: user.email,
+    });
+    expect(receipt.invitationId).toBeTruthy();
+    expect("code" in receipt && typeof receipt.code === "string").toBe(true);
+    expect("proof" in receipt && typeof receipt.proof === "string").toBe(true);
+
+    // Expire the registration grant and verify EXPIRED state + rejection.
+    await db.registrationCode.update({
+      where: { id: code.id },
+      data: { expiresAt: new Date(Date.now() - 60_000) },
+    });
+    const expiredStatus = await client.crew.myApplication();
+    expect(expiredStatus).toMatchObject({
+      ready: true,
+      application: {
+        id: submitted.applicationId,
+        status: "ACCEPTED",
+        invitationState: "EXPIRED",
+      },
+    });
+    await expect(client.crew.claimMyInvitation()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "SIGNUP_CREW_INVALID",
+    });
+  });
+
+  it("blocks unready accounts, existing crew statuses, and disabled CREW module", async () => {
+    // Missing passwordHash -> not ready for signed-in bypass.
+    const unready = await createVerifiedUser({
+      id: "crew-unready",
+      email: "unready@example.test",
+      passwordHash: null,
+    });
+    await expect(
+      callerFor(unready.session).crew.myApplication(),
+    ).resolves.toEqual({ ready: false, needsOnboarding: true });
+    await expect(
+      callerFor(unready.session).crew.submitSignedInApplication({
+        gradeLevel: 10,
+      }),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "EMAIL_VERIFICATION_REQUIRED",
+    });
+
+    // Existing crew lifecycle statuses are blocked appropriately.
+    const activeCrew = await createVerifiedUser({
+      id: "crew-active",
+      email: "active-crew@example.test",
+      crewStatus: "ACTIVE",
+    });
+    await expect(
+      callerFor(activeCrew.session).crew.submitSignedInApplication({
+        gradeLevel: 11,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const optedOutCrew = await createVerifiedUser({
+      id: "crew-opted-out",
+      email: "opted-out-crew@example.test",
+      crewStatus: "OPTED_OUT",
+    });
+    await expect(
+      callerFor(optedOutCrew.session).crew.submitSignedInApplication({
+        gradeLevel: 11,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const inactiveCrew = await createVerifiedUser({
+      id: "crew-inactive",
+      email: "inactive-crew@example.test",
+      crewStatus: "INACTIVE",
+    });
+    await expect(
+      callerFor(inactiveCrew.session).crew.submitSignedInApplication({
+        gradeLevel: 11,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Disabled CREW feature blocks signed-in Crew endpoints.
+    await db.programFeature.create({
+      data: { key: "CREW", enabled: false },
+    });
+    const fresh = await createVerifiedUser({
+      id: "crew-fresh",
+      email: "fresh@example.test",
+    });
+    await expect(
+      callerFor(fresh.session).crew.myApplication(),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "CREW_DISABLED" });
+  });
+});
+
+describe("signed-in tutor application (application.submitSignedIn)", () => {
+  async function seedTutorAppFixture() {
+    const [term, apLevel, stdLevel] = await Promise.all([
+      db.term.create({
+        data: {
+          schoolYear: "25-26",
+          quarter: "Q3",
+          name: "25-26 Q3",
+          active: true,
+          tutorSignupEnabled: true,
+        },
+      }),
+      db.subjectLevel.create({
+        data: { name: "AP", prefix: "AP", rank: 1, apScored: true },
+      }),
+      db.subjectLevel.create({
+        data: { name: "Standard", prefix: "", rank: 2, apScored: false },
+      }),
+    ]);
+
+    const [apCalc, geometry, adminUser, applicantUser] = await Promise.all([
+      db.subject.create({
+        data: { name: "AP Calculus BC", levelId: apLevel.id, active: true },
+      }),
+      db.subject.create({
+        data: { name: "Geometry", levelId: stdLevel.id, active: true },
+      }),
+      db.user.create({
+        data: {
+          id: "app-admin-1",
+          name: "App Admin",
+          email: "app-admin@example.test",
+          role: "ADMIN",
+          emailVerifiedAt: new Date(),
+        },
+      }),
+      db.user.create({
+        data: {
+          id: "app-student-1",
+          name: "Taylor Brooks",
+          email: "taylor.brooks@example.test",
+          role: "STUDENT",
+          passwordHash: hashPasswordForTest("TutorAppPass123!"),
+          emailVerifiedAt: new Date(),
+          mustChangePassword: false,
+        },
+      }),
+    ]);
+
+    await db.policyDocument.create({
+      data: {
+        slug: "tutor-policy",
+        locale: "en",
+        title: "Tutor Handbook",
+        body: "Prepare lessons and log attendance honestly.",
+        version: "2026.1",
+      },
+    });
+
+    const policy = await callerFor(null).application.policy({ locale: "en" });
+    if (!policy) throw new Error("Expected published tutor policy.");
+
+    return {
+      term,
+      apCalc,
+      geometry,
+      adminUser,
+      applicantUser,
+      policy,
+      session: makeSession(
+        applicantUser.id,
+        "STUDENT",
+        applicantUser.name!,
+        applicantUser.email,
+      ),
+    };
+  }
+
+  it("creates a PENDING tutor application with canonical identity, strips AP scores on non-AP subjects, and is idempotent", async () => {
+    const { apCalc, geometry, adminUser, applicantUser, policy, session } =
+      await seedTutorAppFixture();
+    const client = callerFor(session);
+
+    const payload = {
+      agreed: true as const,
+      policyRevision: policy.revision,
+      preferredContact: "Email or Discord",
+      subjects: [
+        {
+          subjectId: apCalc.id,
+          taken: true,
+          grade: "A",
+          hasApScore: true,
+          apScore: "5",
+        },
+        {
+          subjectId: geometry.id,
+          taken: true,
+          grade: "A+",
+          hasApScore: true,
+          apScore: "5",
+        },
+      ],
+    };
+
+    await expect(client.application.submitSignedIn(payload)).resolves.toEqual({
+      ok: true,
+    });
+
+    const apps = await db.tutorApplication.findMany({
+      include: { subjectIntents: true },
+    });
+    expect(apps).toHaveLength(1);
+    expect(apps[0]).toMatchObject({
+      name: "Taylor Brooks",
+      email: applicantUser.email,
+      status: "PENDING",
+      preferredContact: "Email or Discord",
+      policyRevision: policy.revision,
+    });
+
+    const apIntent = apps[0]?.subjectIntents.find(
+      (i) => i.subjectId === apCalc.id,
+    );
+    const geoIntent = apps[0]?.subjectIntents.find(
+      (i) => i.subjectId === geometry.id,
+    );
+    expect(apIntent).toMatchObject({
+      taken: true,
+      grade: "A",
+      hasApScore: true,
+      apScore: "5",
+    });
+    expect(geoIntent).toMatchObject({
+      taken: true,
+      grade: "A+",
+      hasApScore: false,
+      apScore: null,
+    });
+
+    expect(
+      await db.notification.count({ where: { userId: adminUser.id } }),
+    ).toBe(1);
+
+    // Resubmitting while a PENDING initial application exists is idempotent.
+    await expect(client.application.submitSignedIn(payload)).resolves.toEqual({
+      ok: true,
+    });
+    expect(await db.tutorApplication.count()).toBe(1);
+  });
+
+  it("rejects active tutors, revoked tutors, stale policies, duplicate subjects, and closed recruitment", async () => {
+    const { term, apCalc, policy, session } = await seedTutorAppFixture();
+    const client = callerFor(session);
+
+    // Duplicate subject
+    await expect(
+      client.application.submitSignedIn({
+        agreed: true,
+        policyRevision: policy.revision,
+        preferredContact: "Email",
+        subjects: [{ subjectId: apCalc.id }, { subjectId: apCalc.id }],
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // Stale policy revision
+    await expect(
+      client.application.submitSignedIn({
+        agreed: true,
+        policyRevision: "outdated-policy",
+        preferredContact: "Email",
+        subjects: [{ subjectId: apCalc.id }],
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Already-active linked tutor
+    const activeTutor = await db.tutor.create({
+      data: { englishName: "Active Tutor", status: "ACTIVE" },
+    });
+    const activeTutorUser = await db.user.create({
+      data: {
+        id: "active-tutor-user",
+        name: "Active Tutor",
+        email: "active.tutor@example.test",
+        role: "TUTOR",
+        tutorId: activeTutor.id,
+        passwordHash: hashPasswordForTest("ActiveTutor123!"),
+        emailVerifiedAt: new Date(),
+      },
+    });
+    await expect(
+      callerFor(
+        makeSession(
+          activeTutorUser.id,
+          "TUTOR",
+          "Active Tutor",
+          activeTutorUser.email,
+          activeTutor.id,
+        ),
+      ).application.submitSignedIn({
+        agreed: true,
+        policyRevision: policy.revision,
+        preferredContact: "Email",
+        subjects: [{ subjectId: apCalc.id }],
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Revoked tutor access
+    const revokedUser = await db.user.create({
+      data: {
+        id: "revoked-tutor-user",
+        name: "Revoked Tutor",
+        email: "revoked.tutor@example.test",
+        role: "STUDENT",
+        tutorAccessRevoked: true,
+        passwordHash: hashPasswordForTest("Revoked123!"),
+        emailVerifiedAt: new Date(),
+      },
+    });
+    await expect(
+      callerFor(
+        makeSession(
+          revokedUser.id,
+          "STUDENT",
+          "Revoked Tutor",
+          revokedUser.email,
+        ),
+      ).application.submitSignedIn({
+        agreed: true,
+        policyRevision: policy.revision,
+        preferredContact: "Email",
+        subjects: [{ subjectId: apCalc.id }],
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Closed tutor recruitment window
+    await db.term.update({
+      where: { id: term.id },
+      data: { tutorSignupEnabled: false },
+    });
+    await expect(
+      client.application.submitSignedIn({
+        agreed: true,
+        policyRevision: policy.revision,
+        preferredContact: "Email",
+        subjects: [{ subjectId: apCalc.id }],
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+});

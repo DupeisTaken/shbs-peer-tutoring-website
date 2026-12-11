@@ -3,7 +3,7 @@ import { afterAll, beforeEach, expect, it } from "vitest";
 import { z } from "zod";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { db } from "./db";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { accountHistoryIds, accountHistoryReaderId, accountRetirementFamilyIds } from "./account-history";
 import { historyCorrectionInventory, correctPersonHistory, historyCorrectionReceipt } from "./person-history-correction";
 import { notificationOwnershipWhere, quarterBlockAccountWhere } from "./history-row-ownership";
@@ -19,18 +19,18 @@ import { reconcileApplication } from "./tutors/application-status";
 import { admitIdentityNotice, finishIdentityNotice } from "./email/identity-notice-admission";
 import { personSourceEvidence } from "./person-source-evidence";
 import { readSessionAgendaHistory } from "./session-planning";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Synthetic-history-review-460!";
-const passwordHash = hashPassword(password);
+const passwordHash = hashPasswordForTest(password);
 const reason = "Reviewed original synthetic evidence and corrected exact private ownership";
 type CorrectionInput = Parameters<typeof correctPersonHistory>[2];
 type Row = Awaited<ReturnType<typeof historyCorrectionInventory>>["rows"][number];
 type Action = CorrectionInput["decisions"][number]["action"];
 
 async function clearFixture(client: Pick<typeof db, "$queryRaw" | "$executeRawUnsafe"> = db) {
-  const tables = await client.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await client.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(client);
 }
 beforeEach(async () => {
   (globalThis as { rateLimitStore?: Map<string, unknown> }).rateLimitStore?.clear();

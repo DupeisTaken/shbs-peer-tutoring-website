@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -12,6 +12,7 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import { AccountSettings } from "./account-settings";
 import type { NameFieldStates } from "~/lib/name-field-policy";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => {
   const account: {
@@ -117,7 +118,7 @@ function ui() {
   return (
     <QueryClientProvider
       client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        createTestQueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
       <NextIntlClientProvider locale="en" messages={en}>

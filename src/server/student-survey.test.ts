@@ -20,7 +20,8 @@ import {
   resendSurvey,
   surveyInput,
 } from "./student-survey";
-import { verifyPassword, hashPassword } from "~/server/auth/password";
+import { verifyPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { createCallerFactory } from "~/server/api/trpc";
 import { createCaller } from "~/server/api/root";
 import { tuteeRouter } from "~/server/api/routers/tutee";
@@ -113,7 +114,7 @@ async function assignedManual(signupSource: "STAFF" | "SELF_SERVICE" | "UNKNOWN"
   // These are genuinely surveyless enrollment prerequisites. Never convert a
   // modern request by deleting its immutable execution authority or its survey.
   const student = await db.tutee.create({ data: { englishName: "Legacy Student One", email, signupSource, intakeTermId: "survey-term", firstChoiceId: "survey-math", status: "PENDING" } });
-  const owner = await db.user.create({ data: { email, role: "STUDENT", studentId: student.id, tuteeMember: true, emailVerifiedAt: new Date(), passwordHash: hashPassword(password) } });
+  const owner = await db.user.create({ data: { email, role: "STUDENT", studentId: student.id, tuteeMember: true, emailVerifiedAt: new Date(), passwordHash: hashPasswordForTest(password) } });
   await db.studentProfileOwnership.create({ data: { tuteeId: student.id, userId: owner.id } });
   const policy = await currentPolicy(db, "tutee-policy");
   await db.policyAcceptance.create({ data: { userId: owner.id, slug: "tutee-policy", revision: policy.revision, snapshot: policy.documents, signature: "Legacy Student One" } });
@@ -155,16 +156,7 @@ beforeEach(async () => {
   // Shared guard permits task-owned isolated namespaces and rejects demo URLs
   // and connection-query overrides before any destructive fixture query.
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   send.mockReset().mockResolvedValue(undefined);
   await db.term.create({
     data: {
@@ -711,7 +703,7 @@ describe("survey-first enrollment", () => {
         username: "customhandle",
         role: "CREW",
         emailVerifiedAt: new Date(),
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
       },
     });
     await submitSurvey(db, {
@@ -1010,7 +1002,7 @@ describe("survey-first enrollment", () => {
         name: "Existing Student",
         role: "STUDENT",
         emailVerifiedAt: new Date(),
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
       },
     });
     const api = createCallerFactory(tuteeRouter)({
@@ -1170,7 +1162,7 @@ describe("survey-first enrollment", () => {
       data: {
         email,
         role: "COORDINATOR",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
     });
@@ -2256,3 +2248,4 @@ it("preserves all four name fields when staff materialize an intake before accou
 });
 import { emailDeadline } from "./email/direct-email-copy";
 import { getProgramTimeZone } from "./program/time-zone-reader";
+import { resetTestDatabase } from "~/test/db-reset";

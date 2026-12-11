@@ -14,6 +14,7 @@ import { assertNoPublishedTuteeDeletion } from "./session-planning/deletion-guar
 import { assertStudentRequestAssignable } from "./student-request-state";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { classifyApproval } from "~/lib/approval-policy";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const termId = "decline-current";
 const caller = (role: Session["role"] = "ADMIN") =>
@@ -34,16 +35,7 @@ const caller = (role: Session["role"] = "ADMIN") =>
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: (["HEAD", "ADMIN", "COORDINATOR", "VIEWER", "STUDENT"] as const).map(
       (role) => ({ emailVerifiedAt: new Date(),

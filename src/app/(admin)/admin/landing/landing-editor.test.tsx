@@ -7,12 +7,13 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../messages/en.json";
 import type { Block } from "~/lib/page-blocks";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
 import LandingAdminPage, { LayoutEditor } from "./landing-editor";
+import { createTestQueryClient } from "~/test/query-client";
 
 let queryClient: QueryClient;
 type LayoutPayload = {
@@ -143,7 +144,7 @@ vi.mock("~/trpc/react", async () => {
   };
 });
 beforeEach(() => {
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   installSessionReadReceipts(queryClient);

@@ -14,7 +14,8 @@ import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { createCaller } from "~/server/api/root";
 import { ApprovalQueued } from "~/server/approvals";
-import { hashPassword, verifyPassword } from "~/server/auth/password";
+import { verifyPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { hashCode, issueRegistrationCode } from "~/server/auth/registration";
 import * as codeHelpers from "~/server/auth/code";
 import * as audit from "~/server/audit/log";
@@ -30,6 +31,7 @@ import {
   verifyCrewApplication,
   type CrewApplicationResult,
 } from "./signup";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const email = "crew@example.test";
 
@@ -142,16 +144,7 @@ async function approved() {
 }
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((table) => '"' + table.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   vi.restoreAllMocks();
   await db.user.createMany({
@@ -350,7 +343,7 @@ it("creates a new crew account only on reviewed invitation acceptance", async ()
 it.each(["STUDENT", "VIEWER", "ADMIN"] as const)(
   "adds crew to existing %s without replacing identity/password",
   async (role) => {
-    const passwordHash = hashPassword("Original-password!");
+    const passwordHash = hashPasswordForTest("Original-password!");
     const owner = await db.user.create({
       data: {
         email,

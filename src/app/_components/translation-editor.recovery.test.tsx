@@ -7,7 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { QueryFilters, UseMutationOptions } from "@tanstack/react-query";
 import type * as IntentClientModule from "~/lib/translation-intent-client";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
@@ -398,6 +398,7 @@ vi.mock("~/trpc/react", async () => {
 });
 import { TranslationEditor } from "./translation-editor";
 import { createTranslationIntentClient } from "~/lib/translation-intent-client";
+import { createTestQueryClient } from "~/test/query-client";
 
 let client: QueryClient;
 beforeEach(() => {
@@ -420,7 +421,7 @@ beforeEach(() => {
   fixture.receipts.clear();
   sessionStorage.clear();
   fixture.intentClient = createTranslationIntentClient(() => sessionStorage);
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, refetchOnWindowFocus: false },
       mutations: { retry: false },

@@ -15,7 +15,7 @@ import { createCaller } from "~/server/api/root";
 import { previewCombine } from "./combine-accounts";
 import { combinePersonRecords, previewPersonCombine } from "./person-combine";
 import { reviewedLoginRetirement } from "~/test/person-combine-fixture";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { isSessionCurrent } from "./auth/session-version";
 import { verifySigninPassword } from "./auth/credentials";
 import { notificationOwnershipWhere, quarterBlockAccountWhere } from "./history-row-ownership";
@@ -28,6 +28,7 @@ import {
   inspectAccountInvitation,
   consumeInvitationLogin,
 } from "./auth/account-invitations";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Combine-head-password-190!";
@@ -59,22 +60,13 @@ async function combine() {
 }
 beforeEach(async () => {
   mail375.send.mockReset().mockResolvedValue(undefined);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   headId = (
     await db.user.create({
       data: {
         email: "head190@example.test",
         role: "HEAD",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
     })
@@ -85,7 +77,7 @@ beforeEach(async () => {
         email: "keep190@example.test",
         username: "keep190",
         role: "STUDENT",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
     })
@@ -96,7 +88,7 @@ beforeEach(async () => {
         email: "retire190@example.test",
         username: "retire190",
         role: "STUDENT",
-        passwordHash: hashPassword(password),
+        passwordHash: hashPasswordForTest(password),
         emailVerifiedAt: new Date(),
       },
     })
@@ -636,7 +628,7 @@ it("rejects stale preview, self merge and credential revival while preserving re
   await expect(
     db.user.update({
       where: { id: duplicateId },
-      data: { passwordHash: hashPassword(password) },
+      data: { passwordHash: hashPasswordForTest(password) },
     }),
   ).rejects.toThrow();
   await expect(

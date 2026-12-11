@@ -12,7 +12,8 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { hashPassword, verifyPassword } from "./password";
+import { verifyPassword } from "./password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { verifySigninPassword } from "./credentials";
 import { issuePasswordReset, resetPassword } from "./password-reset";
 import { issueLoginCode, verifyLoginCode } from "./two-factor";
@@ -55,7 +56,7 @@ beforeEach(async () => {
   mail.mockReset().mockResolvedValue(undefined);
   await db.user.create({ data: {
     id: userId, email: `${userId}@example.test`, username: userId, role: "VIEWER",
-    passwordHash: hashPassword(oldPassword), emailVerifiedAt: new Date(),
+    passwordHash: hashPasswordForTest(oldPassword), emailVerifiedAt: new Date(),
   } });
 });
 afterAll(async () => {
@@ -114,7 +115,7 @@ it("rejects legacy, malformed and deleted-account sessions without revoking unch
 });
 
 it("advances the generation on any password write and prevents restoring an old generation", async () => {
-  await db.user.update({ where: { id: userId }, data: { passwordHash: hashPassword(newPassword), sessionVersion: 0 } });
+  await db.user.update({ where: { id: userId }, data: { passwordHash: hashPasswordForTest(newPassword), sessionVersion: 0 } });
   await db.user.update({ where: { id: userId }, data: { sessionVersion: 0 } });
   expect(await isSessionCurrent(db, oldSession())).toBe(false);
   expect(await isSessionCurrent(db, { sub: userId, sessionVersion: 1 })).toBe(true);

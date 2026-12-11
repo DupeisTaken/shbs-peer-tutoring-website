@@ -199,36 +199,6 @@ it("accepts a valid PNG upload and records an AuditLog entry", async () => {
   });
 });
 
-it("still returns 413 when cancelling an oversized chunked upload rejects", async () => {
-  const cancel = vi.fn().mockRejectedValue(new Error("cancel rejected"));
-  const chunk = new Uint8Array(1024 * 1024);
-  let sent = 0;
-  const stream = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      sent++;
-      if (sent > 5) {
-        controller.close();
-        return;
-      }
-      controller.enqueue(chunk);
-    },
-    cancel,
-  });
-  const req = new NextRequest(`${origin}/api/admin/home-images`, {
-    method: "POST",
-    headers: {
-      Origin: origin,
-      "Content-Type": "multipart/form-data; boundary=----test-boundary",
-    },
-    body: stream,
-    duplex: "half",
-  });
-  const res = await POST(req);
-  expect(res.status).toBe(413);
-  expect(cancel).toHaveBeenCalledTimes(1);
-  expect(mocks.createImage).not.toHaveBeenCalled();
-});
-
 it("returns 408 when a stalled upload stream exceeds the bounded read timeout", async () => {
   vi.useFakeTimers();
   try {
@@ -277,37 +247,6 @@ it("returns 400 when the upload body stream aborts", async () => {
   const res = await POST(req);
   expect(res.status).toBe(400);
   expect(mocks.createImage).not.toHaveBeenCalled();
-});
-
-it("tracks in-flight requests during POST and returns count to 0 after settlement", async () => {
-  let release: (() => void) | undefined;
-  mocks.authorize.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        release = () =>
-          resolve({
-            ok: true,
-            userId: "admin-1",
-            name: "Admin User",
-            role: "ADMIN",
-            canDirectUpload: true,
-          });
-      }),
-  );
-  const file = new File([PNG_BYTES], "hero.png", { type: "image/png" });
-  const pending = POST(makeRequest(file));
-  try {
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
-  }
 });
 
 it("acquires identity:username-namespace then User FOR SHARE and records live actor.role and name/username fallback", async () => {

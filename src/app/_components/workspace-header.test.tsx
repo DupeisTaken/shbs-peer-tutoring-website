@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { cleanup, render, screen } from "@testing-library/react";
 import Link from "next/link";
 import { parse, type Root } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import { afterEach, expect, it, vi } from "vitest";
 import { WorkspaceHeader } from "./workspace-header";
 
@@ -189,7 +189,7 @@ it("compiles responsive flex, mobile centering, supervising Tier-1 chrome, and d
   ];
   const require = createRequire(import.meta.url);
   const theme = readFileSync(require.resolve("tailwindcss/theme.css"), "utf8");
-  const compiler = await compile(`${theme}\n@tailwind utilities;`);
+  const compiler = await getCachedTailwindCompiler(`${theme}\n@tailwind utilities;`);
   const output = parse(compiler.build(classes));
   expect(declarationsFor(output, ".w-full")).toMatchObject({
     width: "100%",

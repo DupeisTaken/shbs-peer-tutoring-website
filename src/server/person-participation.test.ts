@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, expect, it, vi } from "vitest";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import type { TransactionDb } from "./transactions";
-import { hashPassword } from "./auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { resolveTutorLink } from "./auth/tutor-link";
 import { isSessionCurrent } from "./auth/session-version";
 import { assertHistoryAccessGeneration } from "./history-access-generation";
@@ -19,7 +19,7 @@ import { executionParticipantId, executionPlanTutorId, executionResponseActor, p
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const password = "Synthetic-transfer-review-460!";
-const passwordHash = hashPassword(password);
+const passwordHash = hashPasswordForTest(password);
 afterAll(async () => db.$disconnect());
 
 async function fixture(work: (tx: TransactionDb, ids: Awaited<ReturnType<typeof seed>>) => Promise<void>) {

@@ -6,12 +6,13 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { PATROL_CREDIT_INTERVAL_MS } from "~/server/crew/patrol-credit";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { previewPersonCombine } from "~/server/person-combine";
 import { reviewedLoginRetirement } from "~/test/person-combine-fixture";
 import * as credit from "~/server/crew/patrol-credit";
 import { recordCsv } from "~/lib/record-transfer";
 import * as transactions from "~/server/transactions";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") throw Error("Use shbs_shipping_test");
@@ -38,12 +39,11 @@ function signal() {
 beforeEach(async () => {
   // Network and driver timers remain real. Only the server clock advances between awards.
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-09-01T08:19:59Z"));
-  const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
-  const crew = await db.user.create({ data: { email: "crew@example.test", role: "CREW", crewStatus: "ACTIVE", passwordHash: hashPassword(password), emailVerifiedAt: new Date() } });
+  await resetTestDatabase(db);
+  const crew = await db.user.create({ data: { email: "crew@example.test", role: "CREW", crewStatus: "ACTIVE", passwordHash: hashPasswordForTest(password), emailVerifiedAt: new Date() } });
   crewId = crew.id;
   otherId = (await db.user.create({ data: { email: "other@example.test", role: "CREW", crewStatus: "ACTIVE", emailVerifiedAt: new Date() } })).id;
-  headId = (await db.user.create({ data: { email: "head@example.test", role: "HEAD", passwordHash: hashPassword(password), emailVerifiedAt: new Date() } })).id;
+  headId = (await db.user.create({ data: { email: "head@example.test", role: "HEAD", passwordHash: hashPasswordForTest(password), emailVerifiedAt: new Date() } })).id;
   roomId = (await db.room.create({ data: { name: "First" } })).id;
   otherRoomId = (await db.room.create({ data: { name: "Second" } })).id;
   activeTermId = (await db.term.create({ data: { schoolYear: "26-27", quarter: "Q1", name: "26-27 Q1", active: true } })).id;

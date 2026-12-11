@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import messages from "../../../messages/en.json";
 import { SortHeader, useSort } from "./sortable";
 import { NavSidebarClient } from "./nav-sidebar-client";
@@ -18,6 +18,7 @@ import { AvailabilityEditor } from "../(tutor)/_components/availability-editor";
 import PatrolPage from "../patrol/page";
 import ProgramPage from "../(admin)/admin/program/program-settings";
 import RegistrationCodesPage from "../(admin)/admin/registration-codes/page";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   saveAvailability: vi.fn(),
@@ -272,7 +273,7 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 );
 
 beforeEach(() => {
-  queryClient = new QueryClient();
+  queryClient = createTestQueryClient();
   state.pending = false;
   state.canEdit = true;
   state.readOnly = false;

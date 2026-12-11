@@ -58,9 +58,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("~/trpc/react", async () => {
   const { useContext } = await import("react");
-  const { QueryClient, QueryClientContext, useMutation, useQuery } =
+  const { QueryClientContext, useMutation, useQuery } =
     await import("@tanstack/react-query");
-  const fallbackClient = new QueryClient();
+  const { createTestQueryClient: makeClient } = await import("~/test/query-client");
+  const fallbackClient = makeClient();
   mocks.fallbackClient = fallbackClient;
   return {
     api: {

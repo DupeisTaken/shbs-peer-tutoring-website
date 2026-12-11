@@ -8,7 +8,7 @@ import {
   type Document,
   type Rule,
 } from "postcss";
-import { compile } from "tailwindcss";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import { describe, expect, it } from "vitest";
 import { THEMES, type Theme } from "~/lib/theme";
 
@@ -350,7 +350,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+    const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
     const compiled = parse(compiler.build([]));
 
     const mediaFor = (decl: Declaration): string[] => {
@@ -454,7 +454,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+    const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
     const compiled = parse(compiler.build([]));
 
     const mediaFor = (decl: Declaration): string[] => {
@@ -531,7 +531,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       require.resolve("tailwindcss/utilities.css"),
       "utf8",
     );
-    const compiler = await compile(
+    const compiler = await getCachedTailwindCompiler(
       `${theme}\n${utilities}\n${fragments.join("\n")}`,
     );
     const compiled = parse(compiler.build(["badge"]));
@@ -629,7 +629,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+    const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
     const compiled = parse(compiler.build([]));
 
     const mediaFor = (decl: Declaration): string[] => {
@@ -719,7 +719,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+    const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
     const compiled = parse(compiler.build([]));
 
     const resolvedSelectors = (rule: Rule): string[] => {
@@ -903,7 +903,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+    const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
     const compiled = parse(compiler.build([]));
 
     const mediaFor = (decl: Declaration): string[] => {
@@ -977,7 +977,7 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
       require.resolve("tailwindcss/theme.css"),
       "utf8",
     );
-    const compiler = await compile(`${theme}\n${fragments.join("\n")}`);
+    const compiler = await getCachedTailwindCompiler(`${theme}\n${fragments.join("\n")}`);
     const compiled = parse(compiler.build([]));
 
     const mediaFor = (decl: Declaration): string[] => {

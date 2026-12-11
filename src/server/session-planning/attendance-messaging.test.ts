@@ -7,6 +7,7 @@ import { createCaller } from "~/server/api/root";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { ensureSessionPlanningWindow } from ".";
+import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 function caller(id = "bridge-tutor", role: Session["role"] = "TUTOR") {
@@ -46,16 +47,7 @@ async function attendance() {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-10-26T00:00:00Z"));
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.programSettings.create({ data: { timeZone: "Asia/Shanghai" } });
   await db.term.create({
     data: {

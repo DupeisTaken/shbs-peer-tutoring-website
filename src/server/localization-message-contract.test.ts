@@ -14,6 +14,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { queueProposal } from "~/server/approvals";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const accounts = {
   publisher: { id: "audit-icu-publisher", role: "ADMIN" },
@@ -40,16 +41,7 @@ const caller = (actor: Actor) => {
 beforeEach(async () => {
   // No fixed port/database name: root owns an isolated local *_test target.
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: Object.entries(accounts).map(([actor, account]) => ({ emailVerifiedAt: new Date(),
       ...account,

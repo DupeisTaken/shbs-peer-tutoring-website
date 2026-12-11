@@ -5,6 +5,7 @@ import { createCaller } from "~/server/api/root";
 import { getDashboardTriage } from "~/server/admin/queue-counts";
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const ADMIN_ID = "c000000000000000000000927";
 const HEAD_ID = "c000000000000000000000928";
@@ -40,15 +41,7 @@ beforeEach(async () => {
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") {
     throw new Error("navQueueCounts tests require serial local shbs_shipping_test");
   }
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
 
   await db.user.createMany({
     data: [

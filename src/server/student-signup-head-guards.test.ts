@@ -16,6 +16,7 @@ import { studentSignupAnswersInput, editOwnedStudentSignup } from "./student-sig
 import { unassignStudentSignup } from "./student-signup-management";
 import { assignStudentRequest, prepareStudentAction } from "./student-workflow";
 import * as transactions from "./transactions";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const termId = "head-guards-term";
 const actor = (id: string, role: Session["role"]) => createCaller({
@@ -30,11 +31,7 @@ const coordinator = () => actor("coordinator", "COORDINATOR");
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'
-  `;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(({ tablename }) =>
-    '"' + tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: [
     { id: "head", email: "head@example.test", name: "Head", role: "HEAD", emailVerifiedAt: new Date() },
     { id: "admin", email: "admin@example.test", name: "Admin", role: "ADMIN", emailVerifiedAt: new Date() },

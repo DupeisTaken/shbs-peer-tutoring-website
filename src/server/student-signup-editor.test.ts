@@ -10,19 +10,11 @@ import {
   inspectOwnedStudentSignup,
   editOwnedStudentSignup,
 } from "./student-signup-editor";
+import { resetTestDatabase } from "~/test/db-reset";
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.create({
     data: {
       id: "signup-edit-term",

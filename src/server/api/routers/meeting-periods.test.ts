@@ -5,6 +5,7 @@ import { db } from "~/server/db";
 import { createCaller } from "../root";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { reconcileMeetingHours } from "~/server/meeting-hours";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const past = new Date(Date.now() - 86400_000);
 const future = new Date(Date.now() + 86400_000);
@@ -19,16 +20,7 @@ const caller = (role?: "ADMIN" | "VIEWER" | "TUTOR") =>
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.createMany({
     data: [
       { id: "old", schoolYear: "25-26", quarter: "Q1", name: "Old" },

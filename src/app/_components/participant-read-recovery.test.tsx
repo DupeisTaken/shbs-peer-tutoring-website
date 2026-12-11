@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createHash, webcrypto } from "node:crypto";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactElement, ReactNode } from "react";
 import type * as NextNavigation from "next/navigation";
@@ -28,6 +28,7 @@ import { DEFAULT_NAME_FIELDS } from "~/lib/name-field-policy";
 import { programDateKey } from "~/lib/program-time";
 import type { RouterOutputs } from "~/trpc/react";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
+import { createTestQueryClient } from "~/test/query-client";
 
 const remote = vi.hoisted(() => ({
   me: vi.fn(),
@@ -328,7 +329,7 @@ async function refresh(path: string[]) {
 }
 beforeEach(() => {
   Object.defineProperty(crypto, "subtle", { configurable: true, value: webcrypto.subtle });
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, staleTime: Infinity },
       mutations: { retry: false },

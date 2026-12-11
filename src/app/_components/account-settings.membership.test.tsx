@@ -8,12 +8,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
 import { AccountSettings } from "./account-settings";
+import { createTestQueryClient } from "~/test/query-client";
 
 let reviewTime = 0;
 
@@ -238,7 +239,7 @@ beforeEach(() => {
       this.removeAttribute("open");
     },
   });
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   installSessionReadReceipts(state.client);

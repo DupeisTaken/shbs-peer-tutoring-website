@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
@@ -17,6 +17,7 @@ import ReportsPage from "./page";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import { toCsv } from "~/lib/csv";
+import { createTestQueryClient } from "~/test/query-client";
 
 vi.mock("~/lib/csv", { spy: true });
 
@@ -166,7 +167,7 @@ let client: QueryClient;
 beforeEach(() => {
   vi.clearAllMocks();
   sessionStorage.clear();
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
   remote.periods.mockResolvedValue([{ schoolYear: year }]);

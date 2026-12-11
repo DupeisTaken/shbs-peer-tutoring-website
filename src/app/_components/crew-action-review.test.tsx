@@ -11,14 +11,15 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import { compile } from "tailwindcss";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { SessionViewProvider } from "./session-view-state";
 import CrewPage from "../(admin)/admin/crew/page";
 import CrewReviewPage from "../(admin)/admin/crew-review/page";
 import { ReadOnlyProvider } from "./read-only";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   status: "ACTIVE",
@@ -148,7 +149,7 @@ vi.mock("~/trpc/react", () => ({
 }));
 let queryClient: QueryClient;
 beforeEach(() => {
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   state.status = "ACTIVE";
@@ -272,7 +273,7 @@ it.each(["en", "zh"])(
 
     // Exercise the real owner and installed utilities; JSDOM does not prove
     // document scroll geometry. Native short-window checks establish that.
-    const compiler = await compile("@tailwind utilities;");
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
     const stylesheet = document.createElement("style");
     stylesheet.textContent = compiler.build([
       ...surface.classList,

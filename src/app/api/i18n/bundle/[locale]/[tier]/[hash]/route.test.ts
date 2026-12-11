@@ -48,16 +48,58 @@ describe("GET /api/i18n/bundle/[locale]/[tier]/[hash]", () => {
   });
 
   it("rejects invalid tier, locale, or hash with 404", async () => {
-    const bad = await GET(
-      new Request("http://localhost/api/i18n/bundle/en/bogus/0000000000000000.js"),
+    for (const params of [
+      { locale: "en", tier: "bogus", hash: "0000000000000000.js" },
+      { locale: "x", tier: "signed-in", hash: "0000000000000000.js" },
+      { locale: "../etc", tier: "signed-in", hash: "0000000000000000.js" },
+      { locale: "en", tier: "public", hash: "not-hex.js" },
+      { locale: "en", tier: "public", hash: "0000.js" },
+    ]) {
+      const bad = await GET(
+        new Request(
+          `http://localhost/api/i18n/bundle/${encodeURIComponent(params.locale)}/${params.tier}/${params.hash}`,
+        ),
+        { params: Promise.resolve(params) },
+      );
+      expect(bad.status, JSON.stringify(params)).toBe(404);
+      expect(bad.headers.get("cache-control")).toBe("no-store");
+    }
+  });
+
+  it("serves immutable public-tier and private admin-tier bundles with nosniff header", async () => {
+    const pub = await getCompiledClientI18nBundle("zh", "public");
+    const pubRes = await GET(
+      new Request(`http://localhost${pub.scriptUrl}`),
       {
         params: Promise.resolve({
-          locale: "en",
-          tier: "bogus",
-          hash: "0000000000000000.js",
+          locale: "zh",
+          tier: "public",
+          hash: `${pub.hash}.js`,
         }),
       },
     );
-    expect(bad.status).toBe(404);
+    expect(pubRes.status).toBe(200);
+    expect(pubRes.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(pubRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(await pubRes.text()).toContain(JSON.stringify(pub.bundleId));
+
+    const admin = await getCompiledClientI18nBundle("en", "admin");
+    const adminRes = await GET(
+      new Request(`http://localhost${admin.scriptUrl}`),
+      {
+        params: Promise.resolve({
+          locale: "en",
+          tier: "admin",
+          hash: `${admin.hash}.js`,
+        }),
+      },
+    );
+    expect(adminRes.status).toBe(200);
+    expect(adminRes.headers.get("cache-control")).toBe(
+      "private, max-age=31536000, immutable",
+    );
+    expect(adminRes.headers.get("x-content-type-options")).toBe("nosniff");
   });
 });

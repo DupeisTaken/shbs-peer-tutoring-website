@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { QueryObserver } from "@tanstack/react-query";
 import type { InvalidationTarget } from "~/lib/invalidate-refresh";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../../messages/en.json";
@@ -19,6 +19,7 @@ import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { projectManagementRead } from "~/server/management-read-models";
 import { applicationRow, PRIVATE } from "~/test/management-read-fixtures";
+import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => {
   const navigation: {
@@ -938,7 +939,7 @@ it.each([
 ])(
   "retains qualification review after $failedTarget fails while $heldTarget is held",
   async ({ failedTarget, heldTarget }) => {
-    const client = new QueryClient({
+    const client = createTestQueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     let release!: () => void;

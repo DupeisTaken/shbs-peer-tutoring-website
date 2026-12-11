@@ -3,11 +3,12 @@ import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
-import { hashPassword } from "~/server/auth/password";
+import { hashPasswordForTest } from "~/test/password-fixture";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { acceptStudentPolicy, prepareStudentAction, studentPolicyStatus } from "~/server/student-workflow";
 import { accountMembership, type AccountMembership } from "~/lib/account-membership";
 import { emptyUserFilters, matchesUserFilters } from "~/lib/user-filters";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const head = "c000000000000000000000001";
 const admin = "c000000000000000000000002";
@@ -27,11 +28,10 @@ beforeEach(async () => {
   const url = new URL(process.env.DATABASE_URL!);
   if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/shbs_shipping_test")
     throw new Error("Membership tests require isolated local shbs_shipping_test");
-  const tables = await db.$queryRaw<{ tablename: string }[]>`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe("TRUNCATE " + tables.map(row => '"' + row.tablename.replaceAll('"', '""') + '"').join(",") + " CASCADE");
+  await resetTestDatabase(db);
   await db.user.createMany({ data: [
-    { emailVerifiedAt: new Date(), id: head, email: "head@example.test", role: "HEAD", passwordHash: hashPassword(password) },
-    { emailVerifiedAt: new Date(), id: admin, email: "admin@example.test", role: "ADMIN", passwordHash: hashPassword(password) },
+    { emailVerifiedAt: new Date(), id: head, email: "head@example.test", role: "HEAD", passwordHash: hashPasswordForTest(password) },
+    { emailVerifiedAt: new Date(), id: admin, email: "admin@example.test", role: "ADMIN", passwordHash: hashPasswordForTest(password) },
     { emailVerifiedAt: new Date(), id: person, email: "participant@example.test", name: "Synthetic Participant", role: "STUDENT", username: "participant" },
     { emailVerifiedAt: new Date(), id: viewer, email: "viewer@example.test", role: "VIEWER" },
   ] });

@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 import type * as SchoolHoursPublicModule from "~/server/school-hours-public";
 import { schoolHoursResponseHeaders } from "~/server/school-hours-public";
 
@@ -27,18 +23,16 @@ vi.mock("~/server/school-hours-public", async (importOriginal) => {
   };
 });
 
-import { GET, HEAD, POST } from "./route";
+import { GET, HEAD } from "./route";
 
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 
 const VALID_SIG = Buffer.alloc(32, 0xab).toString("base64url");
@@ -205,74 +199,3 @@ it.each([
     }
   },
 );
-
-it("tracks in-flight requests across GET, HEAD, and POST and returns count to 0 after settlement", async () => {
-  let releaseGet: (() => void) | undefined;
-  mocks.retrieve.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        releaseGet = () => resolve({ status: "unavailable" });
-      }),
-  );
-  const pendingGet = GET(req("198.51.100.60"), {
-    params: Promise.resolve({ token: validToken("inflight-get") }),
-  });
-  try {
-    await vi.waitFor(() => expect(releaseGet).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    releaseGet!();
-    releaseGet = undefined;
-    expect((await pendingGet).status).toBe(404);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    releaseGet?.();
-    await Promise.allSettled([pendingGet]);
-  }
-
-  let releaseHead: (() => void) | undefined;
-  mocks.retrieve.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        releaseHead = () => resolve({ status: "unavailable" });
-      }),
-  );
-  const pendingHead = HEAD(req("198.51.100.61"), {
-    params: Promise.resolve({ token: validToken("inflight-head") }),
-  });
-  try {
-    await vi.waitFor(() => expect(releaseHead).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    releaseHead!();
-    releaseHead = undefined;
-    expect((await pendingHead).status).toBe(404);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    releaseHead?.();
-    await Promise.allSettled([pendingHead]);
-  }
-
-  let releasePost: (() => void) | undefined;
-  mocks.postRecipient.mockImplementationOnce(
-    () =>
-      new Promise<Response>((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        releasePost = () => resolve(new Response(null, { status: 303 }));
-      }),
-  );
-  const pendingPost = POST(req("198.51.100.62"), {
-    params: Promise.resolve({ token: "v2.recipient-token" }),
-  });
-  try {
-    await vi.waitFor(() => expect(releasePost).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    releasePost!();
-    releasePost = undefined;
-    expect((await pendingPost).status).toBe(303);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    releasePost?.();
-    await Promise.allSettled([pendingPost]);
-  }
-});

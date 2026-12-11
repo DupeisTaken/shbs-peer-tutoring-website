@@ -31,20 +31,12 @@ import {
   deliverAccountInvitation,
   verifyAccountInvitation,
 } from "./auth/account-invitations";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const now = new Date("2026-10-30T08:20:00Z");
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((x) => '"' + x.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   await db.term.create({

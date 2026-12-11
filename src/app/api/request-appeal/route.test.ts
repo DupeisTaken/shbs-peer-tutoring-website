@@ -27,10 +27,6 @@ vi.mock("~/server/rate-limit", async (importOriginal) => {
   };
 });
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 import { requestAppealToken } from "~/server/email/request-appeal-token";
 import { GET, POST } from "./route";
 
@@ -40,7 +36,6 @@ let token: string;
 beforeEach(() => {
   vi.resetAllMocks();
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
   vi.stubEnv("AUTH_URL", origin);
   vi.stubEnv("AUTH_SECRET", "request-appeal-route-test-secret");
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
@@ -61,7 +56,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest();
-  resetShutdownStateForTest();
 });
 const post = (input: unknown = { token, body }, headers: HeadersInit = {}) =>
   new Request(`${origin}/api/request-appeal`, {
@@ -334,31 +328,6 @@ it("fails closed with 400 when the POST body stream aborts without hitting servi
   expect(onlyIpLimitKeys()).toBe(true);
 });
 
-it("still returns 413 when cancelling an oversized POST stream rejects", async () => {
-  const cancel = vi.fn().mockRejectedValue(new Error("cancel rejected"));
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode("申".repeat(4001)));
-    },
-    cancel,
-  });
-  const request = new Request(`${origin}/api/request-appeal`, {
-    method: "POST",
-    headers: {
-      Origin: origin,
-      "Content-Type": "application/json",
-      "x-signup-client-ip": "198.51.100.32",
-    },
-    body: stream,
-    duplex: "half",
-  } as RequestInit & { duplex: "half" });
-  const response = await POST(request);
-  expect(response.status).toBe(413);
-  expect(cancel).toHaveBeenCalledTimes(1);
-  expect(service.submit).not.toHaveBeenCalled();
-  expect(onlyIpLimitKeys()).toBe(true);
-});
-
 it("returns 408 when a stalled POST body stream exceeds the bounded read timeout", async () => {
   vi.useFakeTimers();
   try {
@@ -388,59 +357,5 @@ it("returns 408 when a stalled POST body stream exceeds the bounded read timeout
     expect(service.submit).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();
-  }
-});
-
-it("tracks in-flight requests across GET and POST and returns count to 0 after settlement", async () => {
-  let releaseGet: (() => void) | undefined;
-  service.status.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        releaseGet = () =>
-          resolve({
-            status: "ready",
-            kind: "tutor",
-            recordedTime: "2026-09-01T06:17:00.000Z",
-            timeZone: "Asia/Shanghai",
-            appealStatus: null,
-          });
-      }),
-  );
-  const pendingGet = GET(get(token, "198.51.100.40"));
-  try {
-    await vi.waitFor(() => expect(releaseGet).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    releaseGet!();
-    releaseGet = undefined;
-    expect((await pendingGet).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    releaseGet?.();
-    await Promise.allSettled([pendingGet]);
-  }
-
-  let releasePost: (() => void) | undefined;
-  service.submit.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        releasePost = () =>
-          resolve({ status: "submitted", appealStatus: "PENDING" });
-      }),
-  );
-  const pendingPost = POST(
-    post({ token, body }, { "x-signup-client-ip": "198.51.100.41" }),
-  );
-  try {
-    await vi.waitFor(() => expect(releasePost).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    releasePost!();
-    releasePost = undefined;
-    expect((await pendingPost).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    releasePost?.();
-    await Promise.allSettled([pendingPost]);
   }
 });

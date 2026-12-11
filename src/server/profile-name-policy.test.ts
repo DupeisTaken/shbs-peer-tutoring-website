@@ -41,6 +41,7 @@ import {
   confirmSurvey,
   surveyInput,
 } from "~/server/student-survey";
+import { resetTestDatabase } from "~/test/db-reset";
 
 const policyError = {
   code: "BAD_REQUEST",
@@ -65,16 +66,7 @@ beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw Error("Use shbs_shipping_test");
-  const tables = await db.$queryRaw<
-    { tablename: string }[]
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((t) => '"' + t.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   delivery.send.mockReset().mockResolvedValue(undefined);
   await setRequired(true);
   await db.term.create({

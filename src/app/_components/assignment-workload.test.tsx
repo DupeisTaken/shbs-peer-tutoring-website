@@ -8,7 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
@@ -20,6 +20,7 @@ import {
 } from "./assignment-workload";
 import type { WorkloadProposal } from "~/lib/tutor-workload";
 import { invalidateWorkloads } from "~/lib/workload-cache";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   client: null as QueryClient | null,
@@ -116,7 +117,7 @@ afterEach(() => {
   state.client?.clear();
 });
 function mount(value = "a", locale: "en" | "zh" = "en") {
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
   });
   return render(
@@ -248,7 +249,7 @@ function WorkloadReader({ name }: { name: string }) {
 }
 
 it("releases both mounted readers only after one sibling's authorized retry", async () => {
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
   });
   render(
@@ -287,7 +288,7 @@ it("releases both mounted readers only after one sibling's authorized retry", as
   await waitFor(() => expect(screen.getAllByText("Authorized")).toHaveLength(2));
 });
 const review = (proposals?: WorkloadProposal[]) => {
-  state.client = new QueryClient({
+  state.client = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(

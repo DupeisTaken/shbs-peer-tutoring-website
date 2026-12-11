@@ -66,6 +66,7 @@ import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { PatrolOrderSection } from "~/app/_components/patrol-order-section";
 import CrewPage from "./page";
+import { createTestQueryClient } from "~/test/query-client";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -462,7 +463,7 @@ it("gates crew member deletion to Admin/Head with destructive styling and hides 
   ).toBeNull();
 
   cleanup();
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   fixture.role = "ADMIN";

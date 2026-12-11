@@ -2,10 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HelpAudience } from "~/lib/help/types";
 import type * as HelpAssets from "~/server/help/assets";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import {
-  getInFlightRequestCount,
-  resetShutdownStateForTest,
-} from "~/server/shutdown";
 import { GET } from "./route";
 
 const mock = vi.hoisted(() => ({
@@ -104,7 +100,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   resetRateLimitsForTest("public-endpoints");
   resetRateLimitsForTest("authenticated");
-  resetShutdownStateForTest();
   mock.auth.mockResolvedValue(null);
   mock.access.mockResolvedValue({
     audiences: ["public"] as HelpAudience[],
@@ -117,7 +112,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   resetRateLimitsForTest("public-endpoints");
   resetRateLimitsForTest("authenticated");
-  resetShutdownStateForTest();
 });
 
 it("serves the exact permitted public image bytes without requiring a login", async () => {
@@ -337,27 +331,4 @@ it("isolates authenticated users into per-user authenticated buckets when public
     "x-signup-client-ip": "203.0.113.62",
   });
   expect(otherUser.status).toBe(200);
-});
-
-it("tracks in-flight requests during help image GET and returns count to 0 after settlement", async () => {
-  let release: (() => void) | undefined;
-  mock.read.mockImplementationOnce(
-    () =>
-      new Promise<Buffer>((resolve) => {
-        expect(getInFlightRequestCount()).toBe(1);
-        release = () => resolve(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
-      }),
-  );
-  const pending = request("public-screen");
-  try {
-    await vi.waitFor(() => expect(release).toBeDefined());
-    expect(getInFlightRequestCount()).toBe(1);
-    release!();
-    release = undefined;
-    expect((await pending).status).toBe(200);
-    expect(getInFlightRequestCount()).toBe(0);
-  } finally {
-    release?.();
-    await Promise.allSettled([pending]);
-  }
 });

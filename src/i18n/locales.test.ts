@@ -35,17 +35,37 @@ function flatten(
   return out;
 }
 
+const loadedCache = new Map<string, Record<string, string>>();
 function load(locale: string): Record<string, string> {
-  return flatten(
-    JSON.parse(readFileSync(`${messagesDir}${locale}.json`, "utf8")) as Record<
-      string,
-      unknown
-    >,
-  );
+  let cached = loadedCache.get(locale);
+  if (!cached) {
+    cached = flatten(
+      JSON.parse(readFileSync(`${messagesDir}${locale}.json`, "utf8")) as Record<
+        string,
+        unknown
+      >,
+    );
+    loadedCache.set(locale, cached);
+  }
+  return cached;
 }
 
 const en = load(DEFAULT_LOCALE);
 const enKeys = Object.keys(en);
+const parsedCache = new Map<string, MessageFormatElement[]>();
+const ICU_SYNTAX_RE = /[{<>'#]/;
+
+function parseCached(message: string): MessageFormatElement[] {
+  let cached = parsedCache.get(message);
+  if (!cached) {
+    cached = ICU_SYNTAX_RE.test(message)
+      ? parse(message)
+      : [{ type: TYPE.literal, value: message }];
+    parsedCache.set(message, cached);
+  }
+  return cached;
+}
+
 /** Parse nested plurals and rich-text tags: regexes confuse translated branch text with arguments. */
 function argumentsOf(
   nodes: MessageFormatElement[],
@@ -63,6 +83,10 @@ function argumentsOf(
   }
   return [...found].sort();
 }
+
+const enArgs = Object.fromEntries(
+  enKeys.map((k) => [k, argumentsOf(parseCached(en[k]!))]),
+);
 
 describe("locale parity", () => {
   it("every LOCALES entry has a label and a loader-able file", () => {
@@ -88,7 +112,7 @@ describe("locale parity", () => {
     });
     it(`${loc} contains valid ICU messages`, () => {
       for (const [key, value] of Object.entries(load(loc))) {
-        expect(() => parse(value), `${loc}:${key}`).not.toThrow();
+        expect(() => parseCached(value), `${loc}:${key}`).not.toThrow();
       }
     });
     it(`${loc} has no blank translation values`, () => {
@@ -112,8 +136,8 @@ describe("locale parity", () => {
 
       it("preserves ICU placeholders", () => {
         for (const k of enKeys) {
-          expect(argumentsOf(parse(m[k]!)), `${loc}:${k}`).toEqual(
-            argumentsOf(parse(en[k]!)),
+          expect(argumentsOf(parseCached(m[k]!)), `${loc}:${k}`).toEqual(
+            enArgs[k],
           );
         }
       });

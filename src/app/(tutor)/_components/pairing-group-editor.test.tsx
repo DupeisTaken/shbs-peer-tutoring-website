@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  QueryClient,
+  type QueryClient,
   QueryClientProvider,
   useMutation,
 } from "@tanstack/react-query";
@@ -22,6 +22,7 @@ import {
   type PairingGroupAction,
 } from "./pairing-group-editor";
 import type { RouterOutputs } from "~/trpc/react";
+import { createTestQueryClient } from "~/test/query-client";
 
 type Pairing = RouterOutputs["tutor"]["myPairings"][number];
 const state = vi.hoisted(() => ({
@@ -105,7 +106,7 @@ const pairings = ["a", "b", "c"].map((id, index) => ({
 })) as Pairing[];
 
 beforeEach(() => {
-  client = new QueryClient({
+  client = createTestQueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   state.writes = [];

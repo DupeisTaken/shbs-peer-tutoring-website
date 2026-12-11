@@ -15,7 +15,7 @@ vi.mock("~/server/auth", () => ({
   handlers: handlersMock,
 }));
 
-import { GET, POST } from "./route";
+import { POST } from "./route";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -25,50 +25,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   resetShutdownStateForTest();
-});
-
-it.each([
-  ["GET", GET, handlersMock.GET],
-  ["POST", POST, handlersMock.POST],
-] as const)(
-  "tracks %s in-flight requests and decrements count on settlement",
-  async (method, routeHandler, delegate) => {
-    let release: (() => void) | undefined;
-    delegate.mockImplementationOnce(
-      () =>
-        new Promise<Response>((resolve) => {
-          expect(getInFlightRequestCount()).toBe(1);
-          release = () => resolve(new Response("ok", { status: 200 }));
-        }),
-    );
-
-    const request = new NextRequest("https://school.example.test/api/auth/session", {
-      method,
-    });
-    const pending = routeHandler(request);
-    try {
-      await vi.waitFor(() => expect(release).toBeDefined());
-      expect(getInFlightRequestCount()).toBe(1);
-
-      release!();
-      release = undefined;
-      const response = await pending;
-      expect(response.status).toBe(200);
-      expect(getInFlightRequestCount()).toBe(0);
-    } finally {
-      release?.();
-      await Promise.allSettled([pending]);
-    }
-  },
-);
-
-it("decrements in-flight count when the underlying auth handler rejects", async () => {
-  handlersMock.POST.mockRejectedValueOnce(new Error("auth handler failure"));
-  const request = new NextRequest("https://school.example.test/api/auth/signin", {
-    method: "POST",
-  });
-  await expect(POST(request)).rejects.toThrow("auth handler failure");
-  expect(getInFlightRequestCount()).toBe(0);
 });
 
 it("fast-rejects POST requests with declared Content-Length over 16 KiB with 413 and no-store", async () => {

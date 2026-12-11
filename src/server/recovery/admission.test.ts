@@ -22,21 +22,13 @@ import { updateAccountProfile } from "~/server/account-profile";
 import { ensureSessionPlanningWindow } from "~/server/session-planning";
 import { readNextRecruitment } from "~/server/program/next-recruitment";
 import { scheduleProgramRefresh } from "~/server/program/scheduled-refresh";
+import { resetTestDatabase } from "~/test/db-reset";
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
     throw new Error("Use the serial shbs_shipping_test database");
-  const tables = await db.$queryRaw<
-    Array<{ tablename: string }>
-  >`SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map((row) => '"' + row.tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.term.create({
     data: {
       id: "term",

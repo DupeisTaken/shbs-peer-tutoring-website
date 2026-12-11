@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type * as AuditFiltersModule from "./audit-filters";
 import zh from "../../../messages/zh.json";
 import messages from "../../../messages/en.json";
@@ -20,6 +20,7 @@ import HistoryPage from "../(admin)/admin/history/page";
 import { SessionViewProvider } from "./session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import type { RouterOutputs } from "~/trpc/react";
+import { createTestQueryClient } from "~/test/query-client";
 
 vi.mock("./school-hours-panel", () => ({ SchoolHoursPanel: () => null }));
 
@@ -381,7 +382,7 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
   </QueryClientProvider>
 );
 beforeEach(() => {
-  queryClient = new QueryClient({
+  queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   sessionStorage.clear();

@@ -8,13 +8,13 @@ import {
   screen,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
-import { QueryClient } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import en from "../../../messages/en.json";
 import { AccountProfileEditor } from "./account-profile-editor";
 import { TutorProfileEditor } from "./tutor-profile-editor";
 import { TuteeEditor } from "./tutee-editor";
 import { useDialogPending } from "./ui/modal";
+import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
   pending: false,
@@ -320,7 +320,7 @@ it("keeps a successfully synchronized account section editable until deliberate 
 });
 
 it("requires a successful fresh server read before replacing the account name and version", async () => {
-  const client = new QueryClient({
+  const client = createTestQueryClient({
     defaultOptions: { queries: { staleTime: 30_000, retry: false } },
   });
   const queryKey = ["accounts"];
