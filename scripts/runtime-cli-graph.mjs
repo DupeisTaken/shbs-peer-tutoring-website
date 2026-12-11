@@ -83,18 +83,25 @@ export function runtimeCliGraph(root, entry) {
   return { files, packages };
 }
 
-export function requiredOperatorFiles(root) {
+export function requiredOperatorGraph(root) {
   const manifest = JSON.parse(readFileSync(regularRuntimeSource(root, "package.json"), "utf8"));
   const files = new Set();
+  const packages = new Set();
   for (const command of ["admin:create", "identity:reconcile", "recovery"]) {
     const match = /^tsx (scripts\/[\w-]+\.ts)$/.exec(manifest.scripts[command]);
     assert.ok(match, `Review the runtime launcher for ${command}`);
     const graph = runtimeCliGraph(root, match[1]);
-    for (const dependency of graph.packages)
+    for (const dependency of graph.packages) {
       assert.ok(Object.hasOwn(manifest.dependencies, dependency), `${command} requires production dependency ${dependency}`);
+      packages.add(dependency);
+    }
     for (const forbidden of ["src/env.js", "src/server/db.ts"])
       assert.ok(!graph.files.has(forbidden), `${command} must keep its database-only environment contract: ${forbidden}`);
     for (const file of graph.files) files.add(file);
   }
-  return files;
+  return { files, packages };
+}
+
+export function requiredOperatorFiles(root) {
+  return requiredOperatorGraph(root).files;
 }

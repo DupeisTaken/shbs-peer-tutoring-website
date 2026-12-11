@@ -55,6 +55,15 @@ import {
 } from "~/server/recovery/receipt-guard-metadata";
 import { receiptGuardFixture } from "~/server/recovery/receipt-guard-metadata.test-fixtures";
 import {
+  PROTECTED_EMAIL_DELIVERY_CATEGORIES,
+  PROTECTED_EMAIL_DELIVERY_STATUSES,
+  STORAGE_RETENTION_POLICY,
+  UNSUBSCRIBE_TTL_DAYS,
+  isEmailDeliveryEligibleForPruning,
+  isRetentionPolicySafe,
+  type EmailDeliveryRetentionCandidate,
+} from "~/server/storage-retention";
+import {
   PROP_RUNS,
   boundedDateArb,
   ianaTimeZoneArb,
@@ -1985,6 +1994,122 @@ describe("Cluster 9: tRPC query-key fallback & router eviction predicate (#935 b
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 10: Bounded outbox storage retention safety invariants", () => {
+  const DAY_MS = 24 * 60 * 60_000;
+  const candidateArb = fc.record<EmailDeliveryRetentionCandidate>({
+    status: fc.oneof(
+      fc.constantFrom(
+        ...PROTECTED_EMAIL_DELIVERY_STATUSES,
+        "SKIPPED",
+        "SENT",
+        "CANCELLED",
+        "FAILED",
+        "CUSTOM_UNKNOWN",
+      ),
+    ),
+    category: fc.oneof(
+      fc.constantFrom(
+        ...PROTECTED_EMAIL_DELIVERY_CATEGORIES,
+        "security",
+        "messages",
+        "info",
+        "information",
+        "review",
+        "reminder",
+      ),
+    ),
+    createdAt: fc
+      .integer({ min: -365, max: 30 })
+      .map((d) => new Date(Date.UTC(2026, 11, 11) + d * DAY_MS)),
+    completedAt: fc.option(
+      fc
+        .integer({ min: -365, max: 30 })
+        .map((d) => new Date(Date.UTC(2026, 11, 11) + d * DAY_MS)),
+      { nil: null },
+    ),
+    schoolHoursReportId: fc.option(safeIdArb(1, 12), { nil: null }),
+    monthlyHoursReportId: fc.option(safeIdArb(1, 12), { nil: null }),
+    schoolHoursReminderSourceId: fc.option(safeIdArb(1, 12), { nil: null }),
+    requestKind: fc.option(fc.constantFrom("survey", "tutor", "crew"), {
+      nil: null,
+    }),
+    requestId: fc.option(safeIdArb(1, 12), { nil: null }),
+    hasRequestAppeal: fc.boolean(),
+    hasChildReminder: fc.boolean(),
+    hasRecoveryEffect: fc.boolean(),
+    hasRecoveryTracking: fc.boolean(),
+    hasHistoryRowOwnership: fc.boolean(),
+  });
+
+  it("never marks any protected, active, referenced, or within-unsubscribe-TTL delivery row eligible for pruning", () => {
+    const now = new Date(Date.UTC(2026, 11, 11));
+    fc.assert(
+      fc.property(candidateArb, (row) => {
+        const eligible = isEmailDeliveryEligibleForPruning(row, now);
+        const hasProtection =
+          (PROTECTED_EMAIL_DELIVERY_STATUSES as readonly string[]).includes(
+            row.status,
+          ) ||
+          (PROTECTED_EMAIL_DELIVERY_CATEGORIES as readonly string[]).includes(
+            row.category,
+          ) ||
+          row.schoolHoursReportId !== null ||
+          row.monthlyHoursReportId !== null ||
+          row.schoolHoursReminderSourceId !== null ||
+          row.requestKind !== null ||
+          row.requestId !== null ||
+          row.hasRequestAppeal ||
+          row.hasChildReminder ||
+          row.hasRecoveryEffect ||
+          row.hasRecoveryTracking ||
+          row.hasHistoryRowOwnership;
+
+        if (hasProtection) {
+          expect(eligible).toBe(false);
+          return;
+        }
+
+        const effectiveTs = row.completedAt ?? row.createdAt;
+        const ageDays = (now.getTime() - effectiveTs.getTime()) / DAY_MS;
+        if (ageDays < 0) {
+          expect(eligible).toBe(false);
+          return;
+        }
+        // Any sent optional email whose 90-day unsubscribe token could still be valid must stay intact.
+        if (
+          row.status !== "SKIPPED" &&
+          row.category !== "security" &&
+          ageDays <= UNSUBSCRIBE_TTL_DAYS
+        ) {
+          expect(eligible).toBe(false);
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("rejects any policy whose optional outbox retention does not strictly exceed the unsubscribe TTL", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: -10, max: 180 }),
+        fc.integer({ min: -10, max: 72 }),
+        (optionalDays, authHours) => {
+          const policy = {
+            ...STORAGE_RETENTION_POLICY,
+            emailDeliveryOptionalGraceDays: optionalDays,
+            authTokenGraceHours: authHours,
+          };
+          const safe = isRetentionPolicySafe(policy);
+          expect(safe).toBe(
+            optionalDays > UNSUBSCRIBE_TTL_DAYS && authHours >= 24,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

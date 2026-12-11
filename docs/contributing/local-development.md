@@ -283,13 +283,16 @@ python3 scripts/test_image_storage_metrics.py
 
 `npm run test:deployment` requires Bash (on Windows, set `SHBS_TEST_BASH` to Git
 Bash) and tests `start-database.sh`, `scripts/backup.sh`,
-`scripts/collect-network-evidence.sh`, `scripts/check-storage-capacity.sh`,
-`scripts/assemble-runtime.mjs` and canonical file-inventory comparisons against
-synthetic stubs without contacting Docker or reading `.env`.
+`scripts/restore-rehearsal.sh`, `scripts/collect-network-evidence.sh`,
+`scripts/check-storage-capacity.sh`, `scripts/assemble-runtime.mjs` and
+canonical file-inventory comparisons against synthetic stubs without contacting
+Docker or reading `.env`.
 
-Stage new operator-CLI sources (`admin:create`, `identity:reconcile`, `recovery`)
-into `runtime-files` in `Dockerfile` so the runner copies disjoint dependency and
-application layers without duplicating Next-traced files. Do **not** set `CI=1`
+`scripts/assemble-runtime.mjs --app-root /app` automatically stages the complete
+operator-CLI source graphs (`admin:create`, `identity:reconcile`, `recovery`)
+via `scripts/runtime-cli-graph.mjs` alongside static/public/Prisma assets and
+prunes non-runtime `node_modules` bloat so `runner` stays at three layers with
+disjoint, deduplicated dependency and application trees. Do **not** set `CI=1`
 locally to run the four-image `image-storage` comparison against a shared daemon;
 use the CI job's JSON artifacts or the Compose smoke test below. See
 [verification](verification.md#required-checks) for CI packaging details.
