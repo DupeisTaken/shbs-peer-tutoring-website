@@ -40,23 +40,31 @@ export function signupRequestGroup(
   state: string,
   subjects: readonly string[],
   assignedSubjects: readonly string[],
-  options: { invalid?: boolean; needsReview?: boolean } = {},
+  options: {
+    invalid?: boolean;
+    needsReview?: boolean;
+    droppedSubjects?: readonly string[];
+  } = {},
 ): RequestTab {
   if (options.needsReview) return "reviews";
   if (state !== "OPEN" || options.invalid) return "processed";
+  const dropped = options.droppedSubjects ?? [];
   return subjects.length > 0 &&
-    subjects.every((s) => assignedSubjects.includes(s))
+    subjects.every(
+      (s) => assignedSubjects.includes(s) || dropped.includes(s),
+    )
     ? "assigned"
     : "matching";
 }
 
-/** Combine intake sources without changing their original submission priority. */
-export function bySignupPriority<T extends { id: string; submittedAt: Date }>(
-  rows: T[],
-): T[] {
+/** Combine intake sources without changing their original submission priority,
+ * honoring explicit priority resets (e.g. reopening a dropped subject). */
+export function bySignupPriority<
+  T extends { id: string; submittedAt: Date; priorityAt?: Date | null },
+>(rows: T[]): T[] {
   return [...rows].sort(
     (a, b) =>
-      +new Date(a.submittedAt) - +new Date(b.submittedAt) ||
-      a.id.localeCompare(b.id),
+      +new Date(a.priorityAt ?? a.submittedAt) -
+        +new Date(b.priorityAt ?? b.submittedAt) || a.id.localeCompare(b.id),
   );
 }

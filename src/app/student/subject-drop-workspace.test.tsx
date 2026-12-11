@@ -1,0 +1,331 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render as renderUI,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import en from "../../../messages/en.json";
+import { StudentWorkspace } from "./student-workspace";
+
+const mocks = vi.hoisted(() => ({
+  mine: vi.fn(),
+  legacy: vi.fn(),
+  dropMutate: vi.fn(),
+  reopenMutate: vi.fn(),
+  prepareMutate: vi.fn(),
+}));
+
+vi.mock("~/app/_components/timed-action-dialog", () => ({
+  TimedActionDialog: ({
+    title,
+    message,
+    children,
+    onConfirm,
+    onCancel,
+    canConfirm = true,
+  }: {
+    title: string;
+    message: string;
+    children?: React.ReactNode;
+    onConfirm: (ticket: string) => void;
+    onCancel: () => void;
+    canConfirm?: boolean;
+  }) => (
+    <div role="dialog" aria-label={title}>
+      <h3>{title}</h3>
+      <p>{message}</p>
+      {children}
+      <button
+        type="button"
+        disabled={!canConfirm}
+        onClick={() => onConfirm("test-ticket")}
+      >
+        Confirm
+      </button>
+      <button type="button" onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock("~/app/_components/student-signup-editor", () => ({
+  StudentSignupEditor: () => <div data-testid="signup-editor" />,
+}));
+
+vi.mock("./signup-restriction", () => ({
+  useStudentSignupRestriction: () => ({
+    blocked: false,
+    ready: true,
+    refreshAfterSourceRead: vi.fn(),
+  }),
+}));
+
+vi.mock("next-intl", () => ({
+  useLocale: () => "en",
+  useTranslations: (ns?: string) => (key: string, values?: Record<string, unknown>) => {
+    const root = ns
+      ? (ns.split(".").reduce<unknown>((acc, part) => (acc as Record<string, unknown>)?.[part], en) as Record<string, string>)
+      : (en as unknown as Record<string, string>);
+    let text = root?.[key] ?? key;
+    if (values) {
+      for (const [k, v] of Object.entries(values)) {
+        text = text.replaceAll(`{${k}}`, String(v));
+      }
+    }
+    return text;
+  },
+  useFormatter: () => ({
+    dateTime: (d: Date) => d.toISOString().slice(0, 10),
+  }),
+}));
+
+vi.mock("~/trpc/react", () => ({
+  api: {
+    useUtils: () => ({
+      studentWorkflow: {
+        abortReceipt: { fetch: vi.fn() },
+      },
+    }),
+    studentWorkflow: {
+      mine: { useQuery: mocks.mine },
+      legacyParticipation: { useQuery: mocks.legacy },
+      recall: { useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }) },
+      applyAbort: { useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }) },
+      applySubjectDrop: {
+        useMutation: () => ({
+          mutateAsync: mocks.dropMutate,
+          isPending: false,
+        }),
+      },
+      reopenDroppedSubject: {
+        useMutation: () => ({
+          mutateAsync: mocks.reopenMutate,
+          isPending: false,
+        }),
+      },
+      cancelAction: { useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }) },
+    },
+  },
+}));
+
+const render = (ui: ReactElement) =>
+  renderUI(
+    <QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>,
+  );
+
+function makeRequest(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "survey-1",
+    name: "Sam Tutee",
+    username: "sam",
+    email: "sam@example.test",
+    contact: "WeChat: sam",
+    tuteeId: "tutee-1",
+    submittedAt: new Date("2026-09-01T10:00:00.000Z"),
+    priorityAt: null,
+    state: "OPEN",
+    confirmedAt: new Date("2026-09-01T10:05:00.000Z"),
+    editedAt: null,
+    currentVersion: 1,
+    firstAssignedAt: new Date("2026-09-02T10:00:00.000Z"),
+    verificationDueAt: null,
+    lastLinkSentAt: null,
+    isInvalid: false,
+    invalidityVersion: 0,
+    canAppeal: false,
+    appeal: null,
+    subjects: [
+      { id: "subj-math", name: "Math" },
+      { id: "subj-econ", name: "Econ" },
+    ],
+    droppedSubjects: [],
+    slots: [{ id: "slot-1", dayOfWeek: 1, startMin: 930, endMin: 990 }],
+    pairings: [
+      {
+        id: "pair-math",
+        subject: "Math",
+        scheduleConfirmed: true,
+        dayOfWeek: 1,
+        startMin: 930,
+        endMin: 990,
+        tutor: { englishName: "Alice Tutor", user: { username: "alice" } },
+      },
+      {
+        id: "pair-econ",
+        subject: "Econ",
+        scheduleConfirmed: true,
+        dayOfWeek: 3,
+        startMin: 930,
+        endMin: 990,
+        tutor: { englishName: "Bob Tutor", user: { username: "bob" } },
+      },
+    ],
+    reviews: [],
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  mocks.dropMutate.mockReset().mockResolvedValue({ ok: true, reviewId: "rev-1" });
+  mocks.reopenMutate
+    .mockReset()
+    .mockResolvedValue({ ok: true, priorityAt: new Date("2026-10-20T00:00:00.000Z") });
+  mocks.legacy.mockReturnValue({
+    data: [],
+    error: null,
+    isSuccess: true,
+    isFetching: false,
+    refetch: vi.fn().mockResolvedValue({ data: [], error: null }),
+  });
+});
+
+afterEach(cleanup);
+
+describe("StudentWorkspace single-subject drop & reopen UX", () => {
+  it("shows Drop Subject action for multi-subject assignments with explicit cooldown, lock, and priority-loss consequences", async () => {
+    mocks.mine.mockReturnValue({
+      data: [makeRequest()],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch: vi.fn().mockResolvedValue({ data: [makeRequest()], error: null }),
+    });
+
+    render(<StudentWorkspace />);
+
+    const dropMath = screen.getByRole("button", { name: "Drop Math" });
+    expect(dropMath).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Drop Econ" })).toBeTruthy();
+
+    fireEvent.click(dropMath);
+
+    const dialog = screen.getByRole("dialog", { name: "Drop Math" });
+    expect(dialog.textContent).toContain("Only Math ends; your other subject stays active.");
+    expect(dialog.textContent).toContain("locked for 14 days");
+    expect(dialog.textContent).toContain("reopen or change it yourself");
+    expect(dialog.textContent).toContain("resets your matching priority");
+
+    // Reason is required before confirming
+    const confirmBtn = screen.getByRole("button", { name: "Confirm" });
+    expect((confirmBtn as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Too busy for two subjects this month." },
+    });
+    expect((confirmBtn as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() =>
+      expect(mocks.dropMutate).toHaveBeenCalledWith({
+        id: "survey-1",
+        pairingId: "pair-math",
+        reason: "Too busy for two subjects this month.",
+        ticket: "test-ticket",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("hides Drop Subject on the sole remaining subject and locks dropped Math during cooldown", () => {
+    const futureDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
+    const req = makeRequest({
+      pairings: [
+        {
+          id: "pair-econ",
+          subject: "Econ",
+          scheduleConfirmed: true,
+          dayOfWeek: 3,
+          startMin: 930,
+          endMin: 990,
+          tutor: { englishName: "Bob Tutor", user: { username: "bob" } },
+        },
+      ],
+      droppedSubjects: [
+        {
+          reviewId: "drop-1",
+          subjectId: "subj-math",
+          subjectName: "Math",
+          droppedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
+          reopenEligibleAt: futureDate,
+        },
+      ],
+    });
+    mocks.mine.mockReturnValue({
+      data: [req],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch: vi.fn().mockResolvedValue({ data: [req], error: null }),
+    });
+
+    render(<StudentWorkspace />);
+
+    // Cannot single-drop Econ when Math is already dropped (must use whole-period withdrawal)
+    expect(screen.queryByRole("button", { name: "Drop Econ" })).toBeNull();
+    // Dropped section visible, Reopen not available yet
+    expect(screen.getByText("Dropped Subjects")).toBeTruthy();
+    expect(screen.getByText("Dropped")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reopen Math" })).toBeNull();
+  });
+
+  it("allows reopening a dropped subject after cooldown with explicit priority-loss warning and displays reset priority", async () => {
+    const pastDate = new Date(Date.now() - 60 * 60 * 1000);
+    const req = makeRequest({
+      priorityAt: new Date("2026-10-10T09:00:00.000Z"),
+      pairings: [
+        {
+          id: "pair-econ",
+          subject: "Econ",
+          scheduleConfirmed: true,
+          dayOfWeek: 3,
+          startMin: 930,
+          endMin: 990,
+          tutor: { englishName: "Bob Tutor", user: { username: "bob" } },
+        },
+      ],
+      droppedSubjects: [
+        {
+          reviewId: "drop-1",
+          subjectId: "subj-math",
+          subjectName: "Math",
+          droppedAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000),
+          reopenEligibleAt: pastDate,
+        },
+      ],
+    });
+    mocks.mine.mockReturnValue({
+      data: [req],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch: vi.fn().mockResolvedValue({ data: [req], error: null }),
+    });
+
+    render(<StudentWorkspace />);
+
+    expect(screen.getByText("Priority reset")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Change subject…" })).toBeTruthy();
+    const reopenBtn = screen.getByRole("button", { name: "Reopen Math" });
+    fireEvent.click(reopenBtn);
+
+    const dialog = screen.getByRole("dialog", { name: "Reopen Math" });
+    expect(dialog.textContent).toContain("resets your queue priority to now");
+    expect(dialog.textContent).toContain("losing original signup priority");
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(mocks.reopenMutate).toHaveBeenCalledWith({
+        id: "survey-1",
+        reviewId: "drop-1",
+        ticket: "test-ticket",
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});

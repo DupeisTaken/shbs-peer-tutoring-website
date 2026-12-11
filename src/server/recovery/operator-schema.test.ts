@@ -620,4 +620,48 @@ describe("static operator recovery schema review", () => {
       ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
     }
   });
+  it("accepts the complete single-subject drop column bundle and enum label while rejecting partial, mistyped, or duplicated additions", () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    const bundle = [
+      { table_name: "StudentRequestReview", column_name: "reopenEligibleAt", udt_name: "timestamp" },
+      { table_name: "StudentRequestReview", column_name: "reopenedAt", udt_name: "timestamp" },
+      { table_name: "StudentRequestReview", column_name: "subjectId", udt_name: "text" },
+      { table_name: "StudentSurvey", column_name: "priorityAt", udt_name: "timestamp" },
+    ];
+    const dropEnum = {
+      type_name: "StudentReviewKind",
+      enum_label: "SUBJECT_DROP",
+    };
+    const enumsWithDrop = [...metadata.enums, dropEnum];
+    for (const base of [
+      metadata.columns,
+      metadata.identityColumns,
+      metadata.legacyDeclineColumns,
+      metadata.identityLegacyDeclineColumns,
+    ]) {
+      expect(
+        assertReviewedRecoverySchema([...base, ...bundle], enumsWithDrop),
+      ).toEqual(assertReviewedRecoverySchema(base, metadata.enums));
+      expect(() =>
+        assertReviewedRecoverySchema([...base, ...bundle.slice(1)], enumsWithDrop),
+      ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      expect(() =>
+        assertReviewedRecoverySchema(
+          [
+            ...base,
+            ...bundle.map((col) =>
+              col.column_name === "priorityAt" ? { ...col, udt_name: "text" } : col,
+            ),
+          ],
+          enumsWithDrop,
+        ),
+      ).toThrow("UNREVIEWED_PUBLIC_RECOVERY_SCHEMA");
+      expect(() =>
+        assertReviewedRecoverySchema([...base, ...bundle], [
+          ...enumsWithDrop,
+          dropEnum,
+        ]),
+      ).toThrow("UNREVIEWED_RECOVERY_ENUM_SCHEMA");
+    }
+  });
 });

@@ -517,6 +517,13 @@ const ROOM_ALLOWED_SLOT_COLUMNS = [
   "RoomAllowedSlot|slotId|text",
 ] as const;
 const SCHEDULE_EFFECTIVE_FROM_COLUMN = "Pairing|scheduleEffectiveFrom|text";
+const SUBJECT_DROP_COLUMNS = [
+  "StudentRequestReview|reopenEligibleAt|timestamp",
+  "StudentRequestReview|reopenedAt|timestamp",
+  "StudentRequestReview|subjectId|text",
+  "StudentSurvey|priorityAt|timestamp",
+] as const;
+const SUBJECT_DROP_ENUM = "StudentReviewKind|SUBJECT_DROP";
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -598,6 +605,10 @@ export function assertReviewedRecoverySchema(
   if (counts.get(SCHEDULE_EFFECTIVE_FROM_COLUMN) === 1) {
     counts.delete(SCHEDULE_EFFECTIVE_FROM_COLUMN);
   }
+  // Single-subject drop cooldown/reopen and priority reset are reviewed together as an additive bundle.
+  if (SUBJECT_DROP_COLUMNS.every((col) => counts.get(col) === 1)) {
+    for (const col of SUBJECT_DROP_COLUMNS) counts.delete(col);
+  }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.
   if (!hasHistory) {
@@ -648,6 +659,10 @@ export function assertReviewedRecoverySchema(
   const enumCounts = new Map<string, number>();
   for (const row of enums) {
     addCount(enumCounts, `${String(row.type_name)}|${String(row.enum_label)}`);
+  }
+  // Single-subject drop review kind is an optional additive enum label on older backups.
+  if (enumCounts.get(SUBJECT_DROP_ENUM) === 1) {
+    enumCounts.delete(SUBJECT_DROP_ENUM);
   }
   operatorAssert(
     exactSingletonSet(enumCounts, REVIEWED_ENUMS_SET),

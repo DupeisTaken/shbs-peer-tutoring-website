@@ -5,6 +5,7 @@ import { inTransaction, type DomainDb } from "./transactions";
 import { consumeStudentAction } from "./student-workflow";
 import {
   assignedSignupSubjects,
+  droppedSignupSubjects,
   editStudentSignupAnswers,
   lockedOwnedSignup,
   studentSignupAnswersInput,
@@ -13,6 +14,7 @@ import {
 export {
   assertSignupEditPeriod,
   assignedSignupSubjects,
+  droppedSignupSubjects,
   normalizeStudentSignupAnswers,
   restoreStudentSignupAnswers,
   studentSignupAnswersInput,
@@ -38,6 +40,7 @@ export async function inspectOwnedStudentSignup(
     const subjectIds = [payload.firstChoiceId, payload.secondChoiceId].filter(
       (value): value is string => typeof value === "string" && !!value,
     );
+    const dropped = await droppedSignupSubjects(tx, row.id, subjectIds);
     const persistedSubjects = await tx.subject.findMany({
       where: { id: { in: subjectIds } },
       select: { id: true, name: true, active: true },
@@ -89,6 +92,9 @@ export async function inspectOwnedStudentSignup(
       originalSignature: surveyInput.parse(row.payload).signatureName,
       originalPolicyRevision: row.policyRevision,
       assignedSubjectIds: assigned.subjectIds,
+      droppedSubjectIds: dropped.subjectIds,
+      droppedLockedSubjectIds: dropped.lockedSubjectIds,
+      droppedSubjects: dropped.entries,
       assignmentsUnresolved: assigned.unresolved,
       subjectEditingBlocked: assigned.unresolved,
       persistedSubjects,
