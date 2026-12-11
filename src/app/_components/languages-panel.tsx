@@ -1,6 +1,7 @@
 "use client";
 
 import { InlineNotice } from "./ui/patterns";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { QueryFeedback } from "./ui/query-feedback";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -60,6 +61,9 @@ export function LanguagesPanel({
   concealed?: boolean;
 }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const locale = useSafeLocale();
   const identity = api.account.me.useQuery();
   const eligible =
@@ -349,43 +353,65 @@ export function LanguagesPanel({
       {canAdd && translationAccess(identity.data).edit && (
         <>
           <form
-            className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3"
+            ref={formRef}
+            noValidate
+            className="flex flex-wrap items-start gap-2 border-t border-slate-100 pt-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (
-                ownerActive.current &&
-                !busy &&
-                !admission.current &&
-                code.trim() &&
-                label.trim()
-              ) {
-                admission.current = true;
-                add.mutate({ code: code.trim(), label: label.trim() });
+              if (!ownerActive.current || busy || admission.current) return;
+              if (!code.trim() || !label.trim()) {
+                markAttempted();
+                return;
               }
+              resetValidation();
+              admission.current = true;
+              add.mutate({ code: code.trim(), label: label.trim() });
             }}
           >
             {/* Names stay visible after typing; the row aligns the actual input boxes. */}
-            <label className="block w-36 max-w-full space-y-1">
-              <span className="label">{t("localization.addLanguageCode")}</span>
-              <input
-                className="input lg:min-h-10"
-                value={code}
-                disabled={busy}
-                onChange={(e) => setCode(e.target.value)}
-              />
-            </label>
-            <label className="block w-56 max-w-full space-y-1">
-              <span className="label">{t("localization.addLanguageName")}</span>
-              <input
-                className="input lg:min-h-10"
-                value={label}
-                disabled={busy}
-                onChange={(e) => setLabel(e.target.value)}
-              />
-            </label>
+            <div className="w-36 max-w-full">
+              <label className="block space-y-1">
+                <span className="label">{t("localization.addLanguageCode")}</span>
+                <input
+                  className="input lg:min-h-10"
+                  value={code}
+                  disabled={busy}
+                  aria-invalid={attempted && !code.trim() ? true : undefined}
+                  aria-describedby={
+                    attempted && !code.trim() ? "lang-code-error" : undefined
+                  }
+                  onChange={(e) => setCode(e.target.value)}
+                />
+              </label>
+              <FieldError id="lang-code-error">
+                {attempted && !code.trim()
+                  ? validationText("requiredField")
+                  : null}
+              </FieldError>
+            </div>
+            <div className="w-56 max-w-full">
+              <label className="block space-y-1">
+                <span className="label">{t("localization.addLanguageName")}</span>
+                <input
+                  className="input lg:min-h-10"
+                  value={label}
+                  disabled={busy}
+                  aria-invalid={attempted && !label.trim() ? true : undefined}
+                  aria-describedby={
+                    attempted && !label.trim() ? "lang-name-error" : undefined
+                  }
+                  onChange={(e) => setLabel(e.target.value)}
+                />
+              </label>
+              <FieldError id="lang-name-error">
+                {attempted && !label.trim()
+                  ? validationText("enterName")
+                  : null}
+              </FieldError>
+            </div>
             <button
-              className="btn-secondary control-standard"
-              disabled={!code.trim() || !label.trim() || busy}
+              className="btn-secondary control-standard mt-6"
+              disabled={busy}
             >
               {t("localization.addLanguageBtn")}
             </button>

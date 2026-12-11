@@ -508,11 +508,17 @@ describe("people summary tables", () => {
       ),
     );
     const dialog = screen.getByRole("dialog");
+    const deleteBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
+      name: en.admin.users.delete,
+    });
+    expect(deleteBtn.disabled).toBe(false);
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(state.deleteUser).not.toHaveBeenCalled();
     expect(
-      within(dialog).getByRole<HTMLButtonElement>("button", {
-        name: en.admin.users.delete,
-      }).disabled,
-    ).toBe(true);
+      within(dialog)
+        .getByPlaceholderText(en.admin.users.confirm.passwordPlaceholder)
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
     fireEvent.change(
       within(dialog).getByPlaceholderText(
         en.admin.users.confirm.passwordPlaceholder,

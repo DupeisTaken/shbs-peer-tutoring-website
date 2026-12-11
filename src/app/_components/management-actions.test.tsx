@@ -655,12 +655,20 @@ it("requires a nonblank note and explains both proposal outcomes", () => {
   const reject = screen.getByRole("button", {
     name: "Reject with Feedback",
   });
-  expect(approve.hasAttribute("disabled")).toBe(true);
-  expect(reject.hasAttribute("disabled")).toBe(true);
+  expect(approve.hasAttribute("disabled")).toBe(false);
+  expect(reject.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(approve);
+  expect(mocks.decide).not.toHaveBeenCalled();
+  expect(
+    screen
+      .getByLabelText("Your decision note (required)")
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.change(screen.getByLabelText("Your decision note (required)"), {
     target: { value: "   " },
   });
-  expect(approve.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(reject);
+  expect(mocks.decide).not.toHaveBeenCalled();
   expect(screen.getByText(en.approvals.review.decisionHelp)).toBeTruthy();
   fireEvent.change(screen.getByRole("textbox"), {
     target: { value: "Please check the name" },
@@ -953,8 +961,8 @@ it.each(["APPROVED", "REJECTED", "CANCELLED"])(
         state === "APPROVED"
           ? /Applied when approved/
           : state === "REJECTED"
-            ? /Not applied — rejected/
-            : /Not applied — withdrawn/,
+            ? en.approvals.effects.REJECTED
+            : en.approvals.effects.CANCELLED,
       ),
     ).toBeTruthy();
     expect(
@@ -1047,11 +1055,17 @@ it("requires the current reviewer's fresh password for legacy management role re
     screen.getByRole("textbox", { name: en.approvals.review.noteRequired }),
     { target: { value: "Authority verified" } },
   );
+  const approveBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.approvals.approve,
+  });
+  expect(approveBtn.disabled).toBe(false);
+  fireEvent.click(approveBtn);
+  expect(mocks.decide).not.toHaveBeenCalled();
   expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: en.approvals.approve,
-    }).disabled,
-  ).toBe(true);
+    screen
+      .getByLabelText(en.approvals.review.confirmPassword)
+      .getAttribute("aria-invalid"),
+  ).toBe("true");
   fireEvent.change(screen.getByLabelText(en.approvals.review.confirmPassword), {
     target: { value: "Synthetic-reviewer-password" },
   });

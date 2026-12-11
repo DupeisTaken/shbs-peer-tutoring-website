@@ -10,6 +10,10 @@ import { ParticipantName } from "~/app/_components/participant-name";
 import { useTranslations } from "next-intl";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { useRef, useState } from "react";
 import Link from "next/link";
 
@@ -32,6 +36,9 @@ import { formatSchoolHours } from "~/lib/school-hours-format";
 
 export default function AdjustmentsPage() {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const tutors = api.admin.tutors.useQuery();
@@ -205,6 +212,8 @@ export default function AdjustmentsPage() {
               <fieldset disabled={busy} className="space-y-4">
                 <PastTutorsToggle showPast={showPast} onChange={setShowPast} />
                 <form
+                  ref={containerRef}
+                  noValidate
                   className={styles.form}
                   onSubmit={(e) => {
                     e.preventDefault();
@@ -216,44 +225,62 @@ export default function AdjustmentsPage() {
                     )
                       return;
                     const amt = Number(amount);
-                    if (tutorId && Number.isFinite(amt) && amt > 0) {
-                      admitted.current = true;
-                      setWriting(true);
-                      create.mutate({
-                        tutorId,
-                        month,
-                        type,
-                        amount: amt,
-                        reason: reason.trim() || undefined,
-                      });
+                    if (!tutorId || !Number.isFinite(amt) || !(amt > 0)) {
+                      markAttempted();
+                      return;
                     }
+                    admitted.current = true;
+                    setWriting(true);
+                    resetValidation();
+                    create.mutate({
+                      tutorId,
+                      month,
+                      type,
+                      amount: amt,
+                      reason: reason.trim() || undefined,
+                    });
                   }}
                 >
-                  <label>
-                    <span className="label">
-                      {t("admin.adjustments.table.tutor")}
-                    </span>
-                    <select
-                      value={tutorId}
-                      aria-label={t("admin.adjustments.table.tutor")}
-                      onChange={(e) => setTutorId(e.target.value)}
-                      className="select"
-                    >
-                      <option value="">
-                        {t("admin.adjustments.form.tutorPlaceholder")}
-                      </option>
-                      {visibleTutors(tutors.data ?? [], showPast, [
-                        tutorId,
-                      ]).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          <ParticipantName
-                            name={t.englishName}
-                            username={t.username}
-                          />
+                  <div>
+                    <label className="block">
+                      <span className="label">
+                        {t("admin.adjustments.table.tutor")}
+                      </span>
+                      <select
+                        value={tutorId}
+                        aria-label={t("admin.adjustments.table.tutor")}
+                        aria-invalid={
+                          attempted && !tutorId ? true : undefined
+                        }
+                        aria-describedby={
+                          attempted && !tutorId
+                            ? "adjustment-tutor-error"
+                            : undefined
+                        }
+                        onChange={(e) => setTutorId(e.target.value)}
+                        className="select"
+                      >
+                        <option value="">
+                          {t("admin.adjustments.form.tutorPlaceholder")}
                         </option>
-                      ))}
-                    </select>
-                  </label>
+                        {visibleTutors(tutors.data ?? [], showPast, [
+                          tutorId,
+                        ]).map((t) => (
+                          <option key={t.id} value={t.id}>
+                            <ParticipantName
+                              name={t.englishName}
+                              username={t.username}
+                            />
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <FieldError id="adjustment-tutor-error">
+                      {attempted && !tutorId
+                        ? validationText("selectOption")
+                        : null}
+                    </FieldError>
+                  </div>
                   <label>
                     <span className="label">
                       {t("admin.adjustments.table.month")}
@@ -286,20 +313,37 @@ export default function AdjustmentsPage() {
                       </option>
                     </select>
                   </label>
-                  <label>
-                    <span className="label">
-                      {t("admin.adjustments.table.amount")}
-                    </span>
-                    <input
-                      type="number"
-                      aria-label={t("admin.adjustments.table.amount")}
-                      step="0.5"
-                      min="0"
-                      value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
-                      className="input"
-                    />
-                  </label>
+                  <div>
+                    <label className="block">
+                      <span className="label">
+                        {t("admin.adjustments.table.amount")}
+                      </span>
+                      <input
+                        type="number"
+                        aria-label={t("admin.adjustments.table.amount")}
+                        step="0.5"
+                        min="0"
+                        aria-invalid={
+                          attempted && !(Number(amount) > 0)
+                            ? true
+                            : undefined
+                        }
+                        aria-describedby={
+                          attempted && !(Number(amount) > 0)
+                            ? "adjustment-amount-error"
+                            : undefined
+                        }
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        className="input"
+                      />
+                    </label>
+                    <FieldError id="adjustment-amount-error">
+                      {attempted && !(Number(amount) > 0)
+                        ? validationText("enterAmount")
+                        : null}
+                    </FieldError>
+                  </div>
                   <label className={styles.reasonInput}>
                     <span className="label">
                       {t("admin.adjustments.table.reason")}
@@ -316,7 +360,7 @@ export default function AdjustmentsPage() {
                   </label>
                   <button
                     className={`btn-primary ${styles.add}`}
-                    disabled={!tutorId || !(Number(amount) > 0) || busy}
+                    disabled={busy}
                   >
                     {t("admin.adjustments.form.add")}
                   </button>

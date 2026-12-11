@@ -3,6 +3,7 @@
 import { useId } from "react";
 import { useTranslations } from "next-intl";
 import { hmToMin, minToHm } from "~/lib/time";
+import { FieldError } from "./ui/form-validation";
 
 export type SessionPlanTime = { date: string; startMin: number };
 
@@ -25,10 +26,14 @@ export function SessionPlanTimeFields({
   value,
   onChange,
   disabled = false,
+  dateInvalid = false,
+  dateErrorMessage,
 }: {
   value: SessionPlanTime;
   onChange: (value: SessionPlanTime) => void;
   disabled?: boolean;
+  dateInvalid?: boolean;
+  dateErrorMessage?: string | null;
 }) {
   const t = useTranslations("sessionPlanning");
   const id = useId();
@@ -38,16 +43,23 @@ export function SessionPlanTimeFields({
       className="grid min-w-0 gap-4 sm:grid-cols-3"
       aria-describedby={`${id}-duration`}
     >
-      <label className="space-y-1">
-        <span className="label">{t("date")}</span>
-        <input
-          className="input"
-          type="date"
-          required
-          value={value.date}
-          onChange={(event) => onChange({ ...value, date: event.target.value })}
-        />
-      </label>
+      <div>
+        <label className="block space-y-1">
+          <span className="label">{t("date")}</span>
+          <input
+            className="input"
+            type="date"
+            required
+            aria-invalid={dateInvalid ? true : undefined}
+            aria-describedby={dateInvalid ? `${id}-date-err` : undefined}
+            value={value.date}
+            onChange={(event) => onChange({ ...value, date: event.target.value })}
+          />
+        </label>
+        <FieldError id={`${id}-date-err`}>
+          {dateInvalid ? (dateErrorMessage ?? null) : null}
+        </FieldError>
+      </div>
       <label className="space-y-1">
         <span className="label">{t("start")}</span>
         <input

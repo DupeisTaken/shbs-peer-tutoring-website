@@ -13,6 +13,7 @@ import { queuedApprovalId } from "~/lib/approval-outcome";
 import { FieldRequirement } from "./field-requirement";
 import { useReadOnly } from "./read-only";
 import { Button, ChoiceButton } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
 import { FilterToolbar, FormSection, InlineNotice } from "./ui/patterns";
 import {
@@ -173,9 +174,16 @@ function RequestInvalidityReview({
   onClose: () => void;
 }) {
   const t = useTranslations("requestInvalidity");
+  const validationText = useTranslations("formValidation");
   const common = useTranslations("common");
   const format = useFormatter();
   const emailText = useTranslations("requestEmail");
+  const {
+    formRef: reasonContainerRef,
+    attempted: reasonAttempted,
+    markAttempted: markReasonAttempted,
+    resetValidation: resetReasonValidation,
+  } = useFormValidation<HTMLDivElement>();
   const sourceKind = reviewKey?.split(":")[0];
   const emailSource: {
     kind: "application" | "survey" | "signup";
@@ -232,6 +240,7 @@ function RequestInvalidityReview({
       // Only an explicit successful Reload may replace a retained draft/version.
       if (reload) {
         setDraft({ record: fresh, reason: "" });
+        resetReasonValidation();
         setError(undefined);
         setAccepted(false);
         setApprovalId(undefined);
@@ -246,7 +255,12 @@ function RequestInvalidityReview({
   };
   const submit = async () => {
     const reason = draft?.reason.trim();
-    if (locked || admitted.current || !draft || !reason) return;
+    if (locked || admitted.current || !draft) return;
+    if (!reason) {
+      markReasonAttempted();
+      return;
+    }
+    resetReasonValidation();
     admitted.current = true;
     setPending(true);
     setError(undefined);
@@ -339,7 +353,7 @@ function RequestInvalidityReview({
               {!accepted && (
                 <Button
                   variant={clearing ? "primary" : "danger"}
-                  disabled={!draft?.reason.trim() || locked}
+                  disabled={locked}
                   onClick={() => void submit()}
                 >
                   {t(
@@ -382,25 +396,40 @@ function RequestInvalidityReview({
               <p className="text-sm leading-relaxed text-slate-600">
                 {emailText("reasonDisclosure")}
               </p>
-              <label className="block">
-                <span className="label">
-                  {t("reason")}
-                  <FieldRequirement state="required" />
-                </span>
-                <textarea
-                  className="input min-h-28 w-full resize-y"
-                  required
-                  maxLength={1000}
-                  value={draft?.reason ?? ""}
-                  onChange={(event) =>
-                    setDraft((current) =>
-                      current
-                        ? { ...current, reason: event.target.value }
-                        : current,
-                    )
-                  }
-                />
-              </label>
+              <div ref={reasonContainerRef}>
+                <label className="block">
+                  <span className="label">
+                    {t("reason")}
+                    <FieldRequirement state="required" />
+                  </span>
+                  <textarea
+                    className="input min-h-28 w-full resize-y"
+                    required
+                    maxLength={1000}
+                    aria-invalid={
+                      reasonAttempted && !draft?.reason.trim() ? true : undefined
+                    }
+                    aria-describedby={
+                      reasonAttempted && !draft?.reason.trim()
+                        ? `invalidity-reason-err-${record.id}`
+                        : undefined
+                    }
+                    value={draft?.reason ?? ""}
+                    onChange={(event) =>
+                      setDraft((current) =>
+                        current
+                          ? { ...current, reason: event.target.value }
+                          : current,
+                      )
+                    }
+                  />
+                </label>
+                <FieldError id={`invalidity-reason-err-${record.id}`}>
+                  {reasonAttempted && !draft?.reason.trim()
+                    ? validationText("enterReason")
+                    : null}
+                </FieldError>
+              </div>
               <p className="muted text-sm">
                 {t(coordinator ? "coordinatorHelp" : "reasonHelp")}
               </p>

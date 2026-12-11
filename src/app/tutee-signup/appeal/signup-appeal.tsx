@@ -4,6 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import {
   FormActions,
@@ -56,6 +60,9 @@ function AppealCapability({ token }: { token: string }) {
 
 function AppealInstance({ capability }: { capability: string }) {
   const t = useTranslations("signupAppeal");
+  const validationText = useTranslations("formValidation");
+  const { containerRef, attempted, markAttempted } =
+    useFormValidation<HTMLFormElement>();
   const validToken = /^[a-f0-9]{64}$/.test(capability);
   const inspector = api.studentWorkflow.inspectSignupAppeal.useMutation();
   const { mutateAsync: inspect } = inspector;
@@ -138,10 +145,13 @@ function AppealInstance({ capability }: { capability: string }) {
       admitted.current ||
       accepted ||
       !source.canAppeal ||
-      readFailure ||
-      !reason.trim()
+      readFailure
     )
       return;
+    if (!reason.trim()) {
+      markAttempted();
+      return;
+    }
     admitted.current = true;
     setWorking(true);
     setFailure(null);
@@ -212,6 +222,8 @@ function AppealInstance({ capability }: { capability: string }) {
       )}
       {source.canAppeal && state !== "PENDING" && !accepted && (
         <form
+          ref={containerRef}
+          noValidate
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
@@ -234,14 +246,25 @@ function AppealInstance({ capability }: { capability: string }) {
                 required
                 maxLength={2000}
                 value={reason}
+                aria-invalid={attempted && !reason.trim() ? true : undefined}
+                aria-describedby={
+                  attempted && !reason.trim()
+                    ? "signup-appeal-reason-error"
+                    : undefined
+                }
                 onChange={(event) => {
                   setReason(event.target.value);
                   attempt.current = null;
                 }}
               />
+              <FieldError id="signup-appeal-reason-error">
+                {attempted && !reason.trim()
+                  ? validationText("enterReason")
+                  : null}
+              </FieldError>
             </label>
             <FormActions>
-              <Button type="submit" variant="primary" disabled={!reason.trim()}>
+              <Button type="submit" variant="primary">
                 {t(working ? "submitting" : "submit")}
               </Button>
             </FormActions>

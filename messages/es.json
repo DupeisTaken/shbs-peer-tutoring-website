@@ -978,7 +978,7 @@
       "available": "Disponible: {list}",
       "reach": "Contacto: {contact}",
       "signed": "Firmado: ✓ {name}",
-      "notSigned": "Firmado: — sin firmar",
+      "notSigned": "Sin firmar",
       "banFlag": "posible reinscripción",
       "banFlagTitle": "Coincide con un estudiante retirado este trimestre ({fields}). Verifica antes de asignar.",
       "banField": {
@@ -1522,7 +1522,7 @@
         "OPT_OUT": "Darse de baja",
         "REENTRY": "Reincorporación"
       },
-      "cooldownDone": "Período de espera superado — listo para aprobar",
+      "cooldownDone": "Lista para aprobar",
       "cooldownUntil": "Aprobable después del {date}",
       "affected": "{count} {count, plural, one {estudiante} other {estudiantes}} afectado{count, plural, one {} other {s}}",
       "notYet": "El período de espera de una semana aún no ha transcurrido.",
@@ -2982,7 +2982,7 @@
       "mustRead": "Abre y lee la política hasta el final antes de aceptar.",
       "scrollPrompt": "Desplázate hasta el final para continuar.",
       "readPrompt": "Has llegado al final.",
-      "done": "Listo — la he leído",
+      "done": "La he leído",
       "close": "Cerrar"
     },
     "crewSignup": {
@@ -3796,8 +3796,8 @@
     "effects": {
       "PENDING": "No aplicado — pendiente de un revisor autorizado.",
       "APPROVED": "Aplicado al aprobarse. Los valores siguientes describen esa solicitud; los registros activos pueden haber cambiado desde entonces.",
-      "REJECTED": "No aplicado — rechazado con comentarios.",
-      "CANCELLED": "No aplicado — retirado por el solicitante."
+      "REJECTED": "No aplicado.",
+      "CANCELLED": "No aplicado."
     },
     "review": {
       "affected": "Registro afectado",
@@ -5496,7 +5496,7 @@
     "unavailableCourse": "Esta materia o nivel está archivado y no puede asignarse.",
     "choose": "Elegir un tutor",
     "qualified": "Cualificado para esta materia",
-    "unqualified": "No cualificado — se requiere confirmación",
+    "unqualified": "No cualificado",
     "groupHelp": "Las cualificaciones aprobadas aparecen primero; otros tutores requieren una confirmación explícita.",
     "noneQualified": "Ningún tutor tiene una cualificación aprobada para esta materia. Puedes seleccionar otro tutor con confirmación.",
     "chooseCourse": "Elige una materia para ver las cualificaciones de los tutores.",
@@ -7458,7 +7458,7 @@
     "needsRoomReservations": "Necesita aula ({count} reservas)"
   },
   "tutorUpcoming": {
-    "interviewsTitle": "Próximas entrevistas · 7 días",
+    "interviewsTitle": "Próximas entrevistas",
     "interviewsHelp": "Entrevistas programadas para hoy y las seis fechas siguientes en {timeZone}. Abre el proceso de entrevista para revisar o cambiar sus datos.",
     "interviewsEmpty": "No hay entrevistas programadas en este período.",
     "unresolved": "{count, plural, one {# bloque recurrente necesita una revisión del horario} other {# bloques recurrentes necesitan una revisión del horario}} porque la hora local no existe o se repite debido a un cambio de zona horaria.",
@@ -7469,7 +7469,7 @@
     "interviews": "Entrevistas",
     "help": "Hoy y los próximos seis días en {timeZone}. Solo se muestran los planes confirmados del período actual; los avisos del calendario no cancelan las sesiones recurrentes. Esta vista no registra asistencia ni reserva aulas.",
     "detailsFor": "Ver las acciones para {name}",
-    "title": "Próximas actividades — 7 días",
+    "title": "Próximas actividades",
     "session": "Sesión recurrente confirmada",
     "loading": "Cargando {source}…",
     "denied": "No se puede acceder a {source}. Los registros conservados están ocultos.",
@@ -8418,8 +8418,8 @@
     "notScheduledBadge": "No programada",
     "dueBadge": "Pendiente de ejecución ahora",
     "retryingBadge": "Reintentando ({attempts}/5)",
-    "statusReady": "Programada — se ejecutará automáticamente",
-    "statusDue": "Hora programada alcanzada — se ejecutará pronto",
+    "statusReady": "Programada",
+    "statusDue": "Hora programada alcanzada",
     "statusRetrying": "Reintentando actualización automática (intento {attempts} de 5)",
     "statusPaused": "No se ejecutará automáticamente",
     "statusReadyHelp": "Se ejecuta automáticamente cuando corresponda (comprobado cada 30 s, con recuperación) mientras el periodo, aperturas, funciones preparadas, zona horaria y aprobación del Responsable permanezcan sin cambios.",
@@ -9093,5 +9093,40 @@
       "availability": "Disponibilidad horaria",
       "preferredSessions": "Sesiones preferidas"
     }
+  },
+  "formValidation": {
+    "requiredField": "Este campo es obligatorio.",
+    "selectOption": "Selecciona una opción.",
+    "enterValidEmail": "Ingresa un correo electrónico válido.",
+    "enterUsername": "Ingresa un nombre de usuario.",
+    "enterFirstName": "Ingresa tu nombre.",
+    "enterLastName": "Ingresa tu apellido.",
+    "enterPreferredName": "Ingresa tu nombre preferido.",
+    "enterAlternativeNames": "Ingresa un nombre en otro idioma.",
+    "selectGrade": "Selecciona tu grado actual.",
+    "selectSubject": "Selecciona una materia.",
+    "duplicateSubject": "Elige una materia diferente para cada entrada.",
+    "selectAtLeastOneSlot": "Selecciona al menos un horario.",
+    "agreePolicy": "Lee y acepta la política antes de enviar.",
+    "enterSignature": "Ingresa tu nombre para firmar.",
+    "enterCode": "Ingresa el código de verificación de 4 caracteres.",
+    "enterInvitationCode": "Ingresa tu código de invitación.",
+    "enterPassword": "Ingresa tu contraseña.",
+    "passwordMinLength": "Usa al menos {min} caracteres.",
+    "passwordsMustMatch": "Las contraseñas deben coincidir.",
+    "confirmReview": "Confirma que revisaste los detalles anteriores.",
+    "enterReason": "Ingresa un motivo.",
+    "minCharacters": "Ingresa al menos {min} caracteres.",
+    "titleRequired": "Ingresa un título.",
+    "enterName": "Ingresa un nombre.",
+    "selectRecipient": "Selecciona al menos un destinatario.",
+    "enterMessage": "Ingresa un mensaje.",
+    "selectCategory": "Selecciona al menos una categoría de notificación.",
+    "enterComment": "Ingresa tu comentario.",
+    "selectRating": "Selecciona una calificación para este elemento.",
+    "enterAmount": "Ingresa una cantidad positiva de horas.",
+    "invalidTimeRange": "La hora de finalización debe ser posterior a la de inicio.",
+    "selectDate": "Selecciona una fecha.",
+    "enterId": "Ingresa un ID de registro."
   }
 }

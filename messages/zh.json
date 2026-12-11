@@ -970,7 +970,7 @@
       "available": "空闲时间：{list}",
       "reach": "联系方式：{contact}",
       "signed": "已签署：✓ {name}",
-      "notSigned": "已签署：— 未签署",
+      "notSigned": "未签署",
       "banFlag": "疑似重复报名",
       "banFlagTitle": "与本季度被移除的学习伙伴匹配（{fields}）。分配前请核实。",
       "banField": {
@@ -2063,7 +2063,7 @@
         "OPT_OUT": "退出",
         "REENTRY": "重新加入"
       },
-      "cooldownDone": "冷静期已结束——可以审批",
+      "cooldownDone": "可批准",
       "cooldownUntil": "{date} 后可审批",
       "affected": "影响 {count} 名{count, plural, one {学习伙伴} other {学习伙伴}}",
       "notYet": "一周冷静期尚未结束。",
@@ -2982,7 +2982,7 @@
       "mustRead": "请先打开并读完政策，再勾选同意。",
       "scrollPrompt": "请滚动到末尾以继续。",
       "readPrompt": "你已阅读到末尾。",
-      "done": "完成 — 我已阅读",
+      "done": "我已阅读",
       "close": "关闭"
     },
     "crewSignup": {
@@ -3796,8 +3796,8 @@
     "effects": {
       "PENDING": "尚未生效，等待有权审核的管理人员决定。",
       "APPROVED": "已在批准时执行。下方展示的是该次申请的内容，实时记录之后可能已有变化。",
-      "REJECTED": "尚未生效，已驳回并提供反馈。",
-      "CANCELLED": "尚未生效，已由申请人撤回。"
+      "REJECTED": "尚未生效。",
+      "CANCELLED": "尚未生效。"
     },
     "review": {
       "affected": "涉及的记录",
@@ -5496,7 +5496,7 @@
     "unavailableCourse": "此科目或级别已归档，无法进行分配。",
     "choose": "选择辅导伙伴",
     "qualified": "已具备此科目资格",
-    "unqualified": "未具备资格 — 需要确认",
+    "unqualified": "未具备资格",
     "groupHelp": "已批准资格的辅导伙伴排在前面；其他辅导伙伴需要明确确认后才能分配。",
     "noneQualified": "没有辅导伙伴具备此科目的已批准资格。你可以选择其他辅导伙伴并确认分配。",
     "chooseCourse": "选择科目以查看辅导伙伴资格。",
@@ -8418,8 +8418,8 @@
     "notScheduledBadge": "未预约",
     "dueBadge": "已到期",
     "retryingBadge": "重试中（{attempts}/5）",
-    "statusReady": "已预约 — 届时将自动执行",
-    "statusDue": "已到预约时间 — 等待执行",
+    "statusReady": "已预约",
+    "statusDue": "已到预约时间",
     "statusRetrying": "正在自动重试刷新（第 {attempts}/5 次）",
     "statusPaused": "不会自动执行",
     "statusReadyHelp": "到时自动执行（每 30 秒检查并支持停机补执行），前提是周期、开放时间、暂存功能、时区与负责人授权均未变更。",
@@ -9093,5 +9093,40 @@
       "availability": "空闲时间",
       "preferredSessions": "期望辅导次数"
     }
+  },
+  "formValidation": {
+    "requiredField": "此项为必填。",
+    "selectOption": "请选择一个选项。",
+    "enterValidEmail": "请输入有效的邮箱地址。",
+    "enterUsername": "请输入用户名。",
+    "enterFirstName": "请输入你的名字。",
+    "enterLastName": "请输入你的姓氏。",
+    "enterPreferredName": "请输入你的常用名。",
+    "enterAlternativeNames": "请输入其他语言姓名。",
+    "selectGrade": "请选择你当前的年级。",
+    "selectSubject": "请选择一门学科。",
+    "duplicateSubject": "每个条目请选择不同的学科。",
+    "selectAtLeastOneSlot": "请至少选择一个时间段。",
+    "agreePolicy": "提交前请先阅读并同意政策。",
+    "enterSignature": "请输入你的姓名作为签名。",
+    "enterCode": "请输入 4 位验证码。",
+    "enterInvitationCode": "请输入邀请码。",
+    "enterPassword": "请输入密码。",
+    "passwordMinLength": "至少需要 {min} 个字符。",
+    "passwordsMustMatch": "两次输入的密码必须一致。",
+    "confirmReview": "请确认你已核对以上信息。",
+    "enterReason": "请输入原因。",
+    "minCharacters": "请至少输入 {min} 个字符。",
+    "titleRequired": "请输入标题。",
+    "enterName": "请输入名称。",
+    "selectRecipient": "请至少选择一位收件人。",
+    "enterMessage": "请输入消息内容。",
+    "selectCategory": "请至少选择一项通知类别。",
+    "enterComment": "请输入评语或备注。",
+    "selectRating": "请为此项选择评分。",
+    "enterAmount": "请输入大于 0 的服务时数。",
+    "invalidTimeRange": "结束时间必须晚于开始时间。",
+    "selectDate": "请选择日期。",
+    "enterId": "请输入记录 ID。"
   }
 }

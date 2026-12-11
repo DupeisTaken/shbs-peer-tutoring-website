@@ -1,6 +1,7 @@
 "use client";
 
 import { FieldRequirement } from "~/app/_components/field-requirement";
+import { FieldError } from "~/app/_components/ui/form-validation";
 
 import { Children, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
@@ -29,6 +30,7 @@ export function PolicyAgreement({
   onChange,
   invalid = false,
   errorId,
+  errorMessage,
 }: {
   /** i18n key of the agreement sentence; must contain a `<policy>…</policy>` tag. */
   messageKey: string;
@@ -38,11 +40,14 @@ export function PolicyAgreement({
   onChange: (value: boolean) => void;
   invalid?: boolean;
   errorId?: string;
+  errorMessage?: string;
 }) {
   const t = useTranslations();
   const checkboxId = useId();
   const labelId = useId();
   const mustReadId = useId();
+  const fallbackErrorId = useId();
+  const resolvedErrorId = errorId ?? (errorMessage ? fallbackErrorId : undefined);
   const [open, setOpen] = useState(false);
   const [hasRead, setHasRead] = useState(false);
 
@@ -50,13 +55,20 @@ export function PolicyAgreement({
   const canCheck = hasRead || !requiresRead;
   const unread = requiresRead && !hasRead;
   const describedBy =
-    [unread ? mustReadId : null, invalid && errorId ? errorId : null]
+    [unread ? mustReadId : null, invalid && resolvedErrorId ? resolvedErrorId : null]
       .filter(Boolean)
       .join(" ") || undefined;
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-      <div className="flex min-h-11 items-start gap-2 text-sm">
+    <div
+      data-invalid={invalid ? "true" : undefined}
+      className={`rounded-lg border p-4 transition-colors ${
+        invalid
+          ? "border-red-300 bg-red-50/25"
+          : "border-slate-200 bg-slate-50/70"
+      }`}
+    >
+      <div className="flex min-h-11 items-start gap-2.5 text-sm lg:min-h-0">
         <input
           id={checkboxId}
           type="checkbox"
@@ -103,6 +115,11 @@ export function PolicyAgreement({
         <p id={mustReadId} className="muted mt-2 text-xs">
           {t("public.policy.mustRead")}
         </p>
+      )}
+      {invalid && errorMessage && (
+        <FieldError id={resolvedErrorId} className="mt-2">
+          {errorMessage}
+        </FieldError>
       )}
       {open && policy && (
         <PolicyModal

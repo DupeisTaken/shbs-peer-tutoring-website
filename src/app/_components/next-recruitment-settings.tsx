@@ -90,7 +90,28 @@ export function NextRecruitmentEditor({ audience, data, readFailed = false, embe
   const admitted = useRef(false);
   const accepted = useRef<NextRecruitmentPreparationEvidence | null>(null);
   const admission = useProgramWriteAdmission(data.canEdit && !readFailed);
-  const changed = editorIdentity(data, audience) !== editorIdentity(snapshot, audience);
+  const dataIdentity = editorIdentity(data, audience);
+  const [seenDataIdentity, setSeenDataIdentity] = useState(dataIdentity);
+  const changed = dataIdentity !== editorIdentity(snapshot, audience);
+  const isClean =
+    hasOpening === !!row?.opensAt &&
+    opening === initialInput(snapshot) &&
+    (!row || row.matchesTarget) &&
+    !busy &&
+    !needsRead &&
+    !readChanged &&
+    !error &&
+    !approvalId;
+  if (!readFailed && dataIdentity !== seenDataIdentity) {
+    setSeenDataIdentity(dataIdentity);
+    if (changed && isClean) {
+      setSnapshot(data);
+      setOpening(initialInput(data));
+      setHasOpening(!!data.preparations[audience]?.opensAt);
+      setAcknowledgedTarget(false);
+      if (saved) setSaved(false);
+    }
+  }
   const staleBinding = !!row && !row.matchesTarget && !acknowledgedTarget;
   const blocked = !admission.allowed || busy || needsRead || changed || staleBinding || !!approvalId;
 
