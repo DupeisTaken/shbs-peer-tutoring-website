@@ -1,4 +1,5 @@
 import { type db as DbClient } from "~/server/db";
+import { readCachedHomeData } from "./cache";
 
 /**
  * Free-form expandable panels (accordion sections) on the public landing page. Mirrors the news
@@ -38,34 +39,38 @@ export async function getLandingSections(
   locale: string,
   opts?: { includeHidden?: boolean },
 ): Promise<PublicSection[]> {
-  const sections = await db.landingSection.findMany({
-    where: opts?.includeHidden ? {} : { published: true },
-    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-    select: {
-      id: true,
-      published: true,
-      openByDefault: true,
-      mode: true,
-      slug: true,
-      translations: { select: { locale: true, title: true, body: true } },
-    },
-  });
-
-  const out: PublicSection[] = [];
-  for (const section of sections) {
-    const tr = pickTranslation(section.translations, locale);
-    if (!tr) continue;
-    out.push({
-      id: section.id,
-      title: tr.title,
-      body: tr.body,
-      openByDefault: section.openByDefault,
-      mode: section.mode,
-      slug: section.slug,
-      published: section.published,
+  const loader = async (): Promise<PublicSection[]> => {
+    const sections = await db.landingSection.findMany({
+      where: opts?.includeHidden ? {} : { published: true },
+      orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+      select: {
+        id: true,
+        published: true,
+        openByDefault: true,
+        mode: true,
+        slug: true,
+        translations: { select: { locale: true, title: true, body: true } },
+      },
     });
-  }
-  return out;
+
+    const out: PublicSection[] = [];
+    for (const section of sections) {
+      const tr = pickTranslation(section.translations, locale);
+      if (!tr) continue;
+      out.push({
+        id: section.id,
+        title: tr.title,
+        body: tr.body,
+        openByDefault: section.openByDefault,
+        mode: section.mode,
+        slug: section.slug,
+        published: section.published,
+      });
+    }
+    return out;
+  };
+  if (opts?.includeHidden) return loader();
+  return readCachedHomeData(db, `sections:${locale}`, loader);
 }
 
 /** One PAGE-mode section by slug (with the locale's translation, en fallback) for its detail page. */
@@ -74,16 +79,18 @@ export async function getSectionBySlug(
   slug: string,
   locale: string,
 ): Promise<{ title: string; body: string; published: boolean } | null> {
-  const section = await db.landingSection.findUnique({
-    where: { slug },
-    select: {
-      published: true,
-      mode: true,
-      translations: { select: { locale: true, title: true, body: true } },
-    },
+  return readCachedHomeData(db, `section:${slug}:${locale}`, async () => {
+    const section = await db.landingSection.findUnique({
+      where: { slug },
+      select: {
+        published: true,
+        mode: true,
+        translations: { select: { locale: true, title: true, body: true } },
+      },
+    });
+    if (section?.mode !== "PAGE") return null;
+    const tr = pickTranslation(section.translations, locale);
+    if (!tr) return null;
+    return { title: tr.title, body: tr.body, published: section.published };
   });
-  if (section?.mode !== "PAGE") return null;
-  const tr = pickTranslation(section.translations, locale);
-  if (!tr) return null;
-  return { title: tr.title, body: tr.body, published: section.published };
 }

@@ -29,6 +29,7 @@ import {
 import { QueryFeedback } from "./ui/query-feedback";
 import { SectionTabs } from "./ui/section-tabs";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useVisibilityAwareInterval } from "./use-idle-poll";
 import { useSchedulePollSync } from "./use-schedule-poll-sync";
 import {
   SessionPlanTimeFields,
@@ -251,15 +252,7 @@ export function SessionAgenda({
   const formalizeSplit = api.sessionPlanning.formalizeSplit.useMutation();
   const retryNotice = api.sessionPlanning.retryNotice.useMutation();
   const refreshSchedule = api.sessionPlanning.refreshSchedule.useMutation();
-  useEffect(() => {
-    const tick = () => setNow(new Date());
-    const timer = window.setInterval(tick, 30_000);
-    window.addEventListener("focus", tick);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", tick);
-    };
-  }, []);
+  useVisibilityAwareInterval(() => setNow(new Date()), 30_000, true);
   useEffect(() => {
     if (role !== "tutor" || denied) return;
     let frame: number | undefined;

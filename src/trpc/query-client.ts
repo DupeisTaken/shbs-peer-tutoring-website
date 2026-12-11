@@ -6,8 +6,69 @@ import {
 import { TRPCClientError } from "@trpc/client";
 import type { AppRouter } from "~/server/api/root";
 import SuperJSON from "superjson";
-import { APPROVAL_OPERATIONS } from "~/lib/approval-policy";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
+
+/**
+ * Operations outside the `admin.*`, `program.*`, `approval.*`, and `account.*`
+ * prefixes that are still approval-governed management writes and should trigger
+ * the admin save toast. Maintained in parity with `APPROVAL_OPERATIONS` in
+ * `src/lib/approval-policy.ts` (verified by unit test) so every client bundle
+ * avoids pulling in the full server/client approval policy module.
+ */
+export const NON_PREFIX_ADMIN_SAVE_OPERATIONS = new Set([
+  "corrections.correctAttendance",
+  "corrections.correctPatrol",
+  "departure.setState",
+  "historicalAcademics.correctBatch",
+  "home.createNews",
+  "home.createPage",
+  "home.createSection",
+  "home.deleteNews",
+  "home.deletePage",
+  "home.deleteSection",
+  "home.removeNewsTranslation",
+  "home.removeSectionTranslation",
+  "home.reorderPages",
+  "home.reorderSections",
+  "home.setAboutMode",
+  "home.setContent",
+  "home.setImageAlt",
+  "home.setLayout",
+  "home.setNewsTranslation",
+  "home.setPageTitle",
+  "home.setSectionTranslation",
+  "home.updateNews",
+  "home.updatePage",
+  "home.updateSection",
+  "i18n.deleteLanguage",
+  "i18n.reorderLanguages",
+  "i18n.setLanguageEnabled",
+  "interviewManagement.complete",
+  "interviewManagement.qualify",
+  "localization.setString",
+  "messaging.moderate",
+  "messaging.restrict",
+  "messaging.setPermission",
+  "recovery.restoreCheckpoint",
+  "recovery.voidAdmission",
+  "schoolHours.save",
+  "student.decideAppeal",
+  "student.resetCalendarDay",
+  "student.resetCalendarHoliday",
+  "student.setCalendarDay",
+  "student.setCalendarHoliday",
+  "student.setFeedbackSettings",
+  "student.updateCalendarHoliday",
+  "studentWorkflow.assign",
+  "studentWorkflow.headEditSignup",
+  "studentWorkflow.headUnassign",
+  "studentWorkflow.resolveReview",
+  "studentWorkflow.resolveSignupAppeal",
+  "studentWorkflow.setRequestInvalidity",
+  "subjectAvailability.setWillingness",
+  "translationReview.decide",
+  "tutor.decideInterview",
+]);
 
 /** Authentication/authorization failures cannot succeed by repeating the same request.
  * Transient network/server failures retain a small bounded retry budget. */
@@ -38,7 +99,7 @@ export function isAdminSaveMutation(key: readonly unknown[] | undefined) {
   )
     return false;
   return (
-    operation in APPROVAL_OPERATIONS ||
+    NON_PREFIX_ADMIN_SAVE_OPERATIONS.has(operation) ||
     ["admin", "program", "approval", "account"].includes(String(path[0]))
   );
 }

@@ -16,7 +16,7 @@ import {
   resolveSignedInLink,
   type SignedInLinkMap,
 } from "~/lib/signed-in-landing-links";
-import { Markdown } from "~/app/_components/markdown";
+import { ServerMarkdown } from "~/app/_components/server-markdown";
 import { LandingSections } from "~/app/_components/landing-sections";
 import {
   RichTextBlock,
@@ -52,7 +52,7 @@ export async function LandingView({
 }) {
   const activeSignedInLinks = preview ? undefined : signedInLinks;
   const [locale, timeZone] = await Promise.all([getLocale(), getTimeZone()]);
-  const [features, overrides, news, sections, layout, navPages, t, tc] =
+  const [features, overrides, news, sections, layout, navPages, t, tc, help] =
     await Promise.all([
       getFeatures(db),
       getHomeOverrides(db, locale),
@@ -62,6 +62,7 @@ export async function LandingView({
       getNavPages(db, locale),
       getTranslations("landing"),
       getTranslations("common"),
+      getTranslations("helpNav"),
     ]);
 
   // Resolve a landing text slot: an admin override (with {appTitle} substituted) wins, else the
@@ -74,7 +75,6 @@ export async function LandingView({
   };
   const heroImageId = overrides.heroImageId;
   const draftLabel = t("preview.draftBadge");
-  const help = await getTranslations("helpNav");
   const about = getAboutContent(locale);
   const privacy = getPrivacyPolicy(locale);
   const informationItems = [
@@ -217,13 +217,17 @@ export async function LandingView({
                 sections={sections.map((s) => ({
                   id: s.id,
                   title: s.title,
-                  body: s.body,
+                  bodyNode:
+                    s.mode === "INLINE" ? (
+                      <ServerMarkdown signedInLinks={activeSignedInLinks}>
+                        {s.body}
+                      </ServerMarkdown>
+                    ) : undefined,
                   openByDefault: s.openByDefault,
                   mode: s.mode,
                   slug: s.slug,
                   draftLabel: preview && !s.published ? draftLabel : undefined,
                 }))}
-                signedInLinks={activeSignedInLinks}
               />
             </div>
           </section>
@@ -259,9 +263,9 @@ export async function LandingView({
                     )}
                   </div>
                   <div className="mt-2 text-sm text-slate-600">
-                    <Markdown signedInLinks={activeSignedInLinks}>
+                    <ServerMarkdown signedInLinks={activeSignedInLinks}>
                       {item.body}
-                    </Markdown>
+                    </ServerMarkdown>
                   </div>
                 </li>
               ))}

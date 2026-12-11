@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type AbstractIntlMessages, NextIntlClientProvider } from "next-intl";
 
 import {
@@ -8,10 +8,46 @@ import {
   getI18nBundleRegistry,
   type ClientMessageOverrideRow,
 } from "~/i18n/apply-overrides";
-import { DEFAULT_TIME_ZONE } from "~/i18n/config";
+import {
+  DEFAULT_ENABLED_LOCALES,
+  DEFAULT_TIME_ZONE,
+  LOCALE_LABELS,
+} from "~/i18n/config";
 import { getMessageFallback, onIntlError } from "~/i18n/fallback";
 
 const EMPTY_MESSAGES: AbstractIntlMessages = {};
+
+export type EnabledLanguageOption = { code: string; label: string };
+
+const DEFAULT_LANGUAGE_OPTIONS: readonly EnabledLanguageOption[] =
+  DEFAULT_ENABLED_LOCALES.map((code) => ({
+    code,
+    label: LOCALE_LABELS[code] ?? code,
+  }));
+
+const EnabledLanguagesContext = createContext<
+  readonly EnabledLanguageOption[]
+>(DEFAULT_LANGUAGE_OPTIONS);
+
+export function EnabledLanguagesProvider({
+  languages,
+  children,
+}: {
+  languages?: readonly EnabledLanguageOption[];
+  children: React.ReactNode;
+}) {
+  const value =
+    languages && languages.length > 0 ? languages : DEFAULT_LANGUAGE_OPTIONS;
+  return (
+    <EnabledLanguagesContext.Provider value={value}>
+      {children}
+    </EnabledLanguagesContext.Provider>
+  );
+}
+
+export function useEnabledLanguages(): readonly EnabledLanguageOption[] {
+  return useContext(EnabledLanguagesContext);
+}
 
 /**
  * Client wrapper around NextIntlClientProvider that applies shared missing-key handling.
@@ -25,6 +61,7 @@ export function IntlProvider({
   bundleId,
   scriptUrl,
   overrides,
+  languages,
   timeZone = DEFAULT_TIME_ZONE,
   children,
 }: {
@@ -34,6 +71,7 @@ export function IntlProvider({
   bundleId?: string;
   scriptUrl?: string;
   overrides?: readonly ClientMessageOverrideRow[];
+  languages?: readonly EnabledLanguageOption[];
   children: React.ReactNode;
 }) {
   const registryMessages = bundleId
@@ -84,7 +122,9 @@ export function IntlProvider({
       getMessageFallback={getMessageFallback}
       onError={onIntlError}
     >
-      {children}
+      <EnabledLanguagesProvider languages={languages}>
+        {children}
+      </EnabledLanguagesProvider>
     </NextIntlClientProvider>
   );
 }
