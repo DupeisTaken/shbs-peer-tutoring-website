@@ -43,12 +43,14 @@ PDF and filename, and are served with `private, no-store` headers.
 
 Screenshot JPEGs and derived annotated WebPs are **not committed to Git**.
 Instead, [Bake Help Screenshots & PDF Handbooks](../../../.github/workflows/help-assets.yml)
-builds and captures clean cropped EN/ZH screenshots against a fresh seeded demo
-database and publishes `help-assets-baked.tar.gz` plus all 20 PDF handbooks to
-the rolling `help-assets-latest` GitHub Release. Container builds in
-[Build and publish image](../../../.github/workflows/docker-build.yml)
-automatically verify and unpack that release before `docker build` so deployed
-sites serve illustrated Help pages and PDFs while Git stays free of binary blobs.
+runs automatically on `main` pushes touching UI, Help, demo seed, or capture
+files (and on demand via `workflow_dispatch`), captures clean cropped EN/ZH
+screenshots against a fresh seeded demo database, publishes
+`help-assets-baked.tar.gz` plus all 20 PDF handbooks to the rolling
+`help-assets-latest` GitHub Release, and dispatches
+[Build and publish image](../../../.github/workflows/docker-build.yml) so
+deployed sites automatically serve the updated illustrated Help pages and PDFs
+while Git stays free of binary blobs.
 
 To pull the latest CI-baked screenshots into a local checkout, run `npm run help:unpack`.
 See the [maintenance and capture procedure](../../contributing/help-catalogue.md)

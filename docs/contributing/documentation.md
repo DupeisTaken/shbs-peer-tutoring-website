@@ -34,8 +34,9 @@ Only the generated Markdown editions and lightweight JSON manifests
 (`captures.json`, `coverage.json`, `source-fingerprints.json`) are committed in
 `docs/guides/help/`, verified by `help:check`. Screenshot JPEGs
 (`docs/guides/help/assets/`), derived annotated WebPs (`assets/annotated/`), and
-`annotations.json` are gitignored and baked on demand by the GitHub Actions
-runner workflow [`.github/workflows/help-assets.yml`](../../.github/workflows/help-assets.yml)
+`annotations.json` are gitignored and baked automatically on `main` pushes
+(or on demand) by the GitHub Actions runner workflow
+[`.github/workflows/help-assets.yml`](../../.github/workflows/help-assets.yml)
 so Git stays free of large binary blobs.
 These JSON manifests are the specific exception to the Markdown-only maintained
 documentation policy; arbitrary images, PDFs and reports remain local evidence.
