@@ -38,9 +38,12 @@ are **gitignored** so the repository stays free of large binary blobs. Only the
 text Markdown guides, `coverage.json`, `source-fingerprints.json`, and the
 lightweight `captures.json` baseline live in Git.
 
-To produce clean illustrated screenshots and all 20 PDF handbooks, trigger the
-on-demand workflow [`.github/workflows/help-assets.yml`](../../.github/workflows/help-assets.yml)
-(`workflow_dispatch`, zero automatic PR runner slots). The runner:
+To produce clean illustrated screenshots and all 20 PDF handbooks,
+[`.github/workflows/help-assets.yml`](../../.github/workflows/help-assets.yml)
+runs automatically on `push` to `main` whenever UI pages/styles, EN/ZH messages,
+Help catalogue/PDF code, demo seed/schema, or capture scripts change (still zero
+automatic PR runner slots), and can also be triggered on demand via
+`workflow_dispatch`. The runner:
 
 1. Boots a fresh Postgres 16 database, runs `npm run db:migrate`, and seeds
    synthetic demo data (`SHBS_DEMO_SEED=1 npm run db:seed`).
@@ -62,9 +65,12 @@ on-demand workflow [`.github/workflows/help-assets.yml`](../../.github/workflows
 6. Uploads two workflow artifacts:
    - **`help-handbooks-pdf-<run>`** — all 20 rendered Geist-styled PDF handbooks (`shbs-help-<audience>-<locale>.pdf`)
    - **`help-assets-bundle-<run>`** — `help-assets-baked.tar.gz` (`docs/guides/help/captures.json` + `docs/guides/help/assets/*.jpg`) plus its SHA-256 checksum (`help-assets-baked.tar.gz.sha256`).
-7. When run on `main` with `publish_release: true` (default), publishes/updates
-   the rolling GitHub Release tag **`help-assets-latest`** with the tarball,
-   SHA-256 checksum, `captures.json`, and all 20 Geist PDF handbooks.
+7. On `main` pushes (or manual `workflow_dispatch` on `main` with
+   `publish_release: true`), publishes/updates the rolling GitHub Release tag
+   **`help-assets-latest`** with the tarball, SHA-256 checksum, `captures.json`,
+   and all 20 Geist PDF handbooks, then dispatches `.github/workflows/docker-build.yml`
+   on `main` (`rebuild_image: true` by default) so the published container image
+   picks up the newly baked screenshots automatically.
 8. During container image builds (`.github/workflows/docker-build.yml`),
    [`scripts/unpack-help-assets.mjs`](../../scripts/unpack-help-assets.mjs)
    downloads `help-assets-baked.tar.gz` from `help-assets-latest`, verifies its

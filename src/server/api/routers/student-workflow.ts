@@ -33,6 +33,8 @@ import {
   recallStudentRequest,
   applyStudentAbort,
   studentAbortReceipt,
+  applySubjectDrop,
+  reopenDroppedSubject,
   applyScheduleRejection,
   resolveStudentReview,
   studentRequestRows,
@@ -347,6 +349,29 @@ export const studentWorkflowRouter = createTRPCRouter({
         ctx.session.user.id,
         input.id,
         input.reasonHash,
+        input.ticket,
+      ),
+    ),
+  applySubjectDrop: protectedProcedure
+    .input(z.object({ id, pairingId: id, ticket, reason }).strict())
+    .mutation(({ ctx, input }) =>
+      applySubjectDrop(
+        ctx.db,
+        ctx.session.user.id,
+        input.id,
+        input.pairingId,
+        input.reason,
+        input.ticket,
+      ),
+    ),
+  reopenDroppedSubject: protectedProcedure
+    .input(z.object({ id, reviewId: id, ticket }).strict())
+    .mutation(({ ctx, input }) =>
+      reopenDroppedSubject(
+        ctx.db,
+        ctx.session.user.id,
+        input.id,
+        input.reviewId,
         input.ticket,
       ),
     ),

@@ -144,6 +144,17 @@ import {
   isCurrentManualSignup,
   signupRequestGroup,
 } from "~/lib/signup-request-groups";
+import {
+  SUBJECT_DROP_COOLDOWN_MS,
+  activeDroppedSubjectIds,
+  canReopenSubjectDrop,
+  canRequestSubjectDrop,
+  computeSubjectDropReopenEligibleAt,
+  cooldownLockedDroppedSubjectIds,
+  isActiveSubjectDrop,
+  isSubjectDropLockedByCooldown,
+  remainingActiveSubjectCount,
+} from "~/lib/subject-drop";
 import { requestEmailStatus } from "~/lib/request-email-status";
 import {
   matchesRequestQueueFilter,
@@ -1995,6 +2006,133 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
                 (hasPairing && Boolean(submittedAt)),
             );
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    expect(
+      bySignupPriority([
+        {
+          id: "b",
+          submittedAt: new Date("2026-01-01T00:00:00.000Z"),
+          priorityAt: new Date("2026-01-10T00:00:00.000Z"),
+        },
+        {
+          id: "a",
+          submittedAt: new Date("2026-01-05T00:00:00.000Z"),
+          priorityAt: null,
+        },
+      ]).map((r) => r.id),
+    ).toEqual(["a", "b"]);
+  });
+
+  it("single-subject drop invariants: never drops last remaining subject, enforces cooldown monotonicity, treats dropped subjects as covered, and demotes priority on reopen", () => {
+    const choicePool = fc.constantFrom("math", "econ", "phys", "chem");
+    fc.assert(
+      fc.property(
+        fc.array(choicePool, { minLength: 0, maxLength: 4 }),
+        choicePool,
+        fc.array(choicePool, { maxLength: 4 }),
+        (choices, target, dropped) => {
+          const allowed = canRequestSubjectDrop(choices, target, dropped);
+          const distinct = [...new Set(choices)];
+          const droppedSet = new Set(dropped);
+          if (allowed) {
+            expect(distinct.includes(target)).toBe(true);
+            expect(droppedSet.has(target)).toBe(false);
+            expect(
+              remainingActiveSubjectCount(distinct, [...droppedSet, target]),
+            ).toBeGreaterThanOrEqual(1);
+          } else {
+            const wouldRemain = remainingActiveSubjectCount(distinct, [
+              ...droppedSet,
+              target,
+            ]);
+            expect(
+              !distinct.includes(target) ||
+                droppedSet.has(target) ||
+                wouldRemain < 1,
+            ).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("SUBJECT_DROP", "STUDENT_ABORT", "SCHEDULE_CONFLICT"),
+        fc.constantFrom("PENDING", "APPROVED", "DENIED", "RECALLED"),
+        fc.option(choicePool, { nil: null }),
+        fc.integer({ min: 1_700_000_000_000, max: 1_800_000_000_000 }),
+        fc.integer({ min: -10 * 86_400_000, max: 20 * 86_400_000 }),
+        fc.boolean(),
+        (kind, state, subjectId, approvedMs, deltaMs, reopened) => {
+          const approvedAt = new Date(approvedMs);
+          const reopenEligibleAt = computeSubjectDropReopenEligibleAt(approvedAt);
+          expect(reopenEligibleAt.getTime() - approvedAt.getTime()).toBe(
+            SUBJECT_DROP_COOLDOWN_MS,
+          );
+          const review = {
+            kind,
+            state,
+            subjectId,
+            reopenEligibleAt,
+            reopenedAt: reopened
+              ? new Date(reopenEligibleAt.getTime() + 1000)
+              : null,
+          };
+          const active = isActiveSubjectDrop(review);
+          expect(active).toBe(
+            kind === "SUBJECT_DROP" &&
+              state === "APPROVED" &&
+              Boolean(subjectId) &&
+              !reopened,
+          );
+          expect(activeDroppedSubjectIds([review])).toEqual(
+            active && subjectId ? [subjectId] : [],
+          );
+          const now = new Date(reopenEligibleAt.getTime() + deltaMs);
+          expect(canReopenSubjectDrop(review, now)).toBe(
+            active && deltaMs >= 0,
+          );
+          expect(isSubjectDropLockedByCooldown(review, now)).toBe(
+            active && deltaMs < 0,
+          );
+          expect(cooldownLockedDroppedSubjectIds([review], now)).toEqual(
+            active && deltaMs < 0 && subjectId ? [subjectId] : [],
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const subjArb = fc.array(fc.constantFrom("math", "econ", "bio"), {
+      maxLength: 3,
+    });
+    fc.assert(
+      fc.property(
+        fc.constantFrom("OPEN", "RECALLED", "ABORTED"),
+        subjArb,
+        subjArb,
+        subjArb,
+        fc.boolean(),
+        fc.boolean(),
+        (state, subjects, assigned, dropped, invalid, needsReview) => {
+          const group = signupRequestGroup(state, subjects, assigned, {
+            invalid,
+            needsReview,
+            droppedSubjects: dropped,
+          });
+          if (needsReview) expect(group).toBe("reviews");
+          else if (state !== "OPEN" || invalid) expect(group).toBe("processed");
+          else if (
+            subjects.length > 0 &&
+            subjects.every((s) => assigned.includes(s) || dropped.includes(s))
+          )
+            expect(group).toBe("assigned");
+          else expect(group).toBe("matching");
         },
       ),
       { numRuns: PROP_RUNS.standard },

@@ -2038,6 +2038,8 @@ model StudentSurvey {
   tuteeId String? @unique
   firstAssignedAt DateTime?
   verificationDueAt DateTime?
+  /// Effective queue priority override when a tutee reopens a dropped subject; null uses original submittedAt.
+  priorityAt DateTime?
   editedAt DateTime?
   resolvedAt DateTime?
   lastLinkSentAt DateTime?
@@ -2205,11 +2207,17 @@ model StudentRequestReview {
   kind StudentReviewKind
   requestedByUserId String
   pairingId String?
+  /// SUBJECT_DROP only: exact catalog Subject.id dropped and locked until reopened.
+  subjectId String?
   reason String
   state TuteeRequestState @default(PENDING)
   createdAt DateTime @default(now())
   resolvedAt DateTime?
   resolvedByUserId String?
+  /// SUBJECT_DROP only: earliest timestamp the tutee may reopen this dropped subject (resolvedAt + cooldown).
+  reopenEligibleAt DateTime?
+  /// SUBJECT_DROP only: timestamp when the tutee reopened this dropped subject (resetting queue priority).
+  reopenedAt DateTime?
   @@index([state, createdAt])
   @@index([surveyId, state])
   @@index([legacyTuteeId, legacyIntakeTermId])
@@ -2219,6 +2227,7 @@ model StudentRequestReview {
 enum StudentReviewKind {
   STUDENT_ABORT
   SCHEDULE_CONFLICT
+  SUBJECT_DROP
 }
 
 /// Approved quarter withdrawal blocks a verified email from fresh requests in that quarter.

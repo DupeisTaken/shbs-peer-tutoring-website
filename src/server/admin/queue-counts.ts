@@ -1,5 +1,6 @@
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
 import { requestEmailStatus } from "~/lib/request-email-status";
+import { activeDroppedSubjectIds } from "~/lib/subject-drop";
 import { getFeatures } from "~/server/program/features";
 import { currentStudentSignupPayload } from "~/server/student-signup-answers";
 import { studentRequestExecutionAssignmentsBatch } from "~/server/student-request-execution";
@@ -74,6 +75,19 @@ export async function getPendingSignupSummary(
             submittedAt: true,
             payload: true,
             currentPayload: true,
+            reviews: {
+              where: {
+                kind: "SUBJECT_DROP",
+                state: "APPROVED",
+                reopenedAt: null,
+              },
+              select: {
+                kind: true,
+                state: true,
+                subjectId: true,
+                reopenedAt: true,
+              },
+            },
           },
         })
       : [];
@@ -177,8 +191,19 @@ export async function getPendingSignupSummary(
           .map((assignment) => pairingSubjectById.get(assignment.pairingId))
           .filter((subject): subject is string => subject !== undefined),
       );
+      const droppedSubjectIds = new Set(
+        activeDroppedSubjectIds(row.reviews ?? []),
+      );
+      const droppedSubjectNames = new Set(
+        [...droppedSubjectIds]
+          .map((id) => subjectById.get(id)?.name)
+          .filter((name): name is string => name !== undefined),
+      );
       const hasUnmatchedSubject = requestedSubjects.some(
-        (subject) => !assignedSubjects.has(subject.name),
+        (subject) =>
+          !assignedSubjects.has(subject.name) &&
+          !droppedSubjectIds.has(subject.id) &&
+          !droppedSubjectNames.has(subject.name),
       );
       if (hasUnmatchedSubject) {
         matchingCandidates.push({
