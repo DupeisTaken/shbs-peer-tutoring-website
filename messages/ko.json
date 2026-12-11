@@ -2101,7 +2101,8 @@
       "submittedOn": "{date} 제출",
       "studentEmpty": "검토 대기 중인 학생 탈퇴 요청이 없습니다.",
       "studentHistory": "검토된 학생 철회 내역",
-      "recallWindow": "철회 기간 진행 중"
+      "recallWindow": "철회 기간 진행 중",
+      "singleSubjectScope": "Single subject: {subject}"
     },
     "reports": {
       "title": "보고서",
@@ -3747,7 +3748,29 @@
     "policyRefresh": "새로고침",
     "emailStatus": "이메일: {status}",
     "noticeTargetMissing": "이 신청서는 더 이상 현재 대기열에 없습니다. 보관된 프로그램 기록을 확인하거나 운영진에게 문의하세요.",
-    "confirmationExpired": "이 확인이 만료되었습니다. 다시 열거나 새로고침하여 검토하세요."
+    "confirmationExpired": "이 확인이 만료되었습니다. 다시 열거나 새로고침하여 검토하세요.",
+    "applySubjectDrop": "Single-Subject Drop",
+    "dropSubjectAction": "Drop Subject…",
+    "dropSubjectAria": "Drop {subject}",
+    "subjectDropTitle": "Drop {subject}",
+    "subjectDropConsequences": "Only {subject} ends; your other subject stays active. Sessions continue until approved. Once approved, {subject} stays locked for {days} days. After {days} days, you can reopen or change it yourself, which resets your matching priority to then.",
+    "subjectDropPending": "Drop pending review",
+    "subjectDropSubmitted": "Request to drop {subject} submitted.",
+    "droppedSubjectsHeading": "Dropped Subjects",
+    "subjectDroppedBadge": "Dropped",
+    "subjectDropLockedUntil": "Locked until {date}. After cooldown, reopen or change subject (resets priority).",
+    "subjectDropLockedGeneric": "Locked during cooldown. Reopen or change afterward (resets priority).",
+    "subjectDropReopenReady": "Cooldown ended. Reopen this subject or change it in Edit signup answers (resets priority).",
+    "reopenSubjectAction": "Reopen…",
+    "reopenSubjectAria": "Reopen {subject}",
+    "reopenSubjectTitle": "Reopen {subject}",
+    "reopenSubjectConsequences": "Reopening {subject} returns it to matching and resets your queue priority to now (losing original signup priority). Your other active assignment stays unchanged.",
+    "reopenSubjectSubmitted": "{subject} reopened; matching priority reset to now.",
+    "subjectActionSavedRefresh": "Saved, but the page could not refresh. Try refreshing.",
+    "approveSubjectDropConsequences": "Releases only this subject pairing while keeping the tutee’s other subject active. Locks this choice for {days} days; reopening or changing it afterward resets matching priority.",
+    "priorityResetBadge": "Priority reset",
+    "priorityReset": "Matching priority (reopened): {time}",
+    "changeSubjectAction": "Change subject…"
   },
   "approvals": {
     "reviewPermissions": "관리자와 책임자가 제안을 검토합니다. 학기 갱신과 책임자 이양은 책임자만 실행할 수 있습니다.",
@@ -4098,7 +4121,8 @@
         "INITIAL": "최초 튜터 지원",
         "QUALIFICATION": "추가 과목 자격",
         "ROLE": "역할별 권한",
-        "USER": "계정별 권한"
+        "USER": "계정별 권한",
+        "SUBJECT_DROP": "Drop one assigned subject"
       },
       "entities": {
         "Room": "교실",
@@ -4950,7 +4974,10 @@
         "tutoringPauseSuppressed": "정규 튜터링 일시 중단",
         "recipientLabels": "수신자 라벨",
         "restrictToAllowedSlots": "선택한 시간대로만 제한",
-        "allowedSlotIds": "사용 가능한 시간대"
+        "allowedSlotIds": "사용 가능한 시간대",
+        "priorityAt": "Matching priority time",
+        "reopenEligibleAt": "Reopen eligibility time",
+        "reopenedAt": "Reopened time"
       },
       "enums": {
         "Role": {
@@ -5155,7 +5182,8 @@
         },
         "StudentReviewKind": {
           "STUDENT_ABORT": "튜터링 프로그램 전체에서 탈퇴",
-          "SCHEDULE_CONFLICT": "일정 충돌"
+          "SCHEDULE_CONFLICT": "일정 충돌",
+          "SUBJECT_DROP": "Drop one assigned subject"
         },
         "PersonResolutionState": {
           "GROUPED": "신원 정보 그룹 설정됨",
@@ -6765,7 +6793,12 @@
     "submittedPreferredName": "제출한 선호 이름",
     "submittedAlternativeNames": "제출한 다른 이름",
     "submittedLatinName": "제출한 로마자 이름",
-    "submittedConsent": "제출한 동의 및 서명"
+    "submittedConsent": "제출한 동의 및 서명",
+    "droppedLocked": "This subject was dropped and is locked until {date}. After the cooldown, reopen it from Requests or change it here (resets priority).",
+    "droppedLockedGeneric": "This subject was dropped and is locked during the cooldown period. After the cooldown, reopen or change it (resets priority).",
+    "managedDroppedNote": "This subject is currently dropped and locked for the tutee. Editing here is a last-resort management override.",
+    "droppedEditable": "Cooldown ended. Keep as-is to stay dropped, pick another subject here, or reopen it from Requests (changing or reopening resets matching priority).",
+    "droppedEditPriorityWarning": "Saving changes to a dropped subject unlocks this slot and resets your matching priority to now."
   },
   "signupAppeal": {
     "title": "표시된 신청 검토",
@@ -7225,6 +7258,26 @@
       "title": "예약된 프로그램 갱신 검토 필요",
       "body": "예약된 프로그램 갱신을 실행할 수 없었습니다. 설정을 검토하고 다시 예약하세요.",
       "action": "갱신 일정 확인"
+    },
+    "student_subject_drop_pending": {
+      "title": "Single-Subject Drop Awaiting Review",
+      "body": "A tutee requested to drop one assigned subject while keeping other tutoring.",
+      "action": "Review subject drop"
+    },
+    "student_subject_drop_approved": {
+      "title": "Single-Subject Drop Approved",
+      "body": "A single-subject drop request was approved. Other subjects remain active.",
+      "action": "Review subject drop decision"
+    },
+    "student_subject_drop_declined": {
+      "title": "Single-Subject Drop Declined",
+      "body": "A single-subject drop request was declined. The assignment remains in place.",
+      "action": "Review subject drop decision"
+    },
+    "student_subject_reopened": {
+      "title": "Dropped Subject Reopened for Matching",
+      "body": "A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset.",
+      "action": "Review matching request"
     }
   },
   "requestAppeal": {

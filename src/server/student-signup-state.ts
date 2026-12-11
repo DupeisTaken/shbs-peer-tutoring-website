@@ -39,6 +39,11 @@ import { recordDomainAudit } from "./audit/evidence";
 import { staleConflict } from "./concurrency";
 import { lockCatalogue } from "./qualifications";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments, type RequestExecutionSource } from "./student-request-execution";
+import {
+  activeDroppedSubjectIds,
+  canReopenSubjectDrop,
+  cooldownLockedDroppedSubjectIds,
+} from "~/lib/subject-drop";
 
 // Identity email, original signature and policy evidence are deliberately absent from edits.
 export const studentSignupAnswersInput = surveyInput.omit({
@@ -143,6 +148,85 @@ export async function assignedSignupSubjects(
       (pairing) =>
         !subjects.some((subject) => subject.name === pairing.subject),
     ),
+  };
+}
+
+/** Active approved single-subject drops lock their subject choice during the cooldown window.
+ * Once cooldown ends, the tutee may reopen or edit/replace the dropped subject (resetting priority). */
+export async function droppedSignupSubjects(
+  tx: TransactionDb,
+  surveyId: string,
+  currentChoiceIds?: readonly (string | null | undefined)[],
+  now: Date = new Date(),
+) {
+  if (typeof tx.studentRequestReview?.findMany !== "function") {
+    return {
+      subjectIds: [] as string[],
+      lockedSubjectIds: [] as string[],
+      entries: [] as Array<{
+        reviewId: string;
+        subjectId: string;
+        reopenEligibleAt: Date | null;
+        canEditOrReopen: boolean;
+      }>,
+    };
+  }
+  const reviews = await tx.studentRequestReview.findMany({
+    where: {
+      surveyId,
+      kind: "SUBJECT_DROP",
+      state: "APPROVED",
+      reopenedAt: null,
+      subjectId: { not: null },
+    },
+    select: { id: true, subjectId: true, reopenEligibleAt: true },
+    orderBy: { resolvedAt: "desc" },
+  });
+  const allowedChoices = currentChoiceIds
+    ? new Set(
+        currentChoiceIds.filter(
+          (value): value is string => typeof value === "string" && value.length > 0,
+        ),
+      )
+    : null;
+  const seen = new Set<string>();
+  const entries: Array<{
+    reviewId: string;
+    subjectId: string;
+    reopenEligibleAt: Date | null;
+    canEditOrReopen: boolean;
+  }> = [];
+  for (const review of reviews) {
+    if (!review.subjectId || seen.has(review.subjectId)) continue;
+    if (allowedChoices && !allowedChoices.has(review.subjectId)) continue;
+    seen.add(review.subjectId);
+    entries.push({
+      reviewId: review.id,
+      subjectId: review.subjectId,
+      reopenEligibleAt: review.reopenEligibleAt,
+      canEditOrReopen: canReopenSubjectDrop(
+        {
+          kind: "SUBJECT_DROP",
+          state: "APPROVED",
+          subjectId: review.subjectId,
+          reopenEligibleAt: review.reopenEligibleAt,
+          reopenedAt: null,
+        },
+        now,
+      ),
+    });
+  }
+  const reviewLikes = entries.map((entry) => ({
+    kind: "SUBJECT_DROP",
+    state: "APPROVED",
+    subjectId: entry.subjectId,
+    reopenEligibleAt: entry.reopenEligibleAt,
+    reopenedAt: null,
+  }));
+  return {
+    subjectIds: activeDroppedSubjectIds(reviewLikes),
+    lockedSubjectIds: cooldownLockedDroppedSubjectIds(reviewLikes, now),
+    entries,
   };
 }
 
@@ -350,6 +434,19 @@ export async function editStudentSignupAnswers(
     const previous = studentSignupAnswersInput.parse(
       currentStudentSignupPayload(row),
     );
+    const now = new Date();
+    const dropped = await droppedSignupSubjects(
+      tx,
+      row.id,
+      [previous.firstChoiceId, previous.secondChoiceId],
+      now,
+    );
+    const retainedSubjectIds = [
+      ...new Set([...assigned.subjectIds, ...dropped.subjectIds]),
+    ];
+    const lockedSubjectIds = [
+      ...new Set([...assigned.subjectIds, ...dropped.lockedSubjectIds]),
+    ];
     if (
       assigned.unresolved &&
       (input.answers.firstChoiceId !== previous.firstChoiceId ||
@@ -367,7 +464,7 @@ export async function editStudentSignupAnswers(
             previous.firstChoiceId,
             ...(previous.secondChoiceId ? [previous.secondChoiceId] : []),
           ]
-        : assigned.subjectIds,
+        : retainedSubjectIds,
       previous,
     );
     const selected = [answers.firstChoiceId, answers.secondChoiceId].filter(
@@ -375,12 +472,15 @@ export async function editStudentSignupAnswers(
     );
     if (
       !management &&
-      assigned.subjectIds.some((subjectId) => !selected.includes(subjectId))
+      lockedSubjectIds.some((subjectId) => !selected.includes(subjectId))
     )
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "SIGNUP_ASSIGNED_SUBJECT_LOCKED",
       });
+    const changedDroppedEntries = !management
+      ? dropped.entries.filter((entry) => !selected.includes(entry.subjectId))
+      : [];
     const removedPairingIds: string[] = [];
     if (management) {
       if (!management.recoveryActionId) await requireSignupActionConsumer(consumeManagementAction)(
@@ -426,6 +526,18 @@ export async function editStudentSignupAnswers(
         }
       }
     }
+    if (changedDroppedEntries.length > 0) {
+      await tx.studentRequestReview.updateMany({
+        where: {
+          id: { in: changedDroppedEntries.map((entry) => entry.reviewId) },
+          surveyId: row.id,
+          kind: "SUBJECT_DROP",
+          state: "APPROVED",
+          reopenedAt: null,
+        },
+        data: { reopenedAt: now },
+      });
+    }
     const version = row.currentVersion + 1;
     await tx.studentSignupRevision.create({
       data: {
@@ -445,6 +557,7 @@ export async function editStudentSignupAnswers(
         currentPayload: answers,
         currentVersion: version,
         editedAt: nextStudentSignupEditedAt(row, answers),
+        ...(changedDroppedEntries.length > 0 ? { priorityAt: now } : {}),
       },
     });
     if (row.tuteeId)
@@ -482,6 +595,14 @@ export async function editStudentSignupAnswers(
         originalEvidencePreserved: true,
         assignmentsPreserved: !removedPairingIds.length,
         removedPairingIds,
+        ...(changedDroppedEntries.length > 0
+          ? {
+              reopenedDroppedSubjectIds: changedDroppedEntries.map(
+                (entry) => entry.subjectId,
+              ),
+              priorityReset: true,
+            }
+          : {}),
       },
     });
     return { ok: true, version };

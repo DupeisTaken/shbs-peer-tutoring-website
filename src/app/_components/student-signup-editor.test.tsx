@@ -152,6 +152,14 @@ const source = (version = 0) => ({
   originalSignature: "Original signature",
   originalPolicyRevision: "original-policy",
   assignedSubjectIds: [] as string[],
+  droppedSubjectIds: [] as string[],
+  droppedLockedSubjectIds: [] as string[],
+  droppedSubjects: [] as Array<{
+    reviewId: string;
+    subjectId: string;
+    reopenEligibleAt: Date | null;
+    canEditOrReopen: boolean;
+  }>,
   assignmentsUnresolved: false,
   subjectEditingBlocked: false,
   persistedSubjects: [
@@ -577,4 +585,51 @@ it("starts a distinct draft when the request or management mode changes", () => 
   expect(screen.getByDisplayValue("Second request")).toBeTruthy();
   expect(mocks.save).not.toHaveBeenCalled();
   expect(mocks.headSave).not.toHaveBeenCalled();
+});
+
+it("locks a dropped subject during cooldown, then unlocks it for self-edits with a priority-reset warning after cooldown", () => {
+  const futureDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+  current = {
+    ...source(),
+    droppedSubjectIds: ["math"],
+    droppedLockedSubjectIds: ["math"],
+    droppedSubjects: [
+      {
+        reviewId: "drop-1",
+        subjectId: "math",
+        reopenEligibleAt: futureDate,
+        canEditOrReopen: false,
+      },
+    ],
+  };
+  const mounted = render(view());
+  expect(
+    screen.getByLabelText(/Subject — First Choice/).hasAttribute("disabled"),
+  ).toBe(true);
+  expect(screen.getByText(/This subject was dropped and is locked until/i)).toBeTruthy();
+
+  // After the 2-week cooldown ends, the dropped choice unlocks and warns on change
+  mounted.unmount();
+  current = {
+    ...source(),
+    droppedSubjectIds: ["math"],
+    droppedLockedSubjectIds: [],
+    droppedSubjects: [
+      {
+        reviewId: "drop-1",
+        subjectId: "math",
+        reopenEligibleAt: new Date(Date.now() - 60_000),
+        canEditOrReopen: true,
+      },
+    ],
+  };
+  render(view());
+  const first = screen.getByLabelText(/Subject — First Choice/);
+  expect(first.hasAttribute("disabled")).toBe(false);
+  expect(screen.getByText(en.signupEditing.droppedEditable)).toBeTruthy();
+
+  fireEvent.change(first, { target: { value: "science" } });
+  expect(
+    screen.getByText(en.signupEditing.droppedEditPriorityWarning),
+  ).toBeTruthy();
 });

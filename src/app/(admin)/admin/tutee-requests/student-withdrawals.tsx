@@ -10,6 +10,7 @@ import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
+import { SUBJECT_DROP_COOLDOWN_DAYS } from "~/lib/subject-drop";
 import { Button } from "~/app/_components/ui/button";
 import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
@@ -86,6 +87,8 @@ export function StudentWithdrawals({
   const [decision, setDecision] = useState<{
     id: string;
     name: string;
+    kind: string;
+    subject?: string | null;
     approve: boolean;
   } | null>(null);
   const resolve = api.studentWorkflow.resolveReview.useMutation({
@@ -102,10 +105,17 @@ export function StudentWithdrawals({
   const reviews = [
     ...(rows.data ?? []).flatMap((row) =>
       row.reviews
-        .filter((r) => r.kind === "STUDENT_ABORT")
-        .map((review) => ({ ...review, name: row.name })),
+        .filter((r) => r.kind === "STUDENT_ABORT" || r.kind === "SUBJECT_DROP")
+        .map((review) => ({
+          ...review,
+          name: row.name,
+          subjectLabel:
+            review.subjectName ?? review.assignment?.subject ?? null,
+        })),
     ),
-    ...(legacy.data ?? []).filter((r) => r.kind === "STUDENT_ABORT"),
+    ...(legacy.data ?? [])
+      .filter((r) => r.kind === "STUDENT_ABORT")
+      .map((review) => ({ ...review, subjectLabel: null as string | null })),
   ].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
   const pending = reviews.filter((r) => r.state === "PENDING");
   const completed = reviews.filter((r) => r.state !== "PENDING");
@@ -154,8 +164,13 @@ export function StudentWithdrawals({
                 <span className="badge-amber">{workflow("needsReview")}</span>
               </div>
               <p className="muted text-sm">
-                {t("studentSource")} · {t("wholeProgram")} ·{" "}
-                {t("effectiveOnApproval")}
+                {t("studentSource")} ·{" "}
+                {review.kind === "SUBJECT_DROP"
+                  ? t("singleSubjectScope", {
+                      subject: review.subjectLabel ?? "—",
+                    })
+                  : t("wholeProgram")}{" "}
+                · {t("effectiveOnApproval")}
               </p>
               <p className="muted text-xs">
                 {t("submittedOn", {
@@ -177,6 +192,8 @@ export function StudentWithdrawals({
                       setDecision({
                         id: review.id,
                         name: review.name,
+                        kind: review.kind,
+                        subject: review.subjectLabel,
                         approve: true,
                       })
                     }
@@ -190,6 +207,8 @@ export function StudentWithdrawals({
                       setDecision({
                         id: review.id,
                         name: review.name,
+                        kind: review.kind,
+                        subject: review.subjectLabel,
                         approve: false,
                       })
                     }
@@ -217,7 +236,12 @@ export function StudentWithdrawals({
                     <span className="font-medium">{review.name}</span> ·{" "}
                     {workflow(`reviewState.${review.state}`)}
                     <p className="muted mt-1">
-                      {t("studentSource")} · {t("wholeProgram")}
+                      {t("studentSource")} ·{" "}
+                      {review.kind === "SUBJECT_DROP"
+                        ? t("singleSubjectScope", {
+                            subject: review.subjectLabel ?? "—",
+                          })
+                        : t("wholeProgram")}
                       {review.resolvedAt
                         ? ` · ${format.dateTime(new Date(review.resolvedAt), { dateStyle: "medium", timeStyle: "short" })}`
                         : ""}
@@ -234,7 +258,15 @@ export function StudentWithdrawals({
           action={decision.approve ? "APPROVE" : "DENY"}
           target={decision.id}
           title={workflow(decision.approve ? "approve" : "deny")}
-          message={`${participantNameLabel(decision.name, undefined, names("unnamed"))}\n\n${workflow(decision.approve ? "approveAbortConsequences" : "denyConsequences")}`}
+          message={`${participantNameLabel(decision.name, undefined, names("unnamed"))}${decision.kind === "SUBJECT_DROP" && decision.subject ? ` · ${decision.subject}` : ""}\n\n${
+            !decision.approve
+              ? workflow("denyConsequences")
+              : decision.kind === "SUBJECT_DROP"
+                ? workflow("approveSubjectDropConsequences", {
+                    days: SUBJECT_DROP_COOLDOWN_DAYS,
+                  })
+                : workflow("approveAbortConsequences")
+          }`}
           busy={resolve.isPending}
           canConfirm={!readBlocked}
           error={resolve.error?.message}

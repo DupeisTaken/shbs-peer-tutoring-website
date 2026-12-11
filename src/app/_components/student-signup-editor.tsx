@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocale, useTranslations } from "next-intl";
+import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSessionAccessDenied } from "./session-view-state";
@@ -13,6 +13,7 @@ import {
   unsplitLegacyName,
 } from "~/lib/person-name";
 import { signupSettings, missingTuteeFields } from "~/lib/signup-fields";
+import { canReopenSubjectDrop } from "~/lib/subject-drop";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
@@ -79,6 +80,7 @@ function SignupEditorForm({
   const t = useTranslations("signupEditing");
   const labels = useTranslations();
   const locale = useLocale();
+  const format = useFormatter();
   const emailHelpId = useId();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
@@ -347,6 +349,29 @@ function SignupEditorForm({
   const locked = new Set(
     authority?.assignedSubjectIds ?? snapshot.assignedSubjectIds,
   );
+  const droppedList =
+    authority?.droppedSubjects ?? snapshot.droppedSubjects ?? [];
+  const droppedById = new Map(
+    droppedList.map((entry) => [entry.subjectId, entry]),
+  );
+  const droppedIds = new Set(
+    authority?.droppedSubjectIds ?? snapshot.droppedSubjectIds ?? [],
+  );
+  const droppedLockedIds = new Set(
+    authority?.droppedLockedSubjectIds ??
+      snapshot.droppedLockedSubjectIds ??
+      [...droppedIds].filter((subjectId) => {
+        const info = droppedById.get(subjectId);
+        if (!info) return true;
+        return !canReopenSubjectDrop({
+          kind: "SUBJECT_DROP",
+          state: "APPROVED",
+          subjectId: info.subjectId,
+          reopenEligibleAt: info.reopenEligibleAt,
+          reopenedAt: null,
+        });
+      }),
+  );
   const catalog = options.data?.subjects ?? [];
   const subjects = [
     ...catalog,
@@ -367,7 +392,14 @@ function SignupEditorForm({
     key: "firstChoiceId" | "secondChoiceId",
     required: boolean,
   ) => {
-    const assigned = !managed && locked.has(draft[key] ?? "");
+    const savedId = snapshot.answers[key] ?? "";
+    const selectedId = draft[key] ?? "";
+    const assigned = !managed && locked.has(selectedId);
+    const savedDropped = !managed && !assigned && droppedIds.has(savedId);
+    const droppedLocked = savedDropped && droppedLockedIds.has(savedId);
+    const droppedUnlocked = savedDropped && !droppedLocked;
+    const droppedChanged = droppedUnlocked && selectedId !== savedId;
+    const droppedInfo = droppedById.get(savedId) ?? droppedById.get(selectedId);
     return (
       <label className="block space-y-1">
         <span className="label">
@@ -380,9 +412,11 @@ function SignupEditorForm({
         </span>
         <select
           className="select min-h-11 lg:min-h-10"
-          value={draft[key] ?? ""}
+          value={selectedId}
           required={required}
-          disabled={assigned || authority?.subjectEditingBlocked}
+          disabled={
+            assigned || droppedLocked || authority?.subjectEditingBlocked
+          }
           onChange={(event) =>
             change({ [key]: event.target.value || undefined })
           }
@@ -405,6 +439,29 @@ function SignupEditorForm({
           ))}
         </select>
         {assigned && <p className="muted text-xs">{t("assignedLocked")}</p>}
+        {droppedLocked && (
+          <p className="muted text-xs">
+            {droppedInfo?.reopenEligibleAt
+              ? t("droppedLocked", {
+                  date: format.dateTime(
+                    new Date(droppedInfo.reopenEligibleAt),
+                    { dateStyle: "medium", timeStyle: "short" },
+                  ),
+                })
+              : t("droppedLockedGeneric")}
+          </p>
+        )}
+        {droppedChanged && (
+          <p className="text-xs font-medium text-amber-800">
+            {t("droppedEditPriorityWarning")}
+          </p>
+        )}
+        {droppedUnlocked && !droppedChanged && (
+          <p className="muted text-xs">{t("droppedEditable")}</p>
+        )}
+        {managed && droppedIds.has(selectedId) && (
+          <p className="muted text-xs">{t("managedDroppedNote")}</p>
+        )}
       </label>
     );
   };
@@ -561,7 +618,9 @@ function SignupEditorForm({
             <div className="grid gap-4 sm:grid-cols-2">
               {subjectSelect("firstChoiceId", true)}
               {(fields.secondSubject !== "hidden" ||
-                locked.has(draft.secondChoiceId ?? "")) &&
+                locked.has(draft.secondChoiceId ?? "") ||
+                droppedIds.has(draft.secondChoiceId ?? "") ||
+                droppedIds.has(snapshot.answers.secondChoiceId ?? "")) &&
                 subjectSelect(
                   "secondChoiceId",
                   fields.secondSubject === "required",

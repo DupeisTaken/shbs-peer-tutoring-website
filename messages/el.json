@@ -2101,7 +2101,8 @@
       "submittedOn": "Υποβλήθηκε {date}",
       "studentEmpty": "Δεν υπάρχουν αποχωρήσεις μαθητών σε αναμονή ελέγχου.",
       "studentHistory": "Εξετασμένες αποχωρήσεις μαθητών",
-      "recallWindow": "Ανοιχτό παράθυρο ανάκλησης"
+      "recallWindow": "Ανοιχτό παράθυρο ανάκλησης",
+      "singleSubjectScope": "Single subject: {subject}"
     },
     "reports": {
       "title": "Αναφορές",
@@ -3747,7 +3748,29 @@
     "policyRefresh": "Ανανέωση",
     "emailStatus": "Email: {status}",
     "noticeTargetMissing": "Αυτό το αίτημα δεν βρίσκεται πλέον στην τρέχουσα ουρά. Ελέγξτε τα διατηρημένα αρχεία του προγράμματος ή επικοινωνήστε με τη διαχείριση.",
-    "confirmationExpired": "Αυτή η επιβεβαίωση έληξε. Ανοίξτε την ξανά ή ανανεώστε την για να ελέγξετε εκ νέου."
+    "confirmationExpired": "Αυτή η επιβεβαίωση έληξε. Ανοίξτε την ξανά ή ανανεώστε την για να ελέγξετε εκ νέου.",
+    "applySubjectDrop": "Single-Subject Drop",
+    "dropSubjectAction": "Drop Subject…",
+    "dropSubjectAria": "Drop {subject}",
+    "subjectDropTitle": "Drop {subject}",
+    "subjectDropConsequences": "Only {subject} ends; your other subject stays active. Sessions continue until approved. Once approved, {subject} stays locked for {days} days. After {days} days, you can reopen or change it yourself, which resets your matching priority to then.",
+    "subjectDropPending": "Drop pending review",
+    "subjectDropSubmitted": "Request to drop {subject} submitted.",
+    "droppedSubjectsHeading": "Dropped Subjects",
+    "subjectDroppedBadge": "Dropped",
+    "subjectDropLockedUntil": "Locked until {date}. After cooldown, reopen or change subject (resets priority).",
+    "subjectDropLockedGeneric": "Locked during cooldown. Reopen or change afterward (resets priority).",
+    "subjectDropReopenReady": "Cooldown ended. Reopen this subject or change it in Edit signup answers (resets priority).",
+    "reopenSubjectAction": "Reopen…",
+    "reopenSubjectAria": "Reopen {subject}",
+    "reopenSubjectTitle": "Reopen {subject}",
+    "reopenSubjectConsequences": "Reopening {subject} returns it to matching and resets your queue priority to now (losing original signup priority). Your other active assignment stays unchanged.",
+    "reopenSubjectSubmitted": "{subject} reopened; matching priority reset to now.",
+    "subjectActionSavedRefresh": "Saved, but the page could not refresh. Try refreshing.",
+    "approveSubjectDropConsequences": "Releases only this subject pairing while keeping the tutee’s other subject active. Locks this choice for {days} days; reopening or changing it afterward resets matching priority.",
+    "priorityResetBadge": "Priority reset",
+    "priorityReset": "Matching priority (reopened): {time}",
+    "changeSubjectAction": "Change subject…"
   },
   "approvals": {
     "reviewPermissions": "Οι διαχειριστές και ο Υπεύθυνος εξετάζουν προτάσεις· μόνο ο Υπεύθυνος μπορεί να εκτελέσει ανανέωση περιόδου ή μεταβίβαση ηγεσίας.",
@@ -4098,7 +4121,8 @@
         "INITIAL": "Αρχική αίτηση βοηθού",
         "QUALIFICATION": "Πιστοποίηση πρόσθετου μαθήματος",
         "ROLE": "Δικαίωμα σε επίπεδο ρόλου",
-        "USER": "Δικαίωμα συγκεκριμένου λογαριασμού"
+        "USER": "Δικαίωμα συγκεκριμένου λογαριασμού",
+        "SUBJECT_DROP": "Drop one assigned subject"
       },
       "entities": {
         "Room": "Αίθουσες",
@@ -4950,7 +4974,10 @@
         "tutoringPauseSuppressed": "Παύση τακτικής διδασκαλίας",
         "recipientLabels": "Ετικέτες παραληπτών",
         "restrictToAllowedSlots": "Περιορισμός σε επιλεγμένες θυρίδες",
-        "allowedSlotIds": "Διαθέσιμες χρονικές θυρίδες"
+        "allowedSlotIds": "Διαθέσιμες χρονικές θυρίδες",
+        "priorityAt": "Matching priority time",
+        "reopenEligibleAt": "Reopen eligibility time",
+        "reopenedAt": "Reopened time"
       },
       "enums": {
         "Role": {
@@ -5155,7 +5182,8 @@
         },
         "StudentReviewKind": {
           "STUDENT_ABORT": "Αποχώρηση από ολόκληρο το πρόγραμμα διδασκαλίας",
-          "SCHEDULE_CONFLICT": "Σύγκρουση προγράμματος"
+          "SCHEDULE_CONFLICT": "Σύγκρουση προγράμματος",
+          "SUBJECT_DROP": "Drop one assigned subject"
         },
         "PersonResolutionState": {
           "GROUPED": "Δημιουργήθηκε ομάδα ταυτοτήτων",
@@ -6765,7 +6793,12 @@
     "submittedPreferredName": "Υποβληθέν προτιμώμενο όνομα",
     "submittedAlternativeNames": "Υποβληθέντα άλλα ονόματα",
     "submittedLatinName": "Υποβληθέν όνομα με λατινικούς χαρακτήρες",
-    "submittedConsent": "Υποβληθείσα συναίνεση και υπογραφή"
+    "submittedConsent": "Υποβληθείσα συναίνεση και υπογραφή",
+    "droppedLocked": "This subject was dropped and is locked until {date}. After the cooldown, reopen it from Requests or change it here (resets priority).",
+    "droppedLockedGeneric": "This subject was dropped and is locked during the cooldown period. After the cooldown, reopen or change it (resets priority).",
+    "managedDroppedNote": "This subject is currently dropped and locked for the tutee. Editing here is a last-resort management override.",
+    "droppedEditable": "Cooldown ended. Keep as-is to stay dropped, pick another subject here, or reopen it from Requests (changing or reopening resets matching priority).",
+    "droppedEditPriorityWarning": "Saving changes to a dropped subject unlocks this slot and resets your matching priority to now."
   },
   "signupAppeal": {
     "title": "Έλεγχος επισημασμένου αιτήματος",
@@ -7225,6 +7258,26 @@
       "title": "Η προγραμματισμένη ανανέωση προγράμματος χρειάζεται έλεγχο",
       "body": "Η προγραμματισμένη ανανέωση προγράμματος δεν μπόρεσε να εκτελεστεί. Ελέγξτε τις ρυθμίσεις και προγραμματίστε την ξανά.",
       "action": "Έλεγχος προγράμματος ανανέωσης"
+    },
+    "student_subject_drop_pending": {
+      "title": "Single-Subject Drop Awaiting Review",
+      "body": "A tutee requested to drop one assigned subject while keeping other tutoring.",
+      "action": "Review subject drop"
+    },
+    "student_subject_drop_approved": {
+      "title": "Single-Subject Drop Approved",
+      "body": "A single-subject drop request was approved. Other subjects remain active.",
+      "action": "Review subject drop decision"
+    },
+    "student_subject_drop_declined": {
+      "title": "Single-Subject Drop Declined",
+      "body": "A single-subject drop request was declined. The assignment remains in place.",
+      "action": "Review subject drop decision"
+    },
+    "student_subject_reopened": {
+      "title": "Dropped Subject Reopened for Matching",
+      "body": "A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset.",
+      "action": "Review matching request"
     }
   },
   "requestAppeal": {

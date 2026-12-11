@@ -35,6 +35,7 @@ import {
   signupRequestGroup,
   type RequestTab,
 } from "~/lib/signup-request-groups";
+import { SUBJECT_DROP_COOLDOWN_DAYS } from "~/lib/subject-drop";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
 import { formatWeekday, minToHm } from "~/lib/time";
@@ -72,6 +73,11 @@ type Tutor = {
 };
 type AssignmentEntry =
   | { kind: "assigned"; pairing: Row["pairings"][number] }
+  | {
+      kind: "dropped";
+      subject: Row["subjects"][number];
+      drop: NonNullable<Row["droppedSubjects"]>[number];
+    }
   | { kind: "subject"; subject: Row["subjects"][number]; assigned: boolean };
 /** Review captures the complete write when opened. Background list reads cannot
  * adopt a new expected version, and refresh recovery contains only queries. */
@@ -413,6 +419,9 @@ function StudentRequestBoardView({
       row.pairings.map((pairing) => pairing.subject),
       {
         invalid: row.isInvalid,
+        droppedSubjects: (row.droppedSubjects ?? []).map(
+          (drop) => drop.subjectName,
+        ),
         needsReview:
           needsAppealReview(row) ||
           row.reviews.some((review) => review.state === "PENDING"),
@@ -695,6 +704,7 @@ function StudentRequestBoardView({
                   ...groups[tab].map((row) => ({
                     id: row.id,
                     submittedAt: row.submittedAt,
+                    priorityAt: row.priorityAt,
                     content: (order: number) => (
                       <RequestCard
                         row={row}
@@ -721,7 +731,9 @@ function StudentRequestBoardView({
                       {t(
                         r.kind === "STUDENT_ABORT"
                           ? "applyAbort"
-                          : "scheduleReject",
+                          : r.kind === "SUBJECT_DROP"
+                            ? "applySubjectDrop"
+                            : "scheduleReject",
                       )}
                     </h3>
                     <span className="badge-slate">
@@ -779,11 +791,17 @@ function RequestCard({
   const [editorOpen, setEditorOpen] = useState(false);
   const detailsId = useId();
   const choicesId = useId();
+  const droppedSubjects = row.droppedSubjects ?? [];
   const fulfilled =
     row.state === "OPEN" &&
     row.subjects.length > 0 &&
-    row.subjects.every((subject) =>
-      row.pairings.some((pairing) => pairing.subject === subject.name),
+    row.subjects.every(
+      (subject) =>
+        row.pairings.some((pairing) => pairing.subject === subject.name) ||
+        droppedSubjects.some(
+          (drop) =>
+            drop.subjectId === subject.id || drop.subjectName === subject.name,
+        ),
     );
   const [collapsed, setCollapsed] = useState(fulfilled);
   const [previousFulfilled, setPreviousFulfilled] = useState(fulfilled);
@@ -807,6 +825,13 @@ function RequestCard({
       const pairings = row.pairings.filter(
         (pairing) => pairing.subject === subject.name,
       );
+      const drop = droppedSubjects.find(
+        (entry) =>
+          entry.subjectId === subject.id || entry.subjectName === subject.name,
+      );
+      if (drop && pairings.length === 0) {
+        return [{ kind: "dropped", subject, drop }];
+      }
       return [
         { kind: "subject", subject, assigned: pairings.length > 0 },
         ...pairings.map((pairing) => ({ kind: "assigned" as const, pairing })),
@@ -867,8 +892,21 @@ function RequestCard({
               {row.editedAt && (
                 <span className="badge-slate">{t("edited")}</span>
               )}
+              {row.priorityAt && (
+                <span className="badge-amber">{t("priorityResetBadge")}</span>
+              )}
             </div>
             <div id={detailsId} hidden={collapsed} className="space-y-2">
+              {row.priorityAt && (
+                <p className="text-xs font-medium text-amber-800">
+                  {t("priorityReset", {
+                    time: format.dateTime(new Date(row.priorityAt), {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    }),
+                  })}
+                </p>
+              )}
               <p className="muted text-xs">
                 {t("priority", {
                   time: format.dateTime(new Date(row.submittedAt), {
@@ -970,6 +1008,32 @@ function RequestCard({
                   assigned={entry.assigned}
                   onAttention={revealDetails}
                 />
+              ) : entry.kind === "dropped" ? (
+                <div
+                  key={`dropped:${entry.subject.id}`}
+                  role="group"
+                  aria-label={entry.subject.name}
+                  className="grid min-w-0 items-center gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
+                >
+                  <span className="max-w-full min-w-0 text-sm font-medium wrap-anywhere whitespace-normal">
+                    {entry.subject.name}
+                  </span>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="badge-slate">
+                      {t("subjectDroppedBadge")}
+                    </span>
+                    {entry.drop.reopenEligibleAt && (
+                      <span className="muted text-xs">
+                        {t("subjectDropLockedUntil", {
+                          date: format.dateTime(
+                            new Date(entry.drop.reopenEligibleAt),
+                            { dateStyle: "medium", timeStyle: "short" },
+                          ),
+                        })}
+                      </span>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <AssignedSubject
                   key={`pairing:${entry.pairing.id}`}
@@ -1002,8 +1066,13 @@ function RequestCard({
                     {t(
                       r.kind === "STUDENT_ABORT"
                         ? "applyAbort"
-                        : "scheduleReject",
-                    )}{" "}
+                        : r.kind === "SUBJECT_DROP"
+                          ? "applySubjectDrop"
+                          : "scheduleReject",
+                    )}
+                    {r.kind === "SUBJECT_DROP" && r.subjectName
+                      ? ` (${r.subjectName})`
+                      : ""}{" "}
                     · {t(`reviewState.${r.state}`)}
                     <p className="muted">{r.reason}</p>
                   </li>
@@ -1337,7 +1406,10 @@ function ReviewCard({
   review,
 }: {
   row: Pick<Row, "name">;
-  review: Row["reviews"][number];
+  review: Omit<
+    Row["reviews"][number],
+    "subjectId" | "subjectName" | "reopenEligibleAt" | "reopenedAt"
+  > & { subjectName?: string | null };
 }) {
   const t = useTranslations("workflow");
   const utils = api.useUtils();
@@ -1360,7 +1432,13 @@ function ReviewCard({
         <span className="badge-amber">{t("needsReview")}</span>
         <h3 className="mt-2 font-semibold">
           {row.name} ·{" "}
-          {t(review.kind === "STUDENT_ABORT" ? "applyAbort" : "scheduleReject")}
+          {t(
+            review.kind === "STUDENT_ABORT"
+              ? "applyAbort"
+              : review.kind === "SUBJECT_DROP"
+                ? "applySubjectDrop"
+                : "scheduleReject",
+          )}
         </h3>
         {review.assignment && (
           <p className="muted mt-2 text-sm">
@@ -1387,13 +1465,17 @@ function ReviewCard({
           action={decision ? "APPROVE" : "DENY"}
           target={review.id}
           title={t(decision ? "approve" : "deny")}
-          message={`${row.name}${review.assignment ? ` · ${review.assignment.subject} · ${review.assignment.tutor.englishName}` : ""}\n\n${t(
+          message={`${row.name}${review.assignment ? ` · ${review.assignment.subject} · ${review.assignment.tutor.englishName}` : review.subjectName ? ` · ${review.subjectName}` : ""}\n\n${
             !decision
-              ? "denyConsequences"
+              ? t("denyConsequences")
               : review.kind === "STUDENT_ABORT"
-                ? "approveAbortConsequences"
-                : "approveScheduleConsequences",
-          )}`}
+                ? t("approveAbortConsequences")
+                : review.kind === "SUBJECT_DROP"
+                  ? t("approveSubjectDropConsequences", {
+                      days: SUBJECT_DROP_COOLDOWN_DAYS,
+                    })
+                  : t("approveScheduleConsequences")
+          }`}
           busy={resolve.isPending}
           error={resolve.error?.message}
           onCancel={() => setDecision(null)}
