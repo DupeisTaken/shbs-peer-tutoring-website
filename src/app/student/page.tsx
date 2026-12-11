@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { pageMetadata } from "~/server/branding-metadata";
 import { auth } from "~/server/auth";
 import { randomUUID } from "node:crypto";
-import { portalAccess } from "~/lib/portal-access";
+import { accountPortalAccess } from "~/server/portal-access";
 import Link from "next/link";
 import { DepartureBanner } from "~/app/_components/school-departure";
 import { getTranslations } from "next-intl/server";
@@ -44,9 +44,10 @@ export default async function StudentPage({
   if (params.view === "messages") {
     redirect(session?.role ? messageDestination(session.role) : "/messages");
   }
-  const [t, signup, intake, workflows] = await Promise.all([
+  const [t, signup, access, intake, workflows] = await Promise.all([
     getTranslations("tuteePortal"),
     getTranslations("public.signup"),
+    session?.user ? accountPortalAccess(session.user.id) : Promise.resolve(null),
     // A read snapshot binds the displayed period and restriction without taking
     // the exclusive period barrier used by signup and refresh writers.
     inTransaction(
@@ -67,10 +68,6 @@ export default async function StudentPage({
                     role: true,
                     tutorId: true,
                     tutorAccessRevoked: true,
-                    suspendedAt: true,
-                    mergedIntoId: true,
-                    recoveryVoidedAt: true,
-                    schoolDeparture: true,
                   },
                 })
               : Promise.resolve(null),
@@ -114,7 +111,6 @@ export default async function StudentPage({
     : canViewTutorSupport
       ? "/student-support"
       : "/student?view=attendance";
-  const access = liveAccount ? portalAccess(liveAccount) : null;
   const view = resolveTuteeView(params.view);
   const viewScope = currentPeriod?.termId ?? "no-period";
   const period = currentPeriod
