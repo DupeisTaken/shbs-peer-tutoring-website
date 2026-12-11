@@ -101,24 +101,27 @@ function mount(locale: "en" | "zh" = "en") {
   const panel = document.querySelector<HTMLElement>("#add-tutee-form")!;
   const form = panel.querySelector("form")!;
   const first = panel.querySelector<HTMLInputElement>('[name="firstName"]')!;
+  const reason = panel.querySelector<HTMLTextAreaElement>('[name="reason"]')!;
   const footer = panel.querySelector<HTMLButtonElement>(
     'button[type="button"]',
   )!;
   const submit = panel.querySelector<HTMLButtonElement>(
     'button:not([type="button"])',
   )!;
-  return { messages, trigger, panel, form, first, footer, submit };
+  return { messages, trigger, panel, form, first, reason, footer, submit };
 }
 
 it.each(["en", "zh"] as const)(
   "confirms only new saves across repeated drafts and both hide actions (%s)",
   async (locale) => {
     mocks.create.mockResolvedValue({ id: "saved" });
-    const { messages, trigger, panel, first, footer, submit } = mount(locale);
+    const { messages, trigger, panel, first, reason, footer, submit } =
+      mount(locale);
     for (const hide of [footer, trigger]) {
       fireEvent.click(trigger);
       acknowledgeCreation(messages);
       fireEvent.change(first, { target: { value: "Saved" } });
+      fireEvent.change(reason, { target: { value: "Verified manual entry" } });
       fireEvent.click(submit);
       await waitFor(() =>
         expect(
@@ -132,6 +135,7 @@ it.each(["en", "zh"] as const)(
       fireEvent.click(trigger);
       acknowledgeCreation(messages);
       expect(first.value).toBe("");
+      expect(reason.value).toBe("");
       expect(screen.queryByText(messages.admin.tutees.addSaved)).toBeNull();
       fireEvent.change(first, { target: { value: "Unsaved" } });
       fireEvent.click(hide);
@@ -151,10 +155,11 @@ it("freezes every draft control, blocks hiding and duplicate submission, then re
   const invalidation = deferred();
   mocks.create.mockReturnValue(request.promise);
   mocks.invalidate.mockReturnValue(invalidation.promise);
-  const { messages, trigger, panel, form, first, footer } = mount();
+  const { messages, trigger, panel, form, first, reason, footer } = mount();
   fireEvent.click(trigger);
   acknowledgeCreation(messages);
   fireEvent.change(first, { target: { value: "Snapshot" } });
+  fireEvent.change(reason, { target: { value: "Manual intake exception" } });
   // Dispatch in one batch: the guard must work before isPending renders.
   act(() => {
     fireEvent.submit(form);
@@ -167,8 +172,9 @@ it("freezes every draft control, blocks hiding and duplicate submission, then re
   expect(mocks.create).toHaveBeenCalledTimes(1);
   expect(mocks.create.mock.calls[0]![0]).toMatchObject({
     firstName: "Snapshot",
+    reason: "Manual intake exception",
   });
-  for (const control of panel.querySelectorAll("input, select, button"))
+  for (const control of panel.querySelectorAll("input, select, textarea, button"))
     expect(control.matches(":disabled")).toBe(true);
   expect(trigger.disabled).toBe(true);
   fireEvent.submit(form);
@@ -192,7 +198,7 @@ it("retains all failed fields and errors through hiding, allows corrections, and
   mocks.create
     .mockReturnValueOnce(request.promise)
     .mockResolvedValue({ id: "retry" });
-  const { messages, trigger, panel, first, submit, footer } = mount();
+  const { messages, trigger, panel, first, reason, submit, footer } = mount();
   fireEvent.click(trigger);
   acknowledgeCreation(messages);
   const names = ["Original", "Learner", "Nickname", "示例"];
@@ -205,6 +211,7 @@ it("retains all failed fields and errors through hiding, allows corrections, and
   selects.forEach((select, index) =>
     fireEvent.change(select, { target: { value: choices[index] } }),
   );
+  fireEvent.change(reason, { target: { value: "Offline paper signup" } });
   fireEvent.click(submit);
   await waitFor(() => expect(trigger.disabled).toBe(true));
   await act(async () => request.reject(new Error("Save failed; retry")));
@@ -238,20 +245,24 @@ it("retains all failed fields and errors through hiding, allows corrections, and
     gradeLevel: "9",
     firstChoiceId: "math",
     secondChoiceId: "english",
+    reason: "Offline paper signup",
   });
   expect(document.activeElement).toBe(trigger);
 });
 
 it("retains native required validation and permits a first-name-only submission", async () => {
   mocks.create.mockResolvedValue({ id: "minimal" });
-  const { messages, trigger, form, first, submit } = mount();
+  const { messages, trigger, form, first, reason, submit } = mount();
   fireEvent.click(trigger);
   acknowledgeCreation(messages);
   expect(first.required).toBe(true);
+  expect(reason.required).toBe(true);
   expect(form.checkValidity()).toBe(false);
   fireEvent.click(submit);
   expect(mocks.create).not.toHaveBeenCalled();
   fireEvent.change(first, { target: { value: "Minimal" } });
+  expect(form.checkValidity()).toBe(false);
+  fireEvent.change(reason, { target: { value: "Student lacked email access" } });
   expect(form.checkValidity()).toBe(true);
   fireEvent.click(submit);
   await waitFor(() =>
@@ -262,6 +273,7 @@ it("retains native required validation and permits a first-name-only submission"
     gradeLevel: undefined,
     firstChoiceId: undefined,
     secondChoiceId: undefined,
+    reason: "Student lacked email access",
   });
 });
 

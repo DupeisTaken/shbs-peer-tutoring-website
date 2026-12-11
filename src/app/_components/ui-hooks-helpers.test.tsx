@@ -20,6 +20,7 @@ import {
   LandingSections,
   type LandingSectionItem,
 } from "./landing-sections";
+import { ServerMarkdown } from "./server-markdown";
 
 afterEach(() => {
   cleanup();
@@ -297,11 +298,20 @@ describe("useHistoryReadDenial", () => {
 
 describe("LandingSections", () => {
   it("toggles inline accordions, links PAGE sections, shows draft badges, and resolves signedInLinks", () => {
+    const signedInLinks = {
+      byPath: {
+        "/tutee": { href: "/student", label: "Enter Tutee Page" },
+      },
+    };
     const sections: LandingSectionItem[] = [
       {
         id: "open-inline",
         title: "Welcome",
-        body: "Visit [Sign Up](/tutee) for tutoring.",
+        bodyNode: (
+          <ServerMarkdown signedInLinks={signedInLinks}>
+            {"Visit [Sign Up](/tutee) for tutoring."}
+          </ServerMarkdown>
+        ),
         openByDefault: true,
         mode: "INLINE",
         slug: null,
@@ -310,7 +320,11 @@ describe("LandingSections", () => {
       {
         id: "closed-inline",
         title: "FAQ",
-        body: "Answer details here.",
+        bodyNode: (
+          <ServerMarkdown signedInLinks={signedInLinks}>
+            {"Answer details here."}
+          </ServerMarkdown>
+        ),
         openByDefault: false,
         mode: "INLINE",
         slug: null,
@@ -318,7 +332,6 @@ describe("LandingSections", () => {
       {
         id: "detail-page",
         title: "Program Guide",
-        body: "Ignored inline body",
         openByDefault: false,
         mode: "PAGE",
         slug: "program-guide",
@@ -328,14 +341,7 @@ describe("LandingSections", () => {
 
     render(
       <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
-        <LandingSections
-          sections={sections}
-          signedInLinks={{
-            byPath: {
-              "/tutee": { href: "/student", label: "Enter Tutee Page" },
-            },
-          }}
-        />
+        <LandingSections sections={sections} />
       </NextIntlClientProvider>,
     );
 

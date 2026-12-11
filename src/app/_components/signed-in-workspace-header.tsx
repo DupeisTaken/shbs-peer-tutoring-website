@@ -3,6 +3,7 @@ import { getTranslations } from "next-intl/server";
 import type { Session } from "next-auth";
 
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import {
@@ -184,13 +185,13 @@ export async function getSignedInWorkspaceHeader({
   if (!activeSession?.user?.id) return null;
   if (typeof db?.user?.findUnique !== "function") return null;
 
-  const me = await db.user.findUnique({
-    where: { id: activeSession.user.id },
-    select: SIGNED_IN_HEADER_ACCOUNT_SELECT,
-  });
+  const [me, t, features] = await Promise.all([
+    getRequestUser(activeSession.user.id),
+    getTranslations(),
+    getFeatures(db),
+  ]);
   if (!me || me.suspendedAt || me.mergedIntoId) return null;
 
-  const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
   return renderSignedInWorkspaceHeader({
     account: me,
     crewEnabled: features.CREW,
@@ -223,13 +224,13 @@ export async function getSignedInLandingLinks({
   if (!activeSession?.user?.id) return undefined;
   if (typeof db?.user?.findUnique !== "function") return undefined;
 
-  const me = await db.user.findUnique({
-    where: { id: activeSession.user.id },
-    select: SIGNED_IN_HEADER_ACCOUNT_SELECT,
-  });
+  const [me, t, features] = await Promise.all([
+    getRequestUser(activeSession.user.id),
+    getTranslations(),
+    getFeatures(db),
+  ]);
   if (!me || me.suspendedAt || me.mergedIntoId) return undefined;
 
-  const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
   return resolveSignedInLandingLinks({
     account: me,
     crewEnabled: features.CREW,

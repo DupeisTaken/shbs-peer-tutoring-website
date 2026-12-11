@@ -1,17 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { ProfileCompletionGate } from "./profile-completion-gate";
-import { StudentPolicyGate } from "./student-policy-gate";
+import dynamic from "next/dynamic";
+
+const DynamicSignedInGates = dynamic(
+  () => import("./signed-in-gates-inner").then((m) => m.SignedInGatesInner),
+  { ssr: false },
+);
 
 /** Coordinates global signed-in gates so policy review and required profile
- * completion never open competing top-level dialogs simultaneously. */
-export function SignedInGates() {
-  const [policyBlocking, setPolicyBlocking] = useState(true);
-  return (
-    <>
-      <StudentPolicyGate onBlockingChange={setPolicyBlocking} />
-      <ProfileCompletionGate deferred={policyBlocking} />
-    </>
-  );
+ * completion never open competing top-level dialogs simultaneously.
+ * Dynamically code-split so anonymous/initial routes never download `zod`,
+ * `react-markdown`, `AcademicPanel`, or gate dialogs. */
+export function SignedInGates({ identity }: { identity?: string }) {
+  return <DynamicSignedInGates identity={identity} />;
 }

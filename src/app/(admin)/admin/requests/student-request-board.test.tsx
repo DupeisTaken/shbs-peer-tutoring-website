@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   ready: true,
   accountId: "head",
 }));
+import type { ReactNode } from "react";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 
@@ -34,12 +35,16 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
     action,
     target,
     title,
+    children,
+    canConfirm = true,
     onConfirm,
     onCancel,
   }: {
     action: string;
     target: string;
     title: string;
+    children?: ReactNode;
+    canConfirm?: boolean;
     onConfirm: (ticket: string) => unknown;
     onCancel: () => void;
   }) => (
@@ -49,7 +54,9 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
       data-action={action}
       data-target={target}
     >
+      {children}
       <button
+        disabled={!canConfirm}
         onClick={() =>
           void Promise.resolve(onConfirm("fresh-ticket")).catch(() => undefined)
         }
@@ -139,6 +146,9 @@ it("captures assignment version when review opens instead of adopting background
   expect(screen.getByRole("dialog").getAttribute("data-target")).toBe(
     "survey:pairing",
   );
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Schedule conflict cannot be resolved normally" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   await waitFor(() => expect(mocks.unassign).toHaveBeenCalledOnce());
   expect(mocks.unassign.mock.calls[0]?.[0]).toMatchObject({
@@ -146,6 +156,7 @@ it("captures assignment version when review opens instead of adopting background
     pairingId: "pairing",
     expectedVersion: 2,
     signedTicket: "fresh-ticket",
+    reason: "Schedule conflict cannot be resolved normally",
   });
 });
 
@@ -183,6 +194,9 @@ it.each([
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(mocks.unassign).not.toHaveBeenCalled();
     fireEvent.click(trigger);
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Verified release reason" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(mocks.unassign).toHaveBeenCalledOnce());
     expect(mocks.unassign.mock.calls[0]?.[0]).toMatchObject({
@@ -190,6 +204,7 @@ it.each([
       pairingId,
       expectedVersion: 2,
       signedTicket: "fresh-ticket",
+      reason: "Verified release reason",
     });
   },
 );
@@ -204,6 +219,9 @@ it("recovers a saved assignment release with reads only after synchronization fa
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "unassign" }));
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Release override reason" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
   await screen.findByText("savedRefresh");
   expect(screen.queryByRole("dialog")).toBeNull();

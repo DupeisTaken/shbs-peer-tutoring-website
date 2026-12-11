@@ -275,7 +275,7 @@ function IdentityCorrectionEditor({
   return (
     <>
       {!open && (accepted !== null || Boolean(refreshError)) && <div className="space-y-3">{feedback}{needsRefresh && <Button disabled={reloading} onClick={() => void refresh(true)}>{t("retryRead")}</Button>}</div>}
-      {open && <ProfileDialog title={t("dialogTitle")} onClose={onClose} pending={writing}>
+      {open && <ProfileDialog title={t("dialogTitle")} tone="warning" onClose={onClose} pending={writing}>
         <CorrectionForm busy={writing} formRef={formRef} submit={() => void submit()}>
           <p className="muted text-sm">{t("editHelp")}</p>
           {feedback}

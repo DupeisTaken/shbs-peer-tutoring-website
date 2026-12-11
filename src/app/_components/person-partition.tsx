@@ -178,7 +178,7 @@ export function PersonPartition({ personId, sources: initialSources, unavailable
       </li>)}</ul>
     </section>;
   }
-  return <div className="space-y-4">
+  return <div className="warning-surface space-y-4 rounded-lg border p-4">
     <p className="text-sm">{t("intro")}</p>
     {operationId && <p className="muted text-xs break-all">{common("operationReference", { id: operationId })}</p>}
     {receipt && <InlineNotice tone="success" announcement="status">

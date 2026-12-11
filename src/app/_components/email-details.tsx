@@ -145,7 +145,7 @@ export function EmailContent({
         </Button>
         {!contactOnly && canSendSetup && userId && !verifiedAt && (
           <Button
-            variant="primary"
+            variant="secondary"
             disabled={busy}
             onClick={() => verify.mutate({ userId })}
           >

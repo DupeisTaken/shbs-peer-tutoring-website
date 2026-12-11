@@ -2,6 +2,7 @@ import "server-only";
 
 import { helpAccess } from "~/lib/help/access";
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 
@@ -11,21 +12,7 @@ export async function getHelpAccess() {
   const session = await auth();
   if (!session?.user) return helpAccess(null);
   const [account, features] = await Promise.all([
-    db.user.findUnique({
-      where: { id: session.user.id },
-      select: {
-        role: true,
-        suspendedAt: true,
-        mergedIntoId: true,
-        recoveryVoidedAt: true,
-        historyAccessRevision: true,
-        tutorAccessRevoked: true,
-        tutor: { select: { status: true } },
-        crewStatus: true,
-        canTranslate: true,
-        schoolDeparture: true,
-      },
-    }),
+    getRequestUser(session.user.id),
     getFeatures(db),
   ]);
   return helpAccess(account, features.CREW, session.historyAccessRevision ?? 0);

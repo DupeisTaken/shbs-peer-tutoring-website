@@ -167,15 +167,22 @@ owning feature.
 
 Use the semantic amber `.warning-surface` border frame (`border-amber-200` on
 the standard white `.card` surface, independent of the active accent and
-without changing inner layout or background fill) around destructive or
-high-consequence action cards (such as Program Refresh, account combination,
-record imports, and participant opt-out/withdrawal cards) and around
-confirmation/assignment dialogs (`Modal` with `tone="warning"`, destructive
-`useActionReview` / `useDialog`, `CreationRiskDialog`, `AccountDeletion`,
-`TimedActionDialog` for non-policy actions including tutee-request assignment,
-and `AssignmentConfirmation` warning states), where `dialog.warning-surface`
-adds a soft warm amber outer halo over the darkened backdrop. Keep request list
-cards, read-only views, and ordinary non-destructive primary reviews neutral.
+without changing inner layout or background fill) around **all last-resort
+admin interventions** and high-consequence action cards (such as Program
+Refresh, account combination, record imports, manual participant/pairing/code
+creation, direct participant profile/signup/attendance/patrol/hour overrides,
+message supervision, recovery apply panels, and participant opt-out/withdrawal
+cards) and around intervention/confirmation dialogs (`Modal` / `ProfileDialog`
+with `tone="warning"`, destructive or last-resort `useActionReview` / `useDialog`,
+`CreationRiskDialog`, `AccountDeletion`, `TimedActionDialog` for last-resort
+interventions and withdrawals, and `AssignmentConfirmation` warning states),
+where `dialog.warning-surface` adds a soft warm amber outer halo over the
+darkened backdrop. Keep **program settings** (configuration panels, calendars,
+policies, forms, content) and **routine manual assignments** (standard
+`/admin/requests` matching without qualification/workload mismatch), as well as
+request list cards, read-only views, and ordinary non-destructive reviews,
+visually neutral; demote last-resort creation/override triggers from primary
+accent to secondary styling.
 
 ## Room and participant composition
 
@@ -387,10 +394,12 @@ email callers declare `presentation.codePurpose` and provide matching single-lan
 plaintext instructions. Select maintained English/Chinese copy before composition;
 never split assembled bilingual prose or remove characters heuristically. New invitations mix letters and numbers in five characters;
 emailed challenges contain four digits, preserving leading zeros. Keep the legacy
-single wide site input, gray `XXXXX`/`XXXX` placeholders and neutral text/borders;
-change only the box background to green for invitations or blue for verification.
-Display labels use neutral `slate-600` text to meet normal-text contrast on both
-purpose backgrounds; retain the same readable label treatment for each purpose.
+single wide site input, sans-serif typography, and `XXXXX`/`XXXX` placeholders,
+pairing each purpose surface with hue-matched tokens (`--code-background`,
+`--code-border`, `--code-placeholder`, `--code-label`, `--code-ink`) — green for
+invitations and blue for verification — while preserving shared focus, invalid
+and forced-colors treatments. Placeholders stay ≥ 3:1 at 24 px and display
+labels/ink stay ≥ 4.5:1 on both purpose surfaces.
 Email keeps the legacy single code panel's layout, typography and border, with dark
 green (`#18342C`) or blue (`#172F49`) backgrounds and no added label/guidance wrapper.
 Never infer authorization from presentation metadata. See

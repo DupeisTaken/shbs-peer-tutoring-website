@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => {
           id: string;
           expectedUpdatedAt: Date;
           clientKey: string;
+          reason?: string;
         }) => Promise<unknown>
       >(),
     read: vi.fn<() => Promise<void>>(),
@@ -121,8 +122,11 @@ function example(props: Parameters<typeof Entry>[0] = {}, locale = "en") {
     </NextIntlClientProvider>
   );
 }
+let now = 100;
 beforeEach(() => {
   vi.resetAllMocks();
+  now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
   mocks.account = {
     data: { id: "staff-1", role: "HEAD" },
     error: null,
@@ -133,13 +137,29 @@ beforeEach(() => {
   mocks.read.mockResolvedValue(undefined);
   mocks.workloads.mockResolvedValue(undefined);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 const open = () =>
   fireEvent.click(screen.getByRole("button", { name: "Review decline" }));
-const confirm = () =>
+const readyReview = (reason = "Verified legacy decline reason") => {
+  const dialog = screen.getByRole("dialog");
+  const textbox = within(dialog).queryByRole<HTMLTextAreaElement>("textbox");
+  if (textbox && !textbox.value) {
+    fireEvent.change(textbox, { target: { value: reason } });
+  }
+  act(() => {
+    now += 3_000;
+    fireEvent.focus(window);
+  });
+};
+const confirm = () => {
+  readyReview();
   fireEvent.click(
     screen.getByRole("button", { name: en.legacySignupDecline.confirm }),
   );
+};
 
 it.each(
   (["en", "zh"] as const).flatMap((locale) =>
@@ -315,6 +335,7 @@ it("shows a queued management proposal without claiming a decline was applied", 
   mocks.commit.mockRejectedValue({ data: { approvalId: "proposal-1" } });
   render(example());
   open();
+  readyReview();
   fireEvent.click(
     screen.getByRole("button", { name: en.legacySignupDecline.requestConfirm }),
   );
@@ -346,6 +367,7 @@ it.each([
     opener.focus();
     fireEvent.click(opener);
     const dialog = screen.getByRole("dialog");
+    readyReview();
     const confirmButton = within(dialog).getByRole("button", {
       name: catalog.legacySignupDecline.confirm,
     });
@@ -388,7 +410,7 @@ it.each([
       catalog.legacySignupDecline.publishedSessionRecords,
     );
     expect(mocks.commit).toHaveBeenCalledTimes(2);
-    expect(mocks.commit.mock.calls[1]?.[0]).toBe(captured);
+    expect(mocks.commit.mock.calls[1]?.[0]).toEqual(captured);
     fireEvent.click(
       within(dialog).getByRole("button", { name: catalog.actionReview.cancel }),
     );
@@ -423,6 +445,7 @@ it.each([
     mocks.commit.mockRejectedValueOnce(new Error(message));
     render(example({}, locale));
     open();
+    readyReview();
     fireEvent.click(
       screen.getByRole("button", { name: catalog.legacySignupDecline.confirm }),
     );
@@ -585,6 +608,7 @@ it.each([
           .getByRole("button", { name: copy.actorRetry })
           .matches(":disabled"),
       ).toBe(true);
+      readyReview();
       fireEvent.click(
         within(dialog).getByRole("button", { name: copy.requestConfirm }),
       );
@@ -637,6 +661,7 @@ it.each([
         id: "source",
         expectedUpdatedAt: version,
         clientKey,
+        reason: "Verified legacy decline reason",
       });
       mocks.commit.mockRejectedValueOnce({
         data: { approvalId: "recovered-original-intent" },
@@ -647,7 +672,7 @@ it.each([
       await within(dialog).findByText(catalog.actionReview.queued);
       expect(screen.getByRole("dialog")).toBe(dialog);
       expect(mocks.commit).toHaveBeenCalledTimes(2);
-      expect(mocks.commit.mock.calls[1]?.[0]).toBe(captured);
+      expect(mocks.commit.mock.calls[1]?.[0]).toEqual(captured);
       expect(uuid).toHaveBeenCalledOnce();
       expect(mocks.read).not.toHaveBeenCalled();
     } finally {
@@ -683,6 +708,7 @@ it.each([
     );
     await within(dialog).findByText(copy.actorDenied);
     expect(mocks.accountRead).toHaveBeenCalledOnce();
+    readyReview();
     fireEvent.click(
       within(dialog).getByRole("button", { name: copy.requestConfirm }),
     );
@@ -737,6 +763,7 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"] as const)(
       mocks.account = next;
       view.rerender(example());
       expect(screen.getByRole("dialog")).toBe(dialog);
+      readyReview();
       fireEvent.click(within(dialog).getByRole("button", { name: label }));
       await within(dialog).findByText(en.legacySignupDecline.actorUnavailable);
       expect(mocks.commit).not.toHaveBeenCalled();
@@ -773,6 +800,7 @@ it.each([
     const dialog = screen.getByRole("dialog");
     mocks.account.data = changed;
     view.rerender(example());
+    readyReview();
     fireEvent.click(
       within(dialog).getByRole("button", {
         name: en.legacySignupDecline.requestConfirm,
@@ -794,6 +822,7 @@ it.each([
       within(dialog).getByRole("button", { name: en.actionReview.cancel }),
     );
     open();
+    readyReview();
     mocks.commit.mockRejectedValueOnce({
       data: { approvalId: "fresh-proposal" },
     });
@@ -812,6 +841,7 @@ it("retains a Coordinator's captured target, version and client key after an ord
   mocks.commit.mockRejectedValueOnce(new Error("Version conflict"));
   const view = render(example());
   open();
+  readyReview();
   fireEvent.click(
     screen.getByRole("button", { name: en.legacySignupDecline.requestConfirm }),
   );
@@ -827,7 +857,7 @@ it("retains a Coordinator's captured target, version and client key after an ord
     screen.getByRole("button", { name: en.legacySignupDecline.requestConfirm }),
   );
   await screen.findByText(en.actionReview.queued);
-  expect(mocks.commit.mock.calls[1]?.[0]).toBe(captured);
+  expect(mocks.commit.mock.calls[1]?.[0]).toEqual(captured);
   expect(mocks.read).not.toHaveBeenCalled();
 });
 

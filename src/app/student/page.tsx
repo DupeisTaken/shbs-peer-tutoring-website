@@ -13,6 +13,7 @@ import { LegacyContinuation } from "./legacy-continuation";
 import { TuteeNavigation } from "./navigation";
 import { StudentWorkspace } from "./student-workspace";
 import { TuteeOverview } from "./tutee-overview";
+import { TuteeScheduleAvailability } from "./tutee-availability-editor";
 import { resolveTuteeView } from "./views";
 import { db } from "~/server/db";
 import { getActivePeriodOrNull } from "~/server/period";
@@ -44,30 +45,34 @@ export default async function StudentPage({
   if (params.view === "messages") {
     redirect(session?.role ? messageDestination(session.role) : "/messages");
   }
-  const [t, signup, intake, workflows] = await Promise.all([
+  const [t, signup, access, intake, workflows] = await Promise.all([
     getTranslations("tuteePortal"),
     getTranslations("public.signup"),
+    session?.user ? accountPortalAccess(session.user.id) : Promise.resolve(null),
     // A read snapshot binds the displayed period and restriction without taking
     // the exclusive period barrier used by signup and refresh writers.
     inTransaction(
       db,
       async (tx) => {
-        const currentPeriod = await getActivePeriodOrNull(tx);
-        const features = await getFeatures(tx);
-        const studentSettings = await tx.studentSettings.findUnique({
-          where: { id: "program" },
-          select: { shareFeedbackWithTutors: true },
-        });
-        const liveAccount = session?.user
-          ? await tx.user.findUnique({
-              where: { id: session.user.id },
-              select: {
-                role: true,
-                tutorId: true,
-                tutorAccessRevoked: true,
-              },
-            })
-          : null;
+        const [currentPeriod, features, studentSettings, liveAccount] =
+          await Promise.all([
+            getActivePeriodOrNull(tx),
+            getFeatures(tx),
+            tx.studentSettings.findUnique({
+              where: { id: "program" },
+              select: { shareFeedbackWithTutors: true },
+            }),
+            session?.user
+              ? tx.user.findUnique({
+                  where: { id: session.user.id },
+                  select: {
+                    role: true,
+                    tutorId: true,
+                    tutorAccessRevoked: true,
+                  },
+                })
+              : Promise.resolve(null),
+          ]);
         const restriction = session?.user
           ? await readStudentSignupRestriction(
               tx,
@@ -107,9 +112,6 @@ export default async function StudentPage({
     : canViewTutorSupport
       ? "/student-support"
       : "/student?view=attendance";
-  const access = session?.user
-    ? await accountPortalAccess(session.user.id)
-    : null;
   const view = resolveTuteeView(params.view);
   const viewScope = currentPeriod?.termId ?? "no-period";
   const period = currentPeriod
@@ -190,6 +192,7 @@ export default async function StudentPage({
         {(view === "schedule" || view === "attendance" || view === "support") && (
           <StudentPortal key={view} view={view} viewScope={viewScope} />
         )}
+        {view === "schedule" && <TuteeScheduleAvailability />}
       </div>
     </StudentSignupRestrictionProvider>
   );

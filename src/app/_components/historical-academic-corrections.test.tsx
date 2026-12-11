@@ -22,6 +22,7 @@ import {
   historicalCorrectionCsv,
   type HistoricalCorrectionInput,
 } from "~/lib/historical-academics";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
@@ -92,7 +93,16 @@ function mount(coordinator = false, locale = "en") {
     </NextIntlClientProvider>,
   );
 }
+let clockNow = 0;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
   };
@@ -122,6 +132,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.restoreAllMocks();
 });
 function edit() {
   fireEvent.click(
@@ -210,6 +221,12 @@ it("previews exact drafts, retains them on close and requires acknowledgement be
   expect(mocks.apply).not.toHaveBeenCalled();
   const reopened = await preview();
   fireEvent.click(within(reopened).getByRole("checkbox"));
+  expect(
+    within(reopened).getByRole<HTMLButtonElement>("button", {
+      name: "Apply entire batch",
+    }).disabled,
+  ).toBe(true);
+  finishReviewDelay();
   fireEvent.click(
     within(reopened).getByRole("button", { name: "Apply entire batch" }),
   );
@@ -262,6 +279,7 @@ it("retains drafts on queued approval and failed saves, and reports refresh fail
   let dialog = await preview();
   mocks.apply.mockRejectedValueOnce({ data: { approvalId: "request-1" } });
   fireEvent.click(within(dialog).getByRole("checkbox"));
+  finishReviewDelay();
   fireEvent.click(
     within(dialog).getByRole("button", {
       name: "Submit entire batch for approval",
@@ -277,6 +295,7 @@ it("retains drafts on queued approval and failed saves, and reports refresh fail
   dialog = await preview();
   mocks.apply.mockRejectedValueOnce(new Error("HISTORICAL_STALE"));
   fireEvent.click(within(dialog).getByRole("checkbox"));
+  finishReviewDelay();
   fireEvent.click(
     within(dialog).getByRole("button", {
       name: "Submit entire batch for approval",
@@ -341,6 +360,7 @@ it("guards pending dialog dismissal and renders the Chinese workflow", async () 
   edit();
   const dialog = await preview();
   fireEvent.click(within(dialog).getByRole("checkbox"));
+  finishReviewDelay();
   let finish!: (value: { count: number }) => void;
   mocks.apply.mockImplementationOnce(
     () =>
@@ -401,6 +421,7 @@ it("preserves separate website edits when a CSV batch is saved", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Preview CSV" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("checkbox"));
+  finishReviewDelay();
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Apply entire batch" }),
   );
@@ -436,6 +457,7 @@ it("preserves a separate CSV draft when website corrections are saved", async ()
   expect(screen.getByText("corrections.csv")).toBeTruthy();
   const dialog = await preview();
   fireEvent.click(within(dialog).getByRole("checkbox"));
+  finishReviewDelay();
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Apply entire batch" }),
   );
@@ -466,6 +488,7 @@ function deferred<T>() {
 async function applyPreview() {
   const dialog = await preview();
   fireEvent.click(within(dialog).getByRole("checkbox"));
+  finishReviewDelay();
   return within(dialog).getByRole<HTMLButtonElement>("button", {
     name: "Apply entire batch",
   });

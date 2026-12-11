@@ -50,7 +50,7 @@ const managementReviewEvents = new Set<NotificationEvent>([
   "account_appeal_requested", "tutor_application_pending", "crew_application_pending", "qualification_requested",
   "request_invalidity_appeal_pending", "attendance_cards_pending", "translation_review_pending",
   "tutor_optout_requested", "tutor_reentry_requested", "crew_optout_requested", "crew_reentry_requested",
-  "tutee_card_appeal", "tutee_optout_requested", "student_withdrawal_pending", "student_schedule_review_pending",
+  "tutee_card_appeal", "tutee_optout_requested", "student_withdrawal_pending", "student_subject_drop_pending", "student_schedule_review_pending",
 ]);
 
 export async function managementNotificationRecipients(client: TransactionDb, event?: NotificationEvent, opts?: ManagementNotificationOptions) {

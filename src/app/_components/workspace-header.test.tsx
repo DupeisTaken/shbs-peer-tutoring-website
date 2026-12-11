@@ -23,8 +23,8 @@ vi.mock("./theme-switcher", () => ({
     <button data-compact={compactAtDesktop}>Theme</button>
   ),
 }));
-vi.mock("./notification-bell", () => ({
-  NotificationBell: () => <button>Notifications</button>,
+vi.mock("./lazy-notification-bell", () => ({
+  LazyNotificationBell: () => <button>Notifications</button>,
 }));
 
 afterEach(cleanup);

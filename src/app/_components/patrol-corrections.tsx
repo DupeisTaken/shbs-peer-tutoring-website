@@ -23,6 +23,9 @@ import {
   type SessionAccessQuery,
 } from "./session-view-state";
 import { Button } from "./ui/button";
+import { CreationRiskDialog } from "./creation-risk-dialog";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import {
   useFormatter,
   useLocale,
@@ -248,6 +251,8 @@ function PatrolEditor({
   const localTime = (date: Date) => programDateTimeInput(date, draftZone);
   const [inputError, setInputError] = useState("");
   const [open, setOpen] = useState(false);
+  const [riskAcknowledged, setRiskAcknowledged] = useState(false);
+  const delayReadyRef = useRef<() => boolean>(() => false);
   const accepted = owner.accepted.get(row.id);
   const [readFailed, setReadFailed] = useState(
     owner.accepted.get(row.id) === "saved",
@@ -256,7 +261,9 @@ function PatrolEditor({
   const ownBusy = owner.lease?.id === row.id;
   const utils = api.useUtils();
   const queryClient = useContext(QueryClientContext);
-  const rooms = api.admin.rooms.useQuery(undefined, { enabled: open });
+  const rooms = api.admin.rooms.useQuery(undefined, {
+    enabled: open && riskAcknowledged,
+  });
   const roomData = Array.isArray(rooms.data) ? rooms.data : undefined;
   const roomReadFailed =
     !!rooms.error || rooms.data === null || (rooms.isSuccess && !roomData);
@@ -421,6 +428,7 @@ function PatrolEditor({
       adopt(fresh);
       commands.clearAccepted(row.id);
       setOpen(false);
+      setRiskAcknowledged(false);
     }
   };
   const retryAccepted = async () => {
@@ -520,7 +528,7 @@ function PatrolEditor({
             return;
           }
           setOpen(e.currentTarget.open);
-          if (e.currentTarget.open && !snapshot) {
+          if (e.currentTarget.open && riskAcknowledged && !snapshot) {
             setSnapshot({ row, input, timeZone });
             onRetain(row, input);
           }
@@ -535,7 +543,21 @@ function PatrolEditor({
         >
           {t("editPatrol")}
         </summary>
+        {open && !riskAcknowledged && (
+          <CreationRiskDialog
+            kind="patrolCorrection"
+            onCancel={() => setOpen(false)}
+            onContinue={() => {
+              setRiskAcknowledged(true);
+              if (!snapshot) {
+                setSnapshot({ row, input, timeZone });
+                onRetain(row, input);
+              }
+            }}
+          />
+        )}
         {open &&
+          riskAcknowledged &&
           (roomsDenied ? (
             <StatePanel
               kind="denied"
@@ -564,16 +586,17 @@ function PatrolEditor({
               onRetry={() => void rooms.refetch()}
             />
           ))}
-        {baseline && roomChoices && !roomsDenied && (
+        {riskAcknowledged && baseline && roomChoices && !roomsDenied && (
           <form
             key={revision}
-            className="mt-3 space-y-3"
+            className="warning-surface mt-3 space-y-3 rounded-lg p-4"
             onSubmit={async (e) => {
               e.preventDefault();
               if (
                 !open ||
                 !ready ||
                 !roomsAvailable ||
+                !delayReadyRef.current() ||
                 accepted ||
                 commands.getAccepted(row.id) ||
                 commands.isConcealed(row.id)
@@ -759,12 +782,12 @@ function PatrolEditor({
                   {t("patrolRoomRequired")}
                 </p>
               )}
-              <button
-                className="btn-primary"
+              <PatrolReviewSubmit
+                key={revision}
                 disabled={busy || !ready || !roomsAvailable || !!accepted}
-              >
-                {t("save")}
-              </button>
+                label={t("save")}
+                readyRef={delayReadyRef}
+              />
             </fieldset>
             {reloadFailed && (
               <InlineNotice tone="error" announcement="alert">
@@ -780,6 +803,33 @@ function PatrolEditor({
           </form>
         )}
       </details>
+    </div>
+  );
+}
+
+function PatrolReviewSubmit({
+  disabled,
+  label,
+  readyRef,
+}: {
+  disabled: boolean;
+  label: string;
+  readyRef: { current: () => boolean };
+}) {
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+  useLayoutEffect(() => {
+    readyRef.current = delay.ready;
+  }, [readyRef, delay]);
+  return (
+    <div className="space-y-2">
+      <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
+      <button
+        className="btn-danger"
+        disabled={disabled || delay.remaining > 0}
+        aria-describedby={delay.remaining > 0 ? delay.descriptionId : undefined}
+      >
+        {label}
+      </button>
     </div>
   );
 }

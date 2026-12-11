@@ -170,11 +170,11 @@ export function InvitationReceipt({
             {handoffNotice}
             <div
               data-code-purpose="invitation"
-              className="code-surface rounded-xl border border-slate-200 px-4 py-6 text-center"
+              className="code-surface code-border rounded-xl border px-4 py-6 text-center"
             >
               <CodeDisplay code={invitation.code ?? ""} />
               {invitation.email && (
-                <p className="mt-3 text-sm break-all text-slate-600">
+                <p className="code-label mt-3 text-sm break-all">
                   {invitation.email}
                 </p>
               )}

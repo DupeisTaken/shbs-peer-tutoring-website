@@ -30,6 +30,7 @@ import {
 } from "~/app/_components/request-invalidity";
 
 import { useEffect, useId, useMemo, useState } from "react";
+import { useIdlePollInterval } from "~/app/_components/use-idle-poll";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -509,8 +510,16 @@ function RequestsPageContent() {
   const t = useTranslations();
   const utils = api.useUtils();
   const readOnly = useReadOnly();
+  const tuteesPollInterval = useIdlePollInterval({
+    enabled: !readOnly,
+    activeIntervalMs: 60_000,
+    channelKey: "admin-requests-tutees",
+    onResume: () => {
+      void utils.admin.tutees.invalidate();
+    },
+  });
   const tutees = api.admin.tutees.useQuery(undefined, {
-    refetchInterval: readOnly ? false : 60_000,
+    refetchInterval: tuteesPollInterval,
     refetchIntervalInBackground: false,
   });
   const managed = api.studentWorkflow.adminRequests.useQuery(undefined, {

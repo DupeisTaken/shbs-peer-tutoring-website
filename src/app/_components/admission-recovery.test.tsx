@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,6 +13,15 @@ import messages from "../../../messages/en.json";
 import chineseMessages from "../../../messages/zh.json";
 import type { AdmissionRecoveryPlan } from "~/lib/recovery";
 import { AdmissionRecovery } from "./admission-recovery";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+
+let perfNow = 1_000;
+const advanceDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -92,12 +102,15 @@ function startConfirmation() {
     target: { value: "Admission was entered in error" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Review recovery" }));
+  advanceDelay();
   fireEvent.click(
     screen.getByRole("button", { name: "Void admission and recover effects" }),
   );
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   mocks.list.mockReturnValue(
     query({
       items: [
@@ -151,7 +164,10 @@ beforeEach(() => {
     },
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it.each([0, 1])(
   "allows a reviewed website operation with %i later events and complete coverage",
@@ -292,6 +308,7 @@ it("retains the same idempotency key after a failed retry and creates a new inte
     ),
   );
   fireEvent.click(screen.getByRole("button", { name: "Review recovery" }));
+  advanceDelay();
   fireEvent.click(
     screen.getByRole("button", { name: "Void admission and recover effects" }),
   );
@@ -304,6 +321,7 @@ it("retains the same idempotency key after a failed retry and creates a new inte
     target: { value: "A different reviewed reason" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Review recovery" }));
+  advanceDelay();
   fireEvent.click(
     screen.getByRole("button", { name: "Void admission and recover effects" }),
   );
@@ -376,6 +394,7 @@ it("distinguishes a queued Coordinator request from an applied recovery", async 
   fireEvent.click(
     screen.getByRole("button", { name: "Review approval request" }),
   );
+  advanceDelay();
   fireEvent.click(
     screen.getByRole("button", { name: "Request Admin or Head approval" }),
   );

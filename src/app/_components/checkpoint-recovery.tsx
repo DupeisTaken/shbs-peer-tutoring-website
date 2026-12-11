@@ -17,6 +17,8 @@ import { DisclosureSection } from "./ui/disclosure-section";
 import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { useSessionAccessDenied } from "./session-view-state";
 import { checkpointEvidenceText } from "~/lib/checkpoint-evidence";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const adapters: CheckpointAdapterId[] = [
   "PARTICIPANT_TUTOR",
@@ -194,6 +196,7 @@ function CheckpointConfirmation({
 }) {
   const t = useTranslations("checkpointRecovery");
   const busy = useDialogPending(pending);
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   return (
     <Modal
       title={t("confirmTitle")}
@@ -203,10 +206,20 @@ function CheckpointConfirmation({
       onClose={onClose}
       footer={
         <>
+          <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
           <Button disabled={busy} onClick={onClose}>
             {t("cancel")}
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onConfirm}>
+          <Button
+            variant="danger"
+            disabled={busy || delay.remaining > 0}
+            aria-describedby={
+              delay.remaining > 0 ? delay.descriptionId : undefined
+            }
+            onClick={() => {
+              if (delay.ready()) onConfirm();
+            }}
+          >
             {t(pending ? "pending" : requestOnly ? "request" : "confirm")}
           </Button>
         </>
@@ -350,7 +363,10 @@ function CheckpointReview({
   // authority is rechecked, but remove all private evidence from the DOM.
   if (denied) return null;
   return (
-    <section className="card space-y-5 p-4 sm:p-5" aria-label={t("preview")}>
+    <section
+      className="card warning-surface space-y-5 p-4 sm:p-5"
+      aria-label={t("preview")}
+    >
       <div>
         <h3 className="section-title">{t("preview")}</h3>
         <p className="mt-1 font-medium">{t(`domains.${reviewed.adapter}`)}</p>
@@ -973,7 +989,7 @@ export function CheckpointRecovery({
             <div className="flex flex-wrap gap-2">
               <Button
                 type="submit"
-                variant="primary"
+                variant="secondary"
                 disabled={busy || captureAccepted}
               >
                 {t(capture.isPending ? "pending" : "capture")}

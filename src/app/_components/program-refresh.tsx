@@ -36,6 +36,8 @@ import { useActionReview } from "./ui/action-review";
 import { ChoiceButton } from "./ui/button";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { computeScheduledRefreshPollInterval } from "~/lib/idle-poll";
+import { useUserActivityState } from "./use-idle-poll";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useProgramWriteAdmission } from "./program-write-admission";
 
@@ -58,10 +60,18 @@ export function ProgramRefresh(props: Props) {
   const t = useTranslations("scheduledRefresh");
   const programT = useTranslations("admin.program");
   const headingId = useId();
+  const { idle, hidden } = useUserActivityState();
   const query = api.admin.refreshSchedule.useQuery(undefined, {
-    // Poll only while a refresh is actively SCHEDULED; idle/terminal states stop polling.
+    // Poll only while an active tab is within the scheduled execution window;
+    // idle tabs and far-future schedules stop polling.
     refetchInterval: (current) =>
-      current.state.data?.schedule?.state === "SCHEDULED" ? 30_000 : false,
+      computeScheduledRefreshPollInterval({
+        state: current.state.data?.schedule?.state,
+        executeAt: current.state.data?.schedule?.executeAt,
+        nowMs: Date.now(),
+        hidden,
+        idle,
+      }),
     refetchIntervalInBackground: false,
   });
   const [watchedId, setWatchedId] = useState<string>();
@@ -77,7 +87,13 @@ export function ProgramRefresh(props: Props) {
     {
       enabled: watchReceipt,
       refetchInterval: (current) =>
-        current.state.data?.schedule?.state === "SCHEDULED" ? 30_000 : false,
+        computeScheduledRefreshPollInterval({
+          state: current.state.data?.schedule?.state,
+          executeAt: current.state.data?.schedule?.executeAt,
+          nowMs: Date.now(),
+          hidden,
+          idle,
+        }),
       refetchIntervalInBackground: false,
     },
   );

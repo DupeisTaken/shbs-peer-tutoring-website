@@ -277,7 +277,7 @@ it.each(["en", "zh"] as const)(
       screen.getByRole("button", { name: labels.academics.edit }),
     );
     const reason = screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: labels.academics.reason,
+      name: new RegExp(`^${labels.academics.reason}`),
     });
     fireEvent.change(reason, {
       target: { value: "Independent current academic draft" },
@@ -324,7 +324,7 @@ it("keeps academic reload guarded, excludes direct submit, and retains the draft
   const view = render(ui());
   fireEvent.click(screen.getByRole("button", { name: en.academics.edit }));
   const reason = screen.getByRole<HTMLTextAreaElement>("textbox", {
-    name: en.academics.reason,
+    name: new RegExp(`^${en.academics.reason}`),
   });
   fireEvent.change(reason, {
     target: { value: "Keep failed reload evidence" },
@@ -363,7 +363,7 @@ it("disables a standalone academic form during Reload without requiring a dialog
   const view = render(tree());
   fireEvent.click(screen.getByRole("button", { name: en.academics.edit }));
   const reason = screen.getByLabelText<HTMLTextAreaElement>(
-    en.academics.reason,
+    new RegExp(`^${en.academics.reason}`),
   );
   fireEvent.change(reason, {
     target: { value: "Standalone retained evidence" },

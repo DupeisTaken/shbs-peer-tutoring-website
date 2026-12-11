@@ -5,7 +5,7 @@ import {
   type SignedInLinkMap,
 } from "~/lib/signed-in-landing-links";
 
-import { Markdown } from "~/app/_components/markdown";
+import { ServerMarkdown } from "~/app/_components/server-markdown";
 import {
   isSafeBlockHref,
   isSafeImageId,
@@ -97,7 +97,9 @@ export function RichTextBlock({
         lang={body.locale}
         className={`text-slate-600 ${block.align === "center" ? "text-center" : ""}`}
       >
-        <Markdown signedInLinks={signedInLinks}>{body.value}</Markdown>
+        <ServerMarkdown signedInLinks={signedInLinks}>
+          {body.value}
+        </ServerMarkdown>
       </div>
     </section>
   );
@@ -175,7 +177,9 @@ export function ColumnLeaf({
           lang={body.locale}
           className={`text-sm text-slate-600 ${block.align === "center" ? "text-center" : ""}`}
         >
-          <Markdown signedInLinks={signedInLinks}>{body.value}</Markdown>
+          <ServerMarkdown signedInLinks={signedInLinks}>
+            {body.value}
+          </ServerMarkdown>
         </div>
       );
     }

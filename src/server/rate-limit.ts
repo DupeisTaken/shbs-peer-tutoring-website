@@ -21,10 +21,13 @@ interface Entry {
 export type RateLimitNamespace =
   | "authenticated"
   | "signin"
+  | "auth-boundary"
   | "recovery"
   | "registration"
   | "public-endpoints"
   | "session-calendar"
+  | "live-poll"
+  | "i18n"
   | "default";
 
 interface NamespaceBucket {
@@ -85,31 +88,52 @@ const AUTHENTICATED_PREFIXES = [
   "combine:",
   "history-link:",
   "tutor-history-link:",
+  "home-images:user:",
 ];
 const SIGNIN_PREFIXES = ["signin:", "signin-2fa:", "signin-2fa-resend:"];
+const AUTH_BOUNDARY_PREFIXES = [
+  "auth-route:",
+  "signin-invitation:",
+  "register-action:",
+];
 const RECOVERY_PREFIXES = ["pwreset:"];
 const REGISTRATION_PREFIXES = ["reg:", "survey:"];
 const PUBLIC_ENDPOINT_PREFIXES = [
   "public-qr:",
   "signin-qr:",
   "help-pdf:",
+  "help-images:",
+  "images:",
+  "home-images:ip:",
   "unsubscribe:",
   "request-appeal:",
   "school-hours-recipient:",
+  "trpc-unauth:",
 ];
 const SESSION_CALENDAR_PREFIXES = ["session-calendar:"];
+const LIVE_POLL_PREFIXES = ["live-poll:"];
+const I18N_PREFIXES = ["i18n-bundle:", "locale-action:"];
 
 export function resolveRateLimitNamespace(key: string): RateLimitNamespace {
   if (AUTHENTICATED_PREFIXES.some((p) => key.startsWith(p))) {
     return "authenticated";
   }
   if (SIGNIN_PREFIXES.some((p) => key.startsWith(p))) return "signin";
+  if (AUTH_BOUNDARY_PREFIXES.some((p) => key.startsWith(p))) {
+    return "auth-boundary";
+  }
   if (RECOVERY_PREFIXES.some((p) => key.startsWith(p))) return "recovery";
   if (REGISTRATION_PREFIXES.some((p) => key.startsWith(p))) {
     return "registration";
   }
   if (SESSION_CALENDAR_PREFIXES.some((p) => key.startsWith(p))) {
     return "session-calendar";
+  }
+  if (LIVE_POLL_PREFIXES.some((p) => key.startsWith(p))) {
+    return "live-poll";
+  }
+  if (I18N_PREFIXES.some((p) => key.startsWith(p))) {
+    return "i18n";
   }
   if (PUBLIC_ENDPOINT_PREFIXES.some((p) => key.startsWith(p))) {
     return "public-endpoints";

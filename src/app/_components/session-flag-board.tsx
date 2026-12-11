@@ -11,12 +11,14 @@ import {
   type SessionFlagFilter,
 } from "~/lib/session-flag-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { useReadOnly } from "./read-only";
 import { Button, ChoiceButton } from "./ui/button";
 import { Modal } from "./ui/modal";
 import { FilterToolbar, InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { TableDetails } from "./ui/summary-table";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -143,6 +145,7 @@ export function SessionFlagBoard() {
     // Preserve the existing default for empty, zero and nonnumeric penalty input.
     const penalty = Number.isFinite(parsed) && parsed > 0 ? parsed : 0.5;
     const noteText = (note[flag.id] ?? "").trim();
+    if ((action === "PENALIZE" || action === "ESCALATE") && !noteText) return;
     admission.current = true;
     decide.mutate({
       flagId: flag.id,
@@ -307,108 +310,193 @@ export function SessionFlagBoard() {
         <p className="muted">{t("empty")}</p>
       )}
       {!readOnly && !denied && editing && (
-        <Modal
-          title={`${t(actionKey)} · ${tutorLabel(editing.flag)}`}
-          busy={pending}
+        <SessionFlagDecisionModal
+          key={`${editing.flag.id}:${editing.action}`}
+          flag={editing.flag}
+          action={editing.action}
+          actionKey={actionKey}
+          tutorName={tutorLabel(editing.flag)}
+          pending={pending}
+          hasQueryError={!!flags.error}
+          isAccepted={!!accepted[editing.flag.id]}
+          noteValue={note[editId] ?? ""}
+          onNoteChange={(value) =>
+            setNote((current) => ({
+              ...current,
+              [editId]: value,
+            }))
+          }
+          hoursValue={hours[editId] ?? "0.5"}
+          onHoursChange={(value) =>
+            setHours((current) => ({
+              ...current,
+              [editId]: value,
+            }))
+          }
+          decideError={decide.error}
+          refreshFailed={refreshFailed}
           onClose={() => {
             if (!pending) setEditing(null);
           }}
-          footer={
-            <>
-              <Button onClick={() => setEditing(null)} disabled={pending}>
-                {common("close")}
-              </Button>
-              {!accepted[editing.flag.id] && (
-                <Button
-                  variant={
-                    editing.action === "DISMISS" ? "secondary" : "danger"
-                  }
-                  disabled={pending || !!flags.error}
-                  onClick={submit}
-                >
-                  {t(actionKey)}
-                </Button>
-              )}
-            </>
-          }
-        >
-          <div className="space-y-4">
-            <p>
-              {editing.flag.subject} ·{" "}
-              {t("discrepancy", {
-                observed: editing.flag.observed,
-                expected: editing.flag.expected,
-              })}
-            </p>
-            <fieldset
-              disabled={pending || !!flags.error || !!accepted[editing.flag.id]}
-              className="space-y-3"
-            >
-              <label className="block">
-                <span className="label">{t("notePlaceholder")}</span>
-                <textarea
-                  className="input min-h-24 w-full"
-                  maxLength={500}
-                  value={note[editId] ?? ""}
-                  onChange={(event) =>
-                    setNote((current) => ({
-                      ...current,
-                      [editId]: event.target.value,
-                    }))
-                  }
-                />
-              </label>
-              {editing.action === "PENALIZE" && (
-                <label className="block">
-                  <span className="label">{t("penaltyHours")}</span>
-                  <input
-                    type="number"
-                    step="0.25"
-                    min="0"
-                    max="24"
-                    className="input"
-                    value={hours[editId] ?? "0.5"}
-                    onChange={(event) =>
-                      setHours((current) => ({
-                        ...current,
-                        [editId]: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
-              )}
-            </fieldset>
-            {decide.error &&
-              (decide.error.data?.approvalId ? (
-                <InlineNotice tone="warning" announcement="status">
-                  <Link
-                    className="link"
-                    href={`/admin/approvals?request=${encodeURIComponent(decide.error.data.approvalId)}`}
-                  >
-                    {t("queued")}
-                  </Link>
-                </InlineNotice>
-              ) : (
-                <p role="alert" className="text-red-700">
-                  {decide.error.message}
-                </p>
-              ))}
-            {refreshFailed && (
-              <InlineNotice
-                tone="warning"
-                announcement="status"
-                action={
-                  <Button disabled={pending} onClick={() => void refresh()}>
-                    {ui("retry")}
-                  </Button>
-                }
-              >
-                {t("refreshFailed")}
-              </InlineNotice>
-            )}
-          </div>
-        </Modal>
+          onSubmit={submit}
+          onRetryRefresh={() => void refresh()}
+        />
       )}
     </div>
+  );
+}
+
+type DecideFlagError = ReturnType<
+  typeof api.admin.decideSessionFlag.useMutation
+>["error"];
+
+function SessionFlagDecisionModal({
+  flag,
+  action,
+  actionKey,
+  tutorName,
+  pending,
+  hasQueryError,
+  isAccepted,
+  noteValue,
+  onNoteChange,
+  hoursValue,
+  onHoursChange,
+  decideError,
+  refreshFailed,
+  onClose,
+  onSubmit,
+  onRetryRefresh,
+}: {
+  flag: Flag;
+  action: Decision;
+  actionKey: "dismiss" | "warn" | "penalize" | "escalate";
+  tutorName: string;
+  pending: boolean;
+  hasQueryError: boolean;
+  isAccepted: boolean;
+  noteValue: string;
+  onNoteChange: (value: string) => void;
+  hoursValue: string;
+  onHoursChange: (value: string) => void;
+  decideError: DecideFlagError;
+  refreshFailed: boolean;
+  onClose: () => void;
+  onSubmit: () => void;
+  onRetryRefresh: () => void;
+}) {
+  const t = useTranslations("admin.sessionFlags");
+  const common = useTranslations("common");
+  const ui = useTranslations("uiPatterns");
+  const interventions = useTranslations("admin.interventions");
+  const highConsequence = action === "PENALIZE" || action === "ESCALATE";
+  const delay = useReviewDelay(
+    highConsequence ? INTERVENTION_REVIEW_DELAY_MS : 0,
+  );
+  const noteMissing = highConsequence && noteValue.trim().length === 0;
+  return (
+    <Modal
+      title={`${t(actionKey)} · ${tutorName}`}
+      description={interventions("confirmSessionFlagConsequence")}
+      tone={action === "DISMISS" ? "default" : "warning"}
+      busy={pending}
+      onClose={onClose}
+      footer={
+        <>
+          {!isAccepted && highConsequence && (
+            <ReviewCountdown
+              id={delay.descriptionId}
+              remaining={delay.remaining}
+            />
+          )}
+          <Button onClick={onClose} disabled={pending}>
+            {common("close")}
+          </Button>
+          {!isAccepted && (
+            <Button
+              variant={action === "DISMISS" ? "secondary" : "danger"}
+              disabled={
+                pending || hasQueryError || noteMissing || delay.remaining > 0
+              }
+              aria-describedby={
+                delay.remaining > 0 ? delay.descriptionId : undefined
+              }
+              onClick={() => {
+                if (!noteMissing && delay.ready()) onSubmit();
+              }}
+            >
+              {t(actionKey)}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <p>
+          {flag.subject} ·{" "}
+          {t("discrepancy", {
+            observed: flag.observed,
+            expected: flag.expected,
+          })}
+        </p>
+        <fieldset
+          disabled={pending || hasQueryError || isAccepted}
+          className="space-y-3"
+        >
+          <label className="block">
+            <span className="label">{t("notePlaceholder")}</span>
+            <textarea
+              className="input min-h-24 w-full"
+              required={highConsequence}
+              maxLength={500}
+              value={noteValue}
+              onChange={(event) => onNoteChange(event.target.value)}
+            />
+          </label>
+          {action === "PENALIZE" && (
+            <label className="block">
+              <span className="label">{t("penaltyHours")}</span>
+              <input
+                type="number"
+                step="0.25"
+                min="0"
+                max="24"
+                className="input"
+                value={hoursValue}
+                onChange={(event) => onHoursChange(event.target.value)}
+              />
+            </label>
+          )}
+        </fieldset>
+        {decideError &&
+          (decideError.data?.approvalId ? (
+            <InlineNotice tone="warning" announcement="status">
+              <Link
+                className="link"
+                href={`/admin/approvals?request=${encodeURIComponent(decideError.data.approvalId)}`}
+              >
+                {t("queued")}
+              </Link>
+            </InlineNotice>
+          ) : (
+            <p role="alert" className="text-red-700">
+              {decideError.message}
+            </p>
+          ))}
+        {refreshFailed && (
+          <InlineNotice
+            tone="warning"
+            announcement="status"
+            action={
+              <Button disabled={pending} onClick={onRetryRefresh}>
+                {ui("retry")}
+              </Button>
+            }
+          >
+            {t("refreshFailed")}
+          </InlineNotice>
+        )}
+      </div>
+    </Modal>
   );
 }

@@ -144,6 +144,17 @@ import {
   isCurrentManualSignup,
   signupRequestGroup,
 } from "~/lib/signup-request-groups";
+import {
+  SUBJECT_DROP_COOLDOWN_MS,
+  activeDroppedSubjectIds,
+  canReopenSubjectDrop,
+  canRequestSubjectDrop,
+  computeSubjectDropReopenEligibleAt,
+  cooldownLockedDroppedSubjectIds,
+  isActiveSubjectDrop,
+  isSubjectDropLockedByCooldown,
+  remainingActiveSubjectCount,
+} from "~/lib/subject-drop";
 import { requestEmailStatus } from "~/lib/request-email-status";
 import {
   matchesRequestQueueFilter,
@@ -211,6 +222,13 @@ import {
   configureUtcPgTimestamps,
   utcDatabaseUrl,
 } from "~/server/database-url";
+import {
+  CSP_NONCE_HEADER,
+  attachProxyRequestHeaderOverrides,
+  buildEnforcedCsp,
+  generateCspNonce,
+} from "~/server/security-headers";
+import { NextResponse } from "next/server";
 
 // ---------------------------------------------------------------------------
 // Shared local helpers & arbitraries (fast-check v4 APIs only)
@@ -1999,6 +2017,133 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
       ),
       { numRuns: PROP_RUNS.standard },
     );
+
+    expect(
+      bySignupPriority([
+        {
+          id: "b",
+          submittedAt: new Date("2026-01-01T00:00:00.000Z"),
+          priorityAt: new Date("2026-01-10T00:00:00.000Z"),
+        },
+        {
+          id: "a",
+          submittedAt: new Date("2026-01-05T00:00:00.000Z"),
+          priorityAt: null,
+        },
+      ]).map((r) => r.id),
+    ).toEqual(["a", "b"]);
+  });
+
+  it("single-subject drop invariants: never drops last remaining subject, enforces cooldown monotonicity, treats dropped subjects as covered, and demotes priority on reopen", () => {
+    const choicePool = fc.constantFrom("math", "econ", "phys", "chem");
+    fc.assert(
+      fc.property(
+        fc.array(choicePool, { minLength: 0, maxLength: 4 }),
+        choicePool,
+        fc.array(choicePool, { maxLength: 4 }),
+        (choices, target, dropped) => {
+          const allowed = canRequestSubjectDrop(choices, target, dropped);
+          const distinct = [...new Set(choices)];
+          const droppedSet = new Set(dropped);
+          if (allowed) {
+            expect(distinct.includes(target)).toBe(true);
+            expect(droppedSet.has(target)).toBe(false);
+            expect(
+              remainingActiveSubjectCount(distinct, [...droppedSet, target]),
+            ).toBeGreaterThanOrEqual(1);
+          } else {
+            const wouldRemain = remainingActiveSubjectCount(distinct, [
+              ...droppedSet,
+              target,
+            ]);
+            expect(
+              !distinct.includes(target) ||
+                droppedSet.has(target) ||
+                wouldRemain < 1,
+            ).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("SUBJECT_DROP", "STUDENT_ABORT", "SCHEDULE_CONFLICT"),
+        fc.constantFrom("PENDING", "APPROVED", "DENIED", "RECALLED"),
+        fc.option(choicePool, { nil: null }),
+        fc.integer({ min: 1_700_000_000_000, max: 1_800_000_000_000 }),
+        fc.integer({ min: -10 * 86_400_000, max: 20 * 86_400_000 }),
+        fc.boolean(),
+        (kind, state, subjectId, approvedMs, deltaMs, reopened) => {
+          const approvedAt = new Date(approvedMs);
+          const reopenEligibleAt = computeSubjectDropReopenEligibleAt(approvedAt);
+          expect(reopenEligibleAt.getTime() - approvedAt.getTime()).toBe(
+            SUBJECT_DROP_COOLDOWN_MS,
+          );
+          const review = {
+            kind,
+            state,
+            subjectId,
+            reopenEligibleAt,
+            reopenedAt: reopened
+              ? new Date(reopenEligibleAt.getTime() + 1000)
+              : null,
+          };
+          const active = isActiveSubjectDrop(review);
+          expect(active).toBe(
+            kind === "SUBJECT_DROP" &&
+              state === "APPROVED" &&
+              Boolean(subjectId) &&
+              !reopened,
+          );
+          expect(activeDroppedSubjectIds([review])).toEqual(
+            active && subjectId ? [subjectId] : [],
+          );
+          const now = new Date(reopenEligibleAt.getTime() + deltaMs);
+          expect(canReopenSubjectDrop(review, now)).toBe(
+            active && deltaMs >= 0,
+          );
+          expect(isSubjectDropLockedByCooldown(review, now)).toBe(
+            active && deltaMs < 0,
+          );
+          expect(cooldownLockedDroppedSubjectIds([review], now)).toEqual(
+            active && deltaMs < 0 && subjectId ? [subjectId] : [],
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const subjArb = fc.array(fc.constantFrom("math", "econ", "bio"), {
+      maxLength: 3,
+    });
+    fc.assert(
+      fc.property(
+        fc.constantFrom("OPEN", "RECALLED", "ABORTED"),
+        subjArb,
+        subjArb,
+        subjArb,
+        fc.boolean(),
+        fc.boolean(),
+        (state, subjects, assigned, dropped, invalid, needsReview) => {
+          const group = signupRequestGroup(state, subjects, assigned, {
+            invalid,
+            needsReview,
+            droppedSubjects: dropped,
+          });
+          if (needsReview) expect(group).toBe("reviews");
+          else if (state !== "OPEN" || invalid) expect(group).toBe("processed");
+          else if (
+            subjects.length > 0 &&
+            subjects.every((s) => assigned.includes(s) || dropped.includes(s))
+          )
+            expect(group).toBe("assigned");
+          else expect(group).toBe("matching");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 
   it("requestEmailStatus checks exact case-insensitive ownership and matchesRequestQueueFilter forms an exact 3-way partition", () => {
@@ -3162,6 +3307,91 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
     expect(parse("-infinity")).toBe(-Infinity);
     expect(types.getTypeParser(types.builtins.TIMESTAMP, "text")).toBe(
       globalParserBefore,
+    );
+  });
+
+  it("buildEnforcedCsp & proxy nonce forwarding never admit unsafe-inline/unsafe-eval scripts in production and always overwrite spoofed x-nonce", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.string({
+          unit: fc.constantFrom(
+            ..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=-_".split(
+              "",
+            ),
+          ),
+          minLength: 1,
+          maxLength: 40,
+        }),
+        (isDev, upgradeInsecureRequests, spoofedNonce) => {
+          const nonce = generateCspNonce();
+          expect(nonce).toMatch(/^[A-Za-z0-9+/=]{24}$/);
+          const csp = buildEnforcedCsp({
+            nonce,
+            isDev,
+            upgradeInsecureRequests,
+          });
+          const directives = csp.split("; ").map((d) => d.trim());
+          const scriptSrc = directives.find((d) => d.startsWith("script-src "));
+          expect(scriptSrc).toBeDefined();
+          expect(scriptSrc).toContain(`'nonce-${nonce}'`);
+          expect(scriptSrc).toContain("'strict-dynamic'");
+          expect(scriptSrc).not.toContain("'unsafe-inline'");
+          if (!isDev) {
+            expect(scriptSrc).not.toContain("'unsafe-eval'");
+          } else {
+            expect(scriptSrc).toContain("'unsafe-eval'");
+          }
+          expect(directives).toContain("object-src 'none'");
+          expect(directives).toContain("base-uri 'self'");
+          expect(directives).toContain("form-action 'self'");
+          expect(directives).toContain("frame-ancestors 'none'");
+          expect(directives.includes("upgrade-insecure-requests")).toBe(
+            upgradeInsecureRequests,
+          );
+
+          // Forwarding must overwrite any client-supplied x-nonce value.
+          const res = NextResponse.next();
+          attachProxyRequestHeaderOverrides(
+            res,
+            new Headers({ [CSP_NONCE_HEADER]: spoofedNonce }),
+            { [CSP_NONCE_HEADER]: nonce, "content-security-policy": csp },
+          );
+          expect(res.headers.get(`x-middleware-request-${CSP_NONCE_HEADER}`)).toBe(
+            nonce,
+          );
+          if (spoofedNonce !== nonce) {
+            expect(
+              res.headers.get(`x-middleware-request-${CSP_NONCE_HEADER}`),
+            ).not.toBe(spoofedNonce);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("rateLimit namespaces isolate auth-boundary, live-poll, and i18n keys from authenticated and signin namespaces", () => {
+    fc.assert(
+      fc.property(
+        safeSegmentArb,
+        fc.constantFrom("auth-route:", "signin-invitation:", "register-action:"),
+        fc.constantFrom("live-poll:sse:", "live-poll:fp:", "live-poll:identity:"),
+        fc.constantFrom("i18n-bundle:", "locale-action:"),
+        (suffix, authBoundaryPrefix, livePollPrefix, i18nPrefix) => {
+          expect(resolveRateLimitNamespace(`${authBoundaryPrefix}${suffix}`)).toBe(
+            "auth-boundary",
+          );
+          expect(resolveRateLimitNamespace(`${livePollPrefix}${suffix}`)).toBe(
+            "live-poll",
+          );
+          expect(resolveRateLimitNamespace(`${i18nPrefix}${suffix}`)).toBe(
+            "i18n",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

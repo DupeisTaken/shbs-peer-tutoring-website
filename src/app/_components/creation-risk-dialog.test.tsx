@@ -75,7 +75,17 @@ it.each(["en", "zh"] as const)(
   (locale) => {
     const messages = locale === "en" ? en : zh;
     const copy = messages.admin.creationRisk;
-    for (const kind of ["pairing", "tutee", "tutor"] as CreationRiskKind[]) {
+    const allKinds: CreationRiskKind[] = [
+      "tutor",
+      "tutee",
+      "pairing",
+      "signupEdit",
+      "hourAdjustment",
+      "registrationCode",
+      "attendanceCorrection",
+      "patrolCorrection",
+    ];
+    for (const kind of allKinds) {
       const proceed = vi.fn();
       const view = render(
         <NextIntlClientProvider locale={locale} messages={messages}>
@@ -87,6 +97,8 @@ it.each(["en", "zh"] as const)(
         </NextIntlClientProvider>,
       );
       const dialog = screen.getByRole("dialog", { name: copy[kind].title });
+      expect(dialog.getAttribute("data-tone")).toBe("warning");
+      expect(dialog.className).toContain("warning-surface");
       expect(dialog.textContent).toContain(copy[kind].normal);
       expect(dialog.textContent).toContain(copy[kind].risk);
       expect(dialog.textContent).toContain(copy.opensOnly);

@@ -11,12 +11,14 @@ export function SignupEmailField({
   value,
   onChange,
   disabled = false,
+  readOnly = false,
   invalid = false,
   errorMessage,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
+  readOnly?: boolean;
   invalid?: boolean;
   errorMessage?: string;
 }) {
@@ -150,6 +152,7 @@ export function SignupEmailField({
         onChange={(event) => onChange(event.target.value)}
         required
         disabled={disabled}
+        readOnly={readOnly}
         maxLength={254}
       />
       <FieldError id={errorId}>

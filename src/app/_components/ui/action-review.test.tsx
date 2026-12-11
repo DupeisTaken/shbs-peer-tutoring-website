@@ -13,10 +13,10 @@ import { useEffect } from "react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
-import { useActionReview } from "./action-review";
+import { useActionReview, type ReviewedAction } from "./action-review";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 
-const commit = vi.fn<() => Promise<unknown>>();
+const commit = vi.fn<(reason?: string) => Promise<unknown>>();
 const refresh = vi.fn<() => Promise<unknown>>();
 let revokeCurrent: () => void;
 function Example({
@@ -24,11 +24,13 @@ function Example({
   primary = false,
   successMessage,
   delayMs,
+  reason,
 }: {
   repeat?: boolean;
   primary?: boolean;
   successMessage?: string;
   delayMs?: number;
+  reason?: ReviewedAction["reason"];
 }) {
   const review = useActionReview();
   useEffect(() => {
@@ -47,6 +49,7 @@ function Example({
             confirmVariant: primary ? "primary" : undefined,
             confirmDelayMs: delayMs,
             successMessage,
+            reason,
             renderResult: primary
               ? (result) =>
                   typeof result === "string" ? <p>{result}</p> : null
@@ -609,4 +612,79 @@ it("downgrades closed-modal refreshFailed notice and updates alertActive when su
   await screen.findByText(en.actionReview.applied);
   expect(screen.queryAllByRole("alert")).toHaveLength(0);
   expect(alertStates.at(-1)).toBe(false);
+});
+
+it("enforces required and minimum-length reason prompts, passes trimmed reason to commit, and hides after acceptance", async () => {
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <Example
+        reason={{
+          label: en.actionReview.reasonLabel,
+          placeholder: en.actionReview.reasonPlaceholder,
+          required: true,
+          minLength: 5,
+        }}
+      />
+    </NextIntlClientProvider>,
+  );
+  open();
+  const dialog = screen.getByRole("dialog");
+  const textarea = within(dialog).getByRole<HTMLTextAreaElement>("textbox");
+  const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Delete record",
+  });
+  expect(confirm.disabled).toBe(true);
+  // Bypassing DOM disabled state must not bypass the admission guard.
+  confirm.disabled = false;
+  fireEvent.click(confirm);
+  expect(commit).not.toHaveBeenCalled();
+  // Restore DOM disabled state since React skips re-setting unchanged true -> true.
+  confirm.disabled = true;
+
+  // Whitespace-only and too-short reasons remain blocked.
+  fireEvent.change(textarea, { target: { value: "   " } });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(textarea, { target: { value: "  hey " } });
+  expect(confirm.disabled).toBe(true);
+  confirm.disabled = false;
+  fireEvent.click(confirm);
+  expect(commit).not.toHaveBeenCalled();
+  confirm.disabled = true;
+
+  // Valid reason enables confirmation and passes the trimmed value.
+  fireEvent.change(textarea, { target: { value: "  Verified override reason  " } });
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
+  await screen.findByText(en.actionReview.applied);
+  expect(commit).toHaveBeenCalledExactlyOnceWith("Verified override reason");
+  expect(within(dialog).queryByRole("textbox")).toBeNull();
+});
+
+it("allows submitting an empty optional reason as undefined", async () => {
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <Example
+        reason={{
+          label: en.actionReview.reasonLabel,
+          required: false,
+          minLength: 4,
+        }}
+      />
+    </NextIntlClientProvider>,
+  );
+  open();
+  const dialog = screen.getByRole("dialog");
+  const textarea = within(dialog).getByRole<HTMLTextAreaElement>("textbox");
+  const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: "Delete record",
+  });
+  expect(confirm.disabled).toBe(false);
+  // Non-empty text below minLength still blocks submission.
+  fireEvent.change(textarea, { target: { value: "ab" } });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(textarea, { target: { value: "   " } });
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
+  await screen.findByText(en.actionReview.applied);
+  expect(commit).toHaveBeenCalledExactlyOnceWith(undefined);
 });

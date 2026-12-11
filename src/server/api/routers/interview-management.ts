@@ -435,6 +435,7 @@ export const interviewManagementRouter = createTRPCRouter({
         tutorId: z.string(),
         subjectId: z.string(),
         qualified: z.boolean(),
+        reason: z.string().trim().min(1).max(1000).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -490,6 +491,11 @@ export const interviewManagementRouter = createTRPCRouter({
             entity: "TutorQualification",
             entityId: input.tutorId,
             action: `${input.qualified ? "Confirmed" : "Removed"} subject qualification: ${input.subjectId}`,
+            details: {
+              subjectId: input.subjectId,
+              qualified: input.qualified,
+              ...(input.reason ? { reason: input.reason } : {}),
+            },
           },
         });
         return { ok: true };

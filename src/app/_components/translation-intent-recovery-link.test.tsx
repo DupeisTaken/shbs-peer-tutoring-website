@@ -43,6 +43,12 @@ vi.mock("geist/font/sans", () => ({
 }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ get: () => undefined }),
+  headers: async () => new Headers({ "x-nonce": "synthetic-csp-nonce" }),
+}));
+vi.mock("~/server/i18n/languages", () => ({
+  listLanguages: async () => [
+    { code: "en", label: "English", builtIn: true, enabled: true },
+  ],
 }));
 vi.mock("next-intl/server", () => ({
   getLocale: async () => "en",

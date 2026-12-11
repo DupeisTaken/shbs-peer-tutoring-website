@@ -1,4 +1,5 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 const state = vi.hoisted(() => ({
   auth: vi.fn(),
   signIn: vi.fn(),
@@ -7,6 +8,7 @@ const state = vi.hoisted(() => ({
   redeem: vi.fn(),
   cookie: vi.fn(),
   cookieGet: vi.fn(),
+  headers: new Headers(),
 }));
 vi.mock("~/server/auth", () => ({
   auth: state.auth,
@@ -16,6 +18,7 @@ vi.mock("~/server/auth", () => ({
 vi.mock("~/server/db", () => ({ db: {} }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({ set: state.cookie, get: state.cookieGet }),
+  headers: async () => state.headers,
 }));
 vi.mock("~/server/auth/account-invitations", () => ({
   inspectAccountInvitation: state.inspect,
@@ -76,6 +79,8 @@ it("recovers only a server-validated HttpOnly handoff cookie for manual code ent
 });
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest();
+  state.headers = new Headers();
   state.auth.mockResolvedValue(null);
   state.inspect.mockResolvedValue({
     kind: "LOGIN",
@@ -110,6 +115,33 @@ it("never records completion after failed session creation", async () => {
   await expect(invitationSignIn(input)).rejects.toThrow("Session write failed");
   expect(state.redeem).not.toHaveBeenCalled();
 });
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest();
+});
+
+it("rate-limits rememberInvitation and invitationSignIn before touching inspectAccountInvitation", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  state.headers = new Headers({ "x-signup-client-ip": "192.0.2.101" });
+  const handoff = { invitationId: "invlimit1", proof: "b".repeat(64) };
+
+  for (let i = 0; i < 20; i++) {
+    await rememberInvitation(handoff);
+  }
+  state.inspect.mockClear();
+  await expect(rememberInvitation(handoff)).rejects.toThrow(
+    /Too many attempts/,
+  );
+  expect(state.inspect).not.toHaveBeenCalled();
+
+  for (let i = 0; i < 20; i++) {
+    await invitationSignIn(input);
+  }
+  state.inspect.mockClear();
+  await expect(invitationSignIn(input)).rejects.toThrow(/Too many attempts/);
+  expect(state.inspect).not.toHaveBeenCalled();
+});
 it("retains enforced MFA without consuming a sign-in-only source", async () => {
   state.inspect.mockResolvedValue({
     kind: "LOGIN",
@@ -123,6 +155,33 @@ it("retains enforced MFA without consuming a sign-in-only source", async () => {
   });
   expect(state.signIn).not.toHaveBeenCalled();
   expect(state.redeem).not.toHaveBeenCalled();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest();
+});
+
+it("rate-limits rememberInvitation and invitationSignIn before touching inspectAccountInvitation", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  state.headers = new Headers({ "x-signup-client-ip": "192.0.2.101" });
+  const handoff = { invitationId: "invlimit1", proof: "b".repeat(64) };
+
+  for (let i = 0; i < 20; i++) {
+    await rememberInvitation(handoff);
+  }
+  state.inspect.mockClear();
+  await expect(rememberInvitation(handoff)).rejects.toThrow(
+    /Too many attempts/,
+  );
+  expect(state.inspect).not.toHaveBeenCalled();
+
+  for (let i = 0; i < 20; i++) {
+    await invitationSignIn(input);
+  }
+  state.inspect.mockClear();
+  await expect(invitationSignIn(input)).rejects.toThrow(/Too many attempts/);
+  expect(state.inspect).not.toHaveBeenCalled();
 });
 it("resumes sign-in-only completion after the exact recipient completes MFA", async () => {
   state.auth.mockResolvedValue({ user: { id: "recipient" } });
@@ -151,4 +210,31 @@ it("never automatically accepts participation when the code signs in an existing
     completedLogin: false,
   });
   expect(state.redeem).not.toHaveBeenCalled();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest();
+});
+
+it("rate-limits rememberInvitation and invitationSignIn before touching inspectAccountInvitation", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  state.headers = new Headers({ "x-signup-client-ip": "192.0.2.101" });
+  const handoff = { invitationId: "invlimit1", proof: "b".repeat(64) };
+
+  for (let i = 0; i < 20; i++) {
+    await rememberInvitation(handoff);
+  }
+  state.inspect.mockClear();
+  await expect(rememberInvitation(handoff)).rejects.toThrow(
+    /Too many attempts/,
+  );
+  expect(state.inspect).not.toHaveBeenCalled();
+
+  for (let i = 0; i < 20; i++) {
+    await invitationSignIn(input);
+  }
+  state.inspect.mockClear();
+  await expect(invitationSignIn(input)).rejects.toThrow(/Too many attempts/);
+  expect(state.inspect).not.toHaveBeenCalled();
 });

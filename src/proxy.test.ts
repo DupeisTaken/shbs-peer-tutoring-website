@@ -75,7 +75,7 @@ it("leaves school report handlers and exact licensed assets public independently
       event,
     );
     expect(response?.status).toBe(307);
-    expect(new URL(response!.headers.get("location")!).pathname).toBe(
+    expect(new URL(response.headers.get("location")!).pathname).toBe(
       "/signin",
     );
   }
@@ -93,7 +93,7 @@ it("keeps canonical signup pages and aliases public while protecting their neigh
     for (const suffix of ["/admin", "-private"]) {
       const neighbor = await proxy(pageRequest(`http://localhost:3109${path}${suffix}`), event);
       expect(neighbor?.status, path + suffix).toBe(307);
-      expect(new URL(neighbor!.headers.get("location")!).pathname).toBe("/signin");
+      expect(new URL(neighbor.headers.get("location")!).pathname).toBe("/signin");
     }
   }
 });
@@ -144,7 +144,7 @@ it("keeps the unauthenticated redirect and public/API authorization boundaries",
     event,
   );
   expect(privateResponse?.status).toBe(307);
-  expect(new URL(privateResponse!.headers.get("location")!).pathname).toBe(
+  expect(new URL(privateResponse.headers.get("location")!).pathname).toBe(
     "/signin",
   );
   for (const path of ["/", "/about", "/privacy", "/signin", "/api/trpc/approval.list"]) {
@@ -160,7 +160,7 @@ it("does not make nested or similarly named privacy or about routes public", asy
   for (const path of ["/privacy/admin", "/privacy-settings", "/about/admin", "/about-settings"]) {
     const response = await proxy(pageRequest(`http://localhost:3109${path}`), event);
     expect(response?.status).toBe(307);
-    expect(new URL(response!.headers.get("location")!).pathname).toBe("/signin");
+    expect(new URL(response.headers.get("location")!).pathname).toBe("/signin");
   }
 });
 
@@ -218,7 +218,7 @@ it("delivers a delayed prefetch response after real Auth.js sign-out without res
   };
   deliver(signedOut);
   expect(jar.has(name)).toBe(false);
-  deliver(lateResponse!);
+  deliver(lateResponse);
   expect(jar.has(name)).toBe(false);
   const newAccount = await encode({
     secret,
@@ -226,7 +226,7 @@ it("delivers a delayed prefetch response after real Auth.js sign-out without res
     token: { sub: "coordinator", role: "COORDINATOR", tutorId: null, sessionVersion: 0 },
   });
   jar.set(name, newAccount);
-  deliver(lateResponse!);
+  deliver(lateResponse);
   expect(jar.get(name)).toBe(newAccount);
 });
 
@@ -305,7 +305,7 @@ it.each([null, { sessionVersion: 1 }])("clears revoked or deleted-account cookie
       expect(response?.headers.get("location")).toBeNull();
     } else {
       // Recovery must revoke the cookie without losing the requested workflow.
-      const location = new URL(response!.headers.get("location")!);
+      const location = new URL(response.headers.get("location")!);
       expect(location.origin + location.pathname).toBe("http://localhost:3109/signin");
       expect(location.searchParams.get("reason")).toBe("session-expired");
       expect(location.searchParams.get("callbackUrl")).toBe(path);
@@ -502,5 +502,59 @@ it("does not bypass in-flight tracking or session checks for POST /api/trpc/heal
   );
   expect(shutdownSpy.withInFlightRequest).toHaveBeenCalledTimes(1);
   expect(nested?.status).toBe(307);
-  expect(new URL(nested!.headers.get("location")!).pathname).toBe("/signin");
+  expect(new URL(nested.headers.get("location")!).pathname).toBe("/signin");
+});
+
+it("enforces per-request nonce CSP, overwrites client-spoofed x-nonce, and sets hardened boundary headers", async () => {
+  const first = await proxy(
+    pageRequest("https://school.example/", {
+      headers: { "x-nonce": "attacker-spoofed-nonce" },
+    }),
+    event,
+  );
+  const second = await proxy(pageRequest("https://school.example/"), event);
+
+  const csp1 = first?.headers.get("content-security-policy") ?? "";
+  const csp2 = second?.headers.get("content-security-policy") ?? "";
+  const nonce1 = first?.headers.get("x-middleware-request-x-nonce");
+  const nonce2 = second?.headers.get("x-middleware-request-x-nonce");
+
+  expect(nonce1).toMatch(/^[A-Za-z0-9+/=]{24}$/);
+  expect(nonce2).toMatch(/^[A-Za-z0-9+/=]{24}$/);
+  expect(nonce1).not.toBe(nonce2);
+  expect(nonce1).not.toBe("attacker-spoofed-nonce");
+  expect(csp1).toContain(`script-src 'self' 'nonce-${nonce1}' 'strict-dynamic' https://o.alicdn.com`);
+  expect(csp1).toContain("upgrade-insecure-requests");
+  expect(csp1).not.toContain("'unsafe-eval'");
+  expect(csp1).toContain("object-src 'none'");
+  expect(csp1).toContain("frame-ancestors 'none'");
+  expect(first?.headers.get("x-middleware-request-content-security-policy")).toBe(csp1);
+  expect(csp2).toContain(`'nonce-${nonce2}'`);
+
+  expect(first?.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(first?.headers.get("x-frame-options")).toBe("DENY");
+  expect(first?.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin");
+  expect(first?.headers.get("permissions-policy")).toBe(
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
+  );
+  expect(first?.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+  expect(first?.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+  expect(first?.headers.get("x-permitted-cross-domain-policies")).toBe("none");
+  expect(first?.headers.get("origin-agent-cluster")).toBe("?1");
+
+  // Plain HTTP local requests omit upgrade-insecure-requests so local assets load cleanly.
+  const localHttp = await proxy(pageRequest("http://localhost:3109/"), event);
+  expect(localHttp?.headers.get("content-security-policy")).not.toContain(
+    "upgrade-insecure-requests",
+  );
+
+  // Report routes keep route-owned CSP & Referrer-Policy untouched while receiving non-conflicting boundary headers.
+  const report = await proxy(
+    pageRequest("https://school.example/reports/service-hours/sample-token"),
+    event,
+  );
+  expect(report?.headers.get("content-security-policy")).toBeNull();
+  expect(report?.headers.get("referrer-policy")).toBeNull();
+  expect(report?.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(report?.headers.get("permissions-policy")).toContain("camera=()");
 });

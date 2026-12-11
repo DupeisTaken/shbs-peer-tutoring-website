@@ -29,6 +29,7 @@ import { ensureUserUsername, lockUsernameNamespace } from "./username";
 import { ensureNameFallbackForRole } from "~/server/program/name-fields";
 import { resolveTutorLink } from "./tutor-link";
 import { consumeInvitationLogin } from "./account-invitations";
+import { getRequestUser } from "./request-user";
 
 function bootstrapAdminEmails(): string[] {
   return (env.AUTH_BOOTSTRAP_ADMIN_EMAILS ?? "")
@@ -97,12 +98,32 @@ const {
               proof: z.string().regex(/^[a-f0-9]{64}$/),
             })
             .safeParse(raw);
-          return invitation.success
-            ? consumeInvitationLogin(
-                invitation.data.invitationId,
-                invitation.data.proof,
-              )
-            : null;
+          if (!invitation.success) return null;
+          const ip = clientIpFromRequest(request);
+          const ipOk = rateLimit(`signin-invitation:ip:${ip}`, {
+            max: 60,
+            windowMs: SIGNIN_WINDOW_MS,
+          }).ok;
+          const idOk = ipOk
+            ? rateLimit(
+                `signin-invitation:id:${invitation.data.invitationId}`,
+                {
+                  max: 10,
+                  windowMs: SIGNIN_WINDOW_MS,
+                },
+              ).ok
+            : false;
+          const globalOk = idOk
+            ? rateLimit("signin-invitation:global", {
+                max: 300,
+                windowMs: SIGNIN_WINDOW_MS,
+              }).ok
+            : false;
+          if (!globalOk) throw new RateLimitedSignin();
+          return consumeInvitationLogin(
+            invitation.data.invitationId,
+            invitation.data.proof,
+          );
         }
         const loginCode = loginCodeSchema.safeParse(raw);
         if (loginCode.success) {
@@ -438,21 +459,9 @@ const {
         // Token reuse (no fresh sign-in): keep the linked `tutorId` in sync with the DB so a
         // can-tutor toggle — which links/creates the Tutor (or archives it) on `/admin/users` —
         // takes effect on the next request without forcing a re-login; roles and primary email
-        // refresh here too.
-        const dbUser = await db.user.findUnique({
-          where: { id: token.sub },
-          select: {
-            name: true,
-            email: true,
-            tutorId: true,
-            tutorAccessRevoked: true,
-            role: true,
-            sessionVersion: true,
-            historyAccessRevision: true,
-            mergedIntoId: true,
-            recoveryVoidedAt: true,
-          },
-        });
+        // refresh here too. Reuses the request-scoped `getRequestUser` cache so layouts and page
+        // guards in the same SSR render avoid 2–4 redundant sequential `User` lookups.
+        const dbUser = await getRequestUser(token.sub);
         // A deleted account must lose its session instead of bouncing between /student and /signin.
         if (
           !dbUser ||

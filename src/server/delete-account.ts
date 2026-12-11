@@ -12,6 +12,7 @@ export const deleteAccountInput = z.object({
   userId: z.string().cuid(),
   fingerprint: z.string().length(64),
   confirmPassword: z.string().min(1).max(1024),
+  reason: z.string().trim().min(1).max(1000).optional(),
 });
 
 const blockerMessages = {
@@ -305,6 +306,7 @@ export async function deleteAccount(
         action: `Deleted account ${preview.target.name ?? preview.target.email}`,
         before: preview.target,
         after: null,
+        reason: input.reason,
         effects: { removed: preview.removed, retained: preview.retained },
       },
       tx,

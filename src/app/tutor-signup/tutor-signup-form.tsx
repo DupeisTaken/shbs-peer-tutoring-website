@@ -47,6 +47,7 @@ import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
 import {
   OnboardingRequiredNotice,
+  SignedInPrefilledNameFields,
   SignedInSignupNotice,
 } from "~/app/_components/signed-in-signup-notice";
 
@@ -74,9 +75,10 @@ export function TutorSignupForm() {
   const { APP_TITLE } = useBranding();
   const t = useTranslations();
   const locale = useLocale();
+  // Boundary transitions (opensAt/closesAt/pendingActivation) are scheduled
+  // directly by useSignupClock + SignupTransitionNotice; idle tabs do not poll.
   const options = api.application.options.useQuery(undefined, {
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
+    refetchInterval: false,
   });
   const policy = api.application.policy.useQuery({ locale });
   const submit = api.application.submit.useMutation();
@@ -116,6 +118,16 @@ export function TutorSignupForm() {
   const name = fullPersonName(names);
   const [email, setEmail] = useState("");
   const [preferredContact, setPreferredContact] = useState("");
+  const [preferredContactTouched, setPreferredContactTouched] = useState(false);
+  if (
+    isSignedInReady &&
+    signedInAccount.preferredContact &&
+    !preferredContactTouched &&
+    !preferredContact
+  ) {
+    setPreferredContact(signedInAccount.preferredContact);
+    setPreferredContactTouched(true);
+  }
   const [rows, setRows] = useState<CourseRow[]>(
     Array.from({ length: 3 }, () => ({ ...emptyRow })),
   );
@@ -402,7 +414,7 @@ export function TutorSignupForm() {
           aria-label={t("recruitment.responses")}
         >
           <FormSection title={t("signupSections.identityTitle")}>
-            {isSignedInReady ? (
+            {isSignedInReady && (
               <>
                 <SignedInSignupNotice
                   name={signedInAccount.name}
@@ -416,50 +428,57 @@ export function TutorSignupForm() {
                   </InlineNotice>
                 )}
               </>
-            ) : (
-              <>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div className="sm:col-span-2">
-                    <PersonNameFields
-                      onPolicyAvailabilityChange={observeNamePolicy}
-                      accountType="TUTOR"
-                      value={names}
-                      onChange={setNames}
-                      showValidation={attempted}
-                    />
-                  </div>
-                  <label className="space-y-1">
-                    <span className="label">
-                      {t("public.tutorSignup.fields.email")}
-                      <FieldRequirement state="required" />
-                    </span>
-                    <input
-                      type="email"
-                      className="input min-h-11 lg:min-h-10"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      autoComplete="email"
-                      required
-                      aria-invalid={
-                        attempted && emailInvalid ? true : undefined
-                      }
-                      aria-describedby={
-                        attempted && emailInvalid
-                          ? "tutor-signup-email-error"
-                          : undefined
-                      }
-                    />
-                    <FieldError id="tutor-signup-email-error">
-                      {attempted && emailInvalid
-                        ? validationText("enterValidEmail")
-                        : null}
-                    </FieldError>
-                  </label>
-                </div>
-
-                {hasLatinFields && <ProfilePolicyHint />}
-              </>
             )}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                {isSignedInReady ? (
+                  <SignedInPrefilledNameFields
+                    accountType="TUTOR"
+                    account={signedInAccount}
+                  />
+                ) : (
+                  <PersonNameFields
+                    onPolicyAvailabilityChange={observeNamePolicy}
+                    accountType="TUTOR"
+                    value={names}
+                    onChange={setNames}
+                    showValidation={attempted}
+                  />
+                )}
+              </div>
+              <label className="space-y-1">
+                <span className="label">
+                  {t("public.tutorSignup.fields.email")}
+                  <FieldRequirement state="required" />
+                </span>
+                <input
+                  type="email"
+                  className="input min-h-11 lg:min-h-10"
+                  value={isSignedInReady ? signedInAccount.email : email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  required
+                  readOnly={isSignedInReady}
+                  aria-invalid={
+                    !isSignedInReady && attempted && emailInvalid
+                      ? true
+                      : undefined
+                  }
+                  aria-describedby={
+                    !isSignedInReady && attempted && emailInvalid
+                      ? "tutor-signup-email-error"
+                      : undefined
+                  }
+                />
+                <FieldError id="tutor-signup-email-error">
+                  {!isSignedInReady && attempted && emailInvalid
+                    ? validationText("enterValidEmail")
+                    : null}
+                </FieldError>
+              </label>
+            </div>
+
+            {!isSignedInReady && hasLatinFields && <ProfilePolicyHint />}
 
             {fields.preferredContact !== "hidden" && (
               <label className="space-y-1">
@@ -470,7 +489,10 @@ export function TutorSignupForm() {
                 <input
                   className="input min-h-11 lg:min-h-10"
                   value={preferredContact}
-                  onChange={(e) => setPreferredContact(e.target.value)}
+                  onChange={(e) => {
+                    setPreferredContactTouched(true);
+                    setPreferredContact(e.target.value);
+                  }}
                   placeholder={t(
                     "public.tutorSignup.placeholders.preferredContact",
                   )}
