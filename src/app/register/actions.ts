@@ -38,6 +38,29 @@ export async function rememberInvitation(input: {
   });
 }
 
+/** Recover a valid browser-verified handoff cookie after manual code entry on /register-account. */
+export async function resolveRememberedInvitation(
+  invitationId: string,
+): Promise<string | null> {
+  const parsed = z
+    .string()
+    .regex(/^[a-z0-9]+$/i)
+    .max(128)
+    .safeParse(invitationId);
+  if (!parsed.success) return null;
+  const proof = (await cookies()).get(`invitation-${parsed.data}`)?.value;
+  if (!proof || !/^[a-f0-9]{64}$/.test(proof)) return null;
+  try {
+    await inspectAccountInvitation(db, {
+      invitationId: parsed.data,
+      proof,
+    });
+    return proof;
+  } catch {
+    return null;
+  }
+}
+
 /** Mailbox-proof login is a separate, single-use Auth.js exchange. A failed session
  * response never repeats the participation write; the UI offers sign-in recovery. */
 export async function invitationSignIn(input: {

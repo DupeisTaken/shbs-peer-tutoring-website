@@ -247,39 +247,45 @@ function InvitationRedemptionFlow({
       return readReview({
         invitationId,
         ...(recipientProof ? { proof: recipientProof } : {}),
-      }).then((fresh) => {
-        if (sequence === readSequence.current) {
-          setReviewData(fresh);
-          setReviewError(null);
-        }
-      }, (error: unknown) => {
-        if (sequence === readSequence.current) {
-          const code =
-            typeof error === "object" && error !== null && "data" in error
-              ? (error.data as { code?: string } | null)?.code
-              : undefined;
-          // An authoritative denial removes private preview data. Transport errors
-          // retain the draft but block dependent writes until a successful read.
-          if (
-            code &&
-            ["BAD_REQUEST", "UNAUTHORIZED", "FORBIDDEN", "NOT_FOUND"].includes(
-              code,
+      }).then(
+        (fresh) => {
+          if (sequence === readSequence.current) {
+            setReviewData(fresh);
+            setReviewError(null);
+          }
+        },
+        (error: unknown) => {
+          if (sequence === readSequence.current) {
+            const code =
+              typeof error === "object" && error !== null && "data" in error
+                ? (error.data as { code?: string } | null)?.code
+                : undefined;
+            // An authoritative denial removes private preview data. Transport errors
+            // retain the draft but block dependent writes until a successful read.
+            if (
+              code &&
+              [
+                "BAD_REQUEST",
+                "UNAUTHORIZED",
+                "FORBIDDEN",
+                "NOT_FOUND",
+              ].includes(code)
             )
-          )
-            setReviewData(undefined);
-          setReviewError(
-            error instanceof Error ? error : new Error("Review failed"),
-          );
-        }
-      });
+              setReviewData(undefined);
+            setReviewError(
+              error instanceof Error ? error : new Error("Review failed"),
+            );
+          }
+        },
+      );
     },
     [readReview, invitationId],
   );
   useEffect(() => {
-    // The mutation observer owns network pending state. This effect starts only
-    // the authorized read; responses adopt data after the request settles.
+    // Proof-bearing mounts and verifications run login() -> loadReview() serially so
+    // they do not fire duplicate concurrent inspectAccountInvitation transactions.
     const sequenceOwner = readSequence;
-    if (proof || signedIn) void loadReview(proof);
+    if (signedIn && !proof) void loadReview("");
     return () => {
       sequenceOwner.current++;
     };
@@ -306,11 +312,13 @@ function InvitationRedemptionFlow({
         if (sequence !== loginSequence.current) return;
         setLoginFailed(!result.signedIn);
         setCompletedLogin(Boolean(result.completedLogin));
-        await loadReview(recipientProof);
       } catch {
         if (sequence === loginSequence.current) setLoginFailed(true);
       } finally {
-        if (sequence === loginSequence.current) setSigningIn(false);
+        if (sequence === loginSequence.current) {
+          await loadReview(recipientProof);
+          if (sequence === loginSequence.current) setSigningIn(false);
+        }
       }
     });
   }
@@ -438,12 +446,12 @@ function InvitationRedemptionFlow({
             </InlineNotice>
           )}
           {sessionEstablishing ? (
-            <Button type="button" variant="primary" disabled>
+            <Button type="button" variant="primary" className="w-full" disabled>
               {t("continue")}
             </Button>
           ) : (
             <Link
-              className="btn-primary"
+              className="btn-primary w-full text-center"
               prefetch={false}
               href={loginFailed ? postSaveSignInUrl : nextHref}
             >
@@ -493,17 +501,21 @@ function InvitationRedemptionFlow({
             aria-busy={busy}
             className="min-w-0 space-y-5"
           >
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 break-words">
-              <p className="font-semibold">{t(`kind.${info.kind}`)}</p>
-              <p>
+            <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 p-4 break-words">
+              <span className="badge bg-accent-100 text-accent-800">
+                {t(`kind.${info.kind}`)}
+              </span>
+              <p className="mt-2.5 text-base font-semibold text-slate-900">
                 {participantNameLabel(
                   info.name || `${info.firstName} ${info.lastName}`.trim(),
                   null,
                   participantText("unnamed"),
                 )}
               </p>
-              <p className="text-sm">{info.email}</p>
-              <p className="muted mt-2 text-sm">
+              <p className="mt-0.5 text-sm break-all text-slate-600">
+                {info.email}
+              </p>
+              <p className="mt-3 border-t border-slate-200/80 pt-2.5 text-xs leading-5 text-slate-600">
                 {t(info.existing ? "preserveIdentity" : "newAccount")}
               </p>
             </div>
@@ -513,7 +525,9 @@ function InvitationRedemptionFlow({
             {info.requiresSignIn && info.existing && !info.needsPassword ? (
               <InlineNotice tone="warning">
                 <div className="space-y-3">
-                  <p>{t(info.mfaRequired ? "mfaRequired" : "signInRequired")}</p>
+                  <p>
+                    {t(info.mfaRequired ? "mfaRequired" : "signInRequired")}
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     <Link className="btn-primary" href={signInUrl}>
                       {t("signIn")}
@@ -652,11 +666,11 @@ function InvitationRedemptionFlow({
                       }
                       className={
                         reviewAttempted && reviewedInvalid
-                          ? "field-group-invalid"
-                          : undefined
+                          ? "field-group-invalid rounded-xl"
+                          : "rounded-xl border border-slate-200 bg-white px-3.5 py-2.5"
                       }
                     >
-                      <label className="flex min-h-11 items-start gap-3 text-sm leading-6">
+                      <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm leading-6 text-slate-700">
                         <input
                           className="mt-1.5"
                           type="checkbox"
@@ -688,20 +702,20 @@ function InvitationRedemptionFlow({
                           : null}
                       </FieldError>
                     </div>
-                    <FormActions>
-                      <Button
-                        type="submit"
-                        disabled={
-                          (editableIdentity && !namePolicyReady) ||
-                          Boolean(
-                            editableIdentity &&
-                              (policy.isLoading || policy.error),
-                          )
-                        }
-                      >
-                        {t("accept")}
-                      </Button>
-                    </FormActions>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      className="w-full"
+                      disabled={
+                        (editableIdentity && !namePolicyReady) ||
+                        Boolean(
+                          editableIdentity &&
+                          (policy.isLoading || policy.error),
+                        )
+                      }
+                    >
+                      {t("accept")}
+                    </Button>
                   </>
                 )}
                 {info.kind === "LOGIN" &&

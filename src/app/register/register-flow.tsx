@@ -1,6 +1,6 @@
 "use client";
 import { CodeInput } from "~/app/_components/ui/code-field";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { normalizeRegCode } from "~/lib/registration-code";
@@ -12,6 +12,7 @@ import {
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
 import { SignupError } from "~/app/_components/signup-error";
+import { resolveRememberedInvitation } from "./actions";
 import { InvitationRedemption } from "./invitation-redemption";
 
 /** A recipient handoff skips repeated mailbox verification; an authorization code alone cannot. */
@@ -32,16 +33,31 @@ export function RegisterFlow({
   const { containerRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
   const normalizedInitialCode = normalizeRegCode(initialCode);
+  // A verified same-browser handoff carries both the invitation id and its HttpOnly
+  // proof cookie, so skip the redundant pre-filled code screen and go straight to review.
+  const hasVerifiedHandoff = Boolean(initialInvitation && initialProof);
   const [invitationId, setInvitationId] = useState(
-    normalizedInitialCode ? "" : (initialInvitation ?? ""),
+    hasVerifiedHandoff
+      ? initialInvitation!
+      : normalizedInitialCode
+        ? ""
+        : (initialInvitation ?? ""),
   );
-  const [proof, setProof] = useState("");
+  const [proof, setProof] = useState(hasVerifiedHandoff ? initialProof : "");
   const [code, setCode] = useState(normalizedInitialCode);
   const [email, setEmail] = useState("");
   const [checked, setChecked] = useState(false);
   const [displayedId, setDisplayedId] = useState("");
   const [boundEmail, setBoundEmail] = useState(false);
+  const [resolvingProof, setResolvingProof] = useState(false);
   const admitted = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const settled = () => {
     admitted.current = false;
   };
@@ -55,11 +71,31 @@ export function RegisterFlow({
         setProof(data.proof);
         setInvitationId(data.invitationId);
       } else {
-        setDisplayedId(data.invitationId);
-        setChecked(true);
+        // Manual code entry in the same browser lacks ?invitation= in the URL; check
+        // whether this browser already holds the scoped HttpOnly proof cookie for it.
+        setResolvingProof(true);
+        void resolveRememberedInvitation(data.invitationId)
+          .catch(() => null)
+          .then((cookieProof) => {
+            if (!mounted.current) return;
+            if (cookieProof) {
+              setProof(cookieProof);
+              setInvitationId(data.invitationId);
+            } else {
+              setDisplayedId(data.invitationId);
+              setChecked(true);
+            }
+          })
+          .finally(() => {
+            settled();
+            if (mounted.current) setResolvingProof(false);
+          });
       }
     },
-    onSettled: settled,
+    onSettled: (data) => {
+      if (data && data.kind !== "staff" && !data.proof) return;
+      settled();
+    },
   });
   const send = api.registration.sendEmailCode.useMutation({
     onSuccess: (data) => setInvitationId(data.invitationId),
@@ -69,7 +105,11 @@ export function RegisterFlow({
     onSuccess: (data) => setInvitationId(data.invitationId),
     onSettled: settled,
   });
-  const busy = enter.isPending || send.isPending || sendDisplayed.isPending;
+  const busy =
+    enter.isPending ||
+    resolvingProof ||
+    send.isPending ||
+    sendDisplayed.isPending;
   const error = enter.error ?? send.error ?? sendDisplayed.error;
   const canonicalCode = normalizeRegCode(code);
   const codeInvalid = !canonicalCode;
@@ -169,9 +209,7 @@ export function RegisterFlow({
               aria-describedby={
                 [
                   error ? "registration-entry-error" : null,
-                  attempted && codeInvalid
-                    ? "registration-code-error"
-                    : null,
+                  attempted && codeInvalid ? "registration-code-error" : null,
                 ]
                   .filter(Boolean)
                   .join(" ") || undefined
