@@ -2,7 +2,7 @@ import "~/styles/globals.css";
 
 import { Suspense } from "react";
 import { GeistSans } from "geist/font/sans";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { getLocale, getTimeZone } from "next-intl/server";
 
 import { TRPCReactProvider } from "~/trpc/react";
@@ -17,6 +17,7 @@ import { auth } from "~/server/auth";
 import { sessionIdentity } from "~/lib/session-identity";
 import { TranslationIntentRecoveryLink } from "~/app/_components/translation-intent-recovery-link";
 import { prepareRootClientI18nBundle } from "~/server/i18n/client-bundle";
+import { CSP_NONCE_HEADER } from "~/server/security-headers";
 
 export async function generateMetadata() {
   return brandingMetadata();
@@ -25,12 +26,15 @@ export async function generateMetadata() {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [locale, timeZone, cookieStore, session] = await Promise.all([
-    getLocale(),
-    getTimeZone(),
-    cookies(),
-    auth(),
-  ]);
+  const [locale, timeZone, cookieStore, requestHeaders, session] =
+    await Promise.all([
+      getLocale(),
+      getTimeZone(),
+      cookies(),
+      headers(),
+      auth(),
+    ]);
+  const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
   const themeCookie = cookieStore.get(THEME_COOKIE)?.value;
   const theme = isTheme(themeCookie) ? themeCookie : DEFAULT_THEME;
   const identity = sessionIdentity(session);
@@ -45,7 +49,7 @@ export default async function RootLayout({
     <html lang={locale} data-theme={theme} className={GeistSans.variable}>
       <head>
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
-        <script src={i18nBundle.scriptUrl} />
+        <script src={i18nBundle.scriptUrl} nonce={nonce} />
       </head>
       <body>
         <IntlProvider

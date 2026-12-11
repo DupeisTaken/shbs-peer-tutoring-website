@@ -97,12 +97,32 @@ const {
               proof: z.string().regex(/^[a-f0-9]{64}$/),
             })
             .safeParse(raw);
-          return invitation.success
-            ? consumeInvitationLogin(
-                invitation.data.invitationId,
-                invitation.data.proof,
-              )
-            : null;
+          if (!invitation.success) return null;
+          const ip = clientIpFromRequest(request);
+          const ipOk = rateLimit(`signin-invitation:ip:${ip}`, {
+            max: 60,
+            windowMs: SIGNIN_WINDOW_MS,
+          }).ok;
+          const idOk = ipOk
+            ? rateLimit(
+                `signin-invitation:id:${invitation.data.invitationId}`,
+                {
+                  max: 10,
+                  windowMs: SIGNIN_WINDOW_MS,
+                },
+              ).ok
+            : false;
+          const globalOk = idOk
+            ? rateLimit("signin-invitation:global", {
+                max: 300,
+                windowMs: SIGNIN_WINDOW_MS,
+              }).ok
+            : false;
+          if (!globalOk) throw new RateLimitedSignin();
+          return consumeInvitationLogin(
+            invitation.data.invitationId,
+            invitation.data.proof,
+          );
         }
         const loginCode = loginCodeSchema.safeParse(raw);
         if (loginCode.success) {

@@ -8,6 +8,9 @@ import { db } from "~/server/db";
 import { signIn } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import {
+  SIGNIN_MAX_PER_IDENTIFIER,
+  SIGNIN_MAX_PER_IP,
+  SIGNIN_WINDOW_MS,
   findSigninTwoFactorUser,
   verifySigninPassword,
 } from "~/server/auth/credentials";
@@ -26,12 +29,13 @@ import {
 } from "~/server/auth/two-factor";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { getFeatures } from "~/server/program/features";
-import { rateLimit } from "~/server/rate-limit";
+import { peekRateLimit, rateLimit } from "~/server/rate-limit";
 import { returnDestination } from "~/lib/return-destination";
 
 const TWO_FACTOR_RESEND_COOLDOWN_MS = 30_000;
 const TWO_FACTOR_RESEND_IP_MAX = 30;
 const TWO_FACTOR_RESEND_IP_WINDOW_MS = 15 * 60_000;
+const SIGNIN_LOOKUP_GLOBAL_MAX = 3_000;
 
 export type SignInState =
   | { step: "password"; error?: string }
@@ -107,6 +111,20 @@ export async function signInAction(
       };
     }
 
+    const ip = await clientIp();
+    const ipLimit = rateLimit(`signin-2fa-resend:ip:${ip}`, {
+      max: TWO_FACTOR_RESEND_IP_MAX,
+      windowMs: TWO_FACTOR_RESEND_IP_WINDOW_MS,
+    });
+    if (!ipLimit.ok) {
+      return {
+        step: "code",
+        email: prevEmail,
+        error: await authError("tooManyAttempts"),
+        resendsRemaining,
+      };
+    }
+
     const features = await getFeatures(db);
     if (!features.EMAIL_2FA) {
       await clearPendingTwoFactorCookie();
@@ -124,19 +142,6 @@ export async function signInAction(
       };
     }
 
-    const ip = await clientIp();
-    const ipLimit = rateLimit(`signin-2fa-resend:ip:${ip}`, {
-      max: TWO_FACTOR_RESEND_IP_MAX,
-      windowMs: TWO_FACTOR_RESEND_IP_WINDOW_MS,
-    });
-    if (!ipLimit.ok) {
-      return {
-        step: "code",
-        email: prevEmail,
-        error: await authError("tooManyAttempts"),
-        resendsRemaining,
-      };
-    }
     const cooldown = rateLimit(`signin-2fa-resend:user:${pending.userId}`, {
       max: 1,
       windowMs: TWO_FACTOR_RESEND_COOLDOWN_MS,
@@ -263,6 +268,32 @@ export async function signInAction(
   const passwordRaw = formData.get("password");
   const identifier = typeof identifierRaw === "string" ? identifierRaw : "";
   const password = typeof passwordRaw === "string" ? passwordRaw : "";
+  const normalizedIdentifier = identifier.trim().toLowerCase();
+  const ip = await clientIp();
+  // Short-circuit already-throttled callers/identifiers BEFORE touching PostgreSQL
+  // (`getFeatures` / `findSigninTwoFactorUser`), without double-charging `signin:*`.
+  const preThrottleBlocked =
+    !peekRateLimit(`signin:ip:${ip}`, {
+      max: SIGNIN_MAX_PER_IP,
+      windowMs: SIGNIN_WINDOW_MS,
+    }).ok ||
+    (normalizedIdentifier.length > 0 &&
+      !peekRateLimit(`signin:id:${normalizedIdentifier}`, {
+        max: SIGNIN_MAX_PER_IDENTIFIER,
+        windowMs: SIGNIN_WINDOW_MS,
+      }).ok) ||
+    !rateLimit(`signin:lookup:ip:${ip}`, {
+      max: SIGNIN_MAX_PER_IP,
+      windowMs: SIGNIN_WINDOW_MS,
+    }).ok ||
+    !rateLimit("signin:lookup:global", {
+      max: SIGNIN_LOOKUP_GLOBAL_MAX,
+      windowMs: SIGNIN_WINDOW_MS,
+    }).ok;
+  if (preThrottleBlocked) {
+    return { step: "password", error: await authError("tooManyAttempts") };
+  }
+
   const features = await getFeatures(db);
   if (features.EMAIL_2FA) {
     const candidate = await findSigninTwoFactorUser(identifier);
@@ -270,7 +301,7 @@ export async function signInAction(
       const verified = await verifySigninPassword(
         identifier,
         password,
-        await clientIp(),
+        ip,
       );
       if (!verified.ok) {
         return {

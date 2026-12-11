@@ -1,26 +1,81 @@
 import { NextRequest } from "next/server";
 import { handlers } from "~/server/auth";
+import { trustedClientIp } from "~/server/auth/client-ip";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
+import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 
 const MAX_AUTH_POST_BYTES = 16 * 1024;
+const AUTH_ROUTE_WINDOW_MS = 60_000;
+const AUTH_GET_MAX_PER_IP = 300;
+const AUTH_GET_MAX_GLOBAL = 1_500;
+const AUTH_POST_MAX_PER_IP = 120;
+const AUTH_POST_MAX_GLOBAL = 600;
 
-function rejectAuthBody(status: number, message: string): Response {
+function rejectAuthBody(
+  status: number,
+  message: string,
+  extraHeaders?: Record<string, string>,
+): Response {
   return Response.json(
     { error: message },
     {
       status,
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        ...extraHeaders,
+      },
     },
   );
 }
 
+/**
+ * Bound unauthenticated Auth.js HTTP traffic per trusted network and globally before
+ * CSRF/session/credentials handlers touch crypto or PostgreSQL. Per-IP is checked first
+ * so one abusive client cannot exhaust the shared global budget.
+ */
+function enforceAuthRouteRateLimit(
+  request: NextRequest,
+  method: "get" | "post",
+): Response | null {
+  const ip = trustedClientIp(request.headers);
+  const ipLimit = rateLimit(`auth-route:${method}:ip:${ip}`, {
+    max: method === "post" ? AUTH_POST_MAX_PER_IP : AUTH_GET_MAX_PER_IP,
+    windowMs: AUTH_ROUTE_WINDOW_MS,
+  });
+  if (!ipLimit.ok) {
+    return rejectAuthBody(429, "Too many requests", {
+      "Retry-After": String(Math.max(1, Math.ceil(ipLimit.retryAfterMs / 1000))),
+    });
+  }
+  const globalLimit = rateLimit(`auth-route:${method}:global`, {
+    max: method === "post" ? AUTH_POST_MAX_GLOBAL : AUTH_GET_MAX_GLOBAL,
+    windowMs: AUTH_ROUTE_WINDOW_MS,
+  });
+  if (!globalLimit.ok) {
+    return rejectAuthBody(429, "Too many requests", {
+      "Retry-After": String(
+        Math.max(1, Math.ceil(globalLimit.retryAfterMs / 1000)),
+      ),
+    });
+  }
+  return null;
+}
+
 export function GET(request: NextRequest) {
-  return withInFlightRequest(() => handlers.GET(request));
+  return withInFlightRequest(() => {
+    const limited = enforceAuthRouteRateLimit(request, "get");
+    if (limited) return Promise.resolve(limited);
+    return handlers.GET(request);
+  });
 }
 
 export function POST(request: NextRequest) {
   return withInFlightRequest(async () => {
+    const limited = enforceAuthRouteRateLimit(request, "post");
+    if (limited) return limited;
+
     const contentLengthRaw = request.headers.get("content-length");
     if (contentLengthRaw !== null) {
       const contentLength = Number(contentLengthRaw);

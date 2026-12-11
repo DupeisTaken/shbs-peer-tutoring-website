@@ -1,6 +1,7 @@
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { isHealthProbeRequest } from "~/server/health-probe";
+import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "./shutdown";
 import {
   SignupRetry,
@@ -8,6 +9,10 @@ import {
   signupNetwork,
   type SignupLane,
 } from "./signup-admission";
+
+const TRPC_UNAUTH_BURST_WINDOW_MS = 60_000;
+const TRPC_UNAUTH_BURST_MAX_PER_IP = 240;
+const TRPC_UNAUTH_BURST_MAX_GLOBAL = 1_200;
 
 export function signupLane(path: string): SignupLane | null {
   if (
@@ -133,8 +138,40 @@ export async function signupIngress(
     }
     try {
       // Count every public operation, including malformed JSON/input, and mixed batches.
-      for (const lane of lanes)
-        if (lane) signupBurst(lane, signupNetwork(req.headers));
+      const network = signupNetwork(req.headers);
+      let countedSignupLane = false;
+      for (const lane of lanes) {
+        if (lane) {
+          countedSignupLane = true;
+          signupBurst(lane, network);
+        }
+      }
+      // Also bound unauthenticated traffic hitting non-signup tRPC paths (e.g.
+      // probing protected/unknown procedures) before JSON parsing or auth().
+      if (!hasSessionCookie && !countedSignupLane) {
+        const ipLimit = rateLimit(`trpc-unauth:ip:${network}`, {
+          max: TRPC_UNAUTH_BURST_MAX_PER_IP,
+          windowMs: TRPC_UNAUTH_BURST_WINDOW_MS,
+        });
+        if (!ipLimit.ok) {
+          return reject(
+            429,
+            "SIGNUP_RETRY",
+            Math.max(1, Math.ceil(ipLimit.retryAfterMs / 1000)),
+          );
+        }
+        const globalLimit = rateLimit("trpc-unauth:global", {
+          max: TRPC_UNAUTH_BURST_MAX_GLOBAL,
+          windowMs: TRPC_UNAUTH_BURST_WINDOW_MS,
+        });
+        if (!globalLimit.ok) {
+          return reject(
+            429,
+            "SIGNUP_RETRY",
+            Math.max(1, Math.ceil(globalLimit.retryAfterMs / 1000)),
+          );
+        }
+      }
       // Record-transfer accepts 5 MiB plus JSON escaping/base64 overhead.
       const maxBytes = publicRequest ? 32_768 : 32 * 1_048_576;
       if (Number(req.headers.get("content-length")) > maxBytes)

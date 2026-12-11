@@ -174,3 +174,18 @@ it("tracks forgotPasswordAction in the shutdown in-flight request barrier across
   expect(countDuringThrow).toBe(1);
   expect(getInFlightRequestCount()).toBe(0);
 });
+
+it("enforces the global password-reset cap silently without issuing or leaking account state", async () => {
+  mocks.limit
+    .mockReturnValueOnce({ ok: true })
+    .mockReturnValueOnce({ ok: true })
+    .mockReturnValueOnce({ ok: false });
+  await expect(request("global-cap@example.test")).resolves.toEqual({
+    sent: true,
+  });
+  expect(mocks.limit).toHaveBeenCalledWith("pwreset:global", {
+    max: 100,
+    windowMs: 15 * 60_000,
+  });
+  expect(mocks.issue).not.toHaveBeenCalled();
+});

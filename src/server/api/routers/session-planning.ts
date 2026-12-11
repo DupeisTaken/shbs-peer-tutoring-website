@@ -26,6 +26,8 @@ import {
   revokeSessionCalendarTokens,
 } from "~/server/session-planning-calendar";
 import { retrySessionNotice } from "~/server/session-planning-delivery";
+import { trustedClientIp } from "~/server/auth/client-ip";
+import { rateLimit } from "~/server/rate-limit";
 import {
   readSchedulePollFingerprint,
   schedulePollFingerprintInput,
@@ -101,8 +103,23 @@ export const sessionPlanningRouter = createTRPCRouter({
   pollFingerprint: publicProcedure
     .input(schedulePollFingerprintInput)
     .query(({ ctx, input }) => {
+      const ip = trustedClientIp(ctx.headers);
+      if (
+        !rateLimit(`live-poll:fp:ip:${ip}`, { max: 240, windowMs: 60_000 }).ok ||
+        !rateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 }).ok
+      ) {
+        throw new TRPCError({ code: "TOO_MANY_REQUESTS" });
+      }
       if (!ctx.session?.user) {
         throw new TRPCError({ code: "UNAUTHORIZED" });
+      }
+      if (
+        !rateLimit(`live-poll:fp:user:${ctx.session.user.id}`, {
+          max: 60,
+          windowMs: 60_000,
+        }).ok
+      ) {
+        throw new TRPCError({ code: "TOO_MANY_REQUESTS" });
       }
       return readSchedulePollFingerprint(
         ctx.db,

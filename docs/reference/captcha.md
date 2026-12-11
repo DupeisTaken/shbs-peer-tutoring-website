@@ -109,12 +109,13 @@ scenes and managing provider billing are separate operator actions.
 
 The dynamically loaded V2 script is
 `https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js`. Do not mirror
-or self-host it. Caddy enforces framing/object/base restrictions and supplies a
-resource CSP in report-only mode; see [browser response policy](../guides/deployment.md#browser-response-policy-and-rollout).
-The report-only policy lists the main script origin but does not block additional
-resources. Before enforcing resource restrictions, inventory Aliyun's required
-script/frame/connect/image origins in a bounded real session. The script processes device/network/interaction
-signals in mainland China; the localized public privacy notice describes it.
+or self-host it. Next.js proxy enforces a per-request nonce Content Security Policy
+with `'strict-dynamic'` (so trusted application scripts dynamically loading the Aliyun
+CAPTCHA SDK and its secondary scripts work without enabling `'unsafe-inline'` or
+`'unsafe-eval'`), and Caddy enforces the matching fallback CSP and boundary headers;
+see [browser response policy](../guides/deployment.md#browser-response-policy-and-rollout).
+The script processes device/network/interaction signals in mainland China; the localized
+public privacy notice describes it.
 
 Automated tests (`src/server/captcha/`) mock Aliyun and send no paid requests; they cover config errors, denial/outage/malformed responses, test-mode refusal, server enforcement, single-use action/email binding, concurrent replay, budgets, stale settings and open-form UI. Mocks cannot prove live provider connectivity, challenge keyboard support or mainland accessibility.
 
