@@ -68,6 +68,7 @@ export const reviewNotificationEvents = [
   "account_appeal_requested",
   "tutee_card_appeal",
   "student_withdrawal_pending",
+  "student_subject_drop_pending",
   "student_schedule_review_pending",
   "request_invalidity_appeal_pending",
 ] as const;
@@ -187,6 +188,10 @@ export const notificationEventCategories = {
   student_withdrawal_pending: "tutoring",
   student_withdrawal_approved: "tutoring",
   student_withdrawal_declined: "tutoring",
+  student_subject_drop_pending: "tutoring",
+  student_subject_drop_approved: "tutoring",
+  student_subject_drop_declined: "tutoring",
+  student_subject_reopened: "tutoring",
   student_schedule_review_pending: "tutoring",
   student_schedule_review_approved: "tutoring",
   student_schedule_review_declined: "tutoring",

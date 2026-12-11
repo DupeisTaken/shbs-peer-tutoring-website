@@ -941,6 +941,50 @@ In-app detail and any eligible detailed email use that captured outcome.
 | English | Withdrawal Declined | Your withdrawal request was declined. Your tutoring continues. | Review withdrawal decision |
 | 中文 | 退出申请未通过 | 你的退出申请未通过，原辅导继续进行。 | 查看退出决定 |
 
+### student_subject_drop_pending
+
+- Recipient: Eligible active Admin reviewers, with Head fallback, plus the tutee owner and the affected pairing's tutor only (unrelated tutors are excluded; free-text reasons stay off notifications).
+- Trigger: Tutee submits a single-subject drop request while keeping another subject. [Emitter](../../src/server/student-workflow.ts).
+- Authorized destination: Management: `/admin/requests#request-survey-<id>`; tutee: `/student`; affected tutor: `/dashboard`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Single-Subject Drop Awaiting Review | A tutee requested to drop one assigned subject while keeping other tutoring. | Review subject drop |
+| 中文 | 单科退出申请待审核 | 一位学习伙伴申请退出其中一个已分配科目，同时保留其他辅导。 | 查看单科退出申请 |
+
+### student_subject_drop_approved
+
+- Recipient: Active Admin/Head, the tutee owner, and the dropped pairing's tutor only.
+- Trigger: Authorized review approves a single-subject drop, detaches only that pairing, and locks that subject choice for the 14-day (2-week) cooldown. [Emitter](../../src/server/student-workflow.ts).
+- Authorized destination: Management: `/admin/requests#request-survey-<id>`; tutee: `/student`; affected tutor: `/dashboard`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Single-Subject Drop Approved | A single-subject drop request was approved. Other subjects remain active. | Review subject drop decision |
+| 中文 | 单科退出申请已通过 | 单科退出申请已通过，其他科目继续有效。 | 查看单科退出结果 |
+
+### student_subject_drop_declined
+
+- Recipient: Active Admin/Head, the tutee owner, and the affected pairing's tutor only.
+- Trigger: Authorized review declines a single-subject drop; the assignment remains unchanged. [Emitter](../../src/server/student-workflow.ts).
+- Authorized destination: Management: `/admin/requests#request-survey-<id>`; tutee: `/student`; affected tutor: `/dashboard`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Single-Subject Drop Declined | A single-subject drop request was declined. The assignment remains in place. | Review subject drop decision |
+| 中文 | 单科退出申请未通过 | 单科退出申请未通过，原分配保持不变。 | 查看单科退出结果 |
+
+### student_subject_reopened
+
+- Recipient: Active Admin/Head and the tutee owner only (no tutors are notified).
+- Trigger: Tutee reopens a previously dropped subject after its 14-day (2-week) cooldown, returning it to matching and resetting queue priority to now. [Emitter](../../src/server/student-workflow.ts).
+- Authorized destination: Management: `/admin/requests#request-survey-<id>`; tutee: `/student`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Dropped Subject Reopened for Matching | A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset. | Review matching request |
+| 中文 | 已退出科目重新开启匹配 | 一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。 | 查看匹配申请 |
+
 ### student_schedule_review_pending
 
 - Recipient: Eligible active Admin reviewers, with Head fallback; any separate participant notices retain their ownership rules.

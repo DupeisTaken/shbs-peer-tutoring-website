@@ -25,6 +25,12 @@ import {
 } from "~/app/_components/session-view-state";
 import { ParticipantName } from "~/app/_components/participant-name";
 import { StudentSignupEditor } from "~/app/_components/student-signup-editor";
+import { StatusToast } from "~/app/_components/ui/top-toast";
+import {
+  SUBJECT_DROP_COOLDOWN_DAYS,
+  canReopenSubjectDrop,
+  canRequestSubjectDrop,
+} from "~/lib/subject-drop";
 import { getSessionReadReceipts } from "~/lib/session-read-receipts";
 import { studentAbortReasonHash } from "~/lib/student-abort-intent";
 import { useStudentSignupRestriction } from "./signup-restriction";
@@ -278,6 +284,17 @@ export function StudentWorkspace({
   );
 }
 type RequestAction = { row: Request; kind: "RECALL" | "ABORT" };
+type SubjectAction =
+  | {
+      kind: "DROP";
+      row: Request;
+      pairing: Request["pairings"][number];
+    }
+  | {
+      kind: "REOPEN";
+      row: Request;
+      drop: NonNullable<Request["droppedSubjects"]>[number];
+    };
 type AcceptedRequestAction =
   { kind: "RECALL" } | { kind: "ABORT"; reviewId: string };
 type UnconfirmedAbort = {
@@ -322,7 +339,13 @@ function useCurrentRequests({
   const t = useTranslations("workflow");
   const [editing, setEditing] = useState<Request | null>(null);
   const [action, setAction] = useState<RequestAction | null>(null);
+  const [subjectAction, setSubjectAction] = useState<SubjectAction | null>(
+    null,
+  );
   const [reason, setReason] = useState("");
+  const [subjectReason, setSubjectReason] = useState("");
+  const [subjectToast, setSubjectToast] = useState<string | null>(null);
+  const [subjectRefreshFailed, setSubjectRefreshFailed] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [accepted, setAccepted] = useState<Map<string, AcceptedRequestAction>>(
@@ -354,8 +377,19 @@ function useCurrentRequests({
   const utils = api.useUtils();
   const recall = api.studentWorkflow.recall.useMutation();
   const abort = api.studentWorkflow.applyAbort.useMutation({ retry: false });
+  const dropSubject = api.studentWorkflow.applySubjectDrop.useMutation({
+    retry: false,
+  });
+  const reopenSubject = api.studentWorkflow.reopenDroppedSubject.useMutation({
+    retry: false,
+  });
   const cancel = api.studentWorkflow.cancelAction.useMutation({ retry: false });
-  const busy = working || recall.isPending || abort.isPending;
+  const busy =
+    working ||
+    recall.isPending ||
+    abort.isPending ||
+    dropSubject.isPending ||
+    reopenSubject.isPending;
   useEffect(() => {
     const moved = (event: FocusEvent) => {
       const intent = withdrawalFocus.current;
@@ -417,9 +451,10 @@ function useCurrentRequests({
   });
   // Reconcile denial before committing private children. An in-flight action
   // keeps its captured source/admission and accepted receipt in this owner.
-  if (concealed && (editing || action)) {
+  if (concealed && (editing || action || subjectAction)) {
     setEditing(null);
     setAction(null);
+    setSubjectAction(null);
   }
   if (readVerified && !readBlocked && !concealed) {
     const nextAccepted = new Map(accepted);
@@ -660,9 +695,92 @@ function useCurrentRequests({
       setWorking(false);
     }
   };
+  const confirmSubjectAction = async (ticket: string) => {
+    if (admitted.current || busy || !subjectAction || readBlocked) return;
+    if (subjectAction.kind === "DROP" && !subjectReason.trim()) return;
+    admitted.current = true;
+    const selected = subjectAction;
+    setWorking(true);
+    setFailure(null);
+    setSubjectToast(null);
+    setSubjectRefreshFailed(false);
+    try {
+      if (selected.kind === "DROP") {
+        await dropSubject.mutateAsync({
+          id: selected.row.id,
+          pairingId: selected.pairing.id,
+          reason: subjectReason.trim(),
+          ticket,
+        });
+      } else {
+        await reopenSubject.mutateAsync({
+          id: selected.row.id,
+          reviewId: selected.drop.reviewId,
+          ticket,
+        });
+      }
+      setSubjectAction(null);
+      setSubjectReason("");
+      try {
+        await onRefresh();
+        setSubjectToast(
+          selected.kind === "DROP"
+            ? t("subjectDropSubmitted", { subject: selected.pairing.subject })
+            : t("reopenSubjectSubmitted", {
+                subject: selected.drop.subjectName,
+              }),
+        );
+      } catch {
+        setSubjectRefreshFailed(true);
+      }
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : t("actionFailed"));
+    } finally {
+      admitted.current = false;
+      setWorking(false);
+    }
+  };
   if (concealed) return null;
   return (
     <>
+      {subjectToast && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSubjectToast(null)}
+        >
+          {subjectToast}
+        </StatusToast>
+      )}
+      {subjectRefreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              disabled={busy}
+              onClick={async () => {
+                if (admitted.current || busy) return;
+                admitted.current = true;
+                setWorking(true);
+                try {
+                  await onRefresh();
+                  setSubjectRefreshFailed(false);
+                } catch {
+                  // Retain read-only recovery notice.
+                } finally {
+                  admitted.current = false;
+                  setWorking(false);
+                }
+              }}
+            >
+              {t("retryRefresh")}
+            </Button>
+          }
+        >
+          {t("subjectActionSavedRefresh")}
+        </InlineNotice>
+      )}
       {[...unconfirmed.values()].map((attempt) => (
         <InlineNotice
           key={attempt.selected.row.id}
@@ -775,6 +893,7 @@ function useCurrentRequests({
             if (
               editing ||
               action ||
+              subjectAction ||
               admitted.current ||
               busy ||
               readBlocked ||
@@ -787,6 +906,35 @@ function useCurrentRequests({
             setFailure(null);
             setAction({ row, kind });
           }}
+          onSubjectDrop={(pairing) => {
+            if (
+              editing ||
+              action ||
+              subjectAction ||
+              admitted.current ||
+              busy ||
+              readBlocked ||
+              accepted.has(row.id)
+            )
+              return;
+            setSubjectReason("");
+            setFailure(null);
+            setSubjectAction({ kind: "DROP", row, pairing });
+          }}
+          onSubjectReopen={(drop) => {
+            if (
+              editing ||
+              action ||
+              subjectAction ||
+              admitted.current ||
+              busy ||
+              readBlocked ||
+              accepted.has(row.id)
+            )
+              return;
+            setFailure(null);
+            setSubjectAction({ kind: "REOPEN", row, drop });
+          }}
         />
       ))}
       {editing && (
@@ -796,6 +944,67 @@ function useCurrentRequests({
           requestContext={context(editing)}
           onClose={() => setEditing(null)}
         />
+      )}
+      {subjectAction && (
+        <TimedActionDialog
+          action={
+            subjectAction.kind === "DROP" ? "SUBJECT_DROP" : "SUBJECT_REOPEN"
+          }
+          target={
+            subjectAction.kind === "DROP"
+              ? `${subjectAction.row.id}:${subjectAction.pairing.id}`
+              : `${subjectAction.row.id}:${subjectAction.drop.reviewId}`
+          }
+          title={
+            subjectAction.kind === "DROP"
+              ? t("subjectDropTitle", {
+                  subject: subjectAction.pairing.subject,
+                })
+              : t("reopenSubjectTitle", {
+                  subject: subjectAction.drop.subjectName,
+                })
+          }
+          message={
+            subjectAction.kind === "DROP"
+              ? t("subjectDropConsequences", {
+                  subject: subjectAction.pairing.subject,
+                  days: SUBJECT_DROP_COOLDOWN_DAYS,
+                })
+              : t("reopenSubjectConsequences", {
+                  subject: subjectAction.drop.subjectName,
+                })
+          }
+          busy={busy}
+          error={failure ?? undefined}
+          canConfirm={
+            !readBlocked &&
+            (subjectAction.kind === "REOPEN" || !!subjectReason.trim())
+          }
+          onCancel={() => {
+            if (!admitted.current && !busy) setSubjectAction(null);
+          }}
+          onConfirm={confirmSubjectAction}
+        >
+          <p className="font-medium">
+            {subjectAction.kind === "DROP"
+              ? `${subjectAction.pairing.subject} · ${subjectAction.pairing.tutor.englishName}`
+              : subjectAction.drop.subjectName}
+          </p>
+          {readFeedback}
+          {subjectAction.kind === "DROP" && (
+            <label className="block text-sm">
+              {t("reason")}
+              <textarea
+                className="input mt-2 w-full"
+                rows={3}
+                maxLength={2000}
+                disabled={busy}
+                value={subjectReason}
+                onChange={(event) => setSubjectReason(event.target.value)}
+              />
+            </label>
+          )}
+        </TimedActionDialog>
       )}
       {action && (
         <TimedActionDialog
@@ -847,6 +1056,8 @@ function CurrentRequest({
   actionAccepted,
   onEdit,
   onAction,
+  onSubjectDrop,
+  onSubjectReopen,
 }: {
   row: Request;
   requestRef: (node: HTMLElement | null) => void;
@@ -856,6 +1067,8 @@ function CurrentRequest({
   actionAccepted: boolean;
   onEdit: () => void;
   onAction: (kind: "RECALL" | "ABORT") => void;
+  onSubjectDrop: (pairing: Request["pairings"][number]) => void;
+  onSubjectReopen: (drop: NonNullable<Request["droppedSubjects"]>[number]) => void;
 }) {
   const format = useFormatter();
   const locale = useLocale();
@@ -868,6 +1081,10 @@ function CurrentRequest({
   const abortPending = row.reviews.some(
     (r) => r.kind === "STUDENT_ABORT" && r.state === "PENDING",
   );
+  const droppedSubjects = row.droppedSubjects ?? [];
+  const droppedSubjectIds = droppedSubjects.map((drop) => drop.subjectId);
+  const choiceIds = row.subjects.map((subject) => subject.id);
+  const now = new Date();
   return (
     <article
       ref={requestRef}
@@ -879,19 +1096,34 @@ function CurrentRequest({
         <div className="flex flex-wrap items-center gap-2">
           <span className="badge-green">{t("verified")}</span>
           {row.editedAt && <span className="badge-slate">{t("edited")}</span>}
+          {row.priorityAt && (
+            <span className="badge-amber">{t("priorityResetBadge")}</span>
+          )}
         </div>
         <h3 id={headingId} tabIndex={-1} className="text-lg font-semibold">
           {row.subjects.map((s) => s.name).join(" · ")}
         </h3>
         {multiple && row.name && <p className="text-sm">{row.name}</p>}
-        <p id={submissionId} className="muted text-sm">
-          {t("priority", {
-            time: format.dateTime(new Date(row.submittedAt), {
-              dateStyle: "medium",
-              timeStyle: "short",
-            }),
-          })}
-        </p>
+        <div id={submissionId} className="space-y-1">
+          {row.priorityAt && (
+            <p className="text-sm font-medium text-amber-800">
+              {t("priorityReset", {
+                time: format.dateTime(new Date(row.priorityAt), {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }),
+              })}
+            </p>
+          )}
+          <p className="muted text-sm">
+            {t("priority", {
+              time: format.dateTime(new Date(row.submittedAt), {
+                dateStyle: "medium",
+                timeStyle: "short",
+              }),
+            })}
+          </p>
+        </div>
         {(row.canAppeal || row.appeal) && (
           <InlineNotice
             tone="warning"
@@ -928,18 +1160,139 @@ function CurrentRequest({
         <div className="border-t border-slate-100 pt-4">
           <h4 className="font-semibold">{t("assignments")}</h4>
           {row.pairings.length ? (
-            row.pairings.map((p) => (
-              <p key={p.id} className="mt-2 text-sm">
-                {p.subject} ·{" "}
-                <ParticipantName
-                  name={p.tutor.englishName}
-                  username={p.tutor.user?.username}
-                />{" "}
-                · {pairingScheduleText(p, scheduling("awaiting"), locale)}
-              </p>
-            ))
+            <ul className="mt-2 divide-y divide-slate-100">
+              {row.pairings.map((p) => {
+                const matchedSubject = row.subjects.find(
+                  (subject) => subject.name === p.subject,
+                );
+                const dropPending = row.reviews.some(
+                  (review) =>
+                    review.kind === "SUBJECT_DROP" &&
+                    review.state === "PENDING" &&
+                    (review.pairingId === p.id ||
+                      (review.subjectId != null &&
+                        review.subjectId === matchedSubject?.id)),
+                );
+                const canDrop =
+                  !abortPending &&
+                  !dropPending &&
+                  !!matchedSubject &&
+                  canRequestSubjectDrop(
+                    choiceIds,
+                    matchedSubject.id,
+                    droppedSubjectIds,
+                  );
+                return (
+                  <li
+                    key={p.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm first:pt-1 last:pb-0"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-medium">{p.subject}</span> ·{" "}
+                      <ParticipantName
+                        name={p.tutor.englishName}
+                        username={p.tutor.user?.username}
+                      />{" "}
+                      · {pairingScheduleText(p, scheduling("awaiting"), locale)}
+                    </div>
+                    {dropPending ? (
+                      <span className="badge-amber">
+                        {t("subjectDropPending")}
+                      </span>
+                    ) : canDrop ? (
+                      <Button
+                        variant="danger"
+                        size="compact"
+                        disabled={readBlocked || actionAccepted}
+                        aria-label={t("dropSubjectAria", {
+                          subject: p.subject,
+                        })}
+                        onClick={() => onSubjectDrop(p)}
+                      >
+                        {t("dropSubjectAction")}
+                      </Button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
             <p className="muted mt-2">{t("waitingMatch")}</p>
+          )}
+          {droppedSubjects.length > 0 && (
+            <div className="mt-4 space-y-2 border-t border-slate-100 pt-4">
+              <h5 className="text-sm font-semibold">
+                {t("droppedSubjectsHeading")}
+              </h5>
+              <ul className="divide-y divide-slate-100">
+                {droppedSubjects.map((drop) => {
+                  const reopenable =
+                    !abortPending &&
+                    canReopenSubjectDrop(
+                      {
+                        kind: "SUBJECT_DROP",
+                        state: "APPROVED",
+                        subjectId: drop.subjectId,
+                        reopenEligibleAt: drop.reopenEligibleAt,
+                        reopenedAt: null,
+                      },
+                      now,
+                    );
+                  return (
+                    <li
+                      key={drop.reviewId}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm first:pt-1 last:pb-0"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">
+                            {drop.subjectName}
+                          </span>
+                          <span className="badge-slate">
+                            {t("subjectDroppedBadge")}
+                          </span>
+                        </div>
+                        <p className="muted text-xs">
+                          {reopenable
+                            ? t("subjectDropReopenReady")
+                            : drop.reopenEligibleAt
+                              ? t("subjectDropLockedUntil", {
+                                  date: format.dateTime(
+                                    new Date(drop.reopenEligibleAt),
+                                    { dateStyle: "medium", timeStyle: "short" },
+                                  ),
+                                })
+                              : t("subjectDropLockedGeneric")}
+                        </p>
+                      </div>
+                      {reopenable && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            disabled={readBlocked || actionAccepted}
+                            aria-label={t("reopenSubjectAria", {
+                              subject: drop.subjectName,
+                            })}
+                            onClick={() => onSubjectReopen(drop)}
+                          >
+                            {t("reopenSubjectAction")}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="compact"
+                            disabled={readBlocked || actionAccepted}
+                            onClick={onEdit}
+                          >
+                            {t("changeSubjectAction")}
+                          </Button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
         </div>
       </div>

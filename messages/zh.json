@@ -2126,7 +2126,8 @@
       "submittedOn": "提交于 {date}",
       "studentEmpty": "没有待审核的学习伙伴退出申请。",
       "studentHistory": "已审核的学习伙伴退出申请",
-      "recallWindow": "仍在撤回期内"
+      "recallWindow": "仍在撤回期内",
+      "singleSubjectScope": "单一科目：{subject}"
     },
     "reports": {
       "title": "报告",
@@ -3839,7 +3840,29 @@
     "policyRefresh": "刷新",
     "emailStatus": "邮箱：{status}",
     "noticeTargetMissing": "此申请已不在当前队列中。请查看保留的项目记录或联系管理团队。",
-    "confirmationExpired": "此确认已过期。请重新打开或刷新后再次审核。"
+    "confirmationExpired": "此确认已过期。请重新打开或刷新后再次审核。",
+    "applySubjectDrop": "申请退出单一科目",
+    "dropSubjectAction": "退出此科目…",
+    "dropSubjectAria": "申请退出 {subject}",
+    "subjectDropTitle": "退出 {subject} 辅导",
+    "subjectDropConsequences": "仅会退出 {subject}，你的其他科目将继续有效。管理审批前 {subject} 辅导照常进行。审批通过后，{subject} 将在你的报名选择中锁定 {days} 天，期间无法修改或替换。{days} 天后你可以自行重新开启或修改此科目，并会将匹配优先级重置为届时时间。",
+    "subjectDropPending": "单科退出申请待审核",
+    "subjectDropSubmitted": "你退出 {subject} 的申请已提交审核。",
+    "droppedSubjectsHeading": "已退出科目",
+    "subjectDroppedBadge": "已退出",
+    "subjectDropLockedUntil": "锁定至 {date}。冷却期结束后可重新开启或修改科目（将重置匹配优先级）。",
+    "subjectDropLockedGeneric": "冷却期内已锁定，冷却期结束后可重新开启或修改科目。",
+    "subjectDropReopenReady": "冷却期已结束。你可以重新开启此科目或在“修改报名信息”中更换科目（将重置排队优先级）。",
+    "reopenSubjectAction": "重新开启科目…",
+    "reopenSubjectAria": "重新开启 {subject} 匹配",
+    "reopenSubjectTitle": "重新开启 {subject} 辅导",
+    "reopenSubjectConsequences": "重新开启 {subject} 会将其放回本期匹配队列。你的匹配优先级将重置为当前时间（不再保留原始报名优先级），你的其他有效分配保持不变。",
+    "reopenSubjectSubmitted": "已重新开启 {subject} 匹配，你的排队优先级已重置为当前时间。",
+    "subjectActionSavedRefresh": "已保存，但页面未能刷新。请尝试刷新。",
+    "approveSubjectDropConsequences": "通过后将仅解除此科目的分配，学习伙伴的其他科目保持有效。该退出科目将在报名选择中锁定 {days} 天；冷却期后重新开启或修改科目会将匹配优先级重置为届时时间。",
+    "priorityResetBadge": "优先级已重置",
+    "priorityReset": "当前匹配优先级（重新开启）：{time}",
+    "changeSubjectAction": "修改科目…"
   },
   "approvals": {
     "reviewPermissions": "管理员和负责人可审批提案；项目换期与负责人交接仅限负责人操作。",
@@ -4190,7 +4213,8 @@
         "INITIAL": "首次辅导伙伴申请",
         "QUALIFICATION": "新增科目资格申请",
         "ROLE": "按角色设置权限",
-        "USER": "按账号设置权限"
+        "USER": "按账号设置权限",
+        "SUBJECT_DROP": "退出单一已分配科目"
       },
       "entities": {
         "Room": "教室",
@@ -5042,7 +5066,10 @@
         "tutoringPauseSuppressed": "常规辅导已暂停",
         "recipientLabels": "收件人标签",
         "restrictToAllowedSlots": "仅限所选时间段",
-        "allowedSlotIds": "可用时间段"
+        "allowedSlotIds": "可用时间段",
+        "priorityAt": "匹配优先级时间",
+        "reopenEligibleAt": "可重新开启时间",
+        "reopenedAt": "重新开启时间"
       },
       "enums": {
         "Role": {
@@ -5247,7 +5274,8 @@
         },
         "StudentReviewKind": {
           "STUDENT_ABORT": "退出整个同伴辅导项目",
-          "SCHEDULE_CONFLICT": "时间冲突"
+          "SCHEDULE_CONFLICT": "时间冲突",
+          "SUBJECT_DROP": "退出单一已分配科目"
         },
         "PersonResolutionState": {
           "GROUPED": "已建立身份组",
@@ -6863,6 +6891,11 @@
     "submittedAlternativeNames": "本次提交的其他姓名",
     "submittedLatinName": "本次提交的拉丁字母姓名",
     "submittedConsent": "本次提交的同意记录及签名",
+    "droppedLocked": "此科目已退出并锁定至 {date}。冷却期结束后可在“申请”页面重新开启或在此修改（将重置匹配优先级）。",
+    "droppedLockedGeneric": "此科目已退出并在冷却期内锁定。冷却期结束后可重新开启或在此修改（将重置匹配优先级）。",
+    "managedDroppedNote": "此科目目前已被学习伙伴退出并锁定。在此修改属于管理人员最终强制覆盖操作。",
+    "droppedEditable": "冷却期已结束。保持不变将继续保持已退出状态；可在此更换其他科目，或在“申请”页面重新开启原科目（更换或重新开启均会重置匹配优先级）。",
+    "droppedEditPriorityWarning": "保存对已退出科目的修改将解锁该科目槽位，并将你的匹配优先级重置为当前时间。",
     "managedNotice": "最后手段管理覆盖：常规情况请让学习伙伴在学习伙伴工作区自行修改信息、可用时间或未分配科目；仅在常规流程无法解决时使用此编辑器。",
     "managedReasonLabel": "管理员修改原因",
     "managedReasonPlaceholder": "说明为何无法通过学习伙伴自助修改或常规审核解决"
@@ -7325,6 +7358,26 @@
       "title": "定时项目刷新需要审核",
       "body": "定时项目刷新未能执行。请核对设置后重新安排。",
       "action": "查看刷新计划"
+    },
+    "student_subject_drop_pending": {
+      "title": "单科退出申请待审核",
+      "body": "一位学习伙伴申请退出其中一个已分配科目，同时保留其他辅导。",
+      "action": "查看单科退出申请"
+    },
+    "student_subject_drop_approved": {
+      "title": "单科退出申请已通过",
+      "body": "单科退出申请已通过，其他科目继续有效。",
+      "action": "查看单科退出结果"
+    },
+    "student_subject_drop_declined": {
+      "title": "单科退出申请未通过",
+      "body": "单科退出申请未通过，原分配保持不变。",
+      "action": "查看单科退出结果"
+    },
+    "student_subject_reopened": {
+      "title": "已退出科目重新开启匹配",
+      "body": "一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。",
+      "action": "查看匹配申请"
     }
   },
   "requestAppeal": {
