@@ -109,6 +109,7 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres_ci_password@127.0.0.1:5432/shbs_help_capture_demo
       AUTH_SECRET: ci-help-capture-synthetic-secret-do-not-use-in-prod
       AUTH_TRUST_HOST: "true"
+      AUTH_URL: http://127.0.0.1:3027
       HELP_IMAGE_MAX_KB: ${{ inputs.max_image_kb || '110' }}
       HELP_IMAGE_QUALITY: ${{ inputs.quality || '85' }}
     steps:
@@ -176,7 +177,11 @@ jobs:
           if [ "$INPUT_RENDER_PDFS" = "true" ]; then
             CAPTURE_ARGS+=(--render-pdfs)
           fi
-          npx tsx --conditions=react-server scripts/capture-help-screenshots.ts "${CAPTURE_ARGS[@]}"
+          if ! npx tsx --conditions=react-server scripts/capture-help-screenshots.ts "${CAPTURE_ARGS[@]}"; then
+            echo "=== Next.js server log ==="
+            cat /tmp/next-help.log
+            exit 1
+          fi
       - name: Verify baked screenshot manifest, asset checksums and catalogue bindings
         run: |
           npx tsx scripts/check-help-captures.ts --require-captures

@@ -381,12 +381,15 @@ async function signIn(
         identifier: id,
         password: pw,
         csrfToken,
-        callbackUrl: "/",
-        json: "true",
+        callbackUrl: `${window.location.origin}/`,
       });
       const loginRes = await fetch("/api/auth/callback/credentials", {
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "X-Auth-Return-Redirect": "1",
+        },
+        redirect: "manual",
         body: body.toString(),
       });
       const sessionRes = await fetch("/api/auth/session");
