@@ -20,7 +20,7 @@ const REGISTER_ACTION_MAX_PER_INVITATION = 20;
 const REGISTER_ACTION_MAX_GLOBAL = 300;
 
 async function enforceRegisterActionRateLimit(
-  action: "remember" | "signin",
+  action: "remember" | "resolve" | "signin",
   invitationId: string,
 ): Promise<void> {
   const ip = trustedClientIp(await headers());
@@ -29,21 +29,27 @@ async function enforceRegisterActionRateLimit(
     windowMs: REGISTER_ACTION_WINDOW_MS,
   });
   if (!ipLimit.ok) {
-    throw new Error("Too many attempts. Please wait a few minutes and try again.");
+    throw new Error(
+      "Too many attempts. Please wait a few minutes and try again.",
+    );
   }
   const idLimit = rateLimit(`register-action:${action}:id:${invitationId}`, {
     max: REGISTER_ACTION_MAX_PER_INVITATION,
     windowMs: REGISTER_ACTION_WINDOW_MS,
   });
   if (!idLimit.ok) {
-    throw new Error("Too many attempts. Please wait a few minutes and try again.");
+    throw new Error(
+      "Too many attempts. Please wait a few minutes and try again.",
+    );
   }
   const globalLimit = rateLimit(`register-action:${action}:global`, {
     max: REGISTER_ACTION_MAX_GLOBAL,
     windowMs: REGISTER_ACTION_WINDOW_MS,
   });
   if (!globalLimit.ok) {
-    throw new Error("Too many attempts. Please wait a few minutes and try again.");
+    throw new Error(
+      "Too many attempts. Please wait a few minutes and try again.",
+    );
   }
 }
 
@@ -74,6 +80,32 @@ export async function rememberInvitation(input: {
       path: "/register-account",
       maxAge: 15 * 60,
     });
+  });
+}
+
+/** Recover a valid browser-verified handoff cookie after manual code entry on /register-account. */
+export async function resolveRememberedInvitation(
+  invitationId: string,
+): Promise<string | null> {
+  return withInFlightRequest(async () => {
+    const parsed = z
+      .string()
+      .regex(/^[a-z0-9]+$/i)
+      .max(128)
+      .safeParse(invitationId);
+    if (!parsed.success) return null;
+    const proof = (await cookies()).get(`invitation-${parsed.data}`)?.value;
+    if (!proof || !/^[a-f0-9]{64}$/.test(proof)) return null;
+    try {
+      await enforceRegisterActionRateLimit("resolve", parsed.data);
+      await inspectAccountInvitation(db, {
+        invitationId: parsed.data,
+        proof,
+      });
+      return proof;
+    } catch {
+      return null;
+    }
   });
 }
 
