@@ -136,8 +136,10 @@ import {
   currentStudentSignupPayload,
   effectiveStudentSignupEditedAt,
   nextStudentSignupEditedAt,
+  STUDENT_SIGNUP_INTENT_TTL_MS,
   studentSignupAnswersEqual,
   studentSignupIntentDigest,
+  studentSignupIntentExpiresAt,
 } from "~/server/student-signup-answers";
 import {
   bySignupPriority,
@@ -1910,6 +1912,37 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
     ]) {
       expect(() => studentSignupIntentDigest(bad)).toThrow(TypeError);
     }
+  });
+
+  it("studentSignupIntentExpiresAt clamps to verificationDueAt only for unconfirmed requests", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        (receivedAt, confirmedAt, verificationDueAt) => {
+          const expiresAt = studentSignupIntentExpiresAt(receivedAt, {
+            confirmedAt,
+            verificationDueAt,
+          });
+          const fullWindowMs = +receivedAt + STUDENT_SIGNUP_INTENT_TTL_MS;
+
+          if (confirmedAt !== null) {
+            // Regression guard: confirmed requests retain historical verificationDueAt
+            // and must always get a fresh 24-hour code window rather than clamping to
+            // a past or shorter assignment verification deadline.
+            expect(+expiresAt).toBe(fullWindowMs);
+          } else if (verificationDueAt === null) {
+            expect(+expiresAt).toBe(fullWindowMs);
+          } else {
+            expect(+expiresAt).toBe(Math.min(fullWindowMs, +verificationDueAt));
+            expect(+expiresAt).toBeLessThanOrEqual(+verificationDueAt);
+          }
+          expect(+expiresAt).toBeLessThanOrEqual(fullWindowMs);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 
   it("signupRequestGroup precedence, bySignupPriority idempotence/stability, and isCurrentManualSignup hold", () => {
