@@ -15,8 +15,20 @@ local-operations
 README.md
 docs/deployment.md
 docs/reports
+docs/contributing
+docs/reference
 # GitHub-only annotated derivatives; web/PDF render reviewed raw JPEGs with vectors.
 docs/guides/help/assets/annotated/
+# Test suites, fixtures, and benchmark harnesses are never needed for production builds.
+src/test/
+**/*.test.ts
+**/*.test.tsx
+**/*.test.mjs
+**/*.spec.ts
+**/test_*.py
+scripts/profile-scheduling-requests.ts
+scripts/scheduling-concurrency/
+scripts/scheduling-profile/
 **/reports/**/*.html
 **/*-report/**/*.html
 *report*.html

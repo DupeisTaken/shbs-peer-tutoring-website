@@ -5,6 +5,10 @@ import { settleActiveContinuationOpening } from "./program/continuation-opening"
 import { reconcileStudentContinuations } from "./student-continuation-assignment";
 import { safeErrorMeta } from "./transactions";
 import { isPgListenerConnected } from "./realtime/notify-bus";
+import {
+  STORAGE_RETENTION_INTERVAL_MS,
+  runStorageRetentionSweep,
+} from "./storage-retention";
 
 const state = globalThis as typeof globalThis & {
   studentDeadlineWorker?: ReturnType<typeof setInterval>;
@@ -13,6 +17,7 @@ const state = globalThis as typeof globalThis & {
   studentDeadlineNextFastProbeAt?: number;
   studentDeadlineNextReconcileAt?: number;
   studentDeadlineNextPruneAt?: number;
+  studentDeadlineNextRetentionAt?: number;
   studentDeadlineRunNow?: () => void;
 };
 
@@ -38,6 +43,7 @@ export function startStudentDeadlineWorker() {
   state.studentDeadlineNextFastProbeAt = 0;
   state.studentDeadlineNextReconcileAt = 0;
   state.studentDeadlineNextPruneAt = 0;
+  state.studentDeadlineNextRetentionAt = 0;
   let running = false;
   const run = async () => {
     if (running || state.studentDeadlineShutdown) return;
@@ -50,6 +56,10 @@ export function startStudentDeadlineWorker() {
         let runNotices = true;
         let runReconcile = now >= (state.studentDeadlineNextReconcileAt ?? 0);
         let runPrune = now >= (state.studentDeadlineNextPruneAt ?? 0);
+        const canRunRetention =
+          typeof (db as { $transaction?: unknown }).$transaction === "function";
+        const runRetention =
+          canRunRetention && now >= (state.studentDeadlineNextRetentionAt ?? 0);
         const canCombinedProbe =
           typeof (db as { $queryRaw?: unknown }).$queryRaw === "function";
         const notifyActive = canCombinedProbe && isPgListenerConnected();
@@ -228,6 +238,21 @@ export function startStudentDeadlineWorker() {
                     deliverSignupNotices(db, undefined, undefined, () =>
                       Boolean(state.studentDeadlineShutdown),
                     ),
+                ],
+              ] as const)
+            : []),
+          ...(runRetention
+            ? ([
+                [
+                  "storage-retention",
+                  async () => {
+                    const summary = await runStorageRetentionSweep(db, {
+                      shouldStop: () => Boolean(state.studentDeadlineShutdown),
+                    });
+                    state.studentDeadlineNextRetentionAt =
+                      Date.now() + STORAGE_RETENTION_INTERVAL_MS;
+                    return summary;
+                  },
                 ],
               ] as const)
             : []),

@@ -54,6 +54,21 @@ services:
 
   db:
     image: postgres:16-alpine
+    # Bound WAL growth and reclaim dead tuples promptly on a 40 GiB single-VPS disk.
+    command:
+      - postgres
+      - -c
+      - max_wal_size=256MB
+      - -c
+      - min_wal_size=64MB
+      - -c
+      - wal_compression=pglz
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
+      - -c
+      - autovacuum_analyze_scale_factor=0.02
+      - -c
+      - log_temp_files=10240
     environment:
       # Initialization-only: preserve these values for an existing db-data volume.
       POSTGRES_USER: ${POSTGRES_USER}

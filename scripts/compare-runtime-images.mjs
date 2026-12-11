@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isAllowlistedRemovedRuntimePath } from "./assemble-runtime.mjs";
 import { regularRuntimeSource, requiredOperatorFiles } from "./runtime-cli-graph.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -91,6 +92,9 @@ export function withCommonOperatorPayload(baseline, candidate, requiredFiles) {
     assert.match(source.slice(end), /^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m,
       "Prepared operator payload must reach the final application layer");
     const files = new Set();
+    const consolidatedPattern =
+      /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --app-root \/app\s*$/m;
+    const isConsolidated = consolidatedPattern.test(source.slice(start, end));
     for (const raw of source.slice(start, end).split("\n")) {
       const line = raw.trim();
       if (!/^COPY\b/i.test(line)) continue;
@@ -103,6 +107,11 @@ export function withCommonOperatorPayload(baseline, candidate, requiredFiles) {
       assert.equal(file, target, "Operator payload source and destination must match");
       assert.ok(!files.has(file), "Operator payload has a duplicate explicit file");
       files.add(file);
+    }
+    if (isConsolidated) {
+      for (const file of requiredFiles) {
+        if (/^(?:src|scripts|messages)\//.test(file)) files.add(file);
+      }
     }
     return { files, end };
   };
@@ -249,6 +258,34 @@ export function compareInventories(baseline, candidate) {
       differences.push(name);
   }
   return differences.sort();
+}
+
+/**
+ * Audit runtime /app inventory differences strictly:
+ * - Zero unexpected additions
+ * - Zero modifications to retained files/links/modes/ownership
+ * - Zero removals outside allowlisted pruned `node_modules/` bloat paths
+ */
+export function auditRuntimeInventoryDelta(baseline, candidate) {
+  const first = new Map(baseline.map((entry) => [entry.path, entry]));
+  const second = new Map(candidate.map((entry) => [entry.path, entry]));
+  const added = [];
+  const modified = [];
+  const removedAllowed = [];
+  const removedUnexpected = [];
+  for (const name of [...new Set([...first.keys(), ...second.keys()])].sort()) {
+    const beforeEntry = first.get(name);
+    const afterEntry = second.get(name);
+    if (!beforeEntry && afterEntry) {
+      added.push(name);
+    } else if (beforeEntry && !afterEntry) {
+      if (isAllowlistedRemovedRuntimePath(name)) removedAllowed.push(name);
+      else removedUnexpected.push(name);
+    } else if (JSON.stringify(beforeEntry) !== JSON.stringify(afterEntry)) {
+      modified.push(name);
+    }
+  }
+  return { added, modified, removedAllowed, removedUnexpected };
 }
 
 export function baselineRevision(
@@ -410,15 +447,23 @@ function compare(output) {
     layout.inventory = imageInventory(layout.image.Id);
   }
   const [before, after, beforeProbe, afterProbe] = layouts;
+  const applicationAudit = auditRuntimeInventoryDelta(
+    before.inventory,
+    after.inventory,
+  );
+  const probeAudit = auditRuntimeInventoryDelta(
+    beforeProbe.inventory,
+    afterProbe.inventory,
+  );
   const checks = {
-    applicationDifferences: compareInventories(
-      before.inventory,
-      after.inventory,
-    ),
-    probeDifferences: compareInventories(
-      beforeProbe.inventory,
-      afterProbe.inventory,
-    ),
+    applicationAdded: applicationAudit.added,
+    applicationModified: applicationAudit.modified,
+    applicationRemovedUnexpected: applicationAudit.removedUnexpected,
+    applicationRemovedAllowedCount: applicationAudit.removedAllowed.length,
+    probeAdded: probeAudit.added,
+    probeModified: probeAudit.modified,
+    probeRemovedUnexpected: probeAudit.removedUnexpected,
+    probeRemovedAllowedCount: probeAudit.removedAllowed.length,
     baselineProbeChanges: compareInventories(
       before.inventory,
       beforeProbe.inventory,
@@ -430,11 +475,23 @@ function compare(output) {
   };
   json(path.join(destination, "file-equivalence.json"), checks);
   assert.deepEqual(
-    checks.applicationDifferences,
+    checks.applicationAdded,
     [],
-    "Runtime /app content, links, modes or ownership changed",
+    "Unexpected files added to runtime /app",
   );
-  assert.deepEqual(checks.probeDifferences, []);
+  assert.deepEqual(
+    checks.applicationModified,
+    [],
+    "Retained runtime /app content, links, modes or ownership changed",
+  );
+  assert.deepEqual(
+    checks.applicationRemovedUnexpected,
+    [],
+    "Unexpected non-bloat files removed from runtime /app",
+  );
+  assert.deepEqual(checks.probeAdded, []);
+  assert.deepEqual(checks.probeModified, []);
+  assert.deepEqual(checks.probeRemovedUnexpected, []);
   assert.deepEqual(checks.baselineProbeChanges, ["server.js"]);
   assert.deepEqual(checks.candidateProbeChanges, ["server.js"]);
   for (const layout of layouts.slice(1))
