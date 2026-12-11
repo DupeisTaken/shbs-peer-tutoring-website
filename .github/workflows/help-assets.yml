@@ -1,10 +1,36 @@
 name: Bake Help Screenshots & PDF Handbooks
 
-# On-demand runner job (zero automatic PR slots, zero binary blobs in Git).
+# Automated on main pushes touching UI, Help, demo seed, or capture files (zero PR slots,
+# zero binary blobs in Git) and also runnable on demand via workflow_dispatch.
 # Boots a production Next.js server against a fresh seeded Postgres 16 database,
 # captures clean cropped EN & ZH screenshots with a controllable per-image KB
-# budget, exports illustrated Markdown/WebPs, and renders all Geist PDF handbooks.
+# budget, renders all Geist PDF handbooks, publishes help-assets-latest, and
+# dispatches docker-build.yml on main so the shipped image picks up the new assets.
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/app/**"
+      - "src/styles/**"
+      - "src/lib/help/**"
+      - "src/server/help/**"
+      - "messages/en.json"
+      - "messages/zh.json"
+      - "public/fonts/help/**"
+      - "prisma/schema.prisma"
+      - "prisma/migrations/**"
+      - "prisma/seed*.ts"
+      - "prisma/demo-*.ts"
+      - "prisma/policies/**"
+      - "scripts/capture-help-screenshots.ts"
+      - "scripts/render-help-pdfs.ts"
+      - "scripts/check-help-captures.ts"
+      - "scripts/help-capture-validation.ts"
+      - "scripts/help-font-corpus.ts"
+      - "scripts/unpack-help-assets.mjs"
+      - ".github/workflows/help-assets.yml"
+      - "!**/*.test.*"
+      - "!**/*.spec.*"
   workflow_dispatch:
     inputs:
       locales:
@@ -45,13 +71,18 @@ on:
         required: false
         default: true
         type: boolean
+      rebuild_image:
+        description: "Trigger docker-build.yml on main after updating help-assets-latest"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
 
 concurrency:
   group: help-assets-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   bake:
@@ -78,8 +109,8 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres_ci_password@127.0.0.1:5432/shbs_help_capture_demo
       AUTH_SECRET: ci-help-capture-synthetic-secret-do-not-use-in-prod
       AUTH_TRUST_HOST: "true"
-      HELP_IMAGE_MAX_KB: ${{ inputs.max_image_kb }}
-      HELP_IMAGE_QUALITY: ${{ inputs.quality }}
+      HELP_IMAGE_MAX_KB: ${{ inputs.max_image_kb || '110' }}
+      HELP_IMAGE_QUALITY: ${{ inputs.quality || '85' }}
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,8 +118,8 @@ jobs:
           persist-credentials: false
       - name: Validate workflow inputs
         env:
-          INPUT_LOCALES: ${{ inputs.locales }}
-          INPUT_CROP_MODE: ${{ inputs.crop_mode }}
+          INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
+          INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
         run: |
           [[ "$INPUT_LOCALES" =~ ^[a-z]{2}(,[a-z]{2})*$ ]]
           [[ "$INPUT_CROP_MODE" == "focused" || "$INPUT_CROP_MODE" == "full-viewport" ]]
@@ -113,12 +144,12 @@ jobs:
           SHBS_BUILD_CPUS: "2"
         run: npm run build
       - name: Install Playwright Chromium runtime
-        run: npx --yes playwright@1.52.0 install chromium --with-deps
+        run: npx --yes playwright@1.66.0 install chromium --with-deps
       - name: Bake cropped screenshots, manifest and Geist PDF handbooks
         env:
-          INPUT_RENDER_PDFS: ${{ inputs.render_pdfs }}
-          INPUT_LOCALES: ${{ inputs.locales }}
-          INPUT_CROP_MODE: ${{ inputs.crop_mode }}
+          INPUT_RENDER_PDFS: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs }}
+          INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
+          INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
         run: |
           npx next start --hostname 127.0.0.1 --port 3027 > /tmp/next-help.log 2>&1 &
           SERVER_PID=$!
@@ -142,13 +173,13 @@ jobs:
           if [ "$INPUT_RENDER_PDFS" = "true" ]; then
             CAPTURE_ARGS+=(--render-pdfs)
           fi
-          npx --yes -p playwright@1.52.0 tsx --conditions=react-server scripts/capture-help-screenshots.ts "${CAPTURE_ARGS[@]}"
+          npx --yes -p playwright@1.66.0 tsx --conditions=react-server scripts/capture-help-screenshots.ts "${CAPTURE_ARGS[@]}"
       - name: Verify baked screenshot manifest, asset checksums and catalogue bindings
         run: |
           npx tsx scripts/check-help-captures.ts --require-captures
           npx vitest run src/lib/help/catalogue.test.ts --maxWorkers=1
       - name: Export illustrated Markdown and annotated WebPs (optional)
-        if: ${{ inputs.export_markdown }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown }}
         run: npm run help:export
       - name: Package baked runtime screenshot bundle for container builds
         run: |
@@ -176,7 +207,7 @@ jobs:
           '
       - name: Upload Geist PDF handbooks
         id: upload-pdfs
-        if: ${{ inputs.render_pdfs }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: help-handbooks-pdf-${{ github.run_number }}
@@ -193,14 +224,15 @@ jobs:
           if-no-files-found: error
 
   publish:
-    # Isolate contents:write strictly to release publication; build, Playwright,
-    # and server execution stay read-only in `bake`.
+    # Isolate release writes and image-rebuild dispatch strictly to publish; build,
+    # Playwright, and server execution stay read-only in `bake`.
     needs: bake
-    if: github.ref == 'refs/heads/main' && inputs.publish_release == true
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,7 +249,7 @@ jobs:
           merge-multiple: true
           path: .validation/help-assets-bundle
       - name: Download Geist PDF handbooks
-        if: ${{ inputs.render_pdfs }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.bake.outputs.pdf-artifact-id }}
@@ -241,9 +273,9 @@ jobs:
       - name: Publish rolling help-assets-latest release (main only)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          INPUT_CROP_MODE: ${{ inputs.crop_mode }}
-          INPUT_MAX_IMAGE_KB: ${{ inputs.max_image_kb }}
-          INPUT_QUALITY: ${{ inputs.quality }}
+          INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
+          INPUT_MAX_IMAGE_KB: ${{ inputs.max_image_kb || '110' }}
+          INPUT_QUALITY: ${{ inputs.quality || '85' }}
         run: |
           [[ "$INPUT_CROP_MODE" == "focused" || "$INPUT_CROP_MODE" == "full-viewport" ]]
           [[ "$INPUT_MAX_IMAGE_KB" =~ ^[1-9][0-9]{0,3}$ ]]
@@ -271,3 +303,9 @@ jobs:
               --notes "$NOTES" \
               --repo "$GITHUB_REPOSITORY"
           fi
+      - name: Trigger image build with updated help assets
+        if: ${{ github.event_name == 'push' || inputs.rebuild_image }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run docker-build.yml --ref main --repo "$GITHUB_REPOSITORY"
