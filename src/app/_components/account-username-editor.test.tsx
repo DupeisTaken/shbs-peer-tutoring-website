@@ -103,8 +103,19 @@ it("requires a successful server read before replacing a username from a fresh c
         />
       </NextIntlClientProvider>,
     );
-    fireEvent.change(screen.getByRole("textbox"), {
+    const usernameInput = () =>
+      screen.getByRole<HTMLInputElement>("textbox", {
+        name: en.accountProfile.username,
+      });
+    const reasonInput = () =>
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: new RegExp(`^${en.actionReview.reasonLabel}`),
+      });
+    fireEvent.change(usernameInput(), {
       target: { value: "retaineddraft" },
+    });
+    fireEvent.change(reasonInput(), {
+      target: { value: "Documented handle correction" },
     });
     const reload = screen.getByRole("button", {
       name: en.accountProfile.reloadUsername,
@@ -114,9 +125,7 @@ it("requires a successful server read before replacing a username from a fresh c
     });
     expect(queryFn).toHaveBeenCalledOnce();
     expect(screen.getByText("Fresh username read failed")).toBeTruthy();
-    expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(
-      "retaineddraft",
-    );
+    expect(usernameInput().value).toBe("retaineddraft");
     expect(mocks.reset).not.toHaveBeenCalled();
     fireEvent.click(
       screen.getByRole("button", { name: en.accountProfile.saveUsername }),
@@ -125,15 +134,14 @@ it("requires a successful server read before replacing a username from a fresh c
       expect.objectContaining({
         expectedProfileVersion: 3,
         username: "retaineddraft",
+        reason: "Documented handle correction",
       }),
     );
     await act(async () => {
       fireEvent.click(reload);
     });
     expect(queryFn).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(
-      "serverhead",
-    );
+    expect(usernameInput().value).toBe("serverhead");
     fireEvent.click(
       screen.getByRole("button", { name: en.accountProfile.saveUsername }),
     );
@@ -141,6 +149,7 @@ it("requires a successful server read before replacing a username from a fresh c
       expect.objectContaining({
         expectedProfileVersion: 8,
         username: "serverhead",
+        reason: "Documented handle correction",
       }),
     );
   } finally {
@@ -161,15 +170,23 @@ it("retains the username draft's original version when academic changes refresh 
     </NextIntlClientProvider>
   );
   const view = render(ui(3));
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "drafthead" },
-  });
+  fireEvent.change(
+    screen.getByRole("textbox", { name: en.accountProfile.username }),
+    { target: { value: "drafthead" } },
+  );
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: new RegExp(`^${en.actionReview.reasonLabel}`),
+    }),
+    { target: { value: "Approved handle update" } },
+  );
   view.rerender(ui(4));
   fireEvent.click(screen.getByRole("button"));
   expect(mocks.mutate).toHaveBeenCalledWith({
     userId: "head",
     username: "drafthead",
     expectedProfileVersion: 3,
+    reason: "Approved handle update",
   });
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
 });
@@ -186,17 +203,22 @@ it("explicitly reloads the username and matching version after a conflict", asyn
       />
     </NextIntlClientProvider>,
   );
-  fireEvent.change(screen.getByRole("textbox"), {
+  const usernameInput = screen.getByRole<HTMLInputElement>("textbox", {
+    name: en.accountProfile.username,
+  });
+  fireEvent.change(usernameInput, {
     target: { value: "unsaved" },
   });
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: new RegExp(`^${en.actionReview.reasonLabel}`),
+    }),
+    { target: { value: "Approved handle update" } },
+  );
   fireEvent.click(
     screen.getByRole("button", { name: en.accountProfile.reloadUsername }),
   );
-  await waitFor(() =>
-    expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(
-      "latesthead",
-    ),
-  );
+  await waitFor(() => expect(usernameInput.value).toBe("latesthead"));
   expect(mocks.fetch).toHaveBeenCalledWith(undefined, { staleTime: 0 });
   fireEvent.click(
     screen.getByRole("button", { name: en.accountProfile.saveUsername }),
@@ -205,17 +227,16 @@ it("explicitly reloads the username and matching version after a conflict", asyn
     userId: "head",
     username: "latesthead",
     expectedProfileVersion: 5,
+    reason: "Approved handle update",
   });
 });
 it.each(["en", "zh"])(
   "saves a username and refreshes cached lists and the server header in %s",
   async (locale) => {
     const onSaved = vi.fn();
+    const labels = locale === "en" ? en : zh;
     render(
-      <NextIntlClientProvider
-        locale={locale}
-        messages={locale === "en" ? en : zh}
-      >
+      <NextIntlClientProvider locale={locale} messages={labels}>
         <AccountUsernameEditor
           userId="head"
           username="oldhead"
@@ -224,14 +245,22 @@ it.each(["en", "zh"])(
         />
       </NextIntlClientProvider>,
     );
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "NewHead" },
-    });
+    fireEvent.change(
+      screen.getByRole("textbox", { name: labels.accountProfile.username }),
+      { target: { value: "NewHead" } },
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", {
+        name: new RegExp(`^${labels.actionReview.reasonLabel}`),
+      }),
+      { target: { value: "Approved handle update" } },
+    );
     fireEvent.click(screen.getByRole("button"));
     expect(mocks.mutate).toHaveBeenCalledWith({
       userId: "head",
       username: "NewHead",
       expectedProfileVersion: 3,
+      reason: "Approved handle update",
     });
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
     expect(mocks.invalidate).toHaveBeenCalledTimes(3);
@@ -270,8 +299,16 @@ it.each(["en", "zh"] as const)(
     );
     const close = vi.fn();
     const view = render(dialogEditor(locale, false, close));
-    const input = screen.getByRole<HTMLInputElement>("textbox");
+    const input = screen.getByRole<HTMLInputElement>("textbox", {
+      name: labels.accountProfile.username,
+    });
     fireEvent.change(input, { target: { value: "drafthead" } });
+    fireEvent.change(
+      screen.getByRole("textbox", {
+        name: new RegExp(`^${labels.actionReview.reasonLabel}`),
+      }),
+      { target: { value: "Approved handle update" } },
+    );
     const reload = screen.getByRole("button", {
       name: labels.accountProfile.reloadUsername,
     });
@@ -303,6 +340,7 @@ it.each(["en", "zh"] as const)(
       userId: "head",
       username: "drafthead",
       expectedProfileVersion: 3,
+      reason: "Approved handle update",
     });
     expect(mocks.fetch).toHaveBeenCalledOnce();
     mocks.pending = true;
@@ -345,6 +383,7 @@ it.each(["en", "zh"] as const)(
       userId: "head",
       username: "righthead",
       expectedProfileVersion: 8,
+      reason: "Approved handle update",
     });
   },
 );
@@ -356,8 +395,16 @@ it("does not adopt a different account returned by Reload", async () => {
     rows: [{ userId: "other", username: "wronghead", profileVersion: 99 }],
   });
   render(dialogEditor());
-  const input = screen.getByRole<HTMLInputElement>("textbox");
+  const input = screen.getByRole<HTMLInputElement>("textbox", {
+    name: en.accountProfile.username,
+  });
   fireEvent.change(input, { target: { value: "retained" } });
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: new RegExp(`^${en.actionReview.reasonLabel}`),
+    }),
+    { target: { value: "Approved handle update" } },
+  );
   await act(async () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.accountProfile.reloadUsername }),
@@ -370,6 +417,7 @@ it("does not adopt a different account returned by Reload", async () => {
     userId: "head",
     username: "retained",
     expectedProfileVersion: 3,
+    reason: "Approved handle update",
   });
 });
 
@@ -377,7 +425,9 @@ it("inherits sibling write protection without registering its read or latching b
   mocks.conflict = true;
   mocks.manual = true;
   const view = render(dialogEditor("en", true));
-  const input = screen.getByRole<HTMLInputElement>("textbox");
+  const input = screen.getByRole<HTMLInputElement>("textbox", {
+    name: en.accountProfile.username,
+  });
   fireEvent.submit(input.closest("form")!);
   fireEvent.click(
     screen.getByRole("button", { name: en.accountProfile.reloadUsername }),
@@ -388,6 +438,12 @@ it("inherits sibling write protection without registering its read or latching b
   view.rerender(dialogEditor("en", false));
   expect(input.matches(":disabled")).toBe(false);
   expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("false");
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: new RegExp(`^${en.actionReview.reasonLabel}`),
+    }),
+    { target: { value: "Approved handle update" } },
+  );
   fireEvent.submit(input.closest("form")!);
   expect(mocks.mutate).toHaveBeenCalledOnce();
 });

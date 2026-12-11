@@ -76,6 +76,7 @@ export default function TutorsPage() {
   const [namePolicyReady, setNamePolicyReady] = useState(false);
   const [email, setEmail] = useState("");
   const [grade, setGrade] = useState("");
+  const [reason, setReason] = useState("");
   // Draft values belong to the page, so dismissing the dialog does not discard them.
   const [createOpen, setCreateOpen] = useState(false);
   const [creationRiskOpen, setCreationRiskOpen] = useState(false);
@@ -102,6 +103,7 @@ export default function TutorsPage() {
       setNames(nameDraft());
       setEmail("");
       setGrade("");
+      setReason("");
       setCreateOpen(false);
       setCreated(true);
       restoreCreateFocus.current = true;
@@ -179,7 +181,7 @@ export default function TutorsPage() {
           <button
             ref={addTrigger}
             type="button"
-            className="btn-primary min-h-11 lg:min-h-10"
+            className="btn-secondary min-h-11 lg:min-h-10"
             aria-haspopup="dialog"
             disabled={create.isPending}
             onClick={() => {
@@ -219,6 +221,7 @@ export default function TutorsPage() {
         <ProfileDialog
           title={t("admin.tutors.addTutor")}
           size="wide"
+          tone="warning"
           pending={create.isPending}
           onClose={closeCreate}
         >
@@ -231,7 +234,7 @@ export default function TutorsPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!create.isPending && namePolicyReady)
+              if (!create.isPending && namePolicyReady && reason.trim())
                 create.mutate({
                   ...names,
                   email: email.trim() || undefined,
@@ -240,6 +243,7 @@ export default function TutorsPage() {
                       ? Number(grade)
                       : undefined,
                   academicallyGraduated: grade === GRADUATED_GRADE,
+                  reason: reason.trim(),
                 });
             }}
           >
@@ -286,9 +290,25 @@ export default function TutorsPage() {
                     includeGraduated
                   />
                 </label>
+                <label className="block min-w-0">
+                  <span className="label">
+                    {t("actionReview.reasonLabel")}
+                    <FieldRequirement state="required" />
+                  </span>
+                  <textarea
+                    name="reason"
+                    required
+                    maxLength={1000}
+                    rows={3}
+                    placeholder={t("actionReview.reasonPlaceholder")}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    className="input min-h-24 w-full"
+                  />
+                </label>
                 <button
                   className="btn-primary min-h-11 self-start lg:min-h-10"
-                  disabled={create.isPending || !namePolicyReady}
+                  disabled={create.isPending || !namePolicyReady || !reason.trim()}
                 >
                   {t("admin.tutors.addTutor")}
                 </button>

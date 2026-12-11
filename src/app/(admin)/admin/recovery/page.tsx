@@ -1,7 +1,9 @@
+import { getTranslations } from "next-intl/server";
 import { pageMetadata } from "~/server/branding-metadata";
 import { redirect } from "next/navigation";
 import { AdmissionRecovery } from "~/app/_components/admission-recovery";
 import { CheckpointRecovery } from "~/app/_components/checkpoint-recovery";
+import { InlineNotice } from "~/app/_components/ui/patterns";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
 
@@ -37,6 +39,7 @@ export default async function RecoveryPage({
     !["ADMIN", "HEAD", "COORDINATOR"].includes(account.role)
   )
     redirect("/admin");
+  const interventions = await getTranslations("admin.interventions");
   const params = await searchParams;
   const checkpoint =
     typeof params.checkpoint === "string" && params.checkpoint.length <= 200
@@ -44,6 +47,9 @@ export default async function RecoveryPage({
       : "";
   return (
     <div className="space-y-6">
+      <InlineNotice tone="warning">
+        {interventions("staffRecoveryNotice")}
+      </InlineNotice>
       <AdmissionRecovery
         actorId={
           ["ADMIN", "HEAD"].includes(account.role) ? session.user.id : undefined

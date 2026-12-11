@@ -15,6 +15,7 @@ import { useActionReview } from "~/app/_components/ui/action-review";
 import { Button } from "~/app/_components/ui/button";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
@@ -207,13 +208,19 @@ export default function TuteeRequestsPage() {
                           description: t("admin.tuteeRequests.pendingHelp"),
                           confirmLabel: t("admin.tuteeRequests.cancel"),
                           confirmVariant: "danger",
+                          confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                          reason: {
+                            label: t("actionReview.reasonLabel"),
+                            placeholder: t("actionReview.reasonPlaceholder"),
+                            required: true,
+                          },
                           details: req.reason ? (
                             <p className="text-sm whitespace-pre-wrap text-slate-700">
                               {req.reason}
                             </p>
                           ) : undefined,
-                          commit: () =>
-                            cancel.mutateAsync({ requestId: req.id }),
+                          commit: (reason) =>
+                            cancel.mutateAsync({ requestId: req.id, reason }),
                           refresh: invalidate,
                           approvalId: queuedApprovalId,
                         });
@@ -296,8 +303,17 @@ export default function TuteeRequestsPage() {
                           confirmLabel: t("admin.tuteeRequests.reinstate"),
                           confirmVariant: "primary",
                           tone: "warning",
-                          commit: () =>
-                            reinstate.mutateAsync({ requestId: req.id }),
+                          confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                          reason: {
+                            label: t("actionReview.reasonLabel"),
+                            placeholder: t("actionReview.reasonPlaceholder"),
+                            required: true,
+                          },
+                          commit: (reason) =>
+                            reinstate.mutateAsync({
+                              requestId: req.id,
+                              reason,
+                            }),
                           refresh: invalidate,
                           approvalId: queuedApprovalId,
                         });

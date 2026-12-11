@@ -9,6 +9,9 @@ import { viewEnum, viewPage } from "~/lib/session-view-state";
 import { ParticipantName } from "./participant-name";
 import { Button, ChoiceButton } from "./ui/button";
 import { InlineNotice, FormActions } from "./ui/patterns";
+import { useActionReview } from "./ui/action-review";
+import { queuedApprovalId } from "~/lib/approval-outcome";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterInputs } from "~/trpc/react";
 import { MessageGroupChoices } from "./message-inbox";
@@ -58,6 +61,8 @@ function Reason({
 function Supervision() {
   const t = useTranslations("messaging");
   const ui = useTranslations("uiPatterns");
+  const interventions = useTranslations("admin.interventions");
+  const actionReview = useTranslations("actionReview");
   const format = useFormatter();
   const [search, setSearch] = useState("");
   const [accessDenied, setAccessDenied] = useState(false);
@@ -103,13 +108,11 @@ function Supervision() {
     ready: !!rows.data && !search && !conversation,
     enabled: !denied,
   });
-  const review = api.messaging.review.useMutation();
-  const moderate = api.messaging.moderate.useMutation({
-    onSuccess: async () => {
-      review.reset();
-      await rows.refetch();
-    },
+  const review = api.messaging.review.useMutation({
+    onSuccess: () => setReason(""),
   });
+  const moderate = api.messaging.moderate.useMutation();
+  const moderateReview = useActionReview();
   const error =
     rows.error ??
     (review.error?.data?.approvalId ? null : review.error) ??
@@ -119,7 +122,11 @@ function Supervision() {
     return <p role="alert">{rows.error?.message ?? ui("loadFailed")}</p>;
   return (
     <div className="space-y-4">
-      <div className="card grid gap-4 p-5 md:grid-cols-2">
+      {moderateReview.dialog}
+      <InlineNotice tone="warning">
+        {interventions("staffSupervisionNotice")}
+      </InlineNotice>
+      <div className="card warning-surface grid gap-4 p-5 md:grid-cols-2">
         <label className="block">
           <span className="label">{t("supervisionSearch")}</span>
           <input
@@ -249,10 +256,42 @@ function Supervision() {
               <button
                 type="button"
                 className="btn-secondary"
-                disabled={reason.trim().length < 5 || moderate.isPending}
-                onClick={() =>
-                  moderate.mutate({ id: row.id, hide: !row.hiddenAt, reason })
+                disabled={
+                  moderate.isPending ||
+                  moderateReview.blocked(`moderate:${row.id}:${!row.hiddenAt}`)
                 }
+                onClick={() => {
+                  const hide = !row.hiddenAt;
+                  moderateReview.open({
+                    key: `moderate:${row.id}:${hide}`,
+                    title: interventions("confirmMessageModerateTitle"),
+                    description: interventions(
+                      hide ? "confirmMessageHide" : "confirmMessageRestore",
+                    ),
+                    confirmLabel: t(hide ? "hide" : "restore"),
+                    confirmVariant: hide ? "danger" : "primary",
+                    tone: "warning",
+                    confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                    reason: {
+                      label: actionReview("reasonLabel"),
+                      placeholder: actionReview("reasonPlaceholder"),
+                      required: true,
+                      minLength: 5,
+                    },
+                    approvalId: queuedApprovalId,
+                    repeatAfterRefresh: true,
+                    commit: (moderationReason) =>
+                      moderate.mutateAsync({
+                        id: row.id,
+                        hide,
+                        reason: moderationReason ?? "",
+                      }),
+                    refresh: async () => {
+                      review.reset();
+                      await rows.refetch();
+                    },
+                  });
+                }}
               >
                 {t(row.hiddenAt ? "restore" : "hide")}
               </button>
@@ -392,9 +431,8 @@ function UserPermission({
   const [reason, setReason] = useState("");
   const permission = api.messaging.userPermission.useQuery({ userId: user.id });
   const admission = useProgramWriteAdmission(!!permission.data && !permission.error);
-  const restrict = api.messaging.restrict.useMutation({
-    onSuccess: () => permission.refetch(),
-  });
+  const restrict = api.messaging.restrict.useMutation();
+  const restrictReview = useActionReview();
   if (!permission.data)
     return (
       <p role={permission.error ? "alert" : "status"}>
@@ -404,7 +442,8 @@ function UserPermission({
       </p>
     );
   return (
-    <div className="space-y-4 border-t border-slate-200 pt-4">
+    <div className="warning-surface space-y-4 rounded-lg border p-4">
+      {restrictReview.dialog}
       <p className="font-semibold">
         <ParticipantName name={user.name} username={user.username} />
       </p>
@@ -434,13 +473,47 @@ function UserPermission({
         <button
           type="button"
           className="btn-secondary"
-          disabled={!admission.allowed || restrict.isPending || reason.trim().length < 5}
+          disabled={
+            !admission.allowed ||
+            restrict.isPending ||
+            reason.trim().length < 5 ||
+            restrictReview.blocked(
+              `restrict:${user.id}:${!permission.data.restricted}`,
+            )
+          }
           onClick={() => {
-            if (!admission.isAllowed() || restrict.isPending || reason.trim().length < 5) return;
-            restrict.mutate({
-              userId: user.id,
-              restricted: !permission.data.restricted,
-              reason,
+            if (
+              !admission.isAllowed() ||
+              restrict.isPending ||
+              reason.trim().length < 5
+            )
+              return;
+            const nextRestricted = !permission.data.restricted;
+            const capturedReason = reason.trim();
+            restrictReview.open({
+              key: `restrict:${user.id}:${nextRestricted}`,
+              title: t(nextRestricted ? "restrictAccess" : "allowAccess"),
+              description: t(
+                permission.data.restricted ? "restricted" : "unrestricted",
+              ),
+              confirmLabel: t(
+                nextRestricted ? "restrictAccess" : "allowAccess",
+              ),
+              confirmVariant: nextRestricted ? "danger" : "primary",
+              tone: "warning",
+              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+              approvalId: queuedApprovalId,
+              repeatAfterRefresh: true,
+              commit: () =>
+                restrict.mutateAsync({
+                  userId: user.id,
+                  restricted: nextRestricted,
+                  reason: capturedReason,
+                }),
+              refresh: async () => {
+                setReason("");
+                await permission.refetch();
+              },
             });
           }}
         >

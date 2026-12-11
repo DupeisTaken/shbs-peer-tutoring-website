@@ -14,21 +14,31 @@ import en from "../../../../../messages/en.json";
 import zh from "../../../../../messages/zh.json";
 import CardsPage from "./page";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
-const state = vi.hoisted(() => ({
-  pending: false,
-  error: null as null | {
-    message: string;
-    data?: { approvalId?: string; code?: string };
-  },
-  reviewed: false,
-  version: new Date("2026-09-01"),
-  mutate: vi.fn(),
-  invalidate: vi.fn(),
-  reset: vi.fn(),
-  fetch: vi.fn(),
-  options: {} as { onSuccess: () => Promise<void>; onSettled: () => void },
-}));
+const state = vi.hoisted(() => {
+  const options: {
+    onSuccess?: () => Promise<void>;
+    onSettled?: () => void;
+  } = {};
+  return {
+    pending: false,
+    error: null as null | {
+      message: string;
+      data?: { approvalId?: string; code?: string };
+    },
+    reviewed: false,
+    version: new Date("2026-09-01"),
+    mutate: vi.fn(),
+    mutateImpl: undefined as
+      | undefined
+      | ((input: unknown) => Promise<unknown>),
+    invalidate: vi.fn(),
+    reset: vi.fn(),
+    fetch: vi.fn(),
+    options,
+  };
+});
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
@@ -57,12 +67,20 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       reviewCard: {
-        useMutation: (options: typeof state.options) => {
-          state.options = options;
+        useMutation: (options?: typeof state.options) => {
+          state.options = options ?? {};
           return {
             isPending: state.pending,
             error: state.error,
             mutate: state.mutate,
+            mutateAsync: async (input: unknown) => {
+              state.mutate(input);
+              if (state.mutateImpl) return state.mutateImpl(input);
+              if (state.error) {
+                throw Object.assign(new Error(state.error.message), state.error);
+              }
+              return {};
+            },
             reset: state.reset,
           };
         },
@@ -72,13 +90,52 @@ vi.mock("~/trpc/react", () => ({
 }));
 
 let queryClient: QueryClient;
+let clockNow = 0;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
+async function confirmCardAction(
+  messages: typeof en,
+  actionLabel: string,
+  options?: { closeAfter?: boolean },
+) {
+  const confirmDialog = screen.getByRole("dialog", {
+    name: messages.admin.interventions.confirmCardDecisionTitle,
+  });
+  finishReviewDelay();
+  await act(async () => {
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: actionLabel }),
+    );
+  });
+  if (options?.closeAfter) {
+    const close = within(confirmDialog).queryByRole("button", {
+      name: messages.actionReview.close,
+    });
+    if (close) fireEvent.click(close);
+    else {
+      const cancel = within(confirmDialog).queryByRole("button", {
+        name: messages.actionReview.cancel,
+      });
+      if (cancel) fireEvent.click(cancel);
+    }
+  }
+}
+
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   queryClient = new QueryClient();
   vi.clearAllMocks();
   state.pending = false;
   state.error = null;
   state.reviewed = false;
   state.version = new Date("2026-09-01");
+  state.mutateImpl = undefined;
+  state.invalidate.mockResolvedValue(undefined);
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
   };
@@ -89,6 +146,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  vi.restoreAllMocks();
 });
 const page = (locale: "en" | "zh" = "en", readOnly = false) => (
   <QueryClientProvider client={queryClient}>
@@ -106,8 +164,13 @@ const page = (locale: "en" | "zh" = "en", readOnly = false) => (
 
 it.each(["en", "zh"] as const)(
   "retains the %s review through pending, failure and queued approval",
-  (locale) => {
+  async (locale) => {
     const messages = locale === "en" ? en : zh;
+    let rejectFirst!: (reason: unknown) => void;
+    state.mutateImpl = () =>
+      new Promise((_resolve, reject) => {
+        rejectFirst = reject;
+      });
     const view = render(page(locale));
     const opener = screen.getByRole("button", {
       name: `${messages.tablePatterns.edit}: Student Name · ${messages.admin.cards.pendingReview}`,
@@ -121,7 +184,15 @@ it.each(["en", "zh"] as const)(
       name: messages.admin.cards.valid,
     });
     fireEvent.click(valid);
-    fireEvent.click(valid);
+    const confirmDialog = screen.getByRole("dialog", {
+      name: messages.admin.interventions.confirmCardDecisionTitle,
+    });
+    const confirmValid = within(confirmDialog).getByRole("button", {
+      name: messages.admin.cards.valid,
+    });
+    finishReviewDelay();
+    fireEvent.click(confirmValid);
+    fireEvent.click(confirmValid);
     expect(state.mutate).toHaveBeenCalledTimes(1);
     expect(state.mutate).toHaveBeenLastCalledWith({
       id: "card",
@@ -141,28 +212,42 @@ it.each(["en", "zh"] as const)(
         .matches(":disabled"),
     ).toBe(true);
     for (let i = 0; i < 3; i++) {
-      expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(false);
-      fireEvent(dialog, new Event("cancel", { cancelable: true }));
+      expect(fireEvent.keyDown(confirmDialog, { key: "Escape" })).toBe(false);
+      fireEvent(confirmDialog, new Event("cancel", { cancelable: true }));
     }
-    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(
+      screen.getByRole("dialog", {
+        name: messages.admin.interventions.confirmCardDecisionTitle,
+      }),
+    ).toBe(confirmDialog);
     state.pending = false;
-    state.error = { message: "Review failed" };
-    state.options.onSettled();
+    state.mutateImpl = undefined;
+    await act(async () => {
+      rejectFirst(new Error("Review failed"));
+    });
     view.rerender(page(locale));
     expect(note.value).toBe("Keep this review draft");
-    expect(within(dialog).getByRole("alert").textContent).toBe("Review failed");
-    fireEvent.click(valid);
-    expect(state.mutate).toHaveBeenCalledTimes(2);
-    state.error = { message: "queued", data: { approvalId: "request" } };
-    state.options.onSettled();
-    view.rerender(page(locale));
-    expect(within(dialog).getByRole("status").textContent).toBe(
-      messages.approvals.queuedBody,
+    expect(within(confirmDialog).getByRole("alert").textContent).toBe(
+      locale === "en" ? "Review failed" : messages.actionReview.failed,
     );
-    expect(within(dialog).queryByRole("alert")).toBeNull();
+    state.error = { message: "queued", data: { approvalId: "request" } };
+    await act(async () => {
+      fireEvent.click(confirmValid);
+    });
+    expect(state.mutate).toHaveBeenCalledTimes(2);
+    view.rerender(page(locale));
+    expect(
+      within(confirmDialog).getByText(messages.actionReview.queued),
+    ).toBeTruthy();
+    expect(within(confirmDialog).queryByRole("alert")).toBeNull();
     expect(note.value).toBe("Keep this review draft");
     expect(state.reviewed).toBe(false);
     expect(state.invalidate).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", {
+        name: messages.actionReview.close,
+      }),
+    );
     expect(dialog.getAttribute("aria-busy")).toBe("false");
     fireEvent.click(
       within(dialog).getByRole("button", {
@@ -182,10 +267,9 @@ it("applies a successful review only after the write and refresh complete", asyn
       name: "Valid",
     }),
   );
-  await act(() => state.options.onSuccess());
+  await confirmCardAction(en, "Valid", { closeAfter: true });
   expect(state.invalidate).toHaveBeenCalledOnce();
   state.reviewed = true;
-  state.options.onSettled();
   view.rerender(page());
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -193,19 +277,20 @@ it("applies a successful review only after the write and refresh complete", asyn
 it("keeps the review version until an explicit successful reload", async () => {
   const view = render(page());
   fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
+  const detailDialog = screen.getByRole("dialog");
   const original = state.version;
   state.version = new Date("2026-09-02");
   state.error = { message: "Conflict", data: { code: "CONFLICT" } };
   view.rerender(page());
   fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
+    within(detailDialog).getByRole("button", {
       name: "Valid",
     }),
   );
+  await confirmCardAction(en, "Valid", { closeAfter: true });
   expect(state.mutate).toHaveBeenLastCalledWith(
     expect.objectContaining({ expectedUpdatedAt: original }),
   );
-  state.options.onSettled();
   state.fetch.mockRejectedValueOnce(new Error("Reload failed"));
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: en.academics.reload }));
@@ -219,14 +304,15 @@ it("keeps the review version until an explicit successful reload", async () => {
     fireEvent.click(screen.getByRole("button", { name: en.academics.reload }));
   });
   expect(
-    within(screen.getByRole("dialog")).getByRole<HTMLInputElement>("textbox")
-      .value,
+    within(detailDialog).getByRole<HTMLInputElement>("textbox").value,
   ).toBe("Reloaded note");
+  state.error = null;
   fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
+    within(detailDialog).getByRole("button", {
       name: "Valid",
     }),
   );
+  await confirmCardAction(en, "Valid");
   expect(state.mutate).toHaveBeenLastCalledWith(
     expect.objectContaining({ expectedUpdatedAt: state.version }),
   );
@@ -252,35 +338,38 @@ it("reloads the server version while the normal query cache is still fresh", asy
   try {
     render(page());
     fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
-    fireEvent.change(screen.getByRole("textbox"), {
+    const detailDialog = screen.getByRole("dialog");
+    fireEvent.change(within(detailDialog).getByRole("textbox"), {
       target: { value: "Retained draft" },
     });
     await act(async () => {
       fireEvent.click(
-        screen.getByRole("button", { name: en.academics.reload }),
+        within(detailDialog).getByRole("button", { name: en.academics.reload }),
       );
     });
     expect(queryFn).toHaveBeenCalledOnce();
     expect(screen.getByText("Fresh read failed")).toBeTruthy();
-    expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(
-      "Retained draft",
-    );
+    expect(
+      within(detailDialog).getByRole<HTMLInputElement>("textbox").value,
+    ).toBe("Retained draft");
     expect(state.reset).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Valid" }));
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "Valid" }));
+    await confirmCardAction(en, "Valid", { closeAfter: true });
     expect(state.mutate).toHaveBeenLastCalledWith(
       expect.objectContaining({ expectedUpdatedAt: state.version }),
     );
-    state.options.onSettled();
     await act(async () => {
       fireEvent.click(
-        screen.getByRole("button", { name: en.academics.reload }),
+        within(detailDialog).getByRole("button", { name: en.academics.reload }),
       );
     });
     expect(queryFn).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole<HTMLInputElement>("textbox").value).toBe(
-      "Server note",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Valid" }));
+    expect(
+      within(detailDialog).getByRole<HTMLInputElement>("textbox").value,
+    ).toBe("Server note");
+    state.error = null;
+    fireEvent.click(within(detailDialog).getByRole("button", { name: "Valid" }));
+    await confirmCardAction(en, "Valid");
     expect(state.mutate).toHaveBeenLastCalledWith(
       expect.objectContaining({ expectedUpdatedAt: latestVersion }),
     );
@@ -340,29 +429,53 @@ it("does not let an explicit reload read reset a concurrent review write", async
   expect(within(dialog).getByRole<HTMLInputElement>("textbox").disabled).toBe(
     false,
   );
+  state.error = null;
   fireEvent.click(within(dialog).getByRole("button", { name: "Valid" }));
+  await confirmCardAction(en, "Valid");
   expect(state.mutate).toHaveBeenCalledOnce();
 });
 
-it("retains the actual table-detail discipline draft and original version after a failed write", () => {
+it("retains the actual table-detail discipline draft and original version after a failed write", async () => {
   const inline = () => page();
+  let rejectWrite!: (reason: unknown) => void;
+  state.mutateImpl = () =>
+    new Promise((_resolve, reject) => {
+      rejectWrite = reject;
+    });
   const view = render(inline());
   fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
-  const note = screen.getByRole<HTMLInputElement>("textbox");
+  const detailDialog = screen.getByRole("dialog");
+  const note = within(detailDialog).getByRole<HTMLInputElement>("textbox");
   fireEvent.change(note, { target: { value: "Inline review draft" } });
   const originalVersion = state.version;
-  fireEvent.click(screen.getByRole("button", { name: en.admin.cards.valid }));
+  fireEvent.click(
+    within(detailDialog).getByRole("button", { name: en.admin.cards.valid }),
+  );
+  const confirmDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmCardDecisionTitle,
+  });
+  finishReviewDelay();
+  fireEvent.click(
+    within(confirmDialog).getByRole("button", { name: en.admin.cards.valid }),
+  );
   state.pending = true;
   view.rerender(inline());
-  expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
+  expect(detailDialog.getAttribute("aria-busy")).toBe("true");
   expect(note.disabled).toBe(true);
   state.pending = false;
   state.version = new Date("2026-09-02");
   state.error = { message: "Conflict", data: { code: "CONFLICT" } };
-  state.options.onSettled();
+  state.mutateImpl = undefined;
+  await act(async () => {
+    rejectWrite(Object.assign(new Error("Conflict"), state.error));
+  });
   view.rerender(inline());
   expect(note.value).toBe("Inline review draft");
-  fireEvent.click(screen.getByRole("button", { name: en.admin.cards.valid }));
+  await act(async () => {
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: en.admin.cards.valid }),
+    );
+  });
   expect(state.mutate).toHaveBeenLastCalledWith(
     expect.objectContaining({
       reviewNote: "Inline review draft",

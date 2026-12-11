@@ -82,6 +82,8 @@ You can identify a task, open its current record and distinguish an applied chan
 
 Navigation follows both current permissions and effective feature switches. Read-only observers have a different, masked view and cannot submit management writes.
 
+All direct Admin/Head intervention is a last resort, except program settings and manual assignments (matching verified requests, assigning interview panels and allocating rooms). Let participants use their own self-service workflows and handle routine work through review queues before using direct overrides, manual creation, profile/account edits, attendance/hour corrections or reversals.
+
 ### Troubleshooting
 
 - **A section or record is missing** Clear search and status/period filters. Check whether the module is enabled and your access still applies. Use Retry for a failed read; do not interpret an unavailable queue as empty.
@@ -320,7 +322,7 @@ The roster reflects only the reviewed profile or membership change; accountless 
 
 ### How it works
 
-Opening details grants no role-edit permission. A linked login and historical ownership are distinct from current participation. Legacy unsplit full names can be preserved when unrelated profile fields are edited.
+Opening details grants no role-edit permission. Direct roster edits, status changes and manual Add Tutor creation are last-resort interventions—only program settings and manual assignments are routine direct admin actions; prefer tutor self-service and application/membership review workflows first. A linked login and historical ownership are distinct from current participation. Legacy unsplit full names can be preserved when unrelated profile fields are edited.
 
 ### Troubleshooting
 
@@ -354,7 +356,7 @@ The intended enrollment and history are visible; any edit or creation has a clea
 
 ### How it works
 
-Accountless tutees remain in the roster. Historical ownership alone does not enable current-account verification. Observers see enrollment/subjects, while private contacts and history retain staff authorization.
+Direct tutee-roster edits and manual Add a Tutee creation are last-resort interventions—only program settings and manual assignments are routine direct admin actions; prefer student self-service, matching and withdrawal review workflows first. Accountless tutees remain in the roster. Historical ownership alone does not enable current-account verification. Observers see enrollment/subjects, while private contacts and history retain staff authorization.
 
 ### Troubleshooting
 
@@ -388,7 +390,7 @@ The reviewed assignment is saved once, or its pending proposal is identifiable.
 
 ### How it works
 
-Sharing a time or attendance submission does not combine independent bookings. Only explicit combined groups share the primary assignment's recurring schedule and planned room.
+While matching verified requests is a routine manual assignment, manual New Pairing creation and direct edits or removals of active pairings are last-resort interventions—use Signup Requests matching and participant scheduling/review workflows first. Sharing a time or attendance submission does not combine independent bookings. Only explicit combined groups share the primary assignment's recurring schedule and planned room.
 
 ### Troubleshooting
 
@@ -694,7 +696,7 @@ The actual attendance and dependent effects reflect the one reviewed correction,
 
 ### How it works
 
-Planned schedules and actual records are different evidence. A correction can reverse already reviewed effects, so the entire consequence set follows current review authority rather than applying safe-looking fields early.
+Direct attendance corrections are a last-resort intervention for documented errors—only program settings and manual assignments are routine direct admin actions. Planned schedules and actual records are different evidence. A correction can reverse already reviewed effects, so the entire consequence set follows current review authority rather than applying safe-looking fields early.
 
 ### Troubleshooting
 
@@ -864,7 +866,7 @@ One explained adjustment or reviewed reversal is reflected in the correct period
 
 ### How it works
 
-Adjustments are distinct source records. The creation draft survives closing/reopening during this visit, while navigating away or reloading does not store it.
+Manual hour adjustments and reversals are last-resort interventions for documented exceptions—only program settings and manual assignments are routine direct admin actions. Adjustments are distinct source records. The creation draft survives closing/reopening during this visit, while navigating away or reloading does not store it.
 
 ### Troubleshooting
 
@@ -1136,7 +1138,7 @@ Only the saved sections change, while original enrollment and unrelated drafts r
 
 ### How it works
 
-Legacy profiles can retain an unsplit full name when other fields change. Changing First Name, Last Name or Preferred Name requires a valid Latin First Name; Name in Another Language supports another writing system.
+Direct staff edits to names or account academics are a last-resort intervention when participants cannot update their own Account Settings—only program settings and manual assignments are routine direct admin actions. Legacy profiles can retain an unsplit full name when other fields change. Changing First Name, Last Name or Preferred Name requires a valid Latin First Name; Name in Another Language supports another writing system.
 
 ### Troubleshooting
 

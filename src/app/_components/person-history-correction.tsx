@@ -188,7 +188,7 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
   const retiredSources = candidates.data?.filter((candidate) => candidate.ref.kind === "USER" && candidate.status === "RETIRED" && candidate.personId === personId) ?? [];
   const liveRecipients = recipients.data?.filter((candidate) => candidate.ref.kind === "USER" && candidate.hasLogin) ?? [];
   const reader = (id: string | null) => id ?? t("noReader");
-  return <div className="space-y-4">
+  return <div className="warning-surface space-y-4 rounded-lg border p-4">
     <p className="text-sm">{t("intro")}</p>
     {frozenIntent && <p className="muted break-all text-xs">{common("operationReference", { id: frozenIntent.operationId })}</p>}
     {receipt && <InlineNotice tone="success" announcement="status"><p>{t("saved")}</p><p className="mt-1 break-all text-xs">{common("receipt", { id: receipt.receiptId })}</p></InlineNotice>}

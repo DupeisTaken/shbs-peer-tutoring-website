@@ -346,7 +346,7 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
           ).toBe("REVERSAL");
           expect(
             classifyApproval("messaging.moderate", { hide: true })?.category,
-          ).toBe("DAILY_OPERATION");
+          ).toBe("ACCOUNT_ACCESS");
           expect(
             classifyApproval("messaging.restrict", { restricted: false })
               ?.category,
@@ -354,7 +354,7 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
           expect(
             classifyApproval("messaging.restrict", { restricted: true })
               ?.category,
-          ).toBe("DAILY_OPERATION");
+          ).toBe("ACCOUNT_ACCESS");
           expect(
             classifyApproval("admin.decideAppeal", { action: "APPROVE" })
               ?.category,

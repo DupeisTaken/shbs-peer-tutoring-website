@@ -54,6 +54,7 @@ export function StudentSignupEditor({
     <ProfileDialog
       title={t(managed ? "headEdit" : "title")}
       size="wide"
+      tone={managed ? "warning" : "default"}
       onClose={onClose}
     >
       {requestContext && (
@@ -99,6 +100,7 @@ function SignupEditorForm({
   const headMutation = api.studentWorkflow.headEditSignup.useMutation();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [draft, setDraft] = useState<Answers | null>(null);
+  const [overrideReason, setOverrideReason] = useState("");
   const [namesReady, setNamesReady] = useState(false);
   const [working, setWorking] = useState(false);
   const [reloading, setReloading] = useState(false);
@@ -108,7 +110,11 @@ function SignupEditorForm({
   const [approvalId, setApprovalId] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const admitted = useRef(false);
-  const attempt = useRef<{ clientKey: string; answers: Answers } | null>(null);
+  const attempt = useRef<{
+    clientKey: string;
+    answers: Answers;
+    reason?: string;
+  } | null>(null);
   const busy = useDialogPending(
     working || reloading || mutation.isPending || headMutation.isPending,
   );
@@ -143,6 +149,7 @@ function SignupEditorForm({
   const adopt = (fresh: Snapshot) => {
     setSnapshot(fresh);
     setDraft(fresh.answers);
+    setOverrideReason("");
     attempt.current = null;
     setAcceptedVersion(null);
     setFailure(null);
@@ -230,18 +237,21 @@ function SignupEditorForm({
     attempt.current ??= {
       clientKey: crypto.randomUUID(),
       answers: structuredClone(draft),
+      ...(managed ? { reason: overrideReason.trim() } : {}),
     };
     try {
+      const { reason, ...baseAttempt } = attempt.current;
       const input = {
         id: requestId,
         expectedVersion: snapshot.version,
-        ...attempt.current,
+        ...baseAttempt,
       };
       const receipt = managed
         ? await headMutation.mutateAsync({
             ...input,
             signedTicket: signedTicket!,
             releaseChangedAssignments: true,
+            reason,
           })
         : await mutation.mutateAsync(input);
       setReview(false);
@@ -276,6 +286,7 @@ function SignupEditorForm({
         (key) => key !== "signatureName",
       )
     : ["draft"];
+  const missingReason = managed && !overrideReason.trim();
   const blocked =
     busy ||
     revoked ||
@@ -287,7 +298,8 @@ function SignupEditorForm({
     changed ||
     acceptedVersion !== null ||
     !!approvalId ||
-    missing.length > 0;
+    missing.length > 0 ||
+    missingReason;
   if (revoked)
     return (
       <StatePanel
@@ -394,7 +406,11 @@ function SignupEditorForm({
         }}
       >
         {feedback}
-        <InlineNotice>{t("requestLocal")}</InlineNotice>
+        {managed ? (
+          <InlineNotice tone="warning">{t("managedNotice")}</InlineNotice>
+        ) : (
+          <InlineNotice>{t("requestLocal")}</InlineNotice>
+        )}
         {!authority?.editable && (
           <InlineNotice tone="warning">{t("readOnly")}</InlineNotice>
         )}
@@ -593,6 +609,27 @@ function SignupEditorForm({
               </div>
             </dl>
           </FormSection>
+          {managed && (
+            <label className="block space-y-1">
+              <span className="label">
+                {t("managedReasonLabel")}
+                <FieldRequirement state="required" />
+              </span>
+              <textarea
+                className="input min-h-24 w-full"
+                rows={3}
+                maxLength={1000}
+                required
+                placeholder={t("managedReasonPlaceholder")}
+                value={overrideReason}
+                onChange={(event) => {
+                  setOverrideReason(event.target.value);
+                  attempt.current = null;
+                  setSaved(false);
+                }}
+              />
+            </label>
+          )}
         </fieldset>
         <FormActions>
           <Button type="submit" variant="primary" disabled={blocked}>

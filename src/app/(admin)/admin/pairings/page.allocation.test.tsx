@@ -850,6 +850,12 @@ it("reuses the creation receipt key after an unknown transport failure", async (
     screen.getByRole("combobox", { name: en.admin.pairings.timeSlot }),
     { target: { value: "slot" } },
   );
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: new RegExp(en.actionReview.reasonLabel),
+    }),
+    { target: { value: "Manual exception pairing" } },
+  );
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.pairings.createPairing }),
   );
@@ -857,8 +863,12 @@ it("reuses the creation receipt key after an unknown transport failure", async (
   await waitFor(() =>
     expect(screen.getByText("Connection interrupted")).toBeTruthy(),
   );
-  const first = state.create.mock.calls[0]?.[0] as { clientKey: string };
+  const first = state.create.mock.calls[0]?.[0] as {
+    clientKey: string;
+    reason?: string;
+  };
   expect(first.clientKey).toMatch(/^[0-9a-f-]{36}$/);
+  expect(first.reason).toBe("Manual exception pairing");
   fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
   await waitFor(() => expect(state.create).toHaveBeenCalledTimes(2));
   expect(state.create.mock.calls[1]?.[0]).toEqual(
@@ -895,4 +905,50 @@ it("shows the complete shared room unit in edit and retry review while counting 
     ),
   ).toBeTruthy();
   expect(state.retry).not.toHaveBeenCalled();
+});
+
+it("routes non-room pairing edits through a warning review with pause and required reason", async () => {
+  let now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  render(element());
+  const editor = openEditor();
+  expect(
+    editor.getByText(en.admin.interventions.staffPairingNotice),
+  ).toBeTruthy();
+  fireEvent.change(
+    editor.getByRole("combobox", { name: en.admin.pairings.timeSlot }),
+    { target: { value: "slot2" } },
+  );
+  fireEvent.click(
+    editor.getByRole("button", { name: en.admin.pairings.saveChanges }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
+  const reviewDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmPairingOverrideTitle,
+  });
+  expect(reviewDialog.getAttribute("data-tone")).toBe("warning");
+  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+    name: en.admin.pairings.saveChanges,
+  });
+  expect(confirm.disabled).toBe(true);
+  act(() => {
+    now += 3_000;
+    fireEvent.focus(window);
+  });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(within(reviewDialog).getByRole("textbox"), {
+    target: { value: "Schedule override approved by head" },
+  });
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(state.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "pair",
+        timeSlotId: "slot2",
+        reason: "Schedule override approved by head",
+      }),
+    ),
+  );
+  vi.restoreAllMocks();
 });

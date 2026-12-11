@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "~/app/_components/ui/button";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
 
 /** Synthetic local failures exercise the production review composition without
@@ -12,6 +13,7 @@ export function ActionReviewRecipe() {
   const t = useTranslations("actionReview");
   const room = useTranslations("roomAllocation");
   const membership = useTranslations("tutor.settings");
+  const interventions = useTranslations("admin.interventions");
   const review = useActionReview();
   const [sequence, setSequence] = useState(0);
   const [revoked, setRevoked] = useState(false);
@@ -93,6 +95,31 @@ export function ActionReviewRecipe() {
           }}
         >
           {t("galleryOpen")}
+        </Button>
+        <Button
+          disabled={revoked || review.blocked(`intervention-${sequence}`)}
+          onClick={() => {
+            setSequence((value) => value + 1);
+            review.open({
+              key: `intervention-${sequence}`,
+              title: interventions("confirmPairingOverrideTitle"),
+              description: interventions("confirmPairingOverride"),
+              confirmLabel: interventions("confirmWillingnessSave"),
+              confirmVariant: "primary",
+              tone: "warning",
+              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+              reason: {
+                label: t("reasonLabel"),
+                placeholder: t("reasonPlaceholder"),
+                required: true,
+              },
+              details: <p>{t("galleryRecord")}</p>,
+              commit: async () => undefined,
+              refresh: async () => undefined,
+            });
+          }}
+        >
+          {interventions("confirmPairingOverrideTitle")}
         </Button>
         <Button
           disabled={revoked || review.blocked(`revocation-${sequence}`)}

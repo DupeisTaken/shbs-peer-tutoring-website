@@ -53,6 +53,7 @@ import { TuteeAcademicCell } from "~/app/_components/tutee-academic-cell";
 import { TuteeDetailsDialog } from "~/app/_components/tutee-details";
 import { GRADUATED_GRADE, normalizeGrade } from "~/lib/academics";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 
 type Status = "PENDING" | "ACTIVE" | "INACTIVE";
@@ -241,6 +242,7 @@ export default function TuteesPage() {
   const [gradeLevel, setGradeLevel] = useState("");
   const [firstChoiceId, setFirstChoiceId] = useState("");
   const [secondChoiceId, setSecondChoiceId] = useState("");
+  const [reason, setReason] = useState("");
 
   const all = tutees.data ?? [];
   const rosterLoading = tutees.isPending || (!tutees.data && !tutees.error);
@@ -445,7 +447,7 @@ export default function TuteesPage() {
             <button
               ref={addTrigger}
               type="button"
-              className="btn-primary min-h-11 lg:min-h-10"
+              className="btn-secondary min-h-11 lg:min-h-10"
               aria-expanded={creationOpen}
               aria-haspopup={creationOpen ? undefined : "dialog"}
               aria-controls="add-tutee-form"
@@ -518,7 +520,7 @@ export default function TuteesPage() {
           ref={creationPanel}
           hidden={!creationOpen}
           aria-labelledby="add-tutee-title"
-          className="card p-5"
+          className="card warning-surface p-5"
         >
           <h2 id="add-tutee-title" className="section-title">
             {t("admin.tutees.addTutee")}
@@ -533,6 +535,7 @@ export default function TuteesPage() {
               if (
                 create.isPending ||
                 !namePolicyReady ||
+                !reason.trim() ||
                 creationSubmitting.current
               )
                 return;
@@ -551,6 +554,7 @@ export default function TuteesPage() {
                   firstChoiceId: firstChoiceId || undefined,
                   secondChoiceId: secondChoiceId || undefined,
                   status: "ACTIVE",
+                  reason: reason.trim(),
                 },
                 {
                   onSuccess: () => {
@@ -558,6 +562,7 @@ export default function TuteesPage() {
                     setGradeLevel("");
                     setFirstChoiceId("");
                     setSecondChoiceId("");
+                    setReason("");
                     restoreAddFocus.current = true;
                     setCreationOpen(false);
                   },
@@ -634,10 +639,26 @@ export default function TuteesPage() {
                   </select>
                 </label>
               </div>
+              <label className="min-w-0 space-y-1">
+                <span className="label">
+                  {t("actionReview.reasonLabel")}
+                  <FieldRequirement state="required" />
+                </span>
+                <textarea
+                  name="reason"
+                  required
+                  maxLength={1000}
+                  rows={3}
+                  placeholder={t("actionReview.reasonPlaceholder")}
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                  className="input min-h-24 w-full"
+                />
+              </label>
               <div className="flex flex-wrap gap-3">
                 <button
                   className="btn-primary min-h-11 lg:min-h-10"
-                  disabled={create.isPending || !namePolicyReady}
+                  disabled={create.isPending || !namePolicyReady || !reason.trim()}
                 >
                   {t("admin.tutees.addTuteeBtn")}
                 </button>
@@ -1065,7 +1086,17 @@ export default function TuteesPage() {
                               }),
                               description: t("actionReview.tuteeHelp"),
                               confirmLabel: t("admin.tutees.deleteBtn"),
-                              commit: () => del.mutateAsync({ id: t2.id }),
+                              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                              reason: {
+                                label: t("actionReview.reasonLabel"),
+                                placeholder: t("actionReview.reasonPlaceholder"),
+                                required: true,
+                              },
+                              commit: (deleteReason) =>
+                                del.mutateAsync({
+                                  id: t2.id,
+                                  reason: deleteReason,
+                                }),
                               refresh: () =>
                                 invalidateTuteeViews(utils, {
                                   reportErrors: true,

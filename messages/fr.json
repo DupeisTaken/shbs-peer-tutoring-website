@@ -834,7 +834,32 @@
       "galleryClose": "Fermer l'éditeur",
       "galleryTutor": "Tuteur",
       "galleryTutee": "Élève",
-      "galleryPairing": "Affectation"
+      "galleryPairing": "Affectation",
+      "signupEdit": {
+        "title": "Before Overriding Student Signup Answers",
+        "normal": "Students normally update their own details, availability, and unassigned subjects in the Tutee workspace, and use schedule-conflict review or withdrawal for assigned changes.",
+        "risk": "Direct staff editing is a last-resort override. Changing or removing an assigned subject releases that current assignment and cannot be undone automatically."
+      },
+      "hourAdjustment": {
+        "title": "Before Adding a Manual Hour Adjustment",
+        "normal": "Service hours normally come from recorded tutoring sessions, completed interviews, and Crew patrols.",
+        "risk": "Manual adjustments are a last-resort exception and alter official reported service-hour totals. Always record a clear justification."
+      },
+      "registrationCode": {
+        "title": "Before Issuing a Manual Invitation Code",
+        "normal": "Tutors and Crew members normally receive invitation codes automatically after their application or interview is accepted.",
+        "risk": "Manual code issuance bypasses normal application and interview screening and grants account or role access directly. Use only for bootstrapping management or documented exceptions."
+      },
+      "attendanceCorrection": {
+        "title": "Before Overriding Recorded Attendance",
+        "normal": "Tutors normally record session attendance directly after each tutoring session.",
+        "risk": "Direct attendance corrections are a last-resort override that recalculates service hours, absence cards, and related patrol flags."
+      },
+      "patrolCorrection": {
+        "title": "Before Overriding Recorded Patrol Observations",
+        "normal": "Crew members normally log room observations directly during each patrol sweep.",
+        "risk": "Direct patrol corrections are a last-resort override that reopens affected attendance flags and clears previous flag deductions."
+      }
     },
     "pairings": {
       "title": "Pairages",
@@ -1446,7 +1471,7 @@
       "exportImageError": "Impossible d’exporter l’image. Vérifiez que le code est toujours actif et réessayez.",
       "kindAdmin": "Administrateur",
       "kindCoordinator": "Coordinateur",
-      "managementHelp": "Le responsable autorise les invitations de rôle ; les autres membres soumettent des demandes pour approbation. Seul le responsable peut voir ou copier les codes de rôle actifs.",
+      "managementHelp": "Admin and Head can issue role invitations directly; Coordinators cannot request management-rank codes. Only Admin and Head can view or copy active management role codes.",
       "title": "Codes d'inscription",
       "help": "Créez un code d’invitation à usage unique pour un nouveau compte. Partagez-le uniquement avec la personne concernée — les codes expirent au bout de 7 jours.",
       "labelField": "Pour (étiquette)",
@@ -2532,6 +2557,73 @@
         "pages": "Pages autonomes sous /p/… pour le menu ou des liens.",
         "images": "Téléversez et gérez les images de la page."
       }
+    },
+    "interventions": {
+      "staffProfileNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot.",
+      "staffMembershipNotice": "Last-resort override: participants normally gain or leave Tutor and Crew roles through applications, interviews, and self-service requests. Change badges directly only for documented exceptions.",
+      "staffPairingNotice": "Last-resort override: match verified requests on Signup Requests and let tutors coordinate schedules. Edit a pairing's tutor, subject, or tutees directly only when normal workflows cannot resolve the case.",
+      "staffQualificationNotice": "Last-resort override: tutors normally apply for additional subjects or higher levels for panel review. Grant or remove qualifications directly only for documented exceptions.",
+      "staffWillingnessNotice": "Tutors normally manage their own subject willingness in the Tutor workspace. Override directly only when a tutor cannot update it.",
+      "staffSupervisionNotice": "Last-resort privacy intervention: reading or moderating private messages is strictly for safeguarding or policy investigations. Every review and moderation action is permanently audited.",
+      "staffRecoveryNotice": "Last-resort recovery tool: verify that normal participant and review workflows cannot resolve the issue before restoring checkpoints or voiding admissions.",
+      "staffDatabaseNotice": "Last-resort recovery inspector: read-only diagnostic view for recovery investigations, not routine daily lookups.",
+      "staffRecordsNotice": "Last-resort migration tool: use Program Records only for historical archive imports or verified backups, never for routine roster management.",
+      "staffAuditReadOnly": "The Audit Log is an immutable record of applied changes and decisions. Last-resort reversals are handled only through Admission Recovery.",
+      "staffMeetingOverrideWarning": "Overriding already-recorded meeting attendance recalculates meeting service hours. Confirm only for verified errors.",
+      "staffCardRemovalWarning": "Validating this card will trigger automatic disciplinary removal and detach this tutee's active assignments.",
+      "staffManualIssuance": "Manual Invitation Code (Last Resort)",
+      "staffCombineSection": "Combine Duplicate Records (Last Resort)",
+      "confirmReinstateUserTitle": "Reinstate Suspended Account?",
+      "confirmReinstateUser": "Reinstate this login directly? Normal reinstatement goes through account appeal review, and direct reinstatement automatically closes any pending appeals.",
+      "confirmRequeueTuteesTitle": "Re-Queue Tutor's Active Tutees?",
+      "confirmRequeueTutees": "Detach all active-term pairings for this tutor and return those tutees to matching? Room reservations for detached pairings will be released.",
+      "confirmSendSetupTitle": "Send Account Setup Link?",
+      "confirmSendSetup": "Send an account setup link directly to this tutor's recorded email? Normally tutors register through their application or invitation link.",
+      "confirmApproveQualTitle": "Grant Subject Qualification Manually?",
+      "confirmApproveQual": "Manually grant this qualification without an application or interview review?",
+      "confirmRemoveQualTitle": "Remove Subject Qualification Source?",
+      "confirmRemoveQual": "Remove this approved qualification source? This is a reversal of an earlier qualification decision.",
+      "confirmAcceptAppTitle": "Accept Tutor Application Directly?",
+      "confirmAcceptApp": "Accept this tutor application directly? This creates an active tutor admission immediately.",
+      "confirmRejectAppTitle": "Reject Tutor Application Directly?",
+      "confirmRejectApp": "Reject this tutor application directly without an interview panel?",
+      "confirmMeetingOverrideTitle": "Apply Meeting Attendance Correction?",
+      "confirmMeetingOverride": "Apply this correction to already-recorded meeting attendance and recalculate meeting service hours?",
+      "confirmPairingOverrideTitle": "Apply Pairing Override?",
+      "confirmPairingOverride": "Apply direct changes to this pairing's tutor, subject, schedule, or tutees? Prefer Signup Requests matching and tutor scheduling whenever possible.",
+      "confirmExportArchiveTitle": "Export Full Program Archive?",
+      "confirmExportArchive": "This downloads a ZIP archive containing personal participant records across the program. Use only for authorized backups or migrations.",
+      "confirmCardDecisionTitle": "Confirm Disciplinary Card Decision?",
+      "confirmCardValid": "Mark this tutor-requested card valid? Standing and any automatic removal thresholds will recalculate immediately.",
+      "confirmCardInvalid": "Mark this tutor-requested card invalid? Record why the card should not count.",
+      "confirmOverturnTitle": "Overturn Disciplinary Card?",
+      "confirmOverturn": "Overturn this disciplinary card and recalculate the tutee's disciplinary standing? This reverses an existing disciplinary record.",
+      "confirmRejectAppealTitle": "Reject Card Appeal?",
+      "confirmRejectAppeal": "Reject this appeal and leave the disciplinary card active?",
+      "confirmMessageModerateTitle": "Confirm Message Moderation?",
+      "confirmMessageHide": "Hide this private message from participants? Record a specific safeguarding or policy reason.",
+      "confirmMessageRestore": "Restore this hidden private message for participants? This reverses an earlier moderation decision.",
+      "confirmMessageReviewTitle": "Open Audited Private Message Review?",
+      "confirmMessageReview": "Inspect this private message's content? This access is permanently logged in the audit trail.",
+      "confirmIssueCodeTitle": "Issue Manual Invitation Code?",
+      "confirmIssueCode": "Issue a manual single-use invitation code outside the normal application and interview workflow?",
+      "confirmCreateAdjustmentTitle": "Add Manual Hour Adjustment?",
+      "confirmCreateAdjustment": "Apply this manual service-hour adjustment to the tutor's official monthly totals?",
+      "confirmSaveProfileTitle": "Save Staff Profile Override?",
+      "confirmSaveProfile": "Save direct staff edits to this participant's record? Participants should normally update their own details in Account Settings.",
+      "confirmSaveUsernameTitle": "Change Account Username?",
+      "confirmSaveUsername": "Change this account's permanent username? The old handle will stop signing in immediately.",
+      "confirmSaveMembershipsTitle": "Apply Direct Membership Changes?",
+      "confirmSaveMemberships": "Apply direct role or participation badge changes outside normal applications and self-service requests?",
+      "confirmWillingnessSave": "Save Override",
+      "confirmApproveOptOutTitle": "Approve Tutor Opt-Out?",
+      "confirmApproveOptOut": "Approve this opt-out request? The tutor will become inactive and any active-term tutees will need reassignment.",
+      "confirmApproveReentryTitle": "Approve Tutor Reentry?",
+      "confirmApproveReentry": "Approve this reentry request and restore active tutoring participation?",
+      "confirmDenyTutorReqTitle": "Decline Tutor Membership Request?",
+      "confirmDenyTutorReq": "Decline this membership request and keep the tutor's current status unchanged?",
+      "confirmSessionFlagConsequence": "Applying a penalty deducts tutor service hours and notifies the tutor; escalating flags the case for removal review. Dismissing restores held session credit.",
+      "reviewAction": "Review"
     }
   },
   "tutor": {
@@ -5480,7 +5572,8 @@
     "requested": "En attente d’approbation de l’Administrateur. Le changement n’a pas encore été appliqué.",
     "makeHead": "Nommer responsable",
     "transferHelp": "Transférez la direction à ce compte. Vous deviendrez administrateur ; il n’y aura toujours qu’un seul responsable.",
-    "confirmTransfer": "Confirmer le transfert de direction"
+    "confirmTransfer": "Confirmer le transfert de direction",
+    "staffOverrideNotice": "Last-resort override: participants normally gain or leave Tutor and Crew roles through applications, interviews, and self-service requests. Change badges directly only for documented exceptions."
   },
   "assignmentQualification": {
     "unavailableCourse": "Cette matière ou ce niveau est archivé et ne peut pas être attribué.",
@@ -5808,7 +5901,8 @@
     "confirmationRequired": "Confirmez votre niveau pour l’année scolaire en cours dans les Paramètres du compte avant de continuer. L’équipe peut aussi le corriger via Modifier le profil.",
     "useSharedEditor": "Utilisez Informations scolaires dans Modifier le profil pour changer le niveau et son année scolaire de référence.",
     "autoYear": "Utilise l’année scolaire actuelle du programme : {year}.",
-    "noCurrentYear": "Le programme n’a pas d’année scolaire en cours. Demandez à un membre de l’équipe de définir la période actuelle avant de confirmer un niveau."
+    "noCurrentYear": "Le programme n’a pas d’année scolaire en cours. Demandez à un membre de l’équipe de définir la période actuelle avant de confirmer un niveau.",
+    "staffOverrideNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot."
   },
   "profilePolicy": {
     "title": "Noms et niveaux",
@@ -6144,7 +6238,8 @@
     "refreshFailed": "Enregistré, mais les dossiers associés n'ont pas pu s'actualiser. Réessayez l'actualisation plutôt que de soumettre de nouveau.",
     "retryRefresh": "Réessayer l'actualisation",
     "readFailed": "Impossible de charger le dernier statut de départ. Réessayez avant d'effectuer des modifications.",
-    "accessDenied": "Vous n'avez pas l'autorisation de consulter ce dossier de départ."
+    "accessDenied": "Vous n'avez pas l'autorisation de consulter ce dossier de départ.",
+    "staffOverrideNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot."
   },
   "personName": {
     "firstName": "Prénom",
@@ -6395,7 +6490,9 @@
     "galleryRevokeScenario": "Ouvrir l’exemple de révocation d’accès",
     "galleryRevoke": "Simuler un accès révoqué",
     "galleryRevoked": "L’accès a été révoqué. Le contenu de la vérification est masqué.",
-    "galleryRestore": "Rétablir l’accès de l’exemple"
+    "galleryRestore": "Rétablir l’accès de l’exemple",
+    "reasonLabel": "Reason for Intervention",
+    "reasonPlaceholder": "Explain why ordinary participant or review workflows could not resolve this"
   },
   "accountInvitation": {
     "enterCode": "Saisissez l’invitation reçue par e-mail",
@@ -6755,7 +6852,10 @@
     "submittedPreferredName": "Nom préféré soumis",
     "submittedAlternativeNames": "Autres noms soumis",
     "submittedLatinName": "Nom en alphabet latin soumis",
-    "submittedConsent": "Consentement et signature soumis"
+    "submittedConsent": "Consentement et signature soumis",
+    "managedNotice": "Last-resort staff override: ask the student to edit their own details, availability, or unassigned subjects in the Tutee workspace whenever possible. Use this editor only when ordinary workflows cannot resolve the case.",
+    "managedReasonLabel": "Reason for Staff Override",
+    "managedReasonPlaceholder": "Explain why student self-editing or ordinary review could not resolve this"
   },
   "signupAppeal": {
     "title": "Examiner une demande signalée",

@@ -22,6 +22,7 @@ import {
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import {
@@ -733,7 +734,22 @@ function MeetingPeriodPanel({
                                 }),
                                 confirmLabel: t("admin.meetings.delete"),
                                 confirmVariant: "danger",
-                                commit: () => del.mutateAsync({ id: m.id }),
+                                confirmDelayMs: hasAnyCount
+                                  ? INTERVENTION_REVIEW_DELAY_MS
+                                  : undefined,
+                                reason: hasAnyCount
+                                  ? {
+                                      label: t("actionReview.reasonLabel"),
+                                      placeholder: t(
+                                        "actionReview.reasonPlaceholder",
+                                      ),
+                                      required: true,
+                                    }
+                                  : undefined,
+                                commit: (reason) =>
+                                  del.mutateAsync(
+                                    reason ? { id: m.id, reason } : { id: m.id },
+                                  ),
                                 refresh: invalidate,
                                 approvalId: queuedApprovalId,
                               })
@@ -1191,7 +1207,9 @@ function AttendanceEditor({
   onBusyChange: (id: string, pending: boolean) => void;
 }) {
   const t = useTranslations();
+  const interventions = useTranslations("admin.interventions");
   const utils = api.useUtils();
+  const overrideReview = useActionReview();
   const [draft, setDraft] = useState<Record<string, MeetingStatus>>(
     () => current as Record<string, MeetingStatus>,
   );
@@ -1223,7 +1241,8 @@ function AttendanceEditor({
       admitted.current = false;
     },
   });
-  const pending = save.isPending || refreshing;
+  const saveCorrection = api.admin.recordMeetingAttendance.useMutation();
+  const pending = save.isPending || refreshing || overrideReview.busy;
   useMeetingPeriodBusy(pending);
   useEffect(() => {
     onBusyChange(meetingId, pending);
@@ -1269,6 +1288,7 @@ function AttendanceEditor({
 
   return (
     <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 sm:p-4">
+      {!readOnly && overrideReview.dialog}
       {!readOnly && editableUnmarkedIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
@@ -1412,13 +1432,18 @@ function AttendanceEditor({
       </div>
 
       {correctsRecordedAttendance && (
-        <p className="muted text-sm">{t("approvals.reversalHelp")}</p>
+        <>
+          <InlineNotice tone="warning">
+            {interventions("staffMeetingOverrideWarning")}
+          </InlineNotice>
+          <p className="muted text-sm">{t("approvals.reversalHelp")}</p>
+        </>
       )}
       {!readOnly && (
         <FormActions>
           <Button
             type="button"
-            variant="primary"
+            variant={correctsRecordedAttendance ? "danger" : "primary"}
             onClick={() => {
               if (admitted.current || pending || refreshFailed || readOnly)
                 return;
@@ -1441,10 +1466,39 @@ function AttendanceEditor({
                   entries.push({ tutorId: tu.id, status });
                 }
               }
+              if (correctsRecordedAttendance) {
+                const reviewKey = `meeting-override:${meetingId}`;
+                if (overrideReview.blocked(reviewKey)) return;
+                overrideReview.open({
+                  key: reviewKey,
+                  title: interventions("confirmMeetingOverrideTitle"),
+                  description: interventions("confirmMeetingOverride"),
+                  confirmLabel: t("admin.meetings.correctAttendance"),
+                  confirmVariant: "danger",
+                  tone: "warning",
+                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                  reason: {
+                    label: t("actionReview.reasonLabel"),
+                    placeholder: t("actionReview.reasonPlaceholder"),
+                    required: true,
+                  },
+                  commit: (reason) =>
+                    saveCorrection.mutateAsync({ meetingId, entries, reason }),
+                  refresh: () => invalidateAndReport(utils.admin.meetings),
+                  approvalId: queuedApprovalId,
+                  repeatAfterRefresh: true,
+                });
+                return;
+              }
               admitted.current = true;
               save.mutate({ meetingId, entries });
             }}
-            disabled={pending || refreshFailed}
+            disabled={
+              pending ||
+              refreshFailed ||
+              (correctsRecordedAttendance &&
+                overrideReview.blocked(`meeting-override:${meetingId}`))
+            }
           >
             {save.isPending
               ? t("admin.meetings.saving")

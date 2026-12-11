@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -32,7 +34,12 @@ vi.mock("~/trpc/react", () => ({
       setWillingness: { useMutation: () => ({ mutate: mocks.willing }) },
     },
     interviewManagement: {
-      qualify: { useMutation: () => ({ mutate: mocks.qualify }) },
+      qualify: {
+        useMutation: () => ({
+          mutate: mocks.qualify,
+          mutateAsync: mocks.qualify,
+        }),
+      },
     },
   },
 }));
@@ -100,12 +107,89 @@ it("shows separate willingness, qualification and recorded inheritance and mutat
   fireEvent.change(inherited.getByRole("combobox"), {
     target: { value: "YES" },
   });
+  expect(mocks.willing).not.toHaveBeenCalled();
+  fireEvent.click(
+    inherited.getByRole("button", {
+      name: en.admin.interventions.confirmWillingnessSave,
+    }),
+  );
   expect(mocks.willing).toHaveBeenCalledWith({
     tutorId: "t",
     subjectId: "1",
     willing: true,
   });
   expect(mocks.qualify).not.toHaveBeenCalled();
+});
+it("gates manual qualification approval behind a warning review with pause and required reason", async () => {
+  let now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  mocks.qualify.mockResolvedValue({ ok: true });
+  mocks.invalidate.mockResolvedValue(undefined);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
+  show();
+  fireEvent.click(screen.getByRole("button", { name: /Tutor One/ }));
+  fireEvent.click(
+    within(screen.getByRole("article", { name: "Biology" })).getByRole(
+      "button",
+      { name: "Edit details" },
+    ),
+  );
+  const editorDialog = screen.getByRole("dialog");
+  expect(editorDialog.getAttribute("data-tone")).toBe("warning");
+  expect(
+    within(editorDialog).getByText(
+      en.admin.interventions.staffQualificationNotice,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(editorDialog).getByText(
+      en.admin.interventions.staffWillingnessNotice,
+    ),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(editorDialog).getByRole("button", {
+      name: en.subjectAvailability.approveSource,
+    }),
+  );
+  expect(mocks.qualify).not.toHaveBeenCalled();
+  const reviewDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmApproveQualTitle,
+  });
+  expect(reviewDialog.getAttribute("data-tone")).toBe("warning");
+  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+    name: en.subjectAvailability.approveSource,
+  });
+  expect(confirm.disabled).toBe(true);
+  act(() => {
+    now += 3_000;
+    fireEvent.focus(window);
+  });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(within(reviewDialog).getByRole("textbox"), {
+    target: { value: "Verified faculty endorsement" },
+  });
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(mocks.qualify).toHaveBeenCalledWith({
+      tutorId: "t",
+      subjectId: "2",
+      qualified: true,
+      reason: "Verified faculty endorsement",
+    }),
+  );
+  vi.restoreAllMocks();
 });
 it("filters the qualified-and-willing intersection rather than either state alone", () => {
   show();

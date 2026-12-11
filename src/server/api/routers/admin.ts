@@ -367,6 +367,7 @@ async function requeueTutorActiveTermTutees(
 
 const monthInput = z.string().regex(/^\d{4}-\d{2}$/);
 const cuid = z.string().min(1);
+const optionalReason = z.string().trim().min(1).max(1000).optional();
 
 /** Default policy language — always present, shown as the fallback when a translation is missing. */
 const DEFAULT_POLICY_LOCALE = "en";
@@ -1097,6 +1098,7 @@ export const adminRouter = createTRPCRouter({
         subject: z.string().min(1),
         subjectId: cuid.optional(),
         tuteeIds: z.array(cuid).default([]),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1165,6 +1167,20 @@ export const adminRouter = createTRPCRouter({
               pairingId: pairing.id,
             },
           });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.createPairing",
+            action: `Created pairing (${pairing.subject})`,
+            entity: "Pairing",
+            entityId: pairing.id,
+            after: pairing,
+            reason: input.reason,
+          },
+          tx,
+        );
         // Nested roster writes advance the independent schedule snapshot in the database.
         return {
           ...(await tx.pairing.findUniqueOrThrow({
@@ -1189,6 +1205,7 @@ export const adminRouter = createTRPCRouter({
         subject: z.string().min(1),
         subjectId: cuid.optional(),
         tuteeIds: z.array(cuid),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -1318,6 +1335,21 @@ export const adminRouter = createTRPCRouter({
         });
         for (const tuteeId of tuteeIds)
           await stampStudentAssignment(tx, tuteeId);
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.updatePairing",
+            action: `Updated pairing (${pairing.subject})`,
+            entity: "Pairing",
+            entityId: pairing.id,
+            before: current,
+            after: pairing,
+            reason: input.reason,
+          },
+          tx,
+        );
         if (retainGroup) {
           const selected = await tx.pairing.findUniqueOrThrow({
             where: { id },
@@ -1429,7 +1461,7 @@ export const adminRouter = createTRPCRouter({
     ),
 
   deletePairing: adminProcedure
-    .input(z.object({ id: cuid }))
+    .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
@@ -1455,7 +1487,23 @@ export const adminRouter = createTRPCRouter({
           });
         }
         await tx.pairingTutee.deleteMany({ where: { pairingId: input.id } });
-        return tx.pairing.delete({ where: { id: input.id } });
+        const deleted = await tx.pairing.delete({ where: { id: input.id } });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.deletePairing",
+            action: `Deleted pairing (${deleted.subject})`,
+            entity: "Pairing",
+            entityId: deleted.id,
+            before: deleted,
+            after: null,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return deleted;
       });
     }),
 
@@ -2238,6 +2286,7 @@ export const adminRouter = createTRPCRouter({
         gradeLevel: z.number().int().min(1).max(12).nullable().optional(),
         academicallyGraduated: z.boolean().optional(),
         status: z.enum(TUTOR_STATUS).default("ACTIVE"),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -2264,7 +2313,7 @@ export const adminRouter = createTRPCRouter({
           {},
           tx,
         );
-        return await tx.tutor.create({
+        const created = await tx.tutor.create({
           data: {
             // Standalone roster identity has no login or ownership grant.
             personId: (await tx.person.create({ data: {} })).id,
@@ -2285,6 +2334,21 @@ export const adminRouter = createTRPCRouter({
               : null,
           },
         });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.createTutor",
+            action: `Added tutor ${created.englishName}`,
+            entity: "Tutor",
+            entityId: created.id,
+            after: created,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return created;
       });
       // Manually-added tutors have no login yet — remind the team to send a setup link.
       await notifyAdmins(
@@ -2315,6 +2379,7 @@ export const adminRouter = createTRPCRouter({
         gradeLevel: z.number().int().min(1).max(12).nullable().optional(),
         academicallyGraduated: z.boolean().optional(),
         status: z.enum(TUTOR_STATUS),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -2586,6 +2651,7 @@ export const adminRouter = createTRPCRouter({
                     action: input.status,
                     expectedRevision: departure?.revision ?? 0,
                     explanation:
+                      input.reason ??
                       "Management confirmed departure through tutor roster",
                   },
                   ctx.session.user.id,
@@ -2655,6 +2721,21 @@ export const adminRouter = createTRPCRouter({
             if (before.status === "ACTIVE" && input.status !== "ACTIVE") {
               await requeueTutorActiveTermTutees(tx, input.id);
             }
+            await recordAudit(
+              {
+                userId: ctx.session.user.id,
+                userName: ctx.session.user.name,
+                role: ctx.session.role,
+                operation: "admin.updateTutor",
+                action: `Updated tutor ${updated.englishName}`,
+                entity: "Tutor",
+                entityId: input.id,
+                before,
+                after: updated,
+                reason: input.reason,
+              },
+              tx,
+            );
             return updated;
           },
         );
@@ -2711,6 +2792,7 @@ export const adminRouter = createTRPCRouter({
         status: z.enum(TUTEE_STATUS).default("ACTIVE"),
         firstChoiceId: cuid.nullable().optional(),
         secondChoiceId: cuid.nullable().optional(),
+        reason: optionalReason,
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -2749,7 +2831,7 @@ export const adminRouter = createTRPCRouter({
           tx,
           normalizeGrade(input.gradeLevel).gradeLevel,
         );
-        return tx.tutee.create({
+        const created = await tx.tutee.create({
           data: {
             personId: (await tx.person.create({ data: {} })).id,
             // Persist entry provenance at creation; subsequent edits/links retain it.
@@ -2769,6 +2851,21 @@ export const adminRouter = createTRPCRouter({
             secondChoiceId: input.secondChoiceId ?? null,
           },
         });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.createTutee",
+            action: `Added tutee ${created.englishName}`,
+            entity: "Tutee",
+            entityId: created.id,
+            after: created,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return created;
       }),
     ),
 
@@ -3398,7 +3495,7 @@ export const adminRouter = createTRPCRouter({
     ),
 
   deleteTutee: adminProcedure
-    .input(z.object({ id: cuid }))
+    .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
@@ -3440,7 +3537,23 @@ export const adminRouter = createTRPCRouter({
           tx,
           affected.map((row) => row.pairingId),
         );
-        return tx.tutee.delete({ where: { id: input.id } });
+        const deleted = await tx.tutee.delete({ where: { id: input.id } });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.deleteTutee",
+            action: `Deleted tutee ${deleted.englishName}`,
+            entity: "Tutee",
+            entityId: deleted.id,
+            before: deleted,
+            after: null,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return deleted;
       }),
     ),
 
@@ -4106,7 +4219,7 @@ export const adminRouter = createTRPCRouter({
     }),
 
   deleteMeeting: adminProcedure
-    .input(z.object({ id: cuid }))
+    .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) => {
       await assertFeatureEnabled(ctx.db, "MEETINGS");
       return inTransaction(ctx.db, async (tx) => {
@@ -4133,6 +4246,21 @@ export const adminRouter = createTRPCRouter({
           where: { id: input.id },
         });
         for (const id of tutorIds) await reconcileMeetingHours(tx, id);
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.deleteMeeting",
+            action: `Deleted meeting "${removed.title}"`,
+            entity: "TutorMeeting",
+            entityId: removed.id,
+            before: removed,
+            after: null,
+            reason: input.reason,
+          },
+          tx,
+        );
         return removed;
       });
     }),
@@ -4144,6 +4272,7 @@ export const adminRouter = createTRPCRouter({
         entries: z.array(
           z.object({ tutorId: cuid, status: z.enum(MEETING_STATUS) }),
         ),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -4212,6 +4341,20 @@ export const adminRouter = createTRPCRouter({
           });
         }
         for (const id of tutorIds) await reconcileMeetingHours(tx, id);
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.recordMeetingAttendance",
+            action: "Recorded tutor meeting attendance",
+            entity: "TutorMeeting",
+            entityId: input.meetingId,
+            reason: input.reason,
+            effects: { entryCount: input.entries.length },
+          },
+          tx,
+        );
       });
       return { ok: true };
     }),
@@ -4272,7 +4415,7 @@ export const adminRouter = createTRPCRouter({
         month: monthInput,
         type: z.enum(ADJUSTMENT_TYPE),
         amount: z.number().positive(),
-        reason: z.string().optional(),
+        reason: z.string().max(1000).optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -4281,18 +4424,33 @@ export const adminRouter = createTRPCRouter({
         await lockEntity(tx, "program:period");
         // Stamp the active program period so the adjustment counts toward the right semester.
         const period = await getActivePeriod(tx);
-        return tx.serviceHourAdjustment.create({
+        const adjustment = await tx.serviceHourAdjustment.create({
           data: {
             ...input,
             schoolYear: period.schoolYear,
             quarter: period.quarter,
           },
         });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.createAdjustment",
+            action: `Created ${input.type.toLowerCase()} service-hour adjustment (${input.amount}h)`,
+            entity: "ServiceHourAdjustment",
+            entityId: adjustment.id,
+            after: adjustment,
+            reason: input.reason?.trim() ? input.reason.trim() : undefined,
+          },
+          tx,
+        );
+        return adjustment;
       }),
     ),
 
   deleteAdjustment: adminProcedure
-    .input(z.object({ id: cuid }))
+    .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await assertFeatureEnabled(tx, "SERVICE_HOURS");
@@ -4307,7 +4465,25 @@ export const adminRouter = createTRPCRouter({
                 "Your current management authority changed. Reload before deleting an adjustment.",
             });
         });
-        return tx.serviceHourAdjustment.delete({ where: { id: row.id } });
+        const deleted = await tx.serviceHourAdjustment.delete({
+          where: { id: row.id },
+        });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.deleteAdjustment",
+            action: `Deleted service-hour adjustment (${deleted.amount}h)`,
+            entity: "ServiceHourAdjustment",
+            entityId: deleted.id,
+            before: deleted,
+            after: null,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return deleted;
       }),
     ),
 
@@ -4729,6 +4905,7 @@ export const adminRouter = createTRPCRouter({
         id: cuid,
         status: z.enum(TUTOR_APP_STATUS),
         expectedUpdatedAt,
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -4808,6 +4985,7 @@ export const adminRouter = createTRPCRouter({
               action: `Set application status to ${input.status.toLowerCase()}`,
               entity: "TutorApplication",
               entityId: input.id,
+              reason: input.reason,
               undo: {
                 kind: "application.status",
                 payload: {
@@ -4825,7 +5003,7 @@ export const adminRouter = createTRPCRouter({
     ),
 
   deleteApplication: adminProcedure
-    .input(z.object({ id: cuid }))
+    .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
@@ -4834,6 +5012,26 @@ export const adminRouter = createTRPCRouter({
           where: { id: input.id },
         });
         assertRequestProcessable(row);
+        // Protect in-flight interviews, recalled records, and redeemed account provenance.
+        // Accepted applications with only unused registration codes remain deletable so
+        // staff can expire unredeemed codes (covered by interview-approval.test.ts).
+        if (row.status === "RECALLED" || row.status === "INTERVIEW")
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              row.status === "RECALLED"
+                ? "Recalled applications must be retained for history."
+                : "Applications with an active interview cannot be deleted.",
+          });
+        const usedCodes = await tx.registrationCode.count({
+          where: { applicationId: input.id, usedAt: { not: null } },
+        });
+        if (usedCodes > 0)
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Applications with redeemed registration codes cannot be deleted.",
+          });
         await tx.registrationCode.updateMany({
           where: { applicationId: input.id, usedAt: null },
           data: {
@@ -4843,7 +5041,25 @@ export const adminRouter = createTRPCRouter({
             emailCodeExpiresAt: null,
           },
         });
-        return tx.tutorApplication.delete({ where: { id: input.id } });
+        const deleted = await tx.tutorApplication.delete({
+          where: { id: input.id },
+        });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            role: ctx.session.role,
+            operation: "admin.deleteApplication",
+            action: `Deleted tutor application for ${deleted.name}`,
+            entity: "TutorApplication",
+            entityId: deleted.id,
+            before: row,
+            after: null,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return deleted;
       }),
     ),
 
@@ -4925,23 +5141,46 @@ export const adminRouter = createTRPCRouter({
    * /admin/requests. Leaves session/attendance history intact.
    */
   requeueTutorTutees: adminProcedure
-    .input(z.object({ tutorId: cuid }))
-    .mutation(async ({ ctx, input }) => {
-      const requeued = await requeueTutorActiveTermTutees(
-        ctx.db,
-        input.tutorId,
-      );
-      if (requeued > 0) {
-        await recordAudit({
-          userId: ctx.session.user.id,
-          userName: ctx.session.user.name,
-          action: `Re-queued ${requeued} tutee(s) from an opted-out tutor`,
-          entity: "Tutor",
-          entityId: input.tutorId,
+    .input(z.object({ tutorId: cuid, reason: optionalReason }))
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        const tutor = await tx.tutor.findUnique({
+          where: { id: input.tutorId },
+          select: { id: true, status: true, englishName: true },
         });
-      }
-      return { ok: true, requeued };
-    }),
+        if (!tutor) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutor not found.",
+          });
+        }
+        if (tutor.status === "ACTIVE") {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Only an inactive or opted-out tutor's tutees can be re-queued.",
+          });
+        }
+        const requeued = await requeueTutorActiveTermTutees(tx, input.tutorId);
+        if (requeued > 0 || input.reason) {
+          await recordAudit(
+            {
+              userId: ctx.session.user.id,
+              userName: ctx.session.user.name,
+              role: ctx.session.role,
+              operation: "admin.requeueTutorTutees",
+              action: `Re-queued ${requeued} tutee(s) from ${tutor.englishName}`,
+              entity: "Tutor",
+              entityId: input.tutorId,
+              reason: input.reason,
+              effects: { requeued },
+            },
+            tx,
+          );
+        }
+        return { ok: true, requeued };
+      }),
+    ),
 
   // --------------------------------------------------------------------------
   // Tutee opt-outs & removals — the combined "/admin/tutee-requests" surface
@@ -5044,7 +5283,7 @@ export const adminRouter = createTRPCRouter({
    * recall). Closes the request as DENIED — the tutee stays active. Notifies the relaying tutor.
    */
   cancelTuteeOptOut: adminProcedure
-    .input(z.object({ requestId: cuid }))
+    .input(z.object({ requestId: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
@@ -5112,6 +5351,7 @@ export const adminRouter = createTRPCRouter({
             action: `Cancelled opt-out for ${req.tutee.englishName}`,
             entity: "TuteeRemovalRequest",
             entityId: req.id,
+            reason: input.reason,
           },
           tx,
         );
@@ -5125,7 +5365,7 @@ export const adminRouter = createTRPCRouter({
    * restored automatically — reassign on /admin/requests.
    */
   reinstateTutee: adminProcedure
-    .input(z.object({ requestId: cuid }))
+    .input(z.object({ requestId: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
@@ -5177,6 +5417,7 @@ export const adminRouter = createTRPCRouter({
             action: `Reinstated ${req.tutee.englishName}`,
             entity: "TuteeRemovalRequest",
             entityId: req.id,
+            reason: input.reason,
           },
           tx,
         );
@@ -5229,7 +5470,7 @@ export const adminRouter = createTRPCRouter({
    *  this is the explicit, irreversible option. Guarded to crew-only accounts so it can never nuke
    *  a tutor/admin login. Aligns with delete-account.ts lock order and retention invariants. */
   deleteCrewMember: adminOnlyProcedure
-    .input(z.object({ userId: cuid }))
+    .input(z.object({ userId: cuid, reason: optionalReason }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
@@ -5365,6 +5606,7 @@ export const adminRouter = createTRPCRouter({
             action: `Deleted crew account ${target.name ?? target.email}`,
             entity: "User",
             entityId: target.id,
+            reason: input.reason,
           },
           tx,
         );
@@ -6028,6 +6270,7 @@ export const adminRouter = createTRPCRouter({
         tutorId: cuid.optional(),
         label: z.string().trim().max(120).optional(),
         kind: z.enum(REGISTRATION_KINDS).optional(),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -6067,6 +6310,7 @@ export const adminRouter = createTRPCRouter({
         action: `Issued a registration code${label ? ` for ${label}` : ""}`,
         entity: "RegistrationCode",
         entityId: result.id,
+        reason: input.reason,
       });
       const emailed = email
         ? await deliverRegistrationCodeEmail(
@@ -6090,7 +6334,7 @@ export const adminRouter = createTRPCRouter({
 
   /** Revoke an unused registration code (deletes it). Used codes stay for the record. */
   revokeRegistrationCode: adminProcedure
-    .input(z.object({ id: cuid }))
+    .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) => {
       return ctx.db.$transaction(async (tx) => {
         // Redemption claims this same row. A concurrent revoke must not delete used history.
@@ -6147,6 +6391,7 @@ export const adminRouter = createTRPCRouter({
               crewApplicationId: code.crewApplicationId,
               originalActionId: issuance?.id ?? null,
               originalEvidence: issuance ? "RECORDED" : "LEGACY_UNAVAILABLE",
+              ...(input.reason ? { reason: input.reason } : {}),
             },
           },
         });
@@ -6195,6 +6440,7 @@ export const adminRouter = createTRPCRouter({
         userId: cuid,
         username: accountUsernameSchema,
         expectedProfileVersion: z.number().int().nonnegative(),
+        reason: optionalReason,
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -6209,15 +6455,34 @@ export const adminRouter = createTRPCRouter({
         name: z.string().trim().max(200),
         alternativeNames: z.string().trim().max(200).nullable(),
         expectedProfileVersion: z.number().int().nonnegative(),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
-        const updated = await updateAccountProfile(tx, input.userId, input, {
-          management: true,
-        });
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        const { reason, ...profileInput } = input;
+        const updated = await updateAccountProfile(
+          tx,
+          input.userId,
+          profileInput,
+          { management: true },
+        );
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: actor.name ?? actor.username ?? ctx.session.user.name,
+            role: actor.role,
+            operation: "admin.updateAccountProfile",
+            action: "Updated account profile",
+            entity: "User",
+            entityId: input.userId,
+            after: updated,
+            reason,
+          },
+          tx,
+        );
         return { profileVersion: updated.profileVersion };
       });
     }),
@@ -6656,6 +6921,7 @@ export const adminRouter = createTRPCRouter({
         userId: cuid,
         membership: membershipSchema,
         confirmPassword: z.string().min(1).max(1024).optional(),
+        reason: optionalReason,
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -6719,6 +6985,28 @@ export const adminRouter = createTRPCRouter({
           if (!deferSelfDemotion && tutorChanged) await changeTutorAccess();
           if (target.role !== role)
             await reconcileManagementReviewNotifications(tx);
+          await recordAudit(
+            {
+              userId: ctx.session.user.id,
+              userName: actor.name ?? actor.username ?? ctx.session.user.name,
+              role: actor.role,
+              operation: "admin.setMemberships",
+              action: `Updated memberships for ${target.name ?? target.email}`,
+              entity: "User",
+              entityId: target.id,
+              before: target,
+              after: {
+                id: target.id,
+                role,
+                tuteeMember: value.tutee,
+                tutorAccessRevoked: !value.tutor,
+                canTranslate: value.translator,
+                crewStatus: value.crew ? (target.crewStatus ?? "ACTIVE") : null,
+              },
+              reason: input.reason,
+            },
+            tx,
+          );
           return { ok: true };
         }),
       );
@@ -6840,7 +7128,10 @@ export const adminRouter = createTRPCRouter({
    *  notified and can appeal. Scoped to viewer accounts so it can't lock out staff. */
   suspendUser: adminProcedure
     .input(
-      z.object({ userId: cuid, reason: z.string().trim().max(500).optional() }),
+      z.object({
+        userId: cuid,
+        reason: z.string().trim().max(1000).optional(),
+      }),
     )
     .mutation(async ({ ctx, input }) => {
       await lockUsernameNamespace(ctx.db);
@@ -6887,6 +7178,7 @@ export const adminRouter = createTRPCRouter({
           action: `Suspended viewer ${target.name ?? target.id}`,
           entity: "User",
           entityId: target.id,
+          reason: input.reason?.trim() ? input.reason.trim() : undefined,
         },
         ctx.db,
       );
@@ -6895,7 +7187,7 @@ export const adminRouter = createTRPCRouter({
 
   /** Reinstate a suspended account (clears suspension, approves any pending appeal). */
   reinstateUser: adminProcedure
-    .input(z.object({ userId: cuid }))
+    .input(z.object({ userId: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) => {
       await lockUsernameNamespace(ctx.db);
       await lockEntity(ctx.db, "program:leadership");
@@ -6933,6 +7225,7 @@ export const adminRouter = createTRPCRouter({
           action: "Reinstated a suspended account",
           entity: "User",
           entityId: input.userId,
+          reason: input.reason,
         },
         ctx.db,
       );

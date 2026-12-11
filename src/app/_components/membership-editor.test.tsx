@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../messages/en.json";
 import { MembershipEditor } from "./membership-editor";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import type { AccountMembership } from "~/lib/account-membership";
 
 const mocks = vi.hoisted(() => ({ save: vi.fn(), request: vi.fn(), transfer: vi.fn(), refresh: vi.fn() }));
@@ -36,13 +37,21 @@ it("keeps Viewer conflicts visible and blocks submission", () => {
   expect((screen.getByRole<HTMLButtonElement>("button", { name: "Request Admin Approval" })).disabled).toBe(true);
 });
 it("requires identity confirmation and an explicit transfer confirmation for Head", () => {
+  let now = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
   show({ isHead: true, initial: { ...base, rank: "ADMIN" } });
   expect((screen.getByRole<HTMLButtonElement>("button", { name: "Apply badge changes" })).disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Confirm your password"), { target: { value: "Synthetic-password" } });
   fireEvent.click(screen.getByRole("button", { name: "Make Head" }));
   expect(mocks.transfer).not.toHaveBeenCalled();
+  expect((screen.getByRole<HTMLButtonElement>("button", { name: "Confirm leadership transfer" })).disabled).toBe(true);
+  now += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
   fireEvent.click(screen.getByRole("button", { name: "Confirm leadership transfer" }));
   expect(mocks.transfer).toHaveBeenCalledWith({ userId: "account", confirmPassword: "Synthetic-password" });
+  vi.restoreAllMocks();
 });
 
 it("keeps management rank grants out of participant self-service", () => {

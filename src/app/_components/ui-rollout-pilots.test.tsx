@@ -16,6 +16,7 @@ import { AccountSettings } from "./account-settings";
 import MeetingsPage from "../(admin)/admin/meetings/page";
 import LandingPage from "../(admin)/admin/landing/page";
 import MyAccountPage from "../my-account/page";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const mocks = vi.hoisted(() => ({
   account: {
@@ -206,6 +207,7 @@ vi.mock("~/trpc/react", async () => ({
       recordMeetingAttendance: {
         useMutation: () => ({
           mutate: mocks.saveAttendance,
+          mutateAsync: mocks.saveAttendance,
           isPending: mocks.attendancePending,
           error: mocks.attendanceError,
           reset: () => {
@@ -228,8 +230,19 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   </QueryClientProvider>
 );
 
+let clockNow = 0;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   vi.clearAllMocks();
+  mocks.saveAttendance.mockResolvedValue(undefined);
+  mocks.deleteMeeting.mockResolvedValue(undefined);
   mocks.accountLoaded = true;
   mocks.namePending = false;
   mocks.nameSuccess = false;
@@ -252,7 +265,10 @@ beforeEach(() => {
     },
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("places the profile commit after all four name fields and submits them together with the version", () => {
   render(<AccountSettings />, { wrapper });
@@ -395,7 +411,7 @@ it("lets the My Account shell own the single page heading while retaining profil
   ).toBeTruthy();
 });
 
-it("keeps attendance choices as a draft until Save and restores them on Cancel", () => {
+it("keeps attendance choices as a draft until Save and restores them on Cancel", async () => {
   render(<MeetingsPage />, { wrapper });
   fireEvent.click(screen.getByRole("button", { name: /^Planning meeting/ }));
   const group = screen.getByRole("group", { name: /Alex Tutor/ });
@@ -419,9 +435,25 @@ it("keeps attendance choices as a draft until Save and restores them on Cancel",
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.meetings.correctAttendance }),
   );
+  const overrideDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmMeetingOverrideTitle,
+  });
+  expect(mocks.saveAttendance).not.toHaveBeenCalled();
+  fireEvent.change(within(overrideDialog).getByRole("textbox"), {
+    target: { value: "Corrected after roll call check" },
+  });
+  finishReviewDelay();
+  await act(async () => {
+    fireEvent.click(
+      within(overrideDialog).getByRole("button", {
+        name: en.admin.meetings.correctAttendance,
+      }),
+    );
+  });
   expect(mocks.saveAttendance).toHaveBeenCalledExactlyOnceWith({
     meetingId: "meeting-1",
     entries: [{ tutorId: "active", status: "UNEXCUSED_ABSENT" }],
+    reason: "Corrected after roll call check",
   });
   expect(screen.queryByRole("group", { name: /Bailey Tutor/ })).toBeNull();
   expect(screen.queryByRole("group", { name: /Charlie Tutor/ })).toBeNull();
@@ -502,15 +534,23 @@ it("names the meeting being deleted and requires explicit confirmation before th
   expect(mocks.deleteMeeting).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(trigger);
   fireEvent.click(trigger);
+  const confirmDialog = screen.getByRole("dialog", {
+    name: en.uiPatterns.deleteMeeting,
+  });
+  fireEvent.change(within(confirmDialog).getByRole("textbox"), {
+    target: { value: "Duplicate meeting record" },
+  });
+  finishReviewDelay();
   await act(async () => {
     fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
+      within(confirmDialog).getByRole("button", {
         name: en.admin.meetings.delete,
       }),
     );
   });
   expect(mocks.deleteMeeting).toHaveBeenCalledExactlyOnceWith({
     id: "meeting-1",
+    reason: "Duplicate meeting record",
   });
 });
 

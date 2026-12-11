@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -18,6 +19,7 @@ import DisciplinePage from "../(admin)/admin/discipline/page";
 import ServiceHoursPage from "../(admin)/admin/service-hours/(roster)/page";
 import HistoryPage from "../(admin)/admin/history/page";
 import { SessionViewProvider } from "./session-view-state";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import type { RouterOutputs } from "~/trpc/react";
 
@@ -339,7 +341,11 @@ vi.mock("~/trpc/react", () => ({
       sessions: { useQuery: () => ({ data: state.sessions }) },
       disciplinaryCards: { useQuery: () => ({ data: state.cards }) },
       reviewCard: {
-        useMutation: () => ({ mutate: state.review, isPending: false }),
+        useMutation: () => ({
+          mutate: state.review,
+          mutateAsync: state.review,
+          isPending: false,
+        }),
       },
       periodSummary: {
         useQuery: (input: unknown) => {
@@ -369,6 +375,13 @@ vi.mock("~/trpc/react", () => ({
 }));
 
 let queryClient: QueryClient;
+let clockNow = 0;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={queryClient}>
     <NextIntlClientProvider
@@ -381,6 +394,8 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
   </QueryClientProvider>
 );
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -388,6 +403,7 @@ beforeEach(() => {
   state.periodsLoaded = true;
   state.quarterSystem = true;
   vi.clearAllMocks();
+  state.review.mockResolvedValue({});
   state.readOnly = false;
   state.accountRole = "HEAD";
   state.sessions[0]!.mergeGroupId = null;
@@ -505,7 +521,7 @@ it.each(["viewer", "merged-secondary"])(
   },
 );
 
-it("moves disciplinary review inputs into the pending row's Edit dialog and preserves versioned decisions", () => {
+it("moves disciplinary review inputs into the pending row's Edit dialog and preserves versioned decisions", async () => {
   render(<DisciplinePage />, { wrapper });
   const pending = screen.getByRole("table", {
     name: messages.admin.cards.pendingReview,
@@ -521,6 +537,17 @@ it("moves disciplinary review inputs into the pending row's Edit dialog and pres
   fireEvent.click(
     within(dialog).getByRole("button", { name: messages.admin.cards.valid }),
   );
+  const confirmDialog = screen.getByRole("dialog", {
+    name: messages.admin.interventions.confirmCardDecisionTitle,
+  });
+  finishReviewDelay();
+  await act(async () => {
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", {
+        name: messages.admin.cards.valid,
+      }),
+    );
+  });
   expect(state.review).toHaveBeenCalledWith({
     id: "card-1",
     reviewStatus: "VALID",

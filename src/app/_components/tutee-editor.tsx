@@ -46,7 +46,11 @@ export function TuteeEditor({
 }) {
   const profileText = useTranslations("accountProfile");
   return (
-    <ProfileDialog title={profileText("editProfile")} onClose={onClose}>
+    <ProfileDialog
+      title={profileText("editProfile")}
+      tone="warning"
+      onClose={onClose}
+    >
       <TuteeProfileForm
         row={row}
         historyPermissions={historyPermissions}
@@ -163,6 +167,11 @@ function TuteeProfileForm({
   const busy = useDialogPending(save.isPending);
   return (
     <>
+      <div className="mb-4">
+        <InlineNotice tone="warning">
+          {common("admin.interventions.staffProfileNotice")}
+        </InlineNotice>
+      </div>
       <p className="muted text-sm">
         {row.user ? profileText("canonicalHelp") : history("noAccountHelp")}
       </p>

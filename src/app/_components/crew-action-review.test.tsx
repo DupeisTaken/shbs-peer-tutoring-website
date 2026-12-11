@@ -19,6 +19,10 @@ import { SessionViewProvider } from "./session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import CrewPage from "../(admin)/admin/crew/page";
 import { ReadOnlyProvider } from "./read-only";
+import {
+  HIGH_RISK_REVIEW_DELAY_MS,
+  INTERVENTION_REVIEW_DELAY_MS,
+} from "~/lib/confirmation-timing";
 
 const state = vi.hoisted(() => ({
   status: "ACTIVE",
@@ -147,7 +151,15 @@ vi.mock("~/trpc/react", () => ({
   },
 }));
 let queryClient: QueryClient;
+let clockNow = 0;
+
+function finishReviewDelay(ms: number) {
+  clockNow += ms;
+  fireEvent.focus(window);
+}
+
 beforeEach(() => {
+  clockNow = 0;
   queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -163,6 +175,7 @@ beforeEach(() => {
   state.canonicalName = undefined;
   state.username = null;
   vi.resetAllMocks();
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   state.refresh.mockResolvedValue(undefined);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
@@ -177,7 +190,10 @@ beforeEach(() => {
     },
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 it.each(["crew.handle", null])(
   "uses only current projected identity for a nameless crew summary (%s)",
   (username) => {
@@ -314,7 +330,7 @@ const cases = [
   [
     en.admin.crew.delete,
     "deleteCrewMember",
-    { userId: "member-1" },
+    { userId: "member-1", reason: "Crew-only login retired" },
     "Synthetic crew member",
   ],
   [
@@ -435,8 +451,17 @@ it.each(cases)(
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(state.commit).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: label }));
+    const dialog = screen.getByRole("dialog");
+    if (operation === "deleteCrewMember") {
+      fireEvent.change(within(dialog).getByRole("textbox"), {
+        target: { value: "Crew-only login retired" },
+      });
+      finishReviewDelay(HIGH_RISK_REVIEW_DELAY_MS);
+    } else if (operation === "setCrewStatus") {
+      finishReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+    }
     fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
+      within(dialog).getByRole("button", {
         name: label === en.admin.crew.delete ? en.common.delete : label,
       }),
     );
@@ -462,6 +487,7 @@ it("holds every refresh after accepted crew activation and retries only reads", 
     screen.getByRole("tab", { name: en.admin.crew.panels.roster }),
   );
   fireEvent.click(screen.getByRole("button", { name: en.admin.crew.enable }));
+  finishReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
       name: en.admin.crew.enable,

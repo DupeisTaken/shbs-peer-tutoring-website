@@ -39,6 +39,7 @@ import { AccountDeletion } from "~/app/_components/account-deletion";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { useReadOnly } from "~/app/_components/read-only";
@@ -166,7 +167,7 @@ export default function UsersPage() {
 
   // Designed prompt dialog (replaces native window.prompt for the suspension reason).
   const { promptText, dialog } = useDialog();
-  const usernameReview = useActionReview();
+  const actionReview = useActionReview();
   const assignUsername = api.admin.backfillStudentUsernames.useMutation({
     onSuccess: async () => {
       await Promise.all([invalidate(), utils.account.me.invalidate()]);
@@ -359,6 +360,18 @@ export default function UsersPage() {
         emailed: data.emailed,
       }),
   });
+  const openSendSetupReview = (tutorId: string) =>
+    actionReview.open({
+      key: `send-setup:${tutorId}`,
+      title: t("admin.interventions.confirmSendSetupTitle"),
+      description: t("admin.interventions.confirmSendSetup"),
+      confirmLabel: t("admin.tutors.account.sendSetup"),
+      confirmVariant: "primary",
+      tone: "warning",
+      repeatAfterRefresh: true,
+      commit: () => sendSetup.mutateAsync({ tutorId }),
+      refresh: invalidate,
+    });
   const [setupInfo, setSetupInfo] = useState<{
     tutorId: string;
     emailed: boolean;
@@ -644,16 +657,6 @@ export default function UsersPage() {
                 })
               : t("usersDirectory.targetUnavailable")}
         </InlineNotice>
-      )}
-      {isAdminTier && !readOnly && (
-        // Keep an in-flight review owner alive when a new hash focuses a source.
-        // Hidden browsing controls return with their existing recovery state.
-        <div hidden={!!linkedTutorId}>
-          <CombineRecords
-            canApply={isAdminTier}
-            onPendingChange={setCombinePending}
-          />
-        </div>
       )}
       {(() => {
         const filtersDisabled =
@@ -1324,16 +1327,17 @@ export default function UsersPage() {
                         disabled={
                           !linkedReadReady ||
                           !linkedTutor.hasEmail ||
-                          sendSetup.isPending
+                          sendSetup.isPending ||
+                          actionReview.blocked(
+                            `send-setup:${linkedTutor.tutorId}`,
+                          )
                         }
                         title={
                           !linkedTutor.hasEmail
                             ? t("admin.tutors.account.needEmail")
                             : undefined
                         }
-                        onClick={() =>
-                          sendSetup.mutate({ tutorId: linkedTutor.tutorId })
-                        }
+                        onClick={() => openSendSetupReview(linkedTutor.tutorId)}
                       >
                         {t("admin.tutors.account.sendSetup")}
                       </TableAction>
@@ -1431,15 +1435,18 @@ export default function UsersPage() {
                       (u.account === "setup" ||
                         (u.account === "none" && isAdminTier)) && (
                         <TableAction
-                          disabled={!u.tutorHasEmail || sendSetup.isPending}
+                          disabled={
+                            !u.tutorHasEmail ||
+                            sendSetup.isPending ||
+                            actionReview.blocked(`send-setup:${u.tutorId}`)
+                          }
                           title={
                             !u.tutorHasEmail
                               ? t("admin.tutors.account.needEmail")
                               : undefined
                           }
                           onClick={() =>
-                            u.tutorId &&
-                            sendSetup.mutate({ tutorId: u.tutorId })
+                            u.tutorId && openSendSetupReview(u.tutorId)
                           }
                         >
                           {t("admin.tutors.account.sendSetup")}
@@ -1459,10 +1466,41 @@ export default function UsersPage() {
                       !u.isSelf &&
                       (u.suspended ? (
                         <TableAction
-                          disabled={reinstateUser.isPending}
-                          onClick={() =>
-                            reinstateUser.mutate({ userId: u.userId })
+                          disabled={
+                            reinstateUser.isPending ||
+                            actionReview.blocked(`reinstate:${u.userId}`)
                           }
+                          onClick={() => {
+                            const userId = u.userId;
+                            if (!userId) return;
+                            actionReview.open({
+                              key: `reinstate:${userId}`,
+                              title: t(
+                                "admin.interventions.confirmReinstateUserTitle",
+                              ),
+                              description: t(
+                                "admin.interventions.confirmReinstateUser",
+                              ),
+                              confirmLabel: isAdminTier
+                                ? t("admin.users.reinstate")
+                                : t("approvals.requestAdmin"),
+                              confirmVariant: "primary",
+                              tone: "warning",
+                              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                              reason: {
+                                label: t("actionReview.reasonLabel"),
+                                placeholder: t(
+                                  "actionReview.reasonPlaceholder",
+                                ),
+                                required: true,
+                              },
+                              approvalId: queuedApprovalId,
+                              repeatAfterRefresh: true,
+                              commit: (reason) =>
+                                reinstateUser.mutateAsync({ userId, reason }),
+                              refresh: refreshUsers,
+                            });
+                          }}
                         >
                           {isAdminTier
                             ? t("admin.users.reinstate")
@@ -1479,11 +1517,15 @@ export default function UsersPage() {
                               confirmLabel: t("admin.users.suspend"),
                               cancelLabel: t("common.cancel"),
                               danger: true,
+                              required: true,
+                              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
                             });
                             if (reason === null || !u.userId) return;
+                            const trimmed = reason.trim();
+                            if (!trimmed) return;
                             suspendUser.mutate({
                               userId: u.userId,
-                              reason: reason.length > 0 ? reason : undefined,
+                              reason: trimmed,
                             });
                           }}
                         >
@@ -1520,12 +1562,12 @@ export default function UsersPage() {
                         <TableAction
                           disabled={
                             assignUsername.isPending ||
-                            usernameReview.blocked(`username:${u.userId}`)
+                            actionReview.blocked(`username:${u.userId}`)
                           }
                           onClick={() => {
                             const userId = u.userId;
                             if (!userId) return;
-                            usernameReview.open({
+                            actionReview.open({
                               key: `username:${userId}`,
                               title: t("identityUsername.assignTitle", {
                                 name: nameFor(u.name, u.username),
@@ -1533,7 +1575,7 @@ export default function UsersPage() {
                               description: t("identityUsername.assignHelp"),
                               confirmLabel: t("identityUsername.assign"),
                               confirmVariant: "primary",
-                              tone: "default",
+                              tone: "warning",
                               approvalId: queuedApprovalId,
                               commit: () =>
                                 assignUsername.mutateAsync({
@@ -1587,6 +1629,26 @@ export default function UsersPage() {
       </div>
       {/* Errors from the dangerous (dialog-gated) actions surface inside the dialog itself. */}
 
+      {isAdminTier && !readOnly && (
+        // Keep an in-flight review owner alive when a new hash focuses a source.
+        // Hidden browsing controls return with their existing recovery state.
+        <section
+          hidden={!!linkedTutorId}
+          className="card warning-surface space-y-3 p-4 text-sm"
+        >
+          <DisclosureSection
+            title={t("admin.interventions.staffCombineSection")}
+            lifetime="mounted"
+          >
+            <div className="pt-2">
+              <CombineRecords
+                canApply={isAdminTier}
+                onPendingChange={setCombinePending}
+              />
+            </div>
+          </DisclosureSection>
+        </section>
+      )}
       {isAdminTier && (
         <AccountDeletion
           target={deleteTarget}
@@ -1599,7 +1661,7 @@ export default function UsersPage() {
         />
       )}
       {dialog}
-      {usernameReview.dialog}
+      {actionReview.dialog}
     </div>
   );
   return (

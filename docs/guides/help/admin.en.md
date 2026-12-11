@@ -51,7 +51,7 @@ Only the reviewed answers and affected current assignments change; unrelated ass
 
 ### How it works
 
-Management Edit signup answers is a last-resort override, not a routine day-to-day tool. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.
+Management Edit signup answers is a last-resort override, not a routine day-to-day tool—following the general rule that all direct Admin/Head interventions outside program settings and manual assignments are a last resort. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.
 
 ### Troubleshooting
 
@@ -153,7 +153,7 @@ Only the explicitly reviewed access or setup action is recorded; historical evid
 
 ### How it works
 
-Management role and participation badges are separate. Granting management rank does not automatically grant Tutor/Crew/Translator participation. Setup complete is a credential predicate, not a guarantee of unsuspended access.
+Direct account interventions—changing access or badges, suspending or restoring logins, and deleting eligible accounts—are last-resort actions reserved for cases that ordinary invitation, application and self-service recovery flows cannot resolve. Management role and participation badges are separate. Granting management rank does not automatically grant Tutor/Crew/Translator participation. Setup complete is a credential predicate, not a guarantee of unsuspended access.
 
 ### Troubleshooting
 

@@ -263,6 +263,9 @@ it("offers Unknown and Graduated when adding a tutor", () => {
     target: { value: "Lovelace" },
   });
   fireEvent.change(grade, { target: { value: "GRADUATED" } });
+  fireEvent.change(dialog.querySelector('[name="reason"]')!, {
+    target: { value: "Manual alumni bootstrap" },
+  });
   fireEvent.click(
     within(dialog).getByRole("button", { name: en.admin.tutors.addTutor }),
   );
@@ -272,6 +275,7 @@ it("offers Unknown and Graduated when adding a tutor", () => {
       lastName: "Lovelace",
       academicallyGraduated: true,
       gradeLevel: undefined,
+      reason: "Manual alumni bootstrap",
     }),
   );
 });
@@ -312,6 +316,9 @@ it.each([false, true])(
     expect(form.checkValidity()).toBe(false);
     fireEvent.change(first, { target: { value: "Ada" } });
     fireEvent.change(last, { target: { value: "Lovelace" } });
+    fireEvent.change(dialog.querySelector('[name="reason"]')!, {
+      target: { value: "Verified manual entry" },
+    });
     expect(form.checkValidity()).toBe(true);
     fireEvent.change(email, { target: { value: "invalid" } });
     expect(form.checkValidity()).toBe(false);
@@ -333,6 +340,7 @@ it.each([false, true])(
         lastName: "Lovelace",
         email: undefined,
         gradeLevel: undefined,
+        reason: "Verified manual entry",
       }),
     );
   },
@@ -416,6 +424,9 @@ it("prevents dismissal and duplicate writes while pending, then clears and focus
   fireEvent.change(within(dialog).getByRole("combobox"), {
     target: { value: "12" },
   });
+  fireEvent.change(dialog.querySelector('[name="reason"]')!, {
+    target: { value: "Manual tutor exception" },
+  });
   const form = dialog.querySelector("form")!;
   fireEvent.submit(form);
   mutation.isPending = true;
@@ -442,8 +453,8 @@ it("prevents dismissal and duplicate writes while pending, then clears and focus
     screen.getByRole("button", { name: en.admin.tutors.addTutor }),
   );
   const fresh = openCreate();
-  for (const input of fresh.querySelectorAll("input"))
-    expect(input.value).toBe("");
+  for (const input of fresh.querySelectorAll("input, textarea"))
+    expect((input as HTMLInputElement | HTMLTextAreaElement).value).toBe("");
   expect(within(fresh).getByRole<HTMLSelectElement>("combobox").value).toBe("");
 });
 

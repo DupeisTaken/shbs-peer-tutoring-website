@@ -19,6 +19,7 @@ import en from "../../../messages/en.json";
 import { SessionFlagBoard } from "./session-flag-board";
 import { SessionViewProvider } from "./session-view-state";
 import { createQueryClient } from "~/trpc/query-client";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const flag = {
   id: "flag",
@@ -122,6 +123,11 @@ vi.mock("~/trpc/react", () => ({
   },
 }));
 let client: QueryClient;
+let clockNow = 0;
+const finishReviewDelay = () => {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+};
 const show = () =>
   render(
     <QueryClientProvider client={client}>
@@ -131,6 +137,8 @@ const show = () =>
     </QueryClientProvider>,
   );
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   vi.clearAllMocks();
   client = createQueryClient();
   const defaults = client.getDefaultOptions();
@@ -171,6 +179,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  vi.restoreAllMocks();
 });
 it("defaults to Pending and reads resolved state filters without exposing decision controls", () => {
   const view = show();
@@ -222,6 +231,7 @@ it("opens the penalty editor on demand and preserves drafts through close/reopen
   const submit = within(dialog).getByRole("button", {
     name: en.admin.sessionFlags.penalize,
   });
+  finishReviewDelay();
   fireEvent.click(submit);
   fireEvent.click(submit);
   expect(mock.mutate).toHaveBeenCalledExactlyOnceWith({
@@ -236,8 +246,13 @@ it("keeps an accepted decision locked after failed refresh and retries reads wit
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.sessionFlags.penalize }),
   );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByRole("textbox"), {
+    target: { value: "Verified unexcused discrepancy" },
+  });
+  finishReviewDelay();
   fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
+    within(dialog).getByRole("button", {
       name: en.admin.sessionFlags.penalize,
     }),
   );

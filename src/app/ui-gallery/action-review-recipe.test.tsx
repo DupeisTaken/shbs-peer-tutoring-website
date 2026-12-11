@@ -99,3 +99,36 @@ it("conceals revoked example evidence and permits a fresh review after restored 
     ),
   ).toBeTruthy();
 });
+it("gates a warning-toned intervention review on both deliberation pause and required reason", async () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <ActionReviewRecipe />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.interventions.confirmPairingOverrideTitle,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.getAttribute("data-tone")).toBe("warning");
+  expect(dialog.className).toContain("warning-surface");
+  const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: messages.admin.interventions.confirmWillingnessSave,
+  });
+  expect(confirm.disabled).toBe(true);
+  act(() => {
+    now = 3_000;
+    fireEvent.focus(window);
+  });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(within(dialog).getByRole("textbox"), {
+    target: { value: "Documented staff override reason" },
+  });
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
+  await screen.findByText(messages.actionReview.applied);
+  expect(within(dialog).queryByRole("textbox")).toBeNull();
+});

@@ -551,9 +551,16 @@ it("staff corrections target the selected account and coordinator proposals do n
   render(wrap(<AcademicPanel userId="target-user" />));
   expect(mock.selfQuery).toHaveBeenLastCalledWith({ enabled: false });
   fireEvent.click(screen.getByRole("button", { name: en.academics.review }));
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(`^${en.academics.reason}`)),
+    { target: { value: "Verified transcript correction" } },
+  );
   fireEvent.click(screen.getByRole("button", { name: en.academics.confirm }));
   expect(mock.staff).toHaveBeenCalledWith(
-    expect.objectContaining({ userId: "target-user" }),
+    expect.objectContaining({
+      userId: "target-user",
+      reason: "Verified transcript correction",
+    }),
   );
   expect(screen.getByText(en.academics.requested)).toBeTruthy();
   expect(screen.queryByText(en.academics.saved)).toBeNull();

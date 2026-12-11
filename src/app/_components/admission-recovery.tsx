@@ -20,6 +20,8 @@ import {
   RecoveryDeliveryConsequences,
   RecoveryOwnerFollowUp,
 } from "./checkpoint-recovery";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 function RecoveryConfirmation({
   pending,
@@ -34,6 +36,7 @@ function RecoveryConfirmation({
 }) {
   const t = useTranslations("recovery");
   const busy = useDialogPending(pending);
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   return (
     <Modal
       title={t("confirmTitle")}
@@ -43,10 +46,20 @@ function RecoveryConfirmation({
       onClose={onClose}
       footer={
         <>
+          <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
           <Button onClick={onClose} disabled={busy}>
             {t("cancel")}
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onApply}>
+          <Button
+            variant="danger"
+            disabled={busy || delay.remaining > 0}
+            aria-describedby={
+              delay.remaining > 0 ? delay.descriptionId : undefined
+            }
+            onClick={() => {
+              if (delay.ready()) onApply();
+            }}
+          >
             {t(
               pending
                 ? "applying"
@@ -162,7 +175,7 @@ function RecoveryPlan({
     }
   };
   return (
-    <div className="card space-y-5 p-4 sm:p-5">
+    <div className="card warning-surface space-y-5 p-4 sm:p-5">
       <div>
         <h2 className="section-title">{t("preview")}</h2>
         <p className="mt-1 font-medium">

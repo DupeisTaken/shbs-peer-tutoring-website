@@ -25,6 +25,9 @@ import {
 } from "./profile-policy";
 import { useRef, useState, type ComponentProps } from "react";
 import { useDialogPending } from "./ui/modal";
+import { useActionReview } from "./ui/action-review";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { GRADUATED_GRADE } from "~/lib/academics";
 import { TutorHistorySection } from "./tutor-history-link";
 import { isHistoricalTutor } from "~/lib/historical-academics";
@@ -43,7 +46,11 @@ export function TutorProfileEditor({
 }) {
   const t = useTranslations();
   return (
-    <ProfileDialog title={t("accountProfile.editProfile")} onClose={onClose}>
+    <ProfileDialog
+      title={t("accountProfile.editProfile")}
+      tone="warning"
+      onClose={onClose}
+    >
       <TutorProfileForm row={row} canEditUsername={canEditUsername} canApply={canApply} />
     </ProfileDialog>
   );
@@ -81,9 +88,12 @@ function TutorProfileForm({
       ? GRADUATED_GRADE
       : (row.gradeLevel?.toString() ?? ""),
   );
+  const [status, setStatus] = useState(row.status);
   const utils = api.useUtils();
+  const review = useActionReview();
   // Guard the interval before mutation state renders, so one request owns this draft.
   const submitting = useRef(false);
+  const reviewOwned = useRef(false);
   /** A committed write is never replayed: recovery reads and replaces only this form. */
   const refreshProfile = async () => {
     reloadPending.current = true;
@@ -109,6 +119,7 @@ function TutorProfileForm({
           ? GRADUATED_GRADE
           : (latest.gradeLevel?.toString() ?? ""),
       );
+      setStatus(latest.status);
       // Only primary uncontrolled fields remount; sibling drafts retain their lifetime.
       setDraftKey((key) => key + 1);
       setRefreshFailed(false);
@@ -128,9 +139,10 @@ function TutorProfileForm({
   };
   const save = api.admin.updateTutor.useMutation({
     onSettled: () => {
-      submitting.current = false;
+      if (!reviewOwned.current) submitting.current = false;
     },
     onSuccess: async () => {
+      if (reviewOwned.current) return;
       // Preserve sibling outcomes; only deliberate Close dismisses the editor.
       committed.current = true;
       setSaved(true);
@@ -138,9 +150,14 @@ function TutorProfileForm({
       await refreshProfile();
     },
   });
-  const busy = useDialogPending(save.isPending);
+  const busy = useDialogPending(save.isPending || review.busy);
   return (
     <>
+      <div className="mb-4">
+        <InlineNotice tone="warning">
+          {t("admin.interventions.staffProfileNotice")}
+        </InlineNotice>
+      </div>
       <form
         ref={formRef}
         key={draftKey}
@@ -162,9 +179,8 @@ function TutorProfileForm({
             const field = data.get(key);
             return typeof field === "string" ? field.trim() : "";
           };
-
-          submitting.current = true;
-          save.mutate({
+          const nextStatus = value("status") as typeof row.status;
+          const payload = {
             id: row.id,
             expectedUpdatedAt,
             ...identity.fields,
@@ -184,8 +200,50 @@ function TutorProfileForm({
                       : null,
                   academicallyGraduated: value("grade") === GRADUATED_GRADE,
                 }),
-            status: value("status") as typeof row.status,
-          });
+            status: nextStatus,
+          };
+
+          if (status !== row.status) {
+            review.open({
+              key: `tutor-status:${row.id}:${expectedUpdatedAt.toISOString()}:${nextStatus}`,
+              title: t("admin.interventions.confirmSaveProfileTitle"),
+              description: t("admin.interventions.confirmSaveProfile"),
+              confirmLabel: canApply
+                ? t("accountProfile.save")
+                : t("approvals.requestAdmin"),
+              confirmVariant: "primary",
+              tone: "warning",
+              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+              reason: {
+                label: t("actionReview.reasonLabel"),
+                placeholder: t("actionReview.reasonPlaceholder"),
+                required: true,
+              },
+              commit: async (reason) => {
+                reviewOwned.current = true;
+                submitting.current = true;
+                try {
+                  return await save.mutateAsync({ ...payload, reason });
+                } finally {
+                  reviewOwned.current = false;
+                  submitting.current = false;
+                }
+              },
+              refresh: async () => {
+                committed.current = true;
+                setSaved(true);
+                setNeedsRefresh(true);
+                if (!(await refreshProfile()))
+                  throw new Error(t("uiPatterns.loadFailed"));
+              },
+              approvalId: queuedApprovalId,
+              repeatAfterRefresh: true,
+            });
+            return;
+          }
+
+          submitting.current = true;
+          save.mutate(payload);
         }}
       >
         <ProfileEditSection
@@ -298,7 +356,10 @@ function TutorProfileForm({
             <select
               className="select w-full"
               name="status"
-              defaultValue={row.status}
+              value={status}
+              onChange={(event) =>
+                setStatus(event.target.value as typeof row.status)
+              }
             >
               {(
                 [
@@ -344,6 +405,7 @@ function TutorProfileForm({
         historical={isHistoricalTutor(siblingRow)}
         unified
       />
+      {review.dialog}
     </>
   );
 }

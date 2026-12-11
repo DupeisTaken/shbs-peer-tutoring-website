@@ -51,8 +51,14 @@ export function AccountProfileEditor({
   canPropose?: boolean;
 }) {
   const t = useTranslations("accountProfile");
+  const interventions = useTranslations("admin.interventions");
   return (
-    <ProfileDialog title={t("editProfile")} onClose={onClose}>
+    <ProfileDialog title={t("editProfile")} tone="warning" onClose={onClose}>
+      <div className="mb-4">
+        <InlineNotice tone="warning">
+          {interventions("staffProfileNotice")}
+        </InlineNotice>
+      </div>
       <AccountProfileForm
         profile={profile}
         membership={membership}

@@ -195,7 +195,9 @@ async function openConflict() {
   );
   fireEvent.click(screen.getByRole("button", { name: en.academics.edit }));
   const grade = screen.getByLabelText<HTMLSelectElement>(en.academics.grade),
-    reason = screen.getByLabelText<HTMLTextAreaElement>(en.academics.reason);
+    reason = screen.getByLabelText<HTMLTextAreaElement>(
+      new RegExp(`^${en.academics.reason}`),
+    );
   fireEvent.change(grade, { target: { value: "10" } });
   fireEvent.change(reason, {
     target: { value: "Keep original academic reason" },
@@ -241,9 +243,13 @@ async function expectDeliberateRecovery(
   expect(
     screen.getByLabelText<HTMLSelectElement>(en.academics.grade).value,
   ).toBe("11");
-  expect(
-    screen.getByLabelText<HTMLTextAreaElement>(en.academics.reason).value,
-  ).toBe("");
+  const reasonInput = screen.getByLabelText<HTMLTextAreaElement>(
+    new RegExp(`^${en.academics.reason}`),
+  );
+  expect(reasonInput.value).toBe("");
+  fireEvent.change(reasonInput, {
+    target: { value: "Confirmed updated transcript" },
+  });
   fireEvent.click(screen.getByRole("button", { name: en.academics.confirm }));
   await waitFor(() =>
     expect(mock.save).toHaveBeenLastCalledWith(
@@ -352,7 +358,9 @@ it("discards the conflicting draft only after both successful reads finish", asy
     policy.resolve(freshPolicy);
   });
   await screen.findByRole("button", { name: en.academics.edit });
-  expect(screen.queryByLabelText(en.academics.reason)).toBeNull();
+  expect(
+    screen.queryByLabelText(new RegExp(`^${en.academics.reason}`)),
+  ).toBeNull();
   expect(ui.sibling.disabled).toBe(false);
   expect(ui.close).not.toHaveBeenCalled();
   expect(mock.save).toHaveBeenCalledTimes(1);

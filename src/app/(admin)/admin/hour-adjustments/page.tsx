@@ -13,7 +13,7 @@ import { Button } from "~/app/_components/ui/button";
 import { useRef, useState } from "react";
 import Link from "next/link";
 
-import { api } from "~/trpc/react";
+import { api, type RouterOutputs } from "~/trpc/react";
 import { currentMonth } from "~/lib/time";
 import { useReadOnly } from "~/app/_components/read-only";
 import {
@@ -26,6 +26,12 @@ import styles from "./page.module.css";
 import { visibleTutors } from "~/lib/tutor-visibility";
 import { PastTutorsToggle } from "~/app/_components/past-tutors-toggle";
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
+import {
+  ReviewCountdown,
+  useReviewDelay,
+} from "~/app/_components/use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { formatSchoolHours } from "~/lib/school-hours-format";
@@ -81,7 +87,9 @@ export default function AdjustmentsPage() {
   const del = api.admin.deleteAdjustment.useMutation();
   const review = useActionReview();
 
+  const [createGateOpen, setCreateGateOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [formGeneration, setFormGeneration] = useState(0);
   const [tutorId, setTutorId] = useState("");
   const [month, setMonth] = useState(currentMonth());
   const [type, setType] = useState<"PUNISHMENT" | "EXTRA">("EXTRA");
@@ -110,6 +118,7 @@ export default function AdjustmentsPage() {
     setType("EXTRA");
     setAmount("1");
     setReason("");
+    setFormGeneration((generation) => generation + 1);
     create.reset();
   };
 
@@ -145,9 +154,9 @@ export default function AdjustmentsPage() {
           <h1 className="page-title">{t("admin.adjustments.title")}</h1>
           {!readOnly && (
             <Button
-              variant="primary"
+              variant="secondary"
               disabled={busy}
-              onClick={() => setCreateOpen(true)}
+              onClick={() => setCreateGateOpen(true)}
             >
               {t("admin.adjustments.create")}
             </Button>
@@ -156,9 +165,22 @@ export default function AdjustmentsPage() {
         <p className="muted mt-1 text-sm">{t("admin.adjustments.subtitle")}</p>
       </div>
 
+      {!readOnly && createGateOpen && (
+        <CreationRiskDialog
+          kind="hourAdjustment"
+          onCancel={() => setCreateGateOpen(false)}
+          onContinue={() => {
+            setCreateGateOpen(false);
+            setFormGeneration((generation) => generation + 1);
+            setCreateOpen(true);
+          }}
+        />
+      )}
+
       {!readOnly && createOpen && (
         <ProfileDialog
           title={t("admin.adjustments.create")}
+          tone="warning"
           pending={busy}
           onClose={() => {
             if (!busy && !admitted.current) setCreateOpen(false);
@@ -201,133 +223,46 @@ export default function AdjustmentsPage() {
               </Button>
             </div>
           ) : (
-            <>
-              <fieldset disabled={busy} className="space-y-4">
-                <PastTutorsToggle showPast={showPast} onChange={setShowPast} />
-                <form
-                  className={styles.form}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (
-                      readOnly ||
-                      busy ||
-                      admitted.current ||
-                      accepted.current
-                    )
-                      return;
-                    const amt = Number(amount);
-                    if (tutorId && Number.isFinite(amt) && amt > 0) {
-                      admitted.current = true;
-                      setWriting(true);
-                      create.mutate({
-                        tutorId,
-                        month,
-                        type,
-                        amount: amt,
-                        reason: reason.trim() || undefined,
-                      });
-                    }
-                  }}
-                >
-                  <label>
-                    <span className="label">
-                      {t("admin.adjustments.table.tutor")}
-                    </span>
-                    <select
-                      value={tutorId}
-                      aria-label={t("admin.adjustments.table.tutor")}
-                      onChange={(e) => setTutorId(e.target.value)}
-                      className="select"
-                    >
-                      <option value="">
-                        {t("admin.adjustments.form.tutorPlaceholder")}
-                      </option>
-                      {visibleTutors(tutors.data ?? [], showPast, [
-                        tutorId,
-                      ]).map((t) => (
-                        <option key={t.id} value={t.id}>
-                          <ParticipantName
-                            name={t.englishName}
-                            username={t.username}
-                          />
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    <span className="label">
-                      {t("admin.adjustments.table.month")}
-                    </span>
-                    <input
-                      type="month"
-                      aria-label={t("admin.adjustments.table.month")}
-                      value={month}
-                      onChange={(e) => setMonth(e.target.value)}
-                      className="input"
-                    />
-                  </label>
-                  <label>
-                    <span className="label">
-                      {t("admin.adjustments.table.type")}
-                    </span>
-                    <select
-                      value={type}
-                      aria-label={t("admin.adjustments.table.type")}
-                      onChange={(e) =>
-                        setType(e.target.value as "PUNISHMENT" | "EXTRA")
-                      }
-                      className="select"
-                    >
-                      <option value="EXTRA">
-                        {t("admin.adjustments.form.typeExtra")}
-                      </option>
-                      <option value="PUNISHMENT">
-                        {t("admin.adjustments.form.typePunishment")}
-                      </option>
-                    </select>
-                  </label>
-                  <label>
-                    <span className="label">
-                      {t("admin.adjustments.table.amount")}
-                    </span>
-                    <input
-                      type="number"
-                      aria-label={t("admin.adjustments.table.amount")}
-                      step="0.5"
-                      min="0"
-                      value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
-                      className="input"
-                    />
-                  </label>
-                  <label className={styles.reasonInput}>
-                    <span className="label">
-                      {t("admin.adjustments.table.reason")}
-                    </span>
-                    <input
-                      value={reason}
-                      aria-label={t("admin.adjustments.table.reason")}
-                      onChange={(e) => setReason(e.target.value)}
-                      placeholder={t(
-                        "admin.adjustments.form.reasonPlaceholder",
-                      )}
-                      className="input"
-                    />
-                  </label>
-                  <button
-                    className={`btn-primary ${styles.add}`}
-                    disabled={!tutorId || !(Number(amount) > 0) || busy}
-                  >
-                    {t("admin.adjustments.form.add")}
-                  </button>
-                </form>
-              </fieldset>
-              {create.error && (
-                <p role="alert" className="text-red-700">
-                  {create.error.message}
-                </p>
-              )}
-            </>
+            <CreateAdjustmentForm
+              key={formGeneration}
+              busy={busy}
+              showPast={showPast}
+              onShowPastChange={setShowPast}
+              tutors={tutors.data ?? []}
+              tutorId={tutorId}
+              onTutorChange={setTutorId}
+              month={month}
+              onMonthChange={setMonth}
+              type={type}
+              onTypeChange={setType}
+              amount={amount}
+              onAmountChange={setAmount}
+              reason={reason}
+              onReasonChange={setReason}
+              errorMessage={create.error?.message}
+              onSubmit={() => {
+                if (readOnly || busy || admitted.current || accepted.current)
+                  return;
+                const amt = Number(amount);
+                const trimmedReason = reason.trim();
+                if (
+                  tutorId &&
+                  Number.isFinite(amt) &&
+                  amt > 0 &&
+                  trimmedReason
+                ) {
+                  admitted.current = true;
+                  setWriting(true);
+                  create.mutate({
+                    tutorId,
+                    month,
+                    type,
+                    amount: amt,
+                    reason: trimmedReason,
+                  });
+                }
+              }}
+            />
           )}
         </ProfileDialog>
       )}
@@ -460,6 +395,12 @@ export default function AdjustmentsPage() {
                             "admin.adjustments.review.consequence",
                           ),
                           confirmLabel: t("admin.adjustments.review.confirm"),
+                          confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                          reason: {
+                            label: t("actionReview.reasonLabel"),
+                            placeholder: t("actionReview.reasonPlaceholder"),
+                            required: true,
+                          },
                           details: (
                             <div className="space-y-2 text-sm break-words">
                               <p className="font-semibold">
@@ -475,7 +416,8 @@ export default function AdjustmentsPage() {
                               </p>
                             </div>
                           ),
-                          commit: () => del.mutateAsync({ id: a.id }),
+                          commit: (deleteReason) =>
+                            del.mutateAsync({ id: a.id, reason: deleteReason }),
                           refresh: () =>
                             invalidateAndReport(utils.admin.adjustments),
                           approvalId: queuedApprovalId,
@@ -497,5 +439,160 @@ export default function AdjustmentsPage() {
         </SummaryTable>
       </div>
     </div>
+  );
+}
+
+type TutorRow = RouterOutputs["admin"]["tutors"][number];
+
+function CreateAdjustmentForm({
+  busy,
+  showPast,
+  onShowPastChange,
+  tutors,
+  tutorId,
+  onTutorChange,
+  month,
+  onMonthChange,
+  type,
+  onTypeChange,
+  amount,
+  onAmountChange,
+  reason,
+  onReasonChange,
+  errorMessage,
+  onSubmit,
+}: {
+  busy: boolean;
+  showPast: boolean;
+  onShowPastChange: (showPast: boolean) => void;
+  tutors: TutorRow[];
+  tutorId: string;
+  onTutorChange: (tutorId: string) => void;
+  month: string;
+  onMonthChange: (month: string) => void;
+  type: "PUNISHMENT" | "EXTRA";
+  onTypeChange: (type: "PUNISHMENT" | "EXTRA") => void;
+  amount: string;
+  onAmountChange: (amount: string) => void;
+  reason: string;
+  onReasonChange: (reason: string) => void;
+  errorMessage?: string;
+  onSubmit: () => void;
+}) {
+  const t = useTranslations();
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+  const canSubmit =
+    !!tutorId &&
+    Number(amount) > 0 &&
+    reason.trim().length > 0 &&
+    !busy &&
+    delay.remaining === 0;
+  return (
+    <>
+      <fieldset disabled={busy} className="space-y-4">
+        <PastTutorsToggle showPast={showPast} onChange={onShowPastChange} />
+        <form
+          className={styles.form}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!delay.ready() || !reason.trim()) return;
+            onSubmit();
+          }}
+        >
+          <label>
+            <span className="label">{t("admin.adjustments.table.tutor")}</span>
+            <select
+              value={tutorId}
+              aria-label={t("admin.adjustments.table.tutor")}
+              onChange={(e) => onTutorChange(e.target.value)}
+              className="select"
+            >
+              <option value="">
+                {t("admin.adjustments.form.tutorPlaceholder")}
+              </option>
+              {visibleTutors(tutors, showPast, [tutorId]).map((tu) => (
+                <option key={tu.id} value={tu.id}>
+                  <ParticipantName
+                    name={tu.englishName}
+                    username={tu.username}
+                  />
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="label">{t("admin.adjustments.table.month")}</span>
+            <input
+              type="month"
+              aria-label={t("admin.adjustments.table.month")}
+              value={month}
+              onChange={(e) => onMonthChange(e.target.value)}
+              className="input"
+            />
+          </label>
+          <label>
+            <span className="label">{t("admin.adjustments.table.type")}</span>
+            <select
+              value={type}
+              aria-label={t("admin.adjustments.table.type")}
+              onChange={(e) =>
+                onTypeChange(e.target.value as "PUNISHMENT" | "EXTRA")
+              }
+              className="select"
+            >
+              <option value="EXTRA">
+                {t("admin.adjustments.form.typeExtra")}
+              </option>
+              <option value="PUNISHMENT">
+                {t("admin.adjustments.form.typePunishment")}
+              </option>
+            </select>
+          </label>
+          <label>
+            <span className="label">{t("admin.adjustments.table.amount")}</span>
+            <input
+              type="number"
+              aria-label={t("admin.adjustments.table.amount")}
+              step="0.5"
+              min="0"
+              value={amount}
+              onChange={(e) => onAmountChange(e.target.value)}
+              className="input"
+            />
+          </label>
+          <label className={styles.reasonInput}>
+            <span className="label">{t("admin.adjustments.table.reason")}</span>
+            <input
+              required
+              value={reason}
+              aria-label={t("admin.adjustments.table.reason")}
+              onChange={(e) => onReasonChange(e.target.value)}
+              placeholder={t("admin.adjustments.form.reasonPlaceholder")}
+              className="input"
+            />
+          </label>
+          <div className="col-span-full">
+            <ReviewCountdown
+              id={delay.descriptionId}
+              remaining={delay.remaining}
+            />
+          </div>
+          <button
+            className={`btn-danger ${styles.add}`}
+            disabled={!canSubmit}
+            aria-describedby={
+              delay.remaining > 0 ? delay.descriptionId : undefined
+            }
+          >
+            {t("admin.adjustments.form.add")}
+          </button>
+        </form>
+      </fieldset>
+      {errorMessage && (
+        <p role="alert" className="text-red-700">
+          {errorMessage}
+        </p>
+      )}
+    </>
   );
 }

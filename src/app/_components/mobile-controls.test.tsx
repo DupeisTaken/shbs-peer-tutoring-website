@@ -18,6 +18,7 @@ import { AvailabilityEditor } from "../(tutor)/_components/availability-editor";
 import PatrolPage from "../patrol/page";
 import ProgramPage from "../(admin)/admin/program/program-settings";
 import RegistrationCodesPage from "../(admin)/admin/registration-codes/page";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const state = vi.hoisted(() => ({
   saveAvailability: vi.fn(),
@@ -691,61 +692,75 @@ describe("registration code records", () => {
   });
 
   it("reviews the exact invitation before revoking and honors pending and read-only states", async () => {
-    let finish: () => void = () => undefined;
-    state.revokeCode.mockImplementationOnce(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const { rerender } = render(<RegistrationCodesPage />, { wrapper });
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: messages.admin.registrationCodes.revoke,
-      }),
-    );
-    const review = screen.getByRole("dialog", {
-      name: messages.actionReview.revokeTitle,
-    });
-    expect(within(review).getByText(/^Tutor invite ·/)).toBeTruthy();
-    expect(state.revokeCode).not.toHaveBeenCalled();
-    fireEvent.click(
-      within(review).getByRole("button", {
-        name: messages.admin.registrationCodes.revoke,
-      }),
-    );
-    expect(state.revokeCode).toHaveBeenCalledExactlyOnceWith({
-      id: "active-code",
-    });
-    expect(
-      within(review)
-        .getByRole<HTMLButtonElement>("button", {
+    let clockNow = 100;
+    const nowSpy = vi
+      .spyOn(performance, "now")
+      .mockImplementation(() => clockNow);
+    try {
+      let finish: () => void = () => undefined;
+      state.revokeCode.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      const { rerender } = render(<RegistrationCodesPage />, { wrapper });
+      fireEvent.click(
+        screen.getByRole("button", {
           name: messages.admin.registrationCodes.revoke,
-        })
-        .matches(":disabled"),
-    ).toBe(true);
-    expect(
-      within(review)
-        .getByRole<HTMLButtonElement>("button", {
-          name: messages.actionReview.cancel,
-        })
-        .matches(":disabled"),
-    ).toBe(true);
-    await act(async () => finish());
-    fireEvent.click(
-      within(review).getByRole("button", { name: messages.actionReview.close }),
-    );
-    state.readOnly = true;
-    rerender(<RegistrationCodesPage />);
-    expect(
-      screen.queryByRole("button", {
-        name: messages.admin.registrationCodes.revoke,
-      }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", {
-        name: messages.admin.registrationCodes.copy,
-      }),
-    ).toBeNull();
+        }),
+      );
+      const review = screen.getByRole("dialog", {
+        name: messages.actionReview.revokeTitle,
+      });
+      expect(within(review).getByText(/^Tutor invite ·/)).toBeTruthy();
+      expect(state.revokeCode).not.toHaveBeenCalled();
+      fireEvent.change(within(review).getByRole("textbox"), {
+        target: { value: "Issued to wrong applicant" },
+      });
+      clockNow += INTERVENTION_REVIEW_DELAY_MS;
+      fireEvent.focus(window);
+      fireEvent.click(
+        within(review).getByRole("button", {
+          name: messages.admin.registrationCodes.revoke,
+        }),
+      );
+      expect(state.revokeCode).toHaveBeenCalledExactlyOnceWith({
+        id: "active-code",
+        reason: "Issued to wrong applicant",
+      });
+      expect(
+        within(review)
+          .getByRole<HTMLButtonElement>("button", {
+            name: messages.admin.registrationCodes.revoke,
+          })
+          .matches(":disabled"),
+      ).toBe(true);
+      expect(
+        within(review)
+          .getByRole<HTMLButtonElement>("button", {
+            name: messages.actionReview.cancel,
+          })
+          .matches(":disabled"),
+      ).toBe(true);
+      await act(async () => finish());
+      fireEvent.click(
+        within(review).getByRole("button", { name: messages.actionReview.close }),
+      );
+      state.readOnly = true;
+      rerender(<RegistrationCodesPage />);
+      expect(
+        screen.queryByRole("button", {
+          name: messages.admin.registrationCodes.revoke,
+        }),
+      ).toBeNull();
+      expect(
+        screen.queryByRole("button", {
+          name: messages.admin.registrationCodes.copy,
+        }),
+      ).toBeNull();
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 });

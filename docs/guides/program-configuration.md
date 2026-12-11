@@ -23,6 +23,22 @@ proposal never modifies live records). Review notices go to eligible Admins, wit
 Head as fallback when none can review; Head retains review authority regardless.
 See [approval-policy.ts](../../src/lib/approval-policy.ts).
 
+> **Operating rule — last-resort admin intervention:** Outside **program settings**
+> (configuration, recruitment windows, timezone, calendars/pauses, subjects, time
+> slots, rooms, signup forms, landing page, policies, optional modules, deployment
+> switches, translations/languages, announcements, meetings, reports, and official
+> refresh) and **manual assignments** (matching verified tutoring requests to
+> tutors, assigning interview panels, and allocating rooms), **all direct
+> Admin/Head interventions are a last resort**. Routine work should flow through
+> participant self-service and review queues (applications, withdrawals,
+> opt-out/reentry, appeals, attendance flags, and **Management Actions**).
+> Reserve direct overrides—such as editing student signup answers, releasing
+> assignments, manual roster or pairing creation (`Add a Tutee`, `Add Tutor`,
+> `New Pairing`), direct profile/username/qualification/role edits, account
+> suspension/deletion/combination, attendance or hour adjustments, reversals,
+> message supervision, and recovery—strictly for extraordinary situations or
+> documented mistakes that ordinary workflows cannot resolve.
+
 | Category and entry points | Direct authority | Allowed proposals | Reviewers |
 | --- | --- | --- | --- |
 | Recruitment windows, timezone, staged modules and next-period openings | Admin or Head | Coordinator | Admin or Head |

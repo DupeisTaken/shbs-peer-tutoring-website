@@ -18,6 +18,16 @@ import { AccountUsernameEditor } from "./account-username-editor";
 import { TutorProfileEditor } from "./tutor-profile-editor";
 import { TuteeEditor } from "./tutee-editor";
 import { ProfileDialog } from "./profile-dialog";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+
+let perfNow = 1_000;
+let perfNowSpy: { mockRestore: () => void } | undefined;
+const advanceReviewDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 type Request = {
   path: string;
@@ -212,6 +222,8 @@ type Kind = "account" | "username" | "tutor" | "tutee";
 const kinds: Kind[] = ["account", "username", "tutor", "tutee"];
 let client: QueryClient;
 beforeEach(() => {
+  perfNow = 1_000;
+  perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   transport.requests = [];
   transport.latest = {
     ...original,
@@ -267,6 +279,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  perfNowSpy?.mockRestore();
 });
 
 function mount(kind: Kind, canApply = true) {
@@ -348,6 +361,15 @@ const response = (kind: Kind) =>
   pathFor(kind) === "admin.accounts"
     ? { rows: [transport.latest] }
     : [transport.latest];
+const fillUsernameReason = (kind: Kind, value = "Documented handle update") => {
+  if (kind !== "username") return;
+  fireEvent.change(
+    screen.getByRole("textbox", {
+      name: new RegExp(`^${en.actionReview.reasonLabel}`),
+    }),
+    { target: { value } },
+  );
+};
 
 it.each(kinds)(
   "automatically adopts each fresh %s fence across three explicit saves",
@@ -366,6 +388,7 @@ it.each(kinds)(
                   : new Date(`2026-09-0${cycle + 1}T00:00:00Z`),
             };
       fireEvent.change(field, { target: { value: draft } });
+      fillUsernameReason(kind, `Documented handle update ${cycle}`);
       expect(screen.queryByText(en.accountProfile.sectionSaved)).toBeNull();
       act(() => {
         fireEvent.submit(field.closest("form")!);
@@ -418,6 +441,7 @@ it.each(kinds)(
     fireEvent.change(field, {
       target: { value: kind === "username" ? "savedusername" : "Saved" },
     });
+    fillUsernameReason(kind);
     await committed(form);
     expect(field.matches(":disabled")).toBe(true);
     expect(transport.fetch).not.toHaveBeenCalled();
@@ -449,6 +473,7 @@ it.each(kinds)(
       new Error("Synchronization offline"),
     );
     const { form } = mount(kind);
+    fillUsernameReason(kind);
     await committed(form);
     refresh().focus();
     await act(async () => fireEvent.click(refresh()));
@@ -502,6 +527,7 @@ it.each(kinds)(
         }),
     );
     const { field, form, close } = mount(kind);
+    fillUsernameReason(kind);
     fireEvent.submit(form);
     await waitFor(() => expect(transport.requests).toHaveLength(1));
     await act(async () => transport.requests[0]!.resolve());
@@ -520,6 +546,7 @@ it.each(kinds)(
   "retains a conflicting second %s draft and captured fence on Retry",
   async (kind) => {
     const { form } = mount(kind);
+    fillUsernameReason(kind);
     await committed(form);
     const field = currentField(kind);
     fireEvent.change(field, {
@@ -527,6 +554,7 @@ it.each(kinds)(
         value: kind === "username" ? "conflictusername" : "Conflicting",
       },
     });
+    fillUsernameReason(kind, "Second handle update");
     fireEvent.submit(field.closest("form")!);
     await waitFor(() => expect(transport.requests).toHaveLength(2));
     const second = transport.requests[1]!;
@@ -648,6 +676,19 @@ it("retains tutor sibling editors across automatic reactivation refresh and refr
       }),
   );
   fireEvent.submit(currentField("tutor").closest("form")!);
+  const reviewDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmSaveProfileTitle,
+  });
+  fireEvent.change(
+    within(reviewDialog).getByRole("textbox", {
+      name: new RegExp(`^${en.actionReview.reasonLabel}`),
+    }),
+    { target: { value: "Reinstating verified returning tutor" } },
+  );
+  advanceReviewDelay();
+  fireEvent.click(
+    within(reviewDialog).getByRole("button", { name: en.accountProfile.save }),
+  );
   await waitFor(() => expect(transport.requests).toHaveLength(1));
   await act(async () => transport.requests[0]!.resolve());
   await waitFor(() => expect(transport.fetch).toHaveBeenCalledOnce());
@@ -683,6 +724,7 @@ it.each(kinds)(
     const { field, form, close } = mount(kind, false);
     const draft = kind === "username" ? "queuedusername" : "Queued";
     fireEvent.change(field, { target: { value: draft } });
+    fillUsernameReason(kind);
     expect(
       within(form).getByRole("button", { name: en.approvals.requestAdmin }),
     ).toBeTruthy();

@@ -28,6 +28,15 @@ import {
   userDirectoryFilters,
   type UserDirectoryView,
 } from "~/lib/management-view-state";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+
+let perfNow = 1_000;
+const advanceDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 vi.mock("~/app/_components/combine-records", () => ({
   CombineRecords: ({
     canApply,
@@ -49,7 +58,12 @@ vi.mock("~/app/_components/combine-records", () => ({
 type DeleteCallbacks = {
   onSuccess: (
     result: unknown,
-    input: { userId: string; fingerprint: string; confirmPassword: string },
+    input: {
+      userId: string;
+      fingerprint: string;
+      confirmPassword: string;
+      reason?: string;
+    },
   ) => Promise<void>;
   onError: (error: { message: string }) => void;
   onSettled: () => void;
@@ -111,6 +125,7 @@ const fixture = vi.hoisted(() => {
           userId: string;
           fingerprint: string;
           confirmPassword: string;
+          reason?: string;
         }) => void
       >(),
     deleteCallbacks: undefined as DeleteCallbacks | undefined,
@@ -153,7 +168,11 @@ vi.mock("~/trpc/react", async () => {
   const { nameFieldPolicyQueries } =
     await import("~/test/name-field-policy-fixtures");
   const mutation = {
-    useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+    useMutation: () => ({
+      mutate: vi.fn(),
+      mutateAsync: vi.fn().mockResolvedValue(undefined),
+      isPending: false,
+    }),
   };
   return {
     api: {
@@ -460,6 +479,12 @@ vi.mock("~/trpc/react", async () => {
             fixture.setupSuccess = options.onSuccess;
             return {
               mutate: fixture.sendSetup,
+              mutateAsync: async (input: { tutorId: string }) => {
+                fixture.sendSetup(input);
+                if (fixture.sendSetupError)
+                  throw new Error(fixture.sendSetupError.message);
+                return { emailed: true };
+              },
               isPending: false,
               error: fixture.sendSetupError,
             };
@@ -584,6 +609,8 @@ const openRole = () =>
     }),
   );
 beforeEach(() => {
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   queryClient = createQueryClient();
   queryClient.setDefaultOptions({ queries: { retry: false } });
   localStorage.clear();
@@ -768,6 +795,14 @@ it("opens a second grouped source with its own details and setup instead of the 
       name: messages.admin.tutors.account.sendSetup,
     }),
   );
+  const setupDialog = screen.getByRole("dialog", {
+    name: messages.admin.interventions.confirmSendSetupTitle,
+  });
+  fireEvent.click(
+    within(setupDialog).getByRole("button", {
+      name: messages.admin.tutors.account.sendSetup,
+    }),
+  );
   expect(fixture.sendSetup).toHaveBeenCalledExactlyOnceWith({
     tutorId: "second-source",
   });
@@ -797,6 +832,14 @@ it.each(["setup", "registered"])(
     if (account === "setup") {
       expect(recovery).not.toBeNull();
       fireEvent.click(recovery!);
+      const setupDialog = screen.getByRole("dialog", {
+        name: messages.admin.interventions.confirmSendSetupTitle,
+      });
+      fireEvent.click(
+        within(setupDialog).getByRole("button", {
+          name: messages.admin.tutors.account.sendSetup,
+        }),
+      );
       expect(fixture.sendSetup).toHaveBeenCalledExactlyOnceWith({
         tutorId: "direct-retained-source",
       });
@@ -1223,6 +1266,14 @@ it("withholds initial accountless provisioning from Coordinators while preservin
       name: messages.admin.tutors.account.sendSetup,
     }),
   );
+  const setupDialog = screen.getByRole("dialog", {
+    name: messages.admin.interventions.confirmSendSetupTitle,
+  });
+  fireEvent.click(
+    within(setupDialog).getByRole("button", {
+      name: messages.admin.tutors.account.sendSetup,
+    }),
+  );
   expect(fixture.sendSetup).toHaveBeenCalledExactlyOnceWith({
     tutorId: "synthetic-tutor",
   });
@@ -1238,6 +1289,14 @@ it.each(["en", "zh"] as const)(
     mount();
     fireEvent.click(
       screen.getByRole("button", {
+        name: text.admin.tutors.account.sendSetup,
+      }),
+    );
+    const setupDialog = screen.getByRole("dialog", {
+      name: text.admin.interventions.confirmSendSetupTitle,
+    });
+    fireEvent.click(
+      within(setupDialog).getByRole("button", {
         name: text.admin.tutors.account.sendSetup,
       }),
     );
@@ -1271,6 +1330,14 @@ it.each(["HEAD", "ADMIN"])(
     const page = mount();
     fireEvent.click(
       screen.getByRole("button", {
+        name: messages.admin.tutors.account.sendSetup,
+      }),
+    );
+    const setupDialog = screen.getByRole("dialog", {
+      name: messages.admin.interventions.confirmSendSetupTitle,
+    });
+    fireEvent.click(
+      within(setupDialog).getByRole("button", {
         name: messages.admin.tutors.account.sendSetup,
       }),
     );
@@ -1767,6 +1834,13 @@ it("restores session directory criteria without restricting the unified record p
 
 it("releases the filter restriction when a role change removes pending combine controls", () => {
   const view = mount();
+  const combineDisclosure = screen
+    .getByText(messages.admin.interventions.staffCombineSection, {
+      selector: "summary",
+    })
+    .closest("details")!;
+  combineDisclosure.open = true;
+  fireEvent(combineDisclosure, new Event("toggle"));
   fireEvent.click(screen.getByRole("button", { name: "Hold combine" }));
   expect(screen.getByRole("searchbox").matches(":disabled")).toBe(true);
   fixture.role = "COORDINATOR";
@@ -1881,7 +1955,12 @@ it("admits a native deletion submission once and preserves rejection correction"
   const password = screen.getByLabelText<HTMLInputElement>(
     messages.admin.users.confirm.passwordLabel,
   );
+  const reason = screen.getByLabelText<HTMLTextAreaElement>(
+    new RegExp(`^${messages.actionReview.reasonLabel}`),
+  );
   fireEvent.change(password, { target: { value: "synthetic password" } });
+  fireEvent.change(reason, { target: { value: "Verified duplicate cleanup" } });
+  advanceDelay();
   const form = password.closest("form")!;
   act(() => {
     fireEvent.submit(form);
@@ -1891,6 +1970,7 @@ it("admits a native deletion submission once and preserves rejection correction"
     userId: "synthetic-management",
     fingerprint: "delete-fingerprint",
     confirmPassword: "synthetic password",
+    reason: "Verified duplicate cleanup",
   });
   expect(password.matches(":disabled")).toBe(true);
   const dialog = screen.getByRole("dialog");
@@ -1923,6 +2003,13 @@ it("closes accepted deletion and refreshes once without replaying the write", as
     messages.admin.users.confirm.passwordLabel,
   );
   fireEvent.change(password, { target: { value: "synthetic password" } });
+  fireEvent.change(
+    screen.getByLabelText<HTMLTextAreaElement>(
+      new RegExp(`^${messages.actionReview.reasonLabel}`),
+    ),
+    { target: { value: "Verified duplicate cleanup" } },
+  );
+  advanceDelay();
   fireEvent.submit(password.closest("form")!);
   await act(async () => {
     await fixture.deleteCallbacks!.onSuccess(
@@ -1994,6 +2081,13 @@ it("recovers only account reads after accepted deletion followed by refresh fail
     messages.admin.users.confirm.passwordLabel,
   );
   fireEvent.change(password, { target: { value: "synthetic password" } });
+  fireEvent.change(
+    screen.getByLabelText<HTMLTextAreaElement>(
+      new RegExp(`^${messages.actionReview.reasonLabel}`),
+    ),
+    { target: { value: "Verified duplicate cleanup" } },
+  );
+  advanceDelay();
   // Query invalidation resolves normally while its retained query reports a failed refetch.
   fixture.refresh.mockImplementation(async () => {
     fixture.accountsError = { message: "Synthetic account refresh failure" };

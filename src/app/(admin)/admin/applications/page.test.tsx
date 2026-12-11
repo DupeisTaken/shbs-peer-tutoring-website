@@ -44,6 +44,8 @@ const mocks = vi.hoisted(() => {
     interviewVotes: [true, true, true],
     role: "HEAD",
     decide: vi.fn(),
+    setStatus: vi.fn(),
+    deleteApp: vi.fn(),
     minimized: false,
     invalid: false,
     name: "Candidate One",
@@ -252,8 +254,12 @@ vi.mock("~/trpc/react", () => ({
       subjectEligibility: { useQuery: () => ({ data: [], isLoading: false }) },
       tutors: { useQuery: () => ({ data: [] }) },
       assignInterviewers: { useMutation: () => ({ mutate: vi.fn() }) },
-      setApplicationStatus: { useMutation: () => ({ mutate: vi.fn() }) },
-      deleteApplication: { useMutation: () => ({ mutate: vi.fn() }) },
+      setApplicationStatus: {
+        useMutation: () => ({ mutateAsync: mocks.setStatus }),
+      },
+      deleteApplication: {
+        useMutation: () => ({ mutateAsync: mocks.deleteApp }),
+      },
       setApplicationInvalidity: {
         useMutation: () => ({ mutateAsync: mocks.changeInvalidity }),
       },
@@ -1088,4 +1094,60 @@ it("resolves a fresh application arrival once and preserves later filter edits",
   view.rerender(notificationContent());
   expect(search.value).toBe("Later choice");
   expect(screen.queryByText("Candidate One")).toBeNull();
+});
+
+it("gates application deletion behind a warning review with deliberation pause and required reason", async () => {
+  let now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
+  mocks.appStatus = "PENDING";
+  mocks.interview = false;
+  mocks.additional = false;
+  mocks.enabled = false;
+  mocks.interviewPanel = [];
+  mocks.interviewVotes = [];
+  mocks.setStatus.mockResolvedValue({ ok: true });
+  render(content());
+  // Screening controls only appear when there is no interview history; check Delete review too.
+  const delBtn = screen.getByRole("button", {
+    name: en.admin.applications.delete,
+  });
+  fireEvent.click(delBtn);
+  const reviewDialog = screen.getByRole("dialog", {
+    name: en.admin.applications.delete,
+  });
+  expect(reviewDialog.getAttribute("data-tone")).toBe("warning");
+  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+    name: en.common.delete,
+  });
+  expect(confirm.disabled).toBe(true);
+  act(() => {
+    now += 3_000;
+    fireEvent.focus(window);
+  });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(within(reviewDialog).getByRole("textbox"), {
+    target: { value: "Duplicate test application" },
+  });
+  expect(confirm.disabled).toBe(false);
+  mocks.deleteApp.mockResolvedValue({ ok: true });
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(mocks.deleteApp).toHaveBeenCalledWith({
+      id: "candidate",
+      reason: "Duplicate test application",
+    }),
+  );
+  vi.restoreAllMocks();
 });

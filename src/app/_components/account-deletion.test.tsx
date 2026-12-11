@@ -12,6 +12,15 @@ import { useState } from "react";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../messages/en.json";
 import { AccountDeletion } from "./account-deletion";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+
+let perfNow = 1_000;
+const advanceDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 const state = vi.hoisted(() => ({
   data: undefined as
@@ -33,6 +42,7 @@ const state = vi.hoisted(() => ({
         userId: string;
         fingerprint: string;
         confirmPassword: string;
+        reason?: string;
       }) => void
     >(),
   close: vi.fn(),
@@ -48,6 +58,7 @@ const state = vi.hoisted(() => ({
             userId: string;
             fingerprint: string;
             confirmPassword: string;
+            reason?: string;
           },
         ) => Promise<void>;
         onError: (error: { message: string; data?: { code: string } }) => void;
@@ -133,12 +144,22 @@ const password = () =>
   screen.getByLabelText<HTMLInputElement>(
     messages.admin.users.confirm.passwordLabel,
   );
+const reasonInput = () =>
+  screen.getByLabelText<HTMLTextAreaElement>(
+    new RegExp(`^${messages.actionReview.reasonLabel}`),
+  );
 const submit = () => {
   fireEvent.change(password(), { target: { value: "synthetic password" } });
+  fireEvent.change(reasonInput(), {
+    target: { value: "Duplicate account cleanup" },
+  });
+  advanceDelay();
   fireEvent.submit(password().closest("form")!);
 };
 beforeEach(() => {
   vi.clearAllMocks();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   state.data = preview();
   state.error = null;
   state.fetching = false;
@@ -148,7 +169,10 @@ beforeEach(() => {
     error: state.error,
   }));
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 it("shows retained essential scheduling evidence and blocks deletion with the scheduling-history explanation", () => {
   state.data = {
@@ -224,6 +248,10 @@ it("admits one same-turn submission and guards cancel/reload before pending rend
   open();
   const cancel = screen.getByRole("button", { name: "Cancel" });
   fireEvent.change(password(), { target: { value: "synthetic password" } });
+  fireEvent.change(reasonInput(), {
+    target: { value: "Duplicate account cleanup" },
+  });
+  advanceDelay();
   const form = password().closest("form")!;
   act(() => {
     fireEvent.submit(form);
@@ -234,6 +262,7 @@ it("admits one same-turn submission and guards cancel/reload before pending rend
     userId: "login",
     fingerprint: "reviewed",
     confirmPassword: "synthetic password",
+    reason: "Duplicate account cleanup",
   });
   expect(state.close).not.toHaveBeenCalled();
   fireEvent(
@@ -289,6 +318,7 @@ it("requires explicit review reload after conflict and keeps cached consequences
     userId: "login",
     fingerprint: "new-review",
     confirmPassword: "synthetic password",
+    reason: "Duplicate account cleanup",
   });
 });
 
@@ -394,6 +424,7 @@ it("resets the target password and rejects the prior target's cached preview", (
     userId: "second",
     fingerprint: "drew-review",
     confirmPassword: "synthetic password",
+    reason: "Duplicate account cleanup",
   });
 });
 
@@ -435,6 +466,10 @@ it("does not attach a late reload to a reopened dialog for the same target", asy
   state.data = { ...preview(), fingerprint: "reopened" };
   open();
   fireEvent.change(password(), { target: { value: "New opening confirmation" } });
+  fireEvent.change(reasonInput(), {
+    target: { value: "Duplicate account cleanup" },
+  });
+  advanceDelay();
   await act(async () => { resolveRead({ data: { ...preview(), fingerprint: "late" }, error: null }); });
   expect(password().value).toBe("New opening confirmation");
   fireEvent.submit(password().closest("form")!);
@@ -442,6 +477,7 @@ it("does not attach a late reload to a reopened dialog for the same target", asy
     userId: "login",
     fingerprint: "reopened",
     confirmPassword: "New opening confirmation",
+    reason: "Duplicate account cleanup",
   });
 });
 
@@ -493,6 +529,7 @@ it("keeps the list-owned deletion lease and original receipt across a forced pen
     userId: "second",
     fingerprint: "drew-review",
     confirmPassword: "synthetic password",
+    reason: "Duplicate account cleanup",
   });
   act(() => { originalCallbacks.onSettled(); });
   expect(password().matches(":disabled")).toBe(true);

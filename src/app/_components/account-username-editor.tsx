@@ -5,6 +5,7 @@ import { InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
 import { ProfileEditSection } from "./profile-edit-section";
+import { FieldRequirement } from "./field-requirement";
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -30,7 +31,9 @@ export function AccountUsernameEditor({
   const t = useTranslations("accountProfile");
   const common = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
+  const actionReview = useTranslations("actionReview");
   const [username, setUsername] = useState(initial ?? "");
+  const [reason, setReason] = useState("");
   const [saved, setSaved] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -82,6 +85,7 @@ export function AccountUsernameEditor({
       if (latest?.profileVersion == null) throw new Error(common("loadFailed"));
       // Only this section adopts its fresh snapshot; sibling drafts are independent.
       setUsername(latest.username ?? "");
+      if (afterSave) setReason("");
       setExpectedProfileVersion(latest.profileVersion);
       setRefreshFailed(false);
       setNeedsRefresh(false);
@@ -99,10 +103,11 @@ export function AccountUsernameEditor({
       setReloading(false);
     }
   };
+  const trimmedReason = reason.trim();
   return (
     <form
       ref={formRef}
-      className="mt-5 space-y-3 border-t border-slate-200 pt-4"
+      className="warning-surface mt-5 space-y-3 rounded-lg border p-4"
       onChangeCapture={() => {
         if (!committed.current) setSaved(false);
       }}
@@ -112,11 +117,18 @@ export function AccountUsernameEditor({
           busy ||
           submitting.current ||
           reloadPending.current ||
-          committed.current
+          committed.current ||
+          !username.trim() ||
+          !trimmedReason
         )
           return;
         submitting.current = true;
-        save.mutate({ userId, username, expectedProfileVersion });
+        save.mutate({
+          userId,
+          username,
+          expectedProfileVersion,
+          reason: trimmedReason,
+        });
       }}
     >
       <ProfileEditSection
@@ -136,7 +148,10 @@ export function AccountUsernameEditor({
           });
         }}
         actions={
-          <Button type="submit" disabled={controlsBusy || !username.trim()}>
+          <Button
+            type="submit"
+            disabled={controlsBusy || !username.trim() || !trimmedReason}
+          >
             {canApply ? t("saveUsername") : approvals("requestAdmin")}
           </Button>
         }
@@ -155,6 +170,21 @@ export function AccountUsernameEditor({
             autoCorrect="off"
           />
           <span className="muted text-xs">{t("usernameHelp")}</span>
+        </label>
+        <label className="block">
+          <span className="label">
+            {actionReview("reasonLabel")}
+            <FieldRequirement state="required" />
+          </span>
+          <textarea
+            className="textarea w-full"
+            rows={2}
+            required
+            maxLength={500}
+            placeholder={actionReview("reasonPlaceholder")}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
         </label>
         {save.error?.data?.approvalId && <InlineNotice tone="warning" announcement="status">{approvals("queuedBody")}</InlineNotice>}
         {save.error && !save.error.data?.approvalId && (

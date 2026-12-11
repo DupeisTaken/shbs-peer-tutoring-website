@@ -10,6 +10,9 @@ import { InlineNotice } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { participantNameLabel } from "./participant-name";
+import { FieldRequirement } from "./field-requirement";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 type Preview = RouterOutputs["admin"]["previewDeleteUser"];
 type Target = { id: string; name: string };
@@ -120,15 +123,21 @@ function AccountDeletionReview({
   onAccepted: (target: Target) => Promise<void>;
 }) {
   const t = useTranslations("accountDeletion");
+  const actionReview = useTranslations("actionReview");
   const common = useTranslations();
   const formId = useId();
   const passwordId = useId();
+  const reasonId = useId();
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   const releaseAdmission = useRef<(() => void) | null>(null);
   const passwordInput = useRef<HTMLInputElement>(null);
   const initialFocus = useRef(true);
   const focusMoved = useRef(false);
   const [snapshot, setSnapshot] = useState<Preview | null>(null);
   const [password, setPassword] = useState("");
+  const [reason, setReason] = useState("");
+  const trimmedReason = reason.trim();
+  const reasonValid = trimmedReason.length >= 5;
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
@@ -196,6 +205,7 @@ function AccountDeletionReview({
         ),
       };
       setPassword("");
+      setReason("");
       await onAccepted(done);
     },
     onError: (failure) => {
@@ -253,6 +263,12 @@ function AccountDeletionReview({
           tone="warning"
           footer={
             <>
+              {!saved && !denied && !accessDenied && (
+                <ReviewCountdown
+                  id={delay.descriptionId}
+                  remaining={delay.remaining}
+                />
+              )}
               <Button
                 onClick={() => {
                   if (!isAdmitted() && !pending) onClose();
@@ -266,7 +282,15 @@ function AccountDeletionReview({
                   type="submit"
                   form={formId}
                   disabled={
-                    pending || !fresh || !!review?.blockers.length || !password
+                    pending ||
+                    !fresh ||
+                    !!review?.blockers.length ||
+                    !password ||
+                    !reasonValid ||
+                    delay.remaining > 0
+                  }
+                  aria-describedby={
+                    delay.remaining > 0 ? delay.descriptionId : undefined
                   }
                 >
                   {pending
@@ -391,7 +415,9 @@ function AccountDeletionReview({
                         !fresh ||
                         !review ||
                         review.blockers.length ||
-                        !password
+                        !password ||
+                        !reasonValid ||
+                        !delay.ready()
                       )
                         return;
                       const release = acquireAdmission();
@@ -402,30 +428,50 @@ function AccountDeletionReview({
                         userId: review.target.id,
                         fingerprint: review.fingerprint,
                         confirmPassword: password,
+                        reason: trimmedReason,
                       });
                     }}
                   >
                     <fieldset
                       disabled={pending || !fresh || !!review.blockers.length}
-                      className="space-y-2"
+                      className="space-y-3"
                     >
-                      <label className="label" htmlFor={passwordId}>
-                        {common("admin.users.confirm.passwordLabel")}
-                      </label>
-                      <input
-                        id={passwordId}
-                        type="password"
-                        required
-                        data-dialog-autofocus
-                        autoComplete="current-password"
-                        ref={passwordInput}
-                        placeholder={common(
-                          "admin.users.confirm.passwordPlaceholder",
-                        )}
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                        className="input w-full"
-                      />
+                      <div className="space-y-1">
+                        <label className="label" htmlFor={passwordId}>
+                          {common("admin.users.confirm.passwordLabel")}
+                        </label>
+                        <input
+                          id={passwordId}
+                          type="password"
+                          required
+                          data-dialog-autofocus
+                          autoComplete="current-password"
+                          ref={passwordInput}
+                          placeholder={common(
+                            "admin.users.confirm.passwordPlaceholder",
+                          )}
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          className="input w-full"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="label" htmlFor={reasonId}>
+                          {actionReview("reasonLabel")}
+                          <FieldRequirement state="required" />
+                        </label>
+                        <textarea
+                          id={reasonId}
+                          required
+                          minLength={5}
+                          maxLength={500}
+                          rows={2}
+                          placeholder={actionReview("reasonPlaceholder")}
+                          value={reason}
+                          onChange={(event) => setReason(event.target.value)}
+                          className="textarea w-full"
+                        />
+                      </div>
                     </fieldset>
                     {error && (
                       <p role="alert" className="mt-2 text-sm text-red-700">

@@ -27,7 +27,17 @@ import { TuteeEditor } from "./tutee-editor";
 import { MembershipEditor } from "./membership-editor";
 import { SchoolDeparturePanel } from "./school-departure";
 import { ProfileDialog } from "./profile-dialog";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import type { AccountMembership } from "~/lib/account-membership";
+
+let perfNow = 1_000;
+let perfNowSpy: { mockRestore: () => void } | undefined;
+const advanceReviewDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 type Operation =
   | "accountProfile"
@@ -284,6 +294,8 @@ const failureText = "Independent write failed";
 let client: QueryClient;
 beforeEach(() => {
   vi.resetAllMocks();
+  perfNow = 1_000;
+  perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   mock.version = 7;
   mock.departureRevision = 2;
   mock.role = "HEAD";
@@ -309,6 +321,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  perfNowSpy?.mockRestore();
 });
 type Locale = "en" | "zh";
 type Kind = "account" | "tutor" | "tutee" | "self";
@@ -449,15 +462,22 @@ async function prepare(
     const field = screen.getByRole<HTMLInputElement>("textbox", {
       name: labels.accountProfile.username,
     });
+    const form = field.closest("form")!;
     fireEvent.change(field, { target: { value: "retainedhandle" } });
-    return { field, element: field.closest("form")!, kind: "submit" };
+    fireEvent.change(
+      within(form).getByRole("textbox", {
+        name: new RegExp(`^${labels.actionReview.reasonLabel}`),
+      }),
+      { target: { value: "Approved handle update" } },
+    );
+    return { field, element: form, kind: "submit" };
   }
   if (operation === "academic") {
     fireEvent.click(
       screen.getByRole("button", { name: labels.academics.edit }),
     );
     const field = screen.getByLabelText<HTMLTextAreaElement>(
-      labels.academics.reason,
+      new RegExp(`^${labels.academics.reason}`),
     );
     fireEvent.change(field, {
       target: { value: "Independent academic reason" },
@@ -500,6 +520,7 @@ async function prepare(
             : labels.schoolDeparture.request,
       }),
     );
+    advanceReviewDelay();
     return {
       field,
       element: screen.getByRole("button", {

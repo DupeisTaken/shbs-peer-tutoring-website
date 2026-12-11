@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import {
   QueryClientProvider,
@@ -17,6 +18,7 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { createQueryClient } from "~/trpc/query-client";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { PatrolCorrections } from "./patrol-corrections";
 
 type PatrolRow = {
@@ -141,7 +143,38 @@ function renderPatrols(locale: "en" | "zh" = "en") {
   );
 }
 
+let clockNow = 0;
+
+function acknowledgePatrolRisk() {
+  const gate = screen.getByRole("dialog");
+  fireEvent.click(within(gate).getByRole("checkbox"));
+  fireEvent.click(
+    within(gate).getByRole("button", {
+      name: en.admin.creationRisk.continue,
+    }),
+  );
+}
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
   queryClient = createQueryClient();
   const defaults = queryClient.getDefaultOptions();
   queryClient.setDefaultOptions({
@@ -204,6 +237,7 @@ it("shows named read-only Retry for initial patrols and rooms failures instead o
   const details = document.querySelector("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
+  acknowledgePatrolRisk();
   await waitFor(() =>
     expect(
       screen.getByText(
@@ -250,6 +284,7 @@ it("preserves unsaved correction drafts and original expectedUpdatedAt across ba
   const details = document.querySelector("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
+  acknowledgePatrolRisk();
   await waitFor(() =>
     expect(screen.getByLabelText(en.corrections.reason)).toBeTruthy(),
   );
@@ -295,6 +330,7 @@ it("preserves unsaved correction drafts and original expectedUpdatedAt across ba
   state.mutateAsync.mockRejectedValueOnce(
     new Error("Patrol changed. Reload before correcting it."),
   );
+  finishReviewDelay();
   await act(async () => {
     fireEvent.submit(document.querySelector("form")!);
   });
@@ -336,6 +372,7 @@ it("locks accepted save when post-save synchronization fails and recovers via re
   const details = document.querySelector("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
+  acknowledgePatrolRisk();
   await waitFor(() =>
     expect(screen.getByLabelText(en.corrections.reason)).toBeTruthy(),
   );
@@ -347,6 +384,7 @@ it("locks accepted save when post-save synchronization fails and recovers via re
   // Save succeeds, then patrolById sync fails.
   state.mutateAsync.mockResolvedValueOnce({ ok: true });
   state.patrolByIdFn.mockRejectedValueOnce(new Error("Sync network error"));
+  finishReviewDelay();
   await act(async () => {
     fireEvent.submit(document.querySelector("form")!);
   });
@@ -390,6 +428,7 @@ it("shows distinct queued notice for Coordinator submissions without marking sav
   const details = document.querySelector("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
+  acknowledgePatrolRisk();
   await waitFor(() =>
     expect(screen.getByLabelText(en.corrections.reason)).toBeTruthy(),
   );
@@ -400,6 +439,7 @@ it("shows distinct queued notice for Coordinator submissions without marking sav
   state.mutateAsync.mockRejectedValueOnce(
     Object.assign(new Error("Queued"), { data: { approvalId: "appr-123" } }),
   );
+  finishReviewDelay();
   await act(async () => {
     fireEvent.submit(document.querySelector("form")!);
   });
