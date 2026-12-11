@@ -52,10 +52,11 @@ function fixture(t, options = {}) {
     `BACKUP_RCLONE_REMOTE='${options.uploads?.includes("rclone") ? "fixture:daily" : ""}'`,
     `BACKUP_S3_URI='${options.uploads?.includes("aws") ? "s3://fixture/daily/" : ""}'`,
     `BACKUP_SCP_DEST='${options.uploads?.includes("scp") ? "fixture@invalid.example:/daily/" : ""}'`,
+    ...(options.heartbeatUrl !== undefined ? [`BACKUP_HEARTBEAT_URL='${options.heartbeatUrl}'`] : []),
     "",
   ].join("\n"));
   const stubs = {};
-  for (const command of ["bash", "dirname", "mkdir", "rm", "rmdir", "awk", "find"]) {
+  for (const command of ["bash", "dirname", "mkdir", "rm", "rmdir", "awk", "find", "mv", "wc"]) {
     stubs[command] = `#!/bin/bash\nexec /usr/bin/${command} "$@"\n`;
   }
   stubs.timeout = `#!/bin/bash
@@ -65,9 +66,29 @@ shift 2
 exec "$@"
 `;
   stubs.date = `#!/bin/bash
-[[ $# = 1 && "$1" = +%Y%m%d-%H%M%S ]] || exit 90
-printf '${timestamp}\\n'
+if [[ $# = 1 && "$1" = +%Y%m%d-%H%M%S ]]; then
+  printf '${timestamp}\\n'
+elif [[ $# = 1 && "$1" = +%s ]]; then
+  base="\${STUB_EPOCH:-1793674800}"
+  tick=0
+  if [[ -f date.tick ]]; then
+    read -r tick < date.tick || tick=0
+  fi
+  printf '%s\\n' "$(( base + tick * 5 ))"
+  printf '%s\\n' "$(( tick + 1 ))" > date.tick
+else
+  exit 90
+fi
 `;
+  if (options.missingTool !== "curl") {
+    stubs.curl = `#!/bin/bash
+[[ $# = 5 && "$1" = -fsS && "$2" = --max-time && "$3" = 10 && "$4" = -- ]] || exit 93
+printf '%s\\n' "$5" >> heartbeat.log
+if [[ "$SCENARIO" = heartbeat-fail ]]; then
+  exit 28
+fi
+`;
+  }
   stubs.mktemp = `#!/bin/bash
 [[ $# = 1 && "$1" = */.backup.lock/dump.partial.XXXXXXXXXX ]] || exit 91
 if [[ "$SCENARIO" = collision ]]; then
@@ -149,7 +170,7 @@ printf '${tool}\\n' >> calls.log
     chmodSync(file, 0o755);
   }
   const args = ["--noprofile", "--norc", "-c", 'export PATH="$PWD/bin"; exec "$BASH" ./scripts/backup.sh'];
-  function settings(scenario) {
+  function settings(scenario, extraEnv = {}) {
     return {
       cwd: directory,
       env: {
@@ -159,12 +180,13 @@ printf '${tool}\\n' >> calls.log
         SCENARIO: scenario,
         DOCKER_HOST: "ssh://never-contact.invalid.example",
         DOCKER_CONTEXT: "never-contact",
+        ...extraEnv,
       },
       timeout: 15_000,
     };
   }
-  function run(scenario = "normal") {
-    const result = spawnSync(bash, args, { ...settings(scenario), encoding: "utf8" });
+  function run(scenario = "normal", extraEnv = {}) {
+    const result = spawnSync(bash, args, { ...settings(scenario, extraEnv), encoding: "utf8" });
     assert.ifError(result.error);
     return result;
   }
@@ -195,6 +217,21 @@ printf '${tool}\\n' >> calls.log
     calls: () => existsSync(path.join(directory, "calls.log"))
       ? readFileSync(path.join(directory, "calls.log"), "utf8").trim().split(/\r?\n/)
       : [],
+    heartbeats: () => existsSync(path.join(directory, "heartbeat.log"))
+      ? readFileSync(path.join(directory, "heartbeat.log"), "utf8").trim().split(/\r?\n/).filter(Boolean)
+      : [],
+    statusProm: () => {
+      const statusPath = path.join(backup, ".backup-status.prom");
+      assert.ok(existsSync(statusPath), "Expected .backup-status.prom to exist");
+      const raw = readFileSync(statusPath, "utf8");
+      const metrics = {};
+      for (const line of raw.split(/\r?\n/)) {
+        if (!line || line.startsWith("#")) continue;
+        const [name, value] = line.trim().split(/\s+/);
+        metrics[name] = Number(value);
+      }
+      return { raw, metrics, path: statusPath };
+    },
   };
 }
 
@@ -475,3 +512,129 @@ test("parses .env without executing shell commands, normalizes S3 URI without tr
   ]);
   assertClean(f);
 });
+
+test("sends heartbeat /start and success pings and writes atomic .backup-status.prom", (t) => {
+  const f = fixture(t, { heartbeatUrl: "https://hc-ping.invalid/fixture-uuid/" });
+  const result = f.run("normal", { STUB_EPOCH: "1793674800" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(f.heartbeats(), [
+    "https://hc-ping.invalid/fixture-uuid/start",
+    "https://hc-ping.invalid/fixture-uuid",
+  ]);
+  const { metrics, path: statusPath } = f.statusProm();
+  const publishedSize = statSync(path.join(f.backup, f.files()[0])).size;
+  assert.equal(metrics.shbs_backup_last_attempt_timestamp_seconds, 1793674805);
+  assert.equal(metrics.shbs_backup_last_success_timestamp_seconds, 1793674805);
+  assert.equal(metrics.shbs_backup_last_exit_code, 0);
+  assert.equal(metrics.shbs_backup_lock_blocked, 0);
+  assert.equal(metrics.shbs_backup_size_bytes, publishedSize);
+  assert.equal(metrics.shbs_backup_duration_seconds, 5);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(statusPath).mode & 0o777, 0o600);
+  }
+  assert.equal(
+    readdirSync(f.backup).some((name) => name.startsWith(".backup-status.prom.tmp.")),
+    false,
+  );
+  assertClean(f);
+});
+
+test("sends heartbeat /fail on dump failure and preserves prior last_success timestamp", (t) => {
+  const f = fixture(t, { heartbeatUrl: "https://hc-ping.invalid/fixture-uuid" });
+  const first = f.run("normal", { STUB_EPOCH: "1793670000" });
+  assert.equal(first.status, 0, first.stderr);
+  const priorSuccess = f.statusProm().metrics.shbs_backup_last_success_timestamp_seconds;
+  assert.ok(priorSuccess > 0);
+
+  const failed = f.run("dump-fail", { STUB_EPOCH: "1793680000" });
+  assert.notEqual(failed.status, 0);
+  assert.deepEqual(f.heartbeats(), [
+    "https://hc-ping.invalid/fixture-uuid/start",
+    "https://hc-ping.invalid/fixture-uuid",
+    "https://hc-ping.invalid/fixture-uuid/start",
+    "https://hc-ping.invalid/fixture-uuid/fail",
+  ]);
+  const { metrics } = f.statusProm();
+  assert.equal(metrics.shbs_backup_last_success_timestamp_seconds, priorSuccess);
+  assert.ok(metrics.shbs_backup_last_attempt_timestamp_seconds > priorSuccess);
+  assert.notEqual(metrics.shbs_backup_last_exit_code, 0);
+  assert.equal(metrics.shbs_backup_lock_blocked, 0);
+  assert.equal(metrics.shbs_backup_size_bytes, 0);
+  assertClean(f);
+});
+
+test("sends heartbeat /fail on upload failure while preserving prior last_success and recording local archive size", (t) => {
+  const f = fixture(t, { uploads: ["aws"], heartbeatUrl: "https://hc-ping.invalid/fixture-uuid" });
+  const first = f.run("normal", { STUB_EPOCH: "1793670000" });
+  assert.equal(first.status, 0, first.stderr);
+  const priorSuccess = f.statusProm().metrics.shbs_backup_last_success_timestamp_seconds;
+
+  const failed = f.run("aws-fail", { STUB_EPOCH: "1793680000" });
+  assert.notEqual(failed.status, 0);
+  assert.deepEqual(f.heartbeats().slice(-2), [
+    "https://hc-ping.invalid/fixture-uuid/start",
+    "https://hc-ping.invalid/fixture-uuid/fail",
+  ]);
+  const { metrics } = f.statusProm();
+  assert.equal(metrics.shbs_backup_last_success_timestamp_seconds, priorSuccess);
+  assert.notEqual(metrics.shbs_backup_last_exit_code, 0);
+  assert.equal(metrics.shbs_backup_lock_blocked, 0);
+  assert.ok(metrics.shbs_backup_size_bytes > 0);
+  assertClean(f);
+});
+
+test("sends heartbeat /fail and records lock_blocked=1 on stale .backup.lock without removing the lock", (t) => {
+  const f = fixture(t, { heartbeatUrl: "https://hc-ping.invalid/fixture-uuid" });
+  const first = f.run("normal", { STUB_EPOCH: "1793670000" });
+  assert.equal(first.status, 0, first.stderr);
+  const priorSuccess = f.statusProm().metrics.shbs_backup_last_success_timestamp_seconds;
+
+  const lockDir = path.join(f.backup, ".backup.lock");
+  mkdirSync(lockDir);
+  const evidenceFile = path.join(lockDir, "dump.partial.STALE12345");
+  writeFileSync(evidenceFile, "partial-evidence");
+
+  const blocked = f.run("normal", { STUB_EPOCH: "1793680000" });
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /Backup lock exists or cannot be created/);
+  assert.ok(existsSync(lockDir), ".backup.lock must not be removed");
+  assert.equal(readFileSync(evidenceFile, "utf8"), "partial-evidence");
+  assert.deepEqual(f.heartbeats().slice(-1), [
+    "https://hc-ping.invalid/fixture-uuid/fail",
+  ]);
+  const { metrics } = f.statusProm();
+  assert.equal(metrics.shbs_backup_last_success_timestamp_seconds, priorSuccess);
+  assert.equal(metrics.shbs_backup_last_exit_code, 1);
+  assert.equal(metrics.shbs_backup_lock_blocked, 1);
+  assert.equal(metrics.shbs_backup_size_bytes, 0);
+});
+
+test("heartbeat network failures and missing curl warn to stderr without failing a valid backup", (t) => {
+  const fNet = fixture(t, { heartbeatUrl: "https://hc-ping.invalid/fixture-uuid" });
+  const netRes = fNet.run("heartbeat-fail");
+  assert.equal(netRes.status, 0, netRes.stderr);
+  assert.match(netRes.stderr, /Warning: heartbeat ping/);
+  assert.equal(fNet.files().length, 1);
+  assert.equal(fNet.statusProm().metrics.shbs_backup_last_exit_code, 0);
+  assertClean(fNet);
+
+  const fNoCurl = fixture(t, { heartbeatUrl: "https://hc-ping.invalid/fixture-uuid", missingTool: "curl" });
+  const noCurlRes = fNoCurl.run();
+  assert.equal(noCurlRes.status, 0, noCurlRes.stderr);
+  assert.match(noCurlRes.stderr, /curl is not installed; skipping heartbeat/);
+  assert.equal(fNoCurl.files().length, 1);
+  assert.equal(fNoCurl.statusProm().metrics.shbs_backup_last_exit_code, 0);
+  assertClean(fNoCurl);
+});
+
+for (const badUrl of ["ftp://hc-ping.invalid/x", "https://hc-ping.invalid/a b", "not-a-url"]) {
+  test(`rejects invalid BACKUP_HEARTBEAT_URL ${JSON.stringify(badUrl)} before dumping`, (t) => {
+    const f = fixture(t, { heartbeatUrl: badUrl });
+    const result = f.run();
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /BACKUP_HEARTBEAT_URL must start with http:\/\/ or https:\/\//);
+    assert.deepEqual(f.calls(), []);
+    assert.deepEqual(f.files(), []);
+    assertClean(f);
+  });
+}

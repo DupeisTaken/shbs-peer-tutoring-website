@@ -49,7 +49,7 @@ test("typed lint has a bounded step-only heap without weakening the full check",
   );
   assert.equal(
     packageJson.scripts.check,
-    "next typegen && eslint . --max-warnings=0 && tsc --noEmit",
+    "next typegen && eslint . --max-warnings=0 --cache --cache-location .eslintcache && tsc --noEmit",
   );
   assert.equal(workflow.env?.NODE_OPTIONS, undefined);
   for (const [name, job] of Object.entries(workflow.jobs)) {
@@ -647,17 +647,52 @@ test("unmeasured specs are distributed reproducibly when discovery order changes
 });
 
 test("the required image build reads cache without optional export or ignored verification failures", () => {
+  const repoStep = image.steps.find((step) => step.id === "repo");
   const build = image.steps.find((step) => step.id === "build");
+  const trivy = image.steps.find(
+    (step) =>
+      step.uses ===
+      "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25",
+  );
   const smoke = image.steps.find(
     (step) => step.run === "bash scripts/smoke-image.sh shbs-smoke:local",
   );
-  assert.equal(build.with["cache-from"], "type=gha");
+  assert.ok(repoStep, "image job must normalize repository name to lowercase");
+  assert.ok(image.steps.indexOf(repoStep) < image.steps.indexOf(build));
+  assert.equal(repoStep.env?.GITHUB_REPOSITORY, "${{ github.repository }}");
+  assert.match(repoStep.run, /tr '\[:upper:\]' '\[:lower:\]'/);
+  const cacheFromRaw = String(build.with["cache-from"] ?? "");
+  assert.doesNotMatch(
+    cacheFromRaw,
+    /\$\{\{\s*github\.repository\s*\}\}/,
+    "cache-from must use a normalized lowercase repository name, never raw github.repository",
+  );
+  const cacheFromLines = cacheFromRaw
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  assert.deepEqual(cacheFromLines, [
+    "type=registry,ref=ghcr.io/${{ steps.repo.outputs.lower }}:buildcache",
+    "type=gha",
+  ]);
   assert.equal(
     build.with["cache-to"],
     undefined,
     "cache backend timeouts do not bound the full preparation/upload phase",
   );
   assert.equal(build.if, undefined);
+  assert.ok(trivy, "image job must scan the built image with Trivy");
+  assert.ok(image.steps.indexOf(trivy) > image.steps.indexOf(build));
+  assert.equal(trivy.if, undefined);
+  assert.deepEqual(trivy.with, {
+    "image-ref": "shbs-smoke:local",
+    format: "table",
+    "exit-code": "1",
+    "ignore-unfixed": true,
+    "vuln-type": "os",
+    severity: "CRITICAL,HIGH",
+  });
   assert.equal(smoke.if, undefined);
   assert.equal(image["continue-on-error"], undefined);
   for (const step of image.steps) {
@@ -672,9 +707,17 @@ test("the required image build reads cache without optional export or ignored ve
 test("publishing receives only the smoke-tested artifact and cannot bypass the gate", () => {
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.deepEqual(publish.needs, ["verify", "image"]);
-  assert.equal(publish.permissions.packages, "write");
-  for (const job of [checks, tests, image, verify])
+  assert.deepEqual(publish.permissions, {
+    contents: "read",
+    packages: "write",
+    attestations: "write",
+    "id-token": "write",
+  });
+  for (const job of [checks, tests, image, verify]) {
     assert.equal(job.permissions?.packages, undefined);
+    assert.equal(job.permissions?.attestations, undefined);
+    assert.equal(job.permissions?.["id-token"], undefined);
+  }
   assert.equal(
     workflow.concurrency["cancel-in-progress"],
     "${{ github.ref != 'refs/heads/main' }}",
@@ -745,6 +788,112 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
     1,
   );
   assert.ok(!steps.some((step) => step.run === "npm run build"));
+
+  // Publish must attest SLSA provenance for the exact pushed digest and warm the GHCR cache non-blockingly.
+  const promoteIndex = publish.steps.indexOf(promote);
+  const digestStep = publish.steps.find((step) => step.id === "published-digest");
+  const attestStep = publish.steps.find(
+    (step) =>
+      step.uses ===
+      "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8",
+  );
+  const warmUnpackStep = publish.steps.find(
+    (step) => step.run === "node scripts/unpack-help-assets.mjs",
+  );
+  const warmBuildxStep = publish.steps.find(
+    (step) =>
+      step.uses ===
+      "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
+  );
+  const warmCacheAuthStep = publish.steps.find(
+    (step) => step.name === "Expose cache authentication for cache warming",
+  );
+  const warmCacheStep = publish.steps.find(
+    (step) => step.name === "Warm GHCR BuildKit cache (main only)",
+  );
+  assert.ok(digestStep && publish.steps.indexOf(digestStep) > promoteIndex);
+  assert.match(digestStep.run, /docker inspect --format '\{\{index \.RepoDigests 0\}\}'/);
+  assert.ok(attestStep && publish.steps.indexOf(attestStep) > publish.steps.indexOf(digestStep));
+  assert.equal(
+    attestStep.with["subject-name"],
+    "${{ steps.published-digest.outputs.name }}",
+  );
+  assert.equal(
+    attestStep.with["subject-digest"],
+    "${{ steps.published-digest.outputs.digest }}",
+  );
+  assert.equal(attestStep.with["push-to-registry"], true);
+  assert.equal(attestStep["continue-on-error"], undefined);
+  assert.ok(warmUnpackStep && warmBuildxStep && warmCacheAuthStep && warmCacheStep);
+  assert.equal(warmUnpackStep.env?.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
+  assert.equal(warmUnpackStep["continue-on-error"], true);
+  assert.ok(
+    publish.steps.indexOf(warmUnpackStep) < publish.steps.indexOf(warmCacheStep),
+  );
+  assert.ok(
+    publish.steps.indexOf(warmCacheStep) > publish.steps.indexOf(warmBuildxStep),
+  );
+  assert.ok(
+    publish.steps.indexOf(warmCacheStep) > publish.steps.indexOf(warmCacheAuthStep),
+  );
+  assert.equal(warmBuildxStep["continue-on-error"], true);
+  assert.equal(warmCacheAuthStep["continue-on-error"], true);
+  assert.equal(warmCacheStep["continue-on-error"], true);
+  assert.match(warmCacheStep.run, /--cache-from type=gha/);
+  assert.match(warmCacheStep.run, /--target runtime-files/);
+  assert.match(warmCacheStep.run, /:buildcache,mode=max/);
+});
+
+test("checks caches ESLint/TS metadata, lints SQL migrations, and dependabot covers CI ecosystems", () => {
+  const cacheStep = checks.steps.find(
+    (step) =>
+      step.uses ===
+      "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+  );
+  const checkStep = checks.steps.find((step) => step.run === "npm run check");
+  assert.ok(cacheStep && checkStep);
+  assert.ok(checks.steps.indexOf(cacheStep) < checks.steps.indexOf(checkStep));
+  const cachedPaths = String(cacheStep.with?.path ?? "")
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim());
+  assert.deepEqual(cachedPaths, [".eslintcache", "tsconfig.tsbuildinfo"]);
+  assert.equal(
+    cacheStep.with?.key,
+    "${{ runner.os }}-lint-ts-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}",
+  );
+  assert.equal(cacheStep.with?.["restore-keys"], "${{ runner.os }}-lint-ts-");
+
+  const migrationStep = checks.steps.find(
+    (step) => step.name === "Lint new SQL migrations",
+  );
+  assert.ok(migrationStep);
+  assert.equal(
+    migrationStep.run,
+    'node scripts/check-migrations.mjs --base-ref "$MIGRATION_BASE_REF"',
+  );
+  assert.deepEqual(migrationStep.env, {
+    MIGRATION_BASE_REF: "${{ github.event.pull_request.base.sha }}",
+  });
+  assert.equal(migrationStep.if, undefined);
+  assert.equal(migrationStep["continue-on-error"], undefined);
+
+  const dependabot = yaml.load(
+    readFileSync(path.join(root, ".github/dependabot.yml"), "utf8"),
+  );
+  assert.equal(dependabot.version, 2);
+  assert.deepEqual(
+    dependabot.updates.map((entry) => entry["package-ecosystem"]).sort(),
+    ["docker", "github-actions", "npm"],
+  );
+  for (const entry of dependabot.updates) {
+    assert.equal(entry.schedule?.interval, "weekly");
+    assert.equal(entry["open-pull-requests-limit"], 5);
+    assert.ok(
+      entry.groups && Object.keys(entry.groups).length > 0,
+      `${entry["package-ecosystem"]} updates must be grouped`,
+    );
+  }
 });
 
 test("publish runs on main when transitive recovery-rehearsal is skipped and fails closed otherwise", () => {

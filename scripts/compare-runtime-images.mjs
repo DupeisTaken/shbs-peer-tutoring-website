@@ -45,12 +45,18 @@ export function needsStorageComparison(files) {
 export function pinBase(source, digest) {
   source = source.replaceAll("\r\n", "\n");
   assert.match(digest, /^sha256:[a-f0-9]{64}$/);
-  const matches = source.match(
-    /^FROM node:22-alpine AS (deps|build|runner)$/gm,
-  );
-  assert.equal(
-    matches?.length,
-    3,
+  const nodeBases = [...source.matchAll(/^FROM node:22-alpine\b(.*)$/gm)];
+  const stages = nodeBases.map((match) => {
+    const stageMatch = /^\s+AS\s+(\S+)\s*$/.exec(match[1]);
+    assert.ok(
+      stageMatch,
+      "Review changed Node base/stages before comparing layouts",
+    );
+    return stageMatch[1];
+  });
+  const layout = stages.join(",");
+  assert.ok(
+    layout === "deps,build,runner" || layout === "base,runner",
     "Review changed Node base/stages before comparing layouts",
   );
   return source.replace(
@@ -61,18 +67,22 @@ export function pinBase(source, digest) {
 
 export function withAppProbe(source) {
   source = source.replaceAll("\r\n", "\n");
+  const buildPattern = /^RUN (?:--mount=type=cache,\S+ )?npm run build$/gm;
   assert.equal(
-    source.match(/^RUN npm run build$/gm)?.length,
+    source.match(buildPattern)?.length,
     1,
     "Expected one common Next build",
   );
   // Only final-stage copies/assembly repeat. The expensive Next build stays a
   // shared cached step, avoiding independently generated BUILD_ID differences.
   return source.replace(
-    /^RUN npm run build$/m,
-    "RUN npm run build\nRUN printf '\\n// controlled-image-storage-probe\\n' >> /app/.next/standalone/server.js",
+    /^RUN (?:--mount=type=cache,\S+ )?npm run build$/m,
+    "$&\nRUN printf '\\n// controlled-image-storage-probe\\n' >> /app/.next/standalone/server.js",
   );
 }
+
+const AUTOMATED_OPERATOR_ASSEMBLY =
+  "RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --include-operator-cli /app";
 
 // A historical Dockerfile can omit newly required operator files. Compare its
 // layout with the current explicit payload, without masking runtime differences
@@ -91,18 +101,30 @@ export function withCommonOperatorPayload(baseline, candidate, requiredFiles) {
     assert.match(source.slice(end), /^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m,
       "Prepared operator payload must reach the final application layer");
     const files = new Set();
+    let automatedAssembly = false;
     for (const raw of source.slice(start, end).split("\n")) {
       const line = raw.trim();
+      if (line === AUTOMATED_OPERATOR_ASSEMBLY) {
+        automatedAssembly = true;
+        continue;
+      }
       if (!/^COPY\b/i.test(line)) continue;
-      if (line === "COPY --from=runtime-deps /app/node_modules /runtime-production/node_modules") continue;
+      if (/^COPY --from=(?:runtime-deps|prod-deps) \/app\/node_modules \/runtime-production\/node_modules$/.test(line)) continue;
       const match = /^COPY --from=build \/app\/(\S+) \/runtime-output\/app\/(\S+)\s*$/.exec(line);
       assert.ok(match, "Operator payload copies must name one exact file and destination");
       const [file, target] = match.slice(1);
-      assert.ok(/^(?:src|scripts|messages)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|mjs|json)$/.test(file),
+      assert.ok(/^(?:(?:package|tsconfig)\.json|(?:src|scripts|messages)\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|mjs|json))$/.test(file),
         "Operator payload must be a canonical source file");
       assert.equal(file, target, "Operator payload source and destination must match");
       assert.ok(!files.has(file), "Operator payload has a duplicate explicit file");
       files.add(file);
+    }
+    if (automatedAssembly) {
+      for (const file of requiredFiles) {
+        if (file.startsWith("generated/")) continue;
+        assert.ok(!files.has(file), "Operator payload has a duplicate explicit file");
+        files.add(file);
+      }
     }
     return { files, end };
   };

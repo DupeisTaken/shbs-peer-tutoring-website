@@ -25,11 +25,25 @@
 	request_body {
 		max_size 10MB
 	}
-	reverse_proxy app:3000 {
-		# Single public proxy: overwrite, never append a client-supplied identity.
-		header_up X-Signup-Client-IP {remote_host}
-		header_up X-Real-IP {remote_host}
-		header_up X-Forwarded-For {remote_host}
+	handle /api/internal {
+		respond 404
+	}
+	handle /api/internal/* {
+		respond 404
+	}
+	handle {
+		reverse_proxy app:3000 {
+			lb_try_duration 3s
+			lb_try_interval 250ms
+			fail_duration 10s
+			health_uri /api/trpc/health
+			health_interval 2s
+			health_timeout 2s
+			# Single public proxy: overwrite, never append a client-supplied identity.
+			header_up X-Signup-Client-IP {remote_host}
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 	# Optional redacted access log template: if enabling HTTP access logs, always strip
 	# capability query strings and sensitive token/calendar routes before persisting logs.

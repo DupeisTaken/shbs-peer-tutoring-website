@@ -44,6 +44,7 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+.eslintcache
 
 # idea files
 .idea
@@ -54,6 +55,7 @@ yarn-error.log*
 /outputs/
 /output/pdf/
 /backups/
+/.caddy-state/
 
 # Help screenshots and derived annotated images are baked in GitHub Actions runners
 # (or locally via `npm run help:capture`) rather than committed as binary blobs.

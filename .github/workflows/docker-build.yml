@@ -46,11 +46,23 @@ jobs:
         run: node scripts/ci-rehearsal-scope.mjs
       - name: Install dependencies
         run: npm ci
+      - name: Cache ESLint and TypeScript incremental metadata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .eslintcache
+            tsconfig.tsbuildinfo
+          key: ${{ runner.os }}-lint-ts-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}
+          restore-keys: ${{ runner.os }}-lint-ts-
       - name: Generate route types, lint and type-check
         # Typed ESLint exhausted 4 GiB; scope the verified 6 GiB heap to this check.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
         run: npm run check
+      - name: Lint new SQL migrations
+        env:
+          MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/check-migrations.mjs --base-ref "$MIGRATION_BASE_REF"
       - name: Check documentation
         run: npm run docs:check
       - name: Test CI gates and image promotion
@@ -181,6 +193,11 @@ jobs:
           tags: |
             type=raw,value=latest
             type=sha
+      - name: Normalize repository name
+        id: repo
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: printf 'lower=%s\n' "$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
       - name: Unpack baked help screenshots from latest release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -197,7 +214,18 @@ jobs:
           # Reuse existing cache, but never export it on the required build path.
           # GHA's backend timeout does not bound all preparation/blob uploads;
           # keep the remaining job budget for smoke checks and tested-image upload.
-          cache-from: type=gha
+          cache-from: |
+            type=registry,ref=ghcr.io/${{ steps.repo.outputs.lower }}:buildcache
+            type=gha
+      - name: Scan built image for fixable High/Critical OS CVEs
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: shbs-smoke:local
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os
+          severity: CRITICAL,HIGH
       # The branding assertions use jsdom. No host Prisma generation or build is
       # needed; the runtime image already contains its own generated client.
       - name: Install smoke-test dependencies
@@ -337,6 +365,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
+      id-token: write
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -363,3 +393,56 @@ jobs:
           IMAGE_ARCHIVE: ${{ runner.temp }}/verified-image/verified-image.tar
           EXPECTED_IMAGE_ID: ${{ needs.image.outputs.image-id }}
         run: node scripts/ci-publish.mjs
+      - name: Resolve published image digest
+        id: published-digest
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          repo="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          tag="ghcr.io/${repo}:sha-${GITHUB_SHA:0:7}"
+          repo_digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$tag")"
+          digest="${repo_digest#*@}"
+          if [ -z "$digest" ] || [ "$digest" = "$repo_digest" ]; then
+            echo "Failed to resolve published digest for $tag" >&2
+            exit 1
+          fi
+          printf 'name=ghcr.io/%s\n' "$repo" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest build provenance for published image
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.published-digest.outputs.name }}
+          subject-digest: ${{ steps.published-digest.outputs.digest }}
+          push-to-registry: true
+      - name: Unpack baked help screenshots for cache warming
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/unpack-help-assets.mjs
+      - name: Set up Docker builder for cache warming
+        continue-on-error: true
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Expose cache authentication for cache warming
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            if (process.env.ACTIONS_RUNTIME_TOKEN) {
+              core.setSecret(process.env.ACTIONS_RUNTIME_TOKEN);
+            }
+            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_URL', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
+              if (process.env[name]) core.exportVariable(name, process.env[name]);
+            }
+      - name: Warm GHCR BuildKit cache (main only)
+        continue-on-error: true
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          REPO="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          docker buildx build \
+            --cache-from "type=registry,ref=ghcr.io/${REPO}:buildcache" \
+            --cache-from type=gha \
+            --cache-to "type=registry,ref=ghcr.io/${REPO}:buildcache,mode=max" \
+            --target runtime-files \
+            .

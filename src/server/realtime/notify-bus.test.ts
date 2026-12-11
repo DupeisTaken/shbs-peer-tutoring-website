@@ -4,6 +4,7 @@ import { scopedDatabase } from "~/server/db-scope";
 import { notificationsForModelMutation } from "./model-channels";
 import {
   dispatchLocalNotify,
+  getPgListenerStatus,
   isPgListenerConnected,
   publishPgNotifications,
   resetNotifyBusForTest,
@@ -11,9 +12,16 @@ import {
   stopPgListener,
   subscribeNotifyChannel,
 } from "./notify-bus";
+import {
+  renderPrometheusMetrics,
+  resetObservabilityForTest,
+} from "~/server/observability/metrics";
 
 afterEach(() => {
   resetNotifyBusForTest();
+  resetObservabilityForTest();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe("realtime notify bus", () => {
@@ -150,5 +158,50 @@ describe("realtime notify bus", () => {
       unsubSchedule();
       unsubWorkers();
     }
+  });
+
+  it("records structured warnings and counters for subscriber errors and pg_notify publish errors without leaking secrets", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const unsub = subscribeNotifyChannel("shbs_workers", () => {
+      throw Object.assign(new Error("SENSITIVE_SUBSCRIBER_SECRET"), {
+        code: "ERR_SUB",
+      });
+    });
+    try {
+      dispatchLocalNotify("shbs_workers", "notifications");
+    } finally {
+      unsub();
+    }
+
+    expect(getPgListenerStatus().subscriberErrors).toBe(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0]![0]).toContain('"event":"subscriber_error"');
+    expect(warnSpy.mock.calls[0]![0]).not.toContain("SENSITIVE_SUBSCRIBER_SECRET");
+
+    // Exercise cross-process publish failure telemetry in non-test mode.
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+    const failingDb = {
+      $executeRawUnsafe: vi.fn().mockRejectedValueOnce(
+        Object.assign(
+          new Error("postgres://user:super-secret@db:5432/prod"),
+          { code: "57P01" },
+        ),
+      ),
+    };
+    await publishPgNotifications(failingDb, [
+      { channel: "shbs_workers", payload: "notifications" },
+    ]);
+
+    const status = getPgListenerStatus();
+    expect(status.publishErrors).toBe(1);
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy.mock.calls[1]![0]).toContain('"event":"publish_error"');
+    expect(warnSpy.mock.calls[1]![0]).not.toContain("super-secret");
+
+    const prom = renderPrometheusMetrics();
+    expect(prom).toContain('shbs_pg_notify_errors_total{kind="subscriber"} 1');
+    expect(prom).toContain('shbs_pg_notify_errors_total{kind="publish"} 1');
   });
 });

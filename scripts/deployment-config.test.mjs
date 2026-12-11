@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import yaml from "js-yaml";
-import { runtimeImports, runtimeCliGraph as inspectRuntimeCliGraph } from "./runtime-cli-graph.mjs";
+import { requiredOperatorFiles, runtimeImports, runtimeCliGraph as inspectRuntimeCliGraph } from "./runtime-cli-graph.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const bash = process.env.SHBS_TEST_BASH ?? "bash";
@@ -69,6 +69,12 @@ function runtimeSourceCopies(dockerfile = readFileSync(path.join(root, "Dockerfi
   // /app. A source written elsewhere or an omitted final COPY must fail closed.
   if (!/^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m.test(runner)) return direct;
   const prepared = dockerfile.split(/^FROM .+ AS runtime-files\s*$/m)[1]?.split(/^FROM /m)[0] ?? "";
+  if (/^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --include-operator-cli \/app\s*$/m.test(prepared)) {
+    for (const file of requiredOperatorFiles(root)) {
+      if (file.startsWith("generated/")) continue;
+      direct.push({ source: file, target: file });
+    }
+  }
   for (const line of prepared.split(/\r?\n/)) {
     const copy = /^COPY --from=build \/app\/(\S+) \/runtime-output\/app\/(\S+)\s*$/.exec(line);
     if (copy) direct.push({ source: copy[1], target: copy[2] });
@@ -119,7 +125,8 @@ test("prepared operator sources require their exact destination and final app co
   const graph = runtimeCliGraph("scripts/create-admin.ts");
   const missing = "src/server/program/continuation-opening.ts";
   for (const changed of [
-    dockerfile.replace("/runtime-output/app/src/server/program/continuation-opening.ts", "/elsewhere/continuation-opening.ts"),
+    dockerfile.replace("--include-operator-cli /app", "--include-operator-cli /elsewhere"),
+    dockerfile.replace(" --include-operator-cli /app", ""),
     dockerfile.replace(/^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m, ""),
   ]) assert.ok(missingRuntimeFiles(graph, runtimeSourceCopies(changed)).includes(missing));
 });
@@ -163,15 +170,19 @@ test("CLI import discovery validates JSON assets and requires their runtime copy
   assert.throws(() => runtimeCliGraph("entry.ts", fixture), SyntaxError);
 });
 
-test("history ownership source is explicit in the prepared app without a duplicate runner layer", () => {
+test("operator CLI sources are assembled into the prepared app without duplicate runner layers", () => {
   const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
   const runner = dockerfile.split(/^FROM .+ AS runner\s*$/m)[1];
-  assert.match(dockerfile, /^COPY --from=build \/app\/src\/server\/history-row-ownership\.ts \/runtime-output\/app\/src\/server\/history-row-ownership\.ts\s*$/m);
+  assert.match(
+    dockerfile,
+    /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --include-operator-cli \/app\s*$/m,
+  );
   assert.ok(!runner.includes("/app/src/server/history-row-ownership.ts"));
+  assert.doesNotMatch(runner, /^COPY\s+--from=build\b[^\r\n]*\/app\/(?:src|scripts)\//m);
   const graph = runtimeCliGraph("scripts/create-admin.ts");
   const missing = "src/server/history-row-ownership.ts";
-  const redirected = dockerfile.replace("/runtime-output/app/src/server/history-row-ownership.ts", "/elsewhere/history-row-ownership.ts");
-  assert.ok(missingRuntimeFiles(graph, runtimeSourceCopies(redirected)).includes(missing));
+  const withoutOperatorCli = dockerfile.replace(" --include-operator-cli /app", "");
+  assert.ok(missingRuntimeFiles(graph, runtimeSourceCopies(withoutOperatorCli)).includes(missing));
 });
 
 test("CLI import discovery includes deferred, side-effect and re-export edges but excludes types", () => {
@@ -478,7 +489,8 @@ test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and e
   assert.equal(entrypoint.includes("\r"), false, "entrypoint.sh must use LF line endings");
   assert.match(entrypoint, /^#!\/bin\/sh\n/);
   assert.match(entrypoint, /^set -e$/m);
-  assert.match(entrypoint, /^node node_modules\/prisma\/build\/index\.js migrate deploy$/m);
+  assert.match(entrypoint, /SKIP_MIGRATIONS/);
+  assert.match(entrypoint, /^\s*node node_modules\/prisma\/build\/index\.js migrate deploy$/m);
   assert.match(entrypoint, /^exec node server\.js\s*$/m);
 });
 
@@ -658,4 +670,11 @@ test("proxy policy preserves the single client-IP overwrite and separates enforc
     caddy,
     /(?:header_up|header_down) (?:[+-]?Cookie|[+-]?Set-Cookie)|tls internal/,
   );
+  assert.match(
+    caddy,
+    /handle\s+\/api\/internal\/\*\s*\{[^}]*respond\s+(?:""\s+)?404\b/s,
+    "Caddyfile must block /api/internal/* at the public edge with 404",
+  );
+  assert.match(caddy, /\blb_try_duration\b/);
+  assert.match(caddy, /\bhealth_uri\s+\/api\/trpc\/health\b/);
 });

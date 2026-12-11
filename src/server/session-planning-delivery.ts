@@ -14,6 +14,13 @@ import { portalAccess } from "~/lib/portal-access";
 import { ensureSessionPlanningWindow, lockSessionPlanning, markSessionResponseDelivered, sweepSessionPlanning } from "~/server/session-planning";
 import { SCHEDULING_MAINTENANCE_VERSION } from "./session-planning/maintenance";
 import { isPgListenerConnected } from "./realtime/notify-bus";
+import {
+  recordWorkerNextWake,
+  recordWorkerProbeFallback,
+  recordWorkerStart,
+  recordWorkerStop,
+  recordWorkerTick,
+} from "./observability/worker-monitor";
 import { sessionNoticeContext, sessionPlanningNoticeCopy } from "./session-planning-notice-copy";
 import { executionParticipantId, executionResponseActor } from "./participant-execution";
 import { readSessionRefreshSchedules, sessionExceedsRefresh, sessionRefreshSuppressed } from "./session-planning/refresh-boundary";
@@ -326,6 +333,7 @@ const SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 export function wakeSessionPlanningWorker(options?: { immediate?: boolean }) {
   state.sessionPlanningNextIdleProbeAt = 0;
   state.sessionPlanningNextPrepAt = 0;
+  recordWorkerNextWake("session-planning", Date.now());
   if (options?.immediate && state.sessionPlanningWorker && !state.sessionPlanningShutdown) {
     state.sessionPlanningRunNow?.();
   }
@@ -421,6 +429,7 @@ export function startSessionPlanningWorker() {
   state.sessionPlanningShutdown = false;
   state.sessionPlanningNextIdleProbeAt = 0;
   state.sessionPlanningNextPrepAt = 0;
+  recordWorkerStart("session-planning", 30_000);
   let running = false;
   let idleStep = 0;
   const run = async () => {
@@ -428,97 +437,111 @@ export function startSessionPlanningWorker() {
     running = true;
     const tick = (async () => {
       try {
-        const canCombinedProbe =
-          typeof (db as { sessionNotice?: { findFirst?: unknown } })
-            .sessionNotice?.findFirst === "function" &&
-          typeof db.$queryRaw === "function";
-        const notifyActive = canCombinedProbe && isPgListenerConnected();
-        // Sunday preparation also catches a server that was offline on Sunday. The
-        // idempotent publisher is bounded in frequency; response timers wake on exact deadlines.
-        if (Date.now() >= (state.sessionPlanningNextPrepAt ?? 0)) {
-          try {
-            await ensureSessionPlanningWindow(db, undefined, { skipLocksWhenClean: true });
-            state.sessionPlanningNextPrepAt =
-              Date.now() +
-              (notifyActive ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS : 15 * 60_000);
-          } catch (error) {
-            state.sessionPlanningNextPrepAt = Date.now() + 60_000;
-            console.error(
-              "[session-planning] Publication catch-up failed; inspect database and source plans.",
-              safeErrorMeta(error),
-            );
+        await recordWorkerTick("session-planning", async ({ markFailed }) => {
+          const canCombinedProbe =
+            typeof (db as { sessionNotice?: { findFirst?: unknown } })
+              .sessionNotice?.findFirst === "function" &&
+            typeof db.$queryRaw === "function";
+          const notifyActive = canCombinedProbe && isPgListenerConnected();
+          // Sunday preparation also catches a server that was offline on Sunday. The
+          // idempotent publisher is bounded in frequency; response timers wake on exact deadlines.
+          if (Date.now() >= (state.sessionPlanningNextPrepAt ?? 0)) {
+            try {
+              await ensureSessionPlanningWindow(db, undefined, { skipLocksWhenClean: true });
+              state.sessionPlanningNextPrepAt =
+                Date.now() +
+                (notifyActive ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS : 15 * 60_000);
+            } catch (error) {
+              state.sessionPlanningNextPrepAt = Date.now() + 60_000;
+              markFailed(error);
+              console.error(
+                "[session-planning] Publication catch-up failed; inspect database and source plans.",
+                safeErrorMeta(error),
+              );
+            }
           }
-        }
-        if (state.sessionPlanningShutdown) return;
-        let runSweep = true;
-        let runNotices = true;
-        if (canCombinedProbe) {
-          const nowMs = Date.now();
-          if (nowMs < (state.sessionPlanningNextIdleProbeAt ?? 0)) {
-            return;
-          }
-          try {
-            const probe = await probeSessionPlanningWork(new Date(nowMs));
-            if (probe) {
-              runSweep = probe.sweepNeeded;
-              runNotices = probe.noticesDue;
-              if (!runSweep && !runNotices) {
-                const maxSleep = notifyActive
-                  ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS
-                  : SESSION_PLANNING_IDLE_STEPS_MS[
-                      Math.min(idleStep, SESSION_PLANNING_IDLE_STEPS_MS.length - 1)
-                    ]!;
-                if (!notifyActive) {
-                  idleStep = Math.min(
-                    idleStep + 1,
-                    SESSION_PLANNING_IDLE_STEPS_MS.length - 1,
+          if (state.sessionPlanningShutdown) return;
+          let runSweep = true;
+          let runNotices = true;
+          if (canCombinedProbe) {
+            const nowMs = Date.now();
+            if (nowMs < (state.sessionPlanningNextIdleProbeAt ?? 0)) {
+              return;
+            }
+            try {
+              const probe = await probeSessionPlanningWork(new Date(nowMs));
+              if (probe) {
+                runSweep = probe.sweepNeeded;
+                runNotices = probe.noticesDue;
+                if (!runSweep && !runNotices) {
+                  const maxSleep = notifyActive
+                    ? SESSION_PLANNING_NOTIFY_SAFETY_CAP_MS
+                    : SESSION_PLANNING_IDLE_STEPS_MS[
+                        Math.min(idleStep, SESSION_PLANNING_IDLE_STEPS_MS.length - 1)
+                      ]!;
+                  if (!notifyActive) {
+                    idleStep = Math.min(
+                      idleStep + 1,
+                      SESSION_PLANNING_IDLE_STEPS_MS.length - 1,
+                    );
+                  }
+                  const untilDeadline = probe.nextWakeAt
+                    ? Math.max(30_000, probe.nextWakeAt.getTime() - nowMs)
+                    : maxSleep;
+                  const untilPrep = Math.max(
+                    30_000,
+                    (state.sessionPlanningNextPrepAt ?? nowMs + maxSleep) - nowMs,
                   );
+                  state.sessionPlanningNextIdleProbeAt =
+                    nowMs + Math.min(maxSleep, untilDeadline, untilPrep);
+                  recordWorkerNextWake(
+                    "session-planning",
+                    state.sessionPlanningNextIdleProbeAt,
+                  );
+                  return;
                 }
-                const untilDeadline = probe.nextWakeAt
-                  ? Math.max(30_000, probe.nextWakeAt.getTime() - nowMs)
-                  : maxSleep;
-                const untilPrep = Math.max(
-                  30_000,
-                  (state.sessionPlanningNextPrepAt ?? nowMs + maxSleep) - nowMs,
-                );
-                state.sessionPlanningNextIdleProbeAt =
-                  nowMs + Math.min(maxSleep, untilDeadline, untilPrep);
-                return;
+                idleStep = 0;
+                state.sessionPlanningNextIdleProbeAt = 0;
+                recordWorkerNextWake("session-planning", null);
               }
+            } catch (error) {
               idleStep = 0;
               state.sessionPlanningNextIdleProbeAt = 0;
+              recordWorkerNextWake("session-planning", null);
+              recordWorkerProbeFallback("session-planning", error);
             }
-          } catch {
-            idleStep = 0;
-            state.sessionPlanningNextIdleProbeAt = 0;
           }
-        }
-        // Deadline/cutoff catch-up precedes admission, so expired offers never solicit consent.
-        if (runSweep) {
-          try {
-            await sweepSessionPlanning(db, undefined, { onlyDueOrDirty: true });
-          } catch (error) {
-            idleStep = 0;
-            state.sessionPlanningNextIdleProbeAt = 0;
-            console.error(
-              "[session-planning] Deadline sweep failed; inspect database and request state.",
-              safeErrorMeta(error),
-            );
+          // Deadline/cutoff catch-up precedes admission, so expired offers never solicit consent.
+          if (runSweep) {
+            try {
+              await sweepSessionPlanning(db, undefined, { onlyDueOrDirty: true });
+            } catch (error) {
+              idleStep = 0;
+              state.sessionPlanningNextIdleProbeAt = 0;
+              recordWorkerNextWake("session-planning", null);
+              markFailed(error);
+              console.error(
+                "[session-planning] Deadline sweep failed; inspect database and request state.",
+                safeErrorMeta(error),
+              );
+            }
           }
-        }
-        if (state.sessionPlanningShutdown) return;
-        if (runNotices) {
-          try {
-            await deliverSessionNotices();
-          } catch (error) {
-            idleStep = 0;
-            state.sessionPlanningNextIdleProbeAt = 0;
-            console.error(
-              "[session-planning] Delivery sweep failed; inspect session delivery and database status.",
-              safeErrorMeta(error),
-            );
+          if (state.sessionPlanningShutdown) return;
+          if (runNotices) {
+            try {
+              await deliverSessionNotices();
+            } catch (error) {
+              idleStep = 0;
+              state.sessionPlanningNextIdleProbeAt = 0;
+              recordWorkerNextWake("session-planning", null);
+              markFailed(error);
+              console.error(
+                "[session-planning] Delivery sweep failed; inspect session delivery and database status.",
+                safeErrorMeta(error),
+              );
+            }
           }
-        }
+        });
       } finally {
         running = false;
         state.sessionPlanningActiveTick = undefined;
@@ -536,6 +559,7 @@ export function startSessionPlanningWorker() {
 export function stopSessionPlanningWorker(): Promise<void> {
   state.sessionPlanningShutdown = true;
   state.sessionPlanningRunNow = undefined;
+  recordWorkerStop("session-planning");
   if (state.sessionPlanningWorker) {
     clearInterval(state.sessionPlanningWorker);
     state.sessionPlanningWorker = undefined;

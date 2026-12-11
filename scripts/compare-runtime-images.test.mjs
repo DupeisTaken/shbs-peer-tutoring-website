@@ -467,3 +467,113 @@ test("application-only edits skip duplicate packaging comparison while packaging
   ])
     assert.equal(needsStorageComparison([file]), true, file);
 });
+
+const automatedLayout = `FROM node:22-alpine AS base
+FROM base AS deps
+FROM base AS prod-deps
+FROM base AS build
+RUN --mount=type=cache,target=/app/.next/cache npm run build
+FROM build AS runtime-files
+COPY --from=prod-deps /app/node_modules /runtime-production/node_modules
+RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --include-operator-cli /app
+FROM node:22-alpine AS runner
+COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./
+ENV NODE_ENV=production
+`;
+
+test("pinBase supports the 2-root base+runner layout and rejects unexpected Node stages", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const pinned = pinBase(automatedLayout, digest);
+  assert.equal(pinned.match(new RegExp(`node@${digest}`, "g")).length, 2);
+  assert.ok(pinned.includes("FROM base AS deps"));
+  assert.ok(pinned.includes("FROM base AS prod-deps"));
+  assert.ok(pinned.includes("FROM base AS build"));
+  assert.throws(() =>
+    pinBase(automatedLayout + "\nFROM node:22-alpine AS extra\n", digest),
+  );
+  assert.throws(() =>
+    pinBase(automatedLayout.replace("AS base", "AS shared"), digest),
+  );
+  assert.throws(() =>
+    pinBase("FROM node:22-alpine\nFROM node:22-alpine AS runner\n", digest),
+  );
+});
+
+test("withAppProbe preserves BuildKit cache mounts on npm run build", () => {
+  const probe = withAppProbe(automatedLayout);
+  assert.ok(
+    probe.includes(
+      "RUN --mount=type=cache,target=/app/.next/cache npm run build\nRUN printf",
+    ),
+  );
+  assert.equal(
+    probe.match(/RUN --mount=type=cache,target=\/app\/\.next\/cache npm run build/g)
+      .length,
+    1,
+  );
+  assert.throws(() =>
+    withAppProbe(
+      "RUN --mount=type=cache,target=/app/.next/cache npm run build\nRUN npm run build",
+    ),
+  );
+});
+
+test("withCommonOperatorPayload normalizes historical baselines against automated --include-operator-cli candidates", () => {
+  const required = new Set([
+    "generated/prisma",
+    "package.json",
+    "tsconfig.json",
+    "scripts/create-admin.ts",
+    "src/server/program/continuation-opening.ts",
+    "src/server/observability/logger.ts",
+    "messages/en.json",
+  ]);
+  const baseline =
+    operatorLayout(sourceCopy("src/server/program/continuation-opening.ts")) +
+    "COPY --from=build --chown=nextjs:nodejs /app/package.json /app/tsconfig.json ./\n" +
+    "COPY --from=build --chown=nextjs:nodejs /app/scripts/create-admin.ts ./scripts/create-admin.ts\n";
+
+  const result = withCommonOperatorPayload(baseline, automatedLayout, required);
+  assert.deepEqual(result.addedFiles, [
+    "messages/en.json",
+    "src/server/observability/logger.ts",
+  ]);
+  assert.ok(!result.source.includes("generated/prisma"));
+  assert.deepEqual(
+    withCommonOperatorPayload(result.source, automatedLayout, required)
+      .addedFiles,
+    [],
+  );
+  // Automated baseline vs automated candidate requires zero normalization.
+  assert.deepEqual(
+    withCommonOperatorPayload(automatedLayout, automatedLayout, required),
+    { source: automatedLayout, addedFiles: [] },
+  );
+  // Wrong root in --include-operator-cli must not authorize payload additions.
+  const wrongRoot = automatedLayout.replace(
+    "--include-operator-cli /app",
+    "--include-operator-cli /elsewhere",
+  );
+  assert.deepEqual(
+    withCommonOperatorPayload(baseline, wrongRoot, required).addedFiles,
+    [],
+  );
+});
+
+test("current Dockerfile passes pinBase, withAppProbe and automated operator payload checks", () => {
+  const currentDockerfile = readFileSync(
+    path.resolve(import.meta.dirname, "..", "Dockerfile"),
+    "utf8",
+  );
+  const digest = `sha256:${"b".repeat(64)}`;
+  const pinned = pinBase(currentDockerfile, digest);
+  assert.equal(pinned.match(new RegExp(`node@${digest}`, "g")).length, 2);
+  const probed = withAppProbe(pinned);
+  assert.ok(probed.includes("/app/.next/standalone/server.js"));
+  const normalized = withCommonOperatorPayload(
+    currentDockerfile,
+    currentDockerfile,
+    requiredOperatorFiles(path.resolve(import.meta.dirname, "..")),
+  );
+  assert.deepEqual(normalized.addedFiles, []);
+});

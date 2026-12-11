@@ -63,7 +63,9 @@ export default async function proxy(
     request.method === "GET" &&
     (request.nextUrl.pathname === "/api/schedule-fingerprint" ||
       request.nextUrl.pathname === "/api/session-identity" ||
-      request.nextUrl.pathname === "/api/schedule-events")
+      request.nextUrl.pathname === "/api/schedule-events" ||
+      request.nextUrl.pathname === "/api/internal/metrics" ||
+      request.nextUrl.pathname === "/api/internal/status")
   )
     return NextResponse.next();
   return withInFlightRequest(async () => {

@@ -479,4 +479,186 @@ test("CLI assembles paths with spaces and fails clearly for invalid invocations"
     repeated.stderr,
     /Runtime assembly failed: Output already exists/,
   );
+  assert.equal(
+    run(f.standalone, f.production, path.join(f.directory, "bad-flag"), "--unknown", f.directory).status,
+    64,
+  );
+  assert.equal(
+    run(f.standalone, f.production, path.join(f.directory, "missing-val"), "--include-operator-cli").status,
+    64,
+  );
+});
+
+function operatorRepoFixture(t) {
+  const f = fixture(t);
+  const repo = path.join(f.directory, "repo");
+  const standalone = path.join(repo, ".next", "standalone");
+  mkdirSync(standalone, { recursive: true });
+  put(
+    repo,
+    "package.json",
+    JSON.stringify({
+      scripts: {
+        "admin:create": "tsx scripts/create-admin.ts",
+        "identity:reconcile": "tsx scripts/reconcile-person-sources.ts",
+        recovery: "tsx scripts/recovery.ts",
+      },
+      dependencies: {
+        tsx: "1.0.0",
+        pg: "1.0.0",
+      },
+    }),
+  );
+  put(repo, "tsconfig.json", '{"compilerOptions":{}}');
+  put(
+    repo,
+    "scripts/create-admin.ts",
+    'import pg from "pg"; import { shared } from "~/server/shared"; export { pg, shared };',
+  );
+  put(
+    repo,
+    "scripts/reconcile-person-sources.ts",
+    'import { shared } from "../src/server/shared"; import "../generated/prisma"; export { shared };',
+  );
+  put(
+    repo,
+    "scripts/recovery.ts",
+    'import messages from "../messages/en.json" with { type: "json" }; export { messages };',
+  );
+  put(repo, "src/server/shared.ts", "export const shared = 'repo-source';");
+  put(repo, "src/server/unrelated.ts", "export const unrelated = true;");
+  put(repo, "messages/en.json", '{"ok":true}');
+  put(repo, "generated/prisma/index.js", "export const generated = true;");
+  put(standalone, "server.js", "standalone-server");
+  put(standalone, "package.json", '{"name":"standalone-copy"}');
+  put(standalone, "src/server/shared.ts", "export const shared = 'traced-copy';");
+  put(standalone, "node_modules/traced/index.js", "traced");
+  put(f.production, "pg/index.js", "prod-pg");
+  return { ...f, repo, standalone };
+}
+
+test("includeOperatorCli materializes operator closure in app without leaking into dependencies or generated/", (t) => {
+  const f = operatorRepoFixture(t);
+  const result = assembleRuntime(f.standalone, f.production, f.output, {
+    includeOperatorCli: f.repo,
+  });
+
+  // Standalone files stay intact while overlapping operator files resolve cleanly from repoRoot.
+  assert.equal(
+    readFileSync(path.join(result.appPath, "server.js"), "utf8"),
+    "standalone-server",
+  );
+  assert.equal(
+    readFileSync(path.join(result.appPath, "src/server/shared.ts"), "utf8"),
+    "export const shared = 'repo-source';",
+  );
+  assert.match(
+    readFileSync(path.join(result.appPath, "package.json"), "utf8"),
+    /"admin:create"/,
+  );
+  assert.equal(
+    readFileSync(path.join(result.appPath, "tsconfig.json"), "utf8"),
+    '{"compilerOptions":{}}',
+  );
+  assert.equal(
+    readFileSync(path.join(result.appPath, "messages/en.json"), "utf8"),
+    '{"ok":true}',
+  );
+  for (const expected of [
+    "scripts/create-admin.ts",
+    "scripts/reconcile-person-sources.ts",
+    "scripts/recovery.ts",
+  ]) {
+    assert.equal(existsSync(path.join(result.appPath, expected)), true, expected);
+  }
+  // Unrelated files and generated/* (copied whole in runner) must not be materialized.
+  assert.equal(
+    existsSync(path.join(result.appPath, "src/server/unrelated.ts")),
+    false,
+  );
+  assert.equal(existsSync(path.join(result.appPath, "generated")), false);
+  // Zero leakage into dependencies/node_modules or app/node_modules.
+  assert.equal(existsSync(path.join(result.appPath, "node_modules")), false);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "src")), false);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "scripts")), false);
+  assert.equal(
+    readFileSync(path.join(result.dependenciesPath, "pg/index.js"), "utf8"),
+    "prod-pg",
+  );
+  assert.equal(
+    readFileSync(path.join(result.dependenciesPath, "traced/index.js"), "utf8"),
+    "traced",
+  );
+});
+
+test("CLI --include-operator-cli materializes operator closure end-to-end", (t) => {
+  const f = operatorRepoFixture(t);
+  const res = spawnSync(
+    process.execPath,
+    [
+      script,
+      f.standalone,
+      f.production,
+      f.output,
+      "--include-operator-cli",
+      f.repo,
+    ],
+    { encoding: "utf8", timeout: 10_000 },
+  );
+  assert.ifError(res.error);
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(
+    readFileSync(path.join(f.output, "app/src/server/shared.ts"), "utf8"),
+    "export const shared = 'repo-source';",
+  );
+  assert.equal(existsSync(path.join(f.output, "app/generated")), false);
+  assert.equal(existsSync(path.join(f.output, "dependencies/node_modules/pg/index.js")), true);
+});
+
+for (const forbidden of ["src/env.js", "src/server/db.ts"]) {
+  test(`includeOperatorCli rejects forbidden ${forbidden} import before creating output`, (t) => {
+    const f = operatorRepoFixture(t);
+    put(f.repo, forbidden, "export const forbidden = true;");
+    const specifier = forbidden.startsWith("src/")
+      ? `~/${forbidden.slice(4)}`
+      : `../${forbidden}`;
+    put(
+      f.repo,
+      "scripts/create-admin.ts",
+      `import "${specifier}"; export const bad = true;`,
+    );
+    assert.throws(
+      () =>
+        assembleRuntime(f.standalone, f.production, f.output, {
+          includeOperatorCli: f.repo,
+        }),
+      /database-only environment contract/,
+    );
+    assert.equal(existsSync(f.output), false);
+  });
+}
+
+test("includeOperatorCli rejects output overlapping repoRoot and conflicting standalone types", (t) => {
+  const f = operatorRepoFixture(t);
+  assert.throws(
+    () =>
+      assembleRuntime(
+        f.standalone,
+        f.production,
+        path.join(f.repo, "nested-output"),
+        { includeOperatorCli: f.repo },
+      ),
+    /must not overlap/,
+  );
+  assert.equal(existsSync(path.join(f.repo, "nested-output")), false);
+
+  put(f.standalone, "scripts/recovery.ts/conflict.txt", "directory-collision");
+  assert.throws(
+    () =>
+      assembleRuntime(f.standalone, f.production, f.output, {
+        includeOperatorCli: f.repo,
+      }),
+    /Conflicting filesystem types/,
+  );
+  assert.equal(existsSync(f.output), false);
 });

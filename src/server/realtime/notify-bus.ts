@@ -1,5 +1,14 @@
 import { Client } from "pg";
 import { utcDatabaseUrl } from "~/server/database-url";
+import {
+  extractSafeErrorMeta,
+  logInfo,
+  logWarn,
+} from "~/server/observability/logger";
+import {
+  recordPgNotifyError,
+  registerPgListenerMetricsProvider,
+} from "~/server/observability/metrics";
 import type { NotifyChannel, NotifyEntry } from "./model-channels";
 
 const ALL_CHANNELS: readonly NotifyChannel[] = [
@@ -16,6 +25,20 @@ const STOP_TIMEOUT_MS = 2_000;
 type ChannelListener = (payload: string) => void;
 type ReconnectListener = () => void;
 
+export interface PgListenerStatus {
+  started: boolean;
+  stopped: boolean;
+  connected: boolean;
+  hasConnectedOnce: boolean;
+  disconnectCount: number;
+  reconnectAttempts: number;
+  lastConnectedAt: number | null;
+  lastDisconnectedAt: number | null;
+  disconnectedSeconds: number;
+  publishErrors: number;
+  subscriberErrors: number;
+}
+
 type RealtimeBusState = typeof globalThis & {
   shbsPgListenerStarted?: boolean;
   shbsPgListenerStopped?: boolean;
@@ -24,6 +47,11 @@ type RealtimeBusState = typeof globalThis & {
   shbsPgListenerClient?: Client;
   shbsPgListenerReconnectTimer?: ReturnType<typeof setTimeout>;
   shbsPgListenerReconnectAttempt?: number;
+  shbsPgListenerDisconnectCount?: number;
+  shbsPgListenerLastConnectedAt?: number;
+  shbsPgListenerLastDisconnectedAt?: number;
+  shbsPgListenerPublishErrors?: number;
+  shbsPgListenerSubscriberErrors?: number;
   shbsPgChannelListeners?: Map<NotifyChannel, Set<ChannelListener>>;
   shbsPgReconnectListeners?: Set<ReconnectListener>;
 };
@@ -48,6 +76,34 @@ function getReconnectListeners(): Set<ReconnectListener> {
 export function isPgListenerConnected(): boolean {
   return Boolean(getState().shbsPgListenerConnected);
 }
+
+/** Snapshot of PG LISTEN/NOTIFY connection health and error counters. */
+export function getPgListenerStatus(nowMs = Date.now()): PgListenerStatus {
+  const s = getState();
+  const started = Boolean(s.shbsPgListenerStarted);
+  const stopped = Boolean(s.shbsPgListenerStopped);
+  const connected = Boolean(s.shbsPgListenerConnected);
+  const lastDisconnectedAt = s.shbsPgListenerLastDisconnectedAt ?? null;
+  const disconnectedSeconds =
+    connected || !started || lastDisconnectedAt === null
+      ? 0
+      : Math.max(0, Math.round(((nowMs - lastDisconnectedAt) / 1000) * 100) / 100);
+  return {
+    started,
+    stopped,
+    connected,
+    hasConnectedOnce: Boolean(s.shbsPgListenerHasConnectedOnce),
+    disconnectCount: s.shbsPgListenerDisconnectCount ?? 0,
+    reconnectAttempts: s.shbsPgListenerReconnectAttempt ?? 0,
+    lastConnectedAt: s.shbsPgListenerLastConnectedAt ?? null,
+    lastDisconnectedAt,
+    disconnectedSeconds,
+    publishErrors: s.shbsPgListenerPublishErrors ?? 0,
+    subscriberErrors: s.shbsPgListenerSubscriberErrors ?? 0,
+  };
+}
+
+registerPgListenerMetricsProvider(() => getPgListenerStatus());
 
 /** True when at least one in-process subscriber is attached to any notify channel. */
 export function hasActiveNotifyListeners(): boolean {
@@ -95,8 +151,16 @@ export function dispatchLocalNotify(
   for (const listener of [...listeners]) {
     try {
       listener(payload);
-    } catch {
+    } catch (error) {
       // Isolate individual subscriber failures so one handler never blocks fan-out.
+      const s = getState();
+      s.shbsPgListenerSubscriberErrors =
+        (s.shbsPgListenerSubscriberErrors ?? 0) + 1;
+      recordPgNotifyError("subscriber");
+      logWarn("pg-listener", "subscriber_error", {
+        channel,
+        ...extractSafeErrorMeta(error),
+      });
     }
   }
 }
@@ -107,8 +171,17 @@ function dispatchReconnect(): void {
   for (const listener of [...listeners]) {
     try {
       listener();
-    } catch {
+    } catch (error) {
       // Isolate individual reconnect failures.
+      const s = getState();
+      s.shbsPgListenerSubscriberErrors =
+        (s.shbsPgListenerSubscriberErrors ?? 0) + 1;
+      recordPgNotifyError("reconnect");
+      logWarn(
+        "pg-listener",
+        "reconnect_listener_error",
+        extractSafeErrorMeta(error),
+      );
     }
   }
 }
@@ -159,8 +232,15 @@ export async function publishPgNotifications(
       channels,
       payloads,
     );
-  } catch {
+  } catch (error) {
     // Primary commit is already durable; workers and clients keep bounded safety sweeps.
+    const s = getState();
+    s.shbsPgListenerPublishErrors = (s.shbsPgListenerPublishErrors ?? 0) + 1;
+    recordPgNotifyError("publish");
+    logWarn("pg-listener", "publish_error", {
+      count: unique.length,
+      ...extractSafeErrorMeta(error),
+    });
   }
 }
 
@@ -193,13 +273,32 @@ async function connectListener(connectionString: string): Promise<void> {
   });
   s.shbsPgListenerClient = client;
 
-  const handleDisconnect = () => {
+  let disconnected = false;
+  const handleDisconnect = (
+    reason: "error" | "end" | "connect_failed",
+    error?: unknown,
+  ) => {
+    if (disconnected) return;
+    disconnected = true;
+    const wasConnected = Boolean(s.shbsPgListenerConnected);
     if (s.shbsPgListenerClient === client) {
       s.shbsPgListenerClient = undefined;
     }
     s.shbsPgListenerConnected = false;
+    s.shbsPgListenerLastDisconnectedAt = Date.now();
+    s.shbsPgListenerDisconnectCount = (s.shbsPgListenerDisconnectCount ?? 0) + 1;
+    if (error !== undefined) {
+      recordPgNotifyError(reason === "connect_failed" ? "connect" : "client");
+    }
     client.removeAllListeners();
     if (!s.shbsPgListenerStopped) {
+      logWarn("pg-listener", "disconnected", {
+        reason,
+        wasConnected,
+        disconnectCount: s.shbsPgListenerDisconnectCount,
+        reconnectAttempt: s.shbsPgListenerReconnectAttempt ?? 0,
+        ...(error !== undefined ? extractSafeErrorMeta(error) : {}),
+      });
       scheduleReconnect(connectionString);
     }
   };
@@ -210,11 +309,11 @@ async function connectListener(connectionString: string): Promise<void> {
       dispatchLocalNotify(channel, msg.payload ?? "");
     }
   });
-  client.on("error", () => {
-    handleDisconnect();
+  client.on("error", (error) => {
+    handleDisconnect("error", error);
   });
   client.on("end", () => {
-    handleDisconnect();
+    handleDisconnect("end");
   });
 
   try {
@@ -229,13 +328,18 @@ async function connectListener(connectionString: string): Promise<void> {
     const wasReconnect = Boolean(s.shbsPgListenerHasConnectedOnce);
     s.shbsPgListenerHasConnectedOnce = true;
     s.shbsPgListenerConnected = true;
+    s.shbsPgListenerLastConnectedAt = Date.now();
     s.shbsPgListenerReconnectAttempt = 0;
+    logInfo("pg-listener", wasReconnect ? "reconnected" : "connected", {
+      channels: ALL_CHANNELS.length,
+      disconnectCount: s.shbsPgListenerDisconnectCount ?? 0,
+    });
     if (wasReconnect) {
       dispatchReconnect();
     }
-  } catch {
+  } catch (error) {
     await client.end().catch(() => undefined);
-    handleDisconnect();
+    handleDisconnect("connect_failed", error);
   }
 }
 
@@ -296,6 +400,11 @@ export function resetNotifyBusForTest(): void {
   s.shbsPgListenerHasConnectedOnce = false;
   s.shbsPgListenerClient = undefined;
   s.shbsPgListenerReconnectAttempt = 0;
+  s.shbsPgListenerDisconnectCount = 0;
+  s.shbsPgListenerLastConnectedAt = undefined;
+  s.shbsPgListenerLastDisconnectedAt = undefined;
+  s.shbsPgListenerPublishErrors = 0;
+  s.shbsPgListenerSubscriberErrors = 0;
   s.shbsPgChannelListeners?.clear();
   s.shbsPgReconnectListeners?.clear();
 }

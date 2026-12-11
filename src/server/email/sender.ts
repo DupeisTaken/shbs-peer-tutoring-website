@@ -17,6 +17,7 @@ import { APP_TITLE } from "~/lib/branding";
 import { renderEmail, type EmailPresentation } from "./template";
 import { deferUntilCommit } from "~/server/db-scope";
 import { safeErrorMeta } from "~/server/transactions";
+import { recordSmtpSend } from "~/server/observability/metrics";
 import { emailOrigin } from "./urls";
 
 export type EmailCategory = "SECURITY" | "PROGRAM";
@@ -160,6 +161,7 @@ async function sendSmtp(message: EmailMessage, account: SenderAccount) {
   const socket = message.signup ? new Socket() : undefined;
   let transport: ReturnType<typeof createTransport> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const startedAt = performance.now();
   try {
     transport = message.signup
       ? createTransport(account, false, socket)
@@ -204,8 +206,18 @@ async function sendSmtp(message: EmailMessage, account: SenderAccount) {
     if (result.rejected?.length || !result.accepted?.length) {
       throw new Error("SMTP recipient rejected");
     }
+    recordSmtpSend(
+      message.category,
+      "delivered",
+      (performance.now() - startedAt) / 1000,
+    );
     console.info(`[email] ${message.category} delivered`);
   } catch (error) {
+    recordSmtpSend(
+      message.category,
+      "failed",
+      (performance.now() - startedAt) / 1000,
+    );
     // SMTP exceptions may include credentials or content; log only safe error codes.
     console.error(
       `[email] ${message.category} delivery failed`,
@@ -270,6 +282,7 @@ export const emailSender: EmailSender = {
     const account = senderAccount(message.category);
     if (account) return sendSmtp(message, account);
     if (env.NODE_ENV === "production") {
+      recordSmtpSend(message.category, "unavailable");
       console.warn(`[email] ${message.category} delivery unavailable`);
       throw new Error(
         "Email delivery is unavailable. Contact the program team.",

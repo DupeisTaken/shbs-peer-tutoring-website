@@ -1,5 +1,12 @@
 import { db } from "~/server/db";
 import { isPgListenerConnected } from "~/server/realtime/notify-bus";
+import {
+  recordWorkerNextWake,
+  recordWorkerProbeFallback,
+  recordWorkerStart,
+  recordWorkerStop,
+  recordWorkerTick,
+} from "~/server/observability/worker-monitor";
 import { parseProgramDateTime, programDateKey } from "~/lib/program-time";
 import { nextCalendarDate } from "~/lib/school-calendar";
 import { safeErrorMeta } from "~/server/transactions";
@@ -656,6 +663,7 @@ async function probeNotificationWork(now: Date) {
 export function wakeNotificationWorker(options?: { immediate?: boolean }) {
   state.notificationNextDrainAt = 0;
   state.notificationNextProbeAt = 0;
+  recordWorkerNextWake("notifications", Date.now());
   if (
     options?.immediate &&
     state.notificationWorker &&
@@ -671,186 +679,209 @@ export function startNotificationWorker() {
   state.notificationNextDrainAt = 0;
   state.notificationNextProbeAt = 0;
   state.notificationLastDrainIdle = false;
+  recordWorkerStart("notifications", 30_000);
   let running = false;
   let nextCalendarReminderAt = 0;
   let nextEventReminderAt = 0;
   let idleDrainStep = 0;
   const run = async () => {
     if (running || state.notificationWorkerShutdown) return;
+    const canCombinedProbe =
+      typeof (db as { emailDelivery?: { findFirst?: unknown } })
+        .emailDelivery?.findFirst === "function" &&
+      typeof db.$queryRaw === "function";
+    const notifyActive = canCombinedProbe && isPgListenerConnected();
+    if (notifyActive && Date.now() < (state.notificationNextProbeAt ?? 0)) {
+      return;
+    }
     running = true;
     const tick = (async () => {
       try {
-        const canCombinedProbe =
-          typeof (db as { emailDelivery?: { findFirst?: unknown } })
-            .emailDelivery?.findFirst === "function" &&
-          typeof db.$queryRaw === "function";
-        const notifyActive = canCombinedProbe && isPgListenerConnected();
-        if (notifyActive) {
-          const nowMs = Date.now();
-          if (nowMs < (state.notificationNextProbeAt ?? 0)) {
-            return;
-          }
+        await recordWorkerTick("notifications", async ({ markFailed }) => {
           try {
-            const probe = await probeNotificationWork(new Date(nowMs));
-            if (probe) {
-              let calDue = false;
-              let nextCalWakeMs: number | null = null;
-              if (probe.earliestCalDate) {
-                const prevDay = new Date(
-                  Date.parse(`${probe.earliestCalDate}T00:00:00Z`) - 86_400_000,
-                )
-                  .toISOString()
-                  .slice(0, 10);
-                try {
-                  const windowStartMs = parseProgramDateTime(
-                    `${prevDay}T18:00`,
-                    probe.timeZone,
-                  ).getTime();
-                  const windowEndMs = parseProgramDateTime(
-                    `${probe.earliestCalDate}T12:00`,
-                    probe.timeZone,
-                  ).getTime();
-                  if (nowMs >= windowStartMs && nowMs < windowEndMs) {
-                    calDue = nowMs >= nextCalendarReminderAt;
-                    nextCalWakeMs = nowMs + SCHOOL_CALENDAR_REMINDER_INTERVAL_MS;
-                  } else if (windowStartMs > nowMs) {
-                    nextCalWakeMs = windowStartMs;
+            if (notifyActive) {
+              const nowMs = Date.now();
+              try {
+                const probe = await probeNotificationWork(new Date(nowMs));
+                if (probe) {
+                  let calDue = false;
+                  let nextCalWakeMs: number | null = null;
+                  if (probe.earliestCalDate) {
+                    const prevDay = new Date(
+                      Date.parse(`${probe.earliestCalDate}T00:00:00Z`) - 86_400_000,
+                    )
+                      .toISOString()
+                      .slice(0, 10);
+                    try {
+                      const windowStartMs = parseProgramDateTime(
+                        `${prevDay}T18:00`,
+                        probe.timeZone,
+                      ).getTime();
+                      const windowEndMs = parseProgramDateTime(
+                        `${probe.earliestCalDate}T12:00`,
+                        probe.timeZone,
+                      ).getTime();
+                      if (nowMs >= windowStartMs && nowMs < windowEndMs) {
+                        calDue = nowMs >= nextCalendarReminderAt;
+                        nextCalWakeMs = nowMs + SCHOOL_CALENDAR_REMINDER_INTERVAL_MS;
+                      } else if (windowStartMs > nowMs) {
+                        nextCalWakeMs = windowStartMs;
+                      }
+                    } catch {
+                      calDue = nowMs >= nextCalendarReminderAt;
+                    }
                   }
-                } catch {
-                  calDue = nowMs >= nextCalendarReminderAt;
-                }
-              }
 
-              let eventDue = false;
-              let nextEventWakeMs: number | null = null;
-              if (probe.emailEnabled) {
-                const nonRecMs = probe.nextNonRecurringDueAt
-                  ? probe.nextNonRecurringDueAt.getTime()
-                  : null;
-                const recMs = computeNextRecurringReminderWakeMs(
-                  nowMs,
-                  probe.timeZone,
-                  probe.recurringSlots ?? [],
+                  let eventDue = false;
+                  let nextEventWakeMs: number | null = null;
+                  if (probe.emailEnabled) {
+                    const nonRecMs = probe.nextNonRecurringDueAt
+                      ? probe.nextNonRecurringDueAt.getTime()
+                      : null;
+                    const recMs = computeNextRecurringReminderWakeMs(
+                      nowMs,
+                      probe.timeZone,
+                      probe.recurringSlots ?? [],
+                    );
+                    const earliestEventMs =
+                      nonRecMs !== null && recMs !== null
+                        ? Math.min(nonRecMs, recMs)
+                        : (nonRecMs ?? recMs);
+                    if (earliestEventMs !== null) {
+                      if (earliestEventMs <= nowMs + 1_000) {
+                        eventDue = nowMs >= nextEventReminderAt;
+                        nextEventWakeMs = nowMs + EVENT_REMINDER_QUEUE_INTERVAL_MS;
+                      } else {
+                        nextEventWakeMs = earliestEventMs;
+                      }
+                    }
+                  }
+
+                  const drainDue = probe.drainDue;
+                  if (!calDue && !eventDue && !drainDue) {
+                    const candidates = [
+                      nowMs + NOTIFY_SAFETY_CAP_MS,
+                      probe.nextDrainAt ? probe.nextDrainAt.getTime() : null,
+                      nextCalWakeMs,
+                      nextEventWakeMs,
+                    ].filter((ms): ms is number => typeof ms === "number" && ms > nowMs);
+                    const earliest = Math.min(...candidates);
+                    state.notificationNextProbeAt = Math.max(nowMs + 30_000, earliest);
+                    recordWorkerNextWake(
+                      "notifications",
+                      state.notificationNextProbeAt,
+                    );
+                    return;
+                  }
+
+                  if (calDue) {
+                    try {
+                      await remindUpcomingSchoolCalendar(db);
+                      nextCalendarReminderAt =
+                        Date.now() + SCHOOL_CALENDAR_REMINDER_INTERVAL_MS;
+                    } catch (error) {
+                      markFailed(error);
+                      console.error(
+                        "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
+                        safeErrorMeta(error),
+                      );
+                    }
+                  }
+                  if (state.notificationWorkerShutdown) return;
+                  if (eventDue) {
+                    try {
+                      await queueEventReminders();
+                      nextEventReminderAt = Date.now() + EVENT_REMINDER_QUEUE_INTERVAL_MS;
+                    } catch (error) {
+                      markFailed(error);
+                      console.error(
+                        "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
+                        safeErrorMeta(error),
+                      );
+                    }
+                  }
+                  if (state.notificationWorkerShutdown) return;
+                  if (drainDue || eventDue || calDue) {
+                    await drainNotificationQueue();
+                  }
+                  state.notificationNextProbeAt = 0;
+                  recordWorkerNextWake("notifications", null);
+                  return;
+                }
+              } catch (error) {
+                state.notificationNextProbeAt = 0;
+                recordWorkerNextWake("notifications", null);
+                recordWorkerProbeFallback("notifications", error);
+              }
+            }
+            // Fallback / test cadence when PG LISTEN is inactive.
+            if (Date.now() >= nextCalendarReminderAt) {
+              try {
+                await remindUpcomingSchoolCalendar(db);
+                nextCalendarReminderAt =
+                  Date.now() + SCHOOL_CALENDAR_REMINDER_INTERVAL_MS;
+              } catch (error) {
+                markFailed(error);
+                console.error(
+                  "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
+                  safeErrorMeta(error),
                 );
-                const earliestEventMs =
-                  nonRecMs !== null && recMs !== null
-                    ? Math.min(nonRecMs, recMs)
-                    : (nonRecMs ?? recMs);
-                if (earliestEventMs !== null) {
-                  if (earliestEventMs <= nowMs + 1_000) {
-                    eventDue = nowMs >= nextEventReminderAt;
-                    nextEventWakeMs = nowMs + EVENT_REMINDER_QUEUE_INTERVAL_MS;
-                  } else {
-                    nextEventWakeMs = earliestEventMs;
-                  }
-                }
               }
-
-              const drainDue = probe.drainDue;
-              if (!calDue && !eventDue && !drainDue) {
-                const candidates = [
-                  nowMs + NOTIFY_SAFETY_CAP_MS,
-                  probe.nextDrainAt ? probe.nextDrainAt.getTime() : null,
-                  nextCalWakeMs,
-                  nextEventWakeMs,
-                ].filter((ms): ms is number => typeof ms === "number" && ms > nowMs);
-                const earliest = Math.min(...candidates);
-                state.notificationNextProbeAt = Math.max(nowMs + 30_000, earliest);
-                return;
-              }
-
-              if (calDue) {
-                try {
-                  await remindUpcomingSchoolCalendar(db);
-                  nextCalendarReminderAt =
-                    Date.now() + SCHOOL_CALENDAR_REMINDER_INTERVAL_MS;
-                } catch (error) {
-                  console.error(
-                    "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
-                    safeErrorMeta(error),
-                  );
-                }
-              }
-              if (state.notificationWorkerShutdown) return;
-              if (eventDue) {
-                try {
-                  await queueEventReminders();
-                  nextEventReminderAt = Date.now() + EVENT_REMINDER_QUEUE_INTERVAL_MS;
-                } catch (error) {
-                  console.error(
-                    "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
-                    safeErrorMeta(error),
-                  );
-                }
-              }
-              if (state.notificationWorkerShutdown) return;
-              if (drainDue || eventDue || calDue) {
-                await drainNotificationQueue();
-              }
-              state.notificationNextProbeAt = 0;
-              return;
             }
-          } catch {
-            state.notificationNextProbeAt = 0;
-          }
-        }
-        // Fallback / test cadence when PG LISTEN is inactive.
-        if (Date.now() >= nextCalendarReminderAt) {
-          try {
-            await remindUpcomingSchoolCalendar(db);
-            nextCalendarReminderAt =
-              Date.now() + SCHOOL_CALENDAR_REMINDER_INTERVAL_MS;
-          } catch (error) {
-            console.error(
-              "[school-calendar] Reminder sweep failed; retrying on the next delivery sweep.",
-              safeErrorMeta(error),
-            );
-          }
-        }
-        if (state.notificationWorkerShutdown) return;
-        if (Date.now() >= nextEventReminderAt) {
-          try {
-            const queued = await queueEventReminders();
-            if (queued > 0) {
-              idleDrainStep = 0;
-              state.notificationNextDrainAt = 0;
+            if (state.notificationWorkerShutdown) return;
+            if (Date.now() >= nextEventReminderAt) {
+              try {
+                const queued = await queueEventReminders();
+                if (queued > 0) {
+                  idleDrainStep = 0;
+                  state.notificationNextDrainAt = 0;
+                }
+                nextEventReminderAt = Date.now() + EVENT_REMINDER_QUEUE_INTERVAL_MS;
+              } catch (error) {
+                // A failed source scan must never stall security or already queued delivery.
+                markFailed(error);
+                console.error(
+                  "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
+                  safeErrorMeta(error),
+                );
+              }
             }
-            nextEventReminderAt = Date.now() + EVENT_REMINDER_QUEUE_INTERVAL_MS;
+            if (state.notificationWorkerShutdown) return;
+            if (Date.now() >= (state.notificationNextDrainAt ?? 0)) {
+              state.notificationLastDrainIdle = false;
+              const drained = await drainNotificationQueue();
+              if (drained === 0 && state.notificationLastDrainIdle) {
+                const delay =
+                  IDLE_DRAIN_STEPS_MS[
+                    Math.min(idleDrainStep, IDLE_DRAIN_STEPS_MS.length - 1)
+                  ]!;
+                idleDrainStep = Math.min(
+                  idleDrainStep + 1,
+                  IDLE_DRAIN_STEPS_MS.length - 1,
+                );
+                state.notificationNextDrainAt = Date.now() + delay;
+                recordWorkerNextWake(
+                  "notifications",
+                  state.notificationNextDrainAt,
+                );
+              } else {
+                idleDrainStep = 0;
+                state.notificationNextDrainAt = 0;
+                recordWorkerNextWake("notifications", null);
+              }
+            }
           } catch (error) {
-            // A failed source scan must never stall security or already queued delivery.
-            console.error(
-              "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
-              safeErrorMeta(error),
-            );
-          }
-        }
-        if (state.notificationWorkerShutdown) return;
-        if (Date.now() >= (state.notificationNextDrainAt ?? 0)) {
-          state.notificationLastDrainIdle = false;
-          const drained = await drainNotificationQueue();
-          if (drained === 0 && state.notificationLastDrainIdle) {
-            const delay =
-              IDLE_DRAIN_STEPS_MS[
-                Math.min(idleDrainStep, IDLE_DRAIN_STEPS_MS.length - 1)
-              ]!;
-            idleDrainStep = Math.min(
-              idleDrainStep + 1,
-              IDLE_DRAIN_STEPS_MS.length - 1,
-            );
-            state.notificationNextDrainAt = Date.now() + delay;
-          } else {
             idleDrainStep = 0;
             state.notificationNextDrainAt = 0;
+            state.notificationNextProbeAt = 0;
+            recordWorkerNextWake("notifications", null);
+            markFailed(error);
+            console.error(
+              "[email-notifications] Delivery sweep failed; check database and transport availability.",
+              safeErrorMeta(error),
+            );
           }
-        }
-      } catch (error) {
-        idleDrainStep = 0;
-        state.notificationNextDrainAt = 0;
-        state.notificationNextProbeAt = 0;
-        console.error(
-          "[email-notifications] Delivery sweep failed; check database and transport availability.",
-          safeErrorMeta(error),
-        );
+        });
       } finally {
         running = false;
         state.notificationWorkerActiveTick = undefined;
@@ -868,6 +899,7 @@ export function startNotificationWorker() {
 export function stopNotificationWorker(): Promise<void> {
   state.notificationWorkerShutdown = true;
   state.notificationRunNow = undefined;
+  recordWorkerStop("notifications");
   if (state.notificationWorker) {
     clearInterval(state.notificationWorker);
     state.notificationWorker = undefined;

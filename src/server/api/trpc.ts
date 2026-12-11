@@ -61,6 +61,8 @@ import { env } from "~/env";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
+import { logWarn } from "~/server/observability/logger";
+import { recordTrpcRequest } from "~/server/observability/metrics";
 
 /**
  * Translate raw Zod v4 default developer messages into concise, plain-language phrases so
@@ -417,6 +419,21 @@ const timingMiddleware = t.middleware(async ({ next, path, type }) => {
   try {
     result = await next();
   } catch (error) {
+    const errMs = Date.now() - start;
+    recordTrpcRequest(path, type, false, errMs / 1000);
+    if (
+      !t._config.isDev &&
+      process.env.NODE_ENV !== "test" &&
+      !process.env.VITEST &&
+      errMs >= 1_000
+    ) {
+      logWarn("trpc", "slow_procedure", {
+        path,
+        type,
+        ok: false,
+        durationMs: errMs,
+      });
+    }
     if (
       !databaseScope.getStore() &&
       !(error instanceof TRPCError) &&
@@ -440,10 +457,23 @@ const timingMiddleware = t.middleware(async ({ next, path, type }) => {
     };
   }
 
+  recordTrpcRequest(path, type, result.ok, ms / 1000);
+
   if (t._config.isDev) {
     console.log(
       `[trpc] ${type.padEnd(8)} ${path} ${result.ok ? "ok " : "ERR"} ${ms}ms`,
     );
+  } else if (
+    process.env.NODE_ENV !== "test" &&
+    !process.env.VITEST &&
+    ms >= 1_000
+  ) {
+    logWarn("trpc", "slow_procedure", {
+      path,
+      type,
+      ok: result.ok,
+      durationMs: ms,
+    });
   }
 
   return result;
