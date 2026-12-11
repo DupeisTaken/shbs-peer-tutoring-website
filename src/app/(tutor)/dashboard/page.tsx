@@ -41,8 +41,20 @@ export default async function TutorDashboard() {
   // while the layout redirect resolves.
   if (!session?.user) redirect("/signin");
   if (!session.tutorId) redirect("/admin");
-  const me = await api.tutor.me();
-  const t = await getTranslations();
+
+  // Run all independent dashboard SSR reads in a single parallel wave instead of 4 sequential waits.
+  const isChairByRole = isInterviewChairRole(session.role);
+  const [me, t, total, features, chairAssignmentCount] = await Promise.all([
+    api.tutor.me(),
+    getTranslations(),
+    api.tutor.myMonthlyTotal(),
+    getFeatures(db),
+    isChairByRole
+      ? Promise.resolve(0)
+      : db.interviewAssignment.count({
+          where: { tutorId: session.tutorId, isHead: true },
+        }),
+  ]);
 
   // Inactive tutors (pending / graduated / opted-out / archived) keep read-only access to their
   // own history — no tutoring actions. Mutations are additionally blocked server-side by
@@ -51,19 +63,12 @@ export default async function TutorDashboard() {
   const inactive = me.status !== "ACTIVE";
   const pending = me.status === "PENDING";
 
-  const [total, features] = await Promise.all([
-    api.tutor.myMonthlyTotal(),
-    getFeatures(db),
-  ]);
   // Show the separate Interview chair tab for Admin/Head chairs and any active tutor
   // retaining a historical chair assignment; regular panelists vote in Schedule.
   const showChairWorkspace =
     !inactive &&
     features.INTERVIEWS &&
-    (isInterviewChairRole(session.role) ||
-      (await db.interviewAssignment.count({
-        where: { tutorId: session.tutorId, isHead: true },
-      })) > 0);
+    (isChairByRole || chairAssignmentCount > 0);
 
   return (
     <main id="main-content" className="min-w-0">

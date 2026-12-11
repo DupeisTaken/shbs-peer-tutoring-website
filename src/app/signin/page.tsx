@@ -27,20 +27,24 @@ export default async function SignInPage({
 }) {
   // An authenticated email click can continue directly; otherwise retain the same
   // validated destination through both form steps. Home is the safe fallback.
-  const session = await auth();
-  const params = await searchParams;
+  const [session, params, t, features, cookieStore] = await Promise.all([
+    auth(),
+    searchParams,
+    getTranslations(),
+    getFeatures(db),
+    cookies(),
+  ]);
   const callbackUrl = returnDestination(
     params.callbackUrl,
     process.env.AUTH_URL ?? "http://localhost:3000",
   );
   if (session?.user) redirect(callbackUrl);
 
-  const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
   const reason = params.reason;
   const passwordChanged = reason === "password-changed";
   const expired =
     reason === "session-expired" ||
-    (await cookies()).has(SESSION_RECOVERY_COOKIE);
+    cookieStore.has(SESSION_RECOVERY_COOKIE);
 
   return (
     <PublicFormPage

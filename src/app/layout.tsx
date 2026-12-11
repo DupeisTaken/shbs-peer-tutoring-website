@@ -5,18 +5,19 @@ import { GeistSans } from "geist/font/sans";
 import { cookies, headers } from "next/headers";
 import { getLocale, getTimeZone } from "next-intl/server";
 
-import { TRPCReactProvider } from "~/trpc/react";
 import { IntlProvider } from "~/app/_components/intl-provider";
 import { BRANDING } from "~/lib/branding";
 import { BrandingProvider } from "~/app/_components/branding-provider";
 import { brandingMetadata } from "~/server/branding-metadata";
 import { DEFAULT_THEME, THEME_COOKIE, isTheme } from "~/lib/theme";
+import { AnonymousIdentityGuard } from "~/app/_components/anonymous-identity-guard";
 import { SignedInGates } from "~/app/_components/signed-in-gates";
 import { NavigationHistoryTracker } from "~/app/_components/back-button";
 import { auth } from "~/server/auth";
 import { sessionIdentity } from "~/lib/session-identity";
 import { TranslationIntentRecoveryLink } from "~/app/_components/translation-intent-recovery-link";
 import { prepareRootClientI18nBundle } from "~/server/i18n/client-bundle";
+import { listLanguages } from "~/server/i18n/languages";
 import { CSP_NONCE_HEADER } from "~/server/security-headers";
 
 export async function generateMetadata() {
@@ -26,15 +27,20 @@ export async function generateMetadata() {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [locale, timeZone, cookieStore, requestHeaders, session] =
+  const [locale, timeZone, cookieStore, requestHeaders, session, enabledLanguages] =
     await Promise.all([
       getLocale(),
       getTimeZone(),
       cookies(),
       headers(),
       auth(),
+      listLanguages(),
     ]);
   const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
+  const languageOptions = enabledLanguages.map(({ code, label }) => ({
+    code,
+    label,
+  }));
   const themeCookie = cookieStore.get(THEME_COOKIE)?.value;
   const theme = isTheme(themeCookie) ? themeCookie : DEFAULT_THEME;
   const identity = sessionIdentity(session);
@@ -57,21 +63,22 @@ export default async function RootLayout({
           bundleId={i18nBundle.bundleId}
           scriptUrl={i18nBundle.scriptUrl}
           overrides={i18nBundle.overrides}
+          languages={languageOptions}
           timeZone={timeZone}
         >
           <BrandingProvider branding={BRANDING}>
             <NavigationHistoryTracker />
-            <TRPCReactProvider identity={identity}>
-              {session?.user?.id && (
-                <>
-                  <TranslationIntentRecoveryLink actorId={session.user.id} />
-                  <Suspense fallback={null}>
-                    <SignedInGates />
-                  </Suspense>
-                </>
-              )}
-              {children}
-            </TRPCReactProvider>
+            {session?.user?.id ? (
+              <>
+                <TranslationIntentRecoveryLink actorId={session.user.id} />
+                <Suspense fallback={null}>
+                  <SignedInGates identity={identity} />
+                </Suspense>
+              </>
+            ) : (
+              <AnonymousIdentityGuard />
+            )}
+            {children}
           </BrandingProvider>
         </IntlProvider>
       </body>

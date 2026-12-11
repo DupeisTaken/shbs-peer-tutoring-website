@@ -799,7 +799,11 @@ it("uses inboxPage more lookahead for pagination and pauses polling while denied
     }).disabled,
   ).toBe(false);
   expect(mocks.inboxOptions).toHaveBeenLastCalledWith(
-    expect.objectContaining({ enabled: true, refetchInterval: 30000 }),
+    expect.objectContaining({
+      enabled: true,
+      refetchInterval: 60000,
+      refetchIntervalInBackground: false,
+    }),
   );
 
   mocks.inboxMore = false;

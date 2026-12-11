@@ -27,6 +27,12 @@
 {$DOMAIN} {
 	import browser_security_headers
 	encode zstd gzip
+	# Ensure immutable static assets retain long-lived browser caching if upstream omits Cache-Control.
+	@immutable_static path /_next/static/* /report-assets/* /fonts/*
+	header @immutable_static {
+		defer
+		?Cache-Control "public, max-age=31536000, immutable"
+	}
 	request_body {
 		max_size 10MB
 	}

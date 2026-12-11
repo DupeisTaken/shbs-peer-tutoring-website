@@ -4,9 +4,8 @@ import { useLocale, useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 
-import { api } from "~/trpc/react";
 import { setLocale } from "~/app/_actions/locale";
-import { DEFAULT_ENABLED_LOCALES, LOCALE_LABELS } from "~/i18n/config";
+import { useEnabledLanguages } from "~/app/_components/intl-provider";
 import { useHeaderMenuClose } from "~/app/_components/header-menu";
 
 /**
@@ -28,11 +27,9 @@ export function LanguageSwitcher({
   const closeHeaderMenu = useHeaderMenuClose();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const languages = api.i18n.languages.useQuery();
-  // Avoid briefly exposing unfinished catalogs while the dynamic list loads.
-  const options =
-    languages.data ??
-    DEFAULT_ENABLED_LOCALES.map((c) => ({ code: c, label: LOCALE_LABELS[c] ?? c }));
+  // Server-provided enabled languages (30s TTL-cached in RootLayout) eliminate
+  // a client tRPC round-trip and keep @trpc/@tanstack/superjson out of public routes.
+  const options = useEnabledLanguages();
 
   const heightClass = embedded
     ? "h-11 w-full text-sm"

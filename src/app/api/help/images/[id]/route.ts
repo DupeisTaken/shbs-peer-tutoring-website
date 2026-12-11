@@ -18,6 +18,15 @@ const HELP_IMAGES_MAX_GLOBAL = 600;
 const HELP_IMAGES_MAX_PER_USER = 120;
 const HELP_IMAGE_ID_PATTERN = /^[a-z0-9-]{1,80}$/;
 
+function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const normalize = (value: string) => value.trim().replace(/^W\//, "");
+  const expected = normalize(etag);
+  return ifNoneMatch
+    .split(",")
+    .some((candidate) => candidate.trim() === "*" || normalize(candidate) === expected);
+}
+
 function rateLimitedResponse(retryAfterMs: number) {
   return new Response("Too many requests. Try again later.", {
     status: 429,
@@ -77,11 +86,28 @@ export async function GET(
           status: 404,
           headers: helpPrivateHeaders,
         });
-      return new Response(new Uint8Array(await readScreenshot(screenshot)), {
+      // Every request still runs live auth + audience allowlist checks above (`private, no-cache`
+      // forces revalidation on every repeat visit and forbids shared caches), while matching ETag
+      // returns `304 Not Modified` with 0 disk I/O and 0 transferred bytes.
+      const etag = `"help-${screenshot.id}-${screenshot.locale}-${screenshot.sha256}"`;
+      const successHeaders = {
+        ...helpPrivateHeaders,
+        "Cache-Control": "private, no-cache",
+        ETag: etag,
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      };
+      if (etagMatches(request.headers.get("if-none-match"), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: successHeaders,
+        });
+      }
+      const bytes = new Uint8Array(await readScreenshot(screenshot));
+      return new Response(bytes, {
         headers: {
-          ...helpPrivateHeaders,
+          ...successHeaders,
           "Content-Type": "image/jpeg",
-          "Content-Security-Policy": "default-src 'none'; sandbox",
+          "Content-Length": String(bytes.byteLength),
         },
       });
     } catch {

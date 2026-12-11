@@ -9,14 +9,28 @@ const mocks = vi.hoisted(() => ({
   avatarProps: null as Record<string, unknown> | null,
 }));
 
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-nonce": "admin-test-nonce" }),
+}));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((path: string) => {
     throw new Error(`REDIRECT:${path}`);
   }),
 }));
 vi.mock("next-intl/server", () => ({
+  getLocale: async () => "en",
   getTranslations: async () => (key: string) => key,
   getMessages: async () => ({}),
+}));
+vi.mock("~/server/i18n/client-bundle", () => ({
+  prepareAdminClientI18nBundle: async () => ({
+    bundleId: "en.admin.0000000000000000",
+    scriptUrl: "/api/i18n/bundle/en/admin/0000000000000000.js",
+    overrides: [],
+  }),
+}));
+vi.mock("~/trpc/react", () => ({
+  TRPCReactProvider: ({ children }: { children: unknown }) => children,
 }));
 vi.mock("~/server/auth", () => ({ auth: mocks.auth }));
 vi.mock("~/server/portal-access", () => ({ accountPortalAccess: mocks.access }));
@@ -59,12 +73,16 @@ beforeEach(() => {
     departed: false,
   });
   mocks.findUser.mockResolvedValue({
+    role: "ADMIN",
     name: "New Name",
     email: "new@example.test",
     username: "admin1",
     crewStatus: null,
     tutorAccessRevoked: false,
     suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    schoolDeparture: null,
     tutor: null,
   });
   mocks.features.mockResolvedValue({ CREW: false });
@@ -72,9 +90,16 @@ beforeEach(() => {
 
 it("passes live database primary email and name to UserAvatar even when session claims are stale", async () => {
   const tree = (await AdminLayout({ children: null })) as ReactElement<{
-    children: [ReactElement, ReactElement<{ children: ReactElement[] }>];
+    children: [
+      ReactElement<{ src?: string; nonce?: string }>,
+      ReactElement<{ children: [ReactElement, ReactElement<{ children: ReactElement[] }>] }>,
+    ];
   }>;
-  const shell = tree.props.children[1];
+  const script = tree.props.children[0];
+  expect(script.props.src).toBe("/api/i18n/bundle/en/admin/0000000000000000.js");
+  expect(script.props.nonce).toBe("admin-test-nonce");
+  const intl = tree.props.children[1];
+  const shell = intl.props.children[1];
   const header = shell.props.children[0] as ReactElement<{
     account: ReactElement<{ email?: string; name?: string }>;
   }>;

@@ -50,9 +50,12 @@ const PUBLIC_ENTRIES = [
 const SIGNED_IN_ONLY = new Set([
   "src/app/_components/signed-in-workspace-header.tsx",
   "src/app/_components/workspace-header.tsx",
+  "src/app/_components/lazy-notification-bell.tsx",
+  "src/app/_components/notification-bell-with-trpc.tsx",
   "src/app/_components/translation-intent-recovery-link.tsx",
   "src/app/_components/student-policy-gate.tsx",
   "src/app/_components/signed-in-gates.tsx",
+  "src/app/_components/signed-in-gates-inner.tsx",
   "src/app/_components/profile-completion-gate.tsx",
   "src/app/_components/approval-notice.tsx",
   "src/app/_components/save-notifications.tsx",

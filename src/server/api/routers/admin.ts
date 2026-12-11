@@ -1,4 +1,5 @@
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
+import { invalidateHomeCache } from "~/server/home/cache";
 import {
   consolidateSessionBlocks,
   summarizeBlockAttendance,
@@ -7087,6 +7088,7 @@ export const adminRouter = createTRPCRouter({
         });
         await reconcileManagementReviewNotifications(tx);
       });
+      invalidateHomeCache();
       await recordAudit({
         userId: ctx.session.user.id,
         userName: ctx.session.user.name,
