@@ -65,9 +65,41 @@ export function pinBase(source, digest) {
   );
 }
 
+const NEXT_BUILD_LINE_RE = /^RUN (?:--mount=type=cache,\S+ )?npm run build$/gm;
+const SHARED_NEXT_LINE = "COPY --from=shared-next /.next /app/.next";
+
+export function withExportNextStage(source) {
+  source = source.replaceAll("\r\n", "\n");
+  assert.equal(
+    source.match(NEXT_BUILD_LINE_RE)?.length,
+    1,
+    "Expected one common Next build",
+  );
+  return (
+    source.trimEnd() +
+    "\n\nFROM scratch AS export-next\n" +
+    "COPY --from=build /app/.next/standalone /.next/standalone\n" +
+    "COPY --from=build /app/.next/static /.next/static\n"
+  );
+}
+
+export function withSharedNextBuild(source) {
+  source = source.replaceAll("\r\n", "\n");
+  assert.equal(
+    source.match(NEXT_BUILD_LINE_RE)?.length,
+    1,
+    "Expected one common Next build",
+  );
+  return source.replace(
+    /^RUN (?:--mount=type=cache,\S+ )?npm run build$/m,
+    SHARED_NEXT_LINE,
+  );
+}
+
 export function withAppProbe(source) {
   source = source.replaceAll("\r\n", "\n");
-  const buildPattern = /^RUN (?:--mount=type=cache,\S+ )?npm run build$/gm;
+  const buildPattern =
+    /^(?:RUN (?:--mount=type=cache,\S+ )?npm run build|COPY --from=shared-next \/\.next \/app\/\.next)$/gm;
   assert.equal(
     source.match(buildPattern)?.length,
     1,
@@ -76,7 +108,7 @@ export function withAppProbe(source) {
   // Only final-stage copies/assembly repeat. The expensive Next build stays a
   // shared cached step, avoiding independently generated BUILD_ID differences.
   return source.replace(
-    /^RUN (?:--mount=type=cache,\S+ )?npm run build$/m,
+    /^(?:RUN (?:--mount=type=cache,\S+ )?npm run build|COPY --from=shared-next \/\.next \/app\/\.next)$/m,
     "$&\nRUN printf '\\n// controlled-image-storage-probe\\n' >> /app/.next/standalone/server.js",
   );
 }
@@ -378,19 +410,16 @@ function compare(output) {
   json(path.join(destination, "payload-normalization.json"), payloadNormalization);
   const original = pinBase(commonPayload.source, base.digest);
   const candidate = pinBase(candidateDockerfile, base.digest);
+  const sharedBaseline = withSharedNextBuild(original);
+  const sharedNextDir = path.join(destination, "shared-next");
+  // Build candidate unmodified first so its real Next.js standalone/static build
+  // (and BUILD_ID/prerender-manifest) can be shared verbatim into baseline even
+  // when candidate optimizes earlier build stages (preventing false BUILD_ID drift).
   const layouts = [
-    { role: "baseline", tag: "shbs-storage-baseline:a", source: original },
-    { role: "candidate", tag: "shbs-storage-candidate:a", source: candidate },
-    {
-      role: "baselineProbe",
-      tag: "shbs-storage-baseline:b",
-      source: withAppProbe(original),
-    },
-    {
-      role: "candidateProbe",
-      tag: "shbs-storage-candidate:b",
-      source: withAppProbe(candidate),
-    },
+    { role: "candidate", tag: "shbs-storage-candidate:a", source: candidate, exportNext: true },
+    { role: "candidateProbe", tag: "shbs-storage-candidate:b", source: withAppProbe(candidate) },
+    { role: "baseline", tag: "shbs-storage-baseline:a", source: sharedBaseline, useSharedNext: true },
+    { role: "baselineProbe", tag: "shbs-storage-baseline:b", source: withAppProbe(sharedBaseline), useSharedNext: true },
   ];
   for (const layout of layouts) {
     const file = path.join(destination, `${layout.role}.Dockerfile`);
@@ -399,26 +428,50 @@ function compare(output) {
     const metadataFile = path.join(destination, `${layout.role}.build-metadata`);
     writeFileSync(file, layout.source);
     console.log(`Building controlled ${layout.role} layout`);
-    run(
-      "docker",
-      [
-        "buildx",
-        "build",
-        "--load",
-        "--platform",
-        "linux/amd64",
-        "--file",
-        file,
-        "--tag",
-        layout.tag,
-        "--metadata-file",
-        metadataFile,
-        "--cache-from",
-        "type=gha",
-        ".",
-      ],
-      { stdio: "inherit", timeout: 420_000 },
-    );
+    const buildArgs = [
+      "buildx",
+      "build",
+      "--load",
+      "--platform",
+      "linux/amd64",
+      "--file",
+      file,
+      "--tag",
+      layout.tag,
+      "--metadata-file",
+      metadataFile,
+      "--cache-from",
+      "type=gha",
+    ];
+    if (layout.useSharedNext) {
+      buildArgs.push("--build-context", `shared-next=${sharedNextDir}`);
+    }
+    buildArgs.push(".");
+    run("docker", buildArgs, { stdio: "inherit", timeout: 420_000 });
+    if (layout.exportNext) {
+      const exportFile = path.join(destination, "export-next.Dockerfile");
+      writeFileSync(exportFile, withExportNextStage(layout.source));
+      console.log("Exporting shared Next standalone/static build output for baseline equivalence");
+      run(
+        "docker",
+        [
+          "buildx",
+          "build",
+          "--platform",
+          "linux/amd64",
+          "--file",
+          exportFile,
+          "--target",
+          "export-next",
+          "--output",
+          `type=local,dest=${sharedNextDir}`,
+          "--cache-from",
+          "type=gha",
+          ".",
+        ],
+        { stdio: "inherit", timeout: 420_000 },
+      );
+    }
     layout.image = JSON.parse(
       run("docker", ["image", "inspect", layout.tag]),
     )[0];
@@ -431,7 +484,14 @@ function compare(output) {
     // Inventory the bound immutable image, not a mutable tag name.
     layout.inventory = imageInventory(layout.image.Id);
   }
-  const [before, after, beforeProbe, afterProbe] = layouts;
+  const byRole = Object.fromEntries(layouts.map((layout) => [layout.role, layout]));
+  const orderedLayouts = [
+    byRole.baseline,
+    byRole.candidate,
+    byRole.baselineProbe,
+    byRole.candidateProbe,
+  ];
+  const [before, after, beforeProbe, afterProbe] = orderedLayouts;
   const checks = {
     applicationDifferences: compareInventories(
       before.inventory,
@@ -459,7 +519,7 @@ function compare(output) {
   assert.deepEqual(checks.probeDifferences, []);
   assert.deepEqual(checks.baselineProbeChanges, ["server.js"]);
   assert.deepEqual(checks.candidateProbeChanges, ["server.js"]);
-  for (const layout of layouts.slice(1))
+  for (const layout of orderedLayouts.slice(1))
     assert.deepEqual(runtimeConfig(layout.image), runtimeConfig(before.image));
   const metricsFile = path.join(destination, "layer-metrics.json");
   run(
@@ -475,7 +535,7 @@ function compare(output) {
     { stdio: "inherit", timeout: 180_000 },
   );
   const metrics = JSON.parse(readFileSync(metricsFile, "utf8"));
-  for (const layout of layouts) {
+  for (const layout of orderedLayouts) {
     layout.identity = assertMeasuredIdentity(
       layout.image,
       layout.identity,
@@ -490,7 +550,7 @@ function compare(output) {
     baseDigest: base.digest,
     platform: "linux/amd64",
     checks,
-    images: layouts.map((layout) => ({
+    images: orderedLayouts.map((layout) => ({
       role: layout.role,
       tag: layout.tag,
       id: layout.image.Id,

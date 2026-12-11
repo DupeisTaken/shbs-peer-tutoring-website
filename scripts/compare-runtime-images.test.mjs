@@ -15,6 +15,8 @@ import {
   runtimeConfig,
   withAppProbe,
   withCommonOperatorPayload,
+  withExportNextStage,
+  withSharedNextBuild,
 } from "./compare-runtime-images.mjs";
 
 const dockerfile =
@@ -576,4 +578,28 @@ test("current Dockerfile passes pinBase, withAppProbe and automated operator pay
     requiredOperatorFiles(path.resolve(import.meta.dirname, "..")),
   );
   assert.deepEqual(normalized.addedFiles, []);
+});
+
+test("withExportNextStage and withSharedNextBuild share one Next build across refactored build stages", () => {
+  const exported = withExportNextStage(automatedLayout);
+  assert.ok(exported.includes("FROM scratch AS export-next"));
+  assert.ok(
+    exported.includes("COPY --from=build /app/.next/standalone /.next/standalone"),
+  );
+  assert.ok(
+    exported.includes("COPY --from=build /app/.next/static /.next/static"),
+  );
+
+  const shared = withSharedNextBuild(dockerfile);
+  assert.ok(!shared.includes("RUN npm run build"));
+  assert.ok(shared.includes("COPY --from=shared-next /.next /app/.next"));
+
+  const probedShared = withAppProbe(shared);
+  assert.ok(
+    probedShared.includes(
+      "COPY --from=shared-next /.next /app/.next\nRUN printf",
+    ),
+  );
+  assert.throws(() => withSharedNextBuild("RUN npm run other-build"));
+  assert.throws(() => withExportNextStage("RUN npm run other-build"));
 });
