@@ -13,6 +13,7 @@ import { checkpointEvidenceText } from "~/lib/checkpoint-evidence";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal, useDialogPending } from "./ui/modal";
+import { InlineNotice } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
@@ -554,6 +555,7 @@ export function AdmissionRecovery({
   actorId?: string;
 }) {
   const t = useTranslations("recovery");
+  const interventions = useTranslations("admin.interventions");
   const validationText = useTranslations("formValidation");
   const format = useFormatter();
   const {
@@ -597,6 +599,9 @@ export function AdmissionRecovery({
         <h1 className="page-title">{t("title")}</h1>
         <p className="muted mt-1">{t("intro")}</p>
       </div>
+      <InlineNotice tone="warning">
+        {interventions("staffRecoveryNotice")}
+      </InlineNotice>
       {denied && (
         <p role="alert" className="text-red-700">
           {t("denied")}
