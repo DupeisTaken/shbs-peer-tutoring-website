@@ -144,12 +144,15 @@ jobs:
           SHBS_BUILD_CPUS: "2"
         run: npm run build
       - name: Install Playwright Chromium runtime
-        run: npx --yes playwright@1.66.0 install chromium --with-deps
+        run: |
+          npm --prefix /tmp/help-playwright install --no-save playwright@1.66.0
+          /tmp/help-playwright/node_modules/.bin/playwright install chromium --with-deps
       - name: Bake cropped screenshots, manifest and Geist PDF handbooks
         env:
           INPUT_RENDER_PDFS: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs }}
           INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
           INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
+          NODE_PATH: /tmp/help-playwright/node_modules
         run: |
           npx next start --hostname 127.0.0.1 --port 3027 > /tmp/next-help.log 2>&1 &
           SERVER_PID=$!
@@ -173,7 +176,7 @@ jobs:
           if [ "$INPUT_RENDER_PDFS" = "true" ]; then
             CAPTURE_ARGS+=(--render-pdfs)
           fi
-          npx --yes -p playwright@1.66.0 tsx --conditions=react-server scripts/capture-help-screenshots.ts "${CAPTURE_ARGS[@]}"
+          npx tsx --conditions=react-server scripts/capture-help-screenshots.ts "${CAPTURE_ARGS[@]}"
       - name: Verify baked screenshot manifest, asset checksums and catalogue bindings
         run: |
           npx tsx scripts/check-help-captures.ts --require-captures

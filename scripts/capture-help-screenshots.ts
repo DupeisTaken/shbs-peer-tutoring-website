@@ -475,13 +475,28 @@ async function run() {
   const nextRequire = createRequire(require.resolve("next/package.json"));
   const sharp = nextRequire("sharp") as SharpFactory;
 
-  let playwright: PlaywrightModule;
+  let playwright: PlaywrightModule | undefined;
+  const playwrightPkg = "playwright";
   try {
-    const playwrightPkg = "playwright";
     playwright = (await import(playwrightPkg)) as PlaywrightModule;
   } catch {
+    for (const dir of (process.env.NODE_PATH ?? "")
+      .split(path.delimiter)
+      .filter(Boolean)) {
+      try {
+        const externalRequire = createRequire(
+          path.join(path.resolve(dir), "_"),
+        );
+        playwright = externalRequire(playwrightPkg) as PlaywrightModule;
+        break;
+      } catch {
+        // Continue checking remaining NODE_PATH entries.
+      }
+    }
+  }
+  if (!playwright) {
     throw new Error(
-      "Playwright is required to capture screenshots. Run inside `.github/workflows/help-assets.yml` or with `npx --yes -p playwright tsx --conditions=react-server scripts/capture-help-screenshots.ts`.",
+      "Playwright is required to capture screenshots. Run inside `.github/workflows/help-assets.yml` or install Playwright into an isolated prefix and pass `NODE_PATH=<prefix>/node_modules`.",
     );
   }
 
