@@ -131,12 +131,15 @@ main-branch runs, manual campaigns and other repos share the same pool.
   GitHub Actions' implicit transitive `success()` check.
 - **Runtime packaging & CLI smoke:** [Dockerfile](../../Dockerfile) prunes
   production dependencies after build and [assemble-runtime.mjs](../../scripts/assemble-runtime.mjs)
-  stages disjoint dependency and application trees. Keep explicit operator CLI
-  sources (`admin:create`, `identity:reconcile`, `recovery`) complete in
-  `runtime-output/app` — image smoke verifies all three CLIs in addition to web
-  boot. Packaging changes trigger `image-storage`, which compares baseline and
-  candidate `/app` inventories, runtime configuration and two-release layer-growth
-  proxies. See [local packaging checks](local-development.md#runtime-packaging-checks).
+  stages disjoint, deduplicated dependency and application trees (pruning
+  build/Studio/pglite/non-PostgreSQL `node_modules` bloat and automatically
+  bundling the complete `admin:create`, `identity:reconcile`, and `recovery` CLI
+  source graphs from `scripts/runtime-cli-graph.mjs` into three runner layers).
+  Image smoke verifies all three CLIs in addition to web boot. Packaging changes
+  trigger `image-storage`, which audits baseline vs. candidate `/app`
+  inventories (allowing only pruned `node_modules/` bloat removals), runtime
+  configuration, and two-release layer-growth proxies. See
+  [local packaging checks](local-development.md#runtime-packaging-checks).
 
 ## Verify and document a UI change
 
