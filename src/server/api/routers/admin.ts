@@ -13,7 +13,7 @@ import {
 import {
   activePairingRosterWhere,
   assertOperationalPairing,
-  executionParticipantId,
+  executionParticipantIdsBatch,
   releaseDisbandedPairingReservations,
   supersededPairingIds,
 } from "~/server/participant-execution";
@@ -197,7 +197,10 @@ import {
   viewerProcedure,
 } from "~/server/api/trpc";
 import { computeSessionHours, monthKey } from "~/lib/service-hours";
-import { serviceHoursSummary } from "~/server/service-hours-summary";
+import {
+  aggregateSessionBlocksSql,
+  serviceHoursSummary,
+} from "~/server/service-hours-summary";
 import { lockAdjustmentDeletion } from "~/server/interview-adjustment-source";
 import {
   lockAttendanceSchedule,
@@ -439,20 +442,53 @@ export const adminRouter = createTRPCRouter({
    * roster and therefore never presents one student twice.
    */
   activitySummary: adminProcedure.query(async ({ ctx }) => {
-    const [
-      signup,
-      studentAppeals,
-      accountAppeals,
-      translationDrafts,
-      approvalRequests,
-    ] = await Promise.all([
-      getPendingSignupSummary(ctx.db),
-      ctx.db.studentAppeal.count({ where: { state: "PENDING" } }),
-      ctx.db.accountAppeal.count({ where: { state: "PENDING" } }),
-      ctx.db.translationDraft.count({ where: { state: "PENDING" } }),
-      ["HEAD", "ADMIN"].includes(ctx.session.role)
-        ? ctx.db.approvalRequest.count({ where: { state: "PENDING" } })
-        : Promise.resolve(null),
+    const canSeeApprovals = ["HEAD", "ADMIN"].includes(ctx.session.role);
+    const [signup, counts] = await Promise.all([
+      getPendingSignupSummary(ctx.db, { includeIntakeRows: true }),
+      typeof ctx.db.$queryRaw === "function"
+        ? ctx.db
+            .$queryRaw<
+              {
+                studentAppeals: number;
+                accountAppeals: number;
+                translationDrafts: number;
+                approvalRequests: number;
+              }[]
+            >`
+              SELECT
+                (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') AS "studentAppeals",
+                (SELECT COUNT(*)::int FROM "AccountAppeal" WHERE state = 'PENDING') AS "accountAppeals",
+                (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
+                (CASE WHEN ${canSeeApprovals} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvalRequests"
+            `
+            .then(([row]) => ({
+              studentAppeals: row?.studentAppeals ?? 0,
+              accountAppeals: row?.accountAppeals ?? 0,
+              translationDrafts: row?.translationDrafts ?? 0,
+              approvalRequests: canSeeApprovals
+                ? (row?.approvalRequests ?? 0)
+                : null,
+            }))
+        : Promise.all([
+            ctx.db.studentAppeal.count({ where: { state: "PENDING" } }),
+            ctx.db.accountAppeal.count({ where: { state: "PENDING" } }),
+            ctx.db.translationDraft.count({ where: { state: "PENDING" } }),
+            canSeeApprovals
+              ? ctx.db.approvalRequest.count({ where: { state: "PENDING" } })
+              : Promise.resolve(null),
+          ]).then(
+            ([
+              studentAppeals,
+              accountAppeals,
+              translationDrafts,
+              approvalRequests,
+            ]) => ({
+              studentAppeals,
+              accountAppeals,
+              translationDrafts,
+              approvalRequests,
+            }),
+          ),
     ]);
 
     return {
@@ -460,12 +496,12 @@ export const adminRouter = createTRPCRouter({
       unverified: signup.unverifiedCount,
       matching: signup.matchingCount,
       studentReviews: signup.studentReviewsCount,
-      studentAppeals,
-      accountAppeals,
-      translationDrafts,
+      studentAppeals: counts.studentAppeals,
+      accountAppeals: counts.accountAppeals,
+      translationDrafts: counts.translationDrafts,
       // Coordinators can track their proposals on /admin/approvals but cannot review the
       // collective approval queue, so the board omits that management-only count for them.
-      approvalRequests,
+      approvalRequests: counts.approvalRequests,
       // Only verified signups awaiting matching appear in Activity's actionable queue;
       // unverified signups remain accessible via the Unverified / All filter on /admin/requests.
       intakeRows: [...signup.matching]
@@ -619,16 +655,10 @@ export const adminRouter = createTRPCRouter({
       else if (g.status === "EXCUSED_ABSENT") e.excused += n;
       else e.unexcused += n;
     }
-    const cardExecution = new Map(
-      await Promise.all(
-        [...new Set(cardGroups.map((row) => row.tuteeId))].map(
-          async (sourceId) =>
-            [
-              sourceId,
-              await executionParticipantId(ctx.db, "TUTEE", sourceId),
-            ] as const,
-        ),
-      ),
+    const cardExecution = await executionParticipantIdsBatch(
+      ctx.db,
+      "TUTEE",
+      cardGroups.map((row) => row.tuteeId),
     );
     for (const g of cardGroups) {
       // Attendance stays with its original evidence actor. Current discipline
@@ -1742,36 +1772,71 @@ export const adminRouter = createTRPCRouter({
         : { termId: { in: termIds } };
 
       // ---- Always: per-tutor service hours + program attendance + headline counts ----
-      const [tutors, sessionRows, adjAgg, attendanceRows] = await Promise.all([
-        ctx.db.tutor.findMany({
-          orderBy: { englishName: "asc" },
-          select: { id: true, englishName: true, status: true },
-        }),
-        ctx.db.session.findMany({
-          where: periodWhere,
-          select: {
-            id: true,
-            tutorId: true,
-            mergeGroupId: true,
-            shCount: true,
-          },
-        }),
-        ctx.db.serviceHourAdjustment.groupBy({
-          by: ["tutorId", "type"],
-          where: periodWhere,
-          _sum: { amount: true },
-        }),
-        ctx.db.sessionTutee.findMany({
-          where: { session: periodWhere },
-          select: {
-            tuteeId: true,
-            status: true,
-            session: { select: { id: true, mergeGroupId: true } },
-          },
-        }),
-      ]);
+      let tutors: { id: string; englishName: string; status: string }[];
+      let adjAgg: {
+        tutorId: string;
+        type: string;
+        _sum: { amount: number | null };
+      }[];
+      let sessionSummary: Map<string, { sessions: number; earned: number }>;
+      let attendanceCounts: Map<string, number>;
+      let servedCount: number;
 
-      const sessionSummary = summarizeTutorSessionBlocks(sessionRows);
+      if (typeof ctx.db.$queryRaw === "function") {
+        const [tutorRows, adjRows, agg] = await Promise.all([
+          ctx.db.tutor.findMany({
+            orderBy: { englishName: "asc" },
+            select: { id: true, englishName: true, status: true },
+          }),
+          ctx.db.serviceHourAdjustment.groupBy({
+            by: ["tutorId", "type"],
+            where: periodWhere,
+            _sum: { amount: true },
+          }),
+          aggregateSessionBlocksSql(ctx.db, periodWhere),
+        ]);
+        tutors = tutorRows;
+        adjAgg = adjRows;
+        sessionSummary = agg.sessionSummary;
+        attendanceCounts = agg.attendanceCounts;
+        servedCount = agg.servedCount;
+      } else {
+        const [tutorRows, sessionRows, adjRows, attendanceRows] =
+          await Promise.all([
+            ctx.db.tutor.findMany({
+              orderBy: { englishName: "asc" },
+              select: { id: true, englishName: true, status: true },
+            }),
+            ctx.db.session.findMany({
+              where: periodWhere,
+              select: {
+                id: true,
+                tutorId: true,
+                mergeGroupId: true,
+                shCount: true,
+              },
+            }),
+            ctx.db.serviceHourAdjustment.groupBy({
+              by: ["tutorId", "type"],
+              where: periodWhere,
+              _sum: { amount: true },
+            }),
+            ctx.db.sessionTutee.findMany({
+              where: { session: periodWhere },
+              select: {
+                tuteeId: true,
+                status: true,
+                session: { select: { id: true, mergeGroupId: true } },
+              },
+            }),
+          ]);
+        tutors = tutorRows;
+        adjAgg = adjRows;
+        sessionSummary = summarizeTutorSessionBlocks(sessionRows);
+        attendanceCounts = summarizeBlockAttendance(attendanceRows);
+        servedCount = new Set(attendanceRows.map((row) => row.tuteeId)).size;
+      }
+
       const punishBy = new Map<string, number>();
       const extraBy = new Map<string, number>();
       for (const a of adjAgg) {
@@ -1803,14 +1868,11 @@ export const adminRouter = createTRPCRouter({
             r.punishments !== 0,
         );
 
-      const attendanceCounts = summarizeBlockAttendance(attendanceRows);
       const att = {
         present: attendanceCounts.get("PRESENT") ?? 0,
         excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,
         unexcused: attendanceCounts.get("UNEXCUSED_ABSENT") ?? 0,
       };
-      const servedCount = new Set(attendanceRows.map((row) => row.tuteeId))
-        .size;
       const hours = tutorRows.reduce(
         (acc, r) => ({
           earned: acc.earned + r.earned,
@@ -4310,7 +4372,7 @@ export const adminRouter = createTRPCRouter({
             meetingId: input.meetingId,
             tutorId: { in: tutorIds },
           },
-          select: { id: true },
+          select: { id: true, tutorId: true, excusedAt: true },
         });
         await assertMutableProgramRecords(tx, [
           { entity: "TutorMeeting", recordId: input.meetingId },
@@ -4319,16 +4381,11 @@ export const adminRouter = createTRPCRouter({
             recordId: row.id,
           })),
         ]);
+        const recordedByTutor = new Map(
+          recorded.map((row) => [row.tutorId, row]),
+        );
         for (const e of input.entries) {
-          const previous = await tx.meetingAttendance.findUnique({
-            where: {
-              meetingId_tutorId: {
-                meetingId: input.meetingId,
-                tutorId: e.tutorId,
-              },
-            },
-            select: { excusedAt: true },
-          });
+          const previous = recordedByTutor.get(e.tutorId);
           await tx.meetingAttendance.upsert({
             where: {
               meetingId_tutorId: {
@@ -4350,6 +4407,9 @@ export const adminRouter = createTRPCRouter({
               excusedAt: null,
             },
           });
+          if (previous) {
+            recordedByTutor.set(e.tutorId, { ...previous, excusedAt: null });
+          }
         }
         for (const id of tutorIds) await reconcileMeetingHours(tx, id);
         await recordAudit(

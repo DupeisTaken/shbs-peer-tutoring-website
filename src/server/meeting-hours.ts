@@ -1,3 +1,4 @@
+import type { Prisma } from "../../generated/prisma";
 import type { TransactionDb } from "~/server/transactions";
 import { lockEntity } from "~/server/transactions";
 import { DEDUCTION, monthKey } from "~/lib/service-hours";
@@ -21,32 +22,39 @@ export async function reconcileMeetingHours(
       select: { id: true },
     }),
   ]);
-  const provenance = await tx.importedRecordProvenance.findMany({
-    where: {
-      OR: [
-        {
-          entity: "TutorMeeting",
-          recordId: { in: rows.map((row) => row.meetingId) },
-        },
-        {
-          entity: "MeetingAttendance",
-          recordId: { in: rows.map((row) => row.id) },
-        },
-        {
-          entity: "ServiceHourAdjustment",
-          recordId: {
-            in: [
-              ...new Set([
-                ...adjustments.map((row) => row.id),
-                ...rows.map((row) => `mtgabs_${row.meetingId}_${tutorId}`),
-              ]),
+  const provenance =
+    rows.length || adjustments.length
+      ? await tx.importedRecordProvenance.findMany({
+          where: {
+            OR: [
+              ...(rows.length
+                ? [
+                    {
+                      entity: "TutorMeeting",
+                      recordId: { in: rows.map((row) => row.meetingId) },
+                    },
+                    {
+                      entity: "MeetingAttendance",
+                      recordId: { in: rows.map((row) => row.id) },
+                    },
+                  ]
+                : []),
+              {
+                entity: "ServiceHourAdjustment",
+                recordId: {
+                  in: [
+                    ...new Set([
+                      ...adjustments.map((row) => row.id),
+                      ...rows.map((row) => `mtgabs_${row.meetingId}_${tutorId}`),
+                    ]),
+                  ],
+                },
+              },
             ],
           },
-        },
-      ],
-    },
-    select: { entity: true, recordId: true },
-  });
+          select: { entity: true, recordId: true },
+        })
+      : [];
   const imported = new Set(
     provenance.map((row) => `${row.entity}:${row.recordId}`),
   );
@@ -54,8 +62,7 @@ export async function reconcileMeetingHours(
     .filter((row) => row.entity === "ServiceHourAdjustment")
     .map((row) => row.recordId);
   const counts = new Map<string, number>();
-  const deductions: Parameters<typeof tx.serviceHourAdjustment.create>[0][] =
-    [];
+  const deductions: Prisma.ServiceHourAdjustmentCreateManyInput[] = [];
   for (const row of rows) {
     // An imported absence is evidence under its original policy. A current
     // attendance edit must neither consume its allowance nor recreate its debt.
@@ -78,17 +85,15 @@ export async function reconcileMeetingHours(
           "A meeting deduction identifier belongs to imported history. Review the archive before changing current meeting credit.",
       });
     deductions.push({
-      data: {
-        id,
-        tutorId,
-        month: monthKey(row.meeting.date),
-        schoolYear: term.schoolYear,
-        quarter: term.quarter,
-        type: "PUNISHMENT",
-        amount: DEDUCTION.MISSED_MEETING_UNEXCUSED,
-        reason:
-          "Unexcused meeting absence beyond the semester allowance of three",
-      },
+      id,
+      tutorId,
+      month: monthKey(row.meeting.date),
+      schoolYear: term.schoolYear,
+      quarter: term.quarter,
+      type: "PUNISHMENT",
+      amount: DEDUCTION.MISSED_MEETING_UNEXCUSED,
+      reason:
+        "Unexcused meeting absence beyond the semester allowance of three",
     });
   }
   await tx.serviceHourAdjustment.deleteMany({
@@ -97,6 +102,12 @@ export async function reconcileMeetingHours(
       id: { startsWith: "mtgabs_", notIn: frozenAdjustments },
     },
   });
-  for (const deduction of deductions)
-    await tx.serviceHourAdjustment.create(deduction);
+  if (deductions.length > 0) {
+    if (typeof tx.serviceHourAdjustment.createMany === "function") {
+      await tx.serviceHourAdjustment.createMany({ data: deductions });
+    } else {
+      for (const data of deductions)
+        await tx.serviceHourAdjustment.create({ data });
+    }
+  }
 }

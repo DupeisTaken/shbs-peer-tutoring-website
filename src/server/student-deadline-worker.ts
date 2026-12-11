@@ -6,6 +6,7 @@ import { reconcileStudentContinuations } from "./student-continuation-assignment
 import { safeErrorMeta } from "./transactions";
 import { isPgListenerConnected } from "./realtime/notify-bus";
 import {
+  STORAGE_RETENTION_INITIAL_DELAY_MS,
   STORAGE_RETENTION_INTERVAL_MS,
   runStorageRetentionSweep,
 } from "./storage-retention";
@@ -43,7 +44,8 @@ export function startStudentDeadlineWorker() {
   state.studentDeadlineNextFastProbeAt = 0;
   state.studentDeadlineNextReconcileAt = 0;
   state.studentDeadlineNextPruneAt = 0;
-  state.studentDeadlineNextRetentionAt = 0;
+  state.studentDeadlineNextRetentionAt =
+    Date.now() + STORAGE_RETENTION_INITIAL_DELAY_MS;
   let running = false;
   const run = async () => {
     if (running || state.studentDeadlineShutdown) return;

@@ -7,7 +7,7 @@ import {
 } from "~/lib/historical-academics";
 import { isHistoricalTutee } from "~/lib/tutee-history";
 import { accountHistoryIds } from "./account-history";
-import { historicalAcademicSnapshot } from "./historical-academics";
+import { historicalAcademicSnapshotsBatch } from "./historical-academics";
 import type { DomainDb } from "./transactions";
 import type { UserFilterMember } from "~/lib/user-filters";
 
@@ -125,7 +125,33 @@ export async function groupDirectoryRows<
     const key =
       row.personId ??
       `${row.userId ? "USER" : row.tutorId ? "TUTOR" : "TUTEE"}:${row.userId ?? row.tutorId ?? row.tuteeId}`;
-    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+    const list = grouped.get(key);
+    if (list) list.push(row);
+    else grouped.set(key, [row]);
+  }
+  // Index tutor sources once to keep directory assembly O(N) instead of O(N^2).
+  const tutorSourcesByPerson = new Map<string, TutorDirectorySource[]>();
+  const ungroupedTutorSourcesByTutor = new Map<string, TutorDirectorySource[]>();
+  const ungroupedTutorSourcesByUser = new Map<string, TutorDirectorySource[]>();
+  const ungroupedTutorSourcesByRetainedOwner = new Map<string, TutorDirectorySource[]>();
+  const pushIndexed = (
+    map: Map<string, TutorDirectorySource[]>,
+    key: string | null,
+    source: TutorDirectorySource,
+  ) => {
+    if (!key) return;
+    const list = map.get(key);
+    if (list) list.push(source);
+    else map.set(key, [source]);
+  };
+  for (const source of tutorSources) {
+    if (source.personId && grouped.has(source.personId)) {
+      pushIndexed(tutorSourcesByPerson, source.personId, source);
+    } else {
+      pushIndexed(ungroupedTutorSourcesByTutor, source.destination.tutorId, source);
+      pushIndexed(ungroupedTutorSourcesByUser, source.userId, source);
+      pushIndexed(ungroupedTutorSourcesByRetainedOwner, source.retainedOwnerId, source);
+    }
   }
   return [...grouped.entries()].map(([key, members]) => {
     const person = byPerson.get(key);
@@ -138,39 +164,43 @@ export async function groupDirectoryRows<
       ) ??
       members.find((row) => row.userId) ??
       members[0]!;
+    const matchedSources = new Set<TutorDirectorySource>(
+      tutorSourcesByPerson.get(key) ?? [],
+    );
+    for (const row of members) {
+      if (row.tutorId) {
+        for (const source of ungroupedTutorSourcesByTutor.get(row.tutorId) ?? [])
+          matchedSources.add(source);
+      }
+    }
+    for (const accountId of family) {
+      for (const source of ungroupedTutorSourcesByUser.get(accountId) ?? [])
+        matchedSources.add(source);
+      for (const source of ungroupedTutorSourcesByRetainedOwner.get(accountId) ?? [])
+        matchedSources.add(source);
+    }
     return {
       ...representative,
       // A retained archive may have no directory member. Resolve it by explicit
       // Person/ownership edges, never by the representative's name or privileges.
-      tutorDestinations: tutorSources
-        .filter((source) =>
-          source.personId && grouped.has(source.personId)
-            ? source.personId === key
-            : members.some(
-                (row) => row.tutorId === source.destination.tutorId,
-              ) ||
-              family.has(source.userId ?? "") ||
-              family.has(source.retainedOwnerId ?? ""),
-        )
-        .map((source) => source.destination),
+      tutorDestinations: [...matchedSources].map((source) => source.destination),
       // Preserve each member's complete filter facts. Display badges and actions
       // continue to use the representative; this array grants no capabilities.
       directoryMembers: members.map((row): UserFilterMember => {
-        const family = row.userId ? historyByReader.get(row.userId) ?? new Set<string>() : new Set<string>();
+        const memberFamily = row.userId ? historyByReader.get(row.userId) ?? new Set<string>() : new Set<string>();
         const aliases = [
-              ...directoryAccounts
-                .filter((account) => family.has(account.id))
-                .flatMap((account) => [
-                  account.name,
-                  account.email,
-                  account.username,
-                ]),
+              ...[...memberFamily].flatMap((accountId) => {
+                const account = accountById.get(accountId);
+                return account
+                  ? [account.name, account.email, account.username]
+                  : [];
+              }),
               ...(person?.tutors ?? [])
                 .filter(
                   (source) =>
                     source.id === row.tutorId ||
-                    family.has(source.user?.id ?? "") ||
-                    family.has(source.retainedOwner?.userId ?? ""),
+                    memberFamily.has(source.user?.id ?? "") ||
+                    memberFamily.has(source.retainedOwner?.userId ?? ""),
                 )
                 .flatMap((source) => [
                   source.englishName,
@@ -181,8 +211,8 @@ export async function groupDirectoryRows<
                 .filter(
                   (source) =>
                     source.id === row.tuteeId ||
-                    family.has(source.user?.id ?? "") ||
-                    family.has(studentOwnerById.get(source.id) ?? ""),
+                    memberFamily.has(source.user?.id ?? "") ||
+                    memberFamily.has(studentOwnerById.get(source.id) ?? ""),
                 )
                 .flatMap((source) => [source.englishName, source.email]),
             ].filter((value): value is string => !!value);
@@ -402,55 +432,53 @@ export async function accountDirectoryDetails(
       retainedOwner: null,
     })),
   ];
-  const profiles = await Promise.all(
-    identities.map(async (row) => {
-      // Always recover the original enrollment/roster year. A linked owner's current
-      // academics never replace historical evidence, including a reactivated archive.
-      const snapshot = await historicalAcademicSnapshot(
-        db,
-        legacyAcademicRecordId(row.kind, row.id),
-      );
-      const preserved = await db.historicalAcademicRecord.count({
-        where: { id: snapshot.recordId },
-      });
-      const historical =
-        row.historical || (!!user && !row.direct) || preserved > 0;
-      const original = snapshot.original;
-      const grade = normalizeGrade(original.rawGrade);
-      const academic =
-        historical || !user?.academicProfile
-          ? {
-              ...academicSummary(
-                {
-                  status: original.academicallyGraduated
-                    ? "GRADUATED"
-                    : grade.gradeLevel !== null
-                      ? "REPORTED"
-                      : "UNKNOWN",
-                  ...grade,
-                  schoolYear: original.schoolYear,
-                  confirmedAt: original.originalConfirmedAt,
-                  reconfirmRequired: false,
-                },
-                original.schoolYear,
-              ),
-              // An archive is evidence, not a request to confirm the current academic year.
-              needsConfirmation: false,
-            }
-          : academicSummary(user.academicProfile, term?.schoolYear);
-      return {
-        id: row.id,
-        name: row.englishName,
-        username: row.username,
-        kind: row.kind,
-        status: row.status,
-        direct: row.direct,
-        historical,
-        academic,
-        retainedOwner: row.retainedOwner,
-      };
-    }),
+  const snapshotByRecordId = await historicalAcademicSnapshotsBatch(
+    db,
+    identities.map((row) => legacyAcademicRecordId(row.kind, row.id)),
   );
+  const profiles = identities.map((row) => {
+    // Always recover the original enrollment/roster year. A linked owner's current
+    // academics never replace historical evidence, including a reactivated archive.
+    const snapshot = snapshotByRecordId.get(
+      legacyAcademicRecordId(row.kind, row.id),
+    )!;
+    const historical =
+      row.historical || (!!user && !row.direct) || snapshot.preserved;
+    const original = snapshot.original;
+    const grade = normalizeGrade(original.rawGrade);
+    const academic =
+      historical || !user?.academicProfile
+        ? {
+            ...academicSummary(
+              {
+                status: original.academicallyGraduated
+                  ? "GRADUATED"
+                  : grade.gradeLevel !== null
+                    ? "REPORTED"
+                    : "UNKNOWN",
+                ...grade,
+                schoolYear: original.schoolYear,
+                confirmedAt: original.originalConfirmedAt,
+                reconfirmRequired: false,
+              },
+              original.schoolYear,
+            ),
+            // An archive is evidence, not a request to confirm the current academic year.
+            needsConfirmation: false,
+          }
+        : academicSummary(user.academicProfile, term?.schoolYear);
+    return {
+      id: row.id,
+      name: row.englishName,
+      username: row.username,
+      kind: row.kind,
+      status: row.status,
+      direct: row.direct,
+      historical,
+      academic,
+      retainedOwner: row.retainedOwner,
+    };
+  });
   return {
     group,
     membership: user

@@ -96,17 +96,19 @@ export async function historicalAcademicSnapshot(
       ),
     ),
   ].sort();
-  const owners = await db.user.findMany({
-    where: { id: { in: ownerIds } },
-    select: {
-      id: true,
-      name: true,
-      profileVersion: true,
-      academicProfile: true,
-      mergedIntoId: true,
-    },
-    orderBy: { id: "asc" },
-  });
+  const owners = ownerIds.length
+    ? await db.user.findMany({
+        where: { id: { in: ownerIds } },
+        select: {
+          id: true,
+          name: true,
+          profileVersion: true,
+          academicProfile: true,
+          mergedIntoId: true,
+        },
+        orderBy: { id: "asc" },
+      })
+    : [];
   const original = saved
     ? {
         rawGrade: saved.rawGrade,
@@ -163,4 +165,223 @@ export async function historicalAcademicSnapshot(
     })),
     correction: latest ?? null,
   };
+}
+
+/**
+ * Batched equivalent of `historicalAcademicSnapshot` across many record IDs.
+ * Executes at most 7 SQL queries total instead of 6 queries per record while
+ * producing byte-for-byte identical snapshots and fingerprints.
+ */
+export async function historicalAcademicSnapshotsBatch(
+  db: DomainDb,
+  recordIds: readonly string[],
+) {
+  const uniqueIds = [...new Set(recordIds)];
+  const result = new Map<
+    string,
+    Awaited<ReturnType<typeof historicalAcademicSnapshot>> & {
+      preserved: boolean;
+    }
+  >();
+  if (!uniqueIds.length) return result;
+
+  const savedRows = await db.historicalAcademicRecord.findMany({
+    where: { id: { in: uniqueIds } },
+    include: historyInclude,
+  });
+  const savedById = new Map(savedRows.map((row) => [row.id, row]));
+
+  const parsedMeta = new Map<
+    string,
+    {
+      saved: (typeof savedRows)[number] | undefined;
+      tuteeId: string | null;
+      tutorId: string | null;
+    }
+  >();
+  const tuteeIds = new Set<string>();
+  const tutorIds = new Set<string>();
+
+  for (const recordId of uniqueIds) {
+    const saved = savedById.get(recordId);
+    const legacy = /^legacy-(tutee|tutor):(.+)$/.exec(recordId);
+    const tuteeId =
+      saved?.tuteeId ?? (legacy?.[1] === "tutee" ? legacy[2]! : null);
+    const tutorId =
+      saved?.tutorId ?? (legacy?.[1] === "tutor" ? legacy[2]! : null);
+    if (!tuteeId && !tutorId) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "HISTORICAL_NOT_FOUND",
+      });
+    }
+    parsedMeta.set(recordId, { saved, tuteeId, tutorId });
+    if (tuteeId) tuteeIds.add(tuteeId);
+    if (tutorId) tutorIds.add(tutorId);
+  }
+
+  const [tutees, tutors, tuteeOwnerships, tutorOwnerships] = await Promise.all([
+    tuteeIds.size
+      ? db.tutee.findMany({
+          where: { id: { in: [...tuteeIds] } },
+          include: { user: { select: { id: true } } },
+        })
+      : Promise.resolve([]),
+    tutorIds.size
+      ? db.tutor.findMany({
+          where: { id: { in: [...tutorIds] } },
+          include: { user: { select: { id: true } } },
+        })
+      : Promise.resolve([]),
+    tuteeIds.size
+      ? db.studentProfileOwnership.findMany({
+          where: { tuteeId: { in: [...tuteeIds] } },
+        })
+      : Promise.resolve([]),
+    tutorIds.size
+      ? db.tutorProfileOwnership.findMany({
+          where: { tutorId: { in: [...tutorIds] } },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const tuteeById = new Map(tutees.map((row) => [row.id, row]));
+  const tutorById = new Map(tutors.map((row) => [row.id, row]));
+  const tuteeOwnerById = new Map(
+    tuteeOwnerships.map((row) => [row.tuteeId, row]),
+  );
+  const tutorOwnerById = new Map(
+    tutorOwnerships.map((row) => [row.tutorId, row]),
+  );
+
+  const termIds = new Set<string>();
+  const allOwnerIds = new Set<string>();
+
+  for (const recordId of uniqueIds) {
+    const meta = parsedMeta.get(recordId)!;
+    const tutee = meta.tuteeId ? (tuteeById.get(meta.tuteeId) ?? null) : null;
+    const tutor = meta.tutorId ? (tutorById.get(meta.tutorId) ?? null) : null;
+    const participant = tutee ?? tutor;
+    if (!participant) {
+      throw new TRPCError({
+        code: "NOT_FOUND",
+        message: "HISTORICAL_NOT_FOUND",
+      });
+    }
+    if (tutee?.intakeTermId) termIds.add(tutee.intakeTermId);
+    const retained = meta.tuteeId
+      ? tuteeOwnerById.get(meta.tuteeId)
+      : meta.tutorId
+        ? tutorOwnerById.get(meta.tutorId)
+        : undefined;
+    if (participant.user?.id) allOwnerIds.add(participant.user.id);
+    if (retained?.userId) allOwnerIds.add(retained.userId);
+  }
+
+  const [terms, allOwners] = await Promise.all([
+    termIds.size
+      ? db.term.findMany({
+          where: { id: { in: [...termIds] } },
+          select: { id: true, schoolYear: true },
+        })
+      : Promise.resolve([]),
+    allOwnerIds.size
+      ? db.user.findMany({
+          where: { id: { in: [...allOwnerIds] } },
+          select: {
+            id: true,
+            name: true,
+            profileVersion: true,
+            academicProfile: true,
+            mergedIntoId: true,
+          },
+          orderBy: { id: "asc" },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const termById = new Map(terms.map((row) => [row.id, row]));
+  const ownerById = new Map(allOwners.map((row) => [row.id, row]));
+
+  for (const recordId of uniqueIds) {
+    const { saved, tuteeId, tutorId } = parsedMeta.get(recordId)!;
+    const tutee = tuteeId ? (tuteeById.get(tuteeId) ?? null) : null;
+    const tutor = tutorId ? (tutorById.get(tutorId) ?? null) : null;
+    const participant = (tutee ?? tutor)!;
+    const retained = tuteeId
+      ? (tuteeOwnerById.get(tuteeId) ?? null)
+      : tutorId
+        ? (tutorOwnerById.get(tutorId) ?? null)
+        : null;
+    const term = tutee?.intakeTermId
+      ? (termById.get(tutee.intakeTermId) ?? null)
+      : null;
+    const ownerIds = [
+      ...new Set(
+        [participant.user?.id, retained?.userId].filter(
+          (id): id is string => !!id,
+        ),
+      ),
+    ].sort();
+    const owners = ownerIds
+      .map((id) => ownerById.get(id))
+      .filter((owner): owner is (typeof allOwners)[number] => owner !== undefined);
+    const original = saved
+      ? {
+          rawGrade: saved.rawGrade,
+          schoolYear: saved.schoolYear,
+          academicallyGraduated: saved.academicallyGraduated,
+          source: saved.source,
+          originalConfirmedAt: saved.originalConfirmedAt,
+        }
+      : {
+          rawGrade: tutee
+            ? tutee.gradeLevel
+            : tutor!.gradeLevel === null
+              ? null
+              : String(tutor!.gradeLevel),
+          academicallyGraduated: participant.academicallyGraduated,
+          schoolYear: tutee ? (term?.schoolYear ?? null) : tutor!.gradeSchoolYear,
+          source: tutee ? "LEGACY_TUTEE" : "LEGACY_TUTOR",
+          originalConfirmedAt: tutor?.gradeConfirmedAt ?? null,
+        };
+    const latest = saved?.corrections[0];
+    const current = {
+      rawGrade: latest ? latest.rawGrade : original.rawGrade,
+      schoolYear: latest ? latest.schoolYear : original.schoolYear,
+    };
+    const revision = latest?.revision ?? 0;
+    const fingerprint = digest({
+      recordId,
+      original,
+      current,
+      revision,
+      participant,
+      term,
+      ownerIds,
+      owners,
+    });
+    result.set(recordId, {
+      recordId,
+      tuteeId,
+      tutorId,
+      name: participant.englishName,
+      kind: tutee ? ("TUTEE" as const) : ("TUTOR" as const),
+      original,
+      current,
+      revision,
+      fingerprint,
+      ownershipConflict:
+        ownerIds.length > 1 || owners.some((owner) => !!owner.mergedIntoId),
+      owners: owners.map((owner) => ({
+        id: owner.id,
+        name: owner.name,
+        academic: owner.academicProfile,
+      })),
+      correction: latest ?? null,
+      preserved: !!saved,
+    });
+  }
+
+  return result;
 }

@@ -125,16 +125,16 @@ async function fetchFeedbackPage(
             })
           : Promise.resolve([]),
       ]);
+      const studentById = new Map(students.map((s) => [s.id, s.englishName]));
+      const subjectBySessionId = new Map(
+        lessons.map((l) => [l.id, l.pairing.subject]),
+      );
       return {
         more,
         rows: rows.map((r) => ({
           ...r,
-          studentName:
-            students.find((s) => s.id === r.studentId)?.englishName ??
-            "Deleted tutee",
-          subject:
-            lessons.find((l) => l.id === r.sessionId)?.pairing.subject ??
-            "Archived session",
+          studentName: studentById.get(r.studentId) ?? "Deleted tutee",
+          subject: subjectBySessionId.get(r.sessionId) ?? "Archived session",
         })),
       };
     },
@@ -366,158 +366,196 @@ export const studentRouter = createTRPCRouter({
     inTransaction(
       ctx.db,
       async (tx) => {
-        const owned = await ownedStudentIds(tx, ctx.session.user.id);
-        const user = await tx.user.findUniqueOrThrow({
-          where: { id: ctx.session.user.id },
-          select: { studentId: true, name: true, email: true },
-        });
-        const student = user.studentId
-          ? await tx.tutee.findUnique({
-              where: { id: user.studentId },
-              select: {
-                id: true,
-                englishName: true,
-                status: true,
-                intakeTermId: true,
-                pairings: {
-                  where: { pairing: { term: { active: true } } },
-                  select: {
-                    pairingId: true,
-                    pairing: {
-                      select: {
-                        subject: true,
-                        timeSlotId: true,
-                        scheduleConfirmed: true,
-                        roomMode: true,
-                        roomNeedsAssignment: true,
-                        dayOfWeek: true,
-                        startMin: true,
-                        endMin: true,
-                        room: { select: { name: true } },
-                        tutor: {
-                          select: {
-                            englishName: true,
-                            user: { select: { username: true } },
+        const [owned, user] = await Promise.all([
+          ownedStudentIds(tx, ctx.session.user.id),
+          tx.user.findUniqueOrThrow({
+            where: { id: ctx.session.user.id },
+            select: { studentId: true, name: true, email: true },
+          }),
+        ]);
+        const cardsPage = input.cardsPage ?? input.page;
+        const appealsPage = input.appealsPage ?? input.page;
+        const [
+          student,
+          schedule,
+          sessionRows,
+          cardRows,
+          appealRows,
+          timeZone,
+        ] = await Promise.all([
+          user.studentId
+            ? tx.tutee.findUnique({
+                where: { id: user.studentId },
+                select: {
+                  id: true,
+                  englishName: true,
+                  status: true,
+                  intakeTermId: true,
+                  pairings: {
+                    where: { pairing: { term: { active: true } } },
+                    select: {
+                      pairingId: true,
+                      pairing: {
+                        select: {
+                          subject: true,
+                          timeSlotId: true,
+                          scheduleConfirmed: true,
+                          roomMode: true,
+                          roomNeedsAssignment: true,
+                          dayOfWeek: true,
+                          startMin: true,
+                          endMin: true,
+                          room: { select: { name: true } },
+                          tutor: {
+                            select: {
+                              englishName: true,
+                              user: { select: { username: true } },
+                            },
                           },
                         },
                       },
                     },
                   },
                 },
-              },
-            })
-          : null;
-        // A verified account can retain several profiles across intakes. Query pairings once
-        // across explicit ownership, so the current pointer cannot hide another current subject.
-        const schedule = owned.length
-          ? await tx.pairing.findMany({
-              where: {
-                term: { active: true },
-                tutees: {
-                  some: {
-                    tuteeId: { in: owned },
-                    tutee: { status: { not: "INACTIVE" } },
+              })
+            : Promise.resolve(null),
+          // A verified account can retain several profiles across intakes. Query pairings once
+          // across explicit ownership, so the current pointer cannot hide another current subject.
+          owned.length
+            ? tx.pairing.findMany({
+                where: {
+                  term: { active: true },
+                  tutees: {
+                    some: {
+                      tuteeId: { in: owned },
+                      tutee: { status: { not: "INACTIVE" } },
+                    },
                   },
                 },
-              },
-              orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }, { id: "asc" }],
-              select: {
-                id: true,
-                subject: true,
-                timeSlotId: true,
-                groupId: true,
-                scheduleConfirmed: true,
-                roomMode: true,
-                roomNeedsAssignment: true,
-                dayOfWeek: true,
-                startMin: true,
-                endMin: true,
-                room: { select: { name: true } },
-                tutor: {
-                  select: {
-                    englishName: true,
-                    user: { select: { username: true } },
+                orderBy: [
+                  { dayOfWeek: "asc" },
+                  { startMin: "asc" },
+                  { id: "asc" },
+                ],
+                select: {
+                  id: true,
+                  subject: true,
+                  timeSlotId: true,
+                  groupId: true,
+                  scheduleConfirmed: true,
+                  roomMode: true,
+                  roomNeedsAssignment: true,
+                  dayOfWeek: true,
+                  startMin: true,
+                  endMin: true,
+                  room: { select: { name: true } },
+                  tutor: {
+                    select: {
+                      englishName: true,
+                      user: { select: { username: true } },
+                    },
                   },
                 },
-              },
-            })
-          : [];
-        const cardsPage = input.cardsPage ?? input.page;
-        const appealsPage = input.appealsPage ?? input.page;
-        const sessionRows = owned.length
-          ? await tx.sessionTutee.findMany({
-              where: { tuteeId: { in: owned } },
-              orderBy: [
-                { session: { date: "desc" } },
-                { sessionId: "desc" },
-                { tuteeId: "desc" },
-              ],
-              take: 21,
-              skip: input.page * 20,
-              select: {
-                status: true,
-                session: {
-                  select: {
-                    id: true,
-                    date: true,
-                    pairing: { select: { subject: true } },
+              })
+            : Promise.resolve([]),
+          owned.length
+            ? tx.sessionTutee.findMany({
+                where: { tuteeId: { in: owned } },
+                orderBy: [
+                  { session: { date: "desc" } },
+                  { sessionId: "desc" },
+                  { tuteeId: "desc" },
+                ],
+                take: 21,
+                skip: input.page * 20,
+                select: {
+                  status: true,
+                  session: {
+                    select: {
+                      id: true,
+                      date: true,
+                      pairing: { select: { subject: true } },
+                    },
                   },
                 },
-              },
-            })
-          : [];
+              })
+            : Promise.resolve([]),
+          owned.length
+            ? tx.disciplinaryCard.findMany({
+                where: { tuteeId: { in: owned } },
+                orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+                take: 21,
+                skip: cardsPage * 20,
+                select: {
+                  id: true,
+                  color: true,
+                  reason: true,
+                  reviewStatus: true,
+                  createdAt: true,
+                },
+              })
+            : Promise.resolve([]),
+          owned.length
+            ? tx.studentAppeal.findMany({
+                where: { studentId: { in: owned } },
+                orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+                take: 21,
+                skip: appealsPage * 20,
+              })
+            : Promise.resolve([]),
+          getProgramTimeZone(tx),
+        ]);
         const sessionsMore = sessionRows.length > 20;
         const sessions = sessionRows.slice(0, 20);
-        const cardRows = owned.length
-          ? await tx.disciplinaryCard.findMany({
-              where: { tuteeId: { in: owned } },
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              take: 21,
-              skip: cardsPage * 20,
-              select: {
-                id: true,
-                color: true,
-                reason: true,
-                reviewStatus: true,
-                createdAt: true,
-              },
-            })
-          : [];
         const cardsMore = cardRows.length > 20;
         const cards = cardRows.slice(0, 20);
-        const appealRows = owned.length
-          ? await tx.studentAppeal.findMany({
-              where: { studentId: { in: owned } },
-              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-              take: 21,
-              skip: appealsPage * 20,
-            })
-          : [];
         const appealsMore = appealRows.length > 20;
         const appeals = appealRows.slice(0, 20);
-        const timeZone = await getProgramTimeZone(tx);
-        let calendar: SchoolCalendarOverride[] = [];
-        if (cards.length) {
-          const cardKeys = cards
-            .map((card) => programDateKey(card.createdAt, timeZone))
-            .sort();
-          const minDateKey = cardKeys[0]!;
-          const maxDateKey = shiftDateKey(cardKeys.at(-1)!, 366);
-          calendar = await tx.schoolCalendarDay.findMany({
-            where: { date: { gte: minDateKey, lte: maxDateKey } },
-          });
-        }
-        // Appeal history is paginated independently, so derive the action state from every
-        // card on this page instead of assuming its appeal appears on the same history page.
-        const appealedCardIds = cards.length
-          ? await tx.studentAppeal.findMany({
-              where: {
-                cardId: { in: cards.map((card) => card.id) },
-                studentId: { in: owned },
-              },
-              select: { cardId: true, state: true },
-            })
-          : [];
+
+        const cardKeys = cards
+          .map((card) => programDateKey(card.createdAt, timeZone))
+          .sort();
+        const candidates = [
+          ...new Set([
+            ...schedule.map((row) => row.id),
+            ...(student?.pairings.map((row) => row.pairingId) ?? []),
+          ]),
+        ];
+        const [calendar, appealedCardIds, feedback, supersededList] =
+          await Promise.all([
+            cards.length
+              ? tx.schoolCalendarDay.findMany({
+                  where: {
+                    date: {
+                      gte: cardKeys[0]!,
+                      lte: shiftDateKey(cardKeys.at(-1)!, 366),
+                    },
+                  },
+                })
+              : Promise.resolve([] as SchoolCalendarOverride[]),
+            // Appeal history is paginated independently, so derive the action state from every
+            // card on this page instead of assuming its appeal appears on the same history page.
+            cards.length
+              ? tx.studentAppeal.findMany({
+                  where: {
+                    cardId: { in: cards.map((card) => card.id) },
+                    studentId: { in: owned },
+                  },
+                  select: { cardId: true, state: true },
+                })
+              : Promise.resolve([]),
+            owned.length && sessions.length
+              ? tx.studentFeedback.findMany({
+                  where: {
+                    studentId: { in: owned },
+                    sessionId: { in: sessions.map((s) => s.session.id) },
+                  },
+                })
+              : Promise.resolve([]),
+            // A transfer retains the original assignment for attendance. Both current
+            // schedule views omit those originals, including independently owned profiles.
+            supersededPairingIds(tx, candidates),
+          ]);
         const appealedCards = new Set(appealedCardIds.map((row) => row.cardId));
         const appealedCardStates = new Map<
           string,
@@ -531,23 +569,10 @@ export const studentRouter = createTRPCRouter({
               : [],
           ),
         );
-        const feedback = owned.length
-          ? await tx.studentFeedback.findMany({
-              where: {
-                studentId: { in: owned },
-                sessionId: { in: sessions.map((s) => s.session.id) },
-              },
-            })
-          : [];
-        // A transfer retains the original assignment for attendance. Both current
-        // schedule views omit those originals, including independently owned profiles.
-        const candidates = [
-          ...new Set([
-            ...schedule.map((row) => row.id),
-            ...(student?.pairings.map((row) => row.pairingId) ?? []),
-          ]),
-        ];
-        const superseded = new Set(await supersededPairingIds(tx, candidates));
+        const feedbackBySessionId = new Map(
+          feedback.map((f) => [f.sessionId, f]),
+        );
+        const superseded = new Set(supersededList);
         return {
           serverNow: new Date().toISOString(),
           user,
@@ -560,7 +585,7 @@ export const studentRouter = createTRPCRouter({
           schedule: schedule.filter((row) => !superseded.has(row.id)),
           sessions: sessions.map((s) => ({
             ...s,
-            feedback: feedback.find((f) => f.sessionId === s.session.id) ?? null,
+            feedback: feedbackBySessionId.get(s.session.id) ?? null,
           })),
           sessionsMore,
           cards: cards.map((c) => ({
@@ -898,22 +923,28 @@ export const studentRouter = createTRPCRouter({
             tx.studentAppeal.count({ where }),
           ]);
           const [students, cards] = await Promise.all([
-            tx.tutee.findMany({
-              where: { id: { in: rows.map((r) => r.studentId) } },
-              select: { id: true, englishName: true },
-            }),
-            tx.disciplinaryCard.findMany({
-              where: { id: { in: rows.map((r) => r.cardId) } },
-              select: { id: true, reason: true },
-            }),
+            rows.length
+              ? tx.tutee.findMany({
+                  where: { id: { in: rows.map((r) => r.studentId) } },
+                  select: { id: true, englishName: true },
+                })
+              : Promise.resolve([]),
+            rows.length
+              ? tx.disciplinaryCard.findMany({
+                  where: { id: { in: rows.map((r) => r.cardId) } },
+                  select: { id: true, reason: true },
+                })
+              : Promise.resolve([]),
           ]);
+          const studentById = new Map(
+            students.map((s) => [s.id, s.englishName]),
+          );
+          const cardReasonById = new Map(cards.map((c) => [c.id, c.reason]));
           return {
             rows: rows.map((r) => ({
               ...r,
-              studentName:
-                students.find((s) => s.id === r.studentId)?.englishName ??
-                "Deleted tutee",
-              cardReason: cards.find((c) => c.id === r.cardId)?.reason,
+              studentName: studentById.get(r.studentId) ?? "Deleted tutee",
+              cardReason: cardReasonById.get(r.cardId),
             })),
             total,
           };

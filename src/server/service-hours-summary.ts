@@ -1,3 +1,4 @@
+import { Prisma } from "../../generated/prisma";
 import type { Quarter } from "~/lib/period";
 import {
   summarizeBlockAttendance,
@@ -8,42 +9,142 @@ import type { DomainDb } from "~/server/transactions";
 export type ServiceHoursScope =
   { month: string } | { schoolYear: string; quarter: { in: Quarter[] } };
 
+/**
+ * Shared SQL-side aggregation for service-hour session blocks and block-deduplicated
+ * tutee attendance. Keeps multi-term summaries in PostgreSQL instead of streaming
+ * thousands of raw `Session` and `SessionTutee` rows into Node memory.
+ */
+export async function aggregateSessionBlocksSql(
+  db: Pick<DomainDb, "$queryRaw">,
+  scope: ServiceHoursScope,
+) {
+  const scopeSql =
+    "month" in scope
+      ? Prisma.sql`s.month = ${scope.month}`
+      : scope.quarter.in.length
+        ? Prisma.sql`s."schoolYear" = ${scope.schoolYear} AND s.quarter::text = ANY(${scope.quarter.in}::text[])`
+        : Prisma.sql`FALSE`;
+
+  const [sessionAgg, attendanceAgg] = await Promise.all([
+    db.$queryRaw<{ tutorId: string; sessions: number; earned: number }[]>`
+      SELECT
+        s."tutorId",
+        COUNT(DISTINCT COALESCE(s."mergeGroupId", s.id))::int AS sessions,
+        COALESCE(SUM(s."shCount"), 0)::double precision AS earned
+      FROM "Session" s
+      WHERE ${scopeSql}
+      GROUP BY s."tutorId"
+    `,
+    db.$queryRaw<{ status: string; count: number; distinctTutees: number }[]>`
+      WITH dedup AS (
+        SELECT DISTINCT ON (COALESCE(s."mergeGroupId", s.id), st."tuteeId")
+          st."tuteeId",
+          st.status::text AS status
+        FROM "SessionTutee" st
+        JOIN "Session" s ON s.id = st."sessionId"
+        WHERE ${scopeSql}
+        ORDER BY
+          COALESCE(s."mergeGroupId", s.id),
+          st."tuteeId",
+          (s."mergeGroupId" IS NULL OR s."mergeGroupId" = s.id) DESC
+      )
+      SELECT
+        status,
+        COUNT(*)::int AS count,
+        (SELECT COUNT(DISTINCT "tuteeId")::int FROM dedup) AS "distinctTutees"
+      FROM dedup
+      GROUP BY status
+    `,
+  ]);
+
+  const sessionSummary = new Map(
+    sessionAgg.map((row) => [
+      row.tutorId,
+      { sessions: Number(row.sessions), earned: Number(row.earned) },
+    ]),
+  );
+  const attendanceCounts = new Map<string, number>();
+  let servedCount = 0;
+  for (const row of attendanceAgg) {
+    attendanceCounts.set(row.status, Number(row.count));
+    servedCount = Number(row.distinctTutees);
+  }
+  return { sessionSummary, attendanceCounts, servedCount };
+}
+
 /** Aggregate recorded credit independently of today's membership and UI filters.
  * A month uses its stored UTC bucket; a program period uses its recorded stamps. */
 export async function serviceHoursSummary(
   db: Pick<
     DomainDb,
     "tutor" | "session" | "serviceHourAdjustment" | "sessionTutee"
-  >,
+  > &
+    Partial<Pick<DomainDb, "$queryRaw">>,
   scope: ServiceHoursScope,
 ) {
-  const [tutors, sessionRows, adjustments, attendanceRows] = await Promise.all([
-    db.tutor.findMany({
-      // Keep distinct same-name records deterministic across refreshes and reports.
-      orderBy: [{ englishName: "asc" }, { id: "asc" }],
-      select: { id: true, englishName: true, status: true },
-    }),
-    db.session.findMany({
-      where: scope,
-      select: { id: true, tutorId: true, mergeGroupId: true, shCount: true },
-    }),
-    db.serviceHourAdjustment.groupBy({
-      by: ["tutorId", "type"],
-      where: scope,
-      _sum: { amount: true },
-      _count: { _all: true },
-    }),
-    db.sessionTutee.findMany({
-      where: { session: scope },
-      select: {
-        tuteeId: true,
-        status: true,
-        session: { select: { id: true, mergeGroupId: true } },
-      },
-    }),
-  ]);
+  let tutors: { id: string; englishName: string; status: string }[];
+  let adjustments: {
+    tutorId: string;
+    type: string;
+    _sum: { amount: number | null };
+    _count: { _all: number };
+  }[];
+  let sessionSummary: Map<string, { sessions: number; earned: number }>;
+  let attendanceCounts: Map<string, number>;
 
-  const sessionSummary = summarizeTutorSessionBlocks(sessionRows);
+  if (typeof db.$queryRaw === "function") {
+    const [tutorRows, adjRows, agg] = await Promise.all([
+      db.tutor.findMany({
+        // Keep distinct same-name records deterministic across refreshes and reports.
+        orderBy: [{ englishName: "asc" }, { id: "asc" }],
+        select: { id: true, englishName: true, status: true },
+      }),
+      db.serviceHourAdjustment.groupBy({
+        by: ["tutorId", "type"],
+        where: scope,
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      aggregateSessionBlocksSql(
+        { $queryRaw: db.$queryRaw.bind(db) },
+        scope,
+      ),
+    ]);
+    tutors = tutorRows;
+    adjustments = adjRows;
+    sessionSummary = agg.sessionSummary;
+    attendanceCounts = agg.attendanceCounts;
+  } else {
+    const [tutorRows, sessionRows, adjRows, attendanceRows] = await Promise.all([
+      db.tutor.findMany({
+        // Keep distinct same-name records deterministic across refreshes and reports.
+        orderBy: [{ englishName: "asc" }, { id: "asc" }],
+        select: { id: true, englishName: true, status: true },
+      }),
+      db.session.findMany({
+        where: scope,
+        select: { id: true, tutorId: true, mergeGroupId: true, shCount: true },
+      }),
+      db.serviceHourAdjustment.groupBy({
+        by: ["tutorId", "type"],
+        where: scope,
+        _sum: { amount: true },
+        _count: { _all: true },
+      }),
+      db.sessionTutee.findMany({
+        where: { session: scope },
+        select: {
+          tuteeId: true,
+          status: true,
+          session: { select: { id: true, mergeGroupId: true } },
+        },
+      }),
+    ]);
+    tutors = tutorRows;
+    adjustments = adjRows;
+    sessionSummary = summarizeTutorSessionBlocks(sessionRows);
+    attendanceCounts = summarizeBlockAttendance(attendanceRows);
+  }
   const punishBy = new Map<string, number>();
   const extraBy = new Map<string, number>();
   const adjustmentCounts = new Map<string, number>();
@@ -79,7 +180,6 @@ export async function serviceHoursSummary(
     };
   });
 
-  const attendanceCounts = summarizeBlockAttendance(attendanceRows);
   const attendanceTotals = {
     present: attendanceCounts.get("PRESENT") ?? 0,
     excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,

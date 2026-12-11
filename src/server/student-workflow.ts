@@ -10,7 +10,12 @@ import {
   requireStudentSchoolParticipation,
 } from "./school-departure";
 import { executionParticipantId, executionPairingId, supersededPairingIds } from "./participant-execution";
-import { admitStudentRequestExecution, releaseStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
+import {
+  admitStudentRequestExecution,
+  releaseStudentRequestExecution,
+  studentRequestExecutionAssignments,
+  studentRequestExecutionAssignmentsBatch,
+} from "./student-request-execution";
 import {
   currentStudentSignupPayload,
   effectiveStudentSignupEditedAt,
@@ -666,6 +671,191 @@ export function studentAbortReceipt(
     await lockEntity(tx, `student-abort:${ticket}`);
     return readStudentAbortReceipt(tx, userId, id, reasonHash, ticket);
   });
+}
+
+/**
+ * Batched equivalent of `studentScheduleRequestSources` for a tutor's active roster.
+ * Resolves all active members' schedule-request sources in O(1) SQL queries instead
+ * of ~10 queries per tutee.
+ */
+export async function batchStudentScheduleRequestSources(
+  db: DomainDb,
+  tutorId: string,
+  members: readonly { pairingId: string; tuteeId: string; termId: string }[],
+) {
+  const result = new Map<
+    string,
+    {
+      sources: {
+        surveyId: string;
+        sourceTuteeId: string;
+        name: string;
+        termId: string;
+        termName: string;
+        submittedAt: Date;
+        pending: boolean;
+        verified: boolean;
+        verificationDueAt: Date | null;
+        editedAt: Date | null;
+      }[];
+      legacy: boolean;
+    }
+  >();
+  if (!members.length) return result;
+
+  const keyOf = (pairingId: string, tuteeId: string) => `${pairingId}:${tuteeId}`;
+  const pairingIds = [...new Set(members.map((m) => m.pairingId))];
+  const tuteeIds = [...new Set(members.map((m) => m.tuteeId))];
+  const termIds = [...new Set(members.map((m) => m.termId))];
+
+  const [successors, maps, directSurveys, terms] = await Promise.all([
+    db.pairingExecutionSuccessor.findMany({
+      select: { sourcePairingId: true, targetPairingId: true },
+    }),
+    db.studentRequestExecutionAssignment.findMany({
+      where: {
+        pairingId: { in: pairingIds },
+        tuteeId: { in: tuteeIds },
+      },
+      select: { surveyId: true, pairingId: true, tuteeId: true },
+    }),
+    db.studentSurvey.findMany({
+      where: { tuteeId: { in: tuteeIds } },
+      select: { id: true, tuteeId: true },
+    }),
+    db.term.findMany({
+      where: { id: { in: termIds } },
+      select: { id: true, name: true },
+    }),
+  ]);
+
+  const supersededSet = new Set(successors.map((s) => s.sourcePairingId));
+  const successorBySource = new Map(
+    successors.map((s) => [s.sourcePairingId, s.targetPairingId]),
+  );
+  const resolvePairingId = (sourcePairingId: string) => {
+    const seen = new Set<string>();
+    let id = sourcePairingId;
+    for (;;) {
+      if (seen.has(id))
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Assignment execution needs review.",
+        });
+      seen.add(id);
+      const next = successorBySource.get(id);
+      if (!next) return id;
+      id = next;
+    }
+  };
+
+  const mapsByKey = new Map<string, string[]>();
+  for (const mapping of maps) {
+    const k = keyOf(mapping.pairingId, mapping.tuteeId);
+    const list = mapsByKey.get(k);
+    if (list) list.push(mapping.surveyId);
+    else mapsByKey.set(k, [mapping.surveyId]);
+  }
+  const directByTutee = new Map<string, string>();
+  for (const survey of directSurveys) {
+    if (survey.tuteeId) directByTutee.set(survey.tuteeId, survey.id);
+  }
+  const termNameById = new Map(terms.map((t) => [t.id, t.name]));
+
+  const candidateSurveyIds = new Set<string>();
+  for (const member of members) {
+    if (supersededSet.has(member.pairingId)) continue;
+    const mapped = mapsByKey.get(keyOf(member.pairingId, member.tuteeId)) ?? [];
+    for (const id of mapped) candidateSurveyIds.add(id);
+    const directId = directByTutee.get(member.tuteeId);
+    if (directId) candidateSurveyIds.add(directId);
+  }
+
+  const possibleSurveys = candidateSurveyIds.size
+    ? await db.studentSurvey.findMany({
+        where: {
+          id: { in: [...candidateSurveyIds] },
+          state: "OPEN",
+          intakeTermId: { in: termIds },
+        },
+        include: {
+          reviews: {
+            where: { state: "PENDING", kind: "SCHEDULE_CONFLICT" },
+            select: { pairingId: true },
+          },
+        },
+        orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+      })
+    : [];
+
+  const assignmentsBySurvey = await studentRequestExecutionAssignmentsBatch(
+    db,
+    possibleSurveys,
+    successors,
+  );
+  const surveysById = new Map(possibleSurveys.map((s) => [s.id, s]));
+
+  // Suppress unused-param lint while keeping tutorId contract clear.
+  void tutorId;
+
+  for (const member of members) {
+    const k = keyOf(member.pairingId, member.tuteeId);
+    if (supersededSet.has(member.pairingId)) {
+      result.set(k, { sources: [], legacy: false });
+      continue;
+    }
+    const mappedIds = mapsByKey.get(k) ?? [];
+    const directId = directByTutee.get(member.tuteeId);
+    const memberSurveyIds = new Set<string>([
+      ...mappedIds,
+      ...(directId ? [directId] : []),
+    ]);
+    const memberSurveys = [...memberSurveyIds]
+      .map((id) => surveysById.get(id))
+      .filter(
+        (s): s is (typeof possibleSurveys)[number] =>
+          s?.intakeTermId === member.termId,
+      )
+      .sort(
+        (a, b) =>
+          +a.submittedAt - +b.submittedAt ||
+          (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      );
+    const termName = termNameById.get(member.termId) ?? "";
+    const sources = [];
+    for (const row of memberSurveys) {
+      const assignments = assignmentsBySurvey.get(row.id) ?? [];
+      if (
+        !assignments.some(
+          (assignment) =>
+            assignment.pairingId === member.pairingId &&
+            assignment.tuteeId === member.tuteeId,
+        )
+      )
+        continue;
+      const payload = currentStudentSignupPayload(row);
+      let pending = false;
+      for (const review of row.reviews) {
+        if (review.pairingId && resolvePairingId(review.pairingId) === member.pairingId)
+          pending = true;
+      }
+      sources.push({
+        surveyId: row.id,
+        sourceTuteeId: row.tuteeId!,
+        name:
+          typeof payload.englishName === "string" ? payload.englishName : "—",
+        termId: row.intakeTermId,
+        termName,
+        submittedAt: row.submittedAt,
+        pending,
+        verified: !!row.confirmedAt,
+        verificationDueAt: row.verificationDueAt,
+        editedAt: effectiveStudentSignupEditedAt(row),
+      });
+    }
+    result.set(k, { sources, legacy: !mappedIds.length && !directId });
+  }
+  return result;
 }
 
 /**
@@ -1610,7 +1800,7 @@ export async function studentRequestRows(
       });
       if (!term) return [];
       const owned = userId ? await ownedStudentIds(tx, userId) : null;
-      const [rows, subjects, profiles] = await Promise.all([
+      const [rows, subjects, profiles, slots] = await Promise.all([
         tx.studentSurvey.findMany({
           where: {
             intakeTermId: term.id,
@@ -1631,70 +1821,66 @@ export async function studentRequestRows(
           include: {
             user: { select: { username: true } },
             availabilities: { include: { slot: true } },
-            pairings: {
-              where: { pairing: { termId: term.id } },
-              include: {
-                pairing: {
-                  include: {
-                    tutor: {
-                      select: {
-                        englishName: true,
-                        user: { select: { username: true } },
-                      },
-                    },
-                  },
+          },
+        }),
+        tx.timeSlot.findMany({
+          orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
+        }),
+      ]);
+      const reviewPairingIds = [
+        ...new Set(
+          rows.flatMap((row) =>
+            row.reviews.flatMap((r) => (r.pairingId ? [r.pairingId] : [])),
+          ),
+        ),
+      ];
+      const openRows = rows.filter((row) => row.state === "OPEN");
+      const [reviewPairings, executionBySurveyId] = await Promise.all([
+        reviewPairingIds.length
+          ? tx.pairing.findMany({
+              where: { id: { in: reviewPairingIds } },
+              select: {
+                id: true,
+                subject: true,
+                tutor: { select: { englishName: true } },
+              },
+            })
+          : Promise.resolve([]),
+        studentRequestExecutionAssignmentsBatch(tx, openRows),
+      ]);
+      const currentPairingIds = [
+        ...new Set(
+          [...executionBySurveyId.values()].flatMap((assignments) =>
+            assignments.map((assignment) => assignment.pairingId),
+          ),
+        ),
+      ];
+      const currentPairings = currentPairingIds.length
+        ? await tx.pairing.findMany({
+            where: { id: { in: currentPairingIds } },
+            include: {
+              tutor: {
+                select: {
+                  englishName: true,
+                  user: { select: { username: true } },
                 },
               },
             },
-          },
-        }),
-      ]);
-      const slots = await tx.timeSlot.findMany({
-        orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
-      });
-      const reviewPairings = await tx.pairing.findMany({
-        where: {
-          id: {
-            in: rows.flatMap((row) =>
-              row.reviews.flatMap((r) => (r.pairingId ? [r.pairingId] : [])),
-            ),
-          },
-        },
-        select: {
-          id: true,
-          subject: true,
-          tutor: { select: { englishName: true } },
-        },
-      });
-      const execution = await Promise.all(
-        rows.map(async (row) => ({
-          id: row.id,
-          assignments:
-            row.state === "OPEN"
-              ? await studentRequestExecutionAssignments(tx, row)
-              : [],
-        })),
-      );
-      const currentPairings = await tx.pairing.findMany({
-        where: {
-          id: {
-            in: execution.flatMap((row) =>
-              row.assignments.map((assignment) => assignment.pairingId),
-            ),
-          },
-        },
-        include: {
-          tutor: {
-            select: {
-              englishName: true,
-              user: { select: { username: true } },
-            },
-          },
-        },
-      });
+          })
+        : [];
+      const profileById = new Map(profiles.map((p) => [p.id, p]));
+      const subjectById = new Map(subjects.map((s) => [s.id, s]));
+      const reviewPairingById = new Map(reviewPairings.map((p) => [p.id, p]));
+      const currentPairingById = new Map(currentPairings.map((p) => [p.id, p]));
+
       return rows.map((row) => {
         const input = surveyInput.parse(currentStudentSignupPayload(row));
-        const profile = profiles.find((p) => p.id === row.tuteeId);
+        const profile = row.tuteeId ? profileById.get(row.tuteeId) : undefined;
+        const assignments = executionBySurveyId.get(row.id) ?? [];
+        const assignedPairingIds = new Set(
+          assignments.map((assignment) => assignment.pairingId),
+        );
+        const slotIdSet = profile ? null : new Set(input.slotIds);
         return {
           id: row.id,
           ...requestInvalidity(row, includeStaffReview),
@@ -1742,7 +1928,7 @@ export async function studentRequestRows(
             ...(input.secondChoiceId ? [input.secondChoiceId] : []),
           ].map(
             (id) =>
-              subjects.find((s) => s.id === id) ?? {
+              subjectById.get(id) ?? {
                 id,
                 name: "Unavailable / 已停用",
               },
@@ -1765,8 +1951,10 @@ export async function studentRequestRows(
               if (!isActiveSubjectDrop(r) || !r.subjectId) continue;
               if (!choiceIds.has(r.subjectId) || seen.has(r.subjectId)) continue;
               seen.add(r.subjectId);
-              const matched = subjects.find((s) => s.id === r.subjectId);
-              const pairing = reviewPairings.find((p) => p.id === r.pairingId);
+              const matched = subjectById.get(r.subjectId);
+              const pairing = r.pairingId
+                ? reviewPairingById.get(r.pairingId)
+                : undefined;
               list.push({
                 reviewId: r.id,
                 subjectId: r.subjectId,
@@ -1780,17 +1968,16 @@ export async function studentRequestRows(
           })(),
           slots: profile
             ? profile.availabilities.map((a) => a.slot)
-            : slots.filter((s) => input.slotIds.includes(s.id)),
-          pairings: currentPairings.filter((pairing) =>
-            execution
-              .find((source) => source.id === row.id)
-              ?.assignments.some((assignment) => assignment.pairingId === pairing.id),
-          ),
+            : slots.filter((s) => slotIdSet!.has(s.id)),
+          pairings: [...assignedPairingIds]
+            .map((pairingId) => currentPairingById.get(pairingId))
+            .filter((p): p is (typeof currentPairings)[number] => p !== undefined),
           reviews: row.reviews.map((r) => {
-            const assignment =
-              reviewPairings.find((p) => p.id === r.pairingId) ?? null;
+            const assignment = r.pairingId
+              ? (reviewPairingById.get(r.pairingId) ?? null)
+              : null;
             const subject = r.subjectId
-              ? subjects.find((s) => s.id === r.subjectId)
+              ? (subjectById.get(r.subjectId) ?? null)
               : null;
             return {
               id: r.id,

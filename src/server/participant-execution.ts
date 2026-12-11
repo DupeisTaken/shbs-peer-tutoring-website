@@ -20,15 +20,81 @@ export async function executionParticipantId(db: DomainDb, kind: ParticipantKind
   }
 }
 
+/** Batched equivalent of executionParticipantId: resolves every sourceId in one DB query. */
+export async function executionParticipantIdsBatch(
+  db: DomainDb,
+  kind: ParticipantKind,
+  sourceIds: readonly string[],
+): Promise<Map<string, string>> {
+  const uniqueIds = [...new Set(sourceIds)];
+  const resolved = new Map<string, string>();
+  if (!uniqueIds.length) return resolved;
+  const rows = await db.participantConsolidation.findMany({
+    where: { kind, active: true },
+    select: { sourceId: true, targetId: true },
+  });
+  const targetBySource = new Map(rows.map((row) => [row.sourceId, row.targetId]));
+  for (const sourceId of uniqueIds) {
+    const visited = new Set<string>();
+    let current = sourceId;
+    for (;;) {
+      if (visited.has(current))
+        throw new TRPCError({ code: "CONFLICT", message: "Participation execution needs review." });
+      visited.add(current);
+      const next = targetBySource.get(current);
+      if (!next) {
+        resolved.set(sourceId, current);
+        break;
+      }
+      current = next;
+    }
+  }
+  return resolved;
+}
+
 /** Only used to enumerate actionable original work, never as private history access. */
 export async function executionSourceIds(db: DomainDb, kind: ParticipantKind, targetId: string) {
-  const rows = await db.participantConsolidation.findMany({ where: { kind, active: true }, orderBy: { sourceId: "asc" } });
-  const ids = new Set([targetId]);
-  for (;;) {
-    const before = ids.size;
-    for (const row of rows) if (ids.has(row.targetId)) ids.add(row.sourceId);
-    if (before === ids.size) return [...ids];
+  const byTarget = await executionSourceIdsBatch(db, kind, [targetId]);
+  return byTarget.get(targetId) ?? [targetId];
+}
+
+/** Batched equivalent of executionSourceIds: resolves reverse consolidation closure in one DB query. */
+export async function executionSourceIdsBatch(
+  db: DomainDb,
+  kind: ParticipantKind,
+  targetIds: readonly string[],
+): Promise<Map<string, string[]>> {
+  const uniqueTargets = [...new Set(targetIds)];
+  const result = new Map<string, string[]>();
+  if (!uniqueTargets.length) return result;
+  const rows = await db.participantConsolidation.findMany({
+    where: { kind, active: true },
+    select: { sourceId: true, targetId: true },
+    orderBy: { sourceId: "asc" },
+  });
+  const sourcesByTarget = new Map<string, string[]>();
+  for (const row of rows) {
+    const bucket = sourcesByTarget.get(row.targetId);
+    if (bucket) bucket.push(row.sourceId);
+    else sourcesByTarget.set(row.targetId, [row.sourceId]);
   }
+  for (const targetId of uniqueTargets) {
+    const ids = new Set([targetId]);
+    const queue = [targetId];
+    while (queue.length) {
+      const current = queue.pop()!;
+      const incoming = sourcesByTarget.get(current);
+      if (!incoming) continue;
+      for (const sourceId of incoming) {
+        if (!ids.has(sourceId)) {
+          ids.add(sourceId);
+          queue.push(sourceId);
+        }
+      }
+    }
+    result.set(targetId, [...ids]);
+  }
+  return result;
 }
 
 /** Original recurring assignments are retained for history but cease to reserve
