@@ -88,7 +88,7 @@
     "fast-check": "^4.11.0",
     "fast-glob": "file:tools/next-lint-glob",
     "js-yaml": "^4.3.2",
-    "jsdom": "^30.0.1",
+    "jsdom": "^31.0.1",
     "jsqr": "^1.4.0",
     "minimatch": "file:tools/next-lint-glob/minimatch-compat",
     "pngjs": "^7.0.0",
