@@ -77,6 +77,11 @@ const accountAccessOperations = new Set([
   "admin.correctApplicationIdentity",
   "admin.setApplicationStatus",
   "tutor.decideInterview",
+  "admin.suspendUser",
+  "admin.createTutor",
+  "admin.createTutee",
+  "admin.createPairing",
+  "interviewManagement.qualify",
 ]);
 export const APPROVAL_OPERATIONS: Record<string, string> = {
   "recovery.voidAdmission": "RecoveryAction",
@@ -299,7 +304,15 @@ const reversals = new Set([
   "admin.undoAudit",
   "admin.reinstateTutee",
   "admin.reinstateUser",
+  "admin.createAdjustment",
   "admin.deleteAdjustment",
+  "admin.deleteApplication",
+  "admin.deleteTutee",
+  "admin.deletePairing",
+  "admin.declineSignup",
+  "admin.cancelTuteeOptOut",
+  "admin.requeueTutorTutees",
+  "studentWorkflow.resolveSignupAppeal",
   "admin.revokeRegistrationCode",
   // A correction may remove a reviewed deduction and restore dependent participation.
   // Review the complete correction before applying any part of it.
@@ -454,10 +467,10 @@ export function classifyApproval(
           : ["COORDINATOR", "ADMIN", "HEAD"],
       reviewerRoles: ["ADMIN", "HEAD"],
     };
-  // Supervision remains immediate Admin/Head authority; only restorations enter this queue.
+  // Supervision interventions remain immediate Admin/Head authority and never admit Coordinator requests.
   if (operation.startsWith("messaging."))
     return {
-      category: "DAILY_OPERATION",
+      category: "ACCOUNT_ACCESS",
       directRoles: ["ADMIN", "HEAD"],
       requesterRoles: ["ADMIN", "HEAD"],
       reviewerRoles: ["ADMIN", "HEAD"],

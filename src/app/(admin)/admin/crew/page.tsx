@@ -21,6 +21,10 @@ import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import {
+  HIGH_RISK_REVIEW_DELAY_MS,
+  INTERVENTION_REVIEW_DELAY_MS,
+} from "~/lib/confirmation-timing";
+import {
   SummaryTable,
   TableAction,
   TableActions,
@@ -266,6 +270,7 @@ export default function CrewPage() {
                                 }),
                                 description: t("actionReview.crewEnableHelp"),
                                 confirmLabel: t("admin.crew.enable"),
+                                confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
                                 commit: () =>
                                   setStatus.mutateAsync({
                                     userId: u.id,
@@ -303,6 +308,7 @@ export default function CrewPage() {
                                 }),
                                 description: t("actionReview.crewDisableHelp"),
                                 confirmLabel: t("admin.crew.softRemove"),
+                                confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
                                 commit: () =>
                                   setStatus.mutateAsync({
                                     userId: u.id,
@@ -341,8 +347,19 @@ export default function CrewPage() {
                                 }),
                                 description: t("actionReview.crewDeleteHelp"),
                                 confirmLabel: t("common.delete"),
-                                commit: () =>
-                                  removeCrew.mutateAsync({ userId: u.id }),
+                                confirmDelayMs: HIGH_RISK_REVIEW_DELAY_MS,
+                                reason: {
+                                  label: t("actionReview.reasonLabel"),
+                                  placeholder: t(
+                                    "actionReview.reasonPlaceholder",
+                                  ),
+                                  required: true,
+                                },
+                                commit: (reason) =>
+                                  removeCrew.mutateAsync({
+                                    userId: u.id,
+                                    reason,
+                                  }),
                                 refresh: refreshReviewed,
                                 approvalId: queuedApprovalId,
                                 renderError: (message) => (

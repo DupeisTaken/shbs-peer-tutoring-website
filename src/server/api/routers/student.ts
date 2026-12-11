@@ -1022,18 +1022,28 @@ export const studentRouter = createTRPCRouter({
           before = await tx.disciplinaryCard.findUniqueOrThrow({
             where: { id: appeal.cardId },
           });
-          await tx.disciplinaryCard.update({
-            where: { id: appeal.cardId },
-            data: {
-              reviewStatus: "INVALID",
-              reviewNote: input.reason,
-              reviewedAt: new Date(),
-              reviewedById: ctx.session.user.id,
+          const { withAutomaticRecoveryCheckpoint } =
+            await import("~/server/recovery/checkpoint");
+          await withAutomaticRecoveryCheckpoint(
+            tx,
+            { adapter: "CARD", sourceId: before.id },
+            { id: ctx.session.user.id },
+            async () => {
+              await tx.disciplinaryCard.update({
+                where: { id: appeal.cardId },
+                data: {
+                  reviewStatus: "INVALID",
+                  reviewNote: input.reason,
+                  reviewedAt: new Date(),
+                  reviewedById: ctx.session.user.id,
+                },
+              });
+              await syncPunishmentRemoval(tx, appeal.studentId, {
+                prelockedProfiles: true,
+              });
             },
-          });
-          await syncPunishmentRemoval(tx, appeal.studentId, {
-            prelockedProfiles: true,
-          });
+            { allowedRoles: ["ADMIN", "HEAD"], prelockedProfiles: true },
+          );
         } else {
           await lockEntity(tx, `tutee:${appeal.studentId}`);
           const updated = await tx.studentAppeal.updateMany({

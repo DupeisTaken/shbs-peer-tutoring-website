@@ -25,6 +25,7 @@ import {
   actionNames,
   prepareStudentAction,
   cancelStudentAction,
+  consumeStudentAction,
   acceptStudentPolicy,
   studentPolicyStatus,
   assignStudentRequest,
@@ -32,6 +33,8 @@ import {
   recallStudentRequest,
   applyStudentAbort,
   studentAbortReceipt,
+  applySubjectDrop,
+  reopenDroppedSubject,
   applyScheduleRejection,
   resolveStudentReview,
   studentRequestRows,
@@ -46,6 +49,7 @@ import {
   editOwnedStudentSignup,
   studentSignupEditInput,
 } from "~/server/student-signup-editor";
+import { editStudentSignupAnswers } from "~/server/student-signup-state";
 import {
   headSignupUnassignInput,
   unassignStudentSignup,
@@ -99,14 +103,22 @@ export const studentWorkflowRouter = createTRPCRouter({
         .extend({
           signedTicket: ticket,
           releaseChangedAssignments: z.literal(true),
+          reason: z.string().trim().min(1).max(1000).optional(),
         })
         .strict(),
     )
     .mutation(({ ctx, input }) =>
-      editOwnedStudentSignup(ctx.db, ctx.session.user.id, input, {
-        signedTicket: input.signedTicket,
-        releaseChangedAssignments: true,
-      }),
+      editStudentSignupAnswers(
+        ctx.db,
+        ctx.session.user.id,
+        input,
+        {
+          signedTicket: input.signedTicket,
+          releaseChangedAssignments: true,
+          reason: input.reason,
+        },
+        consumeStudentAction,
+      ),
     ),
   headUnassign: adminProcedure
     .input(headSignupUnassignInput)
@@ -340,6 +352,29 @@ export const studentWorkflowRouter = createTRPCRouter({
         ctx.session.user.id,
         input.id,
         input.reasonHash,
+        input.ticket,
+      ),
+    ),
+  applySubjectDrop: protectedProcedure
+    .input(z.object({ id, pairingId: id, ticket, reason }).strict())
+    .mutation(({ ctx, input }) =>
+      applySubjectDrop(
+        ctx.db,
+        ctx.session.user.id,
+        input.id,
+        input.pairingId,
+        input.reason,
+        input.ticket,
+      ),
+    ),
+  reopenDroppedSubject: protectedProcedure
+    .input(z.object({ id, reviewId: id, ticket }).strict())
+    .mutation(({ ctx, input }) =>
+      reopenDroppedSubject(
+        ctx.db,
+        ctx.session.user.id,
+        input.id,
+        input.reviewId,
         input.ticket,
       ),
     ),

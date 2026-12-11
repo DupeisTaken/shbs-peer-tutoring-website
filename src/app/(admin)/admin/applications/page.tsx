@@ -15,7 +15,7 @@ import {
 import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useActionReview } from "~/app/_components/ui/action-review";
-import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import {
   useSessionAccessDenied,
@@ -173,14 +173,8 @@ function ApplicationCard({
     return () => window.removeEventListener("hashchange", reveal);
   }, [app.id]);
   const features = api.program.features.useQuery().data;
-  const setStatus = api.admin.setApplicationStatus.useMutation({
-    onSuccess: () => onChanged(),
-    onError: () => onChanged(),
-  });
-  const del = api.admin.deleteApplication.useMutation({
-    onSuccess: () => onChanged(),
-  });
-  const statusApprovalId = queuedApprovalId(setStatus.error);
+  const setStatus = api.admin.setApplicationStatus.useMutation();
+  const del = api.admin.deleteApplication.useMutation();
 
   const accepts = app.votes.filter((v) => v.accept).length;
   // Counts describe recorded decisions independently of the assigned panel size.
@@ -291,11 +285,33 @@ function ApplicationCard({
           {canDirectAccept && (
             <Button
               size="compact"
+              disabled={review.blocked(`status:${app.id}:ACCEPTED`)}
               onClick={() =>
-                setStatus.mutate({
-                  id: app.id,
-                  status: "ACCEPTED",
-                  expectedUpdatedAt: app.updatedAt,
+                review.open({
+                  key: `status:${app.id}:ACCEPTED`,
+                  title: t("admin.interventions.confirmAcceptAppTitle"),
+                  description: t("admin.interventions.confirmAcceptApp"),
+                  confirmLabel: t("admin.applications.accept"),
+                  confirmVariant: "primary",
+                  tone: "warning",
+                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                  reason: {
+                    label: t("actionReview.reasonLabel"),
+                    placeholder: t("actionReview.reasonPlaceholder"),
+                    required: true,
+                  },
+                  details: <p>{displayName}</p>,
+                  approvalId: queuedApprovalId,
+                  commit: (reason) =>
+                    setStatus.mutateAsync({
+                      id: app.id,
+                      status: "ACCEPTED",
+                      expectedUpdatedAt: app.updatedAt,
+                      reason,
+                    }),
+                  refresh: async () => {
+                    await onChanged(true);
+                  },
                 })
               }
             >
@@ -305,11 +321,34 @@ function ApplicationCard({
           {canScreenReject && (
             <Button
               size="compact"
+              variant="danger"
+              disabled={review.blocked(`status:${app.id}:REJECTED`)}
               onClick={() =>
-                setStatus.mutate({
-                  id: app.id,
-                  status: "REJECTED",
-                  expectedUpdatedAt: app.updatedAt,
+                review.open({
+                  key: `status:${app.id}:REJECTED`,
+                  title: t("admin.interventions.confirmRejectAppTitle"),
+                  description: t("admin.interventions.confirmRejectApp"),
+                  confirmLabel: t("admin.applications.reject"),
+                  confirmVariant: "danger",
+                  tone: "warning",
+                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                  reason: {
+                    label: t("actionReview.reasonLabel"),
+                    placeholder: t("actionReview.reasonPlaceholder"),
+                    required: true,
+                  },
+                  details: <p>{displayName}</p>,
+                  approvalId: queuedApprovalId,
+                  commit: (reason) =>
+                    setStatus.mutateAsync({
+                      id: app.id,
+                      status: "REJECTED",
+                      expectedUpdatedAt: app.updatedAt,
+                      reason,
+                    }),
+                  refresh: async () => {
+                    await onChanged(true);
+                  },
                 })
               }
             >
@@ -330,10 +369,16 @@ function ApplicationCard({
                   }),
                   confirmLabel: t("common.delete"),
                   confirmVariant: "danger",
+                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                  reason: {
+                    label: t("actionReview.reasonLabel"),
+                    placeholder: t("actionReview.reasonPlaceholder"),
+                    required: true,
+                  },
                   approvalId: queuedApprovalId,
-                  commit: () => del.mutateAsync({ id: app.id }),
+                  commit: (reason) => del.mutateAsync({ id: app.id, reason }),
                   refresh: async () => {
-                    await onChanged();
+                    await onChanged(true);
                   },
                 })
               }
@@ -343,17 +388,6 @@ function ApplicationCard({
           )}
         </div>
       </div>
-      {statusApprovalId ? (
-        <div className="mt-3">
-          <QueuedApprovalNotice approvalId={statusApprovalId} />
-        </div>
-      ) : (
-        setStatus.error && (
-          <p role="alert" className="mt-3 text-sm text-red-600">
-            {setStatus.error.message}
-          </p>
-        )
-      )}
       {app.isInvalid && (
         <div className="mt-3">
           <InvalidityNotice />

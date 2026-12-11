@@ -1,11 +1,13 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
@@ -45,11 +47,21 @@ vi.mock("~/trpc/react", async () => {
   });
   return {
     api: {
-      useUtils: () => ({}),
+      useUtils: () => ({
+        admin: {
+          tutors: {
+            invalidate: vi.fn().mockResolvedValue(undefined),
+            fetch: vi.fn().mockResolvedValue([row]),
+          },
+          tutees: { invalidate: vi.fn().mockResolvedValue(undefined) },
+          accounts: { invalidate: vi.fn().mockResolvedValue(undefined) },
+        },
+      }),
       admin: {
         updateTutor: {
           useMutation: () => ({
             mutate: state.save,
+            mutateAsync: state.save,
             error: state.error,
             isPending: false,
           }),
@@ -111,8 +123,16 @@ vi.mock("~/trpc/react", async () => {
   };
 });
 vi.mock("./profile-dialog", () => ({
-  ProfileDialog: ({ children }: { children: ReactNode }) => (
-    <div role="dialog">{children}</div>
+  ProfileDialog: ({
+    children,
+    tone,
+  }: {
+    children: ReactNode;
+    tone?: string;
+  }) => (
+    <div role="dialog" data-tone={tone}>
+      {children}
+    </div>
   ),
 }));
 vi.mock("./academic-profile", () => ({ AcademicPanel: () => null }));
@@ -268,4 +288,59 @@ it("keeps linked email changes read-only and does not send legacy academic edits
   fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
   expect(state.save.mock.calls[0]?.[0]).not.toHaveProperty("gradeLevel");
   expect(state.save.mock.calls[0]?.[0]).not.toHaveProperty("username");
+});
+it("routes status overrides through a warning review with deliberation pause and required reason", async () => {
+  let now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
+  state.save.mockResolvedValue({ ok: true });
+  mount();
+  expect(screen.getByRole("dialog").getAttribute("data-tone")).toBe("warning");
+  expect(
+    screen.getByText(messages.admin.interventions.staffProfileNotice),
+  ).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(messages.admin.tutors.colStatus), {
+    target: { value: "ACTIVE" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+  expect(state.save).not.toHaveBeenCalled();
+  const reviewDialog = screen.getByRole("dialog", {
+    name: messages.admin.interventions.confirmSaveProfileTitle,
+  });
+  expect(reviewDialog.getAttribute("data-tone")).toBe("warning");
+  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+    name: messages.accountProfile.save,
+  });
+  expect(confirm.disabled).toBe(true);
+  act(() => {
+    now += 3_000;
+    fireEvent.focus(window);
+  });
+  expect(confirm.disabled).toBe(true);
+  fireEvent.change(within(reviewDialog).getByRole("textbox"), {
+    target: { value: "Reinstating verified returning tutor" },
+  });
+  expect(confirm.disabled).toBe(false);
+  fireEvent.click(confirm);
+  await waitFor(() =>
+    expect(state.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "past-tutor",
+        status: "ACTIVE",
+        reason: "Reinstating verified returning tutor",
+      }),
+    ),
+  );
+  vi.restoreAllMocks();
 });

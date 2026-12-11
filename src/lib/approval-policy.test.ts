@@ -154,4 +154,87 @@ describe("management authority by effect", () => {
     expect(classifyApproval("admin.updateTimeSlot", {}, { changesRecordedSlotAttendance: true })?.directRoles).toEqual(["ADMIN", "HEAD"]);
     expect(classifyApproval("admin.updateTimeSlot", {}, { changesRecordedSlotAttendance: false })?.directRoles).toEqual(["ADMIN", "HEAD"]);
   });
+
+  it.each([
+    "admin.suspendUser",
+    "admin.createTutor",
+    "admin.createTutee",
+    "admin.createPairing",
+  ])("classifies last-resort access/roster intervention %s as ACCOUNT_ACCESS", (operation) => {
+    expect(classifyApproval(operation)).toEqual({
+      category: "ACCOUNT_ACCESS",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["COORDINATOR", "ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+  });
+
+  it("classifies interviewManagement.qualify as ACCOUNT_ACCESS when granting and REVERSAL when revoking", () => {
+    expect(classifyApproval("interviewManagement.qualify", { qualified: true })).toEqual({
+      category: "ACCOUNT_ACCESS",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["COORDINATOR", "ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+    expect(classifyApproval("interviewManagement.qualify", { qualified: false })).toEqual({
+      category: "REVERSAL",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["COORDINATOR", "ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+  });
+
+  it.each([
+    "admin.createAdjustment",
+    "admin.deleteApplication",
+    "admin.deleteTutee",
+    "admin.deletePairing",
+    "admin.declineSignup",
+    "admin.cancelTuteeOptOut",
+    "admin.requeueTutorTutees",
+    "studentWorkflow.resolveSignupAppeal",
+  ])("classifies last-resort destructive/reversal intervention %s as REVERSAL", (operation) => {
+    expect(classifyApproval(operation)).toEqual({
+      category: "REVERSAL",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["COORDINATOR", "ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+  });
+
+  it("classifies messaging hide and restrict interventions as ACCOUNT_ACCESS while preserving Admin/Head-only requesters", () => {
+    expect(classifyApproval("messaging.moderate", { hide: true })).toEqual({
+      category: "ACCOUNT_ACCESS",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+    expect(classifyApproval("messaging.restrict", { restricted: true })).toEqual({
+      category: "ACCOUNT_ACCESS",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+  });
+
+  it.each([
+    "studentWorkflow.assign",
+    "admin.assignSignup",
+    "admin.assignTuteeToTutor",
+    "admin.setPairingRoom",
+    "admin.retryRoomAllocation",
+    "admin.autoAssignUnassignedRooms",
+    "admin.assignInterviewers",
+    "admin.createRoom",
+    "admin.createTimeSlot",
+    "admin.createSubject",
+    "admin.createMeeting",
+  ])("keeps routine manual assignment and catalog operation %s as DAILY_OPERATION", (operation) => {
+    expect(classifyApproval(operation)).toEqual({
+      category: "DAILY_OPERATION",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["COORDINATOR", "ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+  });
 });

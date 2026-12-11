@@ -74,14 +74,18 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
   TimedActionDialog: ({
     target,
     title,
+    children,
     busy,
+    canConfirm = true,
     error,
     onConfirm,
     onCancel,
   }: {
     target: string;
     title: string;
+    children?: ReactNode;
     busy?: boolean;
+    canConfirm?: boolean;
     error?: string;
     onConfirm: (ticket: string) => unknown;
     onCancel: () => void;
@@ -94,9 +98,10 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
         data-target={target}
         aria-busy={busy}
       >
+        {children}
         {error && <p role="alert">{error}</p>}
         <button
-          disabled={busy}
+          disabled={Boolean(busy) || !canConfirm}
           onClick={() =>
             void Promise.resolve(onConfirm("release-ticket")).catch(
               () => undefined,
@@ -1455,6 +1460,9 @@ it("preserves a release review and captured version while its pairing moves betw
         rejectWrite = reject;
       }),
   );
+  fireEvent.change(within(dialog).getByRole("textbox"), {
+    target: { value: "Staff release reason" },
+  });
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Confirm release" }),
   );
@@ -1482,6 +1490,9 @@ it("preserves a release review and captured version while its pairing moves betw
 
   // Retrying a rejected write preserves the original intent rather than silently
   // adopting the version that arrived during the review.
+  fireEvent.change(within(dialog).getByRole("textbox"), {
+    target: { value: "Staff release reason" },
+  });
   fireEvent.click(
     within(dialog).getByRole("button", { name: "Confirm release" }),
   );
@@ -1510,6 +1521,9 @@ it("retains accepted-release refresh recovery across subject regrouping without 
       name: en.signupAppeal.unassign,
     }),
   );
+  fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), {
+    target: { value: "Staff release reason" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "Confirm release" }));
   await screen.findByText(en.signupEditing.savedRefresh);
   mocks.pairings = [{ ...pairing, subject: "History" }];

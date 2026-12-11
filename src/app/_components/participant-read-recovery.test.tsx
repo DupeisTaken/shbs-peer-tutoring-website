@@ -174,6 +174,8 @@ vi.mock("~/trpc/react", async () => {
         headEditSignup: write(remote.headEdit),
         recall: write(remote.withdraw),
         applyAbort: write(remote.withdraw),
+        applySubjectDrop: write(remote.withdraw),
+        reopenDroppedSubject: write(remote.withdraw),
         cancelAction: write(remote.cancelAction),
         applyLegacyWithdrawal: write(remote.withdraw),
       },
@@ -997,6 +999,10 @@ function withdrawalReview(id: string, state: "PENDING" | "DENIED" | "APPROVED") 
     createdAt: new Date("2026-10-03"),
     resolvedAt: state === "PENDING" ? null : new Date("2026-10-04"),
     pairingId: null,
+    subjectId: null,
+    subjectName: null,
+    reopenEligibleAt: null,
+    reopenedAt: null,
     assignment: null,
   } satisfies RouterOutputs["studentWorkflow"]["mine"][number]["reviews"][number];
 }

@@ -834,7 +834,32 @@
       "galleryClose": "关闭编辑器",
       "galleryTutor": "辅导伙伴",
       "galleryTutee": "学习伙伴",
-      "galleryPairing": "配对"
+      "galleryPairing": "配对",
+      "signupEdit": {
+        "title": "覆盖修改学习伙伴报名回答前",
+        "normal": "学习伙伴通常会在学习伙伴工作区自行更新个人信息、可用时间及未分配科目，已分配科目的变动则通过排课冲突审核或退出申请处理。",
+        "risk": "工作人员直接编辑属于最后手段。更改或移除已分配科目会立即解除对应当前安排，且无法自动撤销。"
+      },
+      "hourAdjustment": {
+        "title": "手动添加服务时数调整前",
+        "normal": "服务时数通常来自已记录的辅导课次、已完成面试和巡查队巡查。",
+        "risk": "手动调整属于最后手段的例外处理，会直接改变正式上报的服务时数总计。请务必填写清楚的原因。"
+      },
+      "registrationCode": {
+        "title": "手动签发邀请码前",
+        "normal": "辅导伙伴和巡查成员通常在申请或面试通过后自动获得邀请码。",
+        "risk": "手动签发邀请码会跳过常规申请与面试审核，直接授予账号或角色权限。仅用于初始化管理账号或有依据的例外情况。"
+      },
+      "attendanceCorrection": {
+        "title": "更正已记录的课程考勤前",
+        "normal": "辅导伙伴通常会在每次辅导课后直接提交考勤记录。",
+        "risk": "直接更正考勤属于最后手段，会重新计算服务时数、缺勤纪律卡以及关联的巡查异常标记。"
+      },
+      "patrolCorrection": {
+        "title": "更正已记录的巡查记录前",
+        "normal": "巡查成员通常会在每次巡查时直接记录教室观察情况。",
+        "risk": "直接更正巡查记录属于最后手段，会重新打开受影响的考勤异常标记并清除此前的扣时处理。"
+      }
     },
     "pairings": {
       "title": "配对",
@@ -1988,7 +2013,7 @@
       "exportImageError": "无法导出图片。请确认注册码仍有效后重试。",
       "kindAdmin": "管理员",
       "kindCoordinator": "协调员",
-      "managementHelp": "管理角色邀请由负责人审批；其他工作人员可提交申请，仅负责人可查看或复制有效邀请码。",
+      "managementHelp": "管理员和负责人可以直接签发管理角色邀请；协调员不能申请管理职级邀请码。仅管理员和负责人可查看或复制有效的管理角色邀请码。",
       "title": "注册码",
       "help": "为新账号生成一次性邀请码，请仅分享给指定对象，有效期 7 天。",
       "labelField": "备注（标签）",
@@ -2101,7 +2126,8 @@
       "submittedOn": "提交于 {date}",
       "studentEmpty": "没有待审核的学习伙伴退出申请。",
       "studentHistory": "已审核的学习伙伴退出申请",
-      "recallWindow": "仍在撤回期内"
+      "recallWindow": "仍在撤回期内",
+      "singleSubjectScope": "单一科目：{subject}"
     },
     "reports": {
       "title": "报告",
@@ -2542,6 +2568,73 @@
     "crewReview": {
       "title": "巡查队审核",
       "subtitle": "审核待处理的巡查队申请、已发放邀请码，以及退出与重新加入申请。"
+    },
+    "interventions": {
+      "staffProfileNotice": "最后手段管理覆盖：参与者通常应在“账号设置”中自行更新姓名、学业和个人资料，仅在其无法自行处理时直接修改。",
+      "staffMembershipNotice": "最后手段管理覆盖：参与者通常通过申请、面试及自助流程获得或退出辅导伙伴与巡查队资格，仅在有依据的例外情况下直接修改标记。",
+      "staffPairingNotice": "最后手段管理覆盖：请优先在“报名申请”中匹配已验证申请，并由辅导伙伴协调排课；仅在常规流程无法解决时直接编辑配对的辅导伙伴、科目或学习伙伴。",
+      "staffQualificationNotice": "最后手段管理覆盖：辅导伙伴通常应提交额外科目或更高级别申请并经面试评审；仅在有依据的例外情况下直接授予或移除资格。",
+      "staffWillingnessNotice": "辅导伙伴通常在辅导伙伴工作区自行管理科目意愿；仅在其无法更新时直接修改。",
+      "staffSupervisionNotice": "最后手段隐私监督：查看或处理私密消息仅限安全保障或政策调查使用，每次查看与处理都会永久记入审计日志。",
+      "staffRecoveryNotice": "最后手段恢复工具：在恢复检查点或撤销录取前，请先确认常规参与者与审核流程无法解决该问题。",
+      "staffDatabaseNotice": "最后手段恢复检查器：仅用于恢复排查的只读诊断视图，不用于日常查询。",
+      "staffRecordsNotice": "最后手段迁移工具：项目记录仅用于历史档案导入或授权备份，不用于日常名册管理。",
+      "staffAuditReadOnly": "审计日志是已生效变更和决定的不可变记录；最后手段的逆转操作仅通过“录取恢复”处理。",
+      "staffMeetingOverrideWarning": "修改已记录的会议出席情况会重新计算会议服务时数，请仅在核实错误时确认。",
+      "staffCardRemovalWarning": "确认此卡片有效将触发自动纪律移除，并解除该学习伙伴当前的全部配对安排。",
+      "staffManualIssuance": "手动签发邀请码（最后手段）",
+      "staffCombineSection": "合并重复记录（最后手段）",
+      "confirmReinstateUserTitle": "恢复已暂停的账号？",
+      "confirmReinstateUser": "直接恢复此登录账号？常规恢复应通过账号申诉审核，直接恢复会自动关闭所有待审申诉。",
+      "confirmRequeueTuteesTitle": "将辅导伙伴的当前学习伙伴重新放回待匹配？",
+      "confirmRequeueTutees": "解除该辅导伙伴本学期的全部配对并将这些学习伙伴退回待匹配队列？被解除配对的教室预留也将释放。",
+      "confirmSendSetupTitle": "发送账号设置链接？",
+      "confirmSendSetup": "直接向该辅导伙伴记录的邮箱发送账号设置链接？常规情况下辅导伙伴会通过申请或邀请链接完成注册。",
+      "confirmApproveQualTitle": "手动授予科目资格？",
+      "confirmApproveQual": "不经申请或面试评审直接手动授予该科目资格？",
+      "confirmRemoveQualTitle": "移除科目资格来源？",
+      "confirmRemoveQual": "移除这项已批准的资格来源？此操作将逆转先前的资格决定。",
+      "confirmAcceptAppTitle": "直接通过辅导伙伴申请？",
+      "confirmAcceptApp": "直接通过此辅导伙伴申请？这将立即创建活跃的辅导伙伴录取记录。",
+      "confirmRejectAppTitle": "直接拒绝辅导伙伴申请？",
+      "confirmRejectApp": "不经面试评委组直接拒绝此辅导伙伴申请？",
+      "confirmMeetingOverrideTitle": "应用会议出席更正？",
+      "confirmMeetingOverride": "应用对已记录会议出席情况的更正，并重新计算会议服务时数？",
+      "confirmPairingOverrideTitle": "应用配对直接修改？",
+      "confirmPairingOverride": "直接修改此配对的辅导伙伴、科目、时间或学习伙伴？请尽可能使用“报名申请”匹配及辅导伙伴排课流程。",
+      "confirmExportArchiveTitle": "导出完整项目档案？",
+      "confirmExportArchive": "此操作将下载包含项目全部参与者个人记录的 ZIP 压缩包，仅限授权备份或数据迁移使用。",
+      "confirmCardDecisionTitle": "确认纪律卡审核决定？",
+      "confirmCardValid": "将此辅导伙伴提交的纪律卡标记为有效？纪律状态及自动移除条件将立即重新计算。",
+      "confirmCardInvalid": "将此辅导伙伴提交的纪律卡标记为无效？请说明不计入的原因。",
+      "confirmOverturnTitle": "撤销纪律卡？",
+      "confirmOverturn": "撤销此纪律卡并重新计算学习伙伴的纪律状态？此操作将逆转既有纪律记录。",
+      "confirmRejectAppealTitle": "驳回纪律卡申诉？",
+      "confirmRejectAppeal": "驳回此申诉并维持该纪律卡有效？",
+      "confirmMessageModerateTitle": "确认消息处理操作？",
+      "confirmMessageHide": "向参与者隐藏此私密消息？请填写具体的安全或政策原因。",
+      "confirmMessageRestore": "向参与者恢复显示此私密消息？此操作将逆转先前的隐藏决定。",
+      "confirmMessageReviewTitle": "打开审计记录下的私密消息查看？",
+      "confirmMessageReview": "查看此私密消息正文？本次访问将永久记录在审计日志中。",
+      "confirmIssueCodeTitle": "手动签发邀请码？",
+      "confirmIssueCode": "在常规申请和面试流程之外手动签发一次性邀请码？",
+      "confirmCreateAdjustmentTitle": "添加手动服务时数调整？",
+      "confirmCreateAdjustment": "将此手动服务时数调整计入辅导伙伴的月度正式时数总计？",
+      "confirmSaveProfileTitle": "保存工作人员资料覆盖？",
+      "confirmSaveProfile": "直接保存对此参与者资料的修改？参与者通常应在“账号设置”中自行更新信息。",
+      "confirmSaveUsernameTitle": "更改账号用户名？",
+      "confirmSaveUsername": "更改此账号的永久用户名？旧用户名将立即停止用于登录。",
+      "confirmSaveMembershipsTitle": "应用直接成员资格修改？",
+      "confirmSaveMemberships": "在常规申请和自助流程之外直接更改角色或参与标记？",
+      "confirmWillingnessSave": "保存覆盖修改",
+      "confirmApproveOptOutTitle": "批准辅导伙伴退出？",
+      "confirmApproveOptOut": "批准此退出申请？辅导伙伴将变为非活跃状态，其当前学习伙伴需要重新匹配。",
+      "confirmApproveReentryTitle": "批准辅导伙伴重新加入？",
+      "confirmApproveReentry": "批准此重新加入申请并恢复活跃辅导资格？",
+      "confirmDenyTutorReqTitle": "拒绝辅导伙伴成员申请？",
+      "confirmDenyTutorReq": "拒绝此成员申请并维持辅导伙伴当前状态不变？",
+      "confirmSessionFlagConsequence": "执行处罚将扣减辅导伙伴服务时数并发送通知；上报移除会转交移除审核；驳回异常则恢复暂扣的课程学时。",
+      "reviewAction": "审核"
     }
   },
   "tutor": {
@@ -3752,7 +3845,29 @@
     "policyRefresh": "刷新",
     "emailStatus": "邮箱：{status}",
     "noticeTargetMissing": "此申请已不在当前队列中。请查看保留的项目记录或联系管理团队。",
-    "confirmationExpired": "此确认已过期。请重新打开或刷新后再次审核。"
+    "confirmationExpired": "此确认已过期。请重新打开或刷新后再次审核。",
+    "applySubjectDrop": "申请退出单一科目",
+    "dropSubjectAction": "退出此科目…",
+    "dropSubjectAria": "申请退出 {subject}",
+    "subjectDropTitle": "退出 {subject} 辅导",
+    "subjectDropConsequences": "仅会退出 {subject}，你的其他科目将继续有效。管理审批前 {subject} 辅导照常进行。审批通过后，{subject} 将在你的报名选择中锁定 {days} 天，期间无法修改或替换。{days} 天后你可以自行重新开启或修改此科目，并会将匹配优先级重置为届时时间。",
+    "subjectDropPending": "单科退出申请待审核",
+    "subjectDropSubmitted": "你退出 {subject} 的申请已提交审核。",
+    "droppedSubjectsHeading": "已退出科目",
+    "subjectDroppedBadge": "已退出",
+    "subjectDropLockedUntil": "锁定至 {date}。冷却期结束后可重新开启或修改科目（将重置匹配优先级）。",
+    "subjectDropLockedGeneric": "冷却期内已锁定，冷却期结束后可重新开启或修改科目。",
+    "subjectDropReopenReady": "冷却期已结束。你可以重新开启此科目或在“修改报名信息”中更换科目（将重置排队优先级）。",
+    "reopenSubjectAction": "重新开启科目…",
+    "reopenSubjectAria": "重新开启 {subject} 匹配",
+    "reopenSubjectTitle": "重新开启 {subject} 辅导",
+    "reopenSubjectConsequences": "重新开启 {subject} 会将其放回本期匹配队列。你的匹配优先级将重置为当前时间（不再保留原始报名优先级），你的其他有效分配保持不变。",
+    "reopenSubjectSubmitted": "已重新开启 {subject} 匹配，你的排队优先级已重置为当前时间。",
+    "subjectActionSavedRefresh": "已保存，但页面未能刷新。请尝试刷新。",
+    "approveSubjectDropConsequences": "通过后将仅解除此科目的分配，学习伙伴的其他科目保持有效。该退出科目将在报名选择中锁定 {days} 天；冷却期后重新开启或修改科目会将匹配优先级重置为届时时间。",
+    "priorityResetBadge": "优先级已重置",
+    "priorityReset": "当前匹配优先级（重新开启）：{time}",
+    "changeSubjectAction": "修改科目…"
   },
   "approvals": {
     "reviewPermissions": "管理员和负责人可审批提案；项目换期与负责人交接仅限负责人操作。",
@@ -4103,7 +4218,8 @@
         "INITIAL": "首次辅导伙伴申请",
         "QUALIFICATION": "新增科目资格申请",
         "ROLE": "按角色设置权限",
-        "USER": "按账号设置权限"
+        "USER": "按账号设置权限",
+        "SUBJECT_DROP": "退出单一已分配科目"
       },
       "entities": {
         "Room": "教室",
@@ -4955,7 +5071,10 @@
         "tutoringPauseSuppressed": "常规辅导已暂停",
         "recipientLabels": "收件人标签",
         "restrictToAllowedSlots": "仅限所选时间段",
-        "allowedSlotIds": "可用时间段"
+        "allowedSlotIds": "可用时间段",
+        "priorityAt": "匹配优先级时间",
+        "reopenEligibleAt": "可重新开启时间",
+        "reopenedAt": "重新开启时间"
       },
       "enums": {
         "Role": {
@@ -5160,7 +5279,8 @@
         },
         "StudentReviewKind": {
           "STUDENT_ABORT": "退出整个同伴辅导项目",
-          "SCHEDULE_CONFLICT": "时间冲突"
+          "SCHEDULE_CONFLICT": "时间冲突",
+          "SUBJECT_DROP": "退出单一已分配科目"
         },
         "PersonResolutionState": {
           "GROUPED": "已建立身份组",
@@ -5510,7 +5630,8 @@
     "requested": "已申请管理员审批。你的权限尚未改变。",
     "makeHead": "设为负责人",
     "transferHelp": "将负责人身份转交给此账号。你将成为管理员；系统仍只有一位负责人。",
-    "confirmTransfer": "确认转交负责人"
+    "confirmTransfer": "确认转交负责人",
+    "staffOverrideNotice": "最后手段管理覆盖：参与者通常通过申请、面试及自助流程获得或退出辅导伙伴与巡查队资格，仅在有依据的例外情况下直接修改标记。"
   },
   "assignmentQualification": {
     "unavailableCourse": "此科目或级别已归档，无法进行分配。",
@@ -5838,7 +5959,8 @@
     "confirmationRequired": "继续参与前，请先在账号设置中确认本学年的年级。管理人员也可通过“编辑档案”更正。",
     "useSharedEditor": "请通过“编辑档案”中的“学业信息”更改年级及参考学年。",
     "autoYear": "使用项目当前学年：{year}。",
-    "noCurrentYear": "项目尚未设置当前学年。请联系工作人员设置当前周期后再确认年级。"
+    "noCurrentYear": "项目尚未设置当前学年。请联系工作人员设置当前周期后再确认年级。",
+    "staffOverrideNotice": "最后手段管理覆盖：参与者通常应在“账号设置”中自行更新姓名、学业和个人资料，仅在其无法自行处理时直接修改。"
   },
   "profilePolicy": {
     "title": "姓名与年级设置",
@@ -6174,7 +6296,8 @@
     "refreshFailed": "已保存，但相关记录未能刷新。请重试刷新，不要重复提交。",
     "retryRefresh": "重试刷新",
     "readFailed": "无法加载最新离校状态。请重试后再进行修改。",
-    "accessDenied": "你无权查看此离校记录。"
+    "accessDenied": "你无权查看此离校记录。",
+    "staffOverrideNotice": "最后手段管理覆盖：参与者通常应在“账号设置”中自行更新姓名、学业和个人资料，仅在其无法自行处理时直接修改。"
   },
   "personName": {
     "firstName": "名",
@@ -6425,7 +6548,9 @@
     "galleryRevokeScenario": "打开权限撤销示例",
     "galleryRevoke": "模拟权限被撤销",
     "galleryRevoked": "权限已被撤销，审核内容已隐藏。",
-    "galleryRestore": "恢复示例权限"
+    "galleryRestore": "恢复示例权限",
+    "reasonLabel": "管理操作原因",
+    "reasonPlaceholder": "说明为何常规参与者或审核流程无法解决此情况"
   },
   "accountInvitation": {
     "enterCode": "验证邮箱",
@@ -6785,7 +6910,15 @@
     "submittedPreferredName": "本次提交的常用名",
     "submittedAlternativeNames": "本次提交的其他姓名",
     "submittedLatinName": "本次提交的拉丁字母姓名",
-    "submittedConsent": "本次提交的同意记录及签名"
+    "submittedConsent": "本次提交的同意记录及签名",
+    "droppedLocked": "此科目已退出并锁定至 {date}。冷却期结束后可在“申请”页面重新开启或在此修改（将重置匹配优先级）。",
+    "droppedLockedGeneric": "此科目已退出并在冷却期内锁定。冷却期结束后可重新开启或在此修改（将重置匹配优先级）。",
+    "managedDroppedNote": "此科目目前已被学习伙伴退出并锁定。在此修改属于管理人员最终强制覆盖操作。",
+    "droppedEditable": "冷却期已结束。保持不变将继续保持已退出状态；可在此更换其他科目，或在“申请”页面重新开启原科目（更换或重新开启均会重置匹配优先级）。",
+    "droppedEditPriorityWarning": "保存对已退出科目的修改将解锁该科目槽位，并将你的匹配优先级重置为当前时间。",
+    "managedNotice": "最后手段管理覆盖：常规情况请让学习伙伴在学习伙伴工作区自行修改信息、可用时间或未分配科目；仅在常规流程无法解决时使用此编辑器。",
+    "managedReasonLabel": "管理员修改原因",
+    "managedReasonPlaceholder": "说明为何无法通过学习伙伴自助修改或常规审核解决"
   },
   "signupAppeal": {
     "title": "复核被标记的申请",
@@ -7245,6 +7378,26 @@
       "title": "定时项目刷新需要审核",
       "body": "定时项目刷新未能执行。请核对设置后重新安排。",
       "action": "查看刷新计划"
+    },
+    "student_subject_drop_pending": {
+      "title": "单科退出申请待审核",
+      "body": "一位学习伙伴申请退出其中一个已分配科目，同时保留其他辅导。",
+      "action": "查看单科退出申请"
+    },
+    "student_subject_drop_approved": {
+      "title": "单科退出申请已通过",
+      "body": "单科退出申请已通过，其他科目继续有效。",
+      "action": "查看单科退出结果"
+    },
+    "student_subject_drop_declined": {
+      "title": "单科退出申请未通过",
+      "body": "单科退出申请未通过，原分配保持不变。",
+      "action": "查看单科退出结果"
+    },
+    "student_subject_reopened": {
+      "title": "已退出科目重新开启匹配",
+      "body": "一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。",
+      "action": "查看匹配申请"
     }
   },
   "requestAppeal": {

@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { parse } from "postcss";
 import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -20,7 +21,28 @@ import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { downloadCardImage } from "~/lib/download-card-image";
 import RegistrationCodesPage from "./page";
 import { type RegistrationKind } from "~/lib/registration-kind";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
+
+let perfNow = 1_000;
+const advanceDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
+const confirmReviewDialog = (confirmLabel: string, reason: string) => {
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(
+    within(dialog).getByLabelText(
+      new RegExp(`^${messages.actionReview.reasonLabel}`),
+    ),
+    { target: { value: reason } },
+  );
+  advanceDelay();
+  fireEvent.click(within(dialog).getByRole("button", { name: confirmLabel }));
+  return dialog;
+};
 
 const state = vi.hoisted(
   (): {
@@ -45,8 +67,9 @@ const state = vi.hoisted(
       kind: RegistrationKind;
       label?: string;
       email?: string;
+      reason?: string;
     }) => void;
-    revoke: (input: { id: string }) => void;
+    revoke: (input: { id: string; reason?: string }) => void;
   } => ({
     role: "HEAD",
     status: "active",
@@ -92,23 +115,38 @@ vi.mock("~/trpc/react", () => ({
       registrationCodes: { useQuery: () => ({ data: [record()] }) },
       issueRegistrationCode: {
         useMutation: (options: {
-          onSuccess: (data: ReturnType<typeof record>) => Promise<void>;
+          onSuccess: (data: ReturnType<typeof record>) => void | Promise<void>;
         }) => ({
           mutate: (input: {
             kind: RegistrationKind;
             label?: string;
             email?: string;
+            reason?: string;
           }) => {
             state.issue(input);
             void options.onSuccess({ ...record(), kind: input.kind });
+          },
+          mutateAsync: async (input: {
+            kind: RegistrationKind;
+            label?: string;
+            email?: string;
+            reason?: string;
+          }) => {
+            state.issue(input);
+            const result = { ...record(), kind: input.kind };
+            await options.onSuccess(result);
+            return result;
           },
         }),
       },
       revokeRegistrationCode: {
         useMutation: (options: {
-          onSuccess: (data: null, input: { id: string }) => Promise<void>;
+          onSuccess: (
+            data: null,
+            input: { id: string; reason?: string },
+          ) => Promise<void>;
         }) => ({
-          mutateAsync: async (input: { id: string }) => {
+          mutateAsync: async (input: { id: string; reason?: string }) => {
             state.revoke(input);
             await options.onSuccess(null, input);
           },
@@ -137,6 +175,8 @@ let queryClient: QueryClient;
 beforeEach(() => {
   queryClient = createTestQueryClient();
   vi.clearAllMocks();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   state.role = "HEAD";
   state.status = "active";
   state.statusReason = null;
@@ -165,6 +205,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  vi.restoreAllMocks();
 });
 
 it.each([
@@ -279,6 +320,14 @@ describe("registration code export availability", () => {
   it("exports newly issued and reopened cards without another mutation", async () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Issue Code" }));
+    const dialog = confirmReviewDialog(
+      "Issue Code",
+      "Bootstrap management access",
+    );
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Close" })).toBeTruthy(),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     fireEvent.click(
       await screen.findByRole("button", { name: "Export Image" }),
     );
@@ -352,6 +401,16 @@ describe("registration code export availability", () => {
   it("removes the freshly issued share card after revocation", async () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Issue Code" }));
+    const issueDialog = confirmReviewDialog(
+      "Issue Code",
+      "Documented exception issuance",
+    );
+    await waitFor(() =>
+      expect(
+        within(issueDialog).getByRole("button", { name: "Close" }),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(within(issueDialog).getByRole("button", { name: "Close" }));
     expect(
       await screen.findByRole("button", { name: "Export Image" }),
     ).toBeDefined();
@@ -361,15 +420,14 @@ describe("registration code export availability", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(state.revoke).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Revoke",
-      }),
-    );
+    confirmReviewDialog("Revoke", "Issued to wrong recipient");
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Export Image" })).toBeNull(),
     );
-    expect(state.revoke).toHaveBeenCalledWith({ id: "invite" });
+    expect(state.revoke).toHaveBeenCalledWith({
+      id: "invite",
+      reason: "Issued to wrong recipient",
+    });
   });
 });
 
@@ -445,6 +503,16 @@ it.each(["TUTOR", "CREW"] as const)(
         name: messages.admin.registrationCodes.issue,
       }),
     );
+    const issueDialog = confirmReviewDialog(
+      messages.admin.registrationCodes.issue,
+      "Documented manual issuance",
+    );
+    await waitFor(() =>
+      expect(
+        within(issueDialog).getByRole("button", { name: "Close" }),
+      ).toBeTruthy(),
+    );
+    fireEvent.click(within(issueDialog).getByRole("button", { name: "Close" }));
     expect(
       await screen.findByRole("button", { name: "Export Image" }),
     ).toBeTruthy();
@@ -452,6 +520,7 @@ it.each(["TUTOR", "CREW"] as const)(
       kind,
       label: undefined,
       email: undefined,
+      reason: "Documented manual issuance",
     });
     expect(state.invalidate).toHaveBeenCalledOnce();
     expect(screen.queryByText(messages.approvals.queuedBody)).toBeNull();

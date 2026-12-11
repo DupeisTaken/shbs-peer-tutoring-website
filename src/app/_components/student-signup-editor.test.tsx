@@ -69,11 +69,13 @@ vi.mock("./profile-dialog", () => ({
   ProfileDialog: ({
     children,
     title,
+    tone,
   }: {
     children: React.ReactNode;
     title: string;
+    tone?: string;
   }) => (
-    <div role="dialog" aria-label={title}>
+    <div role="dialog" aria-label={title} data-tone={tone}>
       {children}
     </div>
   ),
@@ -152,6 +154,14 @@ const source = (version = 0) => ({
   originalSignature: "Original signature",
   originalPolicyRevision: "original-policy",
   assignedSubjectIds: [] as string[],
+  droppedSubjectIds: [] as string[],
+  droppedLockedSubjectIds: [] as string[],
+  droppedSubjects: [] as Array<{
+    reviewId: string;
+    subjectId: string;
+    reopenEligibleAt: Date | null;
+    canEditOrReopen: boolean;
+  }>,
   assignmentsUnresolved: false,
   subjectEditingBlocked: false,
   persistedSubjects: [
@@ -507,9 +517,20 @@ it("disables terminal/historical editing without replacing its source evidence",
 it("management changes pass through the explicit timed review and retain their captured version", async () => {
   current = { ...source(), assignedSubjectIds: ["math"] };
   const mounted = render(view(true));
+  expect(screen.getByRole("dialog").getAttribute("data-tone")).toBe("warning");
+  expect(screen.getByText(en.signupEditing.managedNotice)).toBeTruthy();
   expect(
     screen.getByLabelText(/Subject — First Choice/).hasAttribute("disabled"),
   ).toBe(false);
+  expect(
+    screen
+      .getByRole("button", { name: en.signupEditing.headEdit })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(en.signupEditing.managedReasonLabel)),
+    { target: { value: "Student could not access self-service editor" } },
+  );
   fireEvent.submit(
     screen
       .getByRole("button", { name: en.signupEditing.headEdit })
@@ -531,6 +552,10 @@ it("shows an accepted management proposal without replaying it or pretending the
     }),
   );
   render(view(true));
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(en.signupEditing.managedReasonLabel)),
+    { target: { value: "Student requested staff override" } },
+  );
   fireEvent.submit(
     screen
       .getByRole("button", { name: en.signupEditing.headEdit })
@@ -547,6 +572,7 @@ it("shows an accepted management proposal without replaying it or pretending the
     expectedVersion: 0,
     signedTicket: "signed-ticket",
     releaseChangedAssignments: true,
+    reason: "Student requested staff override",
   });
   expect(mocks.save).not.toHaveBeenCalled();
   expect(
@@ -577,4 +603,51 @@ it("starts a distinct draft when the request or management mode changes", () => 
   expect(screen.getByDisplayValue("Second request")).toBeTruthy();
   expect(mocks.save).not.toHaveBeenCalled();
   expect(mocks.headSave).not.toHaveBeenCalled();
+});
+
+it("locks a dropped subject during cooldown, then unlocks it for self-edits with a priority-reset warning after cooldown", () => {
+  const futureDate = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000);
+  current = {
+    ...source(),
+    droppedSubjectIds: ["math"],
+    droppedLockedSubjectIds: ["math"],
+    droppedSubjects: [
+      {
+        reviewId: "drop-1",
+        subjectId: "math",
+        reopenEligibleAt: futureDate,
+        canEditOrReopen: false,
+      },
+    ],
+  };
+  const mounted = render(view());
+  expect(
+    screen.getByLabelText(/Subject — First Choice/).hasAttribute("disabled"),
+  ).toBe(true);
+  expect(screen.getByText(/This subject was dropped and is locked until/i)).toBeTruthy();
+
+  // After the 2-week cooldown ends, the dropped choice unlocks and warns on change
+  mounted.unmount();
+  current = {
+    ...source(),
+    droppedSubjectIds: ["math"],
+    droppedLockedSubjectIds: [],
+    droppedSubjects: [
+      {
+        reviewId: "drop-1",
+        subjectId: "math",
+        reopenEligibleAt: new Date(Date.now() - 60_000),
+        canEditOrReopen: true,
+      },
+    ],
+  };
+  render(view());
+  const first = screen.getByLabelText(/Subject — First Choice/);
+  expect(first.hasAttribute("disabled")).toBe(false);
+  expect(screen.getByText(en.signupEditing.droppedEditable)).toBeTruthy();
+
+  fireEvent.change(first, { target: { value: "science" } });
+  expect(
+    screen.getByText(en.signupEditing.droppedEditPriorityWarning),
+  ).toBeTruthy();
 });

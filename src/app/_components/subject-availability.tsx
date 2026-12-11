@@ -11,6 +11,9 @@ import { DisclosureIcon } from "./icons";
 import { Button, ChoiceButton } from "./ui/button";
 import { FilterToolbar, InlineNotice } from "./ui/patterns";
 import { ProfileDialog } from "./profile-dialog";
+import { useActionReview } from "./ui/action-review";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import {
@@ -22,6 +25,8 @@ import { participantNameLabel } from "./participant-name";
 
 export function SubjectAvailability() {
   const t = useTranslations("subjectAvailability");
+  const interventions = useTranslations("admin.interventions");
+  const reviewText = useTranslations("actionReview");
   const names = useTranslations("participantNames");
   const workflow = useTranslations("workflows");
   const ui = useTranslations("uiPatterns");
@@ -53,9 +58,17 @@ export function SubjectAvailability() {
     tutorId: string;
     subjectId: string;
   } | null>(null);
+  const [willingnessDraft, setWillingnessDraft] = useState<
+    "UNKNOWN" | "YES" | "NO" | null
+  >(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const admitted = useRef(false);
+  const review = useActionReview();
+  const revokeReview = review.revoke;
+  useEffect(() => {
+    if (denied || authorizationDenied) revokeReview();
+  }, [denied, authorizationDenied, revokeReview]);
   // Accepted writes recover only through reads; a failed synchronization cannot replay them.
   const refresh = async () => {
     setRefreshing(true);
@@ -73,14 +86,12 @@ export function SubjectAvailability() {
     }
   };
   // Retain the qualification mutation path so queued approvals and replay remain valid.
-  const qualify = api.interviewManagement.qualify.useMutation({
-    onSuccess: refresh,
-    onError: () => {
-      admitted.current = false;
-    },
-  });
+  const qualify = api.interviewManagement.qualify.useMutation();
   const willingness = api.subjectAvailability.setWillingness.useMutation({
-    onSuccess: refresh,
+    onSuccess: async () => {
+      setWillingnessDraft(null);
+      await refresh();
+    },
     onError: () => {
       admitted.current = false;
     },
@@ -210,7 +221,8 @@ export function SubjectAvailability() {
     .filter(
       (tutor) => tutor.visible.length > 0 || (!needle && filter === "ALL"),
     );
-  const pending = qualify.isPending || willingness.isPending || refreshing;
+  const pending =
+    qualify.isPending || willingness.isPending || refreshing || review.busy;
   const locked = pending || refreshFailed || !!data.error;
   return (
     <div className="space-y-4 max-lg:[&_button]:min-h-11 max-lg:[&_input]:min-h-11 max-lg:[&_select]:min-h-11">
@@ -395,9 +407,10 @@ export function SubjectAvailability() {
                     <Button
                       size="compact"
                       aria-haspopup="dialog"
-                      onClick={() =>
-                        setEditing({ tutorId: tutor.id, subjectId: row.id })
-                      }
+                      onClick={() => {
+                        setWillingnessDraft(null);
+                        setEditing({ tutorId: tutor.id, subjectId: row.id });
+                      }}
                     >
                       {t("edit")}
                     </Button>
@@ -425,19 +438,74 @@ export function SubjectAvailability() {
             intents,
           ).find((entry) => entry.id === editing.subjectId);
           if (!tutor || !row) return null;
+          const tutorDisplayName = participantNameLabel(
+            tutor.englishName,
+            tutor.username,
+            names("unnamed"),
+          );
+          const currentWillingness: "UNKNOWN" | "YES" | "NO" =
+            row.willing === null ? "UNKNOWN" : row.willing ? "YES" : "NO";
+          const selectedWillingness = willingnessDraft ?? currentWillingness;
+          const willingnessChanged =
+            selectedWillingness !== "UNKNOWN" &&
+            selectedWillingness !== currentWillingness;
+          const openQualificationReview = (qualified: boolean) => {
+            const key = `qualify:${tutor.id}:${row.id}:${qualified ? "approve" : "remove"}`;
+            if (locked || review.blocked(key)) return;
+            review.open({
+              key,
+              title: interventions(
+                qualified
+                  ? "confirmApproveQualTitle"
+                  : "confirmRemoveQualTitle",
+              ),
+              description: interventions(
+                qualified ? "confirmApproveQual" : "confirmRemoveQual",
+              ),
+              confirmLabel: t(qualified ? "approveSource" : "removeSource"),
+              confirmVariant: qualified ? "primary" : "danger",
+              tone: "warning",
+              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+              reason: {
+                label: reviewText("reasonLabel"),
+                placeholder: reviewText("reasonPlaceholder"),
+                required: true,
+              },
+              details: (
+                <p>
+                  {tutorDisplayName} · {row.name}
+                </p>
+              ),
+              commit: (reason) =>
+                qualify.mutateAsync({
+                  tutorId: tutor.id,
+                  subjectId: row.id,
+                  qualified,
+                  reason,
+                }),
+              refresh: async () => {
+                await settleRefreshes([
+                  () => invalidateAndReport(utils.subjectAvailability.options),
+                  () => invalidateAndReport(utils.admin.subjectEligibility),
+                ]);
+              },
+              approvalId: queuedApprovalId,
+              repeatAfterRefresh: true,
+            });
+          };
           return (
             <ProfileDialog
               title={t("editTitle", {
-                tutor: participantNameLabel(
-                  tutor.englishName,
-                  tutor.username,
-                  names("unnamed"),
-                ),
+                tutor: tutorDisplayName,
                 subject: row.name,
               })}
+              tone="warning"
               pending={pending}
               onClose={() => {
-                if (!pending) setEditing(null);
+                if (!pending) {
+                  setWillingnessDraft(null);
+                  setEditing(null);
+                }
               }}
             >
               <div className="space-y-4">
@@ -481,6 +549,9 @@ export function SubjectAvailability() {
                   </p>
                 )}
                 <div className="space-y-2">
+                  <InlineNotice tone="warning">
+                    {interventions("staffQualificationNotice")}
+                  </InlineNotice>
                   <p className="label">{t("qualification")}</p>
                   <span
                     className={row.qualified ? "badge-green" : "badge-slate"}
@@ -504,17 +575,15 @@ export function SubjectAvailability() {
                   <div>
                     {row.qualification === "APPROVED" ? (
                       <button
+                        type="button"
                         className="btn-secondary btn-sm"
-                        disabled={locked}
-                        onClick={() => {
-                          if (locked || admitted.current) return;
-                          admitted.current = true;
-                          qualify.mutate({
-                            tutorId: tutor.id,
-                            subjectId: row.id,
-                            qualified: false,
-                          });
-                        }}
+                        disabled={
+                          locked ||
+                          review.blocked(
+                            `qualify:${tutor.id}:${row.id}:remove`,
+                          )
+                        }
+                        onClick={() => openQualificationReview(false)}
                       >
                         {t("removeSource")}
                       </button>
@@ -522,17 +591,15 @@ export function SubjectAvailability() {
                       row.active &&
                       tutor.status === "ACTIVE" && (
                         <button
+                          type="button"
                           className="btn-secondary btn-sm"
-                          disabled={locked}
-                          onClick={() => {
-                            if (locked || admitted.current) return;
-                            admitted.current = true;
-                            qualify.mutate({
-                              tutorId: tutor.id,
-                              subjectId: row.id,
-                              qualified: true,
-                            });
-                          }}
+                          disabled={
+                            locked ||
+                            review.blocked(
+                              `qualify:${tutor.id}:${row.id}:approve`,
+                            )
+                          }
+                          onClick={() => openQualificationReview(true)}
                         >
                           {t("approveSource")}
                         </button>
@@ -540,35 +607,23 @@ export function SubjectAvailability() {
                     )}
                   </div>
                 </div>
-                <div>
-                  <label>
+                <div className="space-y-2">
+                  <InlineNotice tone="warning">
+                    {interventions("staffWillingnessNotice")}
+                  </InlineNotice>
+                  <label className="block">
                     <span className="label">{t("willingness")}</span>
                     <select
                       className="select w-full"
                       aria-label={t("willingnessFor", {
                         subject: row.name,
                       })}
-                      value={
-                        row.willing === null
-                          ? "UNKNOWN"
-                          : row.willing
-                            ? "YES"
-                            : "NO"
-                      }
+                      value={selectedWillingness}
                       disabled={locked}
                       onChange={(event) => {
-                        if (
-                          locked ||
-                          admitted.current ||
-                          event.target.value === "UNKNOWN"
-                        )
-                          return;
-                        admitted.current = true;
-                        willingness.mutate({
-                          tutorId: tutor.id,
-                          subjectId: row.id,
-                          willing: event.target.value === "YES",
-                        });
+                        setWillingnessDraft(
+                          event.target.value as "UNKNOWN" | "YES" | "NO",
+                        );
                       }}
                     >
                       <option value="UNKNOWN" disabled>
@@ -580,12 +635,32 @@ export function SubjectAvailability() {
                       <option value="NO">{t("notWilling")}</option>
                     </select>
                   </label>
-                  <p className="muted mt-2 text-xs">{t("independent")}</p>
+                  <div>
+                    <Button
+                      variant="secondary"
+                      size="compact"
+                      disabled={locked || !willingnessChanged}
+                      onClick={() => {
+                        if (locked || admitted.current || !willingnessChanged)
+                          return;
+                        admitted.current = true;
+                        willingness.mutate({
+                          tutorId: tutor.id,
+                          subjectId: row.id,
+                          willing: selectedWillingness === "YES",
+                        });
+                      }}
+                    >
+                      {interventions("confirmWillingnessSave")}
+                    </Button>
+                  </div>
+                  <p className="muted text-xs">{t("independent")}</p>
                 </div>
               </div>
             </ProfileDialog>
           );
         })()}
+      {review.dialog}
       {groups.length === 0 && <p className="muted card p-4">{t("empty")}</p>}
     </div>
   );

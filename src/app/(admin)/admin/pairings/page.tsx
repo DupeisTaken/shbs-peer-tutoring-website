@@ -70,6 +70,8 @@ import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 
 import { useActionReview } from "~/app/_components/ui/action-review";
+import { FieldRequirement } from "~/app/_components/field-requirement";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 
@@ -277,6 +279,7 @@ export default function PairingsPage() {
   const [createDraft, setCreateDraft] = useState<PairingForm>(EMPTY);
   const [editDraft, setEditDraft] = useState<PairingForm | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createReason, setCreateReason] = useState("");
   const [creationRiskOpen, setCreationRiskOpen] = useState(false);
   const [tuteeSearch, setTuteeSearch] = useState("");
   const form = editDraft ?? createDraft;
@@ -464,6 +467,7 @@ export default function PairingsPage() {
     if (editDraft) setEditDraft(null);
     else {
       setCreateDraft(EMPTY);
+      setCreateReason("");
       setCreateOpen(false);
       setCreateKey(crypto.randomUUID());
     }
@@ -601,7 +605,11 @@ export default function PairingsPage() {
                       : null,
                 overrideTicket,
               })
-            : await create.mutateAsync({ ...base, overrideTicket });
+            : await create.mutateAsync({
+                ...base,
+                overrideTicket,
+                reason: createReason.trim(),
+              });
       setCompleted({ outcome: result.roomOutcome });
       setConfirming(false);
       await refresh();
@@ -903,6 +911,25 @@ export default function PairingsPage() {
         </div>
       </fieldset>
 
+      {!editing && (
+        <label className="mt-3 block space-y-1">
+          <span className="label">
+            {t("actionReview.reasonLabel")}
+            <FieldRequirement state="required" />
+          </span>
+          <textarea
+            name="reason"
+            required
+            maxLength={1000}
+            rows={3}
+            placeholder={t("actionReview.reasonPlaceholder")}
+            value={createReason}
+            onChange={(event) => setCreateReason(event.target.value)}
+            className="input min-h-24 w-full"
+          />
+        </label>
+      )}
+
       <div className="mt-4 flex items-center gap-3">
         <button
           onClick={() => {
@@ -913,6 +940,7 @@ export default function PairingsPage() {
           disabled={
             readBlocked ||
             !form.tutorId ||
+            (!editing && !createReason.trim()) ||
             (!retainsAssignment &&
               (!selectedSubject?.active ||
                 selectedSubject.level?.active === false)) ||
@@ -1165,6 +1193,12 @@ export default function PairingsPage() {
                 title: t("actionReview.pairingTitle"),
                 description: t("actionReview.pairingHelp"),
                 confirmLabel: t("admin.pairings.delete"),
+                confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                reason: {
+                  label: t("actionReview.reasonLabel"),
+                  placeholder: t("actionReview.reasonPlaceholder"),
+                  required: true,
+                },
                 details: (
                   <p>
                     {personName(p.tutor)} · {p.subject}
@@ -1174,7 +1208,7 @@ export default function PairingsPage() {
                       .join(", ")}
                   </p>
                 ),
-                commit: () => del.mutateAsync({ id: p.id }),
+                commit: (reason) => del.mutateAsync({ id: p.id, reason }),
                 refresh: async () => {
                   if (!(await refresh())) throw new Error(a("readFailed"));
                 },
@@ -1219,7 +1253,7 @@ export default function PairingsPage() {
         <h1 className="page-title">{t("admin.pairings.title")}</h1>
         {!readOnly && hasData && (
           <Button
-            variant="primary"
+            variant="secondary"
             aria-haspopup="dialog"
             disabled={working || refreshFailed || readBlocked}
             onClick={() => {
@@ -1294,9 +1328,10 @@ export default function PairingsPage() {
               : "admin.pairings.newPairing",
           )}
           size="wide"
-          pending={writing}
+          tone={!editing || !roomOnly ? "warning" : "default"}
+          pending={writing || review.busy}
           onClose={() => {
-            if (writing || confirming) return;
+            if (writing || confirming || review.busy) return;
             if (completed && !refreshFailed) {
               resetEditor();
               return;
@@ -1305,6 +1340,13 @@ export default function PairingsPage() {
             else setCreateOpen(false);
           }}
         >
+          {editing && (
+            <div className="mb-3">
+              <InlineNotice tone="warning">
+                {t("admin.interventions.staffPairingNotice")}
+              </InlineNotice>
+            </div>
+          )}
           {readFeedback}
           {saveNotices}
           {editor}
@@ -1320,7 +1362,66 @@ export default function PairingsPage() {
         <WorkloadAssignmentConfirmation
           operation={editing ? "admin.updatePairing" : "admin.createPairing"}
           payload={payload}
-          onConfirm={(ticket) => submit(ticket, true)}
+          onConfirm={async (ticket) => {
+            if (editing) {
+              setConfirming(false);
+              const captured = {
+                ...base,
+                id: form.id!,
+                expectedRoomVersion: form.expectedRoomVersion,
+                roomId:
+                  form.roomMode === "LEGACY"
+                    ? undefined
+                    : form.roomMode === "FIXED"
+                      ? form.roomId || null
+                      : null,
+                overrideTicket: ticket,
+              };
+              review.open({
+                key: `pairing-override:${form.id}:${form.expectedRoomVersion ?? "none"}:${assignmentKey(form)}:${form.roomMode}:${form.roomId}`,
+                title: t("admin.interventions.confirmPairingOverrideTitle"),
+                description: t("admin.interventions.confirmPairingOverride"),
+                confirmLabel: t("admin.pairings.saveChanges"),
+                confirmVariant: "primary",
+                tone: "warning",
+                confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                reason: {
+                  label: t("actionReview.reasonLabel"),
+                  placeholder: t("actionReview.reasonPlaceholder"),
+                  required: true,
+                },
+                commit: async (reason) => {
+                  setWriting(true);
+                  setWriteError(undefined);
+                  try {
+                    const result = await update.mutateAsync({
+                      ...captured,
+                      reason,
+                    });
+                    setCompleted({ outcome: result.roomOutcome });
+                    return result.roomOutcome;
+                  } catch (err) {
+                    const queued = queuedApprovalId(err);
+                    if (queued) setCompleted({ queued });
+                    throw err;
+                  } finally {
+                    setWriting(false);
+                  }
+                },
+                renderResult: (outcome) =>
+                  typeof outcome === "string" ? (
+                    <p>{a(`outcome.${outcome}`)}</p>
+                  ) : null,
+                refresh: async () => {
+                  if (!(await refresh())) throw new Error(a("readFailed"));
+                },
+                approvalId: queuedApprovalId,
+                repeatAfterRefresh: true,
+              });
+              return;
+            }
+            return submit(ticket, true);
+          }}
           onCancel={() => setConfirming(false)}
           busy={working}
           error={error}

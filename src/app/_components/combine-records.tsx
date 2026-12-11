@@ -329,7 +329,7 @@ export function CombineRecords({
   }
   return (
     <section
-      className="card min-w-0 overflow-hidden"
+      className="card warning-surface min-w-0 overflow-hidden"
       aria-labelledby={`${regionId}-title`}
     >
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">

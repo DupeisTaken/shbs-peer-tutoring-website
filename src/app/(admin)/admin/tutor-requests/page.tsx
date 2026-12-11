@@ -19,13 +19,13 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { AcademicError } from "~/app/_components/academic-error";
-import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 
 /**
@@ -36,6 +36,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 export default function TutorRequestsPage() {
   const programFormat = useFormatter();
   const t = useTranslations();
+  const interventions = useTranslations("admin.interventions");
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
@@ -125,10 +126,7 @@ export default function TutorRequestsPage() {
   } | null>(null);
 
   const decide = api.admin.decideTutorRequest.useMutation();
-  const requeueTutees = api.admin.requeueTutorTutees.useMutation({
-    onSuccess: () => setRequeue(null),
-  });
-  const requeueApprovalId = queuedApprovalId(requeueTutees.error);
+  const requeueTutees = api.admin.requeueTutorTutees.useMutation();
 
   const onDecide = (
     req: {
@@ -150,18 +148,37 @@ export default function TutorRequestsPage() {
     const actionLabel = t(
       approve ? "admin.tutorRequests.approve" : "admin.tutorRequests.deny",
     );
+    const title = approve
+      ? req.kind === "OPT_OUT"
+        ? interventions("confirmApproveOptOutTitle")
+        : interventions("confirmApproveReentryTitle")
+      : interventions("confirmDenyTutorReqTitle");
+    const description = approve
+      ? req.kind === "OPT_OUT"
+        ? interventions("confirmApproveOptOut")
+        : interventions("confirmApproveReentry")
+      : interventions("confirmDenyTutorReq");
     review.open({
       key: req.id,
-      title: `${actionLabel} · ${tutorLabel}`,
-      description: `${tutorLabel} (${kindLabel})`,
+      title,
+      description,
       confirmLabel: actionLabel,
       confirmVariant: approve ? "primary" : "danger",
-      tone: approve ? "default" : "warning",
-      details: req.reason ? (
-        <p className="text-sm whitespace-pre-wrap text-slate-700">
-          {req.reason}
-        </p>
-      ) : undefined,
+      tone: "warning",
+      confirmDelayMs:
+        req.kind === "OPT_OUT" && approve
+          ? INTERVENTION_REVIEW_DELAY_MS
+          : undefined,
+      details: (
+        <div className="space-y-2 text-sm">
+          <p className="font-medium text-slate-900">
+            {tutorLabel} ({kindLabel})
+          </p>
+          {req.reason && (
+            <p className="whitespace-pre-wrap text-slate-700">{req.reason}</p>
+          )}
+        </div>
+      ),
       commit: async () => {
         const result = await decide.mutateAsync({ requestId: req.id, approve });
         if (approve && req.kind === "OPT_OUT" && req.affectedTutees > 0) {
@@ -238,9 +255,54 @@ export default function TutorRequestsPage() {
           </p>
           <div className="mt-2 flex gap-2">
             <button
-              className="btn-primary btn-sm"
-              onClick={() => requeueTutees.mutate({ tutorId: requeue.tutorId })}
-              disabled={requeueTutees.isPending}
+              className="btn-danger btn-sm"
+              onClick={() => {
+                const key = `requeue:${requeue.tutorId}`;
+                if (readBlocked || readOnly || review.blocked(key)) return;
+                const tutorLabel = participantNameLabel(
+                  requeue.name,
+                  undefined,
+                  t("participantNames.unnamed"),
+                );
+                review.open({
+                  key,
+                  title: interventions("confirmRequeueTuteesTitle"),
+                  description: interventions("confirmRequeueTutees"),
+                  confirmLabel: t("admin.tutorRequests.requeueConfirm"),
+                  confirmVariant: "danger",
+                  tone: "warning",
+                  confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                  details: (
+                    <p className="text-sm font-medium text-slate-900">
+                      {t("admin.tutorRequests.requeuePrompt", {
+                        name: tutorLabel,
+                        count: requeue.count,
+                      })}
+                    </p>
+                  ),
+                  reason: {
+                    label: t("actionReview.reasonLabel"),
+                    placeholder: t("actionReview.reasonPlaceholder"),
+                    required: true,
+                  },
+                  commit: async (reason) => {
+                    const result = await requeueTutees.mutateAsync({
+                      tutorId: requeue.tutorId,
+                      reason,
+                    });
+                    setRequeue(null);
+                    return result;
+                  },
+                  refresh: () => invalidateAndReport(utils.admin.tutorRequests),
+                  approvalId: queuedApprovalId,
+                  renderError: (message) => <AcademicError message={message} />,
+                });
+              }}
+              disabled={
+                readBlocked ||
+                review.busy ||
+                review.blocked(`requeue:${requeue.tutorId}`)
+              }
             >
               {t("admin.tutorRequests.requeueConfirm")}
             </button>
@@ -251,17 +313,6 @@ export default function TutorRequestsPage() {
               {t("admin.tutorRequests.requeueDismiss")}
             </button>
           </div>
-          {requeueApprovalId ? (
-            <div className="mt-3">
-              <QueuedApprovalNotice approvalId={requeueApprovalId} />
-            </div>
-          ) : (
-            requeueTutees.error && (
-              <p role="alert" className="mt-2 text-sm text-red-600">
-                <AcademicError message={requeueTutees.error.message} />
-              </p>
-            )
-          )}
         </div>
       )}
 
