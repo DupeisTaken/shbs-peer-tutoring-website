@@ -1,17 +1,44 @@
 @import "tailwindcss" source("../");
 
-/* Purpose is a background tint only. Shared input typography, neutral borders,
- * placeholder color and focus treatment stay identical to the legacy controls. */
+/* Purpose pairs each code surface with hue-matched border, placeholder, label
+ * and ink tokens so tinted boxes avoid muddy neutral-slate text while keeping
+ * shared focus, invalid and forced-colors treatments intact. */
 [data-code-purpose="invitation"] {
   --code-background: #f0fdf4;
+  --code-border: #a7d7b8;
+  --code-placeholder: #5e9172;
+  --code-label: #245c3b;
+  --code-ink: var(--color-green-950);
 }
 [data-code-purpose="email"] {
   --code-background: #eff6ff;
+  --code-border: #afc8ee;
+  --code-placeholder: #6185b3;
+  --code-label: #294d80;
+  --code-ink: var(--color-blue-950);
 }
 .code-native,
 .code-display,
 .code-surface {
   background-color: var(--code-background);
+}
+.code-native {
+  color: var(--code-ink);
+}
+.code-native:not(:focus):not([aria-invalid="true"]) {
+  border-color: var(--code-border);
+}
+.code-native::placeholder {
+  color: var(--code-placeholder);
+}
+.code-label {
+  color: var(--code-label);
+}
+.code-ink {
+  color: var(--code-ink);
+}
+.code-border {
+  border-color: var(--code-border);
 }
 .code-native[aria-invalid="true"] {
   outline: 2px solid var(--color-red-700);

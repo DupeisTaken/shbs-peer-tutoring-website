@@ -1,6 +1,7 @@
 import { getTranslations } from "next-intl/server";
 
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import {
@@ -17,31 +18,15 @@ export default async function HelpLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const [session, t] = await Promise.all([auth(), getTranslations()]);
+  const [session, t, features] = await Promise.all([
+    auth(),
+    getTranslations(),
+    getFeatures(db),
+  ]);
 
-  const me = session?.user
-    ? await db.user.findUnique({
-        where: { id: session.user.id },
-        select: {
-          name: true,
-          email: true,
-          username: true,
-          role: true,
-          crewStatus: true,
-          tuteeMember: true,
-          studentId: true,
-          tutorAccessRevoked: true,
-          canTranslate: true,
-          suspendedAt: true,
-          mergedIntoId: true,
-          schoolDeparture: true,
-          tutor: { select: { username: true, status: true } },
-        },
-      })
-    : null;
+  const me = session?.user ? await getRequestUser(session.user.id) : null;
 
   if (me && !me.suspendedAt && !me.mergedIntoId) {
-    const features = await getFeatures(db);
     const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(me.role);
     const elevated = staff || me.role === "VIEWER";
     const canTutor =

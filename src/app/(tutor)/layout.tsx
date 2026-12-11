@@ -1,4 +1,5 @@
 import { portalAccess } from "~/lib/portal-access";
+import { sessionIdentity } from "~/lib/session-identity";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
 import {
   resolveWorkspaceNavigation,
@@ -10,10 +11,12 @@ import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { SignOutButton } from "~/app/_components/sign-out-button";
 import { UserAvatar } from "~/app/_components/user-avatar";
+import { TRPCReactProvider } from "~/trpc/react";
 
 /**
  * Gates the entire tutor section. Requires an authenticated user linked to a Tutor record.
@@ -26,28 +29,16 @@ export default async function TutorLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await auth();
+  const [session, t, features] = await Promise.all([
+    auth(),
+    getTranslations(),
+    getFeatures(db),
+  ]);
 
   if (!session?.user) redirect("/signin");
   // Suspension precedes link/onboarding checks so every suspended tutor can reach their appeal.
-  const me = await db.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      role: true,
-      suspendedAt: true,
-      mergedIntoId: true,
-      recoveryVoidedAt: true,
-      email: true,
-      emailVerifiedAt: true,
-      mustChangePassword: true,
-      canTranslate: true,
-      crewStatus: true,
-      tutorId: true,
-      tutorAccessRevoked: true,
-      schoolDeparture: true,
-      tutor: { select: { username: true, status: true } },
-    },
-  });
+  // Reuses the request-scoped `React.cache` snapshot from `auth()` (0 extra User DB queries).
+  const me = await getRequestUser(session.user.id);
   if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
   if (me.suspendedAt) redirect("/suspended");
 
@@ -66,13 +57,15 @@ export default async function TutorLayout({
     liveRole === "VIEWER" || me.tutorAccessRevoked ? null : me.tutorId;
   if (!liveTutorId) redirect(canEnterManagement ? "/admin" : "/");
 
-  const t = await getTranslations();
-
-  // Stale-session guard: verify the live tutor link still resolves to a Tutor row.
-  const linkedTutor = await db.tutor.findUnique({
-    where: { id: liveTutorId },
-    select: { id: true, status: true },
-  });
+  // Stale-session guard: reuse the already-joined Tutor row when present (0 extra DB round-trips),
+  // falling back to a direct lookup only if a test fixture omitted the nested relation.
+  const linkedTutor =
+    me.tutor?.id === liveTutorId
+      ? me.tutor
+      : await db.tutor.findUnique({
+          where: { id: liveTutorId },
+          select: { id: true, status: true },
+        });
   if (!linkedTutor) {
     if (canEnterManagement) redirect("/admin");
     return (
@@ -102,8 +95,6 @@ export default async function TutorLayout({
   // accounts arrive on the shared default with mustChangePassword).
   if (!me.emailVerifiedAt || me.mustChangePassword)
     redirect("/onboarding/email");
-
-  const features = await getFeatures(db);
   const nav = resolveWorkspaceNavigation({
     account: {
       role: liveRole,
@@ -139,26 +130,28 @@ export default async function TutorLayout({
   ];
 
   return (
-    <div className="min-h-screen">
-      {/* Shared top-bar theme with the admin area: workspace selector left, global controls right. */}
-      <WorkspaceHeader
-        href="/dashboard"
-        title={t("components.workspaceTitles.tutor")}
-        switcherItems={nav.items}
-        switcherLabels={workspaceSwitcherLabels(t)}
-        skipLabel={t("common.skipToContent")}
-        account={
-          <UserAvatar
-            name={session.user.name ?? me.email}
-            username={me.tutor?.username}
-            email={me.email}
-            role={liveRole}
-            items={accountItems}
-            compactAtDesktop
-          />
-        }
-      />
-      {children}
-    </div>
+    <TRPCReactProvider identity={sessionIdentity(session)}>
+      <div className="min-h-screen">
+        {/* Shared top-bar theme with the admin area: workspace selector left, global controls right. */}
+        <WorkspaceHeader
+          href="/dashboard"
+          title={t("components.workspaceTitles.tutor")}
+          switcherItems={nav.items}
+          switcherLabels={workspaceSwitcherLabels(t)}
+          skipLabel={t("common.skipToContent")}
+          account={
+            <UserAvatar
+              name={session.user.name ?? me.email}
+              username={me.tutor?.username}
+              email={me.email}
+              role={liveRole}
+              items={accountItems}
+              compactAtDesktop
+            />
+          }
+        />
+        {children}
+      </div>
+    </TRPCReactProvider>
   );
 }

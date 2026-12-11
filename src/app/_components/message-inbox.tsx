@@ -24,6 +24,7 @@ import {
 } from "./session-view-state";
 import { viewPage, viewSearch } from "~/lib/session-view-state";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import { useIdlePollInterval } from "./use-idle-poll";
 
 type Contact = {
   id: string;
@@ -134,11 +135,23 @@ export function MessageInbox({
   const permission = api.messaging.permission.useQuery(undefined, {
     enabled: !accessLost,
   });
+  const inboxRefetchRef = useRef<(() => Promise<unknown>) | null>(null);
+  const inboxPollInterval = useIdlePollInterval({
+    enabled: !accessLost,
+    activeIntervalMs: 60_000,
+    channelKey: "messaging-inbox",
+    onResume: () => {
+      void inboxRefetchRef.current?.();
+    },
+  });
   const inbox = api.messaging.inboxPage.useQuery(inboxInput, {
     enabled: !accessLost,
-    refetchInterval: accessLost ? false : 30000,
+    refetchInterval: inboxPollInterval,
     refetchIntervalInBackground: false,
   });
+  useEffect(() => {
+    inboxRefetchRef.current = inbox.refetch;
+  }, [inbox.refetch]);
   const accessDenied = useSessionAccessDenied(
     {
       ...contacts,

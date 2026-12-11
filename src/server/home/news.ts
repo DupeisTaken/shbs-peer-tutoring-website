@@ -1,4 +1,5 @@
 import { type db as DbClient } from "~/server/db";
+import { readCachedHomeData } from "./cache";
 
 /**
  * Program-news feed for the public landing page. Mirrors PolicyDocument: one `NewsPost` carries the
@@ -39,30 +40,34 @@ export async function getLandingNews(
   locale: string,
   opts?: { includeDrafts?: boolean },
 ): Promise<PublicNewsItem[]> {
-  const posts = await db.newsPost.findMany({
-    where: { status: opts?.includeDrafts ? { in: ["PUBLISHED", "DRAFT"] } : "PUBLISHED" },
-    orderBy: [{ pinned: "desc" }, { publishedAt: "desc" }, { createdAt: "desc" }],
-    select: {
-      id: true,
-      status: true,
-      pinned: true,
-      publishedAt: true,
-      translations: { select: { locale: true, title: true, body: true } },
-    },
-  });
-
-  const items: PublicNewsItem[] = [];
-  for (const post of posts) {
-    const tr = pickTranslation(post.translations, locale);
-    if (!tr) continue;
-    items.push({
-      id: post.id,
-      title: tr.title,
-      body: tr.body,
-      date: post.publishedAt ? post.publishedAt.toISOString() : null,
-      pinned: post.pinned,
-      published: post.status === "PUBLISHED",
+  const loader = async (): Promise<PublicNewsItem[]> => {
+    const posts = await db.newsPost.findMany({
+      where: { status: opts?.includeDrafts ? { in: ["PUBLISHED", "DRAFT"] } : "PUBLISHED" },
+      orderBy: [{ pinned: "desc" }, { publishedAt: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        status: true,
+        pinned: true,
+        publishedAt: true,
+        translations: { select: { locale: true, title: true, body: true } },
+      },
     });
-  }
-  return items;
+
+    const items: PublicNewsItem[] = [];
+    for (const post of posts) {
+      const tr = pickTranslation(post.translations, locale);
+      if (!tr) continue;
+      items.push({
+        id: post.id,
+        title: tr.title,
+        body: tr.body,
+        date: post.publishedAt ? post.publishedAt.toISOString() : null,
+        pinned: post.pinned,
+        published: post.status === "PUBLISHED",
+      });
+    }
+    return items;
+  };
+  if (opts?.includeDrafts) return loader();
+  return readCachedHomeData(db, `news:${locale}`, loader);
 }

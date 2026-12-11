@@ -17,6 +17,7 @@ import { useSessionAccessDenied } from "./session-view-state";
 import { Button } from "./ui/button";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
+import { useVisibilityAwareInterval } from "./use-idle-poll";
 import { focusVisibleContext } from "./focus-visible-context";
 
 /** Shared dated context keeps the actual date distinct from its school timetable. */
@@ -98,15 +99,7 @@ export function SchoolCalendarNotice() {
         window.removeEventListener(name, cancelReveal, true);
     };
   }, []);
-  useEffect(() => {
-    const update = () => setNow(new Date());
-    const timer = window.setInterval(update, 60_000);
-    window.addEventListener("focus", update);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", update);
-    };
-  }, []);
+  useVisibilityAwareInterval(() => setNow(new Date()), 60_000, true);
   const from = requestedDate ?? programDateKey(now, timeZone);
   const last = new Date(`${from}T00:00:00Z`);
   last.setUTCDate(last.getUTCDate() + 13);
