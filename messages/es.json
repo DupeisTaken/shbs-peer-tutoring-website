@@ -1029,8 +1029,9 @@
         "tuteeRequests": "Bajas de estudiantes",
         "reports": "Informes",
         "sessionFlags": "Avisos de asistencia",
-        "crew": "Ronda",
-        "landing": "Página de inicio"
+        "crew": "Lista de ronda",
+        "landing": "Página de inicio",
+        "crewReview": "Revisión de ronda"
       }
     },
     "dashboard": {
@@ -1547,7 +1548,11 @@
       "duration": "{minutes} minutos",
       "hourFactor": "Factor: {factor}",
       "selfEvaluation": "Autoevaluación",
-      "comments": "Comentarios"
+      "comments": "Comentarios",
+      "panels": {
+        "submissions": "Registros de asistencia",
+        "patrols": "Correcciones de rondas"
+      }
     },
     "meetings": {
       "title": "Reuniones de tutores",
@@ -2198,7 +2203,7 @@
       "crewCaption": "Rondas y avisos de asistencia"
     },
     "crew": {
-      "title": "Ronda",
+      "title": "Lista de ronda",
       "subtitle": "Define el orden en que la ronda recorre las aulas y elige quién forma parte de ella.",
       "orderHeading": "Orden de la ronda",
       "orderHelp": "Las aulas se visitan de arriba abajo. Usa las flechas para reordenar.",
@@ -2255,7 +2260,8 @@
         "review": "Revisión",
         "roster": "Lista de miembros",
         "patrol": "Configuración de rondas"
-      }
+      },
+      "rosterSubtitle": "Consulta los miembros de la ronda, sus rondas y horas de servicio, y gestiona su estado de membresía."
     },
     "sessionFlags": {
       "title": "Avisos de asistencia",
@@ -2532,6 +2538,10 @@
         "pages": "Páginas independientes en /p/… para el menú o enlaces.",
         "images": "Sube y gestiona las imágenes usadas en la página."
       }
+    },
+    "crewReview": {
+      "title": "Revisión de ronda",
+      "subtitle": "Revisa solicitudes pendientes de ronda, códigos de invitación emitidos y solicitudes de baja o reingreso."
     }
   },
   "tutor": {

@@ -201,7 +201,7 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
     blockers.push(personReviewItem("PENDING_TUTOR_REQUEST", [{ kind: "TUTOR", id: request.tutorId }], "/admin/tutor-requests", { work: [{ kind: "TUTOR_REQUEST", id: request.id, dueAt: null, availableAt: request.eligibleAt }], blocksFinalization: input.retireDuplicateLogins && affectsRetirement, blocksRetirement: affectsRetirement }));
   }
   for (const request of crewRequests)
-    blockers.push(personReviewItem("PENDING_CREW_REQUEST", [userSource(request.userId)], "/admin/crew", { work: [{ kind: "CREW_REQUEST", id: request.id, dueAt: null, availableAt: request.eligibleAt }], blocksFinalization: input.retireDuplicateLogins, blocksRetirement: request.userId !== retained?.id }));
+    blockers.push(personReviewItem("PENDING_CREW_REQUEST", [userSource(request.userId)], "/admin/crew-review", { work: [{ kind: "CREW_REQUEST", id: request.id, dueAt: null, availableAt: request.eligibleAt }], blocksFinalization: input.retireDuplicateLogins, blocksRetirement: request.userId !== retained?.id }));
   for (const request of studentRequests)
     blockers.push(personReviewItem("PENDING_STUDENT_REQUEST", [userSource(request.requestedByUserId), ...(request.legacyTuteeId ? [{ kind: "TUTEE" as const, id: request.legacyTuteeId }] : [])], "/admin/tutee-requests", { work: [{ kind: "STUDENT_REQUEST", id: request.id, dueAt: null }], blocksFinalization: input.retireDuplicateLogins }));
   for (const request of approvals) {

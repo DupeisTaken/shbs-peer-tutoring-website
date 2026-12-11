@@ -1672,7 +1672,7 @@ it("projects actionable participation IDs and deadlines without changing the rev
   expect(review.personId).toBe(grouped.personId);
   expect(review.blockers).toEqual(expect.arrayContaining([
     expect.objectContaining({ reason: "MULTIPLE_LIVE_LOGINS", sources: [user("other"), user("owner")], blocksFinalization: true }),
-    expect.objectContaining({ reason: "PENDING_CREW_REQUEST", destination: "/admin/crew", work: [expect.objectContaining({ kind: "CREW_REQUEST", dueAt: null, availableAt: dueAt })] }),
+    expect.objectContaining({ reason: "PENDING_CREW_REQUEST", destination: "/admin/crew-review", work: [expect.objectContaining({ kind: "CREW_REQUEST", dueAt: null, availableAt: dueAt })] }),
   ]));
   expect(JSON.stringify(review)).not.toContain("private request content");
   expect(await db.person.findUniqueOrThrow({ where: { id: grouped.personId } })).toEqual(before);

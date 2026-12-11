@@ -99,6 +99,13 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
         countKey: "sessionFlags",
       },
       {
+        href: "/admin/crew-review",
+        labelKey: "admin.nav.links.crewReview",
+        elevatedOnly: true,
+        feature: "CREW",
+        countKey: "crewReview",
+      },
+      {
         href: "/admin/approvals",
         labelKey: "approvals.title",
         elevatedOnly: true,

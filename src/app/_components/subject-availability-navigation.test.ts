@@ -58,6 +58,7 @@ it("groups management navigation by task while keeping subject availability with
     "/admin/tutee-requests",
     "/admin/student-support",
     "/admin/session-flags",
+    "/admin/crew-review",
     "/admin/approvals",
   ]);
   expect(sectionsByKey["admin.nav.sections.people"]).toEqual([
@@ -187,6 +188,7 @@ it("titles the queue group 'Action Queue' for staff and 'Requests' for read-only
     "tuteeRequests",
     "studentSupport",
     "sessionFlags",
+    "crewReview",
     "approvals",
   ]);
 });

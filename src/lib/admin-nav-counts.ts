@@ -6,6 +6,7 @@ export type NavCountKey =
   | "tuteeRequests"
   | "studentSupport"
   | "sessionFlags"
+  | "crewReview"
   | "approvals";
 
 export type NavQueueCounts = Partial<Record<NavCountKey, number>>;

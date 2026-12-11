@@ -24,6 +24,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({ admin: { auditLog: { invalidate: vi.fn() } } }),
+    program: {
+      features: { useQuery: () => ({ data: { CREW: false } }) },
+    },
     admin: {
       tutors: { useQuery: () => ({ data: [] }) },
       sessions: {

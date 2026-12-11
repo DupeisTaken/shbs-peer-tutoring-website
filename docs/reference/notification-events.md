@@ -403,7 +403,7 @@ authorized decision interfaces and policy rules.
 
 - Recipient: Eligible active Admin reviewers, with Head fallback (subject to the workflow’s requester exclusions).
 - Trigger: Mailbox verification commits the first pending Crew application. [Emitter](../../src/server/crew/signup.ts).
-- Authorized destination: /admin/crew.
+- Authorized destination: /admin/crew-review.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
@@ -580,7 +580,7 @@ authorized decision interfaces and policy rules.
 
 - Recipient: Eligible active Admin reviewers, with Head fallback (subject to the workflow’s requester exclusions).
 - Trigger: Crew membership opt-out request is created, awaiting cooldown/review. [Emitter](../../src/server/membership.ts).
-- Authorized destination: /admin/crew.
+- Authorized destination: /admin/crew-review.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
@@ -591,7 +591,7 @@ authorized decision interfaces and policy rules.
 
 - Recipient: Eligible active Admin reviewers, with Head fallback (subject to the workflow’s requester exclusions).
 - Trigger: Crew membership reentry request is created. [Emitter](../../src/server/membership.ts).
-- Authorized destination: /admin/crew.
+- Authorized destination: /admin/crew-review.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |

@@ -184,7 +184,7 @@ it("keeps unverified drafts out of the queue and creates one application/notice 
   expect(await db.notification.findFirstOrThrow()).toMatchObject({
     userId: "ADMIN",
     event: "crew_application_pending",
-    link: `/admin/crew#application-${(await db.crewApplication.findFirstOrThrow()).id}`,
+    link: `/admin/crew-review#application-${(await db.crewApplication.findFirstOrThrow()).id}`,
   });
   const creation = await db.auditLog.findMany({
     where: { operation: "crew.verifyApplication" },

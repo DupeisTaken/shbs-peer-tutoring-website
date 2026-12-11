@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  attendancePanelParser,
   attendanceViewParser,
   reportViewParser,
   crewPanelParser,
@@ -66,10 +67,17 @@ describe("management presentation allowlists", () => {
       reportViewParser([], true, false)({ ...input, scope: "removed" }),
     ).toBeUndefined();
   });
-  it("normalizes unavailable crew panels and excludes meeting editor state", () => {
+  it("normalizes unavailable crew and attendance panels and excludes meeting editor state", () => {
     expect(crewPanelParser(["roster"])("patrol")).toBe("roster");
     expect(crewPanelParser(["review", "patrol"])("patrol")).toBe("patrol");
     expect(crewPanelParser(["review"])("bad")).toBeUndefined();
+    expect(attendancePanelParser(["submissions"])("patrols")).toBe(
+      "submissions",
+    );
+    expect(attendancePanelParser(["submissions", "patrols"])("patrols")).toBe(
+      "patrols",
+    );
+    expect(attendancePanelParser(["submissions"])("bad")).toBeUndefined();
     expect(
       meetingViewParser({
         showPast: true,

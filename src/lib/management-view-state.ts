@@ -33,6 +33,18 @@ export const attendanceViewParser = (ids: readonly string[]) =>
     tutorId: viewCatalogId(ids),
     showPast: viewBoolean,
   });
+export const ATTENDANCE_PANELS = ["submissions", "patrols"] as const;
+export type AttendancePanel = (typeof ATTENDANCE_PANELS)[number];
+export const attendancePanelParser =
+  (available: readonly AttendancePanel[]) =>
+  (value: unknown): AttendancePanel | undefined => {
+    const parsed = viewEnum(ATTENDANCE_PANELS)(value);
+    return parsed === undefined
+      ? undefined
+      : available.includes(parsed)
+        ? parsed
+        : (available[0] ?? "submissions");
+  };
 export type ReportView = {
   schoolYear: string;
   scope: "year" | "S1" | "S2" | "Q1" | "Q2" | "Q3" | "Q4";

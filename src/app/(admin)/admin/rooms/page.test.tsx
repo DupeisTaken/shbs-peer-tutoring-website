@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   loading: false,
   removed: false,
   moreRooms: false,
+  crewEnabled: false,
   overlappingBlocks: false,
   sharedBlocks: false,
   queryError: null as { message: string } | null,
@@ -29,6 +30,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("~/app/_components/read-only", () => ({
   useReadOnly: () => mocks.role === "VIEWER",
+}));
+vi.mock("~/app/_components/patrol-order-section", () => ({
+  PatrolOrderSection: () => <section aria-label="Patrol Order">Patrol Order</section>,
 }));
 vi.mock("~/trpc/react", () => {
   const mutation = (operation: string) => ({
@@ -54,7 +58,21 @@ vi.mock("~/trpc/react", () => {
   });
   return {
     api: {
-      useUtils: () => ({ admin: { rooms: { invalidate: mocks.invalidate } } }),
+      useUtils: () => ({
+        admin: {
+          rooms: { invalidate: mocks.invalidate },
+          patrolOrder: { invalidate: async () => undefined },
+        },
+      }),
+      program: {
+        features: {
+          useQuery: () => ({
+            data: { CREW: mocks.crewEnabled },
+            isLoading: false,
+            error: null,
+          }),
+        },
+      },
       account: {
         me: {
           useQuery: () => ({
@@ -212,6 +230,7 @@ beforeEach(() => {
   mocks.loading = false;
   mocks.removed = false;
   mocks.moreRooms = false;
+  mocks.crewEnabled = false;
   mocks.overlappingBlocks = false;
   mocks.sharedBlocks = false;
   mocks.queryError = null;
@@ -811,4 +830,22 @@ it("groups multi-day blocks compactly by reason, switches to day view, and edits
       name: "Edit Period: Wednesday 19:00",
     }),
   ).toBeTruthy();
+});
+
+it("shows Patrol Order inside Rooms only when the CREW module is enabled", () => {
+  mocks.crewEnabled = false;
+  const view = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <RoomsPage />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByRole("region", { name: "Patrol Order" })).toBeNull();
+
+  mocks.crewEnabled = true;
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <RoomsPage />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByRole("region", { name: "Patrol Order" })).toBeTruthy();
 });

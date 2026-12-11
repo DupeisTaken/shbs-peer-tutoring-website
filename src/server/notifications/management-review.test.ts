@@ -74,14 +74,14 @@ async function pendingDomainQueues() {
     email: "domain-applicant@example.test", message: "Original application evidence" } });
   await db.notification.createMany({ data: [
     { userId: head, title: "Original Head tutor queue notice", event: "tutor_optout_requested", link: "/admin/tutor-requests" },
-    { userId: head, title: "Original Head crew queue notice", event: "crew_optout_requested", link: "/admin/crew" },
-    { userId: head, title: "Original Head application queue notice", event: "crew_application_pending", link: "/admin/crew" },
+    { userId: head, title: "Original Head crew queue notice", event: "crew_optout_requested", link: "/admin/crew-review" },
+    { userId: head, title: "Original Head application queue notice", event: "crew_application_pending", link: "/admin/crew-review" },
   ] });
   const originalNotices = await db.notification.findMany({ orderBy: { id: "asc" } });
   const links = [
     `/admin/tutor-requests#request-${tutorRequest.id}`,
-    `/admin/crew#request-${crewRequest.id}`,
-    `/admin/crew#application-${application.id}`,
+    `/admin/crew-review#request-${crewRequest.id}`,
+    `/admin/crew-review#application-${application.id}`,
   ];
   return { tutor, owner, tutorRequest, crewRequest, application, originalNotices, links };
 }
@@ -232,7 +232,7 @@ it("recognizes canonical notices from actual new membership submissions without 
     tutorId: tutor.id, crewStatus: "ACTIVE" } });
   const tutorRequest = await requestMembership(db, { kind: "tutor", id: tutor.id }, "OPT_OUT", "New tutor request");
   const crewRequest = await requestMembership(db, { kind: "crew", id: owner.id }, "OPT_OUT", "New crew request");
-  const links = [`/admin/tutor-requests#request-${tutorRequest.id}`, `/admin/crew#request-${crewRequest.id}`];
+  const links = [`/admin/tutor-requests#request-${tutorRequest.id}`, `/admin/crew-review#request-${crewRequest.id}`];
   const notices = await sourceNotices(links);
   expect(notices).toHaveLength(2);
   expect(notices.every((notice) => notice.userId === admin)).toBe(true);

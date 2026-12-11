@@ -86,7 +86,7 @@ describe("client-required notification primitives", () => {
 
   it("keeps source-specific review links and named translations separate from authority selection", () => {
     expect(managementReviewSourceLink("TutorStatusRequest", "source/id")).toBe("/admin/tutor-requests#request-source%2Fid");
-    expect(managementReviewSourceLink("CrewApplication", "source")).toBe("/admin/crew#application-source");
+    expect(managementReviewSourceLink("CrewApplication", "source")).toBe("/admin/crew-review#application-source");
     const detail = namedNotificationDetail("student_assignment_updated", "Synthetic learner");
     expect(detail.en).toContain("Synthetic learner:");
     expect(detail.zh).toContain("Synthetic learner：");

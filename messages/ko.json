@@ -1029,8 +1029,9 @@
         "tuteeRequests": "학생 탈퇴",
         "reports": "보고서",
         "sessionFlags": "출석 플래그",
-        "crew": "순찰조",
-        "landing": "홈페이지"
+        "crew": "순찰조 명단",
+        "landing": "홈페이지",
+        "crewReview": "순찰조 검토"
       }
     },
     "dashboard": {
@@ -1547,7 +1548,11 @@
       "duration": "{minutes}분",
       "hourFactor": "계수: {factor}",
       "selfEvaluation": "자기 평가",
-      "comments": "의견"
+      "comments": "의견",
+      "panels": {
+        "submissions": "출석 제출",
+        "patrols": "순찰 기록 및 수정"
+      }
     },
     "meetings": {
       "title": "튜터 회의",
@@ -2198,7 +2203,7 @@
       "crewCaption": "순찰 및 출석 플래그"
     },
     "crew": {
-      "title": "순찰조",
+      "title": "순찰조 명단",
       "subtitle": "순찰조가 교실을 도는 순서를 정하고, 순찰조 구성원을 선택하세요.",
       "orderHeading": "순찰 순서",
       "orderHelp": "위에서 아래로 방문합니다. 화살표로 순서를 변경하세요.",
@@ -2255,7 +2260,8 @@
         "review": "검토",
         "roster": "구성원 명단",
         "patrol": "순찰 설정"
-      }
+      },
+      "rosterSubtitle": "순찰조 구성원, 순찰 횟수, 봉사 시간을 확인하고 활동 상태를 관리합니다."
     },
     "sessionFlags": {
       "title": "출석 플래그",
@@ -2532,6 +2538,10 @@
         "pages": "메뉴나 링크용 /p/… 의 독립 페이지.",
         "images": "페이지에서 사용하는 이미지를 업로드하고 관리합니다."
       }
+    },
+    "crewReview": {
+      "title": "순찰조 검토",
+      "subtitle": "대기 중인 순찰조 지원서, 발급된 초대 코드 및 탈퇴·재가입 요청을 검토합니다."
     }
   },
   "tutor": {
