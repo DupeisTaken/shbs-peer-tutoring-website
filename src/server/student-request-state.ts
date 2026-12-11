@@ -45,7 +45,14 @@ export async function notifyRequest(
   const answers = currentStudentSignupPayload(row);
   const name =
     typeof answers.englishName === "string" ? answers.englishName : null;
-  const assignments = await studentRequestExecutionAssignments(tx, row);
+  const assignments =
+    event === "student_subject_reopened"
+      ? []
+      : (await studentRequestExecutionAssignments(tx, row)).filter(
+          (assignment) =>
+            !(event.startsWith("student_subject_drop_") && pairingId) ||
+            assignment.pairingId === pairingId,
+        );
   const links = assignments.length
     ? await tx.pairingTutee.findMany({
         where: { OR: assignments.map(({ pairingId, tuteeId }) => ({ pairingId, tuteeId })) },
@@ -78,9 +85,10 @@ export async function notifyRequest(
     },
     select: { id: true, role: true, email: true },
   });
-  const scheduleDetail = pairingId
-    ? await studentScheduleDetail(tx, pairingId, name ?? "—", event)
-    : undefined;
+  const scheduleDetail =
+    pairingId && event.startsWith("student_schedule_review_")
+      ? await studentScheduleDetail(tx, pairingId, name ?? "—", event)
+      : undefined;
   const period =
     event.startsWith("student_withdrawal_") && row.intakeTermId
       ? await tx.term.findUnique({

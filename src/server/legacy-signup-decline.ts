@@ -25,6 +25,7 @@ export const legacySignupDeclineInput = z
     id: z.string().min(1).max(128),
     expectedUpdatedAt,
     clientKey: z.string().uuid(),
+    reason: z.string().trim().min(1).max(1000).optional(),
   })
   .strict();
 
@@ -258,6 +259,7 @@ export async function declineLegacySignup(
         resolvedAt: decision.resolvedAt,
         termId: term.id,
       },
+      reason: input.reason,
       effects: {
         removedPairingIds: snapshot.pairings
           .filter((pairing) => pairing.removed)

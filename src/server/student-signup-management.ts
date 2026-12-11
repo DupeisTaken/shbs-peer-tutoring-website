@@ -28,6 +28,7 @@ export const headSignupUnassignInput = z
     expectedVersion: z.number().int().nonnegative(),
     clientKey: z.string().uuid(),
     signedTicket: z.string().min(1).max(128),
+    reason: z.string().trim().min(1).max(1000).optional(),
   })
   .strict();
 
@@ -364,6 +365,7 @@ export async function unassignStudentSignup(
           action: "Management released current signup assignment",
           before: { currentVersion: row.currentVersion },
           after: { currentVersion: version },
+          reason: input.reason,
           effects: {
             removedPairingId: input.pairingId,
             sessionsPreserved: true,

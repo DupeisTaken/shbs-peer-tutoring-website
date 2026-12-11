@@ -46,7 +46,12 @@ async function assertManagementActor(tx: TransactionDb, id: string) {
 
 export const recordTransferRouter = createTRPCRouter({
   export: adminOnlyProcedure
-    .input(z.object({ templates: z.boolean().default(false) }))
+    .input(
+      z.object({
+        templates: z.boolean().default(false),
+        reason: z.string().trim().min(1).max(1000).optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) =>
       ctx.db.$transaction(
         async (tx) => {
@@ -61,7 +66,10 @@ export const recordTransferRouter = createTRPCRouter({
               action: input.templates
                 ? "Downloaded program CSV templates"
                 : `Exported ${result.total} program records`,
-              details: { count: result.total },
+              details: {
+                count: result.total,
+                ...(input.reason ? { reason: input.reason } : {}),
+              },
             },
           });
           return result;
@@ -99,7 +107,11 @@ export const recordTransferRouter = createTRPCRouter({
 
   import: adminOnlyProcedure
     .input(
-      z.object({ files: transferFilesSchema, ticket: z.string().max(200) }),
+      z.object({
+        files: transferFilesSchema,
+        ticket: z.string().max(200),
+        reason: z.string().trim().min(1).max(1000).optional(),
+      }),
     )
     .mutation(async ({ ctx, input }) => {
       verifyPreviewTicket(input.files, ctx.session.user.id, input.ticket);
@@ -118,7 +130,10 @@ export const recordTransferRouter = createTRPCRouter({
               entity: "ProgramRecords",
               operation: "recordTransfer.import",
               action: `Imported ${created} historical program records`,
-              details: { summary },
+              details: {
+                summary,
+                ...(input.reason ? { reason: input.reason } : {}),
+              },
             },
           });
           return { summary };

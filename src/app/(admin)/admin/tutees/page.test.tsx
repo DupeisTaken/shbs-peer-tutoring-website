@@ -492,6 +492,8 @@ it.each([false, true])(
     });
     expect(edit.classList.contains("table-action-link")).toBe(true);
     expect(remove.classList.contains("table-action-danger")).toBe(true);
+    let now = 100;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
     fireEvent.click(edit);
     expect(screen.getByRole("dialog").textContent).toBe("Editing tutee-1");
     fireEvent.click(remove);
@@ -502,6 +504,13 @@ it.each([false, true])(
     expect(
       within(review).getByText(messages.actionReview.tuteeHelp),
     ).toBeTruthy();
+    fireEvent.change(within(review).getByRole("textbox"), {
+      target: { value: "Duplicate manual record" },
+    });
+    act(() => {
+      now += 3_000;
+      fireEvent.focus(window);
+    });
     await act(async () => {
       fireEvent.click(
         within(review).getByRole("button", {
@@ -509,7 +518,11 @@ it.each([false, true])(
         }),
       );
     });
-    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith({ id: "tutee-1" });
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith({
+      id: "tutee-1",
+      reason: "Duplicate manual record",
+    });
+    vi.restoreAllMocks();
   },
 );
 
@@ -736,6 +749,9 @@ it.each([false, true])(
       }),
       { target: { value: "english" } },
     );
+    fireEvent.change(region.querySelector('[name="reason"]')!, {
+      target: { value: "Offline paper registration" },
+    });
     fireEvent.click(
       within(region).getByRole("button", {
         name: messages.admin.tutees.hideAddForm,
@@ -761,6 +777,7 @@ it.each([false, true])(
         gradeLevel: "9",
         firstChoiceId: "math",
         secondChoiceId: "english",
+        reason: "Offline paper registration",
       }),
       expect.any(Object),
     );
@@ -823,6 +840,12 @@ it("restores focus after pending state ends, rather than focusing a disabled tri
   fireEvent.change(screen.getByLabelText("First Name Required"), {
     target: { value: "Ada" },
   });
+  fireEvent.change(
+    document.querySelector('#add-tutee-form [name="reason"]')!,
+    {
+      target: { value: "Offline paper registration" },
+    },
+  );
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.tutees.addTuteeBtn }),
   );

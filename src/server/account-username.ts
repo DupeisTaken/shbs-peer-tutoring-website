@@ -7,7 +7,7 @@ import { inTransaction, type DomainDb } from "./transactions";
 import { staleConflict } from "./concurrency";
 
 export async function updateAccountUsername(database: DomainDb, actorId: string, input: {
-  userId: string; username: string; expectedProfileVersion: number;
+  userId: string; username: string; expectedProfileVersion: number; reason?: string;
 }) {
   const username = accountUsernameSchema.parse(input.username);
   return inTransaction(database, async (tx) => {
@@ -34,7 +34,13 @@ export async function updateAccountUsername(database: DomainDb, actorId: string,
     await tx.auditLog.create({ data: {
       userId: actor.id, userName: actor.name ?? actor.username, entity: "User", entityId: current.id,
       operation: "admin.updateAccountUsername", kind: "ACTION", action: "Updated account username",
-      details: { oldUsername: current.username, newUsername: username, tutorId: current.tutorId, oldTutorUsername: tutor?.username ?? null },
+      details: {
+        oldUsername: current.username,
+        newUsername: username,
+        tutorId: current.tutorId,
+        oldTutorUsername: tutor?.username ?? null,
+        ...(input.reason ? { reason: input.reason } : {}),
+      },
     } });
     return updated;
   });

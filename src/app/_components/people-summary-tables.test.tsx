@@ -16,6 +16,7 @@ import TutorsPage from "../(admin)/admin/tutors/page";
 import TuteesPage from "../(admin)/admin/tutees/page";
 import CrewPage from "../(admin)/admin/crew/page";
 import { ReadOnlyProvider } from "./read-only";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
@@ -298,6 +299,7 @@ vi.mock("~/trpc/react", async () => ({
       reinstateUser: {
         useMutation: () => ({
           mutate: state.reinstate,
+          mutateAsync: state.reinstate,
           isPending: state.pending,
         }),
       },
@@ -305,6 +307,7 @@ vi.mock("~/trpc/react", async () => ({
       sendTutorSetup: {
         useMutation: () => ({
           mutate: state.sendSetup,
+          mutateAsync: state.sendSetup,
           isPending: state.pending,
         }),
       },
@@ -339,6 +342,14 @@ vi.mock("~/trpc/react", async () => ({
 }));
 
 let queryClient: QueryClient;
+let clockNow = 0;
+let nowSpy: { mockRestore: () => void } | undefined;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 const wrapper = ({ children }: { children: React.ReactNode }) => (
   <QueryClientProvider client={queryClient}>
     <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
@@ -347,6 +358,8 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
   </QueryClientProvider>
 );
 beforeEach(() => {
+  clockNow = 0;
+  nowSpy = vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -355,6 +368,10 @@ beforeEach(() => {
   state.callerRole = "HEAD";
   localStorage.clear();
   vi.clearAllMocks();
+  state.sendSetup.mockResolvedValue({ emailed: true });
+  state.reinstate.mockResolvedValue(undefined);
+  state.deleteTutee.mockResolvedValue(undefined);
+  state.crewStatus.mockResolvedValue(undefined);
   state.combineCandidates.mockResolvedValue([]);
   state.combineReceipt.mockResolvedValue(null);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -405,6 +422,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  nowSpy?.mockRestore();
+  nowSpy = undefined;
+  vi.restoreAllMocks();
 });
 
 /** A behavioral layout contract: an unfamiliar row has one predictable place for every action. */
@@ -428,6 +448,13 @@ function rowFor(table: HTMLElement, name: string) {
 describe("people summary tables", () => {
   it("keeps the real Users grouping query idle until opened and never writes while browsing", async () => {
     render(<UsersPage />, { wrapper });
+    const combineDisclosure = screen
+      .getByText(en.admin.interventions.staffCombineSection, {
+        selector: "summary",
+      })
+      .closest("details")!;
+    combineDisclosure.open = true;
+    fireEvent(combineDisclosure, new Event("toggle"));
     const open = screen.getByRole("button", { name: en.combineRecords.open });
     expect(open.getAttribute("aria-expanded")).toBe("false");
     expect(state.combineCandidates).not.toHaveBeenCalled();
@@ -456,16 +483,24 @@ describe("people summary tables", () => {
     fireEvent.click(
       within(table).getByRole("button", { name: en.admin.tutees.deleteBtn }),
     );
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByRole("textbox"), {
+      target: { value: "Duplicate enrollment cleanup" },
+    });
+    finishReviewDelay();
     fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
+      within(dialog).getByRole("button", {
         name: en.admin.tutees.deleteBtn,
       }),
     );
     await waitFor(() =>
-      expect(state.deleteTutee).toHaveBeenCalledWith({ id: "tutee" }),
+      expect(state.deleteTutee).toHaveBeenCalledWith({
+        id: "tutee",
+        reason: "Duplicate enrollment cleanup",
+      }),
     );
   });
-  it("keeps Users setup and moderation in Actions while full identity/history opens on demand", () => {
+  it("keeps Users setup and moderation in Actions while full identity/history opens on demand", async () => {
     render(<UsersPage />, { wrapper });
     const table = screen.getByRole("table", { name: en.admin.users.title });
     expectTrailingActions(table);
@@ -478,12 +513,49 @@ describe("people summary tables", () => {
         name: en.admin.tutors.account.sendSetup,
       }),
     );
-    expect(state.sendSetup).toHaveBeenCalledWith({ tutorId: "tutor" });
+    const setupDialog = screen.getByRole("dialog", {
+      name: en.admin.interventions.confirmSendSetupTitle,
+    });
+    fireEvent.click(
+      within(setupDialog).getByRole("button", {
+        name: en.admin.tutors.account.sendSetup,
+      }),
+    );
+    await waitFor(() =>
+      expect(state.sendSetup).toHaveBeenCalledWith({ tutorId: "tutor" }),
+    );
+    await within(setupDialog).findByText(en.actionReview.applied);
+    fireEvent.click(
+      within(setupDialog).getByRole("button", { name: en.actionReview.close }),
+    );
     const viewer = within(rowFor(table, "Synthetic Viewer"));
     fireEvent.click(
       viewer.getByRole("button", { name: en.admin.users.reinstate }),
     );
-    expect(state.reinstate).toHaveBeenCalledWith({ userId: "viewer" });
+    const reinstateDialog = screen.getByRole("dialog", {
+      name: en.admin.interventions.confirmReinstateUserTitle,
+    });
+    fireEvent.change(within(reinstateDialog).getByRole("textbox"), {
+      target: { value: "Suspension appeal verified" },
+    });
+    finishReviewDelay();
+    fireEvent.click(
+      within(reinstateDialog).getByRole("button", {
+        name: en.admin.users.reinstate,
+      }),
+    );
+    await waitFor(() =>
+      expect(state.reinstate).toHaveBeenCalledWith({
+        userId: "viewer",
+        reason: "Suspension appeal verified",
+      }),
+    );
+    await within(reinstateDialog).findByText(en.actionReview.applied);
+    fireEvent.click(
+      within(reinstateDialog).getByRole("button", {
+        name: en.actionReview.close,
+      }),
+    );
     fireEvent.click(
       viewer.getByRole("button", {
         name: `${en.accountProfile.showDetails}: Synthetic Viewer`,
@@ -512,6 +584,7 @@ describe("people summary tables", () => {
     const deleteBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
       name: en.admin.users.delete,
     });
+    finishReviewDelay();
     expect(deleteBtn.disabled).toBe(false);
     fireEvent.submit(dialog.querySelector("form")!);
     expect(state.deleteUser).not.toHaveBeenCalled();
@@ -526,11 +599,16 @@ describe("people summary tables", () => {
       ),
       { target: { value: "synthetic-password" } },
     );
+    fireEvent.change(
+      within(dialog).getByPlaceholderText(en.actionReview.reasonPlaceholder),
+      { target: { value: "Verified duplicate cleanup" } },
+    );
     fireEvent.submit(dialog.querySelector("form")!);
     expect(state.deleteUser).toHaveBeenCalledWith({
       userId: "viewer",
       fingerprint: "delete-fingerprint",
       confirmPassword: "synthetic-password",
+      reason: "Verified duplicate cleanup",
     });
     fireEvent.click(
       within(dialog).getByRole("button", {
@@ -730,6 +808,7 @@ describe("people summary tables", () => {
     fireEvent.click(
       within(table).getByRole("button", { name: en.admin.crew.softRemove }),
     );
+    finishReviewDelay();
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
         name: en.admin.crew.softRemove,

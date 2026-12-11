@@ -8,6 +8,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { api } from "~/trpc/react";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { useDialog } from "./confirm-dialog";
 import { Pager } from "./student-portal";
 import {
@@ -23,6 +24,7 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const [appealsViewDenied, setAppealsViewDenied] = useState(false);
   const programFormat = useFormatter();
   const t = useTranslations("workflows");
+  const interventions = useTranslations("admin.interventions");
   const recovery = useTranslations("participantRecovery");
   const approvals = useTranslations("approvals");
   const me = api.account.me.useQuery();
@@ -352,10 +354,23 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                             disabled={decide.isPending}
                             onClick={async () => {
                               const reason = await promptText({
-                                title: t("decision"),
+                                title: interventions(
+                                  overturn
+                                    ? "confirmOverturnTitle"
+                                    : "confirmRejectAppealTitle",
+                                ),
+                                message: interventions(
+                                  overturn
+                                    ? "confirmOverturn"
+                                    : "confirmRejectAppeal",
+                                ),
                                 reasonLabel: t("body"),
                                 confirmLabel: t("submit"),
                                 cancelLabel: t("cancel"),
+                                danger: overturn,
+                                confirmDelayMs: overturn
+                                  ? INTERVENTION_REVIEW_DELAY_MS
+                                  : undefined,
                                 required: true,
                               });
                               if (reason)

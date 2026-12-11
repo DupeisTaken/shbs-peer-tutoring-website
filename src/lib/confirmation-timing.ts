@@ -1,9 +1,16 @@
+/** Standardized client-side deliberation pauses for last-resort admin interventions.
+ * Does not replace server-enforced confirmation tickets where required. */
+export const INTERVENTION_REVIEW_DELAY_MS = 3_000;
+export const HIGH_RISK_REVIEW_DELAY_MS = 5_000;
+
 /** Deliberation time by consequence. Ticket lifetimes and unrelated timers are separate policies. */
 export const confirmationDelayMs = {
   RECALL: 2_000,
   ABORT: 3_000,
   // Survey withdrawals use a distinct receipt-bound proof, with the same review.
   SURVEY_ABORT: 3_000,
+  SUBJECT_DROP: 3_000,
+  SUBJECT_REOPEN: 3_000,
   SCHEDULE: 2_000,
   APPROVE: 3_000,
   DENY: 2_000,

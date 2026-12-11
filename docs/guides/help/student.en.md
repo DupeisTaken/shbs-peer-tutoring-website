@@ -66,7 +66,7 @@ Open: `/student?view=requests`
 
    Look for: Current Request and its edit/recall actions
 
-2. **Edit eligible current answers** Choose Edit Signup Answers and correct eligible names/contact/grade, availability or unassigned subject choices. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices cannot be dropped here; ask Admin/Head to review release and answer changes together.
+2. **Edit eligible current answers** Choose Edit Signup Answers and correct eligible names/contact/grade, availability or unassigned subject choices. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices cannot be dropped here: use tutor schedule-conflict review or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort in extraordinary situations.
 
 3. **Recall only when you mean to close it** For an eligible unassigned request choose Recall, read permanent-closure consequences, wait for the two-second confirmation and confirm. Cancel leaves it open. Check the saved result rather than submitting again after a refresh warning.
 

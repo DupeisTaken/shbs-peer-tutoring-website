@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import {
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../messages/en.json";
 import { RecordTransfer } from "./record-transfer";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
   previewReset: vi.fn(),
@@ -65,6 +67,7 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.restoreAllMocks();
   mocks.data = undefined;
   mocks.error = null;
   mocks.pending = false;
@@ -91,6 +94,8 @@ it("requires selected files, then sends file content for preview", async () => {
 });
 
 it("requires explicit confirmation and clears authorization when files change", () => {
+  let perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   mocks.data = {
     ticket: "ticket",
     summary: [{ table: "Tutor", created: 2, skipped: 1 }],
@@ -101,9 +106,22 @@ it("requires explicit confirmation and clears authorization when files change", 
   });
   expect(button.disabled).toBe(true);
   fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(`^${messages.actionReview.reasonLabel}`)),
+    { target: { value: "Historical migration archive import" } },
+  );
+  expect(button.disabled).toBe(true);
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
   expect(button.disabled).toBe(false);
   fireEvent.click(button);
-  expect(mocks.import).toHaveBeenCalledWith({ files: [], ticket: "ticket" });
+  expect(mocks.import).toHaveBeenCalledWith({
+    files: [],
+    ticket: "ticket",
+    reason: "Historical migration archive import",
+  });
   fireEvent.change(screen.getByLabelText(/CSV files or a ZIP archive/), {
     target: { files: [] },
   });

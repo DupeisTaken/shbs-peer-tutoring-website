@@ -360,9 +360,15 @@ export function approvalPresentation(
     const tutee = rows(evidence.Tutee).find(
       (row) => row.id === (survey?.tuteeId ?? review?.legacyTuteeId),
     );
+    const pairing = rows(evidence.Pairing).find(
+      (row) => row.id === review?.pairingId,
+    );
     // Resolve only the relationship named by this request, not the first named
     // participant in supporting evidence (which may describe a different person).
     facts.unshift({ key: "participant", value: name(tutee) ?? name(survey) });
+    if (review?.kind === "SUBJECT_DROP" && typeof pairing?.subject === "string") {
+      add("subject", pairing.subject);
+    }
     outcome =
       input.approve === true
         ? "approveUnderlying"

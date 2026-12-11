@@ -834,7 +834,32 @@
       "galleryClose": "Close editor",
       "galleryTutor": "Tutor",
       "galleryTutee": "Tutee",
-      "galleryPairing": "Pairing"
+      "galleryPairing": "Pairing",
+      "signupEdit": {
+        "title": "Before Overriding Student Signup Answers",
+        "normal": "Students normally update their own details, availability, and unassigned subjects in the Tutee workspace, and use schedule-conflict review or withdrawal for assigned changes.",
+        "risk": "Direct staff editing is a last-resort override. Changing or removing an assigned subject releases that current assignment and cannot be undone automatically."
+      },
+      "hourAdjustment": {
+        "title": "Before Adding a Manual Hour Adjustment",
+        "normal": "Service hours normally come from recorded tutoring sessions, completed interviews, and Crew patrols.",
+        "risk": "Manual adjustments are a last-resort exception and alter official reported service-hour totals. Always record a clear justification."
+      },
+      "registrationCode": {
+        "title": "Before Issuing a Manual Invitation Code",
+        "normal": "Tutors and Crew members normally receive invitation codes automatically after their application or interview is accepted.",
+        "risk": "Manual code issuance bypasses normal application and interview screening and grants account or role access directly. Use only for bootstrapping management or documented exceptions."
+      },
+      "attendanceCorrection": {
+        "title": "Before Overriding Recorded Attendance",
+        "normal": "Tutors normally record session attendance directly after each tutoring session.",
+        "risk": "Direct attendance corrections are a last-resort override that recalculates service hours, absence cards, and related patrol flags."
+      },
+      "patrolCorrection": {
+        "title": "Before Overriding Recorded Patrol Observations",
+        "normal": "Crew members normally log room observations directly during each patrol sweep.",
+        "risk": "Direct patrol corrections are a last-resort override that reopens affected attendance flags and clears previous flag deductions."
+      }
     },
     "pairings": {
       "title": "Pairings",
@@ -1447,7 +1472,7 @@
       "exportImageError": "Could not export the image. Check that the code is still active and try again.",
       "kindAdmin": "Admin",
       "kindCoordinator": "Coordinator",
-      "managementHelp": "Head authorizes role invites; other staff submit requests for Head approval. Only Head can view or copy active role codes.",
+      "managementHelp": "Admin and Head can issue role invitations directly; Coordinators cannot request management-rank codes. Only Admin and Head can view or copy active management role codes.",
       "title": "Registration Codes",
       "help": "Create a single-use invite code for a new account. Share only with the intended person—codes expire in 7 days.",
       "labelField": "For (Label)",
@@ -2101,7 +2126,8 @@
       "submittedOn": "Submitted {date}",
       "studentEmpty": "No tutee withdrawals awaiting review.",
       "studentHistory": "Reviewed Tutee Withdrawals",
-      "recallWindow": "Recall window open"
+      "recallWindow": "Recall window open",
+      "singleSubjectScope": "Single subject: {subject}"
     },
     "reports": {
       "title": "Reports",
@@ -2542,6 +2568,73 @@
     "crewReview": {
       "title": "Crew Review",
       "subtitle": "Review pending crew applications, issued invitation codes, and opt-out or reentry requests."
+    },
+    "interventions": {
+      "staffProfileNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot.",
+      "staffMembershipNotice": "Last-resort override: participants normally gain or leave Tutor and Crew roles through applications, interviews, and self-service requests. Change badges directly only for documented exceptions.",
+      "staffPairingNotice": "Last-resort override: match verified requests on Signup Requests and let tutors coordinate schedules. Edit a pairing's tutor, subject, or tutees directly only when normal workflows cannot resolve the case.",
+      "staffQualificationNotice": "Last-resort override: tutors normally apply for additional subjects or higher levels for panel review. Grant or remove qualifications directly only for documented exceptions.",
+      "staffWillingnessNotice": "Tutors normally manage their own subject willingness in the Tutor workspace. Override directly only when a tutor cannot update it.",
+      "staffSupervisionNotice": "Last-resort privacy intervention: reading or moderating private messages is strictly for safeguarding or policy investigations. Every review and moderation action is permanently audited.",
+      "staffRecoveryNotice": "Last-resort recovery tool: verify that normal participant and review workflows cannot resolve the issue before restoring checkpoints or voiding admissions.",
+      "staffDatabaseNotice": "Last-resort recovery inspector: read-only diagnostic view for recovery investigations, not routine daily lookups.",
+      "staffRecordsNotice": "Last-resort migration tool: use Program Records only for historical archive imports or verified backups, never for routine roster management.",
+      "staffAuditReadOnly": "The Audit Log is an immutable record of applied changes and decisions. Last-resort reversals are handled only through Admission Recovery.",
+      "staffMeetingOverrideWarning": "Overriding already-recorded meeting attendance recalculates meeting service hours. Confirm only for verified errors.",
+      "staffCardRemovalWarning": "Validating this card will trigger automatic disciplinary removal and detach this tutee's active assignments.",
+      "staffManualIssuance": "Manual Invitation Code (Last Resort)",
+      "staffCombineSection": "Combine Duplicate Records (Last Resort)",
+      "confirmReinstateUserTitle": "Reinstate Suspended Account?",
+      "confirmReinstateUser": "Reinstate this login directly? Normal reinstatement goes through account appeal review, and direct reinstatement automatically closes any pending appeals.",
+      "confirmRequeueTuteesTitle": "Re-Queue Tutor's Active Tutees?",
+      "confirmRequeueTutees": "Detach all active-term pairings for this tutor and return those tutees to matching? Room reservations for detached pairings will be released.",
+      "confirmSendSetupTitle": "Send Account Setup Link?",
+      "confirmSendSetup": "Send an account setup link directly to this tutor's recorded email? Normally tutors register through their application or invitation link.",
+      "confirmApproveQualTitle": "Grant Subject Qualification Manually?",
+      "confirmApproveQual": "Manually grant this qualification without an application or interview review?",
+      "confirmRemoveQualTitle": "Remove Subject Qualification Source?",
+      "confirmRemoveQual": "Remove this approved qualification source? This is a reversal of an earlier qualification decision.",
+      "confirmAcceptAppTitle": "Accept Tutor Application Directly?",
+      "confirmAcceptApp": "Accept this tutor application directly? This creates an active tutor admission immediately.",
+      "confirmRejectAppTitle": "Reject Tutor Application Directly?",
+      "confirmRejectApp": "Reject this tutor application directly without an interview panel?",
+      "confirmMeetingOverrideTitle": "Apply Meeting Attendance Correction?",
+      "confirmMeetingOverride": "Apply this correction to already-recorded meeting attendance and recalculate meeting service hours?",
+      "confirmPairingOverrideTitle": "Apply Pairing Override?",
+      "confirmPairingOverride": "Apply direct changes to this pairing's tutor, subject, schedule, or tutees? Prefer Signup Requests matching and tutor scheduling whenever possible.",
+      "confirmExportArchiveTitle": "Export Full Program Archive?",
+      "confirmExportArchive": "This downloads a ZIP archive containing personal participant records across the program. Use only for authorized backups or migrations.",
+      "confirmCardDecisionTitle": "Confirm Disciplinary Card Decision?",
+      "confirmCardValid": "Mark this tutor-requested card valid? Standing and any automatic removal thresholds will recalculate immediately.",
+      "confirmCardInvalid": "Mark this tutor-requested card invalid? Record why the card should not count.",
+      "confirmOverturnTitle": "Overturn Disciplinary Card?",
+      "confirmOverturn": "Overturn this disciplinary card and recalculate the tutee's disciplinary standing? This reverses an existing disciplinary record.",
+      "confirmRejectAppealTitle": "Reject Card Appeal?",
+      "confirmRejectAppeal": "Reject this appeal and leave the disciplinary card active?",
+      "confirmMessageModerateTitle": "Confirm Message Moderation?",
+      "confirmMessageHide": "Hide this private message from participants? Record a specific safeguarding or policy reason.",
+      "confirmMessageRestore": "Restore this hidden private message for participants? This reverses an earlier moderation decision.",
+      "confirmMessageReviewTitle": "Open Audited Private Message Review?",
+      "confirmMessageReview": "Inspect this private message's content? This access is permanently logged in the audit trail.",
+      "confirmIssueCodeTitle": "Issue Manual Invitation Code?",
+      "confirmIssueCode": "Issue a manual single-use invitation code outside the normal application and interview workflow?",
+      "confirmCreateAdjustmentTitle": "Add Manual Hour Adjustment?",
+      "confirmCreateAdjustment": "Apply this manual service-hour adjustment to the tutor's official monthly totals?",
+      "confirmSaveProfileTitle": "Save Staff Profile Override?",
+      "confirmSaveProfile": "Save direct staff edits to this participant's record? Participants should normally update their own details in Account Settings.",
+      "confirmSaveUsernameTitle": "Change Account Username?",
+      "confirmSaveUsername": "Change this account's permanent username? The old handle will stop signing in immediately.",
+      "confirmSaveMembershipsTitle": "Apply Direct Membership Changes?",
+      "confirmSaveMemberships": "Apply direct role or participation badge changes outside normal applications and self-service requests?",
+      "confirmWillingnessSave": "Save Override",
+      "confirmApproveOptOutTitle": "Approve Tutor Opt-Out?",
+      "confirmApproveOptOut": "Approve this opt-out request? The tutor will become inactive and any active-term tutees will need reassignment.",
+      "confirmApproveReentryTitle": "Approve Tutor Reentry?",
+      "confirmApproveReentry": "Approve this reentry request and restore active tutoring participation?",
+      "confirmDenyTutorReqTitle": "Decline Tutor Membership Request?",
+      "confirmDenyTutorReq": "Decline this membership request and keep the tutor's current status unchanged?",
+      "confirmSessionFlagConsequence": "Applying a penalty deducts tutor service hours and notifies the tutor; escalating flags the case for removal review. Dismissing restores held session credit.",
+      "reviewAction": "Review"
     }
   },
   "tutor": {
@@ -3747,7 +3840,29 @@
     "policyRefresh": "Refresh",
     "emailStatus": "Email: {status}",
     "noticeTargetMissing": "This request is no longer in the current queue. Review the retained program records or contact management.",
-    "confirmationExpired": "This confirmation expired. Reopen or refresh it to review again."
+    "confirmationExpired": "This confirmation expired. Reopen or refresh it to review again.",
+    "applySubjectDrop": "Single-Subject Drop",
+    "dropSubjectAction": "Drop Subject…",
+    "dropSubjectAria": "Drop {subject}",
+    "subjectDropTitle": "Drop {subject}",
+    "subjectDropConsequences": "Only {subject} ends; your other subject stays active. Sessions continue until approved. Once approved, {subject} stays locked for {days} days. After {days} days, you can reopen or change it yourself, which resets your matching priority to then.",
+    "subjectDropPending": "Drop pending review",
+    "subjectDropSubmitted": "Request to drop {subject} submitted.",
+    "droppedSubjectsHeading": "Dropped Subjects",
+    "subjectDroppedBadge": "Dropped",
+    "subjectDropLockedUntil": "Locked until {date}. After cooldown, reopen or change subject (resets priority).",
+    "subjectDropLockedGeneric": "Locked during cooldown. Reopen or change afterward (resets priority).",
+    "subjectDropReopenReady": "Cooldown ended. Reopen this subject or change it in Edit signup answers (resets priority).",
+    "reopenSubjectAction": "Reopen…",
+    "reopenSubjectAria": "Reopen {subject}",
+    "reopenSubjectTitle": "Reopen {subject}",
+    "reopenSubjectConsequences": "Reopening {subject} returns it to matching and resets your queue priority to now (losing original signup priority). Your other active assignment stays unchanged.",
+    "reopenSubjectSubmitted": "{subject} reopened; matching priority reset to now.",
+    "subjectActionSavedRefresh": "Saved, but the page could not refresh. Try refreshing.",
+    "approveSubjectDropConsequences": "Releases only this subject pairing while keeping the tutee’s other subject active. Locks this choice for {days} days; reopening or changing it afterward resets matching priority.",
+    "priorityResetBadge": "Priority reset",
+    "priorityReset": "Matching priority (reopened): {time}",
+    "changeSubjectAction": "Change subject…"
   },
   "approvals": {
     "reviewPermissions": "Admins and Head review proposals; only Head can run a term refresh or transfer leadership.",
@@ -4098,7 +4213,8 @@
         "INITIAL": "Initial tutor application",
         "QUALIFICATION": "Additional subject qualification",
         "ROLE": "Role-wide permission",
-        "USER": "Account-specific permission"
+        "USER": "Account-specific permission",
+        "SUBJECT_DROP": "Drop one assigned subject"
       },
       "entities": {
         "Room": "Rooms",
@@ -4950,7 +5066,10 @@
         "tutoringPauseSuppressed": "Regular tutoring paused",
         "recipientLabels": "Recipient labels",
         "restrictToAllowedSlots": "Limit to selected time slots",
-        "allowedSlotIds": "Available time slots"
+        "allowedSlotIds": "Available time slots",
+        "priorityAt": "Matching priority time",
+        "reopenEligibleAt": "Reopen eligibility time",
+        "reopenedAt": "Reopened time"
       },
       "enums": {
         "Role": {
@@ -5155,7 +5274,8 @@
         },
         "StudentReviewKind": {
           "STUDENT_ABORT": "Withdraw from the whole tutoring program",
-          "SCHEDULE_CONFLICT": "Schedule conflict"
+          "SCHEDULE_CONFLICT": "Schedule conflict",
+          "SUBJECT_DROP": "Drop one assigned subject"
         },
         "PersonResolutionState": {
           "GROUPED": "Identity group established",
@@ -5490,7 +5610,8 @@
     "requested": "Requested Admin approval. Your access has not changed.",
     "makeHead": "Make Head",
     "transferHelp": "Transfer leadership to this account. You will become an Admin; there will still be exactly one Head.",
-    "confirmTransfer": "Confirm leadership transfer"
+    "confirmTransfer": "Confirm leadership transfer",
+    "staffOverrideNotice": "Last-resort override: participants normally gain or leave Tutor and Crew roles through applications, interviews, and self-service requests. Change badges directly only for documented exceptions."
   },
   "assignmentQualification": {
     "unavailableCourse": "This subject or level is archived and cannot be assigned.",
@@ -5818,7 +5939,8 @@
     "confirmationRequired": "Confirm the grade for the current school year in Account Settings before continuing. Staff can also correct it through Edit Profile.",
     "useSharedEditor": "Use Academic Details in Edit Profile to change the grade and its reference school year.",
     "autoYear": "Uses the current program school year: {year}.",
-    "noCurrentYear": "The program has no current school year. Ask a staff member to set the current period before confirming a grade."
+    "noCurrentYear": "The program has no current school year. Ask a staff member to set the current period before confirming a grade.",
+    "staffOverrideNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot."
   },
   "profilePolicy": {
     "title": "Names and Grades",
@@ -6154,7 +6276,8 @@
     "refreshFailed": "Saved, but related records could not refresh. Retry refreshing instead of submitting again.",
     "retryRefresh": "Retry refresh",
     "readFailed": "Could not load the latest departure status. Try again before making changes.",
-    "accessDenied": "You do not have permission to view this departure record."
+    "accessDenied": "You do not have permission to view this departure record.",
+    "staffOverrideNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot."
   },
   "personName": {
     "firstName": "First Name",
@@ -6405,7 +6528,9 @@
     "galleryRevokeScenario": "Open Access Revocation Example",
     "galleryRevoke": "Simulate revoked access",
     "galleryRevoked": "Access was revoked. Review evidence is concealed.",
-    "galleryRestore": "Restore example access"
+    "galleryRestore": "Restore example access",
+    "reasonLabel": "Reason for Intervention",
+    "reasonPlaceholder": "Explain why ordinary participant or review workflows could not resolve this"
   },
   "accountInvitation": {
     "enterCode": "Verify your email",
@@ -6765,7 +6890,15 @@
     "submittedPreferredName": "Submitted preferred name",
     "submittedAlternativeNames": "Submitted other names",
     "submittedLatinName": "Submitted Latin-script name",
-    "submittedConsent": "Submitted consent and signature"
+    "submittedConsent": "Submitted consent and signature",
+    "droppedLocked": "This subject was dropped and is locked until {date}. After the cooldown, reopen it from Requests or change it here (resets priority).",
+    "droppedLockedGeneric": "This subject was dropped and is locked during the cooldown period. After the cooldown, reopen or change it (resets priority).",
+    "managedDroppedNote": "This subject is currently dropped and locked for the tutee. Editing here is a last-resort management override.",
+    "droppedEditable": "Cooldown ended. Keep as-is to stay dropped, pick another subject here, or reopen it from Requests (changing or reopening resets matching priority).",
+    "droppedEditPriorityWarning": "Saving changes to a dropped subject unlocks this slot and resets your matching priority to now.",
+    "managedNotice": "Last-resort staff override: ask the student to edit their own details, availability, or unassigned subjects in the Tutee workspace whenever possible. Use this editor only when ordinary workflows cannot resolve the case.",
+    "managedReasonLabel": "Reason for Staff Override",
+    "managedReasonPlaceholder": "Explain why student self-editing or ordinary review could not resolve this"
   },
   "signupAppeal": {
     "title": "Review a Flagged Request",
@@ -7225,6 +7358,26 @@
       "title": "Scheduled Program Refresh Needs Review",
       "body": "The scheduled program refresh could not run. Review the settings and schedule it again.",
       "action": "Review refresh schedule"
+    },
+    "student_subject_drop_pending": {
+      "title": "Single-Subject Drop Awaiting Review",
+      "body": "A tutee requested to drop one assigned subject while keeping other tutoring.",
+      "action": "Review subject drop"
+    },
+    "student_subject_drop_approved": {
+      "title": "Single-Subject Drop Approved",
+      "body": "A single-subject drop request was approved. Other subjects remain active.",
+      "action": "Review subject drop decision"
+    },
+    "student_subject_drop_declined": {
+      "title": "Single-Subject Drop Declined",
+      "body": "A single-subject drop request was declined. The assignment remains in place.",
+      "action": "Review subject drop decision"
+    },
+    "student_subject_reopened": {
+      "title": "Dropped Subject Reopened for Matching",
+      "body": "A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset.",
+      "action": "Review matching request"
     }
   },
   "requestAppeal": {

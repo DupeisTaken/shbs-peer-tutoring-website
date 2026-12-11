@@ -14,6 +14,8 @@ import {
 import { ProfileDialog } from "./profile-dialog";
 import { HistoricalAcademicEvidence } from "./historical-academic-evidence";
 import { HistoricalCorrectionReview } from "./historical-correction-review";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { InlineNotice } from "./ui/patterns";
@@ -639,48 +641,85 @@ export function HistoricalAcademicCorrections({
         </ProfileDialog>
       )}
       {review && (
-        <ProfileDialog
-          title={t("reviewTitle")}
-          size="wide"
-          tone="warning"
+        <HistoricalCorrectionReviewDialog
+          records={review.records}
+          coordinator={coordinator}
+          error={error}
+          acknowledged={acknowledged}
+          onAcknowledgedChange={setAcknowledged}
           pending={save.isPending || applying}
           onClose={closeReview}
-        >
-          <HistoricalCorrectionReview records={review.records} />
-          {error && (
-            <p
-              role="alert"
-              className="mt-4 rounded-lg bg-red-50 p-3 text-red-800"
-            >
-              {error}
-            </p>
-          )}
-          <label className="my-4 flex min-h-11 items-center gap-3">
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              disabled={save.isPending || applying}
-              checked={acknowledged}
-              onChange={(event) => setAcknowledged(event.target.checked)}
-            />
-            <span className="text-sm">{t("acknowledge")}</span>
-          </label>
-          <button
-            className="btn-primary min-h-11 lg:min-h-10"
-            disabled={!acknowledged || save.isPending || applying}
-            onClick={() => void apply()}
-          >
-            {t(
-              save.isPending || applying
-                ? "working"
-                : coordinator
-                  ? "propose"
-                  : "apply",
-            )}
-          </button>
-        </ProfileDialog>
+          onApply={apply}
+        />
       )}
     </div>
+  );
+}
+
+function HistoricalCorrectionReviewDialog({
+  records,
+  coordinator,
+  error,
+  acknowledged,
+  onAcknowledgedChange,
+  pending,
+  onClose,
+  onApply,
+}: {
+  records: RouterOutputs["historicalAcademics"]["preview"]["records"];
+  coordinator: boolean;
+  error: string | null;
+  acknowledged: boolean;
+  onAcknowledgedChange: (checked: boolean) => void;
+  pending: boolean;
+  onClose: () => void;
+  onApply: () => Promise<void>;
+}) {
+  const t = useTranslations("historicalAcademics");
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+  return (
+    <ProfileDialog
+      title={t("reviewTitle")}
+      size="wide"
+      tone="warning"
+      pending={pending}
+      onClose={onClose}
+    >
+      <HistoricalCorrectionReview records={records} />
+      {error && (
+        <p
+          role="alert"
+          className="mt-4 rounded-lg bg-red-50 p-3 text-red-800"
+        >
+          {error}
+        </p>
+      )}
+      <label className="my-4 flex min-h-11 items-center gap-3">
+        <input
+          type="checkbox"
+          className="h-5 w-5"
+          disabled={pending}
+          checked={acknowledged}
+          onChange={(event) => onAcknowledgedChange(event.target.checked)}
+        />
+        <span className="text-sm">{t("acknowledge")}</span>
+      </label>
+      <div className="space-y-2">
+        <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
+        <button
+          className="btn-danger min-h-11 lg:min-h-10"
+          disabled={!acknowledged || pending || delay.remaining > 0}
+          aria-describedby={
+            delay.remaining > 0 ? delay.descriptionId : undefined
+          }
+          onClick={() => {
+            if (delay.ready()) void onApply();
+          }}
+        >
+          {t(pending ? "working" : coordinator ? "propose" : "apply")}
+        </button>
+      </div>
+    </ProfileDialog>
   );
 }
 

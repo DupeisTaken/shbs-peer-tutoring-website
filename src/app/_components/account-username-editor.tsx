@@ -6,6 +6,7 @@ import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ProfileEditSection } from "./profile-edit-section";
+import { FieldRequirement } from "./field-requirement";
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -33,6 +34,7 @@ export function AccountUsernameEditor({
   const t = useTranslations("accountProfile");
   const common = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
+  const actionReview = useTranslations("actionReview");
   const validationText = useTranslations("formValidation");
   const {
     containerRef: validationRef,
@@ -42,6 +44,7 @@ export function AccountUsernameEditor({
   } = useFormValidation<HTMLFormElement>();
   const [savedUsername, setSavedUsername] = useState((initial ?? "").trim());
   const [username, setUsername] = useState(initial ?? "");
+  const [reason, setReason] = useState("");
   const [saved, setSaved] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -106,6 +109,7 @@ export function AccountUsernameEditor({
       if (latest?.profileVersion == null) throw new Error(common("loadFailed"));
       // Only this section adopts its fresh snapshot; sibling drafts are independent.
       setUsername(latest.username ?? "");
+      if (afterSave) setReason("");
       resetValidation();
       setSavedUsername((latest.username ?? "").trim());
       setExpectedProfileVersion(latest.profileVersion);
@@ -126,6 +130,7 @@ export function AccountUsernameEditor({
       setReloading(false);
     }
   };
+  const trimmedReason = reason.trim();
   const usernameMissing = !username.trim();
   const usernameInvalidFormat =
     !usernameMissing && !/^[A-Za-z0-9]+$/.test(username.trim());
@@ -135,6 +140,8 @@ export function AccountUsernameEditor({
         ? validationText("enterUsername")
         : t("usernameHelp")
       : null;
+  const reasonError =
+    attempted && !trimmedReason ? validationText("enterReason") : null;
   return (
     <form
       ref={(node) => {
@@ -142,7 +149,7 @@ export function AccountUsernameEditor({
         validationRef.current = node;
       }}
       noValidate
-      className="mt-5 space-y-3 border-t border-slate-200 pt-4"
+      className="warning-surface mt-5 space-y-3 rounded-lg border p-4"
       onChangeCapture={() => {
         if (!committed.current) setSaved(false);
       }}
@@ -155,12 +162,18 @@ export function AccountUsernameEditor({
           committed.current
         )
           return;
-        if (usernameMissing || usernameInvalidFormat) {
+        if (usernameMissing || usernameInvalidFormat || !trimmedReason) {
           markAttempted();
           return;
         }
+        resetValidation();
         submitting.current = true;
-        save.mutate({ userId, username, expectedProfileVersion });
+        save.mutate({
+          userId,
+          username,
+          expectedProfileVersion,
+          reason: trimmedReason,
+        });
       }}
     >
       <ProfileEditSection
@@ -207,6 +220,32 @@ export function AccountUsernameEditor({
             {usernameError}
           </FieldError>
         </label>
+        <div>
+          <label className="block">
+            <span className="label">
+              {actionReview("reasonLabel")}
+              <FieldRequirement state="required" />
+            </span>
+            <textarea
+              className="textarea w-full"
+              rows={2}
+              required
+              maxLength={500}
+              placeholder={actionReview("reasonPlaceholder")}
+              aria-invalid={reasonError ? true : undefined}
+              aria-describedby={
+                reasonError
+                  ? `account-username-reason-${userId}-error`
+                  : undefined
+              }
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
+          <FieldError id={`account-username-reason-${userId}-error`}>
+            {reasonError}
+          </FieldError>
+        </div>
         {save.error?.data?.approvalId && <InlineNotice tone="warning" announcement="status">{approvals("queuedBody")}</InlineNotice>}
         {save.error && !save.error.data?.approvalId && (
           <StatusToast tone="error" announcement="alert">
