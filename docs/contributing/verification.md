@@ -148,18 +148,20 @@ main-branch runs, manual campaigns and other repos share the same pool.
   `image` success (and `main` `push`/`workflow_dispatch`) instead of relying on
   GitHub Actions' implicit transitive `success()` check.
 - **Runtime packaging & CLI smoke:** [Dockerfile](../../Dockerfile) installs
-  production dependencies in a parallel `prod-deps` stage (avoiding serial
-  post-build `npm prune`) and runs
+  production dependencies in a parallel `prod-deps` stage with BuildKit cache
+  mounts (avoiding serial post-build `npm prune`) and runs
   [assemble-runtime.mjs](../../scripts/assemble-runtime.mjs) with
-  `--include-operator-cli /app` to stage disjoint dependency and application
-  trees while automatically tracing and materializing the complete operator CLI
-  source closure (`admin:create`, `identity:reconcile`, `recovery`) into
-  `/runtime-output/app` without manual per-file `COPY` lists.
+  `--app-root /app` to stage disjoint, deduplicated dependency and application
+  trees — pruning build/Studio/pglite/non-PostgreSQL `node_modules` bloat and
+  automatically bundling the complete `admin:create`, `identity:reconcile`, and
+  `recovery` CLI source graphs from `scripts/runtime-cli-graph.mjs` into three
+  runner layers without manual per-file `COPY` lists.
   `npm run test:deployment` guards those CLI graphs (production-only packages
   and database-only environment contracts), and image smoke verifies all three
   CLIs in addition to web boot. Packaging changes trigger `image-storage`, which
-  compares baseline and candidate `/app` inventories, runtime configuration and
-  two-release layer-growth proxies. See
+  audits baseline vs. candidate `/app` inventories (allowing only pruned
+  `node_modules/` bloat removals), runtime configuration, and two-release
+  layer-growth proxies. See
   [local packaging checks](local-development.md#runtime-packaging-checks).
 
 ## Verify and document a UI change

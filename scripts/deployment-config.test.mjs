@@ -69,7 +69,22 @@ function runtimeSourceCopies(dockerfile = readFileSync(path.join(root, "Dockerfi
   // /app. A source written elsewhere or an omitted final COPY must fail closed.
   if (!/^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m.test(runner)) return direct;
   const prepared = dockerfile.split(/^FROM .+ AS runtime-files\s*$/m)[1]?.split(/^FROM /m)[0] ?? "";
-  if (/^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --include-operator-cli \/app\s*$/m.test(prepared)) {
+  if (
+    /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --app-root \/app\s*$/m.test(
+      prepared,
+    )
+  ) {
+    for (const file of requiredOperatorFiles(root)) {
+      direct.push({ source: file, target: file });
+    }
+    for (const baseAsset of ["generated", "prisma", "prisma.config.ts", "public", ".next/static", "entrypoint.sh"]) {
+      direct.push({ source: baseAsset, target: baseAsset });
+    }
+  } else if (
+    /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --include-operator-cli \/app\s*$/m.test(
+      prepared,
+    )
+  ) {
     for (const file of requiredOperatorFiles(root)) {
       if (file.startsWith("generated/")) continue;
       direct.push({ source: file, target: file });
@@ -120,13 +135,13 @@ test("CLI packaging guard catches omitted entry points and transitive identity d
   }
 });
 
-test("prepared operator sources require their exact destination and final app copy", () => {
+test("prepared operator sources require consolidated staging and final app copy", () => {
   const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
   const graph = runtimeCliGraph("scripts/create-admin.ts");
   const missing = "src/server/program/continuation-opening.ts";
   for (const changed of [
-    dockerfile.replace("--include-operator-cli /app", "--include-operator-cli /elsewhere"),
-    dockerfile.replace(" --include-operator-cli /app", ""),
+    dockerfile.replace("--app-root /app", "--app-root /elsewhere"),
+    dockerfile.replace(" --app-root /app", ""),
     dockerfile.replace(/^COPY --from=runtime-files --chown=nextjs:nodejs \/runtime-output\/app \.\/\s*$/m, ""),
   ]) assert.ok(missingRuntimeFiles(graph, runtimeSourceCopies(changed)).includes(missing));
 });
@@ -170,19 +185,33 @@ test("CLI import discovery validates JSON assets and requires their runtime copy
   assert.throws(() => runtimeCliGraph("entry.ts", fixture), SyntaxError);
 });
 
-test("operator CLI sources are assembled into the prepared app without duplicate runner layers", () => {
+test("runner stage stays consolidated to 3 layers with zero duplicate overlays", () => {
   const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
-  const runner = dockerfile.split(/^FROM .+ AS runner\s*$/m)[1];
-  assert.match(
-    dockerfile,
-    /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --include-operator-cli \/app\s*$/m,
+  const runner = dockerfile.split(/^FROM .+ AS runner\s*$/m)[1] ?? "";
+  const layerCommands = runner
+    .replace(/\\\r?\n\s*/g, " ")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^(?:RUN|COPY|ADD)\b/i.test(line));
+  assert.equal(
+    layerCommands.length,
+    3,
+    `Expected exactly 3 runner filesystem layers (OS setup, dependencies, consolidated app), got ${layerCommands.length}`,
   );
   assert.ok(!runner.includes("/app/src/server/history-row-ownership.ts"));
   assert.doesNotMatch(runner, /^COPY\s+--from=build\b[^\r\n]*\/app\/(?:src|scripts)\//m);
-  const graph = runtimeCliGraph("scripts/create-admin.ts");
-  const missing = "src/server/history-row-ownership.ts";
-  const withoutOperatorCli = dockerfile.replace(" --include-operator-cli /app", "");
-  assert.ok(missingRuntimeFiles(graph, runtimeSourceCopies(withoutOperatorCli)).includes(missing));
+  assert.ok(!runner.includes("chmod +x ./entrypoint.sh"));
+  const prepared = dockerfile.split(/^FROM .+ AS runtime-files\s*$/m)[1]?.split(/^FROM /m)[0] ?? "";
+  const preparedLayerCommands = prepared
+    .replace(/\\\r?\n\s*/g, " ")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^(?:RUN|COPY|ADD)\b/i.test(line));
+  assert.equal(
+    preparedLayerCommands.length,
+    2,
+    `Expected exactly 2 runtime-files layers (production modules copy + consolidated assembler), got ${preparedLayerCommands.length}`,
+  );
 });
 
 test("CLI import discovery includes deferred, side-effect and re-export edges but excludes types", () => {
@@ -482,6 +511,13 @@ test("production Compose enforces bounded log rotation and least-privilege servi
     ["NET_BIND_SERVICE"],
     "caddy service must retain only NET_BIND_SERVICE to bind ports 80/443",
   );
+  const dbCmd = Array.isArray(services.db?.command) ? services.db.command.join(" ") : "";
+  assert.match(dbCmd, /max_wal_size=256MB/, "db must bound WAL growth for 40 GiB hosts");
+  assert.match(dbCmd, /wal_compression=pglz/, "db must enable WAL compression");
+  assert.match(dbCmd, /autovacuum_vacuum_scale_factor=0\.05/, "db must reclaim dead tuples promptly");
+  assert.match(dbCmd, /shared_preload_libraries=pg_stat_statements/, "db must enable pg_stat_statements");
+  assert.match(dbCmd, /log_min_duration_statement=500/, "db must log slow statements");
+  assert.match(dbCmd, /log_lock_waits=on/, "db must log lock waits");
 });
 
 test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and exec server handoff", () => {

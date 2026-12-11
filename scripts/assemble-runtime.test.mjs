@@ -18,7 +18,12 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { assembleRuntime } from "./assemble-runtime.mjs";
+import {
+  assembleRuntime,
+  isAllowlistedRemovedRuntimePath,
+  isExcludedRuntimePackage,
+  isPrunedRuntimeNodeModuleFile,
+} from "./assemble-runtime.mjs";
 
 const script = path.join(import.meta.dirname, "assemble-runtime.mjs");
 
@@ -661,4 +666,121 @@ test("includeOperatorCli rejects output overlapping repoRoot and conflicting sta
     /Conflicting filesystem types/,
   );
   assert.equal(existsSync(f.output), false);
+});
+
+test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and deduplicates overlapping app files", (t) => {
+  const f = fixture(t);
+  const appRoot = path.join(f.directory, "app-root");
+  mkdirSync(appRoot);
+  put(f.standalone, "server.js", "server");
+  put(f.standalone, "public/fonts/qr.otf", "traced font");
+  put(f.standalone, "node_modules/next/dist/server/index.js", "slim next runtime");
+  put(f.standalone, "node_modules/geist/dist/fonts/Geist-Regular.ttf", "traced ttf");
+
+  // Production node_modules includes heavy bloat that must NOT ship.
+  put(f.production, "next/package.json", JSON.stringify({ name: "next" }));
+  put(f.production, "next/dist/compiled/webpack/bundle.js", "giant webpack bloat");
+  put(f.production, "@next/swc-linux-x64-musl/next-swc.node", "giant swc compiler");
+  put(f.production, "html-to-image/package.json", JSON.stringify({ name: "html-to-image" }));
+  put(f.production, "html-to-image/index.js", "browser only");
+  put(f.production, "tsx/package.json", JSON.stringify({ name: "tsx", dependencies: { esbuild: "1" } }));
+  put(f.production, "tsx/dist/cli.mjs", "tsx cli");
+  put(f.production, "tsx/dist/cli.d.ts", "type defs");
+  put(f.production, "esbuild/package.json", JSON.stringify({ name: "esbuild" }));
+  put(f.production, "esbuild/lib/main.js", "esbuild main");
+  put(f.production, "prisma/package.json", JSON.stringify({ name: "prisma", dependencies: { "@prisma/dev": "1", "@prisma/studio-core": "1", mysql2: "1" } }));
+  put(f.production, "prisma/build/index.js", "prisma cli");
+  put(f.production, "prisma/build/query_compiler_fast_bg.postgresql.wasm", "pg wasm");
+  put(f.production, "prisma/build/query_compiler_fast_bg.mysql.wasm", "mysql wasm bloat");
+  put(f.production, "prisma/build/studio.js", "studio bloat");
+  put(f.production, "@prisma/client/package.json", JSON.stringify({ name: "@prisma/client" }));
+  put(f.production, "@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs", "pg runtime");
+  put(f.production, "@prisma/client/runtime/query_compiler_fast_bg.sqlserver.wasm-base64.mjs", "sqlserver bloat");
+  put(f.production, "@prisma/client/runtime/client.mjs.map", "sourcemap bloat");
+  put(f.production, "@prisma/dev/package.json", JSON.stringify({ name: "@prisma/dev", dependencies: { "@electric-sql/pglite": "1" } }));
+  put(f.production, "@prisma/dev/dist/internal/state.cjs", "state helper");
+  put(f.production, "@prisma/dev/dist/runtime-assets/pglite.wasm", "pglite bloat");
+  put(f.production, "@electric-sql/pglite/package.json", JSON.stringify({ name: "@electric-sql/pglite" }));
+  put(f.production, "@electric-sql/pglite/index.js", "pglite bloat");
+  put(f.production, "@prisma/studio-core/package.json", JSON.stringify({ name: "@prisma/studio-core", dependencies: { elkjs: "1" } }));
+  put(f.production, "@prisma/studio-core/dist/data/bff/index.cjs", "bff helper");
+  put(f.production, "@prisma/studio-core/dist/ui/index.cjs", "studio ui bloat");
+  put(f.production, "@prisma/studio-core/dist/metafile-cjs.json", "metafile bloat");
+  put(f.production, "elkjs/package.json", JSON.stringify({ name: "elkjs" }));
+  put(f.production, "elkjs/lib/elk.js", "elk bloat");
+  put(f.production, "mysql2/package.json", JSON.stringify({ name: "mysql2" }));
+  put(f.production, "mysql2/index.js", "mysql2 bloat");
+
+  // Minimal appRoot with operator CLI graph and static/public/prisma/entrypoint.
+  put(
+    appRoot,
+    "package.json",
+    JSON.stringify({
+      scripts: {
+        "admin:create": "tsx scripts/cli.ts",
+        "identity:reconcile": "tsx scripts/cli.ts",
+        recovery: "tsx scripts/cli.ts",
+      },
+      dependencies: { tsx: "1" },
+    }),
+  );
+  put(appRoot, "tsconfig.json", "{}");
+  put(appRoot, "prisma.config.ts", "export default {};\n");
+  put(appRoot, "entrypoint.sh", "#!/bin/sh\nexec node server.js\n");
+  put(appRoot, ".next/static/chunks/main.js", "static chunk");
+  put(appRoot, "public/fonts/qr.otf", "canonical font");
+  put(appRoot, "generated/prisma/index.js", "generated client");
+  put(appRoot, "prisma/schema.prisma", "datasource db {}\n");
+  put(appRoot, "scripts/cli.ts", 'import "../src/server/helper";\n');
+  put(appRoot, "src/server/helper.ts", "export const ok = true;\n");
+
+  const result = assembleRuntime(f.standalone, f.production, f.output, { appRoot });
+
+  // Traced slim next/geist retained without overlaying full webpack bloat.
+  assert.equal(existsSync(path.join(result.dependenciesPath, "next/dist/server/index.js")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "next/dist/compiled/webpack/bundle.js")), false);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "geist/dist/fonts/Geist-Regular.ttf")), true);
+  // Required Prisma/CLI files retained.
+  assert.equal(existsSync(path.join(result.dependenciesPath, "tsx/dist/cli.mjs")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "esbuild/lib/main.js")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "prisma/build/query_compiler_fast_bg.postgresql.wasm")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/client/runtime/query_compiler_fast_bg.postgresql.wasm-base64.mjs")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/dev/dist/internal/state.cjs")), true);
+  assert.equal(existsSync(path.join(result.dependenciesPath, "@prisma/studio-core/dist/data/bff/index.cjs")), true);
+  // Bloat removed.
+  for (const pruned of [
+    "@next/swc-linux-x64-musl/next-swc.node",
+    "html-to-image/index.js",
+    "tsx/dist/cli.d.ts",
+    "prisma/build/query_compiler_fast_bg.mysql.wasm",
+    "prisma/build/studio.js",
+    "@prisma/client/runtime/query_compiler_fast_bg.sqlserver.wasm-base64.mjs",
+    "@prisma/client/runtime/client.mjs.map",
+    "@prisma/dev/dist/runtime-assets/pglite.wasm",
+    "@electric-sql/pglite/index.js",
+    "@prisma/studio-core/dist/ui/index.cjs",
+    "@prisma/studio-core/dist/metafile-cjs.json",
+    "elkjs/lib/elk.js",
+    "mysql2/index.js",
+  ]) {
+    assert.equal(existsSync(path.join(result.dependenciesPath, pruned)), false, `Expected ${pruned} to be pruned`);
+  }
+  // Consolidated app contains deduplicated public/static/generated/prisma/CLIs/entrypoint.
+  assert.equal(readFileSync(path.join(result.appPath, "public/fonts/qr.otf"), "utf8"), "canonical font");
+  assert.equal(existsSync(path.join(result.appPath, ".next/static/chunks/main.js")), true);
+  assert.equal(existsSync(path.join(result.appPath, "generated/prisma/index.js")), true);
+  assert.equal(existsSync(path.join(result.appPath, "scripts/cli.ts")), true);
+  assert.equal(existsSync(path.join(result.appPath, "src/server/helper.ts")), true);
+  assert.equal(existsSync(path.join(result.appPath, "entrypoint.sh")), true);
+  if (process.platform !== "win32") {
+    assert.equal(lstatSync(path.join(result.appPath, "entrypoint.sh")).mode & 0o777, 0o755);
+  }
+
+  // Predicate checks.
+  assert.equal(isExcludedRuntimePackage("@next/swc-linux-x64-musl"), true);
+  assert.equal(isExcludedRuntimePackage("@prisma/client"), false);
+  assert.equal(isPrunedRuntimeNodeModuleFile("effect/src/Effect.ts"), true);
+  assert.equal(isPrunedRuntimeNodeModuleFile("effect/dist/cjs/index.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/elkjs/lib/elk.js"), true);
+  assert.equal(isAllowlistedRemovedRuntimePath("server.js"), false);
 });

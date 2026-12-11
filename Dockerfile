@@ -47,46 +47,41 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV SKIP_ENV_VALIDATION=1
 RUN --mount=type=cache,target=/app/.next/cache npm run build
 
-# Merge traced-only packages with production winners and materialize the verified
-# operator CLI closure into /runtime-output/app before final image layers.
-# Deleting overlaid files in the runner would retain their lower-layer bytes.
+# Assemble two disjoint, deduplicated runtime trees before creating final image
+# layers:
+#   1. /runtime-output/dependencies/node_modules — Next standalone traced runtime
+#      plus the pruned Prisma migrate & operator CLI package closure (excluding
+#      build compilers, Prisma Studio UI, pglite dev assets, non-Postgres WASMs,
+#      source maps, and type declarations).
+#   2. /runtime-output/app — standalone server, static assets, public files,
+#      generated Prisma client, migrations, prisma.config.ts, package/tsconfig,
+#      complete operator CLI graph (resolved from scripts/runtime-cli-graph.mjs),
+#      and executable entrypoint.sh.
+# Staging everything here eliminates 120+ intermediate COPY layers and prevents
+# overlapping runner layers from storing duplicate bytes across retained releases.
 FROM build AS runtime-files
 COPY --from=prod-deps /app/node_modules /runtime-production/node_modules
-# Preserve build-generated Prisma configuration caches created during generation.
-RUN if [ -d /app/node_modules/.cache/jiti ]; then mkdir -p /runtime-production/node_modules/.cache && cp -a /app/node_modules/.cache/jiti /runtime-production/node_modules/.cache/jiti; fi
-RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --include-operator-cli /app
+RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --app-root /app
 
 ############################
 # 4. Runtime (slim, non-root)
 ############################
 FROM node:22-alpine AS runner
 WORKDIR /app
-RUN apk add --no-cache openssl
-ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
-ENV PORT=3000
-ENV HOSTNAME=0.0.0.0
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
 
-# Run as an unprivileged user.
-RUN addgroup -S nodejs -g 1001 && adduser -S nextjs -u 1001 -G nodejs
+# Install OpenSSL for Prisma and create the unprivileged runtime user in one layer.
+RUN apk add --no-cache openssl \
+    && addgroup -S nodejs -g 1001 \
+    && adduser -S nextjs -u 1001 -G nodejs
 
-# Dependencies precede changing app files so retained releases can share their
+# Dependencies precede changing app files so retained releases share their
 # snapshot chain. The assembler guarantees these two outputs do not overlap.
 COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/dependencies/node_modules ./node_modules
 COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./
-# Next.js static assets are not included in standalone output.
-COPY --from=build --chown=nextjs:nodejs /app/.next/static ./.next/static
-COPY --from=build --chown=nextjs:nodejs /app/public ./public
-
-# Prisma generated client + schema/migrations, and config so the entrypoint can
-# run `prisma migrate deploy` at startup. Operator CLI sources (including
-# package.json and tsconfig.json) are materialized in /runtime-output/app above.
-COPY --from=build --chown=nextjs:nodejs /app/generated ./generated
-COPY --from=build --chown=nextjs:nodejs /app/prisma ./prisma
-COPY --from=build --chown=nextjs:nodejs /app/prisma.config.ts ./prisma.config.ts
-
-COPY --chown=nextjs:nodejs entrypoint.sh ./entrypoint.sh
-RUN chmod +x ./entrypoint.sh
 
 USER nextjs
 EXPOSE 3000

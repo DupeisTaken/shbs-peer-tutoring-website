@@ -29,7 +29,7 @@ persistent Node process — not serverless hosting — is required):
 
 | Worker | Cadence | Purpose |
 | --- | --- | --- |
-| `student-deadline-worker` | Boot + every 60 s | Expires overdue unverified student assignments |
+| `student-deadline-worker` | Boot + every 60 s (retention sweep every 6 h) | Expires overdue unverified student assignments and prunes expired transient/outbox rows in bounded `FOR UPDATE SKIP LOCKED` batches |
 | `scheduled-refresh-worker` | Boot + every 30 s | Checks up to 10 approved program-refresh schedules (see below) |
 | `notification-delivery` | Boot + every 30 s | Runs calendar/event reminder sweeps in isolated `try/catch` blocks, then drains outbox batches of 10 up to 20 s or 100 batches (1,000 rows) |
 | `session-planning-delivery` | Boot + every 30 s (weekly plan prep every 15 m) | Settles response deadlines and sends `SessionNotice` batches of 10 (5-minute lease; requires configured `PROGRAM` SMTP) |
@@ -226,7 +226,7 @@ Keep production secrets strictly in VPS `.env` (never Git, build args, or
 | `APP_IMAGE` | VPS `.env` (`ghcr.io/<owner>/shbs-peer-tutoring-website:latest`) | Pull and recreate `app` |
 | `OPS_METRICS_TOKEN` | VPS `.env` (read directly from `process.env` outside `src/env.js`; optional bearer token for `/api/internal/metrics` and `/api/internal/status`) | Recreate `app` (also read by `ops-watchdog.sh` and `deploy.sh`) |
 | `OPS_ALERT_WEBHOOK_URL` | Host `.env` (optional webhook for `scripts/ops-watchdog.sh` sanitized JSON alerts; optional `OPS_BACKUP_MAX_AGE_SECONDS` defaults to `93600` s and `OPS_ALERT_COOLDOWN_SECONDS` to `1800` s) | Next `ops-watchdog.sh` run |
-| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST`, `BACKUP_HEARTBEAT_URL` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; timeouts default to `3600` s dump / `1800` s upload; optional `BACKUP_HEARTBEAT_URL` dead-man's-switch URL) | Next `backup.sh` run |
+| `BACKUP_DIR`, `BACKUP_DUMP_TIMEOUT`, `BACKUP_UPLOAD_TIMEOUT`, `BACKUP_LOCK_WAIT_TIMEOUT`, `BACKUP_GZIP_LEVEL`, `BACKUP_MIN_FREE_MIB`, `BACKUP_RETENTION_DAYS`, `BACKUP_MAX_LOCAL_MIB`, `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, `BACKUP_SCP_DEST`, `BACKUP_HEARTBEAT_URL` | Host `.env` (`BACKUP_DIR` defaults to `backups/`; `3600` s dump / `1800` s upload / `60000` ms lock wait; gzip `9`; `512` MiB free headroom; `14`-day age rotation; optional local MiB cap and dead-man's-switch URL) | Next `backup.sh` run |
 
 - Leave `SKIP_ENV_VALIDATION` unset in production (any non-empty string disables validation).
 - Leave `SKIP_MIGRATIONS` unset (default `0`) for standard single-slot `docker-compose.yml` stacks so `entrypoint.sh` runs `prisma migrate deploy` on boot. `docker-compose.bluegreen.yml` sets `SKIP_MIGRATIONS=1` on `app-blue`/`app-green` because `scripts/deploy.sh` applies pending migrations in a pre-cutover one-shot container.
@@ -488,19 +488,28 @@ TEST_BASE_URL=https://<host> node --test scripts/test-security-headers.mjs
 # 0 3 * * *  /opt/shbs/scripts/backup.sh >> /var/log/shbs-backup.log 2>&1
 ```
 
-- **Atomic validation & timeouts:** Holds `BACKUP_DIR/.backup.lock`, writes mode-600
-  `pg_dump | gzip` inside the mode-700 lock dir (bounded by `BACKUP_DUMP_TIMEOUT`,
-  default `3600` s), verifies `gzip -t` and plain SQL
-  header/footer markers, and hard-links `<db>-daily-YYYYMMDD-HHMMSS-<10chars>.sql.gz`.
+- **Preflight headroom, atomic validation & SHA-256 sidecars:** Holds
+  `BACKUP_DIR/.backup.lock`, verifies at least `BACKUP_MIN_FREE_MIB` (default
+  `512` MiB) free space before dumping, writes mode-600
+  `pg_dump --encoding=UTF8 --no-owner --no-privileges --lock-wait-timeout=...`
+  (excluding purely ephemeral rate-limit/lease/CAPTCHA table data while keeping
+  schema intact) through `gzip -9` inside the mode-700 lock dir (bounded by
+  `BACKUP_DUMP_TIMEOUT`, default `3600` s), verifies `gzip -t` and plain SQL
+  header/footer markers, computes a SHA-256 digest, and atomically hard-links
+  both `<db>-daily-YYYYMMDD-HHMMSS-<10chars>.sql.gz` and its `.sha256` sidecar.
 - **Off-host copy:** Optional `BACKUP_RCLONE_REMOTE`, `BACKUP_S3_URI`, or
   `BACKUP_SCP_DEST` in `.env` (host CLI required; each upload is bounded by
-  `BACKUP_UPLOAD_TIMEOUT`, default `1800` s). All configured uploads must
-  succeed before local rotation runs.
-- **Retention & `.hold` markers:** Rotates only top-level daily files for the
-  current DB older than `find -mtime +14` (15 completed 24-hour periods), always
-  keeping the newest file. Any `<daily-filename>.hold` marker (including symlinks),
-  legacy filenames, and subdirectories (`recovery-hold/`) are exempt from
-  rotation. Pause cron before adding/removing holds.
+  `BACKUP_UPLOAD_TIMEOUT`, default `1800` s). Both the `.sql.gz` archive and its
+  `.sha256` sidecar are uploaded; all configured transfers must succeed before
+  local rotation runs.
+- **Retention, byte budget & `.hold` markers:** Rotates only top-level daily
+  files (and paired `.sha256` sidecars) for the current DB older than
+  `find -mtime +$BACKUP_RETENTION_DAYS` (default `14`, i.e. 15 completed 24-hour
+  periods), plus optional oldest-first pruning when total owned unheld daily
+  bytes exceed `BACKUP_MAX_LOCAL_MIB`, always keeping the newest file. Any
+  `<daily-filename>.hold` marker (including symlinks), legacy filenames, and
+  subdirectories (`recovery-hold/`) are exempt from rotation. Pause cron before
+  adding/removing holds.
 - **Interrupted runs:** Handled signals clean up temp files and lock. After
   `SIGKILL`/power loss, `.backup.lock` deliberately blocks subsequent runs until
   an operator confirms no dump/upload child is running and moves the stale lock
@@ -520,12 +529,21 @@ TEST_BASE_URL=https://<host> node --test scripts/test-security-headers.mjs
   `shbs_backup_lock_blocked`, `shbs_backup_size_bytes`, and
   `shbs_backup_duration_seconds` for `scripts/ops-watchdog.sh` or a host
   `node_exporter` textfile collector.
+- **Bounded PostgreSQL & table retention:** `docker-compose.yml` bounds WAL
+  growth (`max_wal_size=256MB`, `wal_compression=pglz`) and tightens autovacuum
+  (`autovacuum_vacuum_scale_factor=0.05`) for 40 GiB hosts, while
+  `src/server/storage-retention.ts` prunes expired auth tokens, signup staging,
+  rate-limit/CAPTCHA entries, revoked calendar tokens, and aged terminal
+  non-protected `EmailDelivery` rows (preserving 90-day unsubscribe windows,
+  `request_service`, report deliveries, appeals, and recovery-tracked rows).
 
-**Rehearse restore into a new disposable database** (never overlay live DB):
+**Rehearse restore into a disposable database** (never overlay live DB;
+`scripts/restore-rehearsal.sh` verifies `.sha256`, gzip/SQL framing, disk
+headroom, applied migrations, and core tables, and always drops the disposable
+database on exit):
 
 ```bash
-docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" shbs_restore_test'
-gunzip -c backups/<file>.sql.gz | docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" shbs_restore_test'
+bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
 ```
 
 ## Observability & watchdog alerting
