@@ -3176,7 +3176,7 @@
       }
     },
     "signedInSignup": {
-      "usingAccount": "Sesión iniciada como {name} ({email}). Se usará automáticamente el correo verificado de tu cuenta.",
+      "usingAccount": "Has iniciado sesión como {name} ({email}). El nombre y el correo verificado de tu cuenta ya están completados abajo.",
       "switchAccount": "Cerrar sesión para usar otra cuenta",
       "switchAccountViewer": "Cerrar sesión para registrar una cuenta de observador",
       "signingOut": "Cerrando sesión…",
@@ -3208,7 +3208,12 @@
       "tuteeSubmit": "Enviar solicitud de tutoría",
       "crewSubmit": "Enviar solicitud de Crew",
       "crewIntro": "Los miembros de Crew visitan aulas y registran la asistencia. Envía tu solicitud directamente con tu cuenta y consulta su estado aquí.",
-      "viewerIntro": "Resumen de solo lectura para profesorado, familias, personal universitario e invitados."
+      "viewerIntro": "Resumen de solo lectura para profesorado, familias, personal universitario e invitados.",
+      "availabilityChoiceLabel": "Origen de la disponibilidad horaria",
+      "useAccountAvailability": "Usar la disponibilidad guardada de la cuenta",
+      "chooseDifferentTimes": "Elegir otros horarios",
+      "useAccountAvailabilityHelp": "Se usarán los horarios disponibles guardados en tu cuenta. Cambia a elegir otros horarios si tu disponibilidad cambió.",
+      "chooseDifferentTimesHelp": "Selecciona las franjas horarias disponibles para esta solicitud de tutoría."
     }
   },
   "components": {
@@ -5441,7 +5446,22 @@
     "supportHelp": "Revisa tarjetas disciplinarias y apelaciones, o abre Mensajes para contactar al equipo en privado.",
     "accountHelp": "Gestiona tu perfil de cuenta compartido y los datos de inicio de sesión.",
     "needHelp": "Obtener ayuda",
-    "scheduleEmpty": "Todavía no hay sesiones de tutoría asignadas. Sigue tu solicitud en Solicitudes o usa el formulario para empezar."
+    "scheduleEmpty": "Todavía no hay sesiones de tutoría asignadas. Sigue tu solicitud en Solicitudes o usa el formulario para empezar.",
+    "availability": {
+      "title": "Mi disponibilidad horaria",
+      "edit": "Editar disponibilidad",
+      "help": "Elige las franjas horarias en las que estás disponible para tutoría. Actualizar la disponibilidad notifica a tu tutor y a la coordinación sin cambiar las asignaciones actuales.",
+      "cardHelp": "Actualiza tus horarios disponibles. Coordina las sesiones programadas con tu tutor; cambiar la disponibilidad mantiene las asignaciones actuales.",
+      "scheduleHelp": "Tus horarios disponibles para la solicitud abierta actual. Actualizarlos mantiene sin cambios las sesiones programadas.",
+      "loading": "Cargando disponibilidad…",
+      "empty": "Todavía no hay franjas horarias configuradas.",
+      "noneSelected": "Todavía no has seleccionado horarios disponibles.",
+      "selectAtLeastOne": "Elige al menos una franja horaria activa.",
+      "save": "Guardar disponibilidad",
+      "saving": "Guardando…",
+      "saved": "Disponibilidad guardada.",
+      "refreshFailed": "La disponibilidad se guardó, pero falló la actualización. Reintenta para ver los horarios más recientes."
+    }
   },
   "accountProfile": {
     "sectionSaved": "Guardado. Esta sección se actualiza automáticamente; se conservan tus demás borradores.",

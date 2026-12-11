@@ -11,6 +11,7 @@ const signedInAccountSelect = {
   firstName: true,
   lastName: true,
   preferredName: true,
+  legacyName: true,
   alternativeNames: true,
   role: true,
   username: true,
@@ -118,6 +119,122 @@ export function canonicalAccountDisplayName(user: {
   if (composed) return composed;
   const handle = user.username?.trim();
   return handle && handle.length > 0 ? handle : user.email;
+}
+
+/** Structured identity fields prefilled in read-only boxes for signed-in signup forms. */
+export function signedInAccountIdentityFields(user: SignedInSignupUser) {
+  return {
+    name: canonicalAccountDisplayName(user),
+    firstName: user.firstName ?? null,
+    lastName: user.lastName ?? null,
+    preferredName: user.preferredName ?? null,
+    alternativeNames: user.alternativeNames ?? null,
+    legacyName: user.legacyName ?? null,
+    email: user.email,
+  };
+}
+
+/**
+ * Look up editable contact defaults and saved active time-slot availability from the
+ * signed-in account's own prior participation records (newest owned tutee first, then
+ * linked tutor availability / applications). Never reads another user's records.
+ */
+export async function resolveSignedInAccountPrefills(
+  db: DomainDb,
+  user: SignedInSignupUser,
+  verifiedEmails: string[],
+  ownedTuteeIds: string[],
+  activeSlotIds?: readonly string[],
+): Promise<{
+  phone: string | null;
+  preferredContact: string | null;
+  accountSlotIds: string[];
+}> {
+  const emailMatches = verifiedEmails.map((address) => ({
+    email: { equals: address, mode: "insensitive" as const },
+  }));
+  const tuteeIds = [
+    ...new Set([
+      ...(user.studentId ? [user.studentId] : []),
+      ...ownedTuteeIds,
+    ]),
+  ];
+  const [recentTutees, recentTutorApp, recentCrewApp, tutorSlots] =
+    await Promise.all([
+      tuteeIds.length
+        ? db.tutee.findMany({
+            where: { id: { in: tuteeIds } },
+            orderBy: { createdAt: "desc" },
+            take: 5,
+            select: {
+              phone: true,
+              preferredContact: true,
+              ...(activeSlotIds
+                ? { availabilities: { select: { slotId: true } } }
+                : {}),
+            },
+          })
+        : Promise.resolve([]),
+      emailMatches.length
+        ? db.tutorApplication.findFirst({
+            where: {
+              OR: emailMatches,
+              preferredContact: { not: null },
+            },
+            orderBy: { createdAt: "desc" },
+            select: { preferredContact: true },
+          })
+        : Promise.resolve(null),
+      emailMatches.length
+        ? db.crewApplication.findFirst({
+            where: {
+              OR: emailMatches,
+              preferredContact: { not: null },
+            },
+            orderBy: { createdAt: "desc" },
+            select: { preferredContact: true },
+          })
+        : Promise.resolve(null),
+      activeSlotIds && user.tutorId && !user.tutorAccessRevoked
+        ? db.tutorAvailability.findMany({
+            where: { tutorId: user.tutorId },
+            select: { slotId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+
+  const phone =
+    recentTutees.find((row) => row.phone?.trim())?.phone?.trim() ?? null;
+  const preferredContact =
+    recentTutees
+      .find((row) => row.preferredContact?.trim())
+      ?.preferredContact?.trim() ??
+    recentTutorApp?.preferredContact?.trim() ??
+    recentCrewApp?.preferredContact?.trim() ??
+    null;
+
+  let accountSlotIds: string[] = [];
+  if (activeSlotIds && activeSlotIds.length > 0) {
+    const activeSet = new Set(activeSlotIds);
+    const tuteeSlots = recentTutees
+      .map((row) =>
+        ("availabilities" in row && Array.isArray(row.availabilities)
+          ? row.availabilities
+              .map((entry) => entry.slotId)
+              .filter((slotId) => activeSet.has(slotId))
+          : []),
+      )
+      .find((slotList) => slotList.length > 0);
+    const candidateSlots =
+      tuteeSlots ??
+      tutorSlots
+        .map((entry) => entry.slotId)
+        .filter((slotId) => activeSet.has(slotId));
+    const selectedSet = new Set(candidateSlots);
+    accountSlotIds = activeSlotIds.filter((slotId) => selectedSet.has(slotId));
+  }
+
+  return { phone, preferredContact, accountSlotIds };
 }
 
 export function signedInWorkspaceHref(account: {

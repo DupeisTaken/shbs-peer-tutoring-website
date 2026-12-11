@@ -23,8 +23,11 @@ import {
 import { lockAccountProfile } from "~/server/account-profile";
 import {
   canonicalAccountDisplayName,
+  resolveSignedInAccountPrefills,
   resolveSignedInSignupAccount,
+  signedInAccountIdentityFields,
 } from "~/server/auth/signed-in-signup";
+import { ownedStudentIds } from "~/server/student-ownership";
 import { requireSchoolParticipation } from "~/server/school-departure";
 import { currentPolicy, publicSignupPolicy } from "~/server/policy-acceptance";
 import { getSignupSettings } from "~/server/program/signup-fields";
@@ -180,8 +183,14 @@ export const applicationRouter = createTRPCRouter({
           ready: true;
           needsOnboarding: false;
           name: string;
+          firstName: string | null;
+          lastName: string | null;
+          preferredName: string | null;
+          alternativeNames: string | null;
+          legacyName: string | null;
           email: string;
           role: string;
+          preferredContact: string | null;
           tutorId: string | null;
           tutorStatus: string | null;
           tutorAccessRevoked: boolean;
@@ -193,22 +202,31 @@ export const applicationRouter = createTRPCRouter({
         signedInAccount = { ready: false, needsOnboarding: true };
       } else {
         const { user, verifiedEmails } = resolvedAccount;
-        const pending = await ctx.db.tutorApplication.findFirst({
-          where: {
-            OR: verifiedEmails.map((address) => ({
-              email: { equals: address, mode: "insensitive" as const },
-            })),
-            type: "INITIAL",
-            status: { in: ["PENDING", "INTERVIEW"] },
-          },
-          select: { id: true },
-        });
+        const [pending, owned] = await Promise.all([
+          ctx.db.tutorApplication.findFirst({
+            where: {
+              OR: verifiedEmails.map((address) => ({
+                email: { equals: address, mode: "insensitive" as const },
+              })),
+              type: "INITIAL",
+              status: { in: ["PENDING", "INTERVIEW"] },
+            },
+            select: { id: true },
+          }),
+          ownedStudentIds(ctx.db, user.id),
+        ]);
+        const prefills = await resolveSignedInAccountPrefills(
+          ctx.db,
+          user,
+          verifiedEmails,
+          owned,
+        );
         signedInAccount = {
           ready: true,
           needsOnboarding: false,
-          name: canonicalAccountDisplayName(user),
-          email: user.email,
+          ...signedInAccountIdentityFields(user),
           role: user.role,
+          preferredContact: prefills.preferredContact,
           tutorId: user.tutorId,
           tutorStatus: user.tutor?.status ?? null,
           tutorAccessRevoked: user.tutorAccessRevoked,
