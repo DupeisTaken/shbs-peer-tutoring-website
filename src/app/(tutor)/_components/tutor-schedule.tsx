@@ -24,6 +24,7 @@ import {
   AgendaBadge,
   AgendaEventCard,
 } from "~/app/_components/agenda-event-card";
+import { useVisibilityAwareInterval } from "~/app/_components/use-idle-poll";
 import { useSchedulePollSync } from "~/app/_components/use-schedule-poll-sync";
 
 const chairLinkClass =
@@ -76,15 +77,7 @@ export function TutorSchedule({
   const eventText = useTranslations("agendaEvents");
   const format = useFormatter();
   const [now, setNow] = useState(initialNow);
-  useEffect(() => {
-    const update = () => setNow(new Date());
-    const timer = window.setInterval(update, 30_000);
-    window.addEventListener("focus", update);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", update);
-    };
-  }, []);
+  useVisibilityAwareInterval(() => setNow(new Date()), 30_000, true);
   const [view, setView] = useState<ScheduleView>("upcoming");
   const [pagedUpcomingInterviews, setPagedUpcomingInterviews] = useState(false);
   const [pagedUpcomingMeetings, setPagedUpcomingMeetings] = useState(false);

@@ -1,4 +1,8 @@
 import { trustedClientIp } from "~/server/auth/client-ip";
+import {
+  getCachedPublicQr,
+  setCachedPublicQr,
+} from "~/server/public-qr/cache";
 import { publicQrOrigin } from "~/server/public-qr/origin";
 import {
   renderPublicQrPng,
@@ -15,6 +19,18 @@ const PUBLIC_QR_MAX_PER_IP = 120;
 const PUBLIC_QR_MAX_GLOBAL = 300;
 const MAX_CONCURRENT_PUBLIC_QR_RENDERS = 4;
 let activePublicQrRenders = 0;
+
+function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const normalize = (value: string) => value.trim().replace(/^W\//, "");
+  const expected = normalize(etag);
+  return ifNoneMatch
+    .split(",")
+    .some((candidate) => candidate.trim() === "*" || normalize(candidate) === expected);
+}
+
+const PUBLIC_QR_CACHE_CONTROL =
+  "public, max-age=3600, stale-while-revalidate=86400";
 
 const destinations: Record<PublicQrDestination, string> = {
   tutor: "/tutor",
@@ -92,6 +108,30 @@ export async function GET(request: Request) {
       );
     }
 
+    const selected = destination as PublicQrDestination;
+    const url = new URL(destinations[selected], origin).href;
+    const cacheKey = `${url}|${selected}|${locale}`;
+    const disposition = `${params.has("download") ? "attachment" : "inline"}; filename="shbs-${selected}-qr-${locale}.png"`;
+    const cached = getCachedPublicQr(cacheKey);
+    if (cached) {
+      const cacheHeaders = {
+        "Cache-Control": PUBLIC_QR_CACHE_CONTROL,
+        "X-Content-Type-Options": "nosniff",
+        ETag: cached.etag,
+        "Content-Disposition": disposition,
+      };
+      if (etagMatches(request.headers.get("if-none-match"), cached.etag)) {
+        return new Response(null, { status: 304, headers: cacheHeaders });
+      }
+      return new Response(new Uint8Array(cached.png), {
+        headers: {
+          ...cacheHeaders,
+          "Content-Type": "image/png",
+          "Content-Length": String(cached.png.byteLength),
+        },
+      });
+    }
+
     if (activePublicQrRenders >= MAX_CONCURRENT_PUBLIC_QR_RENDERS) {
       return Response.json(
         { error: "QR export is busy. Please wait a moment and try again." },
@@ -99,20 +139,30 @@ export async function GET(request: Request) {
       );
     }
 
-    const selected = destination as PublicQrDestination;
-    const url = new URL(destinations[selected], origin).href;
     activePublicQrRenders++;
     try {
-      const png = await renderPublicQrPng({
-        url,
-        destination: selected,
-        locale,
-      });
+      const png = new Uint8Array(
+        await renderPublicQrPng({
+          url,
+          destination: selected,
+          locale,
+        }),
+      );
+      const { etag } = setCachedPublicQr(cacheKey, png);
+      const cacheHeaders = {
+        "Cache-Control": PUBLIC_QR_CACHE_CONTROL,
+        "X-Content-Type-Options": "nosniff",
+        ETag: etag,
+        "Content-Disposition": disposition,
+      };
+      if (etagMatches(request.headers.get("if-none-match"), etag)) {
+        return new Response(null, { status: 304, headers: cacheHeaders });
+      }
       return new Response(new Uint8Array(png), {
         headers: {
-          ...headers,
+          ...cacheHeaders,
           "Content-Type": "image/png",
-          "Content-Disposition": `${params.has("download") ? "attachment" : "inline"}; filename="shbs-${selected}-qr-${locale}.png"`,
+          "Content-Length": String(png.byteLength),
         },
       });
     } catch {

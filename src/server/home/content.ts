@@ -1,5 +1,6 @@
 import { type db as DbClient } from "~/server/db";
 import { APP_TITLE } from "~/lib/branding";
+import { readCachedHomeData } from "./cache";
 
 /**
  * The editable landing page (/). Two text patterns live here:
@@ -71,15 +72,17 @@ export async function getHomeOverrides(
   db: typeof DbClient,
   locale: string,
 ): Promise<Record<string, string>> {
-  const rows = await db.homeContent.findMany({
-    where: { locale: { in: Array.from(new Set([locale, GLOBAL_LOCALE])) } },
-    select: { key: true, locale: true, value: true },
+  return readCachedHomeData(db, `overrides:${locale}`, async () => {
+    const rows = await db.homeContent.findMany({
+      where: { locale: { in: Array.from(new Set([locale, GLOBAL_LOCALE])) } },
+      select: { key: true, locale: true, value: true },
+    });
+    const out: Record<string, string> = {};
+    for (const field of HOME_FIELDS) {
+      const want = storageLocale(field.key, locale);
+      const row = rows.find((r) => r.key === field.key && r.locale === want);
+      if (row) out[field.key] = row.value;
+    }
+    return out;
   });
-  const out: Record<string, string> = {};
-  for (const field of HOME_FIELDS) {
-    const want = storageLocale(field.key, locale);
-    const row = rows.find((r) => r.key === field.key && r.locale === want);
-    if (row) out[field.key] = row.value;
-  }
-  return out;
 }

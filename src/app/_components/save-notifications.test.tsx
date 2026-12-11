@@ -12,7 +12,12 @@ import messages from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { NotificationViewport, SaveNotifications } from "./save-notifications";
 import { ApprovalNotice } from "./approval-notice";
-import { createQueryClient, isAdminSaveMutation } from "~/trpc/query-client";
+import {
+  createQueryClient,
+  isAdminSaveMutation,
+  NON_PREFIX_ADMIN_SAVE_OPERATIONS,
+} from "~/trpc/query-client";
+import { APPROVAL_OPERATIONS } from "~/lib/approval-policy";
 import { TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE } from "~/lib/tutor-promotion";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
 import { PUBLISHED_SESSION_DECLINE_MESSAGE } from "~/lib/legacy-signup-decline-error";
@@ -439,6 +444,14 @@ it("excludes preparation tickets and includes program and editor writes", () => 
   expect(isAdminSaveMutation([["program", "setSettings"]])).toBe(true);
   expect(isAdminSaveMutation([["admin", "updateTutor"]])).toBe(true);
   expect(isAdminSaveMutation([["notification", "markRead"]])).toBe(false);
+  // Parity guard: every approval-governed operation outside admin/program/approval/account
+  // must stay listed in NON_PREFIX_ADMIN_SAVE_OPERATIONS without importing approval-policy.ts.
+  const expectedNonPrefix = Object.keys(APPROVAL_OPERATIONS)
+    .filter((op) => !/^(admin|program|approval|account)\./.test(op))
+    .sort();
+  expect([...NON_PREFIX_ADMIN_SAVE_OPERATIONS].sort()).toEqual(
+    expectedNonPrefix,
+  );
 });
 
 it.each([

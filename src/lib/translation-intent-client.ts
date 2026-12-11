@@ -1,37 +1,105 @@
-import { z } from "zod";
-import {
-  TRANSLATION_OPERATIONS,
-  translationIntentEnvelope,
-  type AcceptedTranslationReceipt,
-  type TranslationIntentMode,
-  type TranslationOperation,
-  type TranslationReceiptResult,
+import type {
+  AcceptedTranslationReceipt,
+  TranslationIntentMode,
+  TranslationOperation,
+  TranslationReceiptResult,
 } from "./translation-intent";
 
 export const TRANSLATION_INTENT_STORAGE_KEY = "translation-intents:v1";
-const metadataSchema = z
-  .object({
-    id: translationIntentEnvelope.shape.id,
-    actorId: z.string().min(1),
-    operation: z.enum(TRANSLATION_OPERATIONS),
-    mode: z.enum(["DRAFT", "PUBLISH"]),
-  })
-  .strict();
-export type TranslationIntentMetadata = z.output<typeof metadataSchema>;
+
+const ALLOWED_OPERATIONS = new Set<TranslationOperation>([
+  "localization.setString",
+  "home.setContent",
+  "home.setNewsTranslation",
+  "home.setSectionTranslation",
+  "home.setPageTitle",
+]);
+
+// Matches RFC-4122 / Zod v4 `z.uuid()` (8-4-4-4-12 hex with version/variant nibbles).
+const UUID_RE =
+  /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(
+  record: Record<string, unknown>,
+  allowed: readonly string[],
+): boolean {
+  const keys = Object.keys(record);
+  return keys.length === allowed.length && keys.every((k) => allowed.includes(k));
+}
+
+export type TranslationIntentMetadata = {
+  id: string;
+  actorId: string;
+  operation: TranslationOperation;
+  mode: TranslationIntentMode;
+};
+
+function parseMetadata(value: unknown): TranslationIntentMetadata {
+  if (
+    !isPlainRecord(value) ||
+    !hasExactKeys(value, ["id", "actorId", "operation", "mode"])
+  ) {
+    throw new Error("Invalid translation recovery metadata.");
+  }
+  const { id, actorId, operation, mode } = value;
+  if (typeof id !== "string" || !UUID_RE.test(id)) {
+    throw new Error("Invalid translation recovery intent id.");
+  }
+  if (typeof actorId !== "string" || actorId.length === 0) {
+    throw new Error("Invalid translation recovery actor id.");
+  }
+  if (
+    typeof operation !== "string" ||
+    !ALLOWED_OPERATIONS.has(operation as TranslationOperation)
+  ) {
+    throw new Error("Invalid translation recovery operation.");
+  }
+  if (mode !== "DRAFT" && mode !== "PUBLISH") {
+    throw new Error("Invalid translation recovery mode.");
+  }
+  return {
+    id: id.toLowerCase(),
+    actorId,
+    operation: operation as TranslationOperation,
+    mode,
+  };
+}
+
 export type TranslationIntentPhase =
   "PENDING" | "UNKNOWN" | "ACCEPTED" | "STOPPED";
 export type TranslationIntentClientError =
   "storage" | "submit" | "read" | "refresh" | "authority";
-const authorityProof = z
-  .object({
-    actorId: z.string().min(1).nullable(),
-    mode: z.enum(["DRAFT", "PUBLISH"]),
-    canSubmit: z.boolean(),
-  })
-  .strict();
-export type TranslationAuthorityProof = z.output<typeof authorityProof>;
-export const parseTranslationAuthorityProof = (value: unknown) =>
-  authorityProof.parse(value);
+export type TranslationAuthorityProof = {
+  actorId: string | null;
+  mode: TranslationIntentMode;
+  canSubmit: boolean;
+};
+
+export function parseTranslationAuthorityProof(
+  value: unknown,
+): TranslationAuthorityProof {
+  if (
+    !isPlainRecord(value) ||
+    !hasExactKeys(value, ["actorId", "mode", "canSubmit"])
+  ) {
+    throw new Error("Invalid translation authority proof.");
+  }
+  const { actorId, mode, canSubmit } = value;
+  if (actorId !== null && (typeof actorId !== "string" || actorId.length === 0)) {
+    throw new Error("Invalid translation authority actor.");
+  }
+  if (mode !== "DRAFT" && mode !== "PUBLISH") {
+    throw new Error("Invalid translation authority mode.");
+  }
+  if (typeof canSubmit !== "boolean") {
+    throw new Error("Invalid translation authority flag.");
+  }
+  return { actorId, mode, canSubmit };
+}
 export function isTranslationAuthorityError(error: unknown): boolean {
   if (!error || typeof error !== "object" || !("data" in error)) return false;
   const data: unknown = error.data;
@@ -84,28 +152,60 @@ export function parseTranslationIntentReceipt(
   metadata: TranslationIntentMetadata,
   value: unknown,
 ): TranslationReceiptResult {
-  const base = z.object({
-    version: z.literal(1),
-    intentId: z.literal(metadata.id),
-  });
-  const result = z
-    .discriminatedUnion("status", [
-      base.extend({ status: z.literal("NOT_RECORDED") }),
-      base.extend({ status: z.literal("STOPPED"), stoppedAt: z.date() }),
-      base.extend({
-        status: z.literal("ACCEPTED"),
-        operation: z.literal(metadata.operation),
-        mode: z.literal(metadata.mode),
-        outcome: z.literal(
-          metadata.mode === "DRAFT" ? "DRAFT_SUBMITTED" : "PUBLISHED",
-        ),
-        acceptedAt: z.date(),
-        draftId: z.string().min(1).nullable(),
-        cleared: z.boolean().nullable(),
-        replayed: z.boolean(),
-      }),
-    ])
-    .parse(value);
+  if (!isPlainRecord(value)) {
+    throw new Error("Invalid translation receipt result.");
+  }
+  if (value.version !== 1 || value.intentId !== metadata.id) {
+    throw new Error("Invalid translation receipt identity.");
+  }
+  let result: TranslationReceiptResult;
+  if (value.status === "NOT_RECORDED") {
+    result = {
+      status: "NOT_RECORDED",
+      version: 1,
+      intentId: metadata.id,
+    };
+  } else if (value.status === "STOPPED") {
+    if (!(value.stoppedAt instanceof Date) || Number.isNaN(value.stoppedAt.getTime())) {
+      throw new Error("Invalid stopped translation receipt.");
+    }
+    result = {
+      status: "STOPPED",
+      version: 1,
+      intentId: metadata.id,
+      stoppedAt: value.stoppedAt,
+    };
+  } else if (value.status === "ACCEPTED") {
+    const expectedOutcome =
+      metadata.mode === "DRAFT" ? "DRAFT_SUBMITTED" : "PUBLISHED";
+    if (
+      value.operation !== metadata.operation ||
+      value.mode !== metadata.mode ||
+      value.outcome !== expectedOutcome ||
+      !(value.acceptedAt instanceof Date) ||
+      Number.isNaN(value.acceptedAt.getTime()) ||
+      (value.draftId !== null &&
+        (typeof value.draftId !== "string" || value.draftId.length === 0)) ||
+      (value.cleared !== null && typeof value.cleared !== "boolean") ||
+      typeof value.replayed !== "boolean"
+    ) {
+      throw new Error("Invalid accepted translation receipt.");
+    }
+    result = {
+      status: "ACCEPTED",
+      version: 1,
+      intentId: metadata.id,
+      operation: metadata.operation,
+      mode: metadata.mode,
+      outcome: expectedOutcome,
+      acceptedAt: value.acceptedAt,
+      draftId: value.draftId,
+      cleared: value.cleared,
+      replayed: value.replayed,
+    };
+  } else {
+    throw new Error("Invalid translation receipt status.");
+  }
   if (
     result.status === "ACCEPTED" &&
     (metadata.mode === "DRAFT") !== (result.draftId !== null)
@@ -185,9 +285,11 @@ export function createTranslationIntentClient(storage: () => Storage) {
     if (snapshot.ready && !snapshot.storageError) return;
     try {
       const raw = storage().getItem(TRANSLATION_INTENT_STORAGE_KEY);
-      const records = z
-        .array(metadataSchema)
-        .parse(raw === null ? [] : JSON.parse(raw));
+      const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        throw new Error("Invalid translation recovery list.");
+      }
+      const records = parsed.map(parseMetadata);
       const identities = new Set<string>();
       for (const record of records) {
         const metadata = Object.freeze(record);
@@ -242,7 +344,7 @@ export function createTranslationIntentClient(storage: () => Storage) {
       hydrate();
       if (!snapshot.ready || snapshot.storageError)
         throw new Error("Translation recovery storage is unavailable.");
-      const metadata = Object.freeze(metadataSchema.parse(value));
+      const metadata = Object.freeze(parseMetadata(value));
       if (
         [...entries.values()].some(
           (entry) =>

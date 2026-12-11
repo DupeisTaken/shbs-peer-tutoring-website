@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { WorkspaceSwitcherItem } from "~/lib/workspace-navigation";
 import { HelpLink } from "./help-link";
 import { LanguageSwitcher } from "./language-switcher";
-import { NotificationBell } from "./notification-bell";
+import { LazyNotificationBell } from "./lazy-notification-bell";
 import { ThemeSwitcher } from "./theme-switcher";
 import { WorkspaceHeaderFrame } from "./workspace-header-frame";
 import { WorkspaceSwitcher } from "./workspace-switcher";
@@ -125,7 +125,7 @@ export function WorkspaceHeader({
           </div>
 
           <div className="shrink-0 lg:ml-2">
-            <NotificationBell />
+            <LazyNotificationBell />
           </div>
 
           <span

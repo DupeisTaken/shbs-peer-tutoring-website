@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { APP_TITLE } from "~/lib/branding";
@@ -10,10 +11,7 @@ import {
   signedInLandingLinkLabels,
 } from "~/lib/signed-in-landing-links";
 import { LandingView } from "~/app/_components/landing-view";
-import {
-  renderSignedInWorkspaceHeader,
-  SIGNED_IN_HEADER_ACCOUNT_SELECT,
-} from "~/app/_components/signed-in-workspace-header";
+import { renderSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
 
 /**
  * Root route (`/`): always lands on Program Home.
@@ -23,17 +21,16 @@ import {
 export default async function Home() {
   const session = await auth();
   if (session?.user) {
-    const account = await db.user.findUnique({
-      where: { id: session.user.id },
-      select: SIGNED_IN_HEADER_ACCOUNT_SELECT,
-    });
+    // Reuses the request-scoped `React.cache` user snapshot from `auth()` and loads
+    // translations + program features in parallel instead of sequentially.
+    const [account, t, features] = await Promise.all([
+      getRequestUser(session.user.id),
+      getTranslations(),
+      getFeatures(db),
+    ]);
     if (account?.suspendedAt) redirect("/suspended");
 
     if (account && !account.mergedIntoId) {
-      const [t, features] = await Promise.all([
-        getTranslations(),
-        getFeatures(db),
-      ]);
       const signedInLinks = resolveSignedInLandingLinks({
         account,
         crewEnabled: features.CREW,

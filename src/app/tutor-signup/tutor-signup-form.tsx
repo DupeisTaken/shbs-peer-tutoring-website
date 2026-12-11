@@ -74,9 +74,10 @@ export function TutorSignupForm() {
   const { APP_TITLE } = useBranding();
   const t = useTranslations();
   const locale = useLocale();
+  // Boundary transitions (opensAt/closesAt/pendingActivation) are scheduled
+  // directly by useSignupClock + SignupTransitionNotice; idle tabs do not poll.
   const options = api.application.options.useQuery(undefined, {
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
+    refetchInterval: false,
   });
   const policy = api.application.policy.useQuery({ locale });
   const submit = api.application.submit.useMutation();
