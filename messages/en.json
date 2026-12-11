@@ -3083,7 +3083,7 @@
       }
     },
     "signedInSignup": {
-      "usingAccount": "Signed in as {name} ({email}). Your verified account email will be used automatically.",
+      "usingAccount": "Signed in as {name} ({email}). Your account name and verified email are prefilled below.",
       "switchAccount": "Sign out to use another account",
       "switchAccountViewer": "Sign out to register a Viewer account",
       "signingOut": "Signing out…",
@@ -3115,7 +3115,12 @@
       "tuteeSubmit": "Submit tutoring request",
       "crewSubmit": "Submit crew application",
       "crewIntro": "Crew members visit rooms and log headcounts to verify attendance. Apply directly with your signed-in account and check your status here.",
-      "viewerIntro": "Read-only overview for school faculty, parents, college staff, and guests."
+      "viewerIntro": "Read-only overview for school faculty, parents, college staff, and guests.",
+      "availabilityChoiceLabel": "Time availability source",
+      "useAccountAvailability": "Use saved account availability",
+      "chooseDifferentTimes": "Choose different times",
+      "useAccountAvailabilityHelp": "Using the available times saved on your account. Switch to choose different times if your schedule changed.",
+      "chooseDifferentTimesHelp": "Select the time slots that work for this tutoring request."
     }
   },
   "components": {
@@ -5321,7 +5326,22 @@
     "supportHelp": "Review disciplinary cards and appeals, or open Messages to contact the team privately.",
     "accountHelp": "Manage your shared account profile and sign-in details.",
     "needHelp": "Get Help",
-    "scheduleEmpty": "No tutoring sessions are assigned yet. Follow your request under Requests or use the request form to get started."
+    "scheduleEmpty": "No tutoring sessions are assigned yet. Follow your request under Requests or use the request form to get started.",
+    "availability": {
+      "title": "My Time Availability",
+      "edit": "Edit availability",
+      "help": "Choose the time slots you are available for tutoring. Updating availability notifies your tutor and coordinators without changing existing assignments.",
+      "cardHelp": "Update the time slots you are available for tutoring. Coordinate scheduled sessions with your tutor; changing availability keeps existing assignments.",
+      "scheduleHelp": "Your available times for your current open request. Updating availability keeps existing sessions unchanged.",
+      "loading": "Loading availability…",
+      "empty": "No time slots are configured yet.",
+      "noneSelected": "No available time slots selected yet.",
+      "selectAtLeastOne": "Choose at least one active time slot.",
+      "save": "Save Availability",
+      "saving": "Saving…",
+      "saved": "Availability saved.",
+      "refreshFailed": "Availability was saved, but refreshing failed. Retry to view the latest times."
+    }
   },
   "accountProfile": {
     "sectionSaved": "Saved. This section refreshes automatically; your other drafts are kept.",

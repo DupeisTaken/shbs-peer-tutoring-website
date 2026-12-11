@@ -1,5 +1,5 @@
 "use client";
-import { Button } from "~/app/_components/ui/button";
+import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import Link from "next/link";
 import {
   FormSection,
@@ -46,6 +46,7 @@ import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
 import {
   OnboardingRequiredNotice,
+  SignedInPrefilledNameFields,
   SignedInSignupNotice,
 } from "~/app/_components/signed-in-signup-notice";
 import { SignupProgress } from "./signup-progress";
@@ -365,9 +366,33 @@ export function SignupForm({
   // its draft can reopen immediately. Ambiguous writes require receipt recovery.
   const holdDraft = held && (dispatched || working || captcha.pending);
   const [phone, setPhone] = useState(recoveryDraft?.answers.phone ?? "");
+  const [phoneTouched, setPhoneTouched] = useState(
+    Boolean(recoveryDraft?.answers.phone),
+  );
   const [preferredContact, setPreferredContact] = useState(
     recoveryDraft?.answers.preferredContact ?? "",
   );
+  const [preferredContactTouched, setPreferredContactTouched] = useState(
+    Boolean(recoveryDraft?.answers.preferredContact),
+  );
+  if (
+    isSignedInReady &&
+    signedInAccount.phone &&
+    !phoneTouched &&
+    !phone
+  ) {
+    setPhone(signedInAccount.phone);
+    setPhoneTouched(true);
+  }
+  if (
+    isSignedInReady &&
+    signedInAccount.preferredContact &&
+    !preferredContactTouched &&
+    !preferredContact
+  ) {
+    setPreferredContact(signedInAccount.preferredContact);
+    setPreferredContactTouched(true);
+  }
   const [firstChoiceId, setFirstChoiceId] = useState(
     recoveryDraft?.answers.firstChoiceId ?? "",
   );
@@ -377,6 +402,20 @@ export function SignupForm({
   const [slotIds, setSlotIds] = useState<string[]>(
     recoveryDraft?.answers.slotIds ?? [],
   );
+  const [slotDraftTouched, setSlotDraftTouched] = useState(
+    Boolean(recoveryDraft?.answers.slotIds?.length),
+  );
+  const [availabilityMode, setAvailabilityMode] = useState<
+    "account" | "custom"
+  >(() => (recoveryDraft?.answers.slotIds?.length ? "custom" : "account"));
+  const accountSlotIds = useMemo(
+    () => (isSignedInReady ? (signedInAccount.accountSlotIds ?? []) : []),
+    [isSignedInReady, signedInAccount],
+  );
+  const hasAccountAvailability = isSignedInReady && accountSlotIds.length > 0;
+  const useAccountAvailability =
+    hasAccountAvailability && availabilityMode === "account";
+  const effectiveSlotIds = useAccountAvailability ? accountSlotIds : slotIds;
   const [signatureName, setSignatureName] = useState("");
   const [agreedRevision, setAgreedRevision] = useState<string | null>(null);
   const agreed =
@@ -388,7 +427,7 @@ export function SignupForm({
     phone,
     preferredContact,
     secondChoiceId,
-    slotIds,
+    slotIds: effectiveSlotIds,
     signatureName,
   };
   const courses = options.data?.subjects ?? [];
@@ -404,11 +443,24 @@ export function SignupForm({
     }
     return [...map.entries()].sort((a, b) => a[0] - b[0]);
   }, [slots]);
+  const accountSlotsByDay = useMemo(() => {
+    const selected = new Set(accountSlotIds);
+    const map = new Map<number, typeof slots>();
+    for (const s of slots) {
+      if (!selected.has(s.id)) continue;
+      const arr = map.get(s.dayOfWeek) ?? [];
+      arr.push(s);
+      map.set(s.dayOfWeek, arr);
+    }
+    return [...map.entries()].sort((a, b) => a[0] - b[0]);
+  }, [accountSlotIds, slots]);
 
-  const toggleSlot = (id: string) =>
+  const toggleSlot = (id: string) => {
+    setSlotDraftTouched(true);
     setSlotIds((cur) =>
       cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id],
     );
+  };
 
   const status = useRecruitmentStatus(options.data?.recruitment);
   const signupRestriction = options.data?.signupRestriction;
@@ -473,7 +525,7 @@ export function SignupForm({
   const secondChoiceInvalid =
     fields.secondSubject === "required" && !secondChoiceId;
   const availabilityInvalid =
-    fields.availability === "required" && slotIds.length === 0;
+    fields.availability === "required" && effectiveSlotIds.length === 0;
   const agreedInvalid = !agreed;
   const signatureInvalid =
     fields.signatureName === "required" && !signatureName.trim();
@@ -745,7 +797,7 @@ export function SignupForm({
                 gradeLevel: gradeLevel.trim() || undefined,
                 firstChoiceId,
                 secondChoiceId: secondChoiceId || undefined,
-                slotIds,
+                slotIds: effectiveSlotIds,
                 signatureName: signatureName.trim(),
                 agreed: true as const,
               },
@@ -826,8 +878,13 @@ export function SignupForm({
             )}
             {/* Align identity labels with the email help trigger's mobile touch target. */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 [&_.label]:min-h-11 [&_.label]:content-center lg:[&_.label]:min-h-0">
-              {!isSignedInReady && (
-                <div className="sm:col-span-2">
+              <div className="sm:col-span-2">
+                {isSignedInReady ? (
+                  <SignedInPrefilledNameFields
+                    accountType="STUDENT"
+                    account={signedInAccount}
+                  />
+                ) : (
                   <PersonNameFields
                     onPolicyAvailabilityChange={observeNamePolicy}
                     accountType="STUDENT"
@@ -835,8 +892,8 @@ export function SignupForm({
                     onChange={setNames}
                     showValidation={attempted}
                   />
-                </div>
-              )}
+                )}
+              </div>
               {fields.gradeLevel !== "hidden" && (
                 <label className="space-y-1">
                   <span className="label">
@@ -863,19 +920,18 @@ export function SignupForm({
                   </FieldError>
                 </label>
               )}
-              {!isSignedInReady && (
-                <SignupEmailField
-                  value={email}
-                  onChange={setEmail}
-                  disabled={readOnly}
-                  invalid={attempted && emailInvalid}
-                  errorMessage={
-                    attempted && emailInvalid
-                      ? validationText("enterValidEmail")
-                      : undefined
-                  }
-                />
-              )}
+              <SignupEmailField
+                value={isSignedInReady ? signedInAccount.email : email}
+                onChange={setEmail}
+                disabled={readOnly}
+                readOnly={isSignedInReady}
+                invalid={!isSignedInReady && attempted && emailInvalid}
+                errorMessage={
+                  !isSignedInReady && attempted && emailInvalid
+                    ? validationText("enterValidEmail")
+                    : undefined
+                }
+              />
               {fields.phone !== "hidden" && (
                 <label className="space-y-1">
                   <span className="label">
@@ -890,7 +946,10 @@ export function SignupForm({
                       attempted && phoneInvalid ? "signup-phone-error" : undefined
                     }
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
+                    onChange={(e) => {
+                      setPhoneTouched(true);
+                      setPhone(e.target.value);
+                    }}
                   />
                   <FieldError id="signup-phone-error">
                     {attempted && phoneInvalid
@@ -911,7 +970,10 @@ export function SignupForm({
                 <input
                   className="input min-h-11 lg:min-h-10"
                   value={preferredContact}
-                  onChange={(e) => setPreferredContact(e.target.value)}
+                  onChange={(e) => {
+                    setPreferredContactTouched(true);
+                    setPreferredContact(e.target.value);
+                  }}
                   placeholder={t("public.signup.placeholders.preferredContact")}
                   required={fields.preferredContact === "required"}
                   aria-invalid={
@@ -1027,55 +1089,118 @@ export function SignupForm({
               {slots.length === 0 ? (
                 <p className="muted mt-1">{t("public.signup.noSlots")}</p>
               ) : (
-                <div
-                  data-invalid={
-                    attempted && availabilityInvalid ? "true" : undefined
-                  }
-                  className={`mt-2 space-y-3 ${
-                    attempted && availabilityInvalid
-                      ? "field-group-invalid"
-                      : "field-group-surface"
-                  }`}
-                >
-                  {slotsByDay.map(([day, daySlots]) => (
-                    <div key={day}>
-                      <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-                        {formatWeekday(day, locale)}
-                      </p>
-                      <div className="mt-1 flex flex-wrap gap-2">
-                        {daySlots.map((s) => {
-                          const checked = slotIds.includes(s.id);
-                          return (
-                            <label
-                              key={s.id}
-                              className={`focus-within:ring-accent-500 inline-flex min-h-11 cursor-pointer items-center rounded-md border px-3 py-1.5 text-sm transition focus-within:ring-2 ${
-                                checked
-                                  ? "border-accent-500 bg-accent-50 text-accent-700"
-                                  : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-                              }`}
-                            >
-                              <input
-                                type="checkbox"
-                                className="sr-only"
-                                checked={checked}
-                                onChange={() => toggleSlot(s.id)}
-                              />
-                              {s.label}{" "}
-                              <span className="text-slate-600">
-                                ({minToHm(s.startMin)}–{minToHm(s.endMin)})
-                              </span>
-                            </label>
-                          );
-                        })}
+                <>
+                  {hasAccountAvailability && (
+                    <div className="space-y-2">
+                      <div
+                        role="group"
+                        aria-label={t(
+                          "public.signedInSignup.availabilityChoiceLabel",
+                        )}
+                        className="flex flex-wrap gap-2"
+                      >
+                        <ChoiceButton
+                          selected={useAccountAvailability}
+                          onClick={() => setAvailabilityMode("account")}
+                        >
+                          {t("public.signedInSignup.useAccountAvailability")}
+                        </ChoiceButton>
+                        <ChoiceButton
+                          selected={!useAccountAvailability}
+                          onClick={() => {
+                            if (!slotDraftTouched && slotIds.length === 0) {
+                              setSlotIds(accountSlotIds);
+                            }
+                            setAvailabilityMode("custom");
+                          }}
+                        >
+                          {t("public.signedInSignup.chooseDifferentTimes")}
+                        </ChoiceButton>
                       </div>
+                      <p className="muted text-xs">
+                        {t(
+                          useAccountAvailability
+                            ? "public.signedInSignup.useAccountAvailabilityHelp"
+                            : "public.signedInSignup.chooseDifferentTimesHelp",
+                        )}
+                      </p>
                     </div>
-                  ))}
-                  <FieldError>
-                    {attempted && availabilityInvalid
-                      ? validationText("selectAtLeastOneSlot")
-                      : null}
-                  </FieldError>
-                </div>
+                  )}
+                  {useAccountAvailability ? (
+                    <div className="field-group-surface mt-2 space-y-3">
+                      {accountSlotsByDay.map(([day, daySlots]) => (
+                        <div key={day}>
+                          <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                            {formatWeekday(day, locale)}
+                          </p>
+                          <div className="mt-1 flex flex-wrap gap-2">
+                            {daySlots.map((s) => (
+                              <span
+                                key={s.id}
+                                className="border-accent-500 bg-accent-50 text-accent-800 inline-flex min-h-10 items-center rounded-md border px-3 py-1.5 text-sm font-medium"
+                              >
+                                {s.label}{" "}
+                                <span className="ml-1 text-current opacity-90">
+                                  ({minToHm(s.startMin)}–{minToHm(s.endMin)})
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div
+                      data-invalid={
+                        attempted && availabilityInvalid ? "true" : undefined
+                      }
+                      className={`mt-2 space-y-3 ${
+                        attempted && availabilityInvalid
+                          ? "field-group-invalid"
+                          : "field-group-surface"
+                      }`}
+                    >
+                      {slotsByDay.map(([day, daySlots]) => (
+                        <div key={day}>
+                          <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
+                            {formatWeekday(day, locale)}
+                          </p>
+                          <div className="mt-1 flex flex-wrap gap-2">
+                            {daySlots.map((s) => {
+                              const checked = slotIds.includes(s.id);
+                              return (
+                                <label
+                                  key={s.id}
+                                  className={`focus-within:ring-accent-500 inline-flex min-h-11 cursor-pointer items-center rounded-md border px-3 py-1.5 text-sm transition focus-within:ring-2 ${
+                                    checked
+                                      ? "border-accent-500 bg-accent-50 text-accent-700"
+                                      : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="sr-only"
+                                    checked={checked}
+                                    onChange={() => toggleSlot(s.id)}
+                                  />
+                                  {s.label}{" "}
+                                  <span className="text-slate-600">
+                                    ({minToHm(s.startMin)}–{minToHm(s.endMin)})
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                      <FieldError>
+                        {attempted && availabilityInvalid
+                          ? validationText("selectAtLeastOneSlot")
+                          : null}
+                      </FieldError>
+                    </div>
+                  )}
+                </>
               )}
             </fieldset>
           )}

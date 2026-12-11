@@ -3083,7 +3083,7 @@
       }
     },
     "signedInSignup": {
-      "usingAccount": "{name}({email}) 계정으로 로그인되어 있습니다. 인증된 계정 이메일이 자동으로 사용됩니다.",
+      "usingAccount": "{name}({email}) 계정으로 로그인되어 있습니다. 계정의 이름과 인증된 이메일이 아래에 미리 입력되어 있습니다.",
       "switchAccount": "로그아웃하고 다른 계정 사용",
       "switchAccountViewer": "로그아웃하고 뷰어 계정 등록",
       "signingOut": "로그아웃 중…",
@@ -3115,7 +3115,12 @@
       "tuteeSubmit": "신청서 제출",
       "crewSubmit": "크루 지원서 제출",
       "crewIntro": "크루 멤버는 교실을 순찰하며 인원을 기록해 출석을 확인합니다. 로그인된 계정으로 바로 지원하고 여기에서 상태를 확인하세요.",
-      "viewerIntro": "교직원, 학부모, 대학 관계자 및 방문객을 위한 읽기 전용 개요입니다."
+      "viewerIntro": "교직원, 학부모, 대학 관계자 및 방문객을 위한 읽기 전용 개요입니다.",
+      "availabilityChoiceLabel": "가능 시간 선택 방식",
+      "useAccountAvailability": "계정에 저장된 가능 시간 사용",
+      "chooseDifferentTimes": "다른 시간 선택",
+      "useAccountAvailabilityHelp": "계정에 저장된 가능 시간을 사용합니다. 일정이 바뀌었다면 다른 시간을 선택하세요.",
+      "chooseDifferentTimesHelp": "이번 튜터링 신청에 맞는 시간대를 선택하세요."
     }
   },
   "components": {
@@ -5321,7 +5326,22 @@
     "supportHelp": "징계 카드 및 이의 제기를 확인하거나 메시지를 열어 운영진에게 비공개로 문의하세요.",
     "accountHelp": "공유 계정 프로필과 로그인 정보를 관리하세요.",
     "needHelp": "도움말 보기",
-    "scheduleEmpty": "아직 배정된 튜터링 수업이 없습니다. 요청 탭에서 진행 상황을 확인하거나 신청 양식으로 시작하세요."
+    "scheduleEmpty": "아직 배정된 튜터링 수업이 없습니다. 요청 탭에서 진행 상황을 확인하거나 신청 양식으로 시작하세요.",
+    "availability": {
+      "title": "나의 가능 시간",
+      "edit": "가능 시간 수정",
+      "help": "튜터링에 참여할 수 있는 시간대를 선택하세요. 가능 시간을 업데이트하면 튜터와 운영진에게 알림이 가며 기존 배정은 유지됩니다.",
+      "cardHelp": "튜터링 가능 시간대를 업데이트하세요. 예정된 세션은 튜터와 조율해 주세요. 가능 시간을 변경해도 기존 배정은 유지됩니다.",
+      "scheduleHelp": "현재 진행 중인 신청의 가능 시간입니다. 업데이트해도 기존 세션은 변경되지 않습니다.",
+      "loading": "가능 시간을 불러오는 중…",
+      "empty": "아직 설정된 시간대가 없습니다.",
+      "noneSelected": "아직 선택된 가능 시간이 없습니다.",
+      "selectAtLeastOne": "활성화된 시간대를 하나 이상 선택하세요.",
+      "save": "가능 시간 저장",
+      "saving": "저장 중…",
+      "saved": "가능 시간이 저장되었습니다.",
+      "refreshFailed": "가능 시간은 저장되었지만 새로고침에 실패했습니다. 다시 시도해 최신 시간대를 확인하세요."
+    }
   },
   "accountProfile": {
     "sectionSaved": "저장되었습니다. 이 섹션은 자동으로 새로고침되며 다른 초안은 유지됩니다.",

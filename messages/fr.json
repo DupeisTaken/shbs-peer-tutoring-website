@@ -3083,7 +3083,7 @@
       }
     },
     "signedInSignup": {
-      "usingAccount": "Connecté en tant que {name} ({email}). L’adresse e-mail vérifiée de votre compte sera utilisée automatiquement.",
+      "usingAccount": "Connecté en tant que {name} ({email}). Le nom et l’adresse e-mail vérifiée de votre compte sont préremplis ci-dessous.",
       "switchAccount": "Se déconnecter pour utiliser un autre compte",
       "switchAccountViewer": "Se déconnecter pour créer un compte observateur",
       "signingOut": "Déconnexion…",
@@ -3115,7 +3115,12 @@
       "tuteeSubmit": "Envoyer la demande de tutorat",
       "crewSubmit": "Envoyer la candidature Crew",
       "crewIntro": "Les membres de l’équipe Crew visitent les salles et relèvent les présences. Postulez directement avec votre compte connecté et suivez votre statut ici.",
-      "viewerIntro": "Vue en lecture seule pour le personnel scolaire, les parents, le personnel universitaire et les invités."
+      "viewerIntro": "Vue en lecture seule pour le personnel scolaire, les parents, le personnel universitaire et les invités.",
+      "availabilityChoiceLabel": "Source des disponibilités horaires",
+      "useAccountAvailability": "Utiliser les disponibilités enregistrées du compte",
+      "chooseDifferentTimes": "Choisir d’autres créneaux",
+      "useAccountAvailabilityHelp": "Les créneaux enregistrés sur votre compte sont utilisés. Choisissez d’autres créneaux si votre emploi du temps a changé.",
+      "chooseDifferentTimesHelp": "Sélectionnez les créneaux qui conviennent pour cette demande de tutorat."
     }
   },
   "components": {
@@ -5321,7 +5326,22 @@
     "supportHelp": "Consultez les avertissements disciplinaires et recours, ou ouvrez Messages pour contacter l'équipe en privé.",
     "accountHelp": "Gérez votre profil de compte partagé et vos informations de connexion.",
     "needHelp": "Obtenir de l'aide",
-    "scheduleEmpty": "Aucune séance de tutorat n'est encore attribuée. Suivez votre demande dans Demandes ou utilisez le formulaire pour commencer."
+    "scheduleEmpty": "Aucune séance de tutorat n'est encore attribuée. Suivez votre demande dans Demandes ou utilisez le formulaire pour commencer.",
+    "availability": {
+      "title": "Mes disponibilités horaires",
+      "edit": "Modifier les disponibilités",
+      "help": "Choisissez les créneaux pendant lesquels vous êtes disponible pour le tutorat. La mise à jour informe votre tuteur et les coordinateurs sans modifier les attributions existantes.",
+      "cardHelp": "Mettez à jour vos créneaux disponibles. Coordonnez les séances prévues avec votre tuteur ; modifier vos disponibilités conserve les attributions existantes.",
+      "scheduleHelp": "Vos créneaux disponibles pour votre demande ouverte en cours. Les séances déjà programmées restent inchangées.",
+      "loading": "Chargement des disponibilités…",
+      "empty": "Aucun créneau horaire n’est encore configuré.",
+      "noneSelected": "Aucun créneau disponible sélectionné pour le moment.",
+      "selectAtLeastOne": "Choisissez au moins un créneau horaire actif.",
+      "save": "Enregistrer les disponibilités",
+      "saving": "Enregistrement…",
+      "saved": "Disponibilités enregistrées.",
+      "refreshFailed": "Les disponibilités ont été enregistrées, mais l’actualisation a échoué. Réessayez pour afficher les derniers créneaux."
+    }
   },
   "accountProfile": {
     "sectionSaved": "Enregistré. Cette section s'actualise automatiquement ; vos autres brouillons sont conservés.",

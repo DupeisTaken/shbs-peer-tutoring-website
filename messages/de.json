@@ -3083,7 +3083,7 @@
       }
     },
     "signedInSignup": {
-      "usingAccount": "Angemeldet als {name} ({email}). Ihre verifizierte Kontoadresse wird automatisch verwendet.",
+      "usingAccount": "Angemeldet als {name} ({email}). Ihr Kontoname und Ihre bestätigte E-Mail-Adresse sind unten vorausgefüllt.",
       "switchAccount": "Abmelden, um ein anderes Konto zu nutzen",
       "switchAccountViewer": "Abmelden, um ein Beobachterkonto zu erstellen",
       "signingOut": "Abmeldung läuft…",
@@ -3115,7 +3115,12 @@
       "tuteeSubmit": "Nachhilfeanfrage absenden",
       "crewSubmit": "Crew-Bewerbung absenden",
       "crewIntro": "Crew-Mitglieder besuchen Räume und erfassen Teilnehmerzahlen zur Anwesenheitsprüfung. Bewerben Sie sich direkt mit Ihrem angemeldeten Konto.",
-      "viewerIntro": "Schreibgeschützte Übersicht für Lehrkräfte, Eltern, Hochschulpersonal und Gäste."
+      "viewerIntro": "Schreibgeschützte Übersicht für Lehrkräfte, Eltern, Hochschulpersonal und Gäste.",
+      "availabilityChoiceLabel": "Quelle für die zeitliche Verfügbarkeit",
+      "useAccountAvailability": "Gespeicherte Kontoverfügbarkeit verwenden",
+      "chooseDifferentTimes": "Andere Zeiten wählen",
+      "useAccountAvailabilityHelp": "Es werden die in Ihrem Konto gespeicherten Zeiten verwendet. Wählen Sie andere Zeiten, falls sich Ihr Zeitplan geändert hat.",
+      "chooseDifferentTimesHelp": "Wählen Sie die Zeitfenster aus, die für diese Nachhilfeanfrage passen."
     }
   },
   "components": {
@@ -5321,7 +5326,22 @@
     "supportHelp": "Disziplinarkarten und Einsprüche prüfen oder Nachrichten öffnen, um das Team privat zu kontaktieren.",
     "accountHelp": "Gemeinsames Kontoprofil und Anmeldedaten verwalten.",
     "needHelp": "Hilfe erhalten",
-    "scheduleEmpty": "Es sind noch keine Nachhilfesitzungen zugewiesen. Verfolgen Sie Ihre Anfrage unter Anfragen oder nutzen Sie das Anfrageformular."
+    "scheduleEmpty": "Es sind noch keine Nachhilfesitzungen zugewiesen. Verfolgen Sie Ihre Anfrage unter Anfragen oder nutzen Sie das Anfrageformular.",
+    "availability": {
+      "title": "Meine zeitliche Verfügbarkeit",
+      "edit": "Verfügbarkeit bearbeiten",
+      "help": "Wählen Sie die Zeitfenster aus, in denen Sie für Nachhilfe verfügbar sind. Änderungen benachrichtigen Ihre Lehrkraft und Koordination, ohne bestehende Zuordnungen zu ändern.",
+      "cardHelp": "Aktualisieren Sie Ihre verfügbaren Zeitfenster. Stimmen Sie geplante Termine mit Ihrer Lehrkraft ab; bestehende Zuordnungen bleiben unverändert.",
+      "scheduleHelp": "Ihre verfügbaren Zeiten für Ihre aktuelle offene Anfrage. Bestehende Termine bleiben unverändert.",
+      "loading": "Verfügbarkeit wird geladen…",
+      "empty": "Es sind noch keine Zeitfenster eingerichtet.",
+      "noneSelected": "Noch keine verfügbaren Zeitfenster ausgewählt.",
+      "selectAtLeastOne": "Wählen Sie mindestens ein aktives Zeitfenster aus.",
+      "save": "Verfügbarkeit speichern",
+      "saving": "Wird gespeichert…",
+      "saved": "Verfügbarkeit gespeichert.",
+      "refreshFailed": "Die Verfügbarkeit wurde gespeichert, aber das Aktualisieren ist fehlgeschlagen. Versuchen Sie es erneut."
+    }
   },
   "accountProfile": {
     "sectionSaved": "Gespeichert. Dieser Abschnitt wird automatisch aktualisiert; Ihre übrigen Entwürfe bleiben erhalten.",

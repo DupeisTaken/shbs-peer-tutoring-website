@@ -25,6 +25,7 @@ import {
 } from "~/app/_components/session-view-state";
 import { ParticipantName } from "~/app/_components/participant-name";
 import { StudentSignupEditor } from "~/app/_components/student-signup-editor";
+import { TuteeAvailabilityDialog } from "./tutee-availability-editor";
 import { getSessionReadReceipts } from "~/lib/session-read-receipts";
 import { studentAbortReasonHash } from "~/lib/student-abort-intent";
 import { useStudentSignupRestriction } from "./signup-restriction";
@@ -321,6 +322,8 @@ function useCurrentRequests({
   const format = useFormatter();
   const t = useTranslations("workflow");
   const [editing, setEditing] = useState<Request | null>(null);
+  const [editingAvailability, setEditingAvailability] =
+    useState<Request | null>(null);
   const [action, setAction] = useState<RequestAction | null>(null);
   const [reason, setReason] = useState("");
   const [working, setWorking] = useState(false);
@@ -417,8 +420,9 @@ function useCurrentRequests({
   });
   // Reconcile denial before committing private children. An in-flight action
   // keeps its captured source/admission and accepted receipt in this owner.
-  if (concealed && (editing || action)) {
+  if (concealed && (editing || editingAvailability || action)) {
     setEditing(null);
+    setEditingAvailability(null);
     setAction(null);
   }
   if (readVerified && !readBlocked && !concealed) {
@@ -762,6 +766,7 @@ function useCurrentRequests({
           onEdit={() => {
             if (
               editing ||
+              editingAvailability ||
               action ||
               admitted.current ||
               busy ||
@@ -771,9 +776,23 @@ function useCurrentRequests({
               return;
             setEditing(row);
           }}
+          onEditAvailability={() => {
+            if (
+              editing ||
+              editingAvailability ||
+              action ||
+              admitted.current ||
+              busy ||
+              readBlocked ||
+              (unconfirmed.has(row.id) && !unconfirmed.get(row.id)?.notAccepted)
+            )
+              return;
+            setEditingAvailability(row);
+          }}
           onAction={(kind) => {
             if (
               editing ||
+              editingAvailability ||
               action ||
               admitted.current ||
               busy ||
@@ -795,6 +814,16 @@ function useCurrentRequests({
           requestId={editing.id}
           requestContext={context(editing)}
           onClose={() => setEditing(null)}
+        />
+      )}
+      {editingAvailability && (
+        <TuteeAvailabilityDialog
+          key={editingAvailability.id}
+          requestId={editingAvailability.id}
+          requestContext={context(editingAvailability)}
+          initialSlotIds={editingAvailability.slots.map((slot) => slot.id)}
+          currentVersion={editingAvailability.currentVersion}
+          onClose={() => setEditingAvailability(null)}
         />
       )}
       {action && (
@@ -846,6 +875,7 @@ function CurrentRequest({
   readBlocked,
   actionAccepted,
   onEdit,
+  onEditAvailability,
   onAction,
 }: {
   row: Request;
@@ -855,12 +885,14 @@ function CurrentRequest({
   readBlocked: boolean;
   actionAccepted: boolean;
   onEdit: () => void;
+  onEditAvailability: () => void;
   onAction: (kind: "RECALL" | "ABORT") => void;
 }) {
   const format = useFormatter();
   const locale = useLocale();
   const t = useTranslations("workflow");
   const signupEditing = useTranslations("signupEditing");
+  const tuteeAvailability = useTranslations("tuteePortal.availability");
   const appeals = useTranslations("signupAppeal");
   const scheduling = useTranslations("scheduling");
   const headingId = useId();
@@ -876,9 +908,23 @@ function CurrentRequest({
       aria-describedby={submissionId}
     >
       <div className="card space-y-4 p-6">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="badge-green">{t("verified")}</span>
-          {row.editedAt && <span className="badge-slate">{t("edited")}</span>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="badge-green">{t("verified")}</span>
+            {row.editedAt && <span className="badge-slate">{t("edited")}</span>}
+          </div>
+          <Button
+            variant="secondary"
+            size="compact"
+            disabled={readBlocked}
+            aria-label={
+              multiple ? `${signupEditing("edit")} · ${context}` : undefined
+            }
+            aria-describedby={`${headingId} ${submissionId}`}
+            onClick={onEdit}
+          >
+            {signupEditing("edit")}
+          </Button>
         </div>
         <h3 id={headingId} tabIndex={-1} className="text-lg font-semibold">
           {row.subjects.map((s) => s.name).join(" · ")}
@@ -951,15 +997,15 @@ function CurrentRequest({
             size="compact"
             disabled={readBlocked}
             aria-label={
-              multiple ? `${signupEditing("edit")} · ${context}` : undefined
+              multiple ? `${tuteeAvailability("edit")} · ${context}` : undefined
             }
             aria-describedby={`${headingId} ${submissionId}`}
-            onClick={onEdit}
+            onClick={onEditAvailability}
           >
-            {signupEditing("edit")}
+            {tuteeAvailability("edit")}
           </Button>
         </div>
-        <p className="muted text-sm">{signupEditing("availabilityHelp")}</p>
+        <p className="muted text-sm">{tuteeAvailability("cardHelp")}</p>
         <ul className="grid gap-2 text-sm sm:grid-cols-2">
           {row.slots.map((slot) => (
             <li key={slot.id}>

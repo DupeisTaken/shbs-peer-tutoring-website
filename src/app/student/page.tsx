@@ -13,6 +13,7 @@ import { LegacyContinuation } from "./legacy-continuation";
 import { TuteeNavigation } from "./navigation";
 import { StudentWorkspace } from "./student-workspace";
 import { TuteeOverview } from "./tutee-overview";
+import { TuteeScheduleAvailability } from "./tutee-availability-editor";
 import { resolveTuteeView } from "./views";
 import { db } from "~/server/db";
 import { getActivePeriodOrNull } from "~/server/period";
@@ -190,6 +191,7 @@ export default async function StudentPage({
         {(view === "schedule" || view === "attendance" || view === "support") && (
           <StudentPortal key={view} view={view} viewScope={viewScope} />
         )}
+        {view === "schedule" && <TuteeScheduleAvailability />}
       </div>
     </StudentSignupRestrictionProvider>
   );

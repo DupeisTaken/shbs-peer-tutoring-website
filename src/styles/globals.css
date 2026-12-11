@@ -295,6 +295,10 @@
   .textarea {
     @apply focus:border-accent-500 focus:ring-accent-500 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm shadow-sm transition-[border-color,box-shadow] placeholder:text-slate-500 focus:ring-1 focus:outline-hidden lg:min-h-0;
   }
+  .input:read-only:not(:disabled),
+  .textarea:read-only:not(:disabled) {
+    @apply cursor-default bg-slate-50 text-slate-700;
+  }
   /* Context sizes shared by the gallery and product — declared after `.input` / `.select` /
      `.textarea` and button variants so `.control-compact` wins without per-caller overrides. */
   .control-standard {
