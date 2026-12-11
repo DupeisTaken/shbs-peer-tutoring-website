@@ -81,6 +81,10 @@ it("releases real timed admission after repeated identical failures while retain
   const confirm = await screen.findByRole("button", {
     name: en.workflow.confirm,
   });
+  expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Staff override release reason" },
+  });
   for (let count = 1; count <= 3; count++) {
     await waitFor(() =>
       expect((confirm as HTMLButtonElement).disabled).toBe(false),
@@ -92,6 +96,7 @@ it("releases real timed admission after repeated identical failures while retain
       pairingId: "pairing",
       expectedVersion: 2,
       signedTicket: "same-ticket",
+      reason: "Staff override release reason",
     });
     expect(state.write.mock.calls[count - 1]?.[0]).toEqual(
       state.write.mock.calls[0]?.[0],
@@ -123,6 +128,9 @@ it("closes an accepted timed write and recovers failed synchronization through r
   fireEvent.click(screen.getByRole("button", { name: /Release assignment/ }));
   const confirm = await screen.findByRole("button", {
     name: en.workflow.confirm,
+  });
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Staff override release reason" },
   });
   await waitFor(() =>
     expect((confirm as HTMLButtonElement).disabled).toBe(false),

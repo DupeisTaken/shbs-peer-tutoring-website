@@ -22,6 +22,16 @@ import en from "../../../messages/en.json";
 import { AccountProfileEditor } from "./account-profile-editor";
 import { TutorProfileEditor } from "./tutor-profile-editor";
 import { TuteeEditor } from "./tutee-editor";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+
+let perfNow = 1_000;
+let perfNowSpy: { mockRestore: () => void } | undefined;
+const advanceReviewDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 type Request = {
   path: string;
@@ -260,6 +270,8 @@ vi.mock("~/trpc/react", async () => {
 
 let client: QueryClient;
 beforeEach(() => {
+  perfNow = 1_000;
+  perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   transport.requests = [];
   transport.commits = [];
   transport.version = 7;
@@ -291,6 +303,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   client.clear();
+  perfNowSpy?.mockRestore();
 });
 
 const row = {
@@ -389,6 +402,12 @@ async function operation(kind: Kind, which: Operation, prefix: string) {
     fireEvent.change(field, {
       target: { value: `${prefix.toLowerCase()}username` },
     });
+    fireEvent.change(
+      within(action).getByRole("textbox", {
+        name: new RegExp(`^${en.actionReview.reasonLabel}`),
+      }),
+      { target: { value: `${prefix} username reason` } },
+    );
   } else if (which === "academic") {
     const section = screen
       .getByRole("heading", { name: en.academics.title })
@@ -396,7 +415,9 @@ async function operation(kind: Kind, which: Operation, prefix: string) {
     fireEvent.click(
       await within(section).findByRole("button", { name: en.academics.review }),
     );
-    field = within(section).getByRole("textbox", { name: en.academics.reason });
+    field = within(section).getByRole("textbox", {
+      name: new RegExp(`^${en.academics.reason}`),
+    });
     action = field.closest("form")!;
     path = "admin.updateAccountAcademics";
     fireEvent.change(field, { target: { value: `${prefix} academic reason` } });
@@ -427,6 +448,7 @@ async function operation(kind: Kind, which: Operation, prefix: string) {
     fireEvent.click(
       within(section).getByRole("button", { name: en.schoolDeparture.review }),
     );
+    advanceReviewDelay();
     action = within(screen.getAllByRole("dialog").at(-1)!).getByRole("button", {
       name: en.schoolDeparture.confirm,
     });

@@ -1,14 +1,16 @@
 /** @vitest-environment jsdom */
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
   cleanup,
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../messages/en.json";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { PatrolCorrections } from "./patrol-corrections";
 
 const { mutate, row, state } = vi.hoisted(() => ({
@@ -84,12 +86,47 @@ vi.mock("~/trpc/react", () => ({
     },
   },
 }));
+let clockNow = 0;
+
+function acknowledgePatrolRisk() {
+  const gate = screen.getByRole("dialog");
+  fireEvent.click(within(gate).getByRole("checkbox"));
+  fireEvent.click(
+    within(gate).getByRole("button", {
+      name: messages.admin.creationRisk.continue,
+    }),
+  );
+}
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
+beforeEach(() => {
+  clockNow = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clockNow);
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    },
+  });
+});
+
 afterEach(() => {
   cleanup();
   state.loaded = true;
   state.count = 1;
   state.error = null;
   vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 it.each([
@@ -131,8 +168,10 @@ it("labels a stored repeated-hour instant correctly and updates the offset when 
   const details = container.querySelector("details")!;
   details.open = true;
   fireEvent(details, new Event("toggle"));
+  acknowledgePatrolRisk();
   const input = screen.getByLabelText<HTMLInputElement>(/EST \(GMT-05:00\)/);
   expect(input.value).toBe("2026-11-01T01:30");
+  finishReviewDelay();
   await act(async () => {
     fireEvent.submit(container.querySelector("form")!);
   });
@@ -147,10 +186,12 @@ it("labels a stored repeated-hour instant correctly and updates the offset when 
   );
   details.open = true;
   fireEvent(details, new Event("toggle"));
+  acknowledgePatrolRisk();
   const reloadedInput =
     screen.getByLabelText<HTMLInputElement>(/EST \(GMT-05:00\)/);
   fireEvent.change(reloadedInput, { target: { value: "2026-07-15T09:00" } });
   expect(screen.getByLabelText(/EDT \(GMT-04:00\)/)).toBe(reloadedInput);
+  finishReviewDelay();
   await act(async () => {
     fireEvent.submit(container.querySelector("form")!);
   });

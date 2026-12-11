@@ -19,6 +19,7 @@ import TuteeRequestsPage from "../(admin)/admin/tutee-requests/page";
 import ReportsPage from "../(admin)/admin/history/page";
 import { StudentWithdrawals } from "../(admin)/admin/tutee-requests/student-withdrawals";
 import { ReadOnlyProvider } from "./read-only";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
 
 const remote = vi.hoisted(() => ({
@@ -382,45 +383,65 @@ for (const item of cases) {
 }
 
 it("discipline keeps the review draft and original version while Retry refreshes the list", async () => {
-  mount(<CardsPage />);
-  await screen.findAllByText("Private Student");
-  fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
-  const dialog = screen.getByRole("dialog");
-  const note = within(dialog).getByRole<HTMLInputElement>("textbox");
-  fireEvent.change(note, { target: { value: "Unsubmitted review" } });
-  remote.cards.mockRejectedValue(new Error("Offline"));
-  await refresh("disciplinaryCards");
-  await within(dialog).findByText(text("refreshFailed", en.admin.cards.title));
-  expect(note.value).toBe("Unsubmitted review");
-  expect(
-    within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: en.admin.cards.valid,
-    }).disabled,
-  ).toBe(true);
-  remote.cards.mockResolvedValue([
-    { ...card, updatedAt: new Date("2026-09-02") },
-  ]);
-  fireEvent.click(
-    within(dialog).getByRole("button", {
-      name: text("retry", en.admin.cards.title),
-    }),
-  );
-  await waitFor(() =>
+  let clockNow = 0;
+  const nowSpy = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => clockNow);
+  try {
+    mount(<CardsPage />);
+    await screen.findAllByText("Private Student");
+    fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
+    const dialog = screen.getByRole("dialog");
+    const note = within(dialog).getByRole<HTMLInputElement>("textbox");
+    fireEvent.change(note, { target: { value: "Unsubmitted review" } });
+    remote.cards.mockRejectedValue(new Error("Offline"));
+    await refresh("disciplinaryCards");
+    await within(dialog).findByText(text("refreshFailed", en.admin.cards.title));
+    expect(note.value).toBe("Unsubmitted review");
     expect(
-      within(dialog).queryByText(text("refreshFailed", en.admin.cards.title)),
-    ).toBeNull(),
-  );
-  expect(screen.getByRole("dialog")).toBe(dialog);
-  expect(note.value).toBe("Unsubmitted review");
-  fireEvent.click(
-    within(dialog).getByRole("button", { name: en.admin.cards.valid }),
-  );
-  expect(remote.write).toHaveBeenCalledWith({
-    id: "card",
-    reviewStatus: "VALID",
-    reviewNote: "Unsubmitted review",
-    expectedUpdatedAt: version,
-  });
+      within(dialog).getByRole<HTMLButtonElement>("button", {
+        name: en.admin.cards.valid,
+      }).disabled,
+    ).toBe(true);
+    remote.cards.mockResolvedValue([
+      { ...card, updatedAt: new Date("2026-09-02") },
+    ]);
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: text("retry", en.admin.cards.title),
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        within(dialog).queryByText(text("refreshFailed", en.admin.cards.title)),
+      ).toBeNull(),
+    );
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(note.value).toBe("Unsubmitted review");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: en.admin.cards.valid }),
+    );
+    const confirmDialog = screen.getByRole("dialog", {
+      name: en.admin.interventions.confirmCardDecisionTitle,
+    });
+    clockNow += INTERVENTION_REVIEW_DELAY_MS;
+    fireEvent.focus(window);
+    await act(async () => {
+      fireEvent.click(
+        within(confirmDialog).getByRole("button", {
+          name: en.admin.cards.valid,
+        }),
+      );
+    });
+    expect(remote.write).toHaveBeenCalledWith({
+      id: "card",
+      reviewStatus: "VALID",
+      reviewNote: "Unsubmitted review",
+      expectedUpdatedAt: version,
+    });
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
 
 it("tutor decisions are disabled while cached eligibility cannot be refreshed", async () => {

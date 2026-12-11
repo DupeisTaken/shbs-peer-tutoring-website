@@ -390,7 +390,9 @@ function AuditLog() {
         <div>
           <h1 className="page-title">{t("admin.audit.title")}</h1>
           <p className="muted mt-1">{t("auditFilters.subtitle")}</p>
-          <p className="muted mt-2 text-sm">{t("approvals.reversalHelp")}</p>
+          <p className="muted mt-2 text-sm">
+            {t("admin.interventions.staffAuditReadOnly")}
+          </p>
         </div>
         <StatePanel
           kind="denied"
@@ -414,7 +416,9 @@ function AuditLog() {
       <div>
         <h1 className="page-title">{t("admin.audit.title")}</h1>
         <p className="muted mt-1">{t("auditFilters.subtitle")}</p>
-        <p className="muted mt-2 text-sm">{t("approvals.reversalHelp")}</p>
+        <p className="muted mt-2 text-sm">
+          {t("admin.interventions.staffAuditReadOnly")}
+        </p>
       </div>
       <AuditFilters
         appliedView={view}

@@ -8,7 +8,7 @@ Screenshot source: `8540496ad9f7c9e64c436270e5e466724c58bb81`. Help screenshots 
 
 This GitHub training copy includes role-specific instructions. Signing in and current program permissions are still required to use the corresponding website features. All examples are synthetic.
 
-- [Revise signup answers and release assignments](#revise-signup-answers-and-release-assignments)
+- [Override signup answers or release assignments (last resort)](#override-signup-answers-or-release-assignments-last-resort)
 - [Prepare the first school-hours report](#prepare-the-first-school-hours-report)
 - [Issue and correct a school-hours report](#issue-and-correct-a-school-hours-report)
 - [Manage account access and setup](#manage-account-access-and-setup)
@@ -23,35 +23,35 @@ This GitHub training copy includes role-specific instructions. Signing in and cu
 - [Decide an additional qualification request](#decide-an-additional-qualification-request)
 - [Review translations and language visibility](#review-translations-and-language-visibility)
 
-## Revise signup answers and release assignments
+## Override signup answers or release assignments (last resort)
 
-Review changed subject choices and their explicit assignment consequences.
+Last-resort Admin/Head override for extraordinary signup-answer corrections or assignment releases when ordinary participant and review workflows cannot resolve the case.
 
 Open: `/admin/requests`
 
 ### Before you start
 
-- Admin or Head access and the exact current student request. Review the original submission before editing.
+- Admin or Head access (Coordinators can only propose via Management Actions) and confirmation that ordinary pathways—student self-edits of unassigned details/choices, tutor schedule-conflict review, or reviewed withdrawal workflows—cannot resolve the situation. Review the original submission before editing.
 
 ### Walkthrough
 
-1. **Read original and current answers** Open the student's request and choose Edit signup answers. Compare the current answers with the retained original signature and policy revision. Confirm the subject and period you intend to change.
+1. **Confirm ordinary paths cannot resolve it** Check first whether the student can self-edit details, availability or unassigned choices on /student, whether a tutor schedule-conflict review or reviewed withdrawal applies, or whether targeted Release assignment is enough. Only if an extraordinary override is needed, open the student's request and choose Edit signup answers, then compare current answers with the retained original signature and policy revision.
 
-   Look for: Open the request's answer editor and review affected assigned choices.
+   Look for: Open the request's answer editor only as a last resort and review affected assigned choices.
 
-2. **Edit the intended answers** Update the needed fields in Edit signup answers. Check which subjects are assigned on the request. Owners can edit unassigned choices. A staff change to an assigned choice can release that assignment.
+2. **Edit only the necessary answers** Update only the required fields in Edit signup answers and check which subjects are already assigned. Changing or removing an assigned subject is high-consequence: saving will automatically release that subject's current assignment.
 
-3. **Review releases explicitly** Choose Review signup changes. Check the identified student and the release consequences. Match the affected subjects and assignments to the original request. Cancel returns to the draft.
+3. **Complete the timed consequence review** Choose Review signup changes and wait through the 5-second consequence review. Verify the identified student, changed answers and every assignment that will be released before confirming. Cancel returns to the draft without writing.
 
-4. **Verify the revised request** After saving, check the current choices and assignment status. Reopen the editor to verify the retained signature and policy version. If the list failed to refresh, retry the read.
+4. **Verify the revised request** After saving, verify the updated choices, Edited badge and assignment status. Reopen the editor to confirm the retained signature and policy version. If the list failed to refresh, use read-only Retry refresh rather than re-submitting.
 
 ### What happens next
 
-Only the reviewed answers and assignment releases change; the request's evidence remains readable.
+Only the reviewed answers and affected current assignments change; unrelated assignments, completed lessons, attendance and original evidence remain intact.
 
 ### How it works
 
-Signup-answer changes do not rewrite shared account identity, original policy signatures, completed lessons or attendance. A release must be reviewed as an assignment consequence, not treated as an ordinary profile edit.
+Management Edit signup answers is a last-resort override, not a routine day-to-day tool—following the general rule that all direct Admin/Head interventions outside program settings and manual assignments are a last resort. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.
 
 ### Troubleshooting
 
@@ -153,7 +153,7 @@ Only the explicitly reviewed access or setup action is recorded; historical evid
 
 ### How it works
 
-Management role and participation badges are separate. Granting management rank does not automatically grant Tutor/Crew/Translator participation. Setup complete is a credential predicate, not a guarantee of unsuspended access.
+Direct account interventions—changing access or badges, suspending or restoring logins, and deleting eligible accounts—are last-resort actions reserved for cases that ordinary invitation, application and self-service recovery flows cannot resolve. Management role and participation badges are separate. Granting management rank does not automatically grant Tutor/Crew/Translator participation. Setup complete is a credential predicate, not a guarantee of unsuspended access.
 
 ### Troubleshooting
 

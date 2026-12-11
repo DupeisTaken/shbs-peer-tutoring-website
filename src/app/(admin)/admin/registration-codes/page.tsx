@@ -39,6 +39,7 @@ import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 // Origin is browser-owned, immutable for this document, and absent during SSR.
 const subscribeOrigin = () => () => undefined;
@@ -194,9 +195,8 @@ export default function RegistrationCodesPage() {
   );
   const registerUrl = `${origin}/register`;
 
-  const invalidate = () => utils.admin.registrationCodes.invalidate();
   const issue = api.admin.issueRegistrationCode.useMutation({
-    onSuccess: async (data) => {
+    onSuccess: (data) => {
       setIssued({
         code: data.code,
         kind: data.kind,
@@ -206,7 +206,6 @@ export default function RegistrationCodesPage() {
       });
       setEmail("");
       setLabel("");
-      await invalidate();
     },
   });
   const revoke = api.admin.revokeRegistrationCode.useMutation({
@@ -273,79 +272,116 @@ export default function RegistrationCodesPage() {
       />
 
       {!readOnly && (
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (
-              readBlocked ||
-              !role ||
-              issue.isPending ||
-              !kinds.includes(kind)
-            )
-              return;
-            issue.mutate({
-              email: email.trim() || undefined,
-              label: label.trim() || undefined,
-              kind,
-            });
-          }}
-        >
-          {/* Bound each flex item as well as its content-sized control; otherwise
-              a long draft gives the wrapper an overflowing intrinsic width. */}
-          <div className="max-w-full min-w-0">
-            <label className="label" htmlFor={`${fieldId}-kind`}>
-              {t("admin.registrationCodes.kindField")}
-            </label>
-            <select
-              id={`${fieldId}-kind`}
-              value={kind}
-              onChange={(e) => setKind(e.target.value as RegistrationKind)}
-              className="select field-auto-bounded min-h-11 [--field-min-width:8rem] lg:min-h-10"
-            >
-              {kinds.map((value) => (
-                <option key={value} value={value}>
-                  {t(`admin.registrationCodes.${registrationKindLabel[value]}`)}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="max-w-full min-w-0">
-            <label className="label" htmlFor={`${fieldId}-label`}>
-              {t("admin.registrationCodes.labelField")}
-            </label>
-            <input
-              id={`${fieldId}-label`}
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder={t("admin.registrationCodes.labelPlaceholder")}
-              className="input field-auto-bounded min-h-11 [--field-min-width:11rem] lg:min-h-10"
-            />
-          </div>
-          <div className="max-w-full min-w-0">
-            <label className="label" htmlFor={`${fieldId}-email`}>
-              {t("admin.registrationCodes.emailField")}
-            </label>
-            <input
-              id={`${fieldId}-email`}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              type="email"
-              placeholder={t("admin.registrationCodes.emailPlaceholder")}
-              className="input field-auto-bounded min-h-11 [--field-min-width:13rem] lg:min-h-10"
-            />
-          </div>
-          <button
-            className="btn-primary min-h-11 lg:min-h-10"
-            disabled={
-              readBlocked || issue.isPending || !role || !kinds.includes(kind)
-            }
+        <section className="card warning-surface space-y-3 p-4">
+          <h2 className="text-sm font-semibold text-slate-900">
+            {t("admin.interventions.staffManualIssuance")}
+          </h2>
+          <form
+            className="flex flex-wrap items-end gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (
+                readBlocked ||
+                !role ||
+                issue.isPending ||
+                !kinds.includes(kind) ||
+                review.blocked("issue-code")
+              )
+                return;
+              const trimmedEmail = email.trim() || undefined;
+              const trimmedLabel = label.trim() || undefined;
+              const selectedKind = kind;
+              review.open({
+                key: "issue-code",
+                title: t("admin.interventions.confirmIssueCodeTitle"),
+                description: t("admin.interventions.confirmIssueCode"),
+                confirmLabel: canIssueDirectly
+                  ? t("admin.registrationCodes.issue")
+                  : t("approvals.requestAdmin"),
+                confirmVariant: "primary",
+                tone: "warning",
+                confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                reason: {
+                  label: t("actionReview.reasonLabel"),
+                  placeholder: t("actionReview.reasonPlaceholder"),
+                  required: true,
+                },
+                approvalId: queuedApprovalId,
+                repeatAfterRefresh: true,
+                commit: (reason) =>
+                  issue.mutateAsync({
+                    email: trimmedEmail,
+                    label: trimmedLabel,
+                    kind: selectedKind,
+                    reason,
+                  }),
+                refresh: () =>
+                  invalidateAndReport(utils.admin.registrationCodes),
+              });
+            }}
           >
-            {canIssueDirectly
-              ? t("admin.registrationCodes.issue")
-              : t("approvals.requestAdmin")}
-          </button>
-        </form>
+            {/* Bound each flex item as well as its content-sized control; otherwise
+                a long draft gives the wrapper an overflowing intrinsic width. */}
+            <div className="max-w-full min-w-0">
+              <label className="label" htmlFor={`${fieldId}-kind`}>
+                {t("admin.registrationCodes.kindField")}
+              </label>
+              <select
+                id={`${fieldId}-kind`}
+                value={kind}
+                onChange={(e) => setKind(e.target.value as RegistrationKind)}
+                className="select field-auto-bounded min-h-11 [--field-min-width:8rem] lg:min-h-10"
+              >
+                {kinds.map((value) => (
+                  <option key={value} value={value}>
+                    {t(
+                      `admin.registrationCodes.${registrationKindLabel[value]}`,
+                    )}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="max-w-full min-w-0">
+              <label className="label" htmlFor={`${fieldId}-label`}>
+                {t("admin.registrationCodes.labelField")}
+              </label>
+              <input
+                id={`${fieldId}-label`}
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder={t("admin.registrationCodes.labelPlaceholder")}
+                className="input field-auto-bounded min-h-11 [--field-min-width:11rem] lg:min-h-10"
+              />
+            </div>
+            <div className="max-w-full min-w-0">
+              <label className="label" htmlFor={`${fieldId}-email`}>
+                {t("admin.registrationCodes.emailField")}
+              </label>
+              <input
+                id={`${fieldId}-email`}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                type="email"
+                placeholder={t("admin.registrationCodes.emailPlaceholder")}
+                className="input field-auto-bounded min-h-11 [--field-min-width:13rem] lg:min-h-10"
+              />
+            </div>
+            <button
+              className="btn-secondary min-h-11 lg:min-h-10"
+              disabled={
+                readBlocked ||
+                issue.isPending ||
+                !role ||
+                !kinds.includes(kind) ||
+                review.blocked("issue-code")
+              }
+            >
+              {canIssueDirectly
+                ? t("admin.registrationCodes.issue")
+                : t("approvals.requestAdmin")}
+            </button>
+          </form>
+        </section>
       )}
       {issue.error?.data?.approvalId && (
         <InlineNotice tone="warning" announcement="status">
@@ -526,6 +562,12 @@ export default function RegistrationCodesPage() {
                           title: t("actionReview.revokeTitle"),
                           description: t("actionReview.revokeHelp"),
                           confirmLabel: t("admin.registrationCodes.revoke"),
+                          confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                          reason: {
+                            label: t("actionReview.reasonLabel"),
+                            placeholder: t("actionReview.reasonPlaceholder"),
+                            required: true,
+                          },
                           details: (
                             <p>
                               {c.label ??
@@ -538,7 +580,8 @@ export default function RegistrationCodesPage() {
                               })}
                             </p>
                           ),
-                          commit: () => revoke.mutateAsync({ id: c.id }),
+                          commit: (reason) =>
+                            revoke.mutateAsync({ id: c.id, reason }),
                           refresh: () =>
                             invalidateAndReport(utils.admin.registrationCodes),
                           approvalId: queuedApprovalId,

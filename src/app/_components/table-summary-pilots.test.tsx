@@ -16,6 +16,7 @@ import TimeSlotsPage from "../(admin)/admin/time-slots/page";
 import PairingsPage from "../(admin)/admin/pairings/page";
 import MeetingsPage from "../(admin)/admin/meetings/page";
 import AdminHome from "../(admin)/admin/page";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
 
 const mocks = vi.hoisted(() => ({
@@ -169,10 +170,12 @@ vi.mock("~/trpc/react", () => ({
         pairings: { invalidate: vi.fn() },
         meetings: { invalidate: vi.fn() },
         meetingPeriods: { invalidate: vi.fn() },
+        assignmentWorkloads: { invalidate: vi.fn() },
       },
       student: { me: { invalidate: vi.fn() } },
       studentWorkflow: { mine: { invalidate: vi.fn() } },
       pairingGroups: { mine: { invalidate: vi.fn() } },
+      sessionPlanning: { agenda: { invalidate: vi.fn() } },
       notification: {
         list: { invalidate: vi.fn() },
         unreadCount: { invalidate: vi.fn() },
@@ -260,6 +263,14 @@ vi.mock("~/trpc/react", () => ({
 }));
 
 let queryClient: QueryClient;
+let clockNow = 0;
+let nowSpy: { mockRestore: () => void } | undefined;
+
+function finishReviewDelay() {
+  clockNow += INTERVENTION_REVIEW_DELAY_MS;
+  fireEvent.focus(window);
+}
+
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={queryClient}>
     <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
@@ -268,6 +279,8 @@ const wrapper = ({ children }: { children: ReactNode }) => (
   </QueryClientProvider>
 );
 beforeEach(() => {
+  clockNow = 0;
+  nowSpy = vi.spyOn(performance, "now").mockImplementation(() => clockNow);
   queryClient = createTestQueryClient();
   vi.clearAllMocks();
   mocks.readOnly = false;
@@ -290,6 +303,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  nowSpy?.mockRestore();
+  nowSpy = undefined;
+  vi.restoreAllMocks();
 });
 
 it.each([
@@ -297,19 +313,32 @@ it.each([
   ["pairing", PairingsPage, "Alex Tutor", "pair-1"],
 ] as const)(
   "reviews a named %s before deletion and retains cancellation",
-  async (_name, Page, recordName, id) => {
+  async (name, Page, recordName, id) => {
     render(<Page />, { wrapper });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(screen.getByRole("dialog").textContent).toContain(recordName);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(mocks.remove).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog");
+    if (name === "pairing") {
+      fireEvent.change(within(dialog).getByRole("textbox"), {
+        target: { value: "Pairing retired after semester end" },
+      });
+      finishReviewDelay();
+    }
     fireEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
+      within(dialog).getByRole("button", {
         name: "Delete",
       }),
     );
-    await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith({ id }));
+    await waitFor(() =>
+      expect(mocks.remove).toHaveBeenCalledWith(
+        name === "pairing"
+          ? { id, reason: "Pairing retired after semester end" }
+          : { id },
+      ),
+    );
   },
 );
 
@@ -442,21 +471,42 @@ it("retains assignment confirmation and its ticket in the pairing editor dialog"
   );
   expect(mocks.updatePairing).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
+  const overrideDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmPairingOverrideTitle,
+  });
+  fireEvent.change(within(overrideDialog).getByRole("textbox"), {
+    target: { value: "Roster change confirmed by staff" },
+  });
+  finishReviewDelay();
+  fireEvent.click(
+    within(overrideDialog).getByRole("button", {
+      name: en.admin.pairings.saveChanges,
+    }),
+  );
+  await waitFor(() =>
+    expect(mocks.updatePairing).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "pair-1",
+        tutorId: "tutor-1",
+        subjectId: "subject-1",
+        tuteeIds: ["student-1"],
+        overrideTicket: "confirmed-ticket",
+        reason: "Roster change confirmed by staff",
+      }),
+    ),
+  );
+  await within(overrideDialog).findByText(en.actionReview.applied);
+  fireEvent.click(
+    within(overrideDialog).getByRole("button", {
+      name: en.actionReview.close,
+    }),
+  );
   await waitFor(() =>
     expect(
       within(dialog).getByRole<HTMLButtonElement>("button", {
         name: en.common.close,
       }).disabled,
     ).toBe(false),
-  );
-  expect(mocks.updatePairing).toHaveBeenCalledWith(
-    expect.objectContaining({
-      id: "pair-1",
-      tutorId: "tutor-1",
-      subjectId: "subject-1",
-      tuteeIds: ["student-1"],
-      overrideTicket: "confirmed-ticket",
-    }),
   );
 });
 

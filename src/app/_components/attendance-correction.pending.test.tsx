@@ -14,6 +14,7 @@ import zh from "../../../messages/zh.json";
 import { AttendanceCorrection } from "./attendance-correction";
 import { TableDetails } from "./ui/summary-table";
 import { ProfileDialog } from "./profile-dialog";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const state = vi.hoisted(() => ({
   pending: false,
@@ -95,6 +96,7 @@ vi.mock("~/trpc/react", () => ({
   },
 }));
 beforeEach(() => {
+  vi.useFakeTimers();
   vi.clearAllMocks();
   state.pending = false;
   state.error = null;
@@ -107,7 +109,16 @@ beforeEach(() => {
     this.removeAttribute("open");
   };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+const finishReviewDelay = () => {
+  act(() => {
+    vi.advanceTimersByTime(INTERVENTION_REVIEW_DELAY_MS);
+  });
+};
 
 it("retains the actual inline attendance draft and version through a failed write", () => {
   const inline = () => (
@@ -121,6 +132,9 @@ it("retains the actual inline attendance draft and version through a failed writ
   });
   fireEvent.change(reason, { target: { value: "Inline attendance draft" } });
   const originalVersion = state.version;
+  fireEvent.submit(reason.closest("form")!);
+  expect(state.mutate).not.toHaveBeenCalled();
+  finishReviewDelay();
   fireEvent.submit(reason.closest("form")!);
   state.pending = true;
   view.rerender(inline());
@@ -194,6 +208,7 @@ it.each(["en", "zh"] as const)(
     });
     fireEvent.change(comments, { target: { value: "Edited comment" } });
     const form = reason.closest("form")!;
+    finishReviewDelay();
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(state.mutate).toHaveBeenCalledTimes(1);
@@ -248,9 +263,8 @@ it.each(["en", "zh"] as const)(
     };
     state.options.onSettled();
     view.rerender(page(locale));
-    expect(within(dialog).getByRole("status").textContent).toBe(
-      messages.approvals.queuedBody,
-    );
+    const queuedNotice = within(dialog).getByText(messages.approvals.queuedBody);
+    expect(queuedNotice.getAttribute("role")).toBe("status");
     expect(within(dialog).queryByRole("alert")).toBeNull();
     expect(reason.value).toBe("Retain my correction reason");
     expect(state.invalidate).not.toHaveBeenCalled();
@@ -276,6 +290,7 @@ it("collapses only after an applied correction has synchronized and settled", as
     name: en.corrections.reason,
   });
   fireEvent.change(reason, { target: { value: "Correction reason" } });
+  finishReviewDelay();
   fireEvent.submit(reason.closest("form")!);
   state.pending = true;
   view.rerender(page());
@@ -300,6 +315,7 @@ it("blocks direct submission while an ancestor writes and releases without latch
     name: en.corrections.reason,
   });
   fireEvent.change(reason, { target: { value: "Draft" } });
+  finishReviewDelay();
   view.rerender(page("en", true));
   fireEvent.submit(reason.closest("form")!);
   expect(state.mutate).not.toHaveBeenCalled();
@@ -393,6 +409,7 @@ it("blocks direct save during an explicit reload without treating the read as a 
     name: en.corrections.reason,
   });
   fireEvent.change(reason, { target: { value: "Retained" } });
+  finishReviewDelay();
   fireEvent.click(
     within(dialog).getByRole("button", { name: en.academics.reload }),
   );

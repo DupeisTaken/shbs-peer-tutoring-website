@@ -20,8 +20,12 @@ import { DisciplineSlots } from "~/app/_components/discipline-slots";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { Button } from "~/app/_components/ui/button";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { useActionReview } from "~/app/_components/ui/action-review";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import {
   SummaryTable,
   TableActions,
@@ -46,19 +50,21 @@ const dot = (color: "YELLOW" | "RED") => (color === "RED" ? "🟥" : "🟨");
 
 function PendingCard({
   card,
-  onChanged,
+  triggersRemoval,
   readBlocked,
   readFeedback,
 }: {
   card: Card;
-  onChanged: () => void;
+  triggersRemoval: boolean;
   readBlocked: boolean;
   readFeedback: ReactNode;
 }) {
   const programFormat = useFormatter();
   const t = useTranslations();
+  const interventions = useTranslations("admin.interventions");
   const readOnly = useReadOnly();
   const utils = api.useUtils();
+  const actionReview = useActionReview();
   const [note, setNote] = useState("");
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState(card.updatedAt);
   const [reloadError, setReloadError] = useState<string | null>(null);
@@ -66,35 +72,93 @@ function PendingCard({
   const reloadPending = useRef(false);
   const submitting = useRef(false);
   const review = api.admin.reviewCard.useMutation({
-    onSuccess: onChanged,
     // Failed/queued writes keep the draft mounted; only explicit Reload adopts a version.
     onSettled: () => {
       submitting.current = false;
     },
   });
   // Register this write only; inherited busy freezes the note and sibling actions.
-  const busy = useDialogPending(review.isPending);
+  const busy = useDialogPending(review.isPending || actionReview.busy);
   const controlsBusy = busy || reloading;
-  const submit = (reviewStatus: "VALID" | "INVALID") => {
+  const openReview = (reviewStatus: "VALID" | "INVALID") => {
+    const reviewKey = `card:${card.id}:${reviewStatus}`;
     if (
       readBlocked ||
       busy ||
       submitting.current ||
       reloadPending.current ||
-      readOnly
+      readOnly ||
+      actionReview.blocked(reviewKey)
     )
       return;
-    submitting.current = true;
-    review.mutate({
-      id: card.id,
-      reviewStatus,
-      reviewNote: note || undefined,
-      expectedUpdatedAt,
+    const trimmedDraftNote = note.trim();
+    actionReview.open({
+      key: reviewKey,
+      title: interventions("confirmCardDecisionTitle"),
+      description: interventions(
+        reviewStatus === "VALID" ? "confirmCardValid" : "confirmCardInvalid",
+      ),
+      confirmLabel: t(
+        reviewStatus === "VALID" ? "admin.cards.valid" : "admin.cards.invalid",
+      ),
+      confirmVariant: reviewStatus === "VALID" ? "danger" : "primary",
+      tone: "warning",
+      confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+      details: (
+        <div className="space-y-3 text-sm">
+          <p className="font-medium text-slate-900">
+            {dot(card.color)} <ParticipantName name={card.tutee.englishName} />
+          </p>
+          <p className="muted">{card.reason ?? "—"}</p>
+          {trimmedDraftNote && (
+            <p className="whitespace-pre-wrap text-slate-700">
+              {trimmedDraftNote}
+            </p>
+          )}
+          {reviewStatus === "VALID" && triggersRemoval && (
+            <InlineNotice tone="warning">
+              {interventions("staffCardRemovalWarning")}
+            </InlineNotice>
+          )}
+        </div>
+      ),
+      reason:
+        reviewStatus === "INVALID" && !trimmedDraftNote
+          ? {
+              label: t("actionReview.reasonLabel"),
+              placeholder: t("actionReview.reasonPlaceholder"),
+              required: true,
+            }
+          : undefined,
+      commit: async (modalReason) => {
+        if (
+          readBlocked ||
+          submitting.current ||
+          reloadPending.current ||
+          readOnly
+        )
+          return;
+        const finalNote = (modalReason ?? trimmedDraftNote).trim();
+        submitting.current = true;
+        try {
+          return await review.mutateAsync({
+            id: card.id,
+            reviewStatus,
+            reviewNote: finalNote || undefined,
+            expectedUpdatedAt,
+          });
+        } finally {
+          submitting.current = false;
+        }
+      },
+      refresh: () => invalidateAndReport(utils.admin.disciplinaryCards),
+      approvalId: queuedApprovalId,
     });
   };
 
   return (
     <div className="rounded-lg border border-slate-200 p-3">
+      {!readOnly && actionReview.dialog}
       {readFeedback}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
@@ -129,15 +193,23 @@ function PendingCard({
           />
           <Button
             size="compact"
-            disabled={controlsBusy || readBlocked}
-            onClick={() => submit("VALID")}
+            disabled={
+              controlsBusy ||
+              readBlocked ||
+              actionReview.blocked(`card:${card.id}:VALID`)
+            }
+            onClick={() => openReview("VALID")}
           >
             {t("admin.cards.valid")}
           </Button>
           <Button
             size="compact"
-            disabled={controlsBusy || readBlocked}
-            onClick={() => submit("INVALID")}
+            disabled={
+              controlsBusy ||
+              readBlocked ||
+              actionReview.blocked(`card:${card.id}:INVALID`)
+            }
+            onClick={() => openReview("INVALID")}
           >
             {t("admin.cards.invalid")}
           </Button>
@@ -208,7 +280,6 @@ export default function CardsPage() {
   const programFormat = useFormatter();
   const t = useTranslations();
   const readOnly = useReadOnly();
-  const utils = api.useUtils();
   const queryClient = useQueryClient();
   const [accessDenied, setAccessDenied] = useState(false);
   const cards = api.admin.disciplinaryCards.useQuery(undefined, {
@@ -259,7 +330,6 @@ export default function CardsPage() {
       onRetry={retry}
     />
   );
-  const invalidate = () => utils.admin.disciplinaryCards.invalidate();
 
   const all = useMemo(() => cards.data ?? [], [cards.data]);
   const pending = all.filter((c) => c.reviewStatus === "PENDING");
@@ -343,32 +413,42 @@ export default function CardsPage() {
               </tr>
             </thead>
             <tbody>
-              {pending.map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <ParticipantName name={c.tutee.englishName} />
-                  </td>
-                  <td>{dot(c.color)}</td>
-                  <td>{t(`admin.cards.reviewStatus.${c.reviewStatus}`)}</td>
-                  <TableActions>
-                    <TableDetails
-                      label={t(
-                        readOnly
-                          ? "tablePatterns.details"
-                          : "tablePatterns.edit",
-                      )}
-                      title={`${participantNameLabel(c.tutee.englishName, undefined, t("participantNames.unnamed"))} · ${t("admin.cards.pendingReview")}`}
-                    >
-                      <PendingCard
-                        card={c}
-                        onChanged={invalidate}
-                        readBlocked={!!cards.error}
-                        readFeedback={readFeedback}
-                      />
-                    </TableDetails>
-                  </TableActions>
-                </tr>
-              ))}
+              {pending.map((c) => {
+                const tuteeCards =
+                  standings.find((s) => s.id === c.tutee.id)?.cards ?? [];
+                const triggersRemoval = disciplineStanding(
+                  tuteeCards.map((row) => ({
+                    color: row.color,
+                    reviewStatus: row.id === c.id ? "VALID" : row.reviewStatus,
+                  })),
+                ).removalPending;
+                return (
+                  <tr key={c.id}>
+                    <td>
+                      <ParticipantName name={c.tutee.englishName} />
+                    </td>
+                    <td>{dot(c.color)}</td>
+                    <td>{t(`admin.cards.reviewStatus.${c.reviewStatus}`)}</td>
+                    <TableActions>
+                      <TableDetails
+                        label={t(
+                          readOnly
+                            ? "tablePatterns.details"
+                            : "tablePatterns.edit",
+                        )}
+                        title={`${participantNameLabel(c.tutee.englishName, undefined, t("participantNames.unnamed"))} · ${t("admin.cards.pendingReview")}`}
+                      >
+                        <PendingCard
+                          card={c}
+                          triggersRemoval={triggersRemoval}
+                          readBlocked={!!cards.error}
+                          readFeedback={readFeedback}
+                        />
+                      </TableDetails>
+                    </TableActions>
+                  </tr>
+                );
+              })}
               {pending.length === 0 && (
                 <tr>
                   <td colSpan={4} className="muted">

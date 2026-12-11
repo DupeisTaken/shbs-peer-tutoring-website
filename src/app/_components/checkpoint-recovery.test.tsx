@@ -18,7 +18,16 @@ import {
   CheckpointRecovery,
   RecoveryOwnerFollowUp,
 } from "./checkpoint-recovery";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
+
+let perfNow = 1_000;
+const advanceDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
@@ -143,12 +152,15 @@ function enterReason() {
 }
 function confirm() {
   fireEvent.click(screen.getByRole("button", { name: "Review restoration" }));
+  advanceDelay();
   fireEvent.click(
     screen.getByRole("button", { name: "Restore reviewed checkpoint" }),
   );
 }
 beforeEach(() => {
   vi.clearAllMocks();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   authority = "synthetic-authority-v1";
   queryClient = createTestQueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -178,6 +190,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   queryClient.clear();
+  vi.restoreAllMocks();
 });
 
 it.each(["en", "zh"])(
@@ -571,6 +584,7 @@ it("distinguishes Coordinator submission from applied restoration", async () => 
   fireEvent.click(
     screen.getByRole("button", { name: "Request management review" }),
   );
+  advanceDelay();
   // The confirmation deliberately repeats the exact request-only consequence.
   fireEvent.click(
     screen
@@ -730,6 +744,7 @@ function requestReview() {
   fireEvent.click(
     screen.getByRole("button", { name: "Request management review" }),
   );
+  advanceDelay();
   fireEvent.click(
     screen
       .getAllByRole("button", { name: "Request management review" })

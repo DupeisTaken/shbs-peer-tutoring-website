@@ -10,6 +10,7 @@ import type {
   RecordReference,
 } from "~/server/recovery/record-inspector";
 import { Button } from "./ui/button";
+import { InlineNotice } from "./ui/patterns";
 import { useSessionAccessDenied } from "./session-view-state";
 import { QueryFeedback } from "./ui/query-feedback";
 import { SummaryTable, TableActions, TableDetails } from "./ui/summary-table";
@@ -429,6 +430,7 @@ export function DatabaseInspector({
   initialKey?: string;
 }) {
   const t = useTranslations("recordInspector");
+  const interventions = useTranslations("admin.interventions");
   const [selected, setSelected] = useState(initialTable);
   const [readerDenied, setReaderDenied] = useState(false);
   const denyReader = useCallback(() => setReaderDenied(true), []);
@@ -444,6 +446,9 @@ export function DatabaseInspector({
         <h1 className="page-title">{t("title")}</h1>
         <p className="muted mt-1">{t("intro")}</p>
       </div>
+      <InlineNotice tone="warning">
+        {interventions("staffDatabaseNotice")}
+      </InlineNotice>
       <QueryFeedback
         hasData={!!tables}
         loading={catalog.isLoading}

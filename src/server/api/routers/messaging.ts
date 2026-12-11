@@ -783,7 +783,11 @@ export const messagingRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
-        await assertLiveSupervisor(tx, ctx.session.user.id);
+        const supervisor = await assertLiveSupervisor(tx, ctx.session.user.id);
+        const actorName =
+          supervisor.name !== undefined || supervisor.username !== undefined
+            ? (supervisor.name ?? supervisor.username ?? null)
+            : (ctx.session.user.name ?? null);
         const message = await tx.directMessage.findFirst({
           where: { id: input.id, supervisable: true },
           select: {
@@ -801,6 +805,17 @@ export const messagingRouter = createTRPCRouter({
             messageId: message.id,
             action: "REVIEW",
             reason: input.reason,
+          },
+        });
+        await tx.auditLog.create({
+          data: {
+            userId: ctx.session.user.id,
+            userName: actorName,
+            operation: "messaging.review",
+            entity: "Message",
+            entityId: message.id,
+            action: "Audited private message review",
+            details: { reason: input.reason },
           },
         });
         const history = await tx.messageModeration.findMany({

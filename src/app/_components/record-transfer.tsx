@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import {
@@ -8,16 +8,25 @@ import {
   transferFilesSchema,
   type TransferFile,
 } from "~/lib/record-transfer";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { InlineNotice } from "./ui/patterns";
+import { useActionReview } from "./ui/action-review";
+import { FieldRequirement } from "./field-requirement";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
 
 export function RecordTransfer() {
   const t = useTranslations("recordTransfer");
   const history = useTranslations("tuteeHistory");
+  const interventions = useTranslations("admin.interventions");
+  const actionReview = useTranslations("actionReview");
   const utils = api.useUtils();
   const [files, setFiles] = useState<TransferFile[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [importReason, setImportReason] = useState("");
   const selection = useRef(0);
+  const exportReview = useActionReview();
   const preview = api.recordTransfer.preview.useMutation();
   const importer = api.recordTransfer.import.useMutation({
     onSuccess: async () => {
@@ -34,27 +43,26 @@ export function RecordTransfer() {
     importer.error?.message ??
     exporter.error?.message;
 
-  async function download(templates: boolean) {
+  async function download(templates: boolean, reason?: string) {
     setFileError(null);
-    try {
-      const result = await exporter.mutateAsync({ templates });
-      // ZIP code is loaded only when needed; other management pages do not pay for it.
-      const { createRecordArchive } =
-        await import("~/lib/record-transfer-archive");
-      const bytes = createRecordArchive(result.files);
-      const url = URL.createObjectURL(
-        new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
-      );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = templates
-        ? "program-csv-templates.zip"
-        : `program-records-${new Date().toISOString().slice(0, 10)}.zip`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      setFileError(err instanceof Error ? err.message : t("readError"));
-    }
+    const result = await exporter.mutateAsync({
+      templates,
+      ...(reason ? { reason } : {}),
+    });
+    // ZIP code is loaded only when needed; other management pages do not pay for it.
+    const { createRecordArchive } =
+      await import("~/lib/record-transfer-archive");
+    const bytes = createRecordArchive(result.files);
+    const url = URL.createObjectURL(
+      new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = templates
+      ? "program-csv-templates.zip"
+      : `program-records-${new Date().toISOString().slice(0, 10)}.zip`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function selectFiles(selected: FileList | null) {
@@ -62,6 +70,7 @@ export function RecordTransfer() {
     setFiles([]);
     setFileError(null);
     setConfirmed(false);
+    setImportReason("");
     preview.reset();
     importer.reset();
     exporter.reset();
@@ -98,6 +107,7 @@ export function RecordTransfer() {
 
   return (
     <div className="max-w-4xl space-y-6">
+      {exportReview.dialog}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="page-title">{t("title")}</h1>
@@ -108,6 +118,9 @@ export function RecordTransfer() {
           {t("headOnly")}
         </span>
       </div>
+      <InlineNotice tone="warning">
+        {interventions("staffRecordsNotice")}
+      </InlineNotice>
       <section className="card p-5 sm:p-6" aria-labelledby="export-heading">
         <h2 id="export-heading" className="section-title">
           {t("exportTitle")}
@@ -115,16 +128,39 @@ export function RecordTransfer() {
         <p className="muted mt-2 text-sm">{t("exportHelp")}</p>
         <div className="mt-4 flex flex-wrap gap-3">
           <button
-            className="btn-primary min-h-11 lg:min-h-10"
-            disabled={busy}
-            onClick={() => void download(false)}
+            className="btn-secondary min-h-11 lg:min-h-10"
+            disabled={busy || exportReview.blocked("export-archive")}
+            onClick={() =>
+              exportReview.open({
+                key: "export-archive",
+                title: interventions("confirmExportArchiveTitle"),
+                description: interventions("confirmExportArchive"),
+                confirmLabel: t("exportButton"),
+                confirmVariant: "primary",
+                tone: "warning",
+                reason: {
+                  label: actionReview("reasonLabel"),
+                  placeholder: actionReview("reasonPlaceholder"),
+                  required: true,
+                },
+                repeatAfterRefresh: true,
+                commit: (reason) => download(false, reason),
+                refresh: async () => undefined,
+              })
+            }
           >
             {exporter.isPending ? t("working") : t("exportButton")}
           </button>
           <button
             className="btn-secondary min-h-11 lg:min-h-10"
             disabled={busy}
-            onClick={() => void download(true)}
+            onClick={() =>
+              void download(true).catch((err) =>
+                setFileError(
+                  err instanceof Error ? err.message : t("readError"),
+                ),
+              )
+            }
           >
             {t("templates")}
           </button>
@@ -166,6 +202,7 @@ export function RecordTransfer() {
           disabled={busy || !files.length || !!importer.data}
           onClick={() => {
             setConfirmed(false);
+            setImportReason("");
             importer.reset();
             preview.mutate({ files });
           }}
@@ -198,27 +235,22 @@ export function RecordTransfer() {
           </div>
         )}
         {preview.data && !importer.data && (
-          <div className="space-y-3 border-t border-slate-200 pt-4">
-            <label className="flex min-h-11 items-start gap-3 text-sm">
-              <input
-                type="checkbox"
-                className="mt-1 size-5 shrink-0"
-                checked={confirmed}
-                disabled={busy}
-                onChange={(e) => setConfirmed(e.target.checked)}
-              />
-              <span>{t("confirm")}</span>
-            </label>
-            <button
-              className="btn-primary min-h-11 lg:min-h-10"
-              disabled={!confirmed || busy}
-              onClick={() =>
-                importer.mutate({ files, ticket: preview.data.ticket })
-              }
-            >
-              {importer.isPending ? t("working") : t("importButton")}
-            </button>
-          </div>
+          <ImportConfirmation
+            key={preview.data.ticket}
+            confirmed={confirmed}
+            onConfirmedChange={setConfirmed}
+            reason={importReason}
+            onReasonChange={setImportReason}
+            busy={busy}
+            working={importer.isPending}
+            onImport={(reason) =>
+              importer.mutate({
+                files,
+                ticket: preview.data.ticket,
+                reason,
+              })
+            }
+          />
         )}
         {importer.data && (
           <p
@@ -238,6 +270,75 @@ export function RecordTransfer() {
         </p>
       )}
       <p className="muted text-sm">{t("scope")}</p>
+    </div>
+  );
+}
+
+function ImportConfirmation({
+  confirmed,
+  onConfirmedChange,
+  reason,
+  onReasonChange,
+  busy,
+  working,
+  onImport,
+}: {
+  confirmed: boolean;
+  onConfirmedChange: (value: boolean) => void;
+  reason: string;
+  onReasonChange: (value: string) => void;
+  busy: boolean;
+  working: boolean;
+  onImport: (reason: string) => void;
+}) {
+  const t = useTranslations("recordTransfer");
+  const actionReview = useTranslations("actionReview");
+  const reasonId = useId();
+  const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+  const trimmedReason = reason.trim();
+  const reasonValid = trimmedReason.length >= 5;
+  return (
+    <div className="space-y-3 border-t border-slate-200 pt-4">
+      <div className="space-y-1">
+        <label className="label" htmlFor={reasonId}>
+          {actionReview("reasonLabel")}
+          <FieldRequirement state="required" />
+        </label>
+        <textarea
+          id={reasonId}
+          className="textarea w-full"
+          rows={2}
+          required
+          minLength={5}
+          maxLength={500}
+          placeholder={actionReview("reasonPlaceholder")}
+          value={reason}
+          disabled={busy}
+          onChange={(e) => onReasonChange(e.target.value)}
+        />
+      </div>
+      <label className="flex min-h-11 items-start gap-3 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1 size-5 shrink-0"
+          checked={confirmed}
+          disabled={busy}
+          onChange={(e) => onConfirmedChange(e.target.checked)}
+        />
+        <span>{t("confirm")}</span>
+      </label>
+      <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
+      <button
+        className="btn-primary min-h-11 lg:min-h-10"
+        disabled={!confirmed || !reasonValid || delay.remaining > 0 || busy}
+        aria-describedby={delay.remaining > 0 ? delay.descriptionId : undefined}
+        onClick={() => {
+          if (confirmed && reasonValid && delay.ready() && !busy)
+            onImport(trimmedReason);
+        }}
+      >
+        {working ? t("working") : t("importButton")}
+      </button>
     </div>
   );
 }

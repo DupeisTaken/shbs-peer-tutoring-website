@@ -1,16 +1,10 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as nextIntl from "next-intl";
 import { useTranslations } from "next-intl";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { FieldRequirement } from "../field-requirement";
 import { Button } from "./button";
 import { Modal } from "./modal";
 import { InlineNotice } from "./patterns";
@@ -43,10 +37,18 @@ export type ReviewedAction = {
   /** A successful request may queue work without applying the eventual change. */
   successMessage?: string;
   details?: ReactNode;
+  /** Optional justification prompt captured before committing a last-resort intervention. */
+  reason?: {
+    label: string;
+    placeholder?: string;
+    required?: boolean;
+    minLength?: number;
+    maxLength?: number;
+  };
   /** Current feature recovery when the opener and remaining parent are unavailable. */
   returnFocusFallback?: () => HTMLElement | null;
   /** The feature supplies an authorized mutation with its original payload. */
-  commit: () => Promise<unknown>;
+  commit: (reason?: string) => Promise<unknown>;
   /** Read-only recovery; never put another mutation in this callback. */
   refresh: () => Promise<unknown>;
   /** Only the feature may recognize an existing proposal instead of an error. */
@@ -178,7 +180,9 @@ function ActionReview({
 }) {
   const t = useTranslations("actionReview");
   const locale = useSafeLocale();
+  const reasonId = useId();
   const delay = useReviewDelay(action.confirmDelayMs);
+  const [reasonValue, setReasonValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [writeResult, setWriteResult] = useState<unknown>();
@@ -232,15 +236,30 @@ function ActionReview({
       pending(false);
     }
   };
+  const trimmedReason = reasonValue.trim();
+  const reasonRequired = action.reason?.required === true;
+  const reasonMinLength = action.reason?.minLength ?? (reasonRequired ? 1 : 0);
+  const reasonInvalid =
+    action.reason !== undefined &&
+    ((reasonRequired && trimmedReason.length < Math.max(1, reasonMinLength)) ||
+      (trimmedReason.length > 0 &&
+        reasonMinLength > 0 &&
+        trimmedReason.length < reasonMinLength));
   const commit = async () => {
     // React disabled state arrives on the next render. This guard also excludes
     // two submissions in the same event turn and all replays after acceptance.
-    if (admitted.current || !delay.ready()) return;
+    if (admitted.current || !delay.ready() || reasonInvalid) return;
     admitted.current = true;
     pending(true);
     setError(undefined);
     try {
-      const result = await action.commit();
+      const result = await action.commit(
+        action.reason
+          ? trimmedReason.length > 0
+            ? trimmedReason
+            : undefined
+          : undefined,
+      );
       if (!unmounted.current) setWriteResult(result);
     } catch (failure) {
       const queued = action.approvalId?.(failure);
@@ -338,7 +357,7 @@ function ActionReview({
           {!accepted && (
             <Button
               variant={action.confirmVariant ?? "danger"}
-              disabled={delay.remaining > 0}
+              disabled={delay.remaining > 0 || reasonInvalid}
               aria-describedby={
                 delay.remaining > 0 ? delay.descriptionId : undefined
               }
@@ -351,6 +370,30 @@ function ActionReview({
       }
     >
       {action.details}
+      {!accepted && action.reason && (
+        <div className="space-y-1">
+          <label htmlFor={reasonId} className="label">
+            {action.reason.label}
+            {action.reason.required ? (
+              <FieldRequirement state="required" />
+            ) : (
+              <FieldRequirement state="optional" />
+            )}
+          </label>
+          <textarea
+            id={reasonId}
+            className="input min-h-24"
+            rows={3}
+            required={action.reason.required}
+            minLength={action.reason.minLength}
+            maxLength={action.reason.maxLength ?? 1000}
+            placeholder={action.reason.placeholder}
+            value={reasonValue}
+            disabled={busy}
+            onChange={(event) => setReasonValue(event.target.value)}
+          />
+        </div>
+      )}
       {error && (
         <InlineNotice tone="error" announcement="alert">
           {action.renderError

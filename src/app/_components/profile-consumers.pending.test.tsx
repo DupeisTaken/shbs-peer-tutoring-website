@@ -15,7 +15,17 @@ import { AccountProfileEditor } from "./account-profile-editor";
 import { MembershipEditor } from "./membership-editor";
 import { SchoolDeparturePanel } from "./school-departure";
 import { ProfileDialog } from "./profile-dialog";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import type { AccountMembership } from "~/lib/account-membership";
+
+let perfNow = 1_000;
+let perfNowSpy: { mockRestore: () => void } | undefined;
+const advanceReviewDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 type Operation =
   | "profile"
@@ -203,6 +213,8 @@ function ui(locale: "en" | "zh" = "en", mode: Mode = "account") {
   );
 }
 beforeEach(() => {
+  perfNow = 1_000;
+  perfNowSpy = vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   state.pending = {};
   state.errors = {};
   state.callbacks = {};
@@ -218,7 +230,10 @@ beforeEach(() => {
     this.removeAttribute("open");
   };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  perfNowSpy?.mockRestore();
+});
 function blockedDialogs() {
   for (const dialog of screen.getAllByRole("dialog")) {
     expect(dialog.getAttribute("aria-busy")).toBe("true");
@@ -303,9 +318,11 @@ it("keeps leadership review cancellable, then prevents cross-action submission d
     screen.queryByRole("button", { name: en.membership.confirmTransfer }),
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: en.membership.makeHead }));
-  const confirm = screen.getByRole("button", {
+  const confirm = screen.getByRole<HTMLButtonElement>("button", {
     name: en.membership.confirmTransfer,
   });
+  expect(confirm.disabled).toBe(true);
+  advanceReviewDelay();
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   fireEvent.click(screen.getByRole("button", { name: en.membership.save }));
@@ -375,6 +392,7 @@ it.each(["en", "zh"] as const)(
     });
     state.revision = 3;
     view.rerender(ui(locale));
+    advanceReviewDelay();
     const confirm = within(nested).getByRole("button", {
       name: labels.schoolDeparture.confirm,
     });
@@ -440,6 +458,7 @@ it("retains queued departure evidence and closes review only after the actual wr
   fireEvent.click(
     screen.getByRole("button", { name: en.schoolDeparture.request }),
   );
+  advanceReviewDelay();
   fireEvent.click(
     screen.getByRole("button", { name: en.schoolDeparture.confirm }),
   );
@@ -464,6 +483,7 @@ it("retains queued departure evidence and closes review only after the actual wr
   fireEvent.click(
     screen.getByRole("button", { name: en.schoolDeparture.request }),
   );
+  advanceReviewDelay();
   fireEvent.click(
     screen.getByRole("button", { name: en.schoolDeparture.confirm }),
   );
@@ -482,6 +502,7 @@ it("registers the real self-service departure request without granting departure
   fireEvent.click(
     screen.getByRole("button", { name: en.schoolDeparture.request }),
   );
+  advanceReviewDelay();
   const confirm = screen.getByRole("button", {
     name: en.schoolDeparture.confirm,
   });

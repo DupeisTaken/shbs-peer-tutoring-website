@@ -56,6 +56,7 @@ export function AccountProfileEditor({
   canPropose?: boolean;
 }) {
   const t = useTranslations("accountProfile");
+  const interventions = useTranslations("admin.interventions");
   const [liveProfileVersion, setLiveProfileVersion] = useState(
     profile.profileVersion,
   );
@@ -66,7 +67,12 @@ export function AccountProfileEditor({
     setLiveProfileVersion((current) => Math.max(current, version));
   };
   return (
-    <ProfileDialog title={t("editProfile")} onClose={onClose}>
+    <ProfileDialog title={t("editProfile")} tone="warning" onClose={onClose}>
+      <div className="mb-4">
+        <InlineNotice tone="warning">
+          {interventions("staffProfileNotice")}
+        </InlineNotice>
+      </div>
       <AccountProfileForm
         profile={profile}
         liveProfileVersion={liveProfileVersion}

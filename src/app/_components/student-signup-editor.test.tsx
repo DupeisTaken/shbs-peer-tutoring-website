@@ -69,11 +69,13 @@ vi.mock("./profile-dialog", () => ({
   ProfileDialog: ({
     children,
     title,
+    tone,
   }: {
     children: React.ReactNode;
     title: string;
+    tone?: string;
   }) => (
-    <div role="dialog" aria-label={title}>
+    <div role="dialog" aria-label={title} data-tone={tone}>
       {children}
     </div>
   ),
@@ -507,9 +509,20 @@ it("disables terminal/historical editing without replacing its source evidence",
 it("management changes pass through the explicit timed review and retain their captured version", async () => {
   current = { ...source(), assignedSubjectIds: ["math"] };
   const mounted = render(view(true));
+  expect(screen.getByRole("dialog").getAttribute("data-tone")).toBe("warning");
+  expect(screen.getByText(en.signupEditing.managedNotice)).toBeTruthy();
   expect(
     screen.getByLabelText(/Subject — First Choice/).hasAttribute("disabled"),
   ).toBe(false);
+  expect(
+    screen
+      .getByRole("button", { name: en.signupEditing.headEdit })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(en.signupEditing.managedReasonLabel)),
+    { target: { value: "Student could not access self-service editor" } },
+  );
   fireEvent.submit(
     screen
       .getByRole("button", { name: en.signupEditing.headEdit })
@@ -531,6 +544,10 @@ it("shows an accepted management proposal without replaying it or pretending the
     }),
   );
   render(view(true));
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(en.signupEditing.managedReasonLabel)),
+    { target: { value: "Student requested staff override" } },
+  );
   fireEvent.submit(
     screen
       .getByRole("button", { name: en.signupEditing.headEdit })
@@ -547,6 +564,7 @@ it("shows an accepted management proposal without replaying it or pretending the
     expectedVersion: 0,
     signedTicket: "signed-ticket",
     releaseChangedAssignments: true,
+    reason: "Student requested staff override",
   });
   expect(mocks.save).not.toHaveBeenCalled();
   expect(

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -24,7 +24,16 @@ import {
   SchoolDeparturePanel,
 } from "./school-departure";
 import { ProfileDialog } from "./profile-dialog";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
+
+let perfNow = 1_000;
+const advanceReviewDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
 
 const fixture = vi.hoisted(() => ({
   data: {
@@ -123,8 +132,13 @@ const show = (node: React.ReactNode) =>
       {node}
     </NextIntlClientProvider>,
   );
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 beforeEach(() => {
   cleanup();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   fixture.save.mockClear();
   fixture.request.mockClear();
   fixture.saveReset.mockReset();
@@ -186,6 +200,7 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(
       screen.getByRole("button", { name: copy.schoolDeparture.review }),
     );
+    advanceReviewDelay();
     fireEvent.click(
       screen.getByRole("button", { name: copy.schoolDeparture.confirm }),
     );
@@ -226,6 +241,7 @@ it.each(["en", "zh"] as const)(
       screen.getByRole("button", { name: copy.schoolDeparture.request }),
     );
     expect(fixture.request).not.toHaveBeenCalled();
+    advanceReviewDelay();
     fireEvent.click(
       screen.getByRole("button", { name: copy.schoolDeparture.confirm }),
     );
@@ -446,6 +462,7 @@ it("requires a reason and consequence review before requesting a departure", () 
   fireEvent.click(screen.getByRole("button", { name: "Request change" }));
   expect(fixture.request).not.toHaveBeenCalled();
   expect(screen.getByText(messages.schoolDeparture.consequences)).toBeTruthy();
+  advanceReviewDelay();
   fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
   expect(fixture.request).toHaveBeenCalledWith({
     action: "TRANSFERRED",
@@ -472,6 +489,7 @@ it("keeps a completed review mounted while its write is pending, then clears the
     });
   fireEvent.change(reason(), { target: { value: "Moving to a new school" } });
   fireEvent.click(screen.getByRole("button", { name: "Request change" }));
+  advanceReviewDelay();
   fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
   fixture.pending = true;
   view.rerender(content());
@@ -490,6 +508,7 @@ it("keeps a completed review mounted while its write is pending, then clears the
   expect(reason().value).toBe("");
   fireEvent.change(reason(), { target: { value: "Another reviewed change" } });
   fireEvent.click(screen.getByRole("button", { name: "Request change" }));
+  advanceReviewDelay();
   fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
   expect(fixture.request).toHaveBeenLastCalledWith({
     action: "TRANSFERRED",
@@ -541,6 +560,7 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(
       screen.getByRole("button", { name: copy.schoolDeparture.review }),
     );
+    advanceReviewDelay();
     fireEvent.click(
       screen.getByRole("button", { name: copy.schoolDeparture.confirm }),
     );
@@ -589,6 +609,7 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(
       screen.getByRole("button", { name: copy.schoolDeparture.review }),
     );
+    advanceReviewDelay();
     fireEvent.click(
       screen.getByRole("button", { name: copy.schoolDeparture.confirm }),
     );
@@ -617,6 +638,7 @@ it("recovers accepted saves and queued proposals with read-only Retry refresh wi
   fireEvent.click(
     screen.getByRole("button", { name: messages.schoolDeparture.review }),
   );
+  advanceReviewDelay();
   fireEvent.click(
     screen.getByRole("button", { name: messages.schoolDeparture.confirm }),
   );

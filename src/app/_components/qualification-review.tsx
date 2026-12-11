@@ -399,6 +399,7 @@ export function QualificationReview({
           title={t("reviewTitle")}
           description={t("reviewHelp")}
           busy={busy}
+          tone="warning"
           onClose={closeReview}
           footer={
             <>

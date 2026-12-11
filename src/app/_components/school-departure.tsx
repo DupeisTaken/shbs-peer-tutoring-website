@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -17,6 +17,8 @@ import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { QueryFeedback } from "./ui/query-feedback";
+import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 const ManagementActions = dynamic(() =>
   import("./management-actions").then((module) => module.ManagementActions),
 );
@@ -499,6 +501,11 @@ function SchoolDepartureEditor({
       aria-busy={ownPending}
     >
       <h3 className="section-title">{t("title")}</h3>
+      {userId && (
+        <InlineNotice tone="warning">
+          {t("staffOverrideNotice")}
+        </InlineNotice>
+      )}
       <p className="muted text-sm">{t("help")}</p>
       {state.data && (
         <p className="text-sm font-medium">
@@ -620,66 +627,20 @@ function SchoolDepartureEditor({
         </p>
       )}
       {confirming && (
-        <ProfileDialog
-          title={t("review")}
-          tone={
-            action === "TRANSFERRED" ||
-            action === "GRADUATED" ||
-            action === "REVOKE"
-              ? "warning"
-              : "default"
-          }
-          pending={ownPending}
+        <DepartureReviewDialog
+          action={action}
+          retired={retired}
+          explanation={explanation}
+          ownPending={ownPending}
+          blocked={blocked || expectedRevision === null}
+          canReview={canReview}
           onClose={() => setConfirming(false)}
-        >
-          <ChangeReview
-            title={t(
-              action === "TRANSFERRED"
-                ? "transferred"
-                : action === "GRADUATED"
-                  ? "graduated"
-                  : action === "RETURN"
-                    ? "return"
-                    : action === "REVOKE"
-                      ? "revoke"
-                      : "restore",
-            )}
-            evidence={<p className="text-sm">{explanation}</p>}
-            consequences={
-              <>
-                <p className="text-sm">
-                  {t(
-                    action === "RETURN"
-                      ? retired
-                        ? "retiredReturnHelp"
-                        : "returnHelp"
-                      : action === "REVOKE" || action === "RESTORE"
-                        ? "accessHelp"
-                        : "consequences",
-                  )}
-                </p>
-                <p className="rounded-lg bg-slate-50 p-3 text-sm">
-                  {t("retained")}
-                </p>
-              </>
-            }
-            actions={
-              <Button
-                variant="primary"
-                disabled={blocked || !canReview || expectedRevision === null}
-                onClick={submit}
-              >
-                {t("confirm")}
-              </Button>
-            }
-          />
-          {recoveryNotice}
-          {error && !accepted && !conflict && (
-            <p role="alert" className="text-sm text-red-700">
-              {error.message}
-            </p>
-          )}
-        </ProfileDialog>
+          onSubmit={submit}
+          recoveryNotice={recoveryNotice}
+          errorMessage={
+            error && !accepted && !conflict ? error.message : undefined
+          }
+        />
       )}
       {!userId && (
         <DisclosureSection title={t("requests")} lifetime="lazy">
@@ -711,5 +672,103 @@ function SchoolDepartureEditor({
         </DisclosureSection>
       )}
     </section>
+  );
+}
+
+function DepartureReviewDialog({
+  action,
+  retired,
+  explanation,
+  ownPending,
+  blocked,
+  canReview,
+  onClose,
+  onSubmit,
+  recoveryNotice,
+  errorMessage,
+}: {
+  action: "GRADUATED" | "TRANSFERRED" | "RETURN" | "REVOKE" | "RESTORE";
+  retired: boolean;
+  explanation: string;
+  ownPending: boolean;
+  blocked: boolean;
+  canReview: boolean;
+  onClose: () => void;
+  onSubmit: () => void;
+  recoveryNotice: ReactNode;
+  errorMessage?: string;
+}) {
+  const t = useTranslations("schoolDeparture");
+  const destructive =
+    action === "TRANSFERRED" || action === "GRADUATED" || action === "REVOKE";
+  const delay = useReviewDelay(destructive ? INTERVENTION_REVIEW_DELAY_MS : 0);
+  return (
+    <ProfileDialog
+      title={t("review")}
+      tone={destructive ? "warning" : "default"}
+      pending={ownPending}
+      onClose={onClose}
+    >
+      <ChangeReview
+        title={t(
+          action === "TRANSFERRED"
+            ? "transferred"
+            : action === "GRADUATED"
+              ? "graduated"
+              : action === "RETURN"
+                ? "return"
+                : action === "REVOKE"
+                  ? "revoke"
+                  : "restore",
+        )}
+        evidence={<p className="text-sm">{explanation}</p>}
+        consequences={
+          <>
+            <p className="text-sm">
+              {t(
+                action === "RETURN"
+                  ? retired
+                    ? "retiredReturnHelp"
+                    : "returnHelp"
+                  : action === "REVOKE" || action === "RESTORE"
+                    ? "accessHelp"
+                    : "consequences",
+              )}
+            </p>
+            <p className="rounded-lg bg-slate-50 p-3 text-sm">
+              {t("retained")}
+            </p>
+          </>
+        }
+        actions={
+          <div className="space-y-2">
+            {destructive && (
+              <ReviewCountdown
+                id={delay.descriptionId}
+                remaining={delay.remaining}
+              />
+            )}
+            <Button
+              variant={destructive ? "danger" : "primary"}
+              disabled={blocked || !canReview || delay.remaining > 0}
+              aria-describedby={
+                delay.remaining > 0 ? delay.descriptionId : undefined
+              }
+              onClick={() => {
+                if (delay.ready()) onSubmit();
+              }}
+            >
+              {t("confirm")}
+            </Button>
+          </div>
+        }
+      />
+      {recoveryNotice}
+      {errorMessage && (
+        <p role="alert" className="text-sm text-red-700">
+          {errorMessage}
+        </p>
+      )}
+    </ProfileDialog>
   );
 }
