@@ -186,6 +186,7 @@ After an official **Q1 → Q2** or **Q3 → Q4** refresh (quarter mode only), el
 | Correct details or unassigned subjects | Open the current request's signup editor | Updates answers on that open request (available even after signup closes); marks the request **Edited** only when answers actually change; keeps original priority, original verified request email, login identity, and signed evidence |
 | Change an assigned subject | Use ordinary paths first; Admin/Head override only as a last resort | Owners cannot drop assigned subjects. Prefer student self-edits for details/unassigned choices, tutor schedule-conflict review for scheduling mismatches, or reviewed withdrawal to exit the period. Admin/Head **Edit signup answers** is a last-resort override requiring a 5-second consequence review and releases affected assignments while retaining recorded sessions |
 | Cancel an unmatched request | Recall and confirm | Permanently closes the request; reapplying gets a new priority timestamp |
+| Drop one assigned subject (keep another) | **Drop Subject…** beside that assignment with a reason | Sessions continue until staff approval; approval ends only that pairing, keeps your other subject active, and locks the dropped subject on your signup choices for a **14-day (2-week) cooldown**. After 14 days you can **Reopen…** that subject or change it in **Edit signup answers**, either of which returns the slot to matching and resets your matching priority to now |
 | Leave after assignment | **Request withdrawal…** with a reason | Participation continues until approval; approval ends all tutoring for the current period |
 | Appeal an invalid request | Submit a reasoned appeal before period rollover | Request stays invalid during review; Admin/Head acceptance clears the flag with original priority; final rejection closes the request permanently |
 
@@ -196,7 +197,7 @@ If you own multiple open requests after a transfer, each request has its own con
 | Action | Wait |
 | --- | --- |
 | Recall unmatched request, propose tutor schedule conflict, decline withdrawal/conflict, assign tutor, confirm unqualified assignment | 2 seconds |
-| Request quarter/semester withdrawal, approve withdrawal or schedule conflict | 3 seconds |
+| Request quarter/semester withdrawal, drop or reopen one subject, approve withdrawal/drop/schedule conflict | 3 seconds |
 | Accept participation policy, Admin/Head edit signup answers, release assignment, decide signup appeal | 5 seconds |
 
 ### Withdrawal requests

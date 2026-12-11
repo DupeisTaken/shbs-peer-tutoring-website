@@ -77,6 +77,7 @@ COPY --from=build /app/src/lib/session-identity.ts /runtime-output/app/src/lib/s
 COPY --from=build /app/src/lib/session-planning.ts /runtime-output/app/src/lib/session-planning.ts
 COPY --from=build /app/src/lib/signup-fields.ts /runtime-output/app/src/lib/signup-fields.ts
 COPY --from=build /app/src/lib/student-signup.ts /runtime-output/app/src/lib/student-signup.ts
+COPY --from=build /app/src/lib/subject-drop.ts /runtime-output/app/src/lib/subject-drop.ts
 COPY --from=build /app/src/lib/tutee-history.ts /runtime-output/app/src/lib/tutee-history.ts
 COPY --from=build /app/src/lib/tutoring-policy.ts /runtime-output/app/src/lib/tutoring-policy.ts
 COPY --from=build /app/src/lib/username.ts /runtime-output/app/src/lib/username.ts

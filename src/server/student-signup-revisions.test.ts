@@ -53,6 +53,7 @@ function makeSurvey(overrides: Partial<StudentSurvey> = {}): StudentSurvey {
     policyRevision: "rev-1",
     policySnapshot: [],
     submittedAt: new Date("2026-03-01T00:00:00.000Z"),
+    priorityAt: null,
     tokenHash: "a".repeat(64),
     verificationAttempts: 0,
     emailCodeVersion: 1,

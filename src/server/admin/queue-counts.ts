@@ -53,7 +53,12 @@ export async function getPendingSignupSummary(db: DomainDb) {
       row.confirmedAt != null &&
       row.subjects.some(
         (subject) =>
-          !row.pairings.some((pairing) => pairing.subject === subject.name),
+          !row.pairings.some((pairing) => pairing.subject === subject.name) &&
+          !(row.droppedSubjects ?? []).some(
+            (drop) =>
+              drop.subjectId === subject.id ||
+              drop.subjectName === subject.name,
+          ),
       ),
   );
   const [legacyPendingRows, legacyReviews] = await Promise.all([
