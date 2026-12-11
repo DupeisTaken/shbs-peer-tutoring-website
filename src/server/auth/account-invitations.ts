@@ -24,6 +24,7 @@ import type {
   StudentSurvey,
 } from "../../../generated/prisma";
 import { db } from "~/server/db";
+import { databaseScope } from "~/server/db-scope";
 import {
   inTransaction,
   lockEntity,
@@ -94,6 +95,11 @@ const conflict = () =>
   new TRPCError({ code: "CONFLICT", message: "INVITATION_ACCOUNT_CHANGED" });
 const TTL = 15 * 60_000;
 const MAX_ATTEMPTS = 6;
+
+/** True when called at the outer DB boundary rather than inside an enclosing transaction. */
+function isTopLevelClient(client: DomainDb): boolean {
+  return !databaseScope.getStore() && "$transaction" in client;
+}
 
 /** Public invitation mutations bypass signed-in audit middleware. Capture lifecycle
  * state explicitly in their transaction, excluding all codes, proofs and addresses. */
@@ -679,14 +685,77 @@ export async function enterDisplayedInvitation(
   client: DomainDb,
   input: { code: string; proof?: string; userId?: string },
 ) {
+  const code = normalizeRegCode(input.code);
+  const hashedCode = hashCode(code);
+  // Lock-free preflight: reject unknown, expired, used, or unauthenticated completed
+  // codes before acquiring global `program:period` and `username-namespace` locks.
+  if (isTopLevelClient(client)) {
+    const [preStaff, preRows] = await Promise.all([
+      client.registrationCode.findUnique({
+        where: { code },
+        select: { id: true, usedAt: true, expiresAt: true, attempts: true },
+      }),
+      client.accountInvitation.findMany({
+        where: { codeHash: hashedCode, displayedCode: true },
+        select: {
+          id: true,
+          codeHash: true,
+          verifiedAt: true,
+          completedAt: true,
+          expiresAt: true,
+          attempts: true,
+          accountId: true,
+        },
+        take: 2,
+      }),
+    ]);
+    if (preStaff && preRows.length) throw invalid();
+    if (preStaff) {
+      if (
+        preStaff.usedAt ||
+        preStaff.expiresAt <= new Date() ||
+        preStaff.attempts >= MAX_CODE_ATTEMPTS
+      )
+        throw invalid();
+    } else {
+      const preRow = preRows.length === 1 ? preRows[0] : undefined;
+      if (!preRow) throw invalid();
+      if (preRow.completedAt) {
+        const matchesAccount = Boolean(
+          preRow.accountId && preRow.accountId === input.userId,
+        );
+        const hasValidProof = Boolean(
+          preRow.verifiedAt &&
+            input.proof &&
+            equal(
+              input.proof,
+              registrationCompletionProof(
+                "invitation",
+                `account:${preRow.id}`,
+                preRow.codeHash,
+                preRow.verifiedAt,
+              ),
+            ),
+        );
+        if (
+          !(matchesAccount || (hasValidProof && preRow.expiresAt > new Date()))
+        )
+          throw invalid();
+      } else if (
+        preRow.expiresAt <= new Date() ||
+        preRow.attempts >= MAX_ATTEMPTS
+      ) {
+        throw invalid();
+      }
+    }
+  }
   return inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
-    const code = normalizeRegCode(input.code);
     const staff = await tx.registrationCode.findUnique({ where: { code } });
     const rows = await tx.accountInvitation.findMany({
       where: {
-        codeHash: hashCode(code),
+        codeHash: hashedCode,
         displayedCode: true,
       },
       take: 2,
@@ -846,7 +915,35 @@ export async function sendInvitationVerification(
       code: "SERVICE_UNAVAILABLE",
       message: "SIGNUP_MAIL_FAILED",
     });
-  return inTransaction(client, async (tx) => {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const normalizedCodeHash = hashCode(normalizeRegCode(input.code));
+  const topLevel = isTopLevelClient(client);
+  // Lock-free preflight: reject unknown, expired, wrong-email, or wrong-code requests
+  // before acquiring global `program:period` and `username-namespace` locks.
+  if (topLevel) {
+    const preRow = await client.accountInvitation.findUnique({
+      where: { id: input.invitationId },
+      select: {
+        id: true,
+        displayedCode: true,
+        completedAt: true,
+        expiresAt: true,
+        attempts: true,
+        email: true,
+        codeHash: true,
+      },
+    });
+    if (
+      !preRow?.displayedCode ||
+      preRow.completedAt ||
+      preRow.expiresAt <= new Date() ||
+      preRow.attempts >= MAX_ATTEMPTS ||
+      preRow.email !== normalizedEmail ||
+      !equal(preRow.codeHash, normalizedCodeHash)
+    )
+      throw invalid();
+  }
+  const staged = await inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await lockEntity(tx, `account-invitation-id:${input.invitationId}`);
@@ -858,29 +955,36 @@ export async function sendInvitationVerification(
       row.completedAt ||
       row.expiresAt <= new Date() ||
       row.attempts >= MAX_ATTEMPTS ||
-      row.email !== input.email.trim().toLowerCase() ||
-      !equal(row.codeHash, hashCode(normalizeRegCode(input.code)))
+      row.email !== normalizedEmail ||
+      !equal(row.codeHash, normalizedCodeHash)
     )
       throw invalid();
     await sourceState(tx, row);
     const owner = await lockedInvitationOwner(tx, row);
     // A replacement must remain distinct from the invitation and the last mailbox code.
     const code = freshEmailCode([row.codeHash, row.emailCodeHash]);
+    const newEmailCodeHash = hashCode(code);
     const expiresAt = new Date(Math.min(+row.expiresAt, Date.now() + TTL));
     const purpose = invitationPurpose(row.kind);
-    await emailSender.send({
+    const locale = normalizeEmailLocale(owner?.emailLocale ?? row.emailLocale);
+    const timeZone = await getProgramTimeZone(tx);
+    const message = {
       category: "SECURITY",
       to: row.email,
       ...invitationVerificationEmailCopy({
-        locale: normalizeEmailLocale(owner?.emailLocale ?? row.emailLocale),
+        locale,
         code,
         purpose,
-        deadline: { at: expiresAt, timeZone: await getProgramTimeZone(tx) },
+        deadline: { at: expiresAt, timeZone },
       }),
-    });
+    } as const;
+    if (!topLevel) {
+      // Enclosing caller owns the transaction boundary; preserve inline rollback semantics.
+      await emailSender.send(message);
+    }
     const challenged = await tx.accountInvitation.update({
       where: { id: row.id },
-      data: { emailCodeHash: hashCode(code), emailCodeExpiresAt: expiresAt },
+      data: { emailCodeHash: newEmailCodeHash, emailCodeExpiresAt: expiresAt },
     });
     await recordInvitationLifecycle(
       tx,
@@ -888,8 +992,39 @@ export async function sendInvitationVerification(
       "accountInvitation.challenge",
       row,
     );
-    return { invitationId: row.id };
+    return {
+      invitationId: row.id,
+      message,
+      newEmailCodeHash,
+      previousEmailCodeHash: row.emailCodeHash,
+      previousEmailCodeExpiresAt: row.emailCodeExpiresAt,
+    };
   });
+  if (topLevel) {
+    // Perform SMTP I/O outside global PG advisory locks so slow/failing mail transport
+    // cannot stall period or username operations; conditionally restore prior challenge on error.
+    try {
+      await emailSender.send(staged.message);
+    } catch (error) {
+      try {
+        await client.accountInvitation.updateMany({
+          where: {
+            id: staged.invitationId,
+            completedAt: null,
+            emailCodeHash: staged.newEmailCodeHash,
+          },
+          data: {
+            emailCodeHash: staged.previousEmailCodeHash,
+            emailCodeExpiresAt: staged.previousEmailCodeExpiresAt,
+          },
+        });
+      } catch {
+        // Preserve the original delivery failure.
+      }
+      throw error;
+    }
+  }
+  return { invitationId: staged.invitationId };
 }
 
 /** Read data only after mailbox proof (or the exact authenticated recipient). */
@@ -901,6 +1036,23 @@ export async function inspectAccountInvitation(
     userId?: string;
   },
 ) {
+  // Lock-free preflight: callers without a matching recipient account or valid 256-bit
+  // cryptographic proof are rejected without acquiring global advisory locks.
+  if (isTopLevelClient(client)) {
+    const preRow = await client.accountInvitation.findUnique({
+      where: { id: input.invitationId },
+    });
+    if (!preRow?.verifiedAt) throw invalid();
+    const matchesAccount = Boolean(
+      preRow.accountId && preRow.accountId === input.userId,
+    );
+    const hasValidProof = Boolean(
+      input.proof && equal(input.proof, proofFor(preRow)),
+    );
+    if (!matchesAccount && !hasValidProof) throw invalid();
+    if (preRow.expiresAt <= new Date() && !(preRow.completedAt && matchesAccount))
+      throw invalid();
+  }
   return inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
@@ -1063,6 +1215,83 @@ export async function verifyAccountInvitation(
     code: string;
   },
 ) {
+  const normalizedEmail = input.email.trim().toLowerCase();
+  const normalizedCodeHash = hashCode(normalizeRegCode(input.code));
+  if (isTopLevelClient(client)) {
+    const preRow = await client.accountInvitation.findUnique({
+      where: { id: input.invitationId },
+      select: {
+        id: true,
+        email: true,
+        displayedCode: true,
+        codeHash: true,
+        emailCodeHash: true,
+        emailCodeExpiresAt: true,
+        completedAt: true,
+        expiresAt: true,
+        attempts: true,
+      },
+    });
+    if (
+      !preRow ||
+      preRow.completedAt ||
+      preRow.expiresAt <= new Date() ||
+      preRow.attempts >= MAX_ATTEMPTS
+    )
+      throw invalid();
+    const preWrong =
+      preRow.email !== normalizedEmail ||
+      (preRow.displayedCode &&
+        (!preRow.emailCodeHash ||
+          !preRow.emailCodeExpiresAt ||
+          preRow.emailCodeExpiresAt <= new Date())) ||
+      !equal(
+        normalizedCodeHash,
+        preRow.displayedCode ? (preRow.emailCodeHash ?? "") : preRow.codeHash,
+      );
+    // Record incorrect guesses under the per-invitation lock ONLY — never contend on
+    // global `program:period` or `username-namespace` locks for failed OTP guesses.
+    if (preWrong) {
+      const outcome = await inTransaction(client, async (tx) => {
+        await lockEntity(tx, `account-invitation-id:${input.invitationId}`);
+        const row = await tx.accountInvitation.findUnique({
+          where: { id: input.invitationId },
+        });
+        if (
+          !row ||
+          row.completedAt ||
+          row.expiresAt <= new Date() ||
+          row.attempts >= MAX_ATTEMPTS
+        )
+          return "invalid" as const;
+        const stillWrong =
+          row.email !== normalizedEmail ||
+          (row.displayedCode &&
+            (!row.emailCodeHash ||
+              !row.emailCodeExpiresAt ||
+              row.emailCodeExpiresAt <= new Date())) ||
+          !equal(
+            normalizedCodeHash,
+            row.displayedCode ? (row.emailCodeHash ?? "") : row.codeHash,
+          );
+        if (!stillWrong) return "retry_full" as const;
+        const attempted = await tx.accountInvitation.update({
+          where: { id: row.id },
+          data: { attempts: { increment: 1 } },
+        });
+        await recordInvitationLifecycle(
+          tx,
+          attempted,
+          "accountInvitation.verify",
+          row,
+          undefined,
+          "DENIED",
+        );
+        return "invalid" as const;
+      });
+      if (outcome === "invalid") throw invalid();
+    }
+  }
   const result = await inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
@@ -1078,13 +1307,13 @@ export async function verifyAccountInvitation(
     )
       return null;
     if (
-      row.email !== input.email.trim().toLowerCase() ||
+      row.email !== normalizedEmail ||
       (row.displayedCode &&
         (!row.emailCodeHash ||
           !row.emailCodeExpiresAt ||
           row.emailCodeExpiresAt <= new Date())) ||
       !equal(
-        hashCode(normalizeRegCode(input.code)),
+        normalizedCodeHash,
         row.displayedCode ? (row.emailCodeHash ?? "") : row.codeHash,
       )
     ) {
@@ -1134,6 +1363,18 @@ export async function consumeInvitationLogin(
   invitationId: string,
   proof: string,
 ) {
+  // Lock-free preflight: reject unknown, unverified, expired, consumed, or forged-proof
+  // login exchanges before acquiring global `program:period` and `username-namespace` locks.
+  const preRow = await db.accountInvitation.findUnique({
+    where: { id: invitationId },
+  });
+  if (
+    !preRow?.verifiedAt ||
+    preRow.expiresAt <= new Date() ||
+    preRow.loginUsedAt ||
+    !equal(proof, proofFor(preRow))
+  )
+    return null;
   return db.$transaction(async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
@@ -1200,6 +1441,20 @@ export async function redeemAccountInvitation(
   userId?: string,
   loginOnly = false,
 ) {
+  // Lock-free preflight: reject unknown, unverified, forged-proof, or expired/exhausted
+  // redemptions before acquiring global `program:period` and `username-namespace` locks.
+  if (isTopLevelClient(client)) {
+    const preRow = await client.accountInvitation.findUnique({
+      where: { id: input.invitationId },
+    });
+    if (!preRow?.verifiedAt || !equal(input.proof, proofFor(preRow)))
+      throw invalid();
+    if (
+      !preRow.completedAt &&
+      (preRow.expiresAt <= new Date() || preRow.attempts >= MAX_ATTEMPTS)
+    )
+      throw invalid();
+  }
   return inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);

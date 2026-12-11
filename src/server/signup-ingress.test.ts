@@ -11,15 +11,18 @@ import {
   resetShutdownStateForTest,
   waitForInFlightRequests,
 } from "./shutdown";
+import { resetRateLimitsForTest } from "./rate-limit";
 
 beforeEach(() => {
   resetSignupBurstsForTest();
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
 });
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   resetSignupBurstsForTest();
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
 });
 it("classifies the public name-field configuration as a bounded signup read", () => {
@@ -751,4 +754,41 @@ it("does not bypass publicInFlight, authInFlight, or shutdown tracking for GET /
     expect(observedInFlight).toBe(1);
     expect(getInFlightRequestCount()).toBe(0);
   }
+});
+
+it("rate-limits unauthenticated non-signup tRPC bursts without affecting signed-in cookie traffic", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const handle = vi.fn(async () => new Response("ok"));
+  for (let i = 0; i < 240; i++) {
+    const res = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: { "x-signup-client-ip": "192.0.2.120" },
+      }),
+      handle,
+    );
+    expect(res.status).toBe(200);
+  }
+  handle.mockClear();
+  const blocked = await signupIngress(
+    new Request("http://localhost/api/trpc/admin.users", {
+      headers: { "x-signup-client-ip": "192.0.2.120" },
+    }),
+    handle,
+  );
+  expect(blocked.status).toBe(429);
+  expect(blocked.headers.get("retry-after")).toBeTruthy();
+  expect(handle).not.toHaveBeenCalled();
+
+  // Signed-in request from the same school IP bypasses unauthenticated tRPC throttling.
+  const signedIn = await signupIngress(
+    new Request("http://localhost/api/trpc/admin.users", {
+      headers: {
+        "x-signup-client-ip": "192.0.2.120",
+        cookie: "authjs.session-token=staff-session",
+      },
+    }),
+    handle,
+  );
+  expect(signedIn.status).toBe(200);
+  expect(handle).toHaveBeenCalledTimes(1);
 });

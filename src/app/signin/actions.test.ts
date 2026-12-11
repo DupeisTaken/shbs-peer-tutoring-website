@@ -6,7 +6,7 @@ import {
   parsePendingTwoFactorCookie,
   serializePendingTwoFactorCookie,
 } from "~/server/auth/pending-two-factor";
-import { resetRateLimitsForTest } from "~/server/rate-limit";
+import { rateLimit, resetRateLimitsForTest } from "~/server/rate-limit";
 
 const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
@@ -41,6 +41,9 @@ vi.mock("~/server/program/features", () => ({
   getFeatures: async () => ({ EMAIL_2FA: true }),
 }));
 vi.mock("~/server/auth/credentials", () => ({
+  SIGNIN_WINDOW_MS: 15 * 60_000,
+  SIGNIN_MAX_PER_IP: 1000,
+  SIGNIN_MAX_PER_IDENTIFIER: 10,
   findSigninTwoFactorUser: mocks.candidate,
   verifySigninPassword: mocks.verify,
 }));
@@ -261,4 +264,23 @@ it("loads auth translations lazily only when returning an error state", async ()
   const state = await signInAction({ step: "password" }, form);
   expect(state).toEqual({ step: "password", error: "tooManyAttempts" });
   expect(mocks.getTranslations).toHaveBeenCalledTimes(1);
+});
+
+it("short-circuits already-throttled identifiers before querying findSigninTwoFactorUser or Auth.js", async () => {
+  for (let i = 0; i < 10; i++) {
+    rateLimit("signin:id:throttled@example.test", {
+      max: 10,
+      windowMs: 15 * 60_000,
+    });
+  }
+  const form = new FormData();
+  form.set("step", "password");
+  form.set("identifier", "  Throttled@Example.Test ");
+  form.set("password", "anything");
+
+  const state = await signInAction({ step: "password" }, form);
+  expect(state).toEqual({ step: "password", error: "tooManyAttempts" });
+  expect(mocks.candidate).not.toHaveBeenCalled();
+  expect(mocks.verify).not.toHaveBeenCalled();
+  expect(mocks.signIn).not.toHaveBeenCalled();
 });

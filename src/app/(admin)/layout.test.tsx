@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   avatarProps: null as Record<string, unknown> | null,
 }));
 
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "x-nonce": "admin-test-nonce" }),
+}));
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((path: string) => {
     throw new Error(`REDIRECT:${path}`);
@@ -87,8 +90,14 @@ beforeEach(() => {
 
 it("passes live database primary email and name to UserAvatar even when session claims are stale", async () => {
   const tree = (await AdminLayout({ children: null })) as ReactElement<{
-    children: [ReactElement, ReactElement<{ children: [ReactElement, ReactElement<{ children: ReactElement[] }>] }>];
+    children: [
+      ReactElement<{ src?: string; nonce?: string }>,
+      ReactElement<{ children: [ReactElement, ReactElement<{ children: ReactElement[] }>] }>,
+    ];
   }>;
+  const script = tree.props.children[0];
+  expect(script.props.src).toBe("/api/i18n/bundle/en/admin/0000000000000000.js");
+  expect(script.props.nonce).toBe("admin-test-nonce");
   const intl = tree.props.children[1];
   const shell = intl.props.children[1];
   const header = shell.props.children[0] as ReactElement<{

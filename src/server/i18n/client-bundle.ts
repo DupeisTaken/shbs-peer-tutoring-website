@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { AbstractIntlMessages } from "next-intl";
 import { db } from "~/server/db";
+import { listLanguages } from "~/server/i18n/languages";
 import {
   getCachedMessageOverrides,
   setCachedMessageOverrides,
@@ -109,20 +110,62 @@ export type CompiledClientI18nBundle = {
   messages: AbstractIntlMessages;
 };
 
+type BaseCompiledBundle = {
+  baseLocale: Locale;
+  tier: ClientI18nTier;
+  hash: string;
+  json: string;
+  messages: AbstractIntlMessages;
+};
+
 type BundleCacheState = typeof globalThis & {
+  shbsCompiledI18nBaseBundles?: Map<string, BaseCompiledBundle>;
   shbsCompiledI18nBundles?: Map<string, CompiledClientI18nBundle>;
   shbsCompiledI18nEnvKey?: string;
 };
 
-function getBundleCache(): Map<string, CompiledClientI18nBundle> {
+/** Hard cap on per-locale derived bundle wrappers (8 built-in locales * 3 tiers = 24, plus headroom for configured custom locales). */
+const MAX_COMPILED_LOCALE_CACHE_ENTRIES = 64;
+
+function getBundleCacheState(): {
+  baseCache: Map<string, BaseCompiledBundle>;
+  localeCache: Map<string, CompiledClientI18nBundle>;
+} {
   const g = globalThis as BundleCacheState;
   const envKey = process.env.MESSAGES_OVERRIDE ?? "";
   if (g.shbsCompiledI18nEnvKey !== envKey) {
     g.shbsCompiledI18nEnvKey = envKey;
+    g.shbsCompiledI18nBaseBundles = new Map();
     g.shbsCompiledI18nBundles = new Map();
   }
+  g.shbsCompiledI18nBaseBundles ??= new Map();
   g.shbsCompiledI18nBundles ??= new Map();
-  return g.shbsCompiledI18nBundles;
+  return {
+    baseCache: g.shbsCompiledI18nBaseBundles,
+    localeCache: g.shbsCompiledI18nBundles,
+  };
+}
+
+/**
+ * Accept only built-in locales or languages currently enabled in the program catalog.
+ * Prevents unauthenticated requests with arbitrary locale slugs from allocating cache entries.
+ */
+export async function isKnownClientI18nLocale(locale: string): Promise<boolean> {
+  if (isLocale(locale)) return true;
+  const languages = await listLanguages();
+  return languages.some((language) => language.code === locale);
+}
+
+/** Return the active compiled bundle cache size (for isolated unit/property tests). */
+export function compiledClientI18nCacheSizeForTest(): number {
+  return getBundleCacheState().localeCache.size;
+}
+
+/** Clear compiled client i18n caches (for isolated unit/property tests). */
+export function resetCompiledClientI18nCacheForTest(): void {
+  const { baseCache, localeCache } = getBundleCacheState();
+  baseCache.clear();
+  localeCache.clear();
 }
 
 function pickTierMessages(
@@ -138,31 +181,14 @@ function pickTierMessages(
   return pickSignedInClientMessages(full);
 }
 
-/**
- * Compile and cache the immutable deployment-time base locale catalog for `(locale, tier)`.
- * Registers the exact object on `globalThis.__SHBS_I18N__[bundleId]` for zero-serialization SSR.
- */
-export async function getCompiledClientI18nBundle(
-  locale: string,
+async function getBaseCompiledBundle(
+  baseLocale: Locale,
   tier: ClientI18nTier,
-): Promise<CompiledClientI18nBundle> {
-  const baseLocale: Locale = isLocale(locale) ? locale : DEFAULT_LOCALE;
-  const cacheKey = `${locale}:${tier}`;
-  const cache = getBundleCache();
-  const existing = cache.get(cacheKey);
-  if (existing) {
-    getI18nBundleRegistry()[existing.bundleId] = existing.messages;
-    if (existing.accountErrorLocale && existing.accountErrorsJson) {
-      const registry = getAccountErrorRegistry();
-      if (!Object.hasOwn(registry, existing.accountErrorLocale)) {
-        const localeErrors = getAccountErrorsForLocale(
-          existing.accountErrorLocale,
-        );
-        if (localeErrors) registry[existing.accountErrorLocale] = localeErrors;
-      }
-    }
-    return existing;
-  }
+): Promise<BaseCompiledBundle> {
+  const { baseCache } = getBundleCacheState();
+  const baseKey = `${baseLocale}:${tier}`;
+  const existing = baseCache.get(baseKey);
+  if (existing) return existing;
 
   const base = (await LOADERS[baseLocale]()).default;
   const envOverride = loadEnvOverride();
@@ -171,6 +197,51 @@ export async function getCompiledClientI18nBundle(
   ) as AbstractIntlMessages;
   const tierMessages = pickTierMessages(mergedBase, tier);
   const json = JSON.stringify(tierMessages);
+  const hash = createHash("sha256").update(json).digest("hex").slice(0, 16);
+  const compiledBase: BaseCompiledBundle = {
+    baseLocale,
+    tier,
+    hash,
+    json,
+    messages: tierMessages,
+  };
+  baseCache.set(baseKey, compiledBase);
+  return compiledBase;
+}
+
+/**
+ * Compile and cache the immutable deployment-time base locale catalog for `(locale, tier)`.
+ * Heavy message parsing/JSON serialization is strictly keyed by `(baseLocale, tier)` (<= 24 entries).
+ * Registers on `globalThis.__SHBS_I18N__[bundleId]` (and `globalThis.__SHBS_ACCOUNT_ERRORS__`)
+ * only when `registerForSsr` is true (default).
+ */
+export async function getCompiledClientI18nBundle(
+  locale: string,
+  tier: ClientI18nTier,
+  options?: { registerForSsr?: boolean },
+): Promise<CompiledClientI18nBundle> {
+  const registerForSsr = options?.registerForSsr ?? true;
+  const baseLocale: Locale = isLocale(locale) ? locale : DEFAULT_LOCALE;
+  const cacheKey = `${locale}:${tier}`;
+  const { localeCache } = getBundleCacheState();
+  const existing = localeCache.get(cacheKey);
+  if (existing) {
+    if (registerForSsr) {
+      getI18nBundleRegistry()[existing.bundleId] = existing.messages;
+      if (existing.accountErrorLocale && existing.accountErrorsJson) {
+        const registry = getAccountErrorRegistry();
+        if (!Object.hasOwn(registry, existing.accountErrorLocale)) {
+          const localeErrors = getAccountErrorsForLocale(
+            existing.accountErrorLocale,
+          );
+          if (localeErrors) registry[existing.accountErrorLocale] = localeErrors;
+        }
+      }
+    }
+    return existing;
+  }
+
+  const baseCompiled = await getBaseCompiledBundle(baseLocale, tier);
   // Root bundles (public / signed-in) also carry the single active non-English locale's
   // server-error dictionary so client JS chunks never bundle ~330 KB of all 7 locales.
   const primaryLocale = locale.trim().toLowerCase().split(/[-_]/)[0] ?? "en";
@@ -178,15 +249,16 @@ export async function getCompiledClientI18nBundle(
     tier !== "admin" ? getAccountErrorsForLocale(primaryLocale) : null;
   const accountErrorLocale = accountErrors ? primaryLocale : null;
   const accountErrorsJson = accountErrors ? JSON.stringify(accountErrors) : null;
-  if (accountErrorLocale && accountErrors) {
-    getAccountErrorRegistry()[accountErrorLocale] = accountErrors;
-  }
-  const hashInput = accountErrorsJson ? `${json}\n${accountErrorsJson}` : json;
-  const hash = createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
+  const hash = accountErrorsJson
+    ? createHash("sha256")
+        .update(`${baseCompiled.json}\n${accountErrorsJson}`)
+        .digest("hex")
+        .slice(0, 16)
+    : baseCompiled.hash;
   const bundleId = `${locale}.${tier}.${hash}`;
   const scriptBody = serializeBundleScript(
     bundleId,
-    json,
+    baseCompiled.json,
     accountErrorLocale,
     accountErrorsJson,
   );
@@ -199,13 +271,20 @@ export async function getCompiledClientI18nBundle(
     bundleId,
     scriptUrl,
     scriptBody,
-    json,
+    json: baseCompiled.json,
     accountErrorLocale,
     accountErrorsJson,
-    messages: tierMessages,
+    messages: baseCompiled.messages,
   };
-  cache.set(cacheKey, compiled);
-  getI18nBundleRegistry()[bundleId] = tierMessages;
+  if (localeCache.size < MAX_COMPILED_LOCALE_CACHE_ENTRIES || isLocale(locale)) {
+    localeCache.set(cacheKey, compiled);
+  }
+  if (registerForSsr) {
+    getI18nBundleRegistry()[bundleId] = baseCompiled.messages;
+    if (accountErrorLocale && accountErrors) {
+      getAccountErrorRegistry()[accountErrorLocale] = accountErrors;
+    }
+  }
   return compiled;
 }
 

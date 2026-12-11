@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import type * as HomeImagesModule from "~/server/home/images";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import {
   getInFlightRequestCount,
   resetShutdownStateForTest,
@@ -79,6 +80,7 @@ function liveActor(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
   vi.stubEnv("AUTH_URL", origin);
   mocks.authorize.mockResolvedValue({
@@ -101,6 +103,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetRateLimitsForTest();
   resetShutdownStateForTest();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -396,4 +399,19 @@ it("returns sanitized JSON 503 with Cache-Control: no-store and redacted safeErr
   expect(logged).not.toContain("secret-tx-token-999");
   expect(logged).not.toContain("postgres://");
   expect(getInFlightRequestCount()).toBe(0);
+});
+
+it("rate-limits excessive upload attempts per user and sets Cache-Control: no-store", async () => {
+  const file = new File([PNG_BYTES], "hero.png", { type: "image/png" });
+  for (let i = 0; i < 30; i++) {
+    const res = await POST(makeRequest(file));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  }
+  mocks.createImage.mockClear();
+  const throttled = await POST(makeRequest(file));
+  expect(throttled.status).toBe(429);
+  expect(throttled.headers.get("retry-after")).toBeTruthy();
+  expect(throttled.headers.get("cache-control")).toBe("no-store");
+  expect(mocks.createImage).not.toHaveBeenCalled();
 });
