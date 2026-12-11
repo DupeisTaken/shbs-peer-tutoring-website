@@ -12,9 +12,10 @@ export function ProgramCaptchaSettings() {
   const approvals = useTranslations("approvals");
   const patterns = useTranslations("uiPatterns");
   const utils = api.useUtils();
+  // Optimistic version tokens + mutation invalidation + focus refresh handle stale tabs;
+  // avoid 60s idle background polling on a rarely-changed program toggle.
   const settings = api.program.captchaSettings.useQuery(undefined, {
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
+    refetchInterval: false,
   });
   const save = api.program.setCaptcha.useMutation({
     onSuccess: async () => {

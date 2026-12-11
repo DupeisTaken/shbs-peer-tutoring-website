@@ -28,9 +28,19 @@ function throttledResponse(retryAfterMs: number) {
   });
 }
 
+function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const normalize = (value: string) => value.trim().replace(/^W\//, "");
+  const expected = normalize(etag);
+  return ifNoneMatch
+    .split(",")
+    .some((candidate) => candidate.trim() === "*" || normalize(candidate) === expected);
+}
+
 /**
  * Public image server for landing-page images stored in Postgres (`HomeImage`). Bytes are immutable
- * once uploaded, so they cache aggressively. Runs in the Node runtime (Prisma).
+ * once uploaded, so they cache aggressively and respond `304 Not Modified` on `If-None-Match`
+ * without reading the binary payload from PostgreSQL. Runs in the Node runtime (Prisma).
  */
 export async function GET(
   req: NextRequest,
@@ -60,6 +70,36 @@ export async function GET(
     });
     if (!globalLimit.ok) return throttledResponse(globalLimit.retryAfterMs);
 
+    const etag = `"${id}"`;
+    if (etagMatches(req.headers.get("if-none-match"), etag)) {
+      let exists: { id: string } | null;
+      try {
+        exists = await db.homeImage.findUnique({
+          where: { id },
+          select: { id: true },
+        });
+      } catch {
+        return new Response("Service unavailable", {
+          status: 503,
+          headers: errorHeaders,
+        });
+      }
+      if (!exists) {
+        return new Response("Not found", {
+          status: 404,
+          headers: securityHeaders,
+        });
+      }
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "Cache-Control": "public, max-age=31536000, immutable",
+          ...securityHeaders,
+          ETag: etag,
+        },
+      });
+    }
+
     let image: { data: Uint8Array; mimeType: string; byteSize: number } | null;
     try {
       image = await db.homeImage.findUnique({
@@ -87,7 +127,7 @@ export async function GET(
         // Immutable: a HomeImage row's bytes never change after upload.
         "Cache-Control": "public, max-age=31536000, immutable",
         ...securityHeaders,
-        ETag: `"${id}"`,
+        ETag: etag,
       },
     });
   });

@@ -8,6 +8,8 @@ import { StatusToast } from "./ui/top-toast";
 import { ProgramSchoolHoursPreview } from "./school-hours-preview";
 import { SectionTabs } from "./ui/section-tabs";
 import { ProgramNotificationLocks } from "./program-notification-locks";
+import { hasActiveEmailDeliveryWork } from "~/lib/idle-poll";
+import { useUserActivityState } from "./use-idle-poll";
 import { useProgramWriteAdmission } from "./program-write-admission";
 
 /** Independent immediate controls share query invalidation, never a combined toggle. */
@@ -231,8 +233,14 @@ function EmailDeliveryStatus({
   const [resendFailed, setResendFailed] = useState(false);
   const [queued, setQueued] = useState<number | null>(null);
   const resend = api.program.resendStuckEmails.useMutation();
+  const { idle, hidden } = useUserActivityState();
   const status = api.program.emailDeliveryStatus.useQuery(undefined, {
-    refetchInterval: 60_000,
+    // Poll only while retrying deliveries are actively in flight on an active visible tab;
+    // idle or healthy tabs make 0 background requests (manual Refresh & focus still update).
+    refetchInterval: (current) =>
+      !idle && !hidden && hasActiveEmailDeliveryWork(current.state.data)
+        ? 60_000
+        : false,
     refetchIntervalInBackground: false,
     retry: false,
   });

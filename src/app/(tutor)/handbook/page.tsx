@@ -4,7 +4,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { db } from "~/server/db";
 import { pageMetadata } from "~/server/branding-metadata";
 import { localizedPolicy } from "~/server/policy";
-import { Markdown } from "~/app/_components/markdown";
+import { ServerMarkdown } from "~/app/_components/server-markdown";
 
 export async function generateMetadata() {
   return pageMetadata("tutor.nav.handbook");
@@ -15,8 +15,7 @@ export async function generateMetadata() {
  * fallback). The same admin-edited document shown in the application agreement modal.
  */
 export default async function HandbookPage() {
-  const t = await getTranslations();
-  const locale = await getLocale();
+  const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const policy = await localizedPolicy(db, "tutor-policy", locale);
 
   return (
@@ -34,7 +33,7 @@ export default async function HandbookPage() {
       </div>
       {policy ? (
         <div className="card p-6 text-sm leading-relaxed text-slate-700">
-          <Markdown>{policy.body}</Markdown>
+          <ServerMarkdown>{policy.body}</ServerMarkdown>
         </div>
       ) : (
         <p className="muted">{t("tutor.handbook.empty")}</p>

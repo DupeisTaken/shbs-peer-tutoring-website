@@ -1,5 +1,6 @@
 import { type db as DbClient } from "~/server/db";
 import { resolveLocalized } from "~/lib/page-blocks";
+import { readCachedHomeData } from "./cache";
 
 /**
  * Standalone admin-built pages reached at /p/<slug>. Metadata lives in `CustomPage` (localized
@@ -24,18 +25,20 @@ export async function getCustomPageBySlug(
   titleLocale: string | undefined;
   published: boolean;
 } | null> {
-  const page = await db.customPage.findUnique({
-    where: { slug },
-    select: { id: true, title: true, published: true },
+  return readCachedHomeData(db, `customPage:${slug}:${locale}`, async () => {
+    const page = await db.customPage.findUnique({
+      where: { slug },
+      select: { id: true, title: true, published: true },
+    });
+    if (!page) return null;
+    const title = resolveLocalized(page.title as Record<string, string>, locale);
+    return {
+      id: page.id,
+      title: title.value,
+      titleLocale: title.locale,
+      published: page.published,
+    };
   });
-  if (!page) return null;
-  const title = resolveLocalized(page.title as Record<string, string>, locale);
-  return {
-    id: page.id,
-    title: title.value,
-    titleLocale: title.locale,
-    published: page.published,
-  };
 }
 
 /** Published pages flagged for the top nav, in order, with their localized label. */
@@ -43,15 +46,17 @@ export async function getNavPages(
   db: typeof DbClient,
   locale: string,
 ): Promise<{ slug: string; label: string; labelLocale: string | undefined }[]> {
-  const pages = await db.customPage.findMany({
-    where: { published: true, showInNav: true },
-    orderBy: [{ navOrder: "asc" }, { createdAt: "asc" }],
-    select: { slug: true, title: true },
+  return readCachedHomeData(db, `navPages:${locale}`, async () => {
+    const pages = await db.customPage.findMany({
+      where: { published: true, showInNav: true },
+      orderBy: [{ navOrder: "asc" }, { createdAt: "asc" }],
+      select: { slug: true, title: true },
+    });
+    return pages
+      .map((p) => {
+        const label = resolveLocalized(p.title as Record<string, string>, locale);
+        return { slug: p.slug, label: label.value, labelLocale: label.locale };
+      })
+      .filter((p) => p.label.trim());
   });
-  return pages
-    .map((p) => {
-      const label = resolveLocalized(p.title as Record<string, string>, locale);
-      return { slug: p.slug, label: label.value, labelLocale: label.locale };
-    })
-    .filter((p) => p.label.trim());
 }

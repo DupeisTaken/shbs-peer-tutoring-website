@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { portalAccess } from "~/lib/portal-access";
+import { sessionIdentity } from "~/lib/session-identity";
 import { messageDestination } from "~/lib/messaging";
 import {
   resolveWorkspaceNavigation,
@@ -19,9 +20,11 @@ import {
   pickClientMessages,
 } from "~/i18n/public-namespaces";
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { UserAvatar } from "~/app/_components/user-avatar";
 import { getFeatures } from "~/server/program/features";
+import { TRPCReactProvider } from "~/trpc/react";
 import { tuteePeriodMessages } from "./period-messages";
 import { TuteePersonalView } from "./personal-view";
 
@@ -34,26 +37,7 @@ export default async function TuteeLayout({
   const session = await auth();
   if (!session?.user) redirect("/signin");
   const [me, t, messages, features] = await Promise.all([
-    db.user.findUnique({
-      where: { id: session.user.id },
-      select: {
-        name: true,
-        email: true,
-        username: true,
-        role: true,
-        tuteeMember: true,
-        crewStatus: true,
-        tutorAccessRevoked: true,
-        canTranslate: true,
-        suspendedAt: true,
-        mergedIntoId: true,
-        recoveryVoidedAt: true,
-        emailVerifiedAt: true,
-        mustChangePassword: true,
-        schoolDeparture: true,
-        tutor: { select: { status: true } },
-      },
-    }),
+    getRequestUser(session.user.id),
     getTranslations(),
     getMessages(),
     getFeatures(db),
@@ -65,27 +49,31 @@ export default async function TuteeLayout({
   if (me.role === "VIEWER") redirect("/my-account");
   // Visiting offers onboarding, never silently grants participation. The root policy gate
   // records an exact revision and refreshes this server boundary after acceptance.
-  const policy = await currentPolicy(db, "tutee-policy").catch(
-    (error: unknown) => {
+  // Run policy lookup and (for tutors) any-revision acceptance lookup in parallel instead
+  // of 3 sequential DB round-trips, and skip acceptance queries for non-tutors/departed.
+  const access = portalAccess(me);
+  const needsPolicyCheck =
+    !access.departed && me.tuteeMember && Boolean(me.tutor);
+  const [policy, anyAcceptance] = await Promise.all([
+    currentPolicy(db, "tutee-policy").catch((error: unknown) => {
       if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED")
         return null;
       throw error;
-    },
-  );
-  const acceptance = policy
-    ? await findAccountPolicy(
-        db,
-        session.user.id,
-        "tutee-policy",
-        policy.revision,
-      )
-    : null;
-  const pastAcceptance =
-    acceptance ??
-    (me.tutor
-      ? await findAccountPolicy(db, session.user.id, "tutee-policy")
-      : null);
-  const access = portalAccess(me);
+    }),
+    needsPolicyCheck
+      ? findAccountPolicy(db, session.user.id, "tutee-policy")
+      : Promise.resolve(null),
+  ]);
+  const acceptance =
+    needsPolicyCheck && !anyAcceptance && policy
+      ? await findAccountPolicy(
+          db,
+          session.user.id,
+          "tutee-policy",
+          policy.revision,
+        )
+      : null;
+  const pastAcceptance = acceptance ?? anyAcceptance;
   const hasAccess =
     access.departed || (me.tuteeMember && (!me.tutor || !!pastAcceptance));
   const nav = resolveWorkspaceNavigation({
@@ -158,7 +146,7 @@ export default async function TuteeLayout({
   );
   // Nested messages affect client workflow panels without changing global policy-gate copy.
   // Serialize only the overridden `workflow` namespace (~10 KB) instead of the full ~487 KB catalog.
-  return features.QUARTER_SYSTEM ? (
+  const wrapped = features.QUARTER_SYSTEM ? (
     content
   ) : (
     <MergedIntlProvider
@@ -168,5 +156,10 @@ export default async function TuteeLayout({
     >
       {content}
     </MergedIntlProvider>
+  );
+  return (
+    <TRPCReactProvider identity={sessionIdentity(session)}>
+      {wrapped}
+    </TRPCReactProvider>
   );
 }

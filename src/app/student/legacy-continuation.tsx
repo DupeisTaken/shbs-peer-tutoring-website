@@ -10,6 +10,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
+import { useUserActivityState } from "~/app/_components/use-idle-poll";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button } from "~/app/_components/ui/button";
 import { Modal } from "~/app/_components/ui/modal";
@@ -60,16 +61,18 @@ export function LegacyContinuation() {
   const utils = api.useUtils();
   const cache = useQueryClient();
   const [deniedState, setDeniedState] = useState(false);
+  const { idle, hidden } = useUserActivityState();
   const query = api.studentWorkflow.continuationStatus.useQuery(
     { locale },
     {
       enabled: !deniedState,
       refetchOnMount: "always",
       refetchOnWindowFocus: "always",
-      // Only poll while a 1-hour continuation window is actively open/paused;
-      // when inactive/expired/scheduled, stop background polling (focus/mount still refreshes).
+      // Only poll while a 1-hour continuation window is actively open/paused on an active tab;
+      // when inactive/expired/scheduled or idle, stop background polling (focus/mount still refreshes).
       refetchInterval: (current) => {
-        if (deniedState || current.state.data?.hasFreshRequest) return false;
+        if (deniedState || idle || hidden || current.state.data?.hasFreshRequest)
+          return false;
         const currentStatus = current.state.data?.status;
         return currentStatus === "eligible" || currentStatus === "paused"
           ? 30_000
