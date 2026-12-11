@@ -315,6 +315,24 @@ type SharpFactory = (input: Uint8Array) => {
   metadata: () => Promise<{ width?: number; height?: number }>;
 };
 
+type PlaywrightLocator = {
+  count: () => Promise<number>;
+  first: () => PlaywrightLocator;
+  nth: (index: number) => PlaywrightLocator;
+  boundingBox: (opts?: { timeout?: number }) => Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>;
+  click: (opts?: { timeout?: number }) => Promise<void>;
+  selectOption: (
+    values: string | { index: number },
+    opts?: { timeout?: number },
+  ) => Promise<string[]>;
+  inputValue: (opts?: { timeout?: number }) => Promise<string>;
+};
+
 type PlaywrightPage = {
   goto: (url: string, opts?: Record<string, unknown>) => Promise<unknown>;
   addStyleTag: (opts: { content: string }) => Promise<unknown>;
@@ -327,16 +345,7 @@ type PlaywrightPage = {
     opts?: Record<string, unknown>,
   ) => Promise<unknown>;
   evaluate: <T, A = undefined>(fn: (arg: A) => T, arg?: A) => Promise<T>;
-  locator: (sel: string) => {
-    first: () => {
-      boundingBox: (opts?: { timeout?: number }) => Promise<{
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-      } | null>;
-    };
-  };
+  locator: (sel: string) => PlaywrightLocator;
   screenshot: (opts: Record<string, unknown>) => Promise<Buffer>;
 };
 
@@ -442,6 +451,74 @@ function normalizeCalloutBounds(
     width: Number((right - left).toFixed(5)),
     height: Number((bottom - top).toFixed(5)),
   };
+}
+
+/** Complete the mandatory ProfileCompletionGate dialog once on the disposable
+ * demo DB so signed-in demo accounts render clean workspaces without blocking modals. */
+async function ensureProfileComplete(
+  page: PlaywrightPage,
+  baseUrl: string,
+  accountKey: string,
+) {
+  await page.goto(`${baseUrl}/my-account`, {
+    waitUntil: "load",
+    timeout: 20_000,
+  });
+  await page
+    .waitForLoadState("networkidle", { timeout: 4_000 })
+    .catch(() => undefined);
+
+  await page
+    .waitForSelector("dialog[open]", { timeout: 1_500 })
+    .catch(() => undefined);
+  const dialogCount = await page.locator("dialog[open]").count();
+  if (dialogCount === 0) return;
+
+  // Fill any required <select> that still has an empty placeholder selected (e.g., Reported Grade).
+  const selects = page.locator("dialog[open] select");
+  const selectCount = await selects.count();
+  for (let i = 0; i < selectCount; i++) {
+    const sel = selects.nth(i);
+    const current = await sel.inputValue({ timeout: 1_000 }).catch(() => "ok");
+    if (!current) {
+      await sel.selectOption({ index: 1 }, { timeout: 2_000 });
+    }
+  }
+
+  // In each choice group / section with ChoiceButtons (e.g., Preferred Sessions, Availability),
+  // pick a non-zero option if nothing is pressed yet.
+  const sections = page.locator("dialog[open] section");
+  const sectionCount = await sections.count();
+  for (let i = 0; i < sectionCount; i++) {
+    const pressed = await page
+      .locator(`dialog[open] section:nth-of-type(${i + 1}) button[aria-pressed="true"]`)
+      .count();
+    if (pressed > 0) continue;
+    const choices = page.locator(
+      `dialog[open] section:nth-of-type(${i + 1}) button[aria-pressed="false"]`,
+    );
+    const choiceCount = await choices.count();
+    if (choiceCount > 0) {
+      // Prefer index 2 ("2" sessions) when available, otherwise the first option.
+      await choices
+        .nth(choiceCount >= 3 ? 2 : 0)
+        .click({ timeout: 2_000 });
+    }
+  }
+
+  await page.locator("dialog[open] button.btn-primary").first().click({
+    timeout: 2_000,
+  });
+  await page
+    .waitForSelector("dialog[open]", { state: "detached", timeout: 15_000 })
+    .catch(() => {
+      throw new Error(
+        `ProfileCompletionGate remained open for demo account '${accountKey}' after submitting required details`,
+      );
+    });
+  await page
+    .waitForLoadState("networkidle", { timeout: 3_000 })
+    .catch(() => undefined);
 }
 
 async function run() {
@@ -550,6 +627,7 @@ async function run() {
         const page = await context.newPage();
         if (accountKey !== "guest") {
           await signIn(page, baseUrl, DEMO_ACCOUNTS[accountKey]);
+          await ensureProfileComplete(page, baseUrl, accountKey);
         }
 
         console.log(
