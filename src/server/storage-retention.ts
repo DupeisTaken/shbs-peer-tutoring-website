@@ -4,6 +4,14 @@ import { safeErrorMeta, type DomainDb, type TransactionDb } from "./transactions
 /** Default cadence for periodic bounded retention sweeps (6 hours). */
 export const STORAGE_RETENTION_INTERVAL_MS = 6 * 60 * 60_000;
 
+/**
+ * Initial grace delay after process boot before the first retention sweep runs
+ * (5 minutes). Avoids contending with cold-start readiness probes, blue/green
+ * cutovers, and post-recovery Next.js acceptance windows (which observe live
+ * workers for up to 90 s and require restored queue inventories to stay intact).
+ */
+export const STORAGE_RETENTION_STARTUP_DELAY_MS = 5 * 60_000;
+
 /** Maximum rows removed per locked mini-batch so autovacuum and concurrent writes stay smooth. */
 export const STORAGE_RETENTION_BATCH_SIZE = 500;
 

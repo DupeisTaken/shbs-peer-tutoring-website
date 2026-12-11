@@ -3,7 +3,9 @@ import {
   PROTECTED_EMAIL_DELIVERY_CATEGORIES,
   PROTECTED_EMAIL_DELIVERY_STATUSES,
   RETENTION_TABLES,
+  STORAGE_RETENTION_INTERVAL_MS,
   STORAGE_RETENTION_POLICY,
+  STORAGE_RETENTION_STARTUP_DELAY_MS,
   UNSUBSCRIBE_TTL_DAYS,
   isEmailDeliveryEligibleForPruning,
   isRetentionPolicySafe,
@@ -42,6 +44,8 @@ describe("storage retention policy invariants", () => {
     expect(STORAGE_RETENTION_POLICY.emailDeliveryOptionalGraceDays).toBeGreaterThan(
       UNSUBSCRIBE_TTL_DAYS,
     );
+    expect(STORAGE_RETENTION_STARTUP_DELAY_MS).toBeGreaterThanOrEqual(5 * 60_000);
+    expect(STORAGE_RETENTION_STARTUP_DELAY_MS).toBeLessThan(STORAGE_RETENTION_INTERVAL_MS);
     expect(
       isRetentionPolicySafe({
         ...STORAGE_RETENTION_POLICY,
