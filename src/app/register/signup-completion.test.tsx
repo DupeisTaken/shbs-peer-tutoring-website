@@ -27,6 +27,7 @@ const state = vi.hoisted(() => {
     enter: vi.fn(),
     sendDisplayed: vi.fn(),
     login: vi.fn(),
+    resolveRemembered: vi.fn(),
     refresh: vi.fn(),
     resetContinuation: vi.fn(),
     callbacks,
@@ -57,6 +58,7 @@ const state = vi.hoisted(() => {
 });
 vi.mock("./actions", () => ({
   invitationSignIn: state.login,
+  resolveRememberedInvitation: state.resolveRemembered,
   switchInvitationAccount: vi.fn(),
 }));
 vi.mock("~/trpc/react", async () => {
@@ -147,6 +149,7 @@ beforeEach(() => {
     gradeLevel: 9,
   });
   state.login.mockResolvedValue({ signedIn: true, mfaRequired: false });
+  state.resolveRemembered.mockResolvedValue(null);
   state.resetContinuation.mockResolvedValue(undefined);
   state.refresh.mockImplementation(async () => {
     if (state.readError) throw new Error(state.readError.message);
@@ -587,7 +590,10 @@ it.each([
   "waits for session creation after saving and routes %s straight to %s",
   async (kind, destination) => {
     Object.assign(state.info, { kind });
-    let resolveLogin!: (value: { signedIn: boolean; mfaRequired: boolean }) => void;
+    let resolveLogin!: (value: {
+      signedIn: boolean;
+      mfaRequired: boolean;
+    }) => void;
     const { rerender } = render(view());
     await verified();
     state.saved = true;
@@ -600,29 +606,31 @@ it.each([
     act(() => state.callbacks.complete!.onSuccess!({ ok: true, kind }));
     rerender(view());
     // While sign-in is still in flight, do not render a live link that could prefetch unauthenticated.
-    expect(screen.queryByRole("link", { name: en.accountInvitation.continue })).toBeNull();
-    expect(screen.queryByRole("link", { name: en.accountInvitation.signIn })).toBeNull();
     expect(
-      screen
-        .getByRole<HTMLButtonElement>("button", {
-          name: en.accountInvitation.continue,
-        })
-        .disabled,
+      screen.queryByRole("link", { name: en.accountInvitation.continue }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: en.accountInvitation.signIn }),
+    ).toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.accountInvitation.continue,
+      }).disabled,
     ).toBe(true);
     await act(async () => resolveLogin({ signedIn: true, mfaRequired: false }));
     const continueLink = await screen.findByRole("link", {
       name: en.accountInvitation.continue,
     });
     expect(continueLink.getAttribute("href")).toBe(destination);
-    expect(screen.queryByText(en.accountInvitation.savedLoginFailed)).toBeNull();
+    expect(
+      screen.queryByText(en.accountInvitation.savedLoginFailed),
+    ).toBeNull();
     if (kind === "TUTEE") {
       // Bookmarkable QR/URL card stays visible, without a redundant "Go to Sign In" button.
       expect(
         screen.getByRole("region", { name: en.survey.signinAccess }),
       ).toBeTruthy();
-      expect(
-        screen.queryByRole("link", { name: en.survey.signIn }),
-      ).toBeNull();
+      expect(screen.queryByRole("link", { name: en.survey.signIn })).toBeNull();
     }
   },
 );
@@ -742,3 +750,96 @@ it.each([false, true])(
     );
   },
 );
+
+it("skips the pre-filled code form when a verified browser handoff cookie is present", async () => {
+  const proof = "a".repeat(64);
+  render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <RegisterFlow
+        invitationId="receipt123"
+        initialCode="W3AV7"
+        initialProof={proof}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    await screen.findByRole("heading", {
+      name: en.accountInvitation.reviewTitle,
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByLabelText(new RegExp(en.accountInvitation.code)),
+  ).toBeNull();
+  expect(state.enter).not.toHaveBeenCalled();
+  expect(state.login).toHaveBeenCalledWith({
+    invitationId: "receipt123",
+    proof,
+  });
+});
+
+it("keeps the pre-filled code entry step when opening the link without a proof cookie", () => {
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <RegisterFlow invitationId="receipt123" initialCode="W3AV7" />
+    </NextIntlClientProvider>,
+  );
+  const input = screen.getByLabelText<HTMLInputElement>(
+    new RegExp(en.accountInvitation.code),
+  );
+  expect(input.value).toBe("W3AV7");
+  fireEvent.submit(container.querySelector("form")!);
+  expect(state.enter).toHaveBeenCalledWith({ code: "W3AV7" });
+});
+
+it("uses the browser handoff cookie when a displayed code is entered manually in the same browser", async () => {
+  const proof = "c".repeat(64);
+  state.resolveRemembered.mockResolvedValueOnce(proof);
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <RegisterFlow />
+    </NextIntlClientProvider>,
+  );
+  const input = screen.getByLabelText<HTMLInputElement>(
+    new RegExp(en.accountInvitation.code),
+  );
+  fireEvent.change(input, { target: { value: "W3AV7" } });
+  fireEvent.submit(container.querySelector("form")!);
+  expect(state.enter).toHaveBeenCalledWith({ code: "W3AV7" });
+  await act(async () => {
+    state.callbacks.enter!.onSuccess!({
+      kind: "display",
+      invitationId: "receipt123",
+    });
+  });
+  expect(state.resolveRemembered).toHaveBeenCalledWith("receipt123");
+  expect(
+    await screen.findByRole("heading", {
+      name: en.accountInvitation.reviewTitle,
+    }),
+  ).toBeTruthy();
+});
+
+it("falls back to email verification when manual code entry has no handoff cookie", async () => {
+  state.resolveRemembered.mockResolvedValueOnce(null);
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <RegisterFlow />
+    </NextIntlClientProvider>,
+  );
+  const input = screen.getByLabelText<HTMLInputElement>(
+    new RegExp(en.accountInvitation.code),
+  );
+  fireEvent.change(input, { target: { value: "W3AV7" } });
+  fireEvent.submit(container.querySelector("form")!);
+  await act(async () => {
+    state.callbacks.enter!.onSuccess!({
+      kind: "display",
+      invitationId: "receipt123",
+    });
+  });
+  expect(
+    await screen.findByRole("heading", {
+      name: en.accountInvitation.emailTitle,
+    }),
+  ).toBeTruthy();
+});
