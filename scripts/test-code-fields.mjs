@@ -52,8 +52,8 @@ async function inspect(input, purpose, scenario = {}) {
     const rect = element.getBoundingClientRect();
     const style = getComputedStyle(element);
     const parent = element.parentElement;
-    // Compare with the same legacy .input classes in the same page context.
-    // Only the purpose background may differ; the website's shared font is sans.
+    // Compare layout/spacing with a reference .input while purpose-scoped rules
+    // supply hue-matched border, placeholder and ink tokens; the shared font stays sans.
     const reference = document.createElement("input");
     reference.className = element.className.replace(/\bcode-native\b/g, "");
     reference.placeholder = element.placeholder;
@@ -63,7 +63,6 @@ async function inspect(input, purpose, scenario = {}) {
     parent.append(reference);
     const legacy = getComputedStyle(reference);
     const inheritedProperties = [
-      "color",
       "fontFamily",
       "fontSize",
       "lineHeight",
@@ -139,16 +138,16 @@ async function inspect(input, purpose, scenario = {}) {
     bounds.legacyTypography,
     "Purpose retains the shared legacy typography and spacing",
   );
-  assert.equal(
+  assert.notEqual(
     bounds.placeholder,
     bounds.legacyPlaceholder,
-    "X placeholders retain the shared neutral gray",
+    "Code placeholders use purpose-matched colors rather than neutral gray",
   );
   if (!bounds.focused)
-    assert.equal(
+    assert.notEqual(
       bounds.border,
       bounds.legacyBorder,
-      "Unfocused code input retains the shared neutral border",
+      "Unfocused code input uses its purpose-matched border",
     );
   const enlarged = scenario.state?.includes("enlarged");
   if (value.length <= positions && !enlarged) {

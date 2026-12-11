@@ -245,10 +245,11 @@ describe("purpose-specific code display contrast", () => {
       (node) =>
         (node.type === "atrule" && node.name === "theme") ||
         (node.type === "rule" &&
-          (node.selectors.includes(".code-display") ||
-            node.selectors.some((selector) =>
+          node.selectors.some(
+            (selector) =>
+              selector.startsWith(".code-") ||
               selector.startsWith("[data-code-purpose="),
-            ))),
+          )),
     );
     const theme = readFileSync(
       require.resolve("tailwindcss/theme.css"),
@@ -275,10 +276,15 @@ describe("purpose-specific code display contrast", () => {
         </NextIntlClientProvider>,
       );
       const label = screen.getByText(messages.codes[`${purpose}Label`]);
+      const value = screen.getByText(code);
       const surface = label.parentElement!;
       expect(surface.getAttribute("data-code-purpose")).toBe(purpose);
       const output = parse(
-        compiler.build([...label.classList, ...surface.classList]),
+        compiler.build([
+          ...label.classList,
+          ...value.classList,
+          ...surface.classList,
+        ]),
       );
       const variables: Record<string, string> = {};
       output.walkDecls(/^--color-/, (declaration) => {
@@ -300,28 +306,39 @@ describe("purpose-specific code display contrast", () => {
         return values;
       }
       const background = declarations(surface);
-      const foreground = declarations(label);
-      const values = { ...variables, ...background, ...foreground };
-      function resolvedColor(value: string | undefined) {
-        expect(value).toBeDefined();
-        const variable = /^var\((--[\w-]+)\)$/.exec(value!)?.[1];
-        const color = variable ? values[variable] : value;
-        expect(color).toBeDefined();
-        return color!;
+      const labelStyles = declarations(label);
+      const valueStyles = declarations(value);
+      const values = { ...variables, ...background, ...labelStyles, ...valueStyles };
+      function resolvedColor(raw: string | undefined) {
+        expect(raw).toBeDefined();
+        let current = raw!;
+        for (let depth = 0; depth < 10; depth += 1) {
+          const variable = /^var\((--[\w-]+)\)$/.exec(current)?.[1];
+          if (!variable) return current;
+          const next = values[variable];
+          expect(next).toBeDefined();
+          current = next!;
+        }
+        throw new Error("Unexpected cyclic style variable");
       }
       // Compile the actual rendered leaf classes and production purpose rules.
       // This checks color contrast, not class spelling; native paint remains a gate.
-      const labelLuminance = luminance(resolvedColor(foreground.color));
+      const labelLuminance = luminance(resolvedColor(labelStyles.color));
+      const valueLuminance = luminance(resolvedColor(valueStyles.color));
       const backgroundLuminance = luminance(
         resolvedColor(
-          foreground["background-color"] ?? background["background-color"],
+          labelStyles["background-color"] ?? background["background-color"],
         ),
       );
       expect(
         (Math.max(labelLuminance, backgroundLuminance) + 0.05) /
           (Math.min(labelLuminance, backgroundLuminance) + 0.05),
       ).toBeGreaterThanOrEqual(4.5);
-      expect(screen.getByText(code).textContent).toBe(code);
+      expect(
+        (Math.max(valueLuminance, backgroundLuminance) + 0.05) /
+          (Math.min(valueLuminance, backgroundLuminance) + 0.05),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(value.textContent).toBe(code);
     },
   );
 });
@@ -457,10 +474,12 @@ function placeholderContrast(
   const size = resolved(normal["font-size"]);
   expect(size).toMatch(/^[\d.]+rem$/);
   const fontSize = Number.parseFloat(size) * 16;
-  const foreground = luminance(resolved(placeholder.color));
+  const placeholderColor = resolved(placeholder.color);
+  const foreground = luminance(placeholderColor);
   const background = luminance(resolved(normal["background-color"]));
   return {
     fontSize,
+    placeholderColor,
     minimum: fontSize >= 24 ? 3 : 4.5,
     ratio:
       (Math.max(foreground, background) + 0.05) /
@@ -485,10 +504,11 @@ describe("shared enabled placeholder contrast", () => {
       (node) =>
         (node.type === "atrule" && node.name === "theme") ||
         (node.type === "rule" &&
-          (node.selectors.includes(".code-native") ||
-            node.selectors.some((selector) =>
+          node.selectors.some(
+            (selector) =>
+              selector.startsWith(".code-native") ||
               selector.startsWith("[data-code-purpose="),
-            ))),
+          )),
     );
     const theme = readFileSync(
       require.resolve("tailwindcss/theme.css"),
@@ -506,12 +526,20 @@ describe("shared enabled placeholder contrast", () => {
       );
     });
     expect(replacements).toBe(1);
-    const compileShared = (rule: Rule) =>
+    const legacyFragments = fragments.map((node) => {
+      if (node.type !== "rule") return node;
+      const cloned = node.clone();
+      cloned.walkDecls("--code-placeholder", (decl) => {
+        decl.value = "var(--color-slate-400)";
+      });
+      return cloned;
+    });
+    const compileShared = (rule: Rule, rules: typeof fragments) =>
       getCachedTailwindCompiler(
-        `${theme}\n${fragments.join("\n")}\n@layer components {${rule.toString()}}\n@layer utilities {@tailwind utilities;}`,
+        `${theme}\n${rules.join("\n")}\n@layer components {${rule.toString()}}\n@layer utilities {@tailwind utilities;}`,
       );
-    current = await compileShared(shared[0]!);
-    legacy = await compileShared(previous);
+    current = await compileShared(shared[0]!, fragments);
+    legacy = await compileShared(previous, legacyFragments);
   });
 
   it.each(placeholderCases)(
@@ -522,6 +550,26 @@ describe("shared enabled placeholder contrast", () => {
       expect(measurement.ratio).toBeGreaterThanOrEqual(measurement.minimum);
     },
   );
+
+  it("gives invitation and email code placeholders distinct purpose-matched colors", () => {
+    const invitation = placeholderContrast(
+      current,
+      placeholderControl(placeholderCases[2]!),
+    );
+    cleanup();
+    const email = placeholderContrast(
+      current,
+      placeholderControl(placeholderCases[3]!),
+    );
+    cleanup();
+    const ordinary = placeholderContrast(
+      current,
+      placeholderControl(placeholderCases[0]!),
+    );
+    expect(invitation.placeholderColor).not.toBe(ordinary.placeholderColor);
+    expect(email.placeholderColor).not.toBe(ordinary.placeholderColor);
+    expect(invitation.placeholderColor).not.toBe(email.placeholderColor);
+  });
 
   it.each(placeholderCases)(
     "rejects the former shared token for the $name placeholder",
