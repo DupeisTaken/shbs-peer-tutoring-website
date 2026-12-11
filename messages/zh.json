@@ -3176,7 +3176,7 @@
       }
     },
     "signedInSignup": {
-      "usingAccount": "当前已登录为 {name}（{email}），将自动使用你的已验证账号邮箱。",
+      "usingAccount": "当前已登录为 {name}（{email}），下方已自动预填你的账号姓名与已验证邮箱。",
       "switchAccount": "退出以切换其他账号",
       "switchAccountViewer": "退出以注册观察员账号",
       "signingOut": "正在退出…",
@@ -3208,7 +3208,12 @@
       "tuteeSubmit": "提交辅导申请",
       "crewSubmit": "提交巡查队申请",
       "crewIntro": "巡查队走访教室并记录人数以核实考勤。使用当前登录账号即可直接提交申请并在此查看进度。",
-      "viewerIntro": "面向学校教师、家长、高校工作人员与访客的只读概览。"
+      "viewerIntro": "面向学校教师、家长、高校工作人员与访客的只读概览。",
+      "availabilityChoiceLabel": "可用时间来源",
+      "useAccountAvailability": "使用账号已保存的可用时间",
+      "chooseDifferentTimes": "重新选择时间",
+      "useAccountAvailabilityHelp": "当前使用你账号中已保存的可用时段。如果本次安排有变，可切换为重新选择时间。",
+      "chooseDifferentTimesHelp": "选择适用于本次辅导申请的可用时段。"
     }
   },
   "components": {
@@ -5441,7 +5446,22 @@
     "supportHelp": "在下方查看纪律卡和申诉，或打开消息与团队私下联系。",
     "accountHelp": "管理统一的账号资料及登录信息。",
     "needHelp": "获取帮助",
-    "scheduleEmpty": "暂无已安排的辅导课程。可在申请页面查看进展，或填写申请表开始申请。"
+    "scheduleEmpty": "暂无已安排的辅导课程。可在申请页面查看进展，或填写申请表开始申请。",
+    "availability": {
+      "title": "我的可用时间",
+      "edit": "编辑可用时间",
+      "help": "选择你可以参加辅导的时段。更新可用时间会通知你的辅导伙伴和协调员，但不会改动现有配对。",
+      "cardHelp": "更新你可以参加辅导的时段。如需调整已排定的课程，请与辅导伙伴协商；修改可用时间不会改动现有配对。",
+      "scheduleHelp": "当前进行中申请的可用时段。更新可用时间不会改动已安排的课程。",
+      "loading": "正在加载可用时间…",
+      "empty": "暂未配置可用时段。",
+      "noneSelected": "尚未选择可用时段。",
+      "selectAtLeastOne": "请至少选择一个启用中的时段。",
+      "save": "保存可用时间",
+      "saving": "正在保存…",
+      "saved": "可用时间已保存。",
+      "refreshFailed": "可用时间已保存，但刷新失败。请重试以查看最新时段。"
+    }
   },
   "accountProfile": {
     "sectionSaved": "已保存。此部分会自动刷新，其他部分的草稿会保留。",

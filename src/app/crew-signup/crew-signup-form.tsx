@@ -37,6 +37,7 @@ import {
 } from "../register/invitation-receipt";
 import {
   OnboardingRequiredNotice,
+  SignedInPrefilledNameFields,
   SignedInSignupNotice,
 } from "~/app/_components/signed-in-signup-notice";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
@@ -70,6 +71,7 @@ function SignedInCrewSignup() {
   const [grade, setGrade] = useState("");
   const [gradeTouched, setGradeTouched] = useState(false);
   const [contact, setContact] = useState("");
+  const [contactTouched, setContactTouched] = useState(false);
   const [message, setMessage] = useState("");
   const [claimedReceipt, setClaimedReceipt] =
     useState<InvitationReceiptData | null>(null);
@@ -84,6 +86,15 @@ function SignedInCrewSignup() {
   ) {
     setGrade(account.gradeLevel);
     setGradeTouched(true);
+  }
+  if (
+    account?.ready &&
+    account.preferredContact &&
+    !contactTouched &&
+    !contact
+  ) {
+    setContact(account.preferredContact);
+    setContactTouched(true);
   }
 
   if (statusQuery.isLoading && !account) {
@@ -300,6 +311,25 @@ function SignedInCrewSignup() {
                 {signedInCopy("viewerToCrewNote")}
               </InlineNotice>
             )}
+            <SignedInPrefilledNameFields
+              accountType="CREW"
+              account={account}
+            />
+            <div>
+              <label className="label" htmlFor="crew-email">
+                {t("fields.email")}
+                <FieldRequirement state="required" />
+              </label>
+              <input
+                id="crew-email"
+                type="email"
+                autoComplete="email"
+                value={account.email}
+                readOnly
+                required
+                className="input w-full"
+              />
+            </div>
             <div>
               <label className="label" htmlFor="crew-grade">
                 {t("fields.grade")}
@@ -335,7 +365,10 @@ function SignedInCrewSignup() {
                 id="crew-contact"
                 value={contact}
                 maxLength={200}
-                onChange={(event) => setContact(event.target.value)}
+                onChange={(event) => {
+                  setContactTouched(true);
+                  setContact(event.target.value);
+                }}
                 className="input w-full"
               />
             </div>
