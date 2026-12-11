@@ -6,6 +6,7 @@ import test from "node:test";
 import { regularRuntimeSource, requiredOperatorFiles, runtimeImports } from "./runtime-cli-graph.mjs";
 import {
   assertMeasuredIdentity,
+  auditRuntimeInventoryDelta,
   baselineRevision,
   buildIdentity,
   compareInventories,
@@ -466,4 +467,49 @@ test("application-only edits skip duplicate packaging comparison while packaging
     "scripts/image_storage_metrics.py",
   ])
     assert.equal(needsStorageComparison([file]), true, file);
+});
+
+test("inventory audit allows only pruned node_modules bloat and rejects any app additions, edits, or removals", () => {
+  const base = [
+    { path: "server.js", type: "file", sha256: "a", mode: 0o644 },
+    { path: "entrypoint.sh", type: "file", sha256: "b", mode: 0o755 },
+    { path: "node_modules/elkjs/lib/elk.js", type: "file", sha256: "c", mode: 0o644 },
+  ];
+  const cleanPruned = base.slice(0, 2);
+  assert.deepEqual(auditRuntimeInventoryDelta(base, cleanPruned), {
+    added: [],
+    modified: [],
+    removedAllowed: ["node_modules/elkjs/lib/elk.js"],
+    removedUnexpected: [],
+  });
+  const missingApp = [base[0]];
+  assert.deepEqual(auditRuntimeInventoryDelta(base, missingApp).removedUnexpected, [
+    "entrypoint.sh",
+  ]);
+  const modifiedApp = [{ ...base[0], sha256: "tampered" }, base[1]];
+  assert.deepEqual(auditRuntimeInventoryDelta(base, modifiedApp).modified, [
+    "server.js",
+  ]);
+  const addedFile = [...cleanPruned, { path: "extra.js", type: "file", sha256: "x", mode: 0o644 }];
+  assert.deepEqual(auditRuntimeInventoryDelta(base, addedFile).added, ["extra.js"]);
+});
+
+test("consolidated --app-root candidate normalizes missing required operator files onto a legacy baseline", () => {
+  const legacyBaseline = operatorLayout(sourceCopy("src/server/program/continuation-opening.ts"));
+  const consolidatedCandidate = `FROM build AS runtime-files
+COPY --from=runtime-deps /app/node_modules /runtime-production/node_modules
+RUN node scripts/assemble-runtime.mjs .next/standalone /runtime-production/node_modules /runtime-output --app-root /app
+FROM node:22-alpine AS runner
+COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./
+ENV NODE_ENV=production
+`;
+  const normalized = withCommonOperatorPayload(
+    legacyBaseline,
+    consolidatedCandidate,
+    requiredFiles,
+  );
+  assert.deepEqual(normalized.addedFiles, [
+    "messages/en.json",
+    "src/server/history-row-ownership.ts",
+  ]);
 });
