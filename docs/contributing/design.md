@@ -394,10 +394,12 @@ email callers declare `presentation.codePurpose` and provide matching single-lan
 plaintext instructions. Select maintained English/Chinese copy before composition;
 never split assembled bilingual prose or remove characters heuristically. New invitations mix letters and numbers in five characters;
 emailed challenges contain four digits, preserving leading zeros. Keep the legacy
-single wide site input, gray `XXXXX`/`XXXX` placeholders and neutral text/borders;
-change only the box background to green for invitations or blue for verification.
-Display labels use neutral `slate-600` text to meet normal-text contrast on both
-purpose backgrounds; retain the same readable label treatment for each purpose.
+single wide site input, sans-serif typography, and `XXXXX`/`XXXX` placeholders,
+pairing each purpose surface with hue-matched tokens (`--code-background`,
+`--code-border`, `--code-placeholder`, `--code-label`, `--code-ink`) — green for
+invitations and blue for verification — while preserving shared focus, invalid
+and forced-colors treatments. Placeholders stay ≥ 3:1 at 24 px and display
+labels/ink stay ≥ 4.5:1 on both purpose surfaces.
 Email keeps the legacy single code panel's layout, typography and border, with dark
 green (`#18342C`) or blue (`#172F49`) backgrounds and no added label/guidance wrapper.
 Never infer authorization from presentation metadata. See
