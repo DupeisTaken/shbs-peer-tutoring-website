@@ -172,6 +172,8 @@ model User {
 
   @@index([mergedIntoId])
   @@index([personId])
+  @@index([crewStatus, mergedIntoId])
+  @@index([role, mergedIntoId])
 }
 
 /// An available UI language. Built-in locales (en/zh/es) ship with bundled JSON; translators can
@@ -305,6 +307,9 @@ model AuditLog {
   @@index([userId, createdAt, id])
   @@index([kind, createdAt, id])
   @@index([approvalId])
+  @@index([entity, operation, createdAt])
+  @@index([operation, createdAt, id])
+  @@index([entity, entityId, createdAt])
 }
 
 enum ApprovalStatus {
@@ -333,6 +338,8 @@ model ApprovalRequest {
 
   @@index([state, createdAt, id])
   @@index([requesterId, createdAt, id])
+  @@index([state, operation])
+  @@index([createdAt, id])
 }
 
 /// A lightweight in-app notification for any user (tutor / coordinator / admin).
@@ -358,6 +365,7 @@ model Notification {
 
   @@index([userId, readAt])
   @@index([userId, readAt, category])
+  @@index([userId, createdAt])
 }
 
 /// Overrides inherit legacy email preferences when absent; badge muting never hides inbox rows.
@@ -491,6 +499,7 @@ model Term {
   createdAt  DateTime       @default(now())
 
   @@unique([schoolYear, quarter])
+  @@index([active, createdAt])
 }
 
 enum RecruitmentAudience {
@@ -652,6 +661,8 @@ model TutorStatusRequest {
 
   @@index([tutorId])
   @@index([state])
+  @@index([state, createdAt])
+  @@index([createdAt])
 }
 
 enum TutorRequestKind {
@@ -723,6 +734,8 @@ model RegistrationCode {
   @@index([applicationId])
   @@index([crewApplicationId])
   @@index([usedAt])
+  @@index([usedAt, expiresAt])
+  @@index([createdAt])
 }
 
 /// Recipient-only invitation envelope. Staff authorization stays in its original source;
@@ -867,6 +880,8 @@ model Tutee {
 
   @@index([status])
   @@index([personId])
+  @@index([intakeTermId])
+  @@index([createdAt])
 }
 
 /// A request to remove a tutee from the program, raised by their tutor (the person who knows the
@@ -905,6 +920,10 @@ model TuteeRemovalRequest {
 
   @@index([tuteeId])
   @@index([state])
+  @@index([kind, state, eligibleAt])
+  @@index([requestedByTutorId, kind, state])
+  @@index([state, resolvedAt])
+  @@index([createdAt])
 }
 
 enum TuteeRequestState {
@@ -1071,6 +1090,8 @@ model Pairing {
   @@index([groupId])
   @@index([roomId])
   @@index([timeSlotId])
+  @@index([termId, tutorId])
+  @@index([termId, scheduleConfirmed])
 }
 
 /// Tutor-owned current-period groups. Schedule/room values are copied atomically to every member.
@@ -1174,6 +1195,9 @@ model Session {
   @@index([timeSlotId])
   @@index([mergeGroupId])
   @@index([actualRoomId])
+  @@index([month, date, createdAt])
+  @@index([tutorId, date])
+  @@index([actualRoomId, date])
   @@unique([planningCohortId, pairingId])
 }
 
@@ -1309,6 +1333,9 @@ model Patrol {
   @@index([crewUserId])
   @@index([termId])
   @@index([crewUserId, creditAwardedAt])
+  @@index([createdAt, id])
+  @@index([crewUserId, createdAt])
+  @@index([termId, crewUserId])
 }
 
 /// Immutable evidence intervals consumed by a credited sweep, including corrected windows.
@@ -1368,6 +1395,8 @@ model SessionFlag {
 
   @@index([state])
   @@index([tutorId])
+  @@index([state, createdAt])
+  @@index([createdAt])
 }
 
 /// Join table: the tutees covered by a particular attendance submission.
@@ -1382,6 +1411,7 @@ model SessionTutee {
 
   @@id([sessionId, tuteeId])
   @@index([tuteeId])
+  @@index([tuteeId, status])
 }
 
 model TutorMeeting {
@@ -1435,6 +1465,9 @@ model ServiceHourAdjustment {
 
   @@index([tutorId, month])
   @@index([tutorId, schoolYear, quarter])
+  @@index([month, createdAt])
+  @@index([schoolYear, quarter])
+  @@index([createdAt])
 }
 
 // ----------------------------------------------------------------------------
@@ -1523,6 +1556,8 @@ model TutorApplication {
 
   @@index([status])
   @@index([requestedTutorId, createdAt])
+  @@index([status, invalidatedAt, createdAt])
+  @@index([createdAt])
 }
 
 /// Immutable intake identity survives deleting the operational application. Database insertion
@@ -1705,6 +1740,10 @@ model DisciplinaryCard {
   @@index([tuteeId])
   @@index([reviewStatus])
   @@index([sessionId])
+  @@index([tuteeId, createdAt, id])
+  @@index([tuteeId, reviewStatus, color])
+  @@index([reviewStatus, createdAt])
+  @@index([createdAt])
 }
 
 // ----------------------------------------------------------------------------
@@ -2009,6 +2048,7 @@ model StudentSurvey {
   signupNotices StudentSignupNotice[]
   @@index([email, intakeTermId, submittedAt])
   @@index([state, confirmedAt, verificationDueAt])
+  @@index([intakeTermId, submittedAt, id])
 }
 
 /// An accepted answer change also acts as its retry receipt; authorship survives account changes.
@@ -2130,6 +2170,8 @@ model TuteeRequestInvalidity {
   invalidatedById String?
   invalidatedByName String?
   invalidityVersion Int @default(0)
+
+  @@index([invalidatedAt])
 }
 
 /// A prospective terminal decision for one exact pre-survey signup source.
@@ -2171,6 +2213,7 @@ model StudentRequestReview {
   @@index([state, createdAt])
   @@index([surveyId, state])
   @@index([legacyTuteeId, legacyIntakeTermId])
+  @@index([legacyIntakeTermId, state])
 }
 
 enum StudentReviewKind {
@@ -2441,6 +2484,7 @@ model PolicyAcceptance {
   signature String
   acceptedAt DateTime @default(now())
   @@unique([userId, slug, revision])
+  @@index([userId, acceptedAt, id])
 }
 
 model StudentSettings {
@@ -2456,6 +2500,8 @@ model StudentFeedback {
   body String
   updatedAt DateTime @updatedAt
   @@unique([studentId, sessionId])
+  @@index([updatedAt, id])
+  @@index([sessionId])
 }
 
 /// A student's appeal concerns one disciplinary card; history survives record corrections.
@@ -2469,6 +2515,9 @@ model StudentAppeal {
   decidedById String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  @@index([state, createdAt, id])
+  @@index([studentId, createdAt, id])
 }
 
 /// Private deliveries; only disclosed post-upgrade messages allow HEAD/ADMIN supervision.
@@ -3459,6 +3508,7 @@ model ParticipantConsolidation {
   effectiveAt DateTime
   @@id([kind, sourceId])
   @@index([kind, targetId])
+  @@index([kind, active])
 }
 
 /// The original recurring source and completed attendance retain their original IDs.

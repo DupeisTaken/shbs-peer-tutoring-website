@@ -16,8 +16,12 @@ import { lockUsernameNamespace } from "./auth/username-namespace";
 import { approvalScope, databaseScope } from "./db-scope";
 import { Prisma } from "../../generated/prisma";
 
-import { historicalAcademicSnapshot } from "./historical-academic-snapshot";
-export { historicalAcademicSnapshot, preserveHistoricalAcademics } from "./historical-academic-snapshot";
+import { historicalAcademicSnapshotsBatch } from "./historical-academic-snapshot";
+export {
+  historicalAcademicSnapshot,
+  historicalAcademicSnapshotsBatch,
+  preserveHistoricalAcademics,
+} from "./historical-academic-snapshot";
 export const historicalListInput = z.object({
   kind: z.enum(["TUTEE", "TUTOR"]).default("TUTEE"),
   search: z.string().trim().max(100).default(""),
@@ -49,10 +53,13 @@ export async function listHistoricalAcademics(
     ) records WHERE position(lower(${input.search}) in lower(name)) > 0
       OR "participantId"=${input.search} OR "recordId"=${input.search}
     ORDER BY "recordId" LIMIT 21 OFFSET ${input.page * 20}`);
-      const records = [];
-      // Bounded serial reads keep historical bulk tools inexpensive on school-hosted instances.
-      for (const key of keys.slice(0, 20))
-        records.push(await historicalAcademicSnapshot(tx, key.recordId));
+      const pageKeys = keys.slice(0, 20).map((key) => key.recordId);
+      const snapshots = await historicalAcademicSnapshotsBatch(tx, pageKeys);
+      const records = pageKeys.map((recordId) => {
+        const { preserved, ...snapshot } = snapshots.get(recordId)!;
+        void preserved;
+        return snapshot;
+      });
       return { records, hasNext: keys.length > 20 };
     },
     { isolationLevel: "RepeatableRead" },
@@ -66,9 +73,14 @@ export async function previewHistoricalCorrectionsInTransaction(
   input: HistoricalCorrectionInput,
 ) {
   const parsed = historicalCorrectionInput.parse(input);
+  const snapshots = await historicalAcademicSnapshotsBatch(
+    tx,
+    parsed.rows.map((row) => row.recordId),
+  );
   const records = [];
   for (const row of parsed.rows) {
-    const record = await historicalAcademicSnapshot(tx, row.recordId);
+    const { preserved, ...record } = snapshots.get(row.recordId)!;
+    void preserved;
     if (record.fingerprint !== row.expectedFingerprint)
       throw new TRPCError({ code: "CONFLICT", message: "HISTORICAL_STALE" });
     if (record.ownershipConflict)
@@ -143,11 +155,14 @@ export async function lockHistoricalCorrections(
   if (!options?.prelockedProfiles) {
     await lockUsernameNamespace(tx);
   }
-  const initial = [];
-  for (const row of [...input.rows].sort((a, b) =>
+  const sortedRows = [...input.rows].sort((a, b) =>
     a.recordId.localeCompare(b.recordId),
-  ))
-    initial.push(await historicalAcademicSnapshot(tx, row.recordId));
+  );
+  const snapshots = await historicalAcademicSnapshotsBatch(
+    tx,
+    sortedRows.map((row) => row.recordId),
+  );
+  const initial = sortedRows.map((row) => snapshots.get(row.recordId)!);
   if (!options?.prelockedProfiles) {
     const ownerIds = [
       ...new Set([
