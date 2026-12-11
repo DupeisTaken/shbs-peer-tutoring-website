@@ -222,6 +222,13 @@ import {
   configureUtcPgTimestamps,
   utcDatabaseUrl,
 } from "~/server/database-url";
+import {
+  CSP_NONCE_HEADER,
+  attachProxyRequestHeaderOverrides,
+  buildEnforcedCsp,
+  generateCspNonce,
+} from "~/server/security-headers";
+import { NextResponse } from "next/server";
 
 // ---------------------------------------------------------------------------
 // Shared local helpers & arbitraries (fast-check v4 APIs only)
@@ -3300,6 +3307,91 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
     expect(parse("-infinity")).toBe(-Infinity);
     expect(types.getTypeParser(types.builtins.TIMESTAMP, "text")).toBe(
       globalParserBefore,
+    );
+  });
+
+  it("buildEnforcedCsp & proxy nonce forwarding never admit unsafe-inline/unsafe-eval scripts in production and always overwrite spoofed x-nonce", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.string({
+          unit: fc.constantFrom(
+            ..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=-_".split(
+              "",
+            ),
+          ),
+          minLength: 1,
+          maxLength: 40,
+        }),
+        (isDev, upgradeInsecureRequests, spoofedNonce) => {
+          const nonce = generateCspNonce();
+          expect(nonce).toMatch(/^[A-Za-z0-9+/=]{24}$/);
+          const csp = buildEnforcedCsp({
+            nonce,
+            isDev,
+            upgradeInsecureRequests,
+          });
+          const directives = csp.split("; ").map((d) => d.trim());
+          const scriptSrc = directives.find((d) => d.startsWith("script-src "));
+          expect(scriptSrc).toBeDefined();
+          expect(scriptSrc).toContain(`'nonce-${nonce}'`);
+          expect(scriptSrc).toContain("'strict-dynamic'");
+          expect(scriptSrc).not.toContain("'unsafe-inline'");
+          if (!isDev) {
+            expect(scriptSrc).not.toContain("'unsafe-eval'");
+          } else {
+            expect(scriptSrc).toContain("'unsafe-eval'");
+          }
+          expect(directives).toContain("object-src 'none'");
+          expect(directives).toContain("base-uri 'self'");
+          expect(directives).toContain("form-action 'self'");
+          expect(directives).toContain("frame-ancestors 'none'");
+          expect(directives.includes("upgrade-insecure-requests")).toBe(
+            upgradeInsecureRequests,
+          );
+
+          // Forwarding must overwrite any client-supplied x-nonce value.
+          const res = NextResponse.next();
+          attachProxyRequestHeaderOverrides(
+            res,
+            new Headers({ [CSP_NONCE_HEADER]: spoofedNonce }),
+            { [CSP_NONCE_HEADER]: nonce, "content-security-policy": csp },
+          );
+          expect(res.headers.get(`x-middleware-request-${CSP_NONCE_HEADER}`)).toBe(
+            nonce,
+          );
+          if (spoofedNonce !== nonce) {
+            expect(
+              res.headers.get(`x-middleware-request-${CSP_NONCE_HEADER}`),
+            ).not.toBe(spoofedNonce);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("rateLimit namespaces isolate auth-boundary, live-poll, and i18n keys from authenticated and signin namespaces", () => {
+    fc.assert(
+      fc.property(
+        safeSegmentArb,
+        fc.constantFrom("auth-route:", "signin-invitation:", "register-action:"),
+        fc.constantFrom("live-poll:sse:", "live-poll:fp:", "live-poll:identity:"),
+        fc.constantFrom("i18n-bundle:", "locale-action:"),
+        (suffix, authBoundaryPrefix, livePollPrefix, i18nPrefix) => {
+          expect(resolveRateLimitNamespace(`${authBoundaryPrefix}${suffix}`)).toBe(
+            "auth-boundary",
+          );
+          expect(resolveRateLimitNamespace(`${livePollPrefix}${suffix}`)).toBe(
+            "live-poll",
+          );
+          expect(resolveRateLimitNamespace(`${i18nPrefix}${suffix}`)).toBe(
+            "i18n",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

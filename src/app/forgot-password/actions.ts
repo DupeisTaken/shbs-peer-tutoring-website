@@ -47,8 +47,11 @@ async function runForgotPasswordAction(
   const idOk = ipOk
     ? rateLimit(`pwreset:id:${id}`, { max: 3, windowMs: 60 * 60_000 }).ok
     : false;
+  const globalOk = idOk
+    ? rateLimit("pwreset:global", { max: 100, windowMs: 15 * 60_000 }).ok
+    : false;
 
-  if (ipOk && idOk) {
+  if (ipOk && idOk && globalOk) {
     try {
       await issuePasswordReset(id);
     } catch {
