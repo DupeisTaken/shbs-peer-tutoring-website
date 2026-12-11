@@ -24,12 +24,27 @@ export async function lockStudentRequestExecution(tx: TransactionDb, tuteeIds: r
 
 async function legacyAssignments(db: DomainDb, row: RequestExecutionSource): Promise<RequestExecutionAssignment[]> {
   if (!row.tuteeId) return [];
-  const successors = await db.pairingExecutionSuccessor.findMany({ select: { targetPairingId: true } });
+  const successors = await db.pairingExecutionSuccessor.findMany({
+    select: { sourcePairingId: true, targetPairingId: true },
+  });
+  const excludedIds = [
+    ...new Set(
+      successors.flatMap((successor) => [
+        successor.sourcePairingId,
+        successor.targetPairingId,
+      ]),
+    ),
+  ];
   const links = await db.pairingTutee.findMany({
     // Successor membership requires an explicit request map. Its canonical
     // profile's own survey must never silently absorb another source's work.
-    where: { tuteeId: row.tuteeId, pairingId: { notIn: [...await supersededPairingIds(db), ...successors.map((successor) => successor.targetPairingId)] }, pairing: { termId: row.intakeTermId, term: { active: true } } },
-    select: { pairingId: true, tuteeId: true }, orderBy: { pairingId: "asc" },
+    where: {
+      tuteeId: row.tuteeId,
+      ...(excludedIds.length ? { pairingId: { notIn: excludedIds } } : {}),
+      pairing: { termId: row.intakeTermId, term: { active: true } },
+    },
+    select: { pairingId: true, tuteeId: true },
+    orderBy: { pairingId: "asc" },
   });
   return links.map((link) => ({ surveyId: row.id, ...link, sourceTuteeId: row.tuteeId! }));
 }
@@ -49,6 +64,180 @@ export async function studentRequestExecutionAssignments(db: DomainDb, row: Requ
   });
   return active.filter((mapping) => links.some((link) => link.pairingId === mapping.pairingId && link.tuteeId === mapping.tuteeId))
     .map(({ surveyId, pairingId, tuteeId, sourceTuteeId }) => ({ surveyId, pairingId, tuteeId, sourceTuteeId }));
+}
+
+/**
+ * Batched equivalent of `studentRequestExecutionAssignments` across many requests.
+ * Resolves all explicit mappings and legacy fallback links in O(1) SQL queries
+ * instead of 3-4 queries per open student survey.
+ */
+export async function studentRequestExecutionAssignmentsBatch(
+  db: DomainDb,
+  rows: readonly RequestExecutionSource[],
+  preloadedSuccessors?: readonly { sourcePairingId: string; targetPairingId: string }[],
+): Promise<Map<string, RequestExecutionAssignment[]>> {
+  const result = new Map<string, RequestExecutionAssignment[]>();
+  if (!rows.length) return result;
+  for (const row of rows) result.set(row.id, []);
+
+  const surveyIds = [...new Set(rows.map((row) => row.id))];
+  const [allMappings, successors] = await Promise.all([
+    db.studentRequestExecutionAssignment.findMany({
+      where: { surveyId: { in: surveyIds } },
+      orderBy: { pairingId: "asc" },
+    }),
+    preloadedSuccessors !== undefined
+      ? Promise.resolve(preloadedSuccessors)
+      : db.pairingExecutionSuccessor.findMany({
+          select: { sourcePairingId: true, targetPairingId: true },
+        }),
+  ]);
+
+  const mappingsBySurvey = new Map<string, typeof allMappings>();
+  for (const mapping of allMappings) {
+    const bucket = mappingsBySurvey.get(mapping.surveyId);
+    if (bucket) bucket.push(mapping);
+    else mappingsBySurvey.set(mapping.surveyId, [mapping]);
+  }
+
+  const supersededIds = new Set(successors.map((s) => s.sourcePairingId));
+  const legacyExcludedIds = new Set<string>();
+  for (const s of successors) {
+    legacyExcludedIds.add(s.sourcePairingId);
+    legacyExcludedIds.add(s.targetPairingId);
+  }
+
+  const explicitActiveBySurvey = new Map<
+    string,
+    { termId: string; mappings: typeof allMappings }
+  >();
+  const explicitPairingIds = new Set<string>();
+  const explicitTuteeIds = new Set<string>();
+  const explicitTermIds = new Set<string>();
+
+  const legacyRows: (RequestExecutionSource & { tuteeId: string })[] = [];
+  const legacyTuteeIds = new Set<string>();
+  const legacyTermIds = new Set<string>();
+
+  for (const row of rows) {
+    const mappings = mappingsBySurvey.get(row.id);
+    if (!mappings?.length) {
+      if (row.tuteeId) {
+        legacyRows.push(row as RequestExecutionSource & { tuteeId: string });
+        legacyTuteeIds.add(row.tuteeId);
+        legacyTermIds.add(row.intakeTermId);
+      }
+      continue;
+    }
+    if (mappings.some((mapping) => mapping.sourceTuteeId !== row.tuteeId)) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "The request's original execution source needs review.",
+      });
+    }
+    const active = mappings.filter((mapping) => !mapping.releasedAt);
+    if (!active.length) continue;
+    explicitActiveBySurvey.set(row.id, { termId: row.intakeTermId, mappings: active });
+    explicitTermIds.add(row.intakeTermId);
+    for (const mapping of active) {
+      explicitPairingIds.add(mapping.pairingId);
+      explicitTuteeIds.add(mapping.tuteeId);
+    }
+  }
+
+  const legacyExcludedList = [...legacyExcludedIds];
+
+  const [explicitLinks, legacyLinks] = await Promise.all([
+    explicitActiveBySurvey.size
+      ? db.pairingTutee.findMany({
+          where: {
+            pairingId: {
+              in: [...explicitPairingIds].filter((id) => !supersededIds.has(id)),
+            },
+            tuteeId: { in: [...explicitTuteeIds] },
+            pairing: {
+              termId: { in: [...explicitTermIds] },
+              term: { active: true },
+            },
+          },
+          select: {
+            pairingId: true,
+            tuteeId: true,
+            pairing: { select: { termId: true } },
+          },
+          orderBy: { pairingId: "asc" },
+        })
+      : Promise.resolve([]),
+    legacyRows.length
+      ? db.pairingTutee.findMany({
+          where: {
+            tuteeId: { in: [...legacyTuteeIds] },
+            ...(legacyExcludedList.length
+              ? { pairingId: { notIn: legacyExcludedList } }
+              : {}),
+            pairing: {
+              termId: { in: [...legacyTermIds] },
+              term: { active: true },
+            },
+          },
+          select: {
+            pairingId: true,
+            tuteeId: true,
+            pairing: { select: { termId: true } },
+          },
+          orderBy: { pairingId: "asc" },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  if (explicitLinks.length) {
+    const validExplicit = new Set(
+      explicitLinks.map(
+        (link) => `${link.pairing.termId}:${link.pairingId}:${link.tuteeId}`,
+      ),
+    );
+    for (const [surveyId, entry] of explicitActiveBySurvey) {
+      const matched = entry.mappings
+        .filter(
+          (mapping) =>
+            !supersededIds.has(mapping.pairingId) &&
+            validExplicit.has(
+              `${entry.termId}:${mapping.pairingId}:${mapping.tuteeId}`,
+            ),
+        )
+        .map(({ surveyId: sid, pairingId, tuteeId, sourceTuteeId }) => ({
+          surveyId: sid,
+          pairingId,
+          tuteeId,
+          sourceTuteeId,
+        }));
+      result.set(surveyId, matched);
+    }
+  }
+
+  if (legacyLinks.length) {
+    const legacyByTermTutee = new Map<string, { pairingId: string; tuteeId: string }[]>();
+    for (const link of legacyLinks) {
+      const key = `${link.pairing.termId}:${link.tuteeId}`;
+      const bucket = legacyByTermTutee.get(key);
+      if (bucket) bucket.push({ pairingId: link.pairingId, tuteeId: link.tuteeId });
+      else legacyByTermTutee.set(key, [{ pairingId: link.pairingId, tuteeId: link.tuteeId }]);
+    }
+    for (const row of legacyRows) {
+      const links = legacyByTermTutee.get(`${row.intakeTermId}:${row.tuteeId}`) ?? [];
+      result.set(
+        row.id,
+        links.map((link) => ({
+          surveyId: row.id,
+          pairingId: link.pairingId,
+          tuteeId: link.tuteeId,
+          sourceTuteeId: row.tuteeId,
+        })),
+      );
+    }
+  }
+
+  return result;
 }
 
 /** Snapshot every previously implicit exact source tuple before introducing the

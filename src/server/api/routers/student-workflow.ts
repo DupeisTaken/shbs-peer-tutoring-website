@@ -39,6 +39,7 @@ import {
   resolveStudentReview,
   studentRequestRows,
   studentScheduleRequestSources,
+  batchStudentScheduleRequestSources,
 } from "~/server/student-workflow";
 import { resendSurveyResult, surveyLimit } from "~/server/student-survey";
 import { expireStudentRequests } from "~/server/student-request-state";
@@ -222,36 +223,39 @@ export const studentWorkflowRouter = createTRPCRouter({
     return rows;
   }),
   legacyParticipation: protectedProcedure.query(async ({ ctx }) => {
-    const ids = await ownedStudentIds(ctx.db, ctx.session.user.id);
-    const account = await ctx.db.user.findUnique({
-      where: { id: ctx.session.user.id },
-      select: { studentId: true },
-    });
-    const term = await ctx.db.term.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: "desc" },
-    });
+    const [ids, account, term] = await Promise.all([
+      ownedStudentIds(ctx.db, ctx.session.user.id),
+      ctx.db.user.findUnique({
+        where: { id: ctx.session.user.id },
+        select: { studentId: true },
+      }),
+      ctx.db.term.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
     if (!term || !ids.length) return [];
-    const withdrawalIds = await ctx.db.studentRequestReview.findMany({
+    const reviews = await ctx.db.studentRequestReview.findMany({
       where: {
         legacyTuteeId: { in: ids },
         legacyIntakeTermId: term.id,
         kind: "STUDENT_ABORT",
       },
-      select: { legacyTuteeId: true },
+      orderBy: { createdAt: "desc" },
     });
-    const [students, surveys, reviews] = await Promise.all([
+    const withdrawalTuteeIds = [
+      ...new Set(
+        reviews.flatMap((r) => (r.legacyTuteeId ? [r.legacyTuteeId] : [])),
+      ),
+    ];
+    const [students, surveys] = await Promise.all([
       ctx.db.tutee.findMany({
         where: {
           id: { in: ids },
           OR: [
-            {
-              id: {
-                in: withdrawalIds.flatMap((r) =>
-                  r.legacyTuteeId ? [r.legacyTuteeId] : [],
-                ),
-              },
-            },
+            ...(withdrawalTuteeIds.length
+              ? [{ id: { in: withdrawalTuteeIds } }]
+              : []),
             { intakeTermId: term.id },
             ...(account?.studentId
               ? [
@@ -271,19 +275,12 @@ export const studentWorkflowRouter = createTRPCRouter({
         where: { tuteeId: { in: ids } },
         select: { tuteeId: true },
       }),
-      ctx.db.studentRequestReview.findMany({
-        where: {
-          legacyTuteeId: { in: ids },
-          legacyIntakeTermId: term.id,
-          kind: "STUDENT_ABORT",
-        },
-        orderBy: { createdAt: "desc" },
-      }),
     ]);
+    const surveyTuteeIds = new Set(
+      surveys.flatMap((survey) => (survey.tuteeId ? [survey.tuteeId] : [])),
+    );
     return students
-      .filter(
-        (student) => !surveys.some((survey) => survey.tuteeId === student.id),
-      )
+      .filter((student) => !surveyTuteeIds.has(student.id))
       .map((student) => ({
         ...student,
         reviews: reviews
@@ -486,23 +483,47 @@ export const studentWorkflowRouter = createTRPCRouter({
         pairing: { tutorId: ctx.session.tutorId, term: { active: true } },
       },
       include: {
+        pairing: { select: { termId: true } },
         tutee: { include: { availabilities: { include: { slot: true } } } },
       },
     });
-    const requestSources = await Promise.all(assigned.map((member) =>
-      member.tutee.status === "INACTIVE" ? Promise.resolve({ sources: [], legacy: false }) :
-        studentScheduleRequestSources(ctx.db, ctx.session.tutorId, member.tuteeId, member.pairingId)));
-    const legacyReviews = await ctx.db.studentRequestReview.findMany({
-      where: {
-        legacyTuteeId: { in: assigned.map((a) => a.tuteeId) },
-        state: "PENDING",
-      },
-    });
-    return assigned.map((a, index) => {
-      const sources = requestSources[index]!.sources;
+    const activeMembers = assigned
+      .filter((member) => member.tutee.status !== "INACTIVE")
+      .map((member) => ({
+        pairingId: member.pairingId,
+        tuteeId: member.tuteeId,
+        termId: member.pairing.termId,
+      }));
+    const [requestSourcesByKey, legacyReviews] = await Promise.all([
+      batchStudentScheduleRequestSources(
+        ctx.db,
+        ctx.session.tutorId,
+        activeMembers,
+      ),
+      assigned.length
+        ? ctx.db.studentRequestReview.findMany({
+            where: {
+              legacyTuteeId: { in: assigned.map((a) => a.tuteeId) },
+              state: "PENDING",
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+    return assigned.map((a) => {
+      const sources =
+        a.tutee.status === "INACTIVE"
+          ? []
+          : (requestSourcesByKey.get(`${a.pairingId}:${a.tuteeId}`)?.sources ??
+            []);
       const unverified = sources.filter((source) => !source.verified);
-      const deadlines = unverified.flatMap((source) => source.verificationDueAt ? [source.verificationDueAt] : []).sort((left, right) => +left - +right);
-      const edits = sources.flatMap((source) => source.editedAt ? [source.editedAt] : []).sort((left, right) => +right - +left);
+      const deadlines = unverified
+        .flatMap((source) =>
+          source.verificationDueAt ? [source.verificationDueAt] : [],
+        )
+        .sort((left, right) => +left - +right);
+      const edits = sources
+        .flatMap((source) => (source.editedAt ? [source.editedAt] : []))
+        .sort((left, right) => +right - +left);
       return {
         tuteeId: a.tuteeId,
         pairingId: a.pairingId,
@@ -512,8 +533,13 @@ export const studentWorkflowRouter = createTRPCRouter({
         verificationDueAt: deadlines[0] ?? null,
         slots: a.tutee.availabilities.map((x) => x.slot),
         // A pending review for one request cannot block selecting another source.
-        pending: sources.length ? sources.every((source) => source.pending) :
-          legacyReviews.some((review) => review.legacyTuteeId === a.tuteeId && review.pairingId === a.pairingId),
+        pending: sources.length
+          ? sources.every((source) => source.pending)
+          : legacyReviews.some(
+              (review) =>
+                review.legacyTuteeId === a.tuteeId &&
+                review.pairingId === a.pairingId,
+            ),
       };
     });
   }),

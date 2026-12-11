@@ -1,7 +1,7 @@
 import {
   activePairingRosterWhere,
   executionAssignments,
-  executionSourceIds,
+  executionSourceIdsBatch,
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { consolidateSessionBlocks } from "~/lib/session-blocks";
@@ -292,7 +292,16 @@ export const tutorRouter = createTRPCRouter({
     if (tuteeIds.length === 0) return [];
 
     const cardSources = new Map<string, string>();
-    for (const tuteeId of tuteeIds) for (const sourceId of await executionSourceIds(ctx.db, "TUTEE", tuteeId)) cardSources.set(sourceId, tuteeId);
+    const sourcesByTarget = await executionSourceIdsBatch(
+      ctx.db,
+      "TUTEE",
+      tuteeIds,
+    );
+    for (const tuteeId of tuteeIds) {
+      for (const sourceId of sourcesByTarget.get(tuteeId) ?? [tuteeId]) {
+        cardSources.set(sourceId, tuteeId);
+      }
+    }
     // VALID + PENDING cards remain on their original source, but follow current execution standing.
     const cards = await ctx.db.disciplinaryCard.findMany({
       where: {

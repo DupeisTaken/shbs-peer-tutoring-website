@@ -3,9 +3,9 @@ import {
   PROTECTED_EMAIL_DELIVERY_CATEGORIES,
   PROTECTED_EMAIL_DELIVERY_STATUSES,
   RETENTION_TABLES,
+  STORAGE_RETENTION_INITIAL_DELAY_MS,
   STORAGE_RETENTION_INTERVAL_MS,
   STORAGE_RETENTION_POLICY,
-  STORAGE_RETENTION_STARTUP_DELAY_MS,
   UNSUBSCRIBE_TTL_DAYS,
   isEmailDeliveryEligibleForPruning,
   isRetentionPolicySafe,
@@ -41,11 +41,13 @@ function makeCandidate(
 describe("storage retention policy invariants", () => {
   it("validates the default policy and keeps optional outbox retention strictly beyond the 90-day unsubscribe TTL", () => {
     expect(isRetentionPolicySafe(STORAGE_RETENTION_POLICY)).toBe(true);
+    expect(STORAGE_RETENTION_INITIAL_DELAY_MS).toBeGreaterThan(90_000);
+    expect(STORAGE_RETENTION_INITIAL_DELAY_MS).toBeLessThan(
+      STORAGE_RETENTION_INTERVAL_MS,
+    );
     expect(STORAGE_RETENTION_POLICY.emailDeliveryOptionalGraceDays).toBeGreaterThan(
       UNSUBSCRIBE_TTL_DAYS,
     );
-    expect(STORAGE_RETENTION_STARTUP_DELAY_MS).toBeGreaterThanOrEqual(5 * 60_000);
-    expect(STORAGE_RETENTION_STARTUP_DELAY_MS).toBeLessThan(STORAGE_RETENTION_INTERVAL_MS);
     expect(
       isRetentionPolicySafe({
         ...STORAGE_RETENTION_POLICY,

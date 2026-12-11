@@ -13,8 +13,8 @@ import {
   recordWorkerTick,
 } from "./observability/worker-monitor";
 import {
+  STORAGE_RETENTION_INITIAL_DELAY_MS,
   STORAGE_RETENTION_INTERVAL_MS,
-  STORAGE_RETENTION_STARTUP_DELAY_MS,
   runStorageRetentionSweep,
 } from "./storage-retention";
 
@@ -53,7 +53,7 @@ export function startStudentDeadlineWorker() {
   state.studentDeadlineNextReconcileAt = 0;
   state.studentDeadlineNextPruneAt = 0;
   state.studentDeadlineNextRetentionAt =
-    Date.now() + STORAGE_RETENTION_STARTUP_DELAY_MS;
+    Date.now() + STORAGE_RETENTION_INITIAL_DELAY_MS;
   recordWorkerStart("student-deadlines", 60_000);
   let running = false;
   const run = async () => {
