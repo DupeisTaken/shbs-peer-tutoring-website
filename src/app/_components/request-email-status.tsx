@@ -12,6 +12,8 @@ import { Button } from "./ui/button";
 import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useDialogPending } from "./ui/modal";
+import { computeInFlightDeliveryBackoffMs } from "~/lib/idle-poll";
+import { useUserActivityState } from "./use-idle-poll";
 import { useSessionAccessDenied } from "./session-view-state";
 
 type Source = { kind: "application" | "survey" | "signup"; id: string };
@@ -68,14 +70,21 @@ export function RequestEmailStatus({
   const t = useTranslations("requestEmail"),
     common = useTranslations("common"),
     format = useFormatter();
+  const { idle, hidden } = useUserActivityState();
+  const pollAttemptRef = useRef(0);
   const status = api.notification.requestEmailStatus.useQuery(source, {
     retry: false,
-    // Poll only while delivery is actively in flight; stop once terminal or absent.
+    // Poll with exponential backoff only while delivery is actively in flight on an active tab.
     refetchInterval: (current) => {
-      const deliveryStatus = current.state.data?.status;
-      return deliveryStatus === "PENDING" || deliveryStatus === "SENDING"
-        ? 15_000
-        : false;
+      const next = computeInFlightDeliveryBackoffMs({
+        status: current.state.data?.status,
+        attempt: pollAttemptRef.current,
+        hidden,
+        idle,
+      });
+      if (next !== false) pollAttemptRef.current += 1;
+      else pollAttemptRef.current = 0;
+      return next;
     },
     refetchIntervalInBackground: false,
   });

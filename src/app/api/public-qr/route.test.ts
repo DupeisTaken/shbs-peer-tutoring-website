@@ -3,6 +3,7 @@ import jsQR, { type QRCode } from "jsqr";
 import { PNG } from "pngjs";
 import { compositePng } from "~/test/composite-png";
 import * as publicQrRenderer from "~/server/public-qr/render";
+import { resetPublicQrCacheForTest } from "~/server/public-qr/cache";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { GET } from "./route";
 
@@ -23,6 +24,7 @@ const targets = [
 
 beforeEach(() => {
   resetRateLimitsForTest("public-endpoints");
+  resetPublicQrCacheForTest();
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("AUTH_URL", origin);
   // next/og initializes its bundled WASM via a data URI. Permit those local
@@ -42,6 +44,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   resetRateLimitsForTest("public-endpoints");
+  resetPublicQrCacheForTest();
   for (const [input] of vi.mocked(fetch).mock.calls)
     expect(fetchUrl(input).startsWith("data:")).toBe(true);
 });
@@ -55,7 +58,10 @@ function request(query: string, headers?: HeadersInit) {
 async function readPng(response: Response) {
   expect(response.status).toBe(200);
   expect(response.headers.get("Content-Type")).toBe("image/png");
-  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("Cache-Control")).toBe(
+    "public, max-age=3600, stale-while-revalidate=86400",
+  );
+  expect(response.headers.get("ETag")).toMatch(/^"qr-[a-f0-9]{16}"$/);
   expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
   return PNG.sync.read(Buffer.from(await response.arrayBuffer()));
 }
@@ -418,12 +424,28 @@ it("bounds concurrent in-flight renders and always releases slots in finally", a
     expect(results.slice(0, 3).map((r) => r.status)).toEqual([200, 200, 200]);
     expect(results[3]?.status).toBe(503);
 
-    // After all slots are released, a new request succeeds.
+    // After all slots are released, a new uncached destination renders and succeeds,
+    // while the already-rendered destination is served from cache and supports 304 ETag.
     afterPromise = GET(
-      request("destination=site", { "x-signup-client-ip": "198.51.100.6" }),
+      request("destination=tutor", { "x-signup-client-ip": "198.51.100.6" }),
     );
     resolvers[4]!();
     expect((await afterPromise).status).toBe(200);
+
+    const cachedRes = await GET(
+      request("destination=site", { "x-signup-client-ip": "198.51.100.7" }),
+    );
+    expect(cachedRes.status).toBe(200);
+    const etag = cachedRes.headers.get("ETag")!;
+    const notModified = await GET(
+      request("destination=site", {
+        "x-signup-client-ip": "198.51.100.8",
+        "if-none-match": etag,
+      }),
+    );
+    expect(notModified.status).toBe(304);
+    expect((await notModified.arrayBuffer()).byteLength).toBe(0);
+    expect(resolvers).toHaveLength(5);
   } finally {
     resolvers.forEach((resolve) => resolve());
     await Promise.allSettled([

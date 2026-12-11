@@ -29,6 +29,48 @@ const buildCpus = parseBuildCpus(process.env.SHBS_BUILD_CPUS);
 const config = {
   // Caddy owns the public security policy; omit framework identification at source too.
   poweredByHeader: false,
+  // Long-lived browser caching for static public/ assets (fonts, report assets, examples, icon)
+  // so repeat visits transfer 0 bytes instead of revalidating with max-age=0.
+  headers() {
+    return [
+      {
+        source: "/report-assets/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
+        source: "/fonts/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
+        source: "/examples/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
+      {
+        source: "/icon.png",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, stale-while-revalidate=604800",
+          },
+        ],
+      },
+    ];
+  },
   // Publish short links; the descriptive routes are the canonical destinations.
   // Next preserves invitation codes, mailbox tokens and other query parameters.
   redirects() {

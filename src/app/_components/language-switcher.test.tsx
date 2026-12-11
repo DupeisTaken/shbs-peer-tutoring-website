@@ -9,13 +9,13 @@ import {
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
+import { EnabledLanguagesProvider } from "./intl-provider";
 import { LanguageSwitcher } from "./language-switcher";
 
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   setLocale: vi.fn(async (_locale: string) => undefined),
   closeHeaderMenu: vi.fn(),
-  languagesData: undefined as { code: string; label: string }[] | undefined,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -27,21 +27,11 @@ vi.mock("~/app/_actions/locale", () => ({
 vi.mock("~/app/_components/header-menu", () => ({
   useHeaderMenuClose: () => mocks.closeHeaderMenu,
 }));
-vi.mock("~/trpc/react", () => ({
-  api: {
-    i18n: {
-      languages: {
-        useQuery: () => ({ data: mocks.languagesData }),
-      },
-    },
-  },
-}));
 
 beforeEach(() => {
   mocks.refresh.mockClear();
   mocks.setLocale.mockClear();
   mocks.closeHeaderMenu.mockClear();
-  mocks.languagesData = undefined;
 });
 
 afterEach(cleanup);
@@ -74,7 +64,7 @@ describe("LanguageSwitcher", () => {
   });
 
   it("renders dynamic enabled languages and embedded label wrapper", () => {
-    mocks.languagesData = [
+    const languages = [
       { code: "en", label: "English" },
       { code: "zh", label: "中文" },
       { code: "es", label: "Español" },
@@ -82,7 +72,9 @@ describe("LanguageSwitcher", () => {
 
     render(
       <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
-        <LanguageSwitcher embedded />
+        <EnabledLanguagesProvider languages={languages}>
+          <LanguageSwitcher embedded />
+        </EnabledLanguagesProvider>
       </NextIntlClientProvider>,
     );
 

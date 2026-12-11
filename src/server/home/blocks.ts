@@ -1,5 +1,6 @@
 import { type db as DbClient } from "~/server/db";
 import { DEFAULT_LAYOUT, LANDING_OWNER, layoutSchema, type Block } from "~/lib/page-blocks";
+import { readCachedHomeData } from "./cache";
 
 /**
  * Server loader for the landing-page block layout. The block schema, types, and pure helpers live in
@@ -14,10 +15,12 @@ export async function getLayout(
   ownerKey: string,
   fallback: Block[] = [],
 ): Promise<Block[]> {
-  const row = await db.pageLayout.findUnique({ where: { ownerKey }, select: { blocks: true } });
-  if (!row) return fallback;
-  const parsed = layoutSchema.safeParse(row.blocks);
-  return parsed.success ? parsed.data : fallback;
+  return readCachedHomeData(db, `layout:${ownerKey}`, async () => {
+    const row = await db.pageLayout.findUnique({ where: { ownerKey }, select: { blocks: true } });
+    if (!row) return fallback;
+    const parsed = layoutSchema.safeParse(row.blocks);
+    return parsed.success ? parsed.data : fallback;
+  });
 }
 
 /** The landing page's block layout; DEFAULT_LAYOUT when unconfigured (today's page). */
