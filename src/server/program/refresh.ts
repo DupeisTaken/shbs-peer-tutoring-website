@@ -7,6 +7,7 @@ import { recordAudit } from "~/server/audit/log";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { staleConflict } from "~/server/concurrency";
+import { databaseScope, deferUntilCommit } from "~/server/db-scope";
 import { getActivePeriod } from "~/server/period";
 import { changeSchoolDeparture } from "~/server/school-departure";
 import { inTransaction, type DomainDb } from "~/server/transactions";
@@ -267,6 +268,14 @@ export async function applyProgramRefresh(
       },
     );
   });
-  invalidateFeaturesCache();
+  if (
+    !deferUntilCommit(async () => {
+      invalidateFeaturesCache();
+    }) &&
+    !databaseScope.getStore() &&
+    "$connect" in db
+  ) {
+    invalidateFeaturesCache();
+  }
   return refreshed;
 }

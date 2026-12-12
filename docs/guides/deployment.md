@@ -398,29 +398,38 @@ bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website:sha-<7-char>
 # bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website@sha256:<64-hex>
 ```
 
-- **Immutable pin & preflights:** Rejects mutable tags (such as `:latest`)
-  unless `--allow-mutable` is explicitly passed. Refuses to deploy while
-  `$BACKUP_DIR/.backup.lock` exists, runs `scripts/check-storage-capacity.sh`
-  (default `4` GiB peak budget via `--storage-peak-gib`, skip with
-  `--skip-storage-check`), pulls the image, and targets the inactive slot
-  (`app-blue` vs `app-green`, persisted in `.caddy-state/upstream.caddy` and
-  imported by [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)).
+- **Immutable pin, locks & preflights:** Rejects mutable tags (such as `:latest`)
+  unless `--allow-mutable` is explicitly passed. Acquires an atomic
+  `.deploy.lock` mutex across slot selection, migrations, and cutover (cleaned up
+  on exit/signal) and refuses to deploy while `$BACKUP_DIR/.backup.lock` exists.
+  Runs `scripts/check-storage-capacity.sh` (default `4` GiB peak budget via
+  `--storage-peak-gib`, skip with `--skip-storage-check`), pulls the image, and
+  targets the inactive slot (`app-blue` vs `app-green`, persisted in
+  `.caddy-state/upstream.caddy` and imported by
+  [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)). Caller-supplied
+  environment overrides take precedence over `.env` in `deploy.sh`, `backup.sh`,
+  `restore-rehearsal.sh`, and `ops-watchdog.sh`.
 - **Pre-deploy backup & bounded-lock migration:** Checks `prisma migrate status`
   in a one-shot container (aborting immediately on failed or diverged history);
   when pending migrations exist, runs `scripts/backup.sh` and writes a
-  `<archive>.hold` marker (skip with `--skip-backup`), then runs
-  `prisma migrate deploy` in a one-shot container with
+  `<archive>.hold` marker on the exact published archive (skip with
+  `--skip-backup`), acquires `$BACKUP_DIR/.backup.lock` to block concurrent
+  `pg_dump` runs during DDL, then runs `prisma migrate deploy` in a one-shot
+  container with
   `PRISMA_MIGRATE_PGOPTIONS="-c lock_timeout=5000 -c statement_timeout=60000"`
-  (merged into `DATABASE_URL` options by `prisma.config.ts`). Any migration
-  failure aborts before cutover with zero downtime on the active slot.
+  (merged into `DATABASE_URL` options by `prisma.config.ts`) before releasing
+  `.backup.lock`. Any migration failure aborts before cutover with zero downtime
+  on the active slot.
 - **Cutover & automatic rollback:** Starts the target slot with
-  `SKIP_MIGRATIONS=1`, waits for internal `/api/trpc/health` and healthy
-  `/api/internal/status` readiness (default 60 s), atomically writes
-  `.caddy-state/upstream.caddy`, reloads Caddy (`Caddyfile.bluegreen`), and
-  verifies live HTTPS health (`https://${DOMAIN}/api/trpc/health`). If reload or
-  post-cutover verification fails, `deploy.sh` automatically restores
-  `.caddy-state/upstream.caddy`, reloads Caddy, and stops the failed slot; on
-  success it gracefully stops the previous slot (`--timeout 20`).
+  `SKIP_MIGRATIONS=1`, waits for internal `/api/trpc/health` and slot readiness
+  (`/api/internal/status` HTTP 200 with `ready: true` and `shuttingDown !== true`,
+  default 60 s — decoupled from historical or transient business-queue alerts),
+  atomically writes `.caddy-state/upstream.caddy`, reloads Caddy
+  (`Caddyfile.bluegreen`), and verifies live HTTPS health
+  (`https://${DOMAIN}/api/trpc/health`). If reload or post-cutover verification
+  fails, `deploy.sh` automatically restores `.caddy-state/upstream.caddy`,
+  reloads Caddy, and stops the failed slot; on success it gracefully stops the
+  previous slot (`--timeout 20`).
 
 ### Retain current and previous tested images
 
@@ -560,10 +569,14 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
     PostgreSQL `LISTEN` state, background worker health, tRPC duration/error
     metrics, SMTP delivery telemetry, ingress/SSE stats, event-loop lag, and
     queue backlogs.
-  - `GET /api/internal/status`: JSON operational snapshot (`ok`, `degraded`,
-    `shuttingDown`, `reasons`, `dbPool`, `pgListener`, `workers`, `sse`,
-    `ingress`, `queues`, `runtime`; returns HTTP `503` while shutting down,
-    `200` otherwise).
+  - `GET /api/internal/status`: JSON operational snapshot (`ok`, `ready`,
+    `degraded`, `shuttingDown`, `reasons`, `readinessReasons`, `queueReasons`,
+    `dbPool`, `pgListener`, `workers`, `sse`, `ingress`, `queues`, `runtime`;
+    returns HTTP `503` while shutting down, `200` otherwise). Queue failure
+    degradation is scoped to a 24-hour (`86400` s) window (plus actively
+    retryable failures), while older terminal rows remain visible under
+    `queues.historical` without permanently degrading status or blocking
+    blue/green deploys (`ready: true`).
   - Both return `Cache-Control: private, no-store`. Set `OPS_METRICS_TOKEN` in
     `.env` to require `Authorization: Bearer <token>` (constant-time SHA-256
     check; `401` on mismatch); leave unset when relying solely on internal

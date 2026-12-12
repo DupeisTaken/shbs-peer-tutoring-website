@@ -80,6 +80,51 @@ export function validRequestMailbox(value: string | null | undefined) {
   return !!value && mailbox.safeParse(value).success;
 }
 
+export const MAX_REQUEST_DELIVERY_ATTEMPTS = 5;
+
+export interface RequestDeliveryTransition {
+  deliveryStatus: "SENT" | "PENDING" | "FAILED" | "SUPERSEDED";
+  terminal: boolean;
+  /** Matches StudentSignupNotice_state_check ('PENDING','SENT','FAILED','BLOCKED'). */
+  signupNoticeState: "SENT" | "PENDING" | "FAILED" | "BLOCKED";
+}
+
+/**
+ * Pure delivery-attempt state transition shared between EmailDelivery and
+ * StudentSignupNotice so transient retryable failures keep StudentSignupNotice
+ * PENDING instead of prematurely tripping FAILED backlog alerts.
+ */
+export function resolveRequestDeliveryTransition(input: {
+  sent: boolean;
+  isCurrent: boolean;
+  attempts: number;
+  maxAttempts?: number;
+}): RequestDeliveryTransition {
+  const maxAttempts = input.maxAttempts ?? MAX_REQUEST_DELIVERY_ATTEMPTS;
+  if (input.sent) {
+    return { deliveryStatus: "SENT", terminal: true, signupNoticeState: "SENT" };
+  }
+  if (!input.isCurrent) {
+    return {
+      deliveryStatus: "SUPERSEDED",
+      terminal: true,
+      signupNoticeState: "BLOCKED",
+    };
+  }
+  if (input.attempts >= maxAttempts) {
+    return {
+      deliveryStatus: "FAILED",
+      terminal: true,
+      signupNoticeState: "FAILED",
+    };
+  }
+  return {
+    deliveryStatus: "PENDING",
+    terminal: false,
+    signupNoticeState: "PENDING",
+  };
+}
+
 /** Persist the send intent with the applied flag/clear and audit. Source+revision is
  * the receipt key; external SMTP only runs after commit in the existing worker. */
 export async function queueRequestNotice(
@@ -109,6 +154,17 @@ export async function queueRequestNotice(
     },
     data: { status: "SUPERSEDED", completedAt: new Date(), leaseUntil: null },
   });
+  if (source.kind === "survey") {
+    await tx.studentSignupNotice.updateMany({
+      where: {
+        surveyId: source.id,
+        kind: "INVALID_FLAGGED",
+        state: { in: ["PENDING", "FAILED"] },
+        invalidityVersion: { lt: source.version },
+      },
+      data: { state: "BLOCKED" },
+    });
+  }
   await tx.emailDelivery.create({
     data: {
       category: requestServiceCategory,
@@ -445,7 +501,22 @@ export async function retryRequestNotice(
         lastError: null,
       },
     });
-    if (result.count)
+    if (result.count) {
+      if (source.kind === "survey" && row.requestInvalid && row.requestVersion !== null) {
+        await tx.studentSignupNotice.updateMany({
+          where: {
+            surveyId: source.id,
+            invalidityVersion: row.requestVersion,
+            kind: "INVALID_FLAGGED",
+            state: { not: "SENT" },
+          },
+          data: {
+            state: "PENDING",
+            attempts: 0,
+            sentAt: null,
+          },
+        });
+      }
       await recordAudit(
         {
           userId: actor.id,
@@ -457,6 +528,7 @@ export async function retryRequestNotice(
         },
         tx,
       );
+    }
     return { queued: result.count === 1 };
   });
 }
@@ -496,17 +568,29 @@ export async function admitRequestDelivery(
       return null;
     const current = await currentRequestNotice(tx, row);
     if (!current.current || !validRequestMailbox(row.recipient)) {
+      const nextStatus = current.current ? "BLOCKED" : "SUPERSEDED";
       await tx.emailDelivery.update({
         where: { id },
         data: {
-          status: current.current ? "BLOCKED" : "SUPERSEDED",
+          status: nextStatus,
           completedAt: new Date(),
           leaseUntil: null,
         },
       });
+      if (source.kind === "survey" && row.requestInvalid && row.requestVersion !== null) {
+        await tx.studentSignupNotice.updateMany({
+          where: {
+            surveyId: source.id,
+            invalidityVersion: row.requestVersion,
+            kind: "INVALID_FLAGGED",
+            state: { not: "SENT" },
+          },
+          data: { state: "BLOCKED" },
+        });
+      }
       return null;
     }
-    if (row.attempts >= 5) {
+    if (row.attempts >= MAX_REQUEST_DELIVERY_ATTEMPTS) {
       await tx.emailDelivery.update({
         where: { id },
         data: {
@@ -516,6 +600,22 @@ export async function admitRequestDelivery(
           lastError: "Email delivery failed; check the configured transport.",
         },
       });
+      if (source.kind === "survey" && row.requestInvalid && row.requestVersion !== null) {
+        await tx.studentSignupNotice.updateMany({
+          where: {
+            surveyId: source.id,
+            invalidityVersion: row.requestVersion,
+            kind: "INVALID_FLAGGED",
+            state: { not: "SENT" },
+          },
+          data: {
+            state: "FAILED",
+            attempts: row.attempts,
+            lastAttemptAt: row.attemptStartedAt,
+            sentAt: null,
+          },
+        });
+      }
       return null;
     }
     const locale = await requestNoticeLocale(tx, row);
@@ -566,28 +666,29 @@ export async function finishRequestDelivery(
     await tx.$queryRaw`SELECT id FROM "EmailDelivery" WHERE id = ${id} FOR UPDATE`;
     const row = await tx.emailDelivery.findUniqueOrThrow({ where: { id } });
     if (row.status !== "SENDING" || row.attemptId !== attemptId) return;
-    if (sent)
+    const isCurrent = sent ? true : (await currentRequestNotice(tx, row)).current;
+    const transition = resolveRequestDeliveryTransition({
+      sent,
+      isCurrent,
+      attempts: row.attempts,
+    });
+    const completedNow = new Date();
+    if (sent) {
       await tx.emailDelivery.update({
         where: { id },
         data: {
-          status: "SENT",
-          completedAt: new Date(),
+          status: transition.deliveryStatus,
+          completedAt: completedNow,
           leaseUntil: null,
           lastError: null,
         },
       });
-    else {
-      const current = await currentRequestNotice(tx, row);
+    } else {
       await tx.emailDelivery.update({
         where: { id },
         data: {
-          status: !current.current
-            ? "SUPERSEDED"
-            : row.attempts >= 5
-              ? "FAILED"
-              : "PENDING",
-          completedAt:
-            !current.current || row.attempts >= 5 ? new Date() : null,
+          status: transition.deliveryStatus,
+          completedAt: transition.terminal ? completedNow : null,
           availableAt: new Date(Date.now() + 60_000 * 2 ** row.attempts),
           leaseUntil: null,
           lastError: "Email delivery failed; check the configured transport.",
@@ -595,20 +696,21 @@ export async function finishRequestDelivery(
       });
     }
     // Modern capability evidence reflects the admitted shared transport result,
-    // never an enqueue or a second SMTP path. The shared receipt remains the
-    // authoritative retry/lease state shown to staff.
-    if (source.kind === "survey" && row.requestInvalid) {
+    // never an enqueue or a second SMTP path. While retries remain, keep
+    // StudentSignupNotice PENDING so transient SMTP failures do not trip FAILED
+    // backlog alerts before terminal exhaustion.
+    if (source.kind === "survey" && row.requestInvalid && row.requestVersion !== null) {
       await tx.studentSignupNotice.updateMany({
         where: {
           surveyId: source.id,
-          invalidityVersion: row.requestVersion!,
+          invalidityVersion: row.requestVersion,
           kind: "INVALID_FLAGGED",
         },
         data: {
-          state: sent ? "SENT" : "FAILED",
+          state: transition.signupNoticeState,
           attempts: row.attempts,
           lastAttemptAt: row.attemptStartedAt,
-          sentAt: sent ? new Date() : null,
+          sentAt: sent ? completedNow : null,
         },
       });
     }
