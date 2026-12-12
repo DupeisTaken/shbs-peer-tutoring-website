@@ -36,6 +36,7 @@ const state = vi.hoisted(() => ({
   optOut: vi.fn(),
   invalidateStatus: vi.fn(),
   reviewTime: 0,
+  myHours: 0.5,
   patrols: [] as unknown[],
 }));
 const lifecycle = vi.hoisted(() => ({
@@ -74,7 +75,7 @@ vi.mock("~/trpc/react", () => ({
                 periodLabel: "26-27 S1",
                 schoolYear: "26-27",
                 semester: "S1",
-                myHours: 0.5,
+                myHours: state.myHours,
                 myPatrols: 2,
               },
           error: state.readError.config,
@@ -552,6 +553,7 @@ it("does not mistake a failed initial status read for admin access or loaded zer
     "Could not load Crew status",
   );
   expect(screen.queryByText("0.0 h")).toBeNull();
+  expect(screen.queryByText("0 h")).toBeNull();
   expect(screen.queryByText(messages.crew.patrol.noRooms)).toBeNull();
   expect(screen.queryByRole("button", { name: /Submit Patrol/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Retry Crew status" }));
@@ -711,4 +713,31 @@ it("allows deselecting a room headcount bucket, renders patrol notes in history,
     .closest("[data-tone='warning']");
   expect(optedOutNotice).toBeTruthy();
   expect(optedOutNotice?.className).toContain("warning-surface");
+});
+
+it("preserves fractional quarter-hour patrol credits in hero summary and patrol history (#1059)", () => {
+  state.myHours = 2.25;
+  state.patrols = [
+    {
+      id: "patrol-q1",
+      createdAt: new Date("2026-10-02T01:00:00Z"),
+      hours: 0.25,
+      note: null,
+      observations: [],
+    },
+    {
+      id: "patrol-q2",
+      createdAt: new Date("2026-10-03T01:00:00Z"),
+      hours: 0.75,
+      note: null,
+      observations: [],
+    },
+  ];
+  show();
+  const card = screen.getByRole("region", { name: messages.crew.patrol.myHours });
+  expect(card.textContent).toContain("2.25 h");
+  expect(screen.getByText("0.25 h")).toBeTruthy();
+  expect(screen.getByText("0.75 h")).toBeTruthy();
+  expect(document.body.textContent).not.toMatch(/\b(2\.3|0\.3|0\.8) h\b/);
+  state.myHours = 0.5;
 });
