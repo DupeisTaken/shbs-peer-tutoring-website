@@ -1164,3 +1164,63 @@ it("retains the emailSent === false receipt notice after the decided card unmoun
   rendered.rerender(view(true));
   expect(screen.getByText(en.approvals.emailRetry)).toBeTruthy();
 });
+
+it("keeps filters and pagination local, omits /admin/approvals links, and renders no duplicate h1 in embedded mode (#1085)", () => {
+  mocks.params = "status=REJECTED&page=2&request=ignored-id";
+  queue([row()], true, 30, true);
+  const rendered = render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <ManagementActions reviewer={false} embedded />
+    </NextIntlClientProvider>,
+  );
+
+  // Embedded mode renders subheadings (h4/h5), never h1, and ignores route search params.
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  expect(
+    screen.getByRole("heading", { level: 4, name: en.approvals.myRequests }),
+  ).toBeTruthy();
+  expect(mocks.list).toHaveBeenLastCalledWith({
+    state: undefined,
+    page: 0,
+    requesterId: undefined,
+    requestId: undefined,
+  });
+
+  // Zero /admin/approvals or /admin/audit links in embedded mode.
+  const links = screen.queryAllByRole("link");
+  for (const link of links) {
+    const href = link.getAttribute("href") ?? "";
+    expect(href).not.toContain("/admin/approvals");
+    expect(href).not.toContain("/admin/audit");
+  }
+
+  // Clicking status filters and pagination stays local without calling router.replace!
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.states.APPROVED }));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  expect(mocks.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ state: "APPROVED", page: 0 }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.next }));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  expect(mocks.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ state: "APPROVED", page: 1 }),
+  );
+
+  // Access-denied state in embedded mode also renders h4 instead of duplicate h1.
+  mocks.list.mockReturnValue({
+    data: undefined,
+    error: { message: "Denied", data: { code: "FORBIDDEN" } },
+    isSuccess: false,
+    isLoading: false,
+    isFetching: false,
+    refetch: mocks.refetch,
+  });
+  rendered.rerender(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <ManagementActions reviewer={false} embedded />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  expect(screen.getByRole("heading", { level: 4 })).toBeTruthy();
+});

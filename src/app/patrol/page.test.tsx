@@ -32,6 +32,10 @@ const state = vi.hoisted(() => ({
     { message: string; data?: { code: string } } | undefined
   > => ({}))(),
   cold: false,
+  configCold: false,
+  optOutError: null as { message: string } | null,
+  recallError: null as { message: string } | null,
+  pendingRequest: null as { id: string; requestedAt: Date; reason: string | null } | null,
   refetch: vi.fn(),
   optOut: vi.fn(),
   invalidateStatus: vi.fn(),
@@ -58,7 +62,7 @@ vi.mock("~/trpc/react", () => ({
         useQuery: () => ({
           data: state.cold
             ? undefined
-            : { status: state.status, pendingRequest: null },
+            : { status: state.status, pendingRequest: state.pendingRequest },
           error: state.readError.status,
           isSuccess: !state.cold && !state.readError.status,
           isFetching: false,
@@ -68,18 +72,19 @@ vi.mock("~/trpc/react", () => ({
       patrolConfig: {
         name: "config",
         useQuery: () => ({
-          data: state.cold
-            ? undefined
-            : {
-                rooms: [{ id: "room", name: "Test room" }],
-                periodLabel: "26-27 S1",
-                schoolYear: "26-27",
-                semester: "S1",
-                myHours: state.myHours,
-                myPatrols: 2,
-              },
+          data:
+            state.cold || state.configCold
+              ? undefined
+              : {
+                  rooms: [{ id: "room", name: "Test room" }],
+                  periodLabel: "26-27 S1",
+                  schoolYear: "26-27",
+                  semester: "S1",
+                  myHours: state.myHours,
+                  myPatrols: 2,
+                },
           error: state.readError.config,
-          isSuccess: !state.cold && !state.readError.config,
+          isSuccess: !state.cold && !state.configCold && !state.readError.config,
           isFetching: false,
           refetch: state.refetch,
         }),
@@ -95,9 +100,15 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       requestOptOut: {
-        useMutation: () => ({ mutateAsync: state.optOut, isPending: false }),
+        useMutation: () => ({
+          mutateAsync: state.optOut,
+          isPending: false,
+          error: state.optOutError,
+        }),
       },
-      recallOptOut: { useMutation: () => ({ mutate: vi.fn() }) },
+      recallOptOut: {
+        useMutation: () => ({ mutate: vi.fn(), error: state.recallError }),
+      },
       requestReentry: { useMutation: () => ({ mutate: vi.fn() }) },
       submitPatrol: {
         useMutation: (options: typeof lifecycle) => {
@@ -127,10 +138,15 @@ beforeEach(() => {
   });
   state.readError = {};
   state.cold = false;
+  state.configCold = false;
+  state.optOutError = null;
+  state.recallError = null;
+  state.pendingRequest = null;
   state.refetch.mockReset();
   state.optOut.mockReset().mockResolvedValue({ id: "opt-out-1" });
   state.invalidateStatus.mockReset().mockResolvedValue(undefined);
   state.reviewTime = 0;
+  state.myHours = 0.5;
   state.patrols = [];
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
@@ -713,6 +729,62 @@ it("allows deselecting a room headcount bucket, renders patrol notes in history,
     .closest("[data-tone='warning']");
   expect(optedOutNotice).toBeTruthy();
   expect(optedOutNotice?.className).toContain("warning-surface");
+});
+
+it("keeps loaded patrol history visible in the fallback branch when patrolConfig fails, sets maxLength=500 on sweep note, and announces opt-out/recall errors with role=alert", () => {
+  state.isSuccess = false;
+  state.patrols = [
+    {
+      id: "fallback-patrol-1",
+      createdAt: new Date("2026-10-03T01:00:00Z"),
+      hours: 0.5,
+      note: "Fallback patrol evidence",
+      observations: [
+        {
+          id: "obs-fallback-1",
+          room: { name: "Library 201" },
+          headcount: "THREE_PLUS",
+          observedAt: new Date("2026-10-03T01:00:00Z"),
+        },
+      ],
+    },
+  ];
+
+  // Normal view: patrol note textarea enforces maxLength=500 matching server schema.
+  const rendered = show();
+  const noteInput = screen.getByLabelText<HTMLTextAreaElement>(
+    messages.crew.patrol.noteLabel,
+  );
+  expect(noteInput.maxLength).toBe(500);
+
+  // Opt-out and recall errors render with role="alert".
+  state.optOutError = { message: "Opt-out failed" };
+  rendered.rerender(view());
+  expect(screen.getByRole("alert").textContent).toContain("Opt-out failed");
+
+  state.optOutError = null;
+  state.recallError = { message: "Recall failed" };
+  rendered.rerender(view());
+  expect(screen.getByRole("alert").textContent).toContain("Recall failed");
+
+  // Fallback branch when patrolConfig fails: loaded history remains visible alongside opt-out!
+  state.recallError = null;
+  state.configCold = true;
+  state.readError.config = { message: "Config offline" };
+  rendered.rerender(view());
+  expect(screen.getByText("Fallback patrol evidence")).toBeTruthy();
+  expect(screen.getByText(/Library 201/)).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: messages.crew.patrol.optOut.request }),
+  ).toBeTruthy();
+
+  // Authoritative denial on history conceals recent patrols even in the fallback branch.
+  state.readError.history = {
+    message: "Forbidden",
+    data: { code: "FORBIDDEN" },
+  };
+  rendered.rerender(view());
+  expect(screen.queryByText("Fallback patrol evidence")).toBeNull();
 });
 
 it("preserves fractional quarter-hour patrol credits in hero summary and patrol history (#1059)", () => {

@@ -95,6 +95,11 @@ describe("GET /api/schedule-events (SSE push)", () => {
     const first = await reader.read();
     expect(decoder.decode(first.value)).toBe("event: ready\ndata: 1\n\n");
 
+    // Named server heartbeat frame keeps client EventSource liveness verifiable.
+    await vi.advanceTimersByTimeAsync(50_000);
+    const heartbeat = await reader.read();
+    expect(decoder.decode(heartbeat.value)).toBe("event: heartbeat\ndata: 1\n\n");
+
     // Burst of 2 schedule mutations coalesces into 1 SSE change frame.
     dispatchLocalNotify("shbs_schedule", "sessionPlanCohort");
     dispatchLocalNotify("shbs_schedule", "sessionNotice");

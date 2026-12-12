@@ -2028,3 +2028,146 @@ it("offers Use New Slot only on eligible tutor cohorts, writes nothing on Cancel
   expect(state.applyNewSchedule).toHaveBeenCalledTimes(2);
   expect(screen.getByText(messages.saved)).toBeTruthy();
 });
+
+it("handles #session-* deep links for tutees and #request-* deep links for both tutors and tutees", () => {
+  const future = futureExtra();
+  const requestRow: Agenda["requests"][number] = {
+    id: "req-deep-link-1",
+    cohortId: future.id,
+    cohortVersion: 1,
+    kind: "RESCHEDULE",
+    status: "PENDING",
+    initiatorRole: "TUTOR",
+    currentDate: future.date,
+    currentStartMin: future.startMin,
+    currentEndMin: future.endMin,
+    currentRoomName: future.roomName,
+    proposedDate: future.date,
+    proposedStartMin: future.startMin + 60,
+    proposedEndMin: future.endMin + 60,
+    proposedRoomName: "Room 202",
+    reason: "Schedule conflict",
+    createdAt: new Date("2026-10-01T00:00:00Z"),
+    deliveredAt: new Date("2026-10-01T00:00:00Z"),
+    responseDeadlineAt: new Date("2099-01-02T00:00:00Z"),
+    effectiveCutoffAt: new Date("2099-01-03T00:00:00Z"),
+    requiresExplicitAcceptance: false,
+    autoAppliesOnSilence: true,
+    canRespond: true,
+    canFormalizeSplit: false,
+    canRetryNotice: false,
+    awaitingMyResponse: true,
+    awaitingOtherParty: false,
+    subjects: ["Math"],
+    tutorName: "Tutor Lin",
+    tutees: [{ id: "t1", name: "Learner" }],
+    responses: [],
+    noticeError: null,
+  } as unknown as Agenda["requests"][number];
+
+  state.data!.cohorts = [
+    { ...future, id: "tutee-cancelled-future", status: "CANCELLED" },
+  ];
+  state.data!.requests = [requestRow];
+
+  const previousUrl = window.location.href;
+  const frames: FrameRequestCallback[] = [];
+  const requestFrame = vi
+    .spyOn(window, "requestAnimationFrame")
+    .mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+  const cancelFrame = vi
+    .spyOn(window, "cancelAnimationFrame")
+    .mockImplementation(() => undefined);
+  const scroll = vi
+    .spyOn(window, "scrollBy")
+    .mockImplementation(() => undefined);
+
+  try {
+    // 1. Tutee follows #session-* deep link to a cancelled future session -> switches to All and focuses it.
+    window.history.replaceState(null, "", "#session-tutee-cancelled-future");
+    const tuteeView = render(
+      <NextIntlClientProvider
+        locale="en"
+        timeZone="Asia/Shanghai"
+        messages={en}
+      >
+        <UnifiedAgenda role="tutee" />
+      </NextIntlClientProvider>,
+    );
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+    expect(
+      screen
+        .getByRole("button", { name: en.unifiedSchedule.filter.all })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(document.activeElement?.id).toBe("session-tutee-cancelled-future");
+
+    // 2. Tutee follows #request-* via hashchange -> focuses request card.
+    act(() => {
+      window.history.replaceState(null, "", "#request-req-deep-link-1");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+    expect(document.activeElement?.id).toBe("request-req-deep-link-1");
+
+    // 3. Tutee ignores #attendance (tutor-only).
+    (document.activeElement as HTMLElement | null)?.blur();
+    act(() => {
+      window.history.replaceState(null, "", "#attendance");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+    expect(document.activeElement).toBe(document.body);
+    tuteeView.unmount();
+
+    // 4. Tutor follows #request-* deep link on initial mount -> focuses request card.
+    window.history.replaceState(null, "", "#request-req-deep-link-1");
+    const tutorView = render(
+      <NextIntlClientProvider
+        locale="en"
+        timeZone="Asia/Shanghai"
+        messages={en}
+      >
+        <UnifiedAgenda role="tutor" />
+      </NextIntlClientProvider>,
+    );
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+    expect(document.activeElement?.id).toBe("request-req-deep-link-1");
+    tutorView.unmount();
+
+    // 5. Standalone <SessionAgenda role="tutee" /> (as mounted in StudentPortal without onViewChange)
+    // reveals and focuses cancelled/out-of-window cohorts targeted by #session-*.
+    window.history.replaceState(null, "", "#session-tutee-cancelled-future");
+    const standaloneTutee = render(
+      <NextIntlClientProvider
+        locale="en"
+        timeZone="Asia/Shanghai"
+        messages={en}
+      >
+        <SessionAgenda role="tutee" />
+      </NextIntlClientProvider>,
+    );
+    act(() => {
+      for (const frame of frames.splice(0)) frame(0);
+    });
+    expect(document.getElementById("session-tutee-cancelled-future")).not.toBeNull();
+    expect(document.activeElement?.id).toBe("session-tutee-cancelled-future");
+    standaloneTutee.unmount();
+  } finally {
+    window.history.replaceState(null, "", previousUrl);
+    requestFrame.mockRestore();
+    cancelFrame.mockRestore();
+    scroll.mockRestore();
+  }
+});

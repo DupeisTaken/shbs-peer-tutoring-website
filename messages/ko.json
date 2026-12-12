@@ -1593,7 +1593,8 @@
       "status": {
         "present": "출석",
         "excusedAbsent": "공결",
-        "unexcusedAbsent": "무단결석"
+        "unexcusedAbsent": "무단결석",
+        "exempt": "면제"
       },
       "summary": {
         "show": "요약 표시",
@@ -1624,7 +1625,8 @@
       "exemptNoAccount": "회의 당시 계정 없음",
       "exemptInactive": "비활성",
       "markAllPresent": "미기록 모두 출석으로 표시",
-      "periodCurrentBadge": "현재: {period}"
+      "periodCurrentBadge": "현재: {period}",
+      "countStatus": "{status}: {count}"
     },
     "timeslots": {
       "title": "시간대",

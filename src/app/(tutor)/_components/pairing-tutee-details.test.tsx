@@ -22,6 +22,12 @@ const state = vi.hoisted(() => ({
   prepare: vi.fn(),
   cancelTicket: vi.fn(),
   retry: vi.fn(),
+  invalidateRemoval: vi.fn(),
+  invalidateAdminRemovals: vi.fn(),
+  invalidateNavCounts: vi.fn(),
+  invalidateActivity: vi.fn(),
+  requestOnSuccess: null as null | (() => Promise<void>),
+  recallOnSuccess: null as null | (() => Promise<void>),
   relayPending: false,
   schedulePending: false,
   error: "",
@@ -29,19 +35,32 @@ const state = vi.hoisted(() => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      tutor: { myTuteeRemovalRequests: { invalidate: vi.fn() } },
+      tutor: {
+        myTuteeRemovalRequests: { invalidate: state.invalidateRemoval },
+      },
       studentWorkflow: { tutorRoster: { invalidate: vi.fn() } },
+      admin: {
+        tuteeRemovalRequests: { invalidate: state.invalidateAdminRemovals },
+        navQueueCounts: { invalidate: state.invalidateNavCounts },
+        activitySummary: { invalidate: state.invalidateActivity },
+      },
     }),
     tutor: {
       requestTuteeRemoval: {
-        useMutation: () => ({
-          mutate: state.request,
-          isPending: state.relayPending,
-          error: state.error ? new Error(state.error) : null,
-        }),
+        useMutation: (opts?: { onSuccess?: () => Promise<void> }) => {
+          state.requestOnSuccess = opts?.onSuccess ?? null;
+          return {
+            mutate: state.request,
+            isPending: state.relayPending,
+            error: state.error ? new Error(state.error) : null,
+          };
+        },
       },
       recallTuteeRemoval: {
-        useMutation: () => ({ mutate: state.recall, isPending: false }),
+        useMutation: (opts?: { onSuccess?: () => Promise<void> }) => {
+          state.recallOnSuccess = opts?.onSuccess ?? null;
+          return { mutate: state.recall, isPending: false };
+        },
       },
     },
     studentWorkflow: {
@@ -503,4 +522,28 @@ it("lets inactive tutors recall an existing relay without opening any new reques
     }),
   );
   expect(state.request).not.toHaveBeenCalled();
+});
+
+it("invalidates admin removal queue, nav counts, and activity summary on request and recall success (#1123)", async () => {
+  state.invalidateRemoval.mockResolvedValue(undefined);
+  state.invalidateAdminRemovals.mockResolvedValue(undefined);
+  state.invalidateNavCounts.mockResolvedValue(undefined);
+  state.invalidateActivity.mockResolvedValue(undefined);
+
+  render(element());
+  await act(async () => {
+    await state.requestOnSuccess?.();
+  });
+  expect(state.invalidateRemoval).toHaveBeenCalledTimes(1);
+  expect(state.invalidateAdminRemovals).toHaveBeenCalledTimes(1);
+  expect(state.invalidateNavCounts).toHaveBeenCalledTimes(1);
+  expect(state.invalidateActivity).toHaveBeenCalledTimes(1);
+
+  await act(async () => {
+    await state.recallOnSuccess?.();
+  });
+  expect(state.invalidateRemoval).toHaveBeenCalledTimes(2);
+  expect(state.invalidateAdminRemovals).toHaveBeenCalledTimes(2);
+  expect(state.invalidateNavCounts).toHaveBeenCalledTimes(2);
+  expect(state.invalidateActivity).toHaveBeenCalledTimes(2);
 });

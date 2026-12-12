@@ -1593,7 +1593,8 @@
       "status": {
         "present": "Présent",
         "excusedAbsent": "Absent excusé",
-        "unexcusedAbsent": "Absent non excusé"
+        "unexcusedAbsent": "Absent non excusé",
+        "exempt": "Exempté"
       },
       "summary": {
         "show": "Afficher le résumé",
@@ -1624,7 +1625,8 @@
       "exemptNoAccount": "Aucun compte lors de la réunion",
       "exemptInactive": "Inactif",
       "markAllPresent": "Marquer les non enregistrés présents",
-      "periodCurrentBadge": "Actuel : {period}"
+      "periodCurrentBadge": "Actuel : {period}",
+      "countStatus": "{count} {status}"
     },
     "timeslots": {
       "title": "Créneaux horaires",

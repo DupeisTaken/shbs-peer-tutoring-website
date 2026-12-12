@@ -1593,7 +1593,8 @@
       "status": {
         "present": "Presente",
         "excusedAbsent": "Ausencia justificada",
-        "unexcusedAbsent": "Ausencia injustificada"
+        "unexcusedAbsent": "Ausencia injustificada",
+        "exempt": "Exento"
       },
       "summary": {
         "show": "Mostrar resumen",
@@ -1624,7 +1625,8 @@
       "exemptNoAccount": "Sin cuenta en la reunión",
       "exemptInactive": "Inactivo",
       "markAllPresent": "Marcar sin registro como presente",
-      "periodCurrentBadge": "Actual: {period}"
+      "periodCurrentBadge": "Actual: {period}",
+      "countStatus": "{count} {status}"
     },
     "timeslots": {
       "title": "Horarios",

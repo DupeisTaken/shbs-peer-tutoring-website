@@ -289,22 +289,27 @@ function CreateMeetingCard({
             markAttempted();
             return;
           }
+          let parsedDate: Date;
           try {
-            setInputError("");
-            setCreatedBanner(null);
-            resetValidation();
-            create.mutate({
-              title: title.trim(),
-              date: parseProgramDateTime(
-                `${date}T${time || "00:00"}`,
-                timeZone,
-              ),
-            });
+            parsedDate = parseProgramDateTime(
+              `${date}T${time || "00:00"}`,
+              timeZone,
+            );
           } catch (error) {
             setInputError(
-              error instanceof Error ? error.message : "Invalid date",
+              error instanceof Error
+                ? error.message
+                : t("workflows.invalidDate"),
             );
+            return;
           }
+          setInputError("");
+          setCreatedBanner(null);
+          resetValidation();
+          create.mutate({
+            title: title.trim(),
+            date: parsedDate,
+          });
         }}
       >
         {/* Preferred widths shrink to the form width at enlarged text sizes;
@@ -560,13 +565,16 @@ function MeetingPeriodPanel({
 
       <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="card min-w-0 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
-            <h2 className="section-title">{t("admin.meetings.listTitle")}</h2>
-            {meetings.data !== undefined && (
-              <span className="muted text-xs">
-                {t("admin.meetings.countBadge", { count: meetingList.length })}
-              </span>
-            )}
+          <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="section-title">{t("admin.meetings.listTitle")}</h2>
+              {meetings.data !== undefined && (
+                <span className="muted text-xs">
+                  {t("admin.meetings.countBadge", { count: meetingList.length })}
+                </span>
+              )}
+            </div>
+            <AttendanceCodeLegend className="mt-2" />
           </div>
 
           {meetings.data?.length === 0 ? (
@@ -664,22 +672,62 @@ function MeetingPeriodPanel({
                               <span className="flex flex-wrap items-center gap-2 font-medium tabular-nums">
                                 {presentCount > 0 && (
                                   <span className="text-green-700">
-                                    {presentCount} P
+                                    <span aria-hidden="true">
+                                      {presentCount} P
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: presentCount,
+                                        status: t(
+                                          "admin.meetings.status.present",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                                 {excusedCount > 0 && (
                                   <span className="text-amber-700">
-                                    {excusedCount} EA
+                                    <span aria-hidden="true">
+                                      {excusedCount} EA
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: excusedCount,
+                                        status: t(
+                                          "admin.meetings.status.excusedAbsent",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                                 {unexcusedCount > 0 && (
                                   <span className="text-red-700">
-                                    {unexcusedCount} UA
+                                    <span aria-hidden="true">
+                                      {unexcusedCount} UA
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: unexcusedCount,
+                                        status: t(
+                                          "admin.meetings.status.unexcusedAbsent",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                                 {exemptCount > 0 && (
                                   <span className="text-slate-600">
-                                    {exemptCount} X
+                                    <span aria-hidden="true">
+                                      {exemptCount} X
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: exemptCount,
+                                        status: t(
+                                          "admin.meetings.status.exempt",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                               </span>
@@ -876,20 +924,7 @@ function TutorMeetingStats({
       <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
         <h2 className="section-title">{t("admin.meetings.stats.title")}</h2>
         <p className="muted mt-0.5 text-xs">{t("admin.meetings.stats.help")}</p>
-        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-          <span>
-            <strong className="font-semibold text-green-700">P</strong>:{" "}
-            {t("admin.meetings.status.present")}
-          </span>
-          <span>
-            <strong className="font-semibold text-amber-700">EA</strong>:{" "}
-            {t("admin.meetings.status.excusedAbsent")}
-          </span>
-          <span>
-            <strong className="font-semibold text-red-700">UA</strong>:{" "}
-            {t("admin.meetings.status.unexcusedAbsent")}
-          </span>
-        </p>
+        <AttendanceCodeLegend className="mt-2" />
       </div>
       {rows.length === 0 ? (
         <p className="muted px-4 py-6 text-sm sm:px-5">
@@ -901,15 +936,34 @@ function TutorMeetingStats({
             <tr>
               <th>{t("admin.meetings.stats.tutor")}</th>
               <th className="!px-2 text-right">
-                <abbr title={t("admin.meetings.status.present")}>P</abbr>
+                <abbr title={t("admin.meetings.status.present")} aria-hidden="true">
+                  P
+                </abbr>
+                <span className="sr-only">
+                  {t("admin.meetings.status.present")}
+                </span>
               </th>
               <th className="!px-2 text-right">
-                <abbr title={t("admin.meetings.status.excusedAbsent")}>EA</abbr>
+                <abbr
+                  title={t("admin.meetings.status.excusedAbsent")}
+                  aria-hidden="true"
+                >
+                  EA
+                </abbr>
+                <span className="sr-only">
+                  {t("admin.meetings.status.excusedAbsent")}
+                </span>
               </th>
               <th className="!px-2 text-right">
-                <abbr title={t("admin.meetings.status.unexcusedAbsent")}>
+                <abbr
+                  title={t("admin.meetings.status.unexcusedAbsent")}
+                  aria-hidden="true"
+                >
                   UA
                 </abbr>
+                <span className="sr-only">
+                  {t("admin.meetings.status.unexcusedAbsent")}
+                </span>
               </th>
               <th className="table-actions-heading">
                 {t("tablePatterns.actions")}
@@ -974,6 +1028,33 @@ function TutorMeetingStats({
   );
 }
 
+/** Visible legend explaining P/EA/UA/X attendance abbreviations in every meeting view. */
+function AttendanceCodeLegend({ className = "" }: { className?: string }) {
+  const t = useTranslations();
+  return (
+    <p
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 ${className}`.trim()}
+    >
+      <span>
+        <strong className="font-semibold text-green-700">P</strong>:{" "}
+        {t("admin.meetings.status.present")}
+      </span>
+      <span>
+        <strong className="font-semibold text-amber-700">EA</strong>:{" "}
+        {t("admin.meetings.status.excusedAbsent")}
+      </span>
+      <span>
+        <strong className="font-semibold text-red-700">UA</strong>:{" "}
+        {t("admin.meetings.status.unexcusedAbsent")}
+      </span>
+      <span>
+        <strong className="font-semibold text-slate-700">X</strong>:{" "}
+        {t("admin.meetings.status.exempt")}
+      </span>
+    </p>
+  );
+}
+
 /** Recorded evidence takes precedence over today's membership. Active tutors who
  *  did not yet have an account when a meeting occurred show as Exempt (X). */
 function MeetingSummary({
@@ -999,35 +1080,49 @@ function MeetingSummary({
     autoExemptReason: "inactive" | "no_account_at_meeting" | null,
   ) => {
     switch (status) {
-      case "EXEMPT":
+      case "EXEMPT": {
+        const label =
+          autoExemptReason === "no_account_at_meeting"
+            ? `${t("admin.meetings.status.exempt")} · ${t("admin.meetings.exemptNoAccount")}`
+            : t("admin.meetings.status.exempt");
         return {
           text: "X",
           cls: "text-slate-600",
-          title:
-            autoExemptReason === "no_account_at_meeting"
-              ? `${t("admin.meetings.exempt")} · ${t("admin.meetings.exemptNoAccount")}`
-              : t("admin.meetings.exempt"),
+          title: label,
+          label,
         };
-      case "PRESENT":
+      }
+      case "PRESENT": {
+        const label = t("admin.meetings.status.present");
         return {
           text: "P",
           cls: "text-green-700",
-          title: t("admin.meetings.status.present"),
+          title: label,
+          label,
         };
-      case "EXCUSED_ABSENT":
+      }
+      case "EXCUSED_ABSENT": {
+        const label = t("admin.meetings.status.excusedAbsent");
         return {
           text: "EA",
           cls: "text-amber-700",
-          title: t("admin.meetings.status.excusedAbsent"),
+          title: label,
+          label,
         };
-      case "UNEXCUSED_ABSENT":
+      }
+      case "UNEXCUSED_ABSENT": {
+        const label = t("admin.meetings.status.unexcusedAbsent");
         return {
           text: "UA",
           cls: "text-red-700",
-          title: t("admin.meetings.status.unexcusedAbsent"),
+          title: label,
+          label,
         };
-      default:
-        return { text: "·", cls: "text-slate-600", title: "—" };
+      }
+      default: {
+        const label = t("auditEventDetails.notRecorded");
+        return { text: "·", cls: "text-slate-600", title: label, label };
+      }
     }
   };
 
@@ -1035,24 +1130,7 @@ function MeetingSummary({
     <div className="card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
         <h3 className="section-title">{t("admin.meetings.summary.title")}</h3>
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-          <span>
-            <strong className="font-semibold text-green-700">P</strong>:{" "}
-            {t("admin.meetings.status.present")}
-          </span>
-          <span>
-            <strong className="font-semibold text-amber-700">EA</strong>:{" "}
-            {t("admin.meetings.status.excusedAbsent")}
-          </span>
-          <span>
-            <strong className="font-semibold text-red-700">UA</strong>:{" "}
-            {t("admin.meetings.status.unexcusedAbsent")}
-          </span>
-          <span>
-            <strong className="font-semibold text-slate-700">X</strong>:{" "}
-            {t("admin.meetings.exempt")}
-          </span>
-        </p>
+        <AttendanceCodeLegend />
       </div>
       <SummaryTable sortable label={t("admin.meetings.summary.show")}>
         <thead>
@@ -1109,7 +1187,8 @@ function MeetingSummary({
                     className={`text-center text-xs font-semibold ${c.cls}`}
                     title={c.title}
                   >
-                    {c.text}
+                    <span aria-hidden="true">{c.text}</span>
+                    <span className="sr-only">{c.label}</span>
                   </td>
                 );
               })}

@@ -22,12 +22,14 @@ export function MembershipEditor({
   isHead = false,
   canApply = isHead,
   selfService = false,
+  id,
 }: {
   userId: string;
   initial: AccountMembership;
   isHead?: boolean;
   canApply?: boolean;
   selfService?: boolean;
+  id?: string;
 }) {
   const t = useTranslations("membership");
   const labels = useTranslations("admin.users.roles");
@@ -77,9 +79,10 @@ export function MembershipEditor({
     makeHead.error;
   return (
     <section
+      id={id}
       className={
         selfService
-          ? "card space-y-4 p-4 sm:p-5"
+          ? "card scroll-mt-24 space-y-4 p-4 sm:p-5"
           : "warning-surface mt-5 space-y-4 rounded-lg border p-4"
       }
     >

@@ -130,6 +130,14 @@ vi.mock("~/trpc/react", async () => {
         ),
       },
       useUtils: () => ({
+        student: {
+          me: {
+            invalidate: () =>
+              client.invalidateQueries({
+                queryKey: [["student", "me"]],
+              }),
+          },
+        },
         studentWorkflow: {
           abortReceipt: { fetch: remote.abortReceipt },
           mine: {
@@ -668,8 +676,8 @@ it("shows initial failure with a read-only retry and no invented empty records",
 it.each(["FORBIDDEN", "UNAUTHORIZED"])(
   "evicts all private feed pages on %s and does not lift denial on a network retry",
   async (code) => {
-    client.setQueryData(key(["student", "me"], { page: 0 }), personal);
-    client.setQueryData(key(["student", "me"], { page: 1 }), personal);
+    client.setQueryData(key(["student", "me"], { page: 0, cardsPage: 0, appealsPage: 0 }), personal);
+    client.setQueryData(key(["student", "me"], { page: 1, cardsPage: 0, appealsPage: 0 }), personal);
     client.setQueryData(["unrelated"], "keep");
     mount(<StudentPortal view="support" />);
     await screen.findByText("Authored reason");
@@ -680,7 +688,7 @@ it.each(["FORBIDDEN", "UNAUTHORIZED"])(
     await screen.findByText(en.participantRecovery.accessDenied);
     expect(screen.queryByText("Authored reason")).toBeNull();
     expect(
-      client.getQueryData(key(["student", "me"], { page: 1 })),
+      client.getQueryData(key(["student", "me"], { page: 1, cardsPage: 0, appealsPage: 0 })),
     ).toBeUndefined();
     expect(client.getQueryData(["unrelated"])).toBe("keep");
     remote.me.mockRejectedValue(new Error("Offline"));
@@ -1979,7 +1987,7 @@ it("announces pending record and visibility reads without inventing empty or pri
   expect(screen.getByText(en.participantRecovery.loading)).toBeTruthy();
   expect(screen.queryByText(en.workflows.empty)).toBeNull();
   view.unmount();
-  client.setQueryData(key(["student", "me"], { page: 0 }), personal);
+  client.setQueryData(key(["student", "me"], { page: 0, cardsPage: 0, appealsPage: 0 }), personal);
   client.removeQueries({ queryKey: [["student", "feedbackSettings"]] });
   remote.settings.mockImplementation(() => new Promise(() => undefined));
   mount(<StudentPortal view="attendance" />);

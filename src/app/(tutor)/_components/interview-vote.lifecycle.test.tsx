@@ -271,7 +271,7 @@ async function open(messages = en) {
 }
 function accept(scope: HTMLElement, messages = en) {
   return within(scope).getByRole<HTMLButtonElement>("button", {
-    name: `👍 ${messages.tutor.interviews.accept}`,
+    name: messages.tutor.interviews.accept,
   });
 }
 function mutationState() {
@@ -337,7 +337,7 @@ it("uses the same refresh boundary from the MyInterviews source and permits a de
   );
   fireEvent.click(
     within(source).getByRole("button", {
-      name: `👎 ${en.tutor.interviews.reject}`,
+      name: en.tutor.interviews.reject,
     }),
   );
   await waitFor(() => expect(fixture.write).toHaveBeenCalledTimes(2));
