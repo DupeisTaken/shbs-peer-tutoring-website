@@ -1350,8 +1350,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Choose the correct request section", "选择正确申请区"),
         t(
-          "Open Tutee Withdrawals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.",
-          "打开退出申请与移除。区分本人提交与辅导伙伴转达申请，阅读学习伙伴、来源、范围及提交时间。",
+          "Open Tutee Withdrawals. Separate self-submitted withdrawals (whole-period or single-subject drops) from tutor-relayed requests and read the student, source, scope and submitted time.",
+          "打开学习伙伴退出。区分本人提交（整期退出或单一科目退出）与辅导伙伴转达申请，阅读学习伙伴、来源、范围及提交时间。",
         ),
       ],
       [
@@ -1364,8 +1364,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Decide the exact scope", "决定具体范围"),
         t(
-          "Open the full reason and related participation evidence, review the affected choices or membership and confirm the appropriate approval, decline or cancellation action.",
-          "打开完整原因及相关参与证据，审阅受影响志愿或成员资格，再确认适当批准、拒绝或取消操作。",
+          "Open the full reason and related participation evidence, review the affected subject or whole-period membership and confirm the appropriate approval, decline or cancellation action. Approving a single-subject drop releases only that subject pairing and locks that choice for 14 days while keeping other subjects active.",
+          "打开完整原因及相关参与证据，审阅受影响的单一科目或整期成员资格，再确认适当批准、拒绝或取消操作。批准单一科目退出仅解除该科目分配并将其锁定 14 天，其余科目保持有效。",
         ),
       ],
       [
@@ -1415,13 +1415,13 @@ export const managementArticles: HelpArticle[] = [
     slug: "manage-crew-membership",
     title: t(
       "Manage Crew applications and patrol settings",
-      "管理巡视组申请及设置",
+      "管理巡查队申请及巡查设置",
     ),
     summary: t(
       "Review public applications and membership requests in Crew Review, manage members in Crew Roster, set room patrol order in Rooms, and correct patrol logs in Attendance Submissions.",
       "在巡查队审核处理公开申请与成员申请，在巡查队名册管理成员，在教室设置巡查顺序，并在考勤提交记录更正巡查记录。",
     ),
-    route: "/admin/crew",
+    route: "/admin/crew-review",
     screenshot: "admin-crew",
     focus: t(
       "Use Crew Review, Crew Roster, Rooms patrol order and the Attendance Submissions patrol tab.",
@@ -1431,15 +1431,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review the application", "审核申请"),
         t(
-          "Open Action Queue → Crew Review and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.",
-          "打开待审队列 → 巡查队审核，检查已验证申请及当前成员资格。阅读原因和身份后，批准或拒绝预期申请。",
+          "Open Action Queue → Crew Review (/admin/crew-review) and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.",
+          "打开待审队列 → 巡查队审核（/admin/crew-review），检查已验证申请及当前成员资格。阅读原因和身份后，批准或拒绝预期申请。",
         ),
       ],
       [
         t("Follow invitation setup", "跟进邀请设置"),
         t(
-          "An approved public applicant still completes fresh mailbox verification and the shared invitation/account review before Crew access is added. Check the displayed setup status instead of assuming approval created a login.",
-          "公开申请获批后，申请人仍须完成新邮箱验证及共享邀请、账号审阅，才能添加巡视组权限。检查显示的设置状态，不要假设批准就已创建登录。",
+          "An approved public applicant still completes fresh mailbox verification and the shared invitation/account review before Crew access is added. Check Issued Codes on Crew Review (revoking an unused code in Registration Codes returns the application to pending review) instead of assuming approval created a login.",
+          "公开申请获批后，申请人仍须完成新邮箱验证及共享邀请、账号审阅，才能添加巡查队权限。请在巡查队审核查看“已签发的注册码”（在注册码页面撤销未使用的代码会使申请回到待审队列），不要假设批准就已创建登录。",
         ),
       ],
       [
@@ -1450,32 +1450,32 @@ export const managementArticles: HelpArticle[] = [
         ),
       ],
       [
-        t("Edit patrol order and corrections", "编辑巡查顺序与更正记录"),
+        t("Manage roster, patrol order and corrections", "管理名册、巡查顺序与更正记录"),
         t(
-          "Manage active members in Members → Crew Roster, set room patrol order in Configuration → Rooms, and review or correct recorded patrols under Sessions → Attendance Submissions → Patrol Corrections.",
-          "在成员名册 → 巡查队名册管理在队成员，在配置 → 教室设置巡查顺序，并在辅导课次 → 考勤提交记录 → 巡查记录与更正查看或修正已有巡查记录。",
+          "Manage active members in Members → Crew Roster (/admin/crew), set room patrol order in Configuration → Rooms (/admin/rooms), and review or correct recorded patrols under Sessions → Attendance Submissions → Patrol Corrections (/admin/attendance).",
+          "在成员名册 → 巡查队名册（/admin/crew）管理在队成员，在项目配置 → 教室（/admin/rooms）设置巡查顺序，并在辅导课次 → 考勤提交记录 → 巡查记录与更正（/admin/attendance）查看或更正已有巡查记录。",
         ),
       ],
     ],
     expected: t(
       "Application, account setup, membership and patrol configuration remain clearly separated.",
-      "申请、账号设置、成员资格及巡视配置保持清晰分离。",
+      "申请、账号设置、成员资格及巡查配置保持清晰分离。",
     ),
     explanation: [
       t(
         "Crew membership can coexist with Tutor access. Turning off the optional Crew module affects entry and actions; saved patrol and membership evidence remains historical evidence.",
-        "巡视组成员资格可与辅导伙伴权限并存。关闭可选巡视组模块会影响入口与操作；已保存巡视及成员证据仍属于历史记录。",
+        "巡查队成员资格可与辅导伙伴权限并存。关闭可选巡查队模块会影响入口与操作；已保存巡查及成员证据仍属于历史记录。",
       ),
     ],
     troubleshooting: [
       {
         problem: t(
           "An approved applicant cannot enter Patrol",
-          "已批准申请人无法进入巡视",
+          "已批准申请人无法进入巡查",
         ),
         solution: t(
           "Check invitation redemption, current ACTIVE Crew status, account suspension/departure and the effective Crew feature. Reissue/setup controls follow their own eligibility and do not bypass account review.",
-          "检查邀请兑换、当前活跃巡视组状态、账号暂停或离校及已生效巡视功能。重新发放或设置控件有各自条件，不能绕过账号审阅。",
+          "检查邀请兑换、当前活跃巡查队状态、账号暂停或离校及已生效巡查功能。重新发放或设置控件有各自条件，不能绕过账号审阅。",
         ),
       },
     ],
@@ -1659,77 +1659,82 @@ export const managementArticles: HelpArticle[] = [
     slug: "review-patrol-flags",
     title: t(
       "Review patrol evidence and attendance flags",
-      "审核巡视证据及出勤标记",
+      "审核巡查证据及考勤标记",
     ),
     summary: t(
-      "Compare lesson and patrol evidence, decide a flag and correct an observation through its own workflow.",
-      "比较课程与巡视证据、决定标记，并通过对应流程修正观察。",
+      "Compare lesson, patrol and submission-warning evidence, decide a flag, and correct source logs through their own workflow.",
+      "核对课程、巡查与考勤提交提示证据，决定标记处理结果，并通过对应流程更正原始记录。",
     ),
     route: "/admin/session-flags",
     screenshot: "admin-session-flags",
     focus: t(
-      "Open a flagged lesson to compare attendance and patrol observations.",
-      "打开标记课程，比较出勤与巡视观察。",
+      "Open a flagged lesson to inspect patrol discrepancies or submission warnings.",
+      "打开被标记课次，核对巡查人数差异或考勤提交提示。",
     ),
     steps: [
       [
         t("Read all evidence", "阅读全部证据"),
         t(
-          "Open Attendance Flags and inspect the lesson, claimed time/location and related Crew observations. Check observation times and headcounts; a mismatch needs human review.",
-          "打开出勤标记，检查课程、申报时间地点及相关巡视观察。核对观察时间及人数；不一致需要人工审核。",
+          "Open Attendance Flags (/admin/session-flags). Flags come from either Crew patrol headcount discrepancies (fewer tutees observed than reported) or submission-warning SessionFlags created when a tutor confirms an attendance submission of at least 5 minutes after pre-submission review warnings (overlapping attendance, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift; service hours are held at 0 pending review). Inspect the lesson, claimed time/location, warning reasons and any Crew observations.",
+          "打开考勤标记（/admin/session-flags）。标记来源包括两类：一是巡查队观察到的学习伙伴人数少于辅导伙伴报告人数；二是辅导伙伴在提交至少 5 分钟的考勤记录并命中提交前审核提示（时段重叠、时长超过 135 分钟、教室缺失、课表版本过期或名单／排期变更）后仍确认提交而生成的考勤标记（服务时数暂记为 0，等待审核）。检查课程、申报时间地点、提示原因及相关巡查观察。",
         ),
       ],
       [
         t("Record a reasoned decision", "记录有理由的决定"),
         t(
-          "Open the flag review, read prior status and enter the required reason. Confirm only the displayed decision and any associated deductions or other consequences.",
-          "打开标记审核，阅读原状态并填写必要原因。仅确认显示的决定及相关扣减或其他后果。",
+          "Open the flag review, read its prior status and choose Dismiss as Valid, Record Warning, Apply Penalty or Escalate for Removal (penalties and escalations require a note and timed confirmation). Dismissing a submission-warning flag as valid automatically restores the session's computed service hours and notifies the tutor.",
+          "打开标记审核，阅读原状态，选择确认有效（撤销标记）、“记录警告”、“执行扣减”或“升级处理（移除）”（扣减与升级处理需要填写备注并完成倒计时确认）。将提交提示类标记确认有效并撤销后，系统会自动恢复该课次计算所得的服务时数并通知辅导伙伴。",
         ),
       ],
       [
-        t("Correct the source when necessary", "必要时修正来源"),
+        t("Correct the source when necessary", "必要时更正来源"),
         t(
-          "If patrol evidence is wrong, open Crew patrol history and use its correction action with a reason. If attendance is wrong, use the lesson correction. Do not overwrite one source to conceal a mismatch in another.",
-          "若巡视证据错误，打开巡视历史并使用带原因的修正操作；若出勤错误，使用课程修正。不要覆盖一个来源来掩盖另一个来源的不一致。",
+          "If patrol evidence is wrong, open Sessions → Attendance Submissions → Patrol Corrections (/admin/attendance) and use Correct Patrol with a reason. If attendance is wrong, use Correct Attendance on the lesson. Do not overwrite one source to conceal a mismatch in another.",
+          "若巡查证据错误，打开辅导课次 → 考勤提交记录 → 巡查记录与更正（/admin/attendance），使用“更正巡查”并填写原因；若出勤错误，使用该课次的“更正考勤”。不要覆盖一个来源来掩盖另一个来源的不一致。",
         ),
       ],
       [
         t("Verify recalculation", "验证重新计算"),
         t(
-          "After the applied correction/decision, inspect the flag state and relevant hours. Later changes to reviewed deductions must follow current reversal authority.",
-          "修正或决定应用后，检查标记状态及相关学时。后续改变已审核扣减必须遵循当前逆转权限。",
+          "After the applied correction or decision, inspect the flag state and resulting service hours (including restored hours after dismissing a submission-warning flag). Later changes to reviewed deductions must follow current reversal authority.",
+          "更正或决定应用后，检查标记状态及相关服务时数（包括撤销提交提示类标记后恢复的服务时数）。后续改变已审核扣减必须遵循当前逆转权限。",
         ),
       ],
     ],
     expected: t(
-      "The reviewed flag has a recorded outcome and each evidence source retains its own correction trail.",
-      "已审核标记有记录结果，各证据来源保留各自修正轨迹。",
+      "The reviewed flag has a recorded outcome, restored hours when a submission-warning flag is dismissed, and each evidence source retains its own correction trail.",
+      "已审核标记有记录结果，撤销提交提示类标记后已恢复服务时数，各证据来源保留各自更正轨迹。",
     ),
     explanation: [
       t(
-        "A patrol observation is supporting evidence, not an automatic verdict. Correcting observations can reconsider related flags/deductions while preserving the saved patrol hours; it does not re-award Crew credit.",
-        "巡视观察是支持证据，不是自动裁决。修正观察可重新考虑相关标记、扣减，但保留已保存巡视学时，不会重新授予巡视学时。",
+        "A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned submissions of at least 5 minutes until staff decide them (dismissing restores computed hours; sessions under 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.",
+        "巡查观察是支持证据，不是自动裁决。提交提示类标记会将至少 5 分钟且命中提示的考勤服务时数暂记为 0，待管理人员决定（确认有效并撤销后恢复计算时数；不足 5 分钟的课次不触发审核提示）。更正观察可重新考虑相关标记、扣减，但保留已保存巡查时数，不会重新授予巡查时数。",
       ),
     ],
     troubleshooting: [
       {
         problem: t(
           "The flag reappears or a correction awaits review",
-          "标记再次出现或修正待审",
+          "标记再次出现或更正待审",
         ),
         solution: t(
           "Read the latest underlying attendance/patrol versions and the correction receipt. A pending proposal changes no live evidence; resolve its review before assuming the flag was cleared.",
-          "阅读最新出勤、巡视版本及修正回执。待审提案不会改变实际证据；应先完成审核，再认为标记已清除。",
+          "阅读最新出勤、巡查版本及更正回执。待审提案不会改变实际证据；应先完成审核，再认为标记已清除。",
         ),
       },
     ],
     sources: [
       "src/app/(admin)/admin/session-flags/page.tsx",
+      "src/app/_components/session-flag-board.tsx",
+      "src/server/api/routers/tutor.ts",
+      "src/server/api/routers/admin.ts",
       "src/server/api/routers/corrections.ts",
       "src/server/api/routers/crew.ts",
     ],
     covers: [
       "attendance flag evidence",
+      "submission-warning flags",
+      "0-hour hold restoration",
       "flag approval/rejection",
       "patrol correction",
       "flag deductions",
@@ -2166,7 +2171,7 @@ export const managementArticles: HelpArticle[] = [
         t("Inspect exact posting amounts", "检查精确入账数量"),
         t(
           "The highlighted Hours amount is what to enter once. Open Details for school-account references, separate tutoring/Crew values and carry explanations. Do not separately post Carry In, Raw Change or Carry Out.",
-          "突出显示的入账时数是应入账一次的数量。打开详情查看学校账号参考、辅导和巡视分项及结转解释。不要另行入账转入、原始变化或转出余额。",
+          "突出显示的入账时数是应入账一次的数量。打开详情查看学校账号参考、辅导和巡查分项及结转解释。不要另行入账转入、原始变化或转出余额。",
         ),
       ],
       [
@@ -2639,7 +2644,7 @@ export const managementArticles: HelpArticle[] = [
         t("Choose the permitted invitation kind", "选择允许邀请类型"),
         t(
           "Open Registration Codes. Admin/Head may issue Tutor, Crew, Admin or Coordinator invitations. Coordinators may request Tutor/Crew invitations for review, not management-rank grants. No code grants Head.",
-          "打开注册码。管理员或负责人可发放辅导伙伴、巡视组、管理员或协调员邀请。协调员可申请审核辅导伙伴、巡视组邀请，不能授予管理职级。没有邀请代码可授予负责人。",
+          "打开注册码。管理员或负责人可发放辅导伙伴、巡查队、管理员或协调员邀请。协调员可申请审核辅导伙伴、巡查队邀请，不能授予管理职级。没有邀请代码可授予负责人。",
         ),
       ],
       [
@@ -2887,7 +2892,7 @@ export const managementArticles: HelpArticle[] = [
         t("Verify current identity and access", "确认当前身份及权限"),
         t(
           "Open User details and inspect live login status, management rank, Tutor/Tutee/Crew memberships, Translator assignment, suspension and school departure. Read each action's eligibility before changing it.",
-          "打开用户详情，检查实际登录状态、管理职级、辅导伙伴或学习伙伴或巡视成员资格、翻译指派、暂停及离校。变更前阅读各操作资格。",
+          "打开用户详情，检查实际登录状态、管理职级、辅导伙伴或学习伙伴或巡查成员资格、翻译指派、暂停及离校。变更前阅读各操作资格。",
         ),
       ],
       [
@@ -2919,7 +2924,7 @@ export const managementArticles: HelpArticle[] = [
     explanation: [
       t(
         "Direct account interventions—changing access or badges, suspending or restoring logins, and deleting eligible accounts—are last-resort actions reserved for cases that ordinary invitation, application and self-service recovery flows cannot resolve. Management role and participation badges are separate. Granting management rank does not automatically grant Tutor/Crew/Translator participation. Setup complete is a credential predicate, not a guarantee of unsuspended access.",
-        "直接账号修改操作——更改权限或标记、暂停或恢复登录以及删除符合条件的账号——均属最后手段，仅用于常规邀请、申请及自助恢复流程无法解决的情况。管理角色与参与标记彼此独立。授予管理职级不会自动授予辅导伙伴、巡视或翻译资格。设置完成是凭据条件，不保证未暂停访问。",
+        "直接账号修改操作——更改权限或标记、暂停或恢复登录以及删除符合条件的账号——均属最后手段，仅用于常规邀请、申请及自助恢复流程无法解决的情况。管理角色与参与标记彼此独立。授予管理职级不会自动授予辅导伙伴、巡查或翻译资格。设置完成是凭据条件，不保证未暂停访问。",
       ),
     ],
     troubleshooting: [
@@ -4027,7 +4032,7 @@ export const managementArticles: HelpArticle[] = [
         t("Share the correct public entry", "分享正确公开入口"),
         t(
           "Use the signup preview links and public QR controls for the intended Tutor/Tutee/Crew or Home destination. Check the displayed destination and current recruitment notice before sharing. Official refresh activates prepared next-period openings together.",
-          "使用报名预览链接及公开二维码控件进入预期辅导伙伴、学习伙伴、巡视组或首页目标。分享前检查显示目标及当前招募通知。正式换期会一并启用已准备下一学期开启时间。",
+          "使用报名预览链接及公开二维码控件进入预期辅导伙伴、学习伙伴、巡查队或首页目标。分享前检查显示目标及当前招募通知。正式换期会一并启用已准备下一学期开启时间。",
         ),
       ],
     ],
@@ -4361,7 +4366,7 @@ export const managementArticles: HelpArticle[] = [
         t("Read the effective modules", "阅读已生效模块"),
         t(
           "Open Program Settings → Optional Features. Read the effective and pending states for the intended module, such as Crew, Interviews, Meetings, Service Hours or automatic room assignment.",
-          "打开项目设置→可选功能。阅读预期模块已生效及待生效状态，例如巡视组、面试、会议、服务时数或自动教室分配。",
+          "打开项目设置→可选功能。阅读预期模块已生效及待生效状态，例如巡查队、面试、会议、服务时数或自动教室分配。",
         ),
       ],
       [
