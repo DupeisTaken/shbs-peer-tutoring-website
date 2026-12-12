@@ -109,7 +109,6 @@ import {
   historicalAcademicSnapshot,
   historicalAcademicSnapshotsBatch,
 } from "~/server/historical-academic-snapshot";
-import type { DomainDb } from "~/server/transactions";
 import {
   acceptanceAccountAllowed,
   assertIsolatedRehearsalIdentity,
