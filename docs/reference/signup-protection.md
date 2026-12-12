@@ -1,6 +1,6 @@
 # Public signup protection
 
-Tutee submit (`requestSignup`, `submitSurvey`) and resend (`resendSurvey`), viewer start/resend (`viewer.start`), Crew application/status verification mail (`crew.submitApplication`, `crew.requestStatus`), and `program.verifySignupCaptcha` share the `mail` admission lane ([signup-ingress.ts](../../src/server/signup-ingress.ts)). Confirmation, inspection, mailbox verification and completion keep independent admission capacity; exhausting signup mail does not consume it. Existing-account sign-in and password recovery are outside these quotas. Recruitment windows and Viewer/Crew feature switches still apply. This is application abuse mitigation, not network-layer DDoS protection.
+Tutee submit (`tutee.requestSignup`, `tutee.submitSurvey`) and resend (`tutee.resendSurvey`), viewer start/resend (`viewer.start`), Crew application/status verification mail (`crew.submitApplication`, `crew.requestStatus`), `program.verifySignupCaptcha`, account-invitation mail (`accountInvitation.email`, `accountInvitation.sendVerification`, `accountInvitation.fromSurvey`), registration email codes (`registration.sendEmailCode`), tutor application submission (`application.submit`), and tutee history account-setup mail (`tuteeHistory.startAccount`) share the `mail` admission lane ([signup-ingress.ts](../../src/server/signup-ingress.ts)). Confirmation, inspection, mailbox verification and completion keep independent admission capacity; exhausting signup mail does not consume it. Existing-account sign-in and password recovery are outside these quotas. Recruitment windows and Viewer/Crew feature switches still apply. This is application abuse mitigation, not network-layer DDoS protection.
 
 ## Defaults and tuning
 
@@ -10,11 +10,11 @@ first admission, not monthly traffic estimates. Values below cover these public 
 
 | Environment variable | Default | Counts / window |
 | --- | --- | --- |
-| `SIGNUP_MAIL_GLOBAL` | 400 | Submit / resend attempts per 15 minutes, all networks |
-| `SIGNUP_MAIL_NETWORK` | 300 | Submit / resend attempts per 15 minutes, one network |
-| `SIGNUP_COMPLETE_GLOBAL` | 2000 | Tutee confirmation/inspection/receipt, signup appeal inspection/submission, `accountInvitation.review`, Viewer verify/complete, and Crew mailbox verification per 15 minutes |
+| `SIGNUP_MAIL_GLOBAL` | 400 | `mail` lane (`tutee.requestSignup`, `tutee.submitSurvey`, `tutee.resendSurvey`, `viewer.start`, `crew.submitApplication`, `crew.requestStatus`, `program.verifySignupCaptcha`, `accountInvitation.email`, `accountInvitation.sendVerification`, `accountInvitation.fromSurvey`, `registration.sendEmailCode`, `application.submit`, `tuteeHistory.startAccount`) per 15 minutes, all networks |
+| `SIGNUP_MAIL_NETWORK` | 300 | Same, one network |
+| `SIGNUP_COMPLETE_GLOBAL` | 2000 | `complete` lane (`tutee.confirmSurvey`, `tutee.inspectSurvey`, `tutee.signupReceipt`, `studentWorkflow.inspectSignupAppeal`, `studentWorkflow.appealSignup`, `accountInvitation.review`, `accountInvitation.enter`, `accountInvitation.verify`, `accountInvitation.verifySurvey`, `accountInvitation.complete`, `registration.check`, `registration.verifyEmail`, `registration.complete`, `viewer.verify`, `viewer.complete`, `crew.verifyApplication`, `tuteeHistory.verifyAccount`, `tuteeHistory.completeAccount`) per 15 minutes |
 | `SIGNUP_COMPLETE_NETWORK` | 1200 | Same, one network |
-| `SIGNUP_READ_GLOBAL` | 6000 | Tutee options/policies, public profile/name-field/feature/CAPTCHA policies, and Crew application status reads per 15 minutes |
+| `SIGNUP_READ_GLOBAL` | 6000 | `read` lane (`tutee.signupOptions`, `tutee.surveyPolicy`, `tutee.policy`, `program.profilePolicy`, `program.nameFieldPolicy`, `program.features`, `program.captchaPublic`, `crew.applicationStatus`, `accountInvitation.inspect`, `application.options`, `application.policy`, `studentWorkflow.policyStatus`, `i18n.languages`) per 15 minutes |
 | `SIGNUP_READ_NETWORK` | 3000 | Same, one network |
 | `SIGNUP_RESEND_SECONDS` | 60 | Minimum interval between mail-producing attempts for one normalized email |
 
@@ -26,14 +26,23 @@ Tune using actual admissions and legitimate peak demand. Invalid overrides fail
 closed. Restart the application after changing environment limits.
 
 Before sessions or JSON parsing, tRPC HTTP requests allow at most 20 operations,
-32 KiB bodies for batches containing signup-protected public procedures, a 32 KiB query string, and
-a five-second body deadline. Other tRPC request bodies allow 32 MiB to retain existing
-record-transfer capacity. A process accepts at most 32 concurrent tRPC HTTP requests.
-Each public operation in a batch counts separately, including malformed input.
-Three independent memory burst stores permit 240 operations/network/minute and
-600 globally/minute, with at most 2048 keys each; unknown keys fail closed at
-capacity. Router admissions also count against these burst stores. Shared legacy
-in-memory limits now have a 10,000-key hard cap. Bursts reset on restart.
+a 32 KiB query string, and a five-second body deadline. Requests classified as
+public — any request without a session cookie (`!hasSessionCookie`) or any batch
+containing a signup-lane procedure — are capped at 32 KiB bodies; authenticated
+non-signup requests allow 32 MiB to retain existing record-transfer capacity. A
+process enforces two independent 32-slot in-flight concurrency pools
+(`AUTH_IN_FLIGHT_MAX = 32` for authenticated non-signup traffic and
+`PUBLIC_IN_FLIGHT_MAX = 32` for unauthenticated or signup-lane traffic), while
+bodyless `GET /api/trpc/health` probes stay exempt so liveness/readiness checks
+never starve or block shutdown drain. Each signup-lane operation in a batch
+counts separately, including malformed input. Three independent memory burst
+stores permit 240 operations/network/minute and 600 globally/minute, with at
+most 2048 keys each; unknown keys fail closed at capacity. Router admissions
+also count against these burst stores. Unauthenticated requests targeting
+non-signup tRPC paths are additionally bounded by a 240/IP/minute and
+1,200/global/minute burst cap (`trpc-unauth:*` in the shared in-memory
+rate-limit store). Shared legacy in-memory limits now have a 10,000-key hard
+cap. Bursts reset on restart.
 
 ## Durability and concurrency
 

@@ -639,7 +639,7 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutee Opt-Out Awaiting Review | A tutor relayed a tutee opt-out request. It will auto-approve after the cooldown unless cancelled. | Review tutee requests |
+| English | Tutee Withdrawal Awaiting Review | A tutor relayed a tutee withdrawal request. It will auto-approve after the cooldown unless cancelled. | Review tutee requests |
 | 中文 | 学习伙伴退出申请待审核 | 一位辅导伙伴转达了学习伙伴的退出申请。如未取消，冷静期结束后将自动生效。 | 查看学习伙伴申请 |
 
 ### tutee_optout_cancelled
@@ -650,7 +650,7 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutee Opt-Out Cancelled | Management cancelled a tutee opt-out request. | Review assignment |
+| English | Tutee Withdrawal Cancelled | Management cancelled a tutee withdrawal request. | Review assignment |
 | 中文 | 学习伙伴退出申请已取消 | 管理人员取消了一项学习伙伴退出申请。 | 查看辅导安排 |
 
 ### tutee_removed
@@ -676,7 +676,7 @@ authorized decision interfaces and policy rules.
 | English | Discipline Cards Awaiting Review | {count, plural, one {# discipline card request} other {# discipline card requests}} awaiting review. | Review discipline cards |
 | 中文 | 纪律卡申请待审核 | 有 {count} 项纪律卡申请等待审核。 | 查看纪律卡申请 |
 
-Without a recorded count: An attendance survey submitted discipline card requests. Review each request before issuing a card. / 一份出勤问卷提交了纪律卡申请。发卡前请逐项审核。
+Without a recorded count: Discipline card requests are awaiting review. / 有纪律卡申请等待审核。
 
 ### attendance_room_reported
 
@@ -691,9 +691,16 @@ Without a recorded count: An attendance survey submitted discipline card request
 
 ### attendance_review_warning
 
-- Recipient: Account linked to flagged attendance's tutor.
-- Trigger: Management reviews a flag with WARN. [Emitter](../../src/server/api/routers/admin.ts).
-- Authorized destination: /dashboard.
+- Recipient:
+  - Flag review (`WARN` or submission-warning `DISMISS`): account linked to the flagged attendance's tutor.
+  - Warned submission (`durationMin >= 5` min with a pre-submission review warning, placing hours on a 0-hour hold): all active, unmerged Admin and Head accounts and the submitting tutor.
+- Trigger:
+  - Management reviews a flag with `WARN`. [Emitter](../../src/server/api/routers/admin.ts).
+  - Management dismisses (`DISMISS`) a submission-warning flag (`expected < 0`), restoring computed service hours on the primary session row and notifying the tutor via `inAppDetail`. [Emitter](../../src/server/api/routers/admin.ts).
+  - A tutor submits attendance after a pre-submission review warning with at least 5 minutes recorded, creating a pending submission-warning `SessionFlag` (`expected: -1`, `observed: -1`) with service hours held at `0`. [Emitter](../../src/server/api/routers/tutor.ts).
+- Authorized destination:
+  - Flag review (`WARN` or submission-warning `DISMISS`): `/dashboard`.
+  - Warned submission: managers `/admin/session-flags`; submitting tutor `/dashboard#tutor-history`.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
@@ -733,7 +740,7 @@ Without a recorded count: An attendance survey submitted discipline card request
 | English | Historical Attendance Updated | A time-slot update changed {count, plural, one {# past session} other {# past sessions}}. Related flags and deductions were updated. | Review audit evidence |
 | 中文 | 历史出勤已更新 | 时段调整更新了 {count} 个历史辅导时段，相关出勤标记与扣减已更新。 | 查看审计依据 |
 
-Without a recorded count: A catalogue change updated historical teaching blocks. Related attendance flags and deductions were reconsidered; review the audit evidence. / 一项目录变更更新了历史辅导时段。相关出勤标记和扣减已重新审查；请查看审计依据。
+Without a recorded count: A time-slot update changed past sessions. Related flags and deductions were updated. / 时段调整更新了历史辅导时段，相关出勤标记与扣减已更新。
 
 ### account_suspended
 
@@ -810,7 +817,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 - Recipient: Active Admin/Head.
 - Trigger: Tutee submits or updates feedback on owned session attendance. [Emitter](../../src/server/api/routers/student.ts).
-- Authorized destination: /student-support.
+- Authorized destination: /admin/student-support.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
@@ -821,7 +828,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 - Recipient: Eligible active Admin reviewers, with Head fallback (subject to the workflow’s requester exclusions).
 - Trigger: Tutee submits an appeal for an owned disciplinary card. [Emitter](../../src/server/api/routers/student.ts).
-- Authorized destination: /student-support.
+- Authorized destination: /admin/student-support.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
@@ -832,7 +839,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 - Recipient: Explicit retained history owner, otherwise the account linked to the tutee.
 - Trigger: Management reviews a tutee disciplinary-card appeal. [Emitter](../../src/server/api/routers/student.ts).
-- Authorized destination: /student.
+- Authorized destination: /student?view=support.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |

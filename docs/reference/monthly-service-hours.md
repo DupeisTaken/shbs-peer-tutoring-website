@@ -11,10 +11,13 @@
 Implemented in [monthly-hours.ts](../../src/server/api/routers/monthly-hours.ts)
 and [server/monthly-hours.ts](../../src/server/monthly-hours.ts):
 
-- **Available (staff read-only):** `monthlyHours.list` and
-  `monthlyHours.downloadCsv` remain available to authorized staff so historical
-  saved snapshots and their CSV exports stay inspectable. Participant and Viewer
-  roles cannot read saved snapshots or CSVs.
+- **Available (staff read-only):** `monthlyHours.settings` (legacy schedule
+  configuration state plus up to 12 recent report summaries),
+  `monthlyHours.report` (full snapshot by ID), and `monthlyHours.csv` (CSV
+  export by ID) remain available to authorized staff (`HEAD`, `ADMIN`,
+  `COORDINATOR` via `adminProcedure`) so historical saved snapshots and their
+  CSV exports stay inspectable. Participant and Viewer roles cannot read saved
+  snapshots or CSVs.
 - **Retired (always reject with `PRECONDITION_FAILED`):** `save`, `preview`,
   `generate` and `retry`. Pending historical configuration approvals cannot
   replay generation, and the delivery worker retires unsent legacy overview
