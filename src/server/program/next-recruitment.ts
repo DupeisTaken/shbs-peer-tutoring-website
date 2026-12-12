@@ -43,12 +43,15 @@ export async function assertNextRecruitmentActor(
   tx: TransactionDb,
   userId: string,
   allowedRoles: readonly string[] = ["HEAD"],
+  options?: { skipActorLock?: boolean },
 ) {
-  try {
-    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
-  } catch (error) {
-    if (isSerializationFailure(error)) conflict("NEXT_RECRUITMENT_CHANGED");
-    throw error;
+  if (!options?.skipActorLock) {
+    try {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
+    } catch (error) {
+      if (isSerializationFailure(error)) conflict("NEXT_RECRUITMENT_CHANGED");
+      throw error;
+    }
   }
   const actor = await tx.user.findUnique({ where: { id: userId },
     select: { id: true, name: true, username: true, role: true, suspendedAt: true, mergedIntoId: true, recoveryVoidedAt: true, refreshAuthorityRevision: true } });

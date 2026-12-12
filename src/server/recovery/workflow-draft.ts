@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { lockAccountProfile } from "~/server/account-profile-lock";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { studentSignupAnswersInput } from "~/server/student-signup-state";
 import { studentSignupLocalAnswers } from "~/server/student-signup-answers";
 import {
@@ -162,6 +163,25 @@ export async function readRecoveryWorkflowDraft(
   );
 }
 
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const value = error as {
+    code?: unknown;
+    originalCode?: unknown;
+    cause?: unknown;
+    meta?: unknown;
+  };
+  return (
+    value.code === "P2002" ||
+    value.code === "23505" ||
+    value.originalCode === "23505" ||
+    isUniqueConstraintError(value.cause) ||
+    isUniqueConstraintError(value.meta) ||
+    ("driverAdapterError" in error &&
+      isUniqueConstraintError(error.driverAdapterError))
+  );
+}
+
 /** This receipt consumes only the draft. It does not verify a mailbox, accept a
  * policy, activate participation or change the ordinary signup's proof/deadline. */
 export async function consumeRecoveryWorkflowDraft(
@@ -187,6 +207,7 @@ export async function consumeRecoveryWorkflowDraft(
     async (tx) => {
       if (!options?.prelockedProfile) {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
         await lockAccountProfile(tx, actor.id);
       }
       await lockEntity(tx, `recovery-workflow-draft:${parsed.draftId}`);
@@ -206,10 +227,15 @@ export async function consumeRecoveryWorkflowDraft(
             code: "CONFLICT",
             message: "Draft adoption belongs to another submission.",
           });
-        const submitted = await tx.studentSurvey.findUniqueOrThrow({
+        const submitted = await tx.studentSurvey.findUnique({
           where: { id: parsed.surveyId },
           select: { confirmedAt: true },
         });
+        if (!submitted)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Submitted signup request not found.",
+          });
         return {
           draftId: draft.id,
           surveyId: parsed.surveyId,
@@ -223,9 +249,14 @@ export async function consumeRecoveryWorkflowDraft(
           code: "CONFLICT",
           message: "Draft changed. Review it again.",
         });
-      const survey = await tx.studentSurvey.findUniqueOrThrow({
+      const survey = await tx.studentSurvey.findUnique({
         where: { id: parsed.surveyId },
       });
+      if (!survey)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Submitted signup request not found.",
+        });
       const alias = await tx.accountEmail.findUnique({
         where: { email: survey.email.trim().toLowerCase() },
       });
@@ -250,19 +281,41 @@ export async function consumeRecoveryWorkflowDraft(
           message:
             "Submit a new ordinary request from your verified account mailbox before adopting this draft.",
         });
-      const updated = await tx.recoveryWorkflowDraft.updateMany({
-        where: {
-          id: draft.id,
-          state: "PENDING_OWNER_REVIEW",
-          version: parsed.expectedVersion,
-        },
-        data: {
-          state: "CONSUMED",
-          version: { increment: 1 },
-          submittedSurveyId: survey.id,
-          consumedAt: new Date(),
-        },
+      const existingAdoption = await tx.recoveryWorkflowDraft.findUnique({
+        where: { submittedSurveyId: survey.id },
+        select: { id: true },
       });
+      if (existingAdoption && existingAdoption.id !== draft.id)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This signup request was already used to adopt another recovery draft.",
+        });
+      let updated: { count: number };
+      try {
+        updated = await tx.recoveryWorkflowDraft.updateMany({
+          where: {
+            id: draft.id,
+            state: "PENDING_OWNER_REVIEW",
+            version: parsed.expectedVersion,
+          },
+          data: {
+            state: "CONSUMED",
+            version: { increment: 1 },
+            submittedSurveyId: survey.id,
+            consumedAt: new Date(),
+          },
+        });
+      } catch (error) {
+        if (isUniqueConstraintError(error))
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This signup request was already used to adopt another recovery draft.",
+            cause: error,
+          });
+        throw error;
+      }
       if (updated.count !== 1)
         throw new TRPCError({
           code: "CONFLICT",

@@ -72,6 +72,30 @@ export async function flushCommittedEffects() {
   queue.effects.length = 0;
 }
 
+/** Ensure deferred post-commit effects flush strictly after a top-level transaction commits
+ * when no outer afterCommitScope owns the commit lifecycle. Never flushes on rollback. */
+export async function runWithAfterCommitScope<T>(
+  db: DomainDb,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (
+    afterCommitScope.getStore() ||
+    databaseScope.getStore() ||
+    !("$transaction" in db)
+  ) {
+    return work();
+  }
+  const queue = {
+    database: db,
+    effects: [] as Array<() => Promise<void>>,
+    committed: false,
+    onFailure: async () => undefined,
+  };
+  const result = await afterCommitScope.run(queue, work);
+  await afterCommitScope.run(queue, flushCommittedEffects);
+  return result;
+}
+
 /** Internal publication authority is scoped to one already-reviewed immutable draft,
  * one reviewer and one operation. HTTP input cannot create this scope. */
 export const translationPublicationScope = new AsyncLocalStorage<{ reviewerId: string; operation: string }>();

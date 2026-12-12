@@ -371,7 +371,8 @@ it("restoring an older manual checkpoint stops shared correction notices and pre
   expect(await db.emailDelivery.count({ where: { id: { in: independentMail.map((row) => row.id) }, status: "PENDING" } }))
     .toBe(independentMail.length);
   const receipt = await readRecoveryReceipt(db, restored.receiptId);
-  expect(receipt.deliveries?.effects.length).toBeGreaterThan(0);
+  expect(receipt).not.toBeNull();
+  expect(receipt!.deliveries?.effects.length).toBeGreaterThan(0);
   await expect(applyRecoveryCheckpoint(db, intent(automaticPlan), actor))
     .rejects.toMatchObject({ code: "CONFLICT" });
 });
@@ -455,8 +456,9 @@ it("ordinary attendance correction captures before-state atomically and recovery
   ).toMatchObject({ endMin: 960, shCount: 0, mergeGroupId: "primary" });
   expect(await db.recoveryCheckpoint.count()).toBe(1);
   const receipt = await readRecoveryReceipt(db, result.receiptId);
-  expect(receipt.evidenceVersion).toBe(1);
-  expect(receipt.authorityScope.credentialRestoration).toBe(false);
+  expect(receipt).not.toBeNull();
+  expect(receipt!.evidenceVersion).toBe(1);
+  expect(receipt!.authorityScope.credentialRestoration).toBe(false);
 });
 
 it("attendance restoration preserves a later independent card judgment", async () => {

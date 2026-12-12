@@ -695,11 +695,14 @@ function create(kind: "TUTOR" | "TUTEE"): CheckpointAdapter {
           },
         });
       if (kind === "TUTOR")
-        for (const child of saved.children)
+        for (const child of saved.children) {
+          if (child.status === "ACTIVE" || child.status === "PENDING")
+            await preserveHistoricalAcademics(tx, "TUTEE", child.id);
           await tx.tutee.update({
             where: { id: child.id },
             data: { status: child.status },
           });
+        }
       const desired = saved.pairings.flatMap((row) =>
         row.tuteeIds
           .filter((tuteeId) => kind === "TUTOR" || tuteeId === id)

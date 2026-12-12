@@ -12,7 +12,12 @@ vi.mock("~/server/db", () => ({
   },
 }));
 
-import { databaseScope } from "~/server/db-scope";
+import {
+  afterCommitScope,
+  databaseScope,
+  flushCommittedEffects,
+  runWithAfterCommitScope,
+} from "~/server/db-scope";
 import {
   invalidateLanguagesCache,
   listLanguages,
@@ -170,5 +175,88 @@ describe("runtime config & i18n caches", () => {
 
     vi.advanceTimersByTime(31_000);
     expect(getCachedMessageOverrides("zh")).toBeNull();
+  });
+
+  it("defers ProgramFeature cache invalidation until commit and does not invalidate pre-commit or on rollback (#1094)", async () => {
+    setFeaturesCacheEnabledForTest(true);
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([{ key: "CREW", enabled: false }])
+      .mockResolvedValueOnce([{ key: "CREW", pendingEnabled: true }])
+      .mockResolvedValueOnce([{ key: "CREW", enabled: true }])
+      .mockResolvedValueOnce([{ key: "CREW", pendingEnabled: false }]);
+    const update = vi.fn().mockResolvedValue({});
+    const rootClient = {
+      $connect: vi.fn(),
+      programFeature: { findMany, update },
+    } as unknown as Parameters<typeof getFeatures>[0];
+    const txClient = {
+      programFeature: { findMany, update },
+    } as unknown as Parameters<typeof getFeatures>[0];
+
+    // Prime the root cache
+    expect((await getFeatures(rootClient)).CREW).toBe(false);
+    expect(findMany).toHaveBeenCalledTimes(1);
+
+    // Inside an uncommitted afterCommitScope, applyPendingFeatures MUST NOT invalidate pre-commit
+    const queue = {
+      effects: [] as Array<() => Promise<void>>,
+      committed: false,
+      onFailure: async () => undefined,
+    };
+    await afterCommitScope.run(queue, async () => {
+      await applyPendingFeatures(txClient);
+      // Concurrent root-client read before commit still sees cached value without repopulating
+      expect((await getFeatures(rootClient)).CREW).toBe(false);
+      expect(findMany).toHaveBeenCalledTimes(2);
+    });
+    expect(queue.effects).toHaveLength(1);
+
+    // Flushing after commit invalidates the cache so the next read fetches committed DB state
+    await afterCommitScope.run(queue, flushCommittedEffects);
+    expect((await getFeatures(rootClient)).CREW).toBe(true);
+    expect(findMany).toHaveBeenCalledTimes(3);
+
+    // Rollback inside runWithAfterCommitScope must NOT flush deferred invalidation
+    const fakeRootWithTx = {
+      $transaction: vi.fn(),
+    } as unknown as DomainDb;
+    await expect(
+      runWithAfterCommitScope(fakeRootWithTx, async () => {
+        await applyPendingFeatures(txClient);
+        throw new Error("simulated rollback");
+      }),
+    ).rejects.toThrow("simulated rollback");
+    // Cache stays valid because the transaction rolled back
+    expect((await getFeatures(rootClient)).CREW).toBe(true);
+    expect(findMany).toHaveBeenCalledTimes(4);
+  });
+
+  it("flushes deferred ProgramSettings.timeZone cache invalidation strictly post-commit via runWithAfterCommitScope (#1094)", async () => {
+    setProgramTimeZoneCacheEnabledForTest(true);
+    mocks.programSettingsFindUnique
+      .mockResolvedValueOnce({ timeZone: "Asia/Shanghai" })
+      .mockResolvedValueOnce({ timeZone: "America/New_York" });
+
+    expect(await getProgramTimeZone()).toBe("Asia/Shanghai");
+    expect(mocks.programSettingsFindUnique).toHaveBeenCalledTimes(1);
+
+    const fakeRootWithTx = {
+      $transaction: vi.fn(),
+    } as unknown as DomainDb;
+    const { deferUntilCommit } = await import("~/server/db-scope");
+    await runWithAfterCommitScope(fakeRootWithTx, async () => {
+      expect(
+        deferUntilCommit(async () => {
+          invalidateProgramTimeZoneCache();
+        }),
+      ).toBe(true);
+      // Pre-commit: still cached
+      expect(await getProgramTimeZone()).toBe("Asia/Shanghai");
+      expect(mocks.programSettingsFindUnique).toHaveBeenCalledTimes(1);
+    });
+    // Post-commit: cache was invalidated
+    expect(await getProgramTimeZone()).toBe("America/New_York");
+    expect(mocks.programSettingsFindUnique).toHaveBeenCalledTimes(2);
   });
 });

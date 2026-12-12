@@ -7,6 +7,7 @@ import { recordAudit } from "~/server/audit/log";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { staleConflict } from "~/server/concurrency";
+import { runWithAfterCommitScope } from "~/server/db-scope";
 import { getActivePeriod } from "~/server/period";
 import { changeSchoolDeparture } from "~/server/school-departure";
 import { inTransaction, type DomainDb } from "~/server/transactions";
@@ -15,9 +16,10 @@ import {
   settleContinuationOpening,
   updateContinuationOpening,
 } from "./continuation-opening";
-import { applyPendingFeatures, invalidateFeaturesCache } from "./features";
+import { applyPendingFeatures } from "./features";
 import {
   assertNextRecruitmentActor,
+  lockNextRecruitment,
   validateNextRecruitmentRefresh,
 } from "./next-recruitment";
 
@@ -38,24 +40,30 @@ export async function applyProgramRefresh(
   db: DomainDb,
   input: RefreshProgramInput,
   actor: { id: string; name?: string | null },
+  options?: { prelockedProfiles?: boolean },
 ) {
-  const refreshed = await inTransaction(db, async (tx) => {
-    const { withAutomaticRecoveryCheckpoint } =
-      await import("~/server/recovery/checkpoint");
-    return withAutomaticRecoveryCheckpoint(
-      tx,
-      { adapter: "PROGRAM_REFRESH", sourceId: input.expectedTermId },
-      actor,
-      async () => {
-        const preparation = await validateNextRecruitmentRefresh(
-          tx,
-          input.expectedPreparation,
-        );
-        // Graduation later acquires account/identity locks. Take the namespace
-        // before any roster row is updated, matching intake's period -> identity
-        // order and avoiding a cycle with concurrent name/profile writers.
+  return runWithAfterCommitScope(db, () =>
+    inTransaction(db, async (tx) => {
+      const {
+        lockCheckpointActorAndProfiles,
+        resolveCheckpointProfileLockIds,
+        withAutomaticRecoveryCheckpoint,
+      } = await import("~/server/recovery/checkpoint");
+      if (!options?.prelockedProfiles) {
+        await lockNextRecruitment(tx);
+        // Graduation later acquires account/identity locks. Take the namespace and
+        // sorted account-profile + User locks before catalogue/planning or roster writes,
+        // avoiding FOR SHARE -> FOR UPDATE upgrades and cycles with profile writers.
         try {
           await lockUsernameNamespace(tx);
+          const targetOwnerIds = await resolveCheckpointProfileLockIds(
+            tx,
+            "PROGRAM_REFRESH",
+            input.expectedTermId,
+            undefined,
+            actor.id,
+          );
+          await lockCheckpointActorAndProfiles(tx, actor.id, targetOwnerIds);
         } catch (cause) {
           // Review replays may have waited behind an identity writer. No refresh
           // write has run yet; require a fresh review instead of hiding the conflict.
@@ -67,7 +75,20 @@ export async function applyProgramRefresh(
             });
           throw cause;
         }
-        await assertNextRecruitmentActor(tx, actor.id);
+      }
+      return withAutomaticRecoveryCheckpoint(
+        tx,
+        { adapter: "PROGRAM_REFRESH", sourceId: input.expectedTermId },
+        actor,
+        async () => {
+          const preparation = await validateNextRecruitmentRefresh(
+            tx,
+            input.expectedPreparation,
+            { prelocked: true },
+          );
+          await assertNextRecruitmentActor(tx, actor.id, ["HEAD"], {
+            skipActorLock: true,
+          });
         const active = await getActivePeriod(tx);
         if (active.termId !== input.expectedTermId) staleConflict();
         const from = { schoolYear: active.schoolYear, quarter: active.quarter };
@@ -168,6 +189,7 @@ export async function applyProgramRefresh(
                 ],
               },
               include: { user: { include: { schoolDeparture: true } } },
+              orderBy: { id: "asc" },
             });
             const grad = await tx.tutor.updateMany({
               where: {
@@ -191,20 +213,33 @@ export async function applyProgramRefresh(
               data: { status: "GRADUATED" },
             });
             graduated = grad.count;
-            for (const tutor of graduating)
-              if (tutor.user)
-                await changeSchoolDeparture(
-                  tx,
-                  {
-                    userId: tutor.user.id,
-                    action: "GRADUATED",
-                    expectedRevision: tutor.user.schoolDeparture?.revision ?? 0,
-                    explanation:
-                      "Confirmed senior graduation during program refresh",
-                  },
-                  actor.id,
-                  "PROGRAM_REFRESH",
-                );
+            const departureTargets = graduating
+              .filter(
+                (
+                  tutor,
+                ): tutor is typeof tutor & {
+                  user: NonNullable<(typeof tutor)["user"]>;
+                } =>
+                  !!tutor.user &&
+                  tutor.user.role !== "VIEWER" &&
+                  !tutor.user.mergedIntoId &&
+                  !tutor.user.recoveryVoidedAt,
+              )
+              .sort((a, b) => a.user.id.localeCompare(b.user.id));
+            for (const tutor of departureTargets)
+              await changeSchoolDeparture(
+                tx,
+                {
+                  userId: tutor.user.id,
+                  action: "GRADUATED",
+                  expectedRevision: tutor.user.schoolDeparture?.revision ?? 0,
+                  explanation:
+                    "Confirmed senior graduation during program refresh",
+                },
+                actor.id,
+                "PROGRAM_REFRESH",
+                { skipLock: true },
+              );
           }
           // Academic staleness is derived from the new active year. Keeping the report
           // untouched preserves history and avoids lock inversion with account-profile writers.
@@ -265,8 +300,8 @@ export async function applyProgramRefresh(
           pendingTutors: out.pending,
         };
       },
+      { prelockedProfiles: true },
     );
-  });
-  invalidateFeaturesCache();
-  return refreshed;
+  }),
+  );
 }

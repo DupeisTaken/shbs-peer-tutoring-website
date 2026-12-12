@@ -494,13 +494,15 @@ async function resolveProgramRefreshProfileLockIds(
       ...savedTutees.map((row) => row.id),
     ]),
   ];
-  const ids = await resolveParticipantOwnerUserIds(tx, tutorIds, tuteeIds);
-  for (const userId of [...new Set(savedDepartures.map((row) => row.userId))]) {
-    ids.push(userId);
+  const ownerIds = new Set<string>([
+    ...(await resolveParticipantOwnerUserIds(tx, tutorIds, tuteeIds)),
+    ...savedDepartures.map((row) => row.userId),
+  ]);
+  for (const userId of [...ownerIds].sort()) {
     const readerId = await accountHistoryReaderId(tx, userId);
-    if (readerId) ids.push(readerId);
+    if (readerId) ownerIds.add(readerId);
   }
-  return ids;
+  return [...ownerIds].sort();
 }
 
 /** Mirror promoteApplicantToTutor owner discovery so approval replay pre-locks
