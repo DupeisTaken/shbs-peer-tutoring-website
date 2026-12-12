@@ -22,6 +22,11 @@ import {
 } from "~/lib/school-hours-format";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
 import {
+  sumSchoolHoursPreviousMonthAmount,
+  validateSchoolHoursBaselineSources,
+  type SchoolHoursBaselineSource,
+} from "~/server/school-hours";
+import {
   quantizeSchoolHours,
   sumSchoolHoursCarry,
 } from "~/server/school-hours-posting";
@@ -2951,6 +2956,170 @@ describe("Cluster 9: Meeting absence allowance & archive isolation (83370bf85), 
               ),
             ];
             expect(ids).toEqual(expected);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// Cluster 10: School-hours unconsumed opening sources & merged same-month
+// previousMonthAmount (#1039)
+// ============================================================================
+describe("Cluster 10: School-hours unconsumed opening source validation & merged same-month comparison (#1039)", () => {
+  const sourceComponentArb = fc.constantFrom<
+    SchoolHoursBaselineSource["component"]
+  >("earned", "extras", "deductions", "crew");
+  const ownerKindArb = fc.constantFrom<"user" | "tutor">("user", "tutor");
+  const beneficiaryIdArb = fc.constantFrom("user:u1", "user:u2", "user:u3", "tutor:t1", "tutor:t2");
+  const ownerIdArb = fc.constantFrom("u1", "u2", "u3", "t1", "t2");
+
+  const baselineSourceArb: fc.Arbitrary<SchoolHoursBaselineSource> = fc.record({
+    key: fc.constantFrom("s:1", "s:2", "s:3", "s:4", "s:5", "s:6", "s:7"),
+    beneficiaryId: beneficiaryIdArb,
+    component: sourceComponentArb,
+    value: quarterHourArb,
+    ownerKind: ownerKindArb,
+    ownerId: ownerIdArb,
+  });
+
+  it("validateSchoolHoursBaselineSources validates committed and unconsumed opening sources identically, skips consumed ones, deduplicates keys committed-first, and is currentSources permutation-invariant", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(baselineSourceArb, {
+          maxLength: 5,
+          selector: (s) => s.key,
+        }),
+        fc.uniqueArray(baselineSourceArb, {
+          maxLength: 5,
+          selector: (s) => s.key,
+        }),
+        fc.subarray(["user:u1", "user:u2", "user:u3", "tutor:t1", "tutor:t2"]),
+        fc.uniqueArray(baselineSourceArb, {
+          maxLength: 6,
+          selector: (s) => s.key,
+        }),
+        fc.dictionary(
+          beneficiaryIdArb,
+          fc.option(beneficiaryIdArb, { nil: null }),
+          { noNullPrototype: true },
+        ),
+        fc.subarray(["user:u1", "user:u2", "user:u3", "tutor:t1", "tutor:t2"]),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 10,
+          maxLength: 10,
+        }),
+        (
+          committedSources,
+          openingSources,
+          consumedList,
+          currentSources,
+          resolveTable,
+          liveOwnerTokens,
+          permKeys,
+        ) => {
+          const consumedOpeningIds = new Set(consumedList);
+          const liveOwners = new Set(liveOwnerTokens);
+          const resolveBeneficiary = (id: string) =>
+            Object.hasOwn(resolveTable, id) ? (resolveTable[id] ?? null) : id;
+          const hasOwner = (ownerKind: "user" | "tutor", ownerId: string) =>
+            liveOwners.has(`${ownerKind}:${ownerId}`);
+
+          const blockers = validateSchoolHoursBaselineSources({
+            committedSources,
+            openingSources,
+            consumedOpeningIds,
+            currentSources,
+            resolveBeneficiary,
+            hasOwner,
+          });
+
+          // Permutation invariance on currentSources
+          const permutedBlockers = validateSchoolHoursBaselineSources({
+            committedSources,
+            openingSources,
+            consumedOpeningIds,
+            currentSources: permuteWithKeys(currentSources, permKeys),
+            resolveBeneficiary,
+            hasOwner,
+          });
+          expect(permutedBlockers).toEqual(blockers);
+
+          // Exact reference model: committed first, then unconsumed opening keys not in committed
+          const committedKeys = new Set(committedSources.map((s) => s.key));
+          const expectedChecked = [
+            ...committedSources,
+            ...openingSources.filter(
+              (s) =>
+                !consumedOpeningIds.has(s.beneficiaryId) &&
+                !committedKeys.has(s.key),
+            ),
+          ];
+          const currentByKey = new Map(currentSources.map((s) => [s.key, s]));
+          const expectedCodes: { code: string; beneficiaryId: string }[] = [];
+          for (const source of expectedChecked) {
+            const next = currentByKey.get(source.key);
+            const oldOwner = resolveBeneficiary(source.beneficiaryId);
+            if (next && oldOwner !== next.beneficiaryId) {
+              expectedCodes.push({
+                code: "SOURCE_OWNER_CHANGED",
+                beneficiaryId: next.beneficiaryId,
+              });
+            }
+            if (!next && !hasOwner(source.ownerKind, source.ownerId)) {
+              expectedCodes.push({
+                code: "OWNER_MISSING",
+                beneficiaryId: source.beneficiaryId,
+              });
+            }
+          }
+
+          expect(
+            blockers.map((b) => ({
+              code: b.code,
+              beneficiaryId: b.beneficiaryId,
+            })),
+          ).toEqual(expectedCodes);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("sumSchoolHoursPreviousMonthAmount computes exact Decimal sums across all non-null merged rows, preserves 0, returns null iff none are non-null, and is permutation-invariant", () => {
+    const decimalTenthArb = fc
+      .integer({ min: 0, max: 500 })
+      .map((n) => new ExactDecimal(n).div(10).toNumber());
+    const rowArb = fc.record({
+      previousMonthAmount: fc.option(decimalTenthArb, { nil: null }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(rowArb, { minLength: 0, maxLength: 10 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 12,
+          maxLength: 12,
+        }),
+        (rows, permKeys) => {
+          const actual = sumSchoolHoursPreviousMonthAmount(rows);
+          const permuted = sumSchoolHoursPreviousMonthAmount(
+            permuteWithKeys(rows, permKeys),
+          );
+          expect(permuted).toEqual(actual);
+
+          const nonNull = rows
+            .map((r) => r.previousMonthAmount)
+            .filter((v): v is number => v !== null);
+          if (nonNull.length === 0) {
+            expect(actual).toBeNull();
+          } else {
+            const expected = nonNull
+              .reduce((acc, v) => acc.plus(v), new ExactDecimal(0))
+              .toNumber();
+            expect(actual).toBe(expected);
           }
         },
       ),

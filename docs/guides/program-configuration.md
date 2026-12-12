@@ -119,7 +119,7 @@ and mutations without erasing historical records. See
 
 | Switch | Default | Effect when applied |
 | --- | --- | --- |
-| Crew patrols (`CREW`) | On | Enables Crew navigation, patrol workflows and procedures |
+| Crew patrols (`CREW`) | On | Enables Crew navigation, patrol workflows and procedures (Attendance Flags remain enabled for attendance submission warnings) |
 | Discipline cards (`DISCIPLINE`) | On | Enables disciplinary cards, automatic unexcused-absence red cards and appeals |
 | Tutor meetings (`MEETINGS`) | On | Enables meeting scheduling, attendance and 45-minute advance excuses |
 | Interviews & voting (`INTERVIEWS`) | On | Enables panel interviews, voting and completion/hour awards |
@@ -359,8 +359,10 @@ of `PENDING` `SessionFlag` items for staff review:
   schedule/roster drift), the server holds the session's service hours at `0`
   (`shFactor = 0`, `shCount = 0`), creates a `PENDING` submission-warning
   `SessionFlag`, and notifies both management and the submitting tutor. Sessions
-  shorter than 5 minutes do not trigger submission-warning flags, and automatic
-  patrol reconciliation preserves existing submission-warning flags.
+  shorter than 5 minutes do not trigger submission-warning flags, automatic patrol
+  reconciliation preserves existing submission-warning flags, and Attendance
+  Flags remain active in navigation, queue counts, Activity, and Reports even
+  when the optional `CREW` module is disabled.
 - **Review decisions:** Staff choose **Dismiss as Valid** (`DISMISS`), **Record
   Warning** (`WARN`), **Apply Penalty** (`PENALIZE`, default `0.5` h deduction
   for that period), or **Escalate for Removal** (`ESCALATE`) (Admin/Head direct;

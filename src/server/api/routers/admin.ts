@@ -3,6 +3,7 @@ import { invalidateHomeCache } from "~/server/home/cache";
 import {
   consolidateSessionBlocks,
   summarizeBlockAttendance,
+  summarizeTuteeBlockAttendance,
   summarizeTutorSessionBlocks,
 } from "~/lib/session-blocks";
 import {
@@ -616,16 +617,59 @@ export const adminRouter = createTRPCRouter({
     }));
   }),
   /**
-   * Per-tutee stats for the admin tutees view: session attendance + discipline standing.
-   * Aggregated in Postgres (two `GROUP BY`s) so this returns ~one row per tutee instead of
-   * pulling every session-tutee / card row into Node — keeps it cheap as history grows.
+   * Per-tutee stats for the admin tutees view: block-deduplicated session attendance +
+   * discipline standing. Aggregated in Postgres so combined `mergeGroupId` sibling rows
+   * never double-count a tutee's attendance and history stays server-side.
    */
   tuteeStats: viewerProcedure.query(async ({ ctx }) => {
     const [sessionGroups, cardGroups] = await Promise.all([
-      ctx.db.sessionTutee.groupBy({
-        by: ["tuteeId", "status"],
-        _count: { _all: true },
-      }),
+      typeof ctx.db.$queryRaw === "function"
+        ? ctx.db.$queryRaw<
+            { tuteeId: string; status: string; count: number }[]
+          >`
+            WITH dedup AS (
+              SELECT DISTINCT ON (COALESCE(s."mergeGroupId", s.id), st."tuteeId")
+                st."tuteeId",
+                st.status::text AS status
+              FROM "SessionTutee" st
+              JOIN "Session" s ON s.id = st."sessionId"
+              ORDER BY
+                COALESCE(s."mergeGroupId", s.id),
+                st."tuteeId",
+                (s."mergeGroupId" IS NULL OR s."mergeGroupId" = s.id) DESC,
+                s.id ASC
+            )
+            SELECT
+              "tuteeId",
+              status,
+              COUNT(*)::int AS count
+            FROM dedup
+            GROUP BY "tuteeId", status
+          `
+        : ctx.db.sessionTutee
+            .findMany({
+              select: {
+                tuteeId: true,
+                status: true,
+                session: { select: { id: true, mergeGroupId: true } },
+              },
+            })
+            .then((rows) => {
+              const groups: {
+                tuteeId: string;
+                status: string;
+                count: number;
+              }[] = [];
+              for (const [
+                tuteeId,
+                counts,
+              ] of summarizeTuteeBlockAttendance(rows)) {
+                for (const [status, count] of counts) {
+                  groups.push({ tuteeId, status, count });
+                }
+              }
+              return groups;
+            }),
       ctx.db.disciplinaryCard.groupBy({
         by: ["tuteeId", "color", "reviewStatus"],
         _count: { _all: true },
@@ -662,7 +706,7 @@ export const adminRouter = createTRPCRouter({
 
     for (const g of sessionGroups) {
       const e = get(g.tuteeId);
-      const n = g._count._all;
+      const n = Number(g.count);
       e.sessions += n;
       if (g.status === "PRESENT") e.present += n;
       else if (g.status === "EXCUSED_ABSENT") e.excused += n;
@@ -6087,6 +6131,7 @@ export const adminRouter = createTRPCRouter({
             id: true,
             state: true,
             expected: true,
+            observed: true,
             decisionNote: true,
             tutorId: true,
             tutor: {
@@ -6114,7 +6159,7 @@ export const adminRouter = createTRPCRouter({
             message: "This flag is already resolved.",
           });
         }
-        const isSubmissionWarning = flag.expected < 0;
+        const isSubmissionWarning = flag.expected < 0 || flag.observed < 0;
         const stateByAction = {
           DISMISS: "DISMISSED",
           WARN: "WARNED",
