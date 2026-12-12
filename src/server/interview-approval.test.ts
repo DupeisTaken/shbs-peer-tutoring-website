@@ -865,7 +865,6 @@ it("marks interview registration codes unavailable when invalidated or exhausted
       email: "unpromoted-app@example.test",
       kind: "TUTOR",
       code: "Z9Y8X",
-      codeHash: "hash-unpromoted-code",
       applicationId: unpromotedApp.id,
       expiresAt: new Date(Date.now() + 86_400_000),
     },
