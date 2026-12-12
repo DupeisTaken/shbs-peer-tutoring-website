@@ -1,4 +1,5 @@
 import type { TransactionDb } from "~/server/transactions";
+import { pairingEvidenceIds } from "~/server/participant-execution";
 
 export type PlanningSource = {
   tutorId: string;
@@ -6,7 +7,12 @@ export type PlanningSource = {
   pairingIds: readonly string[];
 };
 
-/** Lock all active-term planning participants' User rows (plus any explicit actor IDs)
+function asArray<T>(value: T[] | undefined | null): T[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** Lock all active-term planning participants' User rows (including transferred
+ * execution tutors, participants, and response owners, plus any explicit actor IDs)
  * in sorted ascending order BEFORE acquiring planned-room-schedule / session-planning,
  * preserving the canonical User -> planned-room-schedule -> session-planning lock DAG. */
 export async function lockActivePlanningUsers(
@@ -15,37 +21,172 @@ export async function lockActivePlanningUsers(
   options?: { nowait?: boolean; pairingIds?: readonly string[] },
 ): Promise<void> {
   const collected = new Set<string>(extraUserIds);
+  const tutorIdSet = new Set<string>();
+  const tuteeIdSet = new Set<string>();
+
   if (typeof tx.pairing?.findMany === "function") {
-    const pairings = await tx.pairing.findMany({
-      where: options?.pairingIds?.length
-        ? {
-            OR: [
-              { term: { active: true } },
-              { id: { in: [...options.pairingIds] } },
-            ],
+    const pairings = asArray(
+      await tx.pairing.findMany({
+        where: options?.pairingIds?.length
+          ? {
+              OR: [
+                { term: { active: true } },
+                { id: { in: [...options.pairingIds] } },
+              ],
+            }
+          : { term: { active: true } },
+        select: { tutorId: true, tutees: { select: { tuteeId: true } } },
+      }),
+    );
+    for (const pairing of pairings) {
+      tutorIdSet.add(pairing.tutorId);
+      for (const member of pairing.tutees) tuteeIdSet.add(member.tuteeId);
+    }
+  }
+
+  // Also pre-lock Users backing transferred execution projections so
+  // transferredPlanIsCurrent and response handlers never lock User FOR SHARE
+  // after lockSessionPlanning. Fast-path when no transfer rows exist.
+  const planExecutions = asArray(
+    typeof tx.sessionPlanExecution?.findMany === "function"
+      ? await tx.sessionPlanExecution.findMany({
+          select: { planId: true, tutorId: true },
+        })
+      : ([] as Array<{ planId: string; tutorId: string }>),
+  );
+  const participantExecutions = asArray(
+    typeof tx.sessionParticipantExecution?.findMany === "function"
+      ? await tx.sessionParticipantExecution.findMany({
+          select: { participantId: true, tuteeId: true },
+        })
+      : ([] as Array<{ participantId: string; tuteeId: string }>),
+  );
+  const responseExecutions = asArray(
+    typeof tx.sessionResponseExecution?.findMany === "function"
+      ? await tx.sessionResponseExecution.findMany({
+          select: { responseId: true, userId: true },
+        })
+      : ([] as Array<{ responseId: string; userId: string }>),
+  );
+
+  if (
+    planExecutions.length ||
+    participantExecutions.length ||
+    responseExecutions.length
+  ) {
+    const evidencePairingIds = options?.pairingIds?.length
+      ? typeof tx.pairingExecutionSuccessor?.findMany === "function"
+        ? await pairingEvidenceIds(tx, options.pairingIds)
+        : [...options.pairingIds]
+      : [];
+    const planScope = evidencePairingIds.length
+      ? {
+          OR: [
+            { term: { active: true } },
+            {
+              assignments: {
+                some: { pairingId: { in: evidencePairingIds } },
+              },
+            },
+          ],
+        }
+      : { term: { active: true } };
+
+    if (planExecutions.length) {
+      if (typeof tx.sessionPlan?.findMany === "function") {
+        const activePlans = asArray(
+          await tx.sessionPlan.findMany({
+            where: {
+              id: { in: [...new Set(planExecutions.map((row) => row.planId))] },
+              ...planScope,
+            },
+            select: { id: true },
+          }),
+        );
+        const activePlanIds = new Set(activePlans.map((plan) => plan.id));
+        for (const row of planExecutions) {
+          if (activePlanIds.has(row.planId)) tutorIdSet.add(row.tutorId);
+        }
+      } else {
+        for (const row of planExecutions) tutorIdSet.add(row.tutorId);
+      }
+    }
+
+    if (participantExecutions.length) {
+      if (typeof tx.sessionPlanParticipant?.findMany === "function") {
+        const activeParticipants = asArray(
+          await tx.sessionPlanParticipant.findMany({
+            where: {
+              id: {
+                in: [
+                  ...new Set(
+                    participantExecutions.map((row) => row.participantId),
+                  ),
+                ],
+              },
+              plan: planScope,
+            },
+            select: { id: true },
+          }),
+        );
+        const activeParticipantIds = new Set(
+          activeParticipants.map((row) => row.id),
+        );
+        for (const row of participantExecutions) {
+          if (activeParticipantIds.has(row.participantId)) {
+            tuteeIdSet.add(row.tuteeId);
           }
-        : { term: { active: true } },
-      select: { tutorId: true, tutees: { select: { tuteeId: true } } },
-    });
-    const tutorIds = [...new Set(pairings.map((p) => p.tutorId))];
-    const tuteeIds = [
-      ...new Set(pairings.flatMap((p) => p.tutees.map((t) => t.tuteeId))),
-    ];
-    if (
-      tuteeIds.length &&
-      typeof tx.studentProfileOwnership?.findMany === "function"
-    ) {
-      const owners = await tx.studentProfileOwnership.findMany({
+        }
+      } else {
+        for (const row of participantExecutions) tuteeIdSet.add(row.tuteeId);
+      }
+    }
+
+    if (responseExecutions.length) {
+      if (typeof tx.sessionPlanningResponse?.findMany === "function") {
+        const activeResponses = asArray(
+          await tx.sessionPlanningResponse.findMany({
+            where: {
+              id: {
+                in: [
+                  ...new Set(responseExecutions.map((row) => row.responseId)),
+                ],
+              },
+              offer: { request: { plan: planScope } },
+            },
+            select: { id: true },
+          }),
+        );
+        const activeResponseIds = new Set(activeResponses.map((row) => row.id));
+        for (const row of responseExecutions) {
+          if (activeResponseIds.has(row.responseId)) collected.add(row.userId);
+        }
+      } else {
+        for (const row of responseExecutions) collected.add(row.userId);
+      }
+    }
+  }
+
+  const tutorIds = [...tutorIdSet];
+  const tuteeIds = [...tuteeIdSet];
+  if (
+    tuteeIds.length &&
+    typeof tx.studentProfileOwnership?.findMany === "function"
+  ) {
+    const owners = asArray(
+      await tx.studentProfileOwnership.findMany({
         where: { tuteeId: { in: tuteeIds } },
         select: { userId: true },
-      });
-      for (const row of owners) collected.add(row.userId);
-    }
-    if (
-      (tutorIds.length || tuteeIds.length) &&
-      typeof tx.user?.findMany === "function"
-    ) {
-      const linked = await tx.user.findMany({
+      }),
+    );
+    for (const row of owners) collected.add(row.userId);
+  }
+  if (
+    (tutorIds.length || tuteeIds.length) &&
+    typeof tx.user?.findMany === "function"
+  ) {
+    const linked = asArray(
+      await tx.user.findMany({
         where: {
           OR: [
             ...(tutorIds.length ? [{ tutorId: { in: tutorIds } }] : []),
@@ -53,10 +194,11 @@ export async function lockActivePlanningUsers(
           ],
         },
         select: { id: true },
-      });
-      for (const row of linked) collected.add(row.id);
-    }
+      }),
+    );
+    for (const row of linked) collected.add(row.id);
   }
+
   const userIds = [...collected].sort();
   if (!userIds.length) return;
   if (options?.nowait) {

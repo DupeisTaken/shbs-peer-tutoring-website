@@ -332,7 +332,10 @@ export async function transferredPlanIsCurrent(db: DomainDb, plan: {
   if (!execution) return null;
   if (!plan.term.active && !allowEndedTerm) return false;
   if (!readOnly) {
-    await db.$queryRaw`SELECT id FROM "User" WHERE "tutorId"=${execution.tutorId} FOR SHARE`;
+    // Active planning & transferred execution User rows are pre-locked ahead of
+    // lockSessionPlanning via lockPlanningEntry / lockActivePlanningUsers so
+    // canonical lock order (User -> planned-room-schedule -> session-planning)
+    // is preserved without acquiring User FOR SHARE after session-planning.
     await db.$queryRaw`SELECT id FROM "Tutor" WHERE id=${execution.tutorId} FOR SHARE`;
   }
   const tutor = await db.tutor.findUnique({ where: { id: execution.tutorId }, include: { user: { include: { schoolDeparture: true } } } });

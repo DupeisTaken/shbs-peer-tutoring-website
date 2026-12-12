@@ -89,6 +89,16 @@ import {
   type SchedulePreviewItem,
 } from "~/lib/schedule-overview";
 import {
+  baselineCalendarWeekday,
+  timetableWeekdayMatchesPlan,
+} from "~/server/session-planning/room-occupancy";
+import {
+  findParticipantScheduleConflict,
+  scheduleParticipantKeys,
+  type ParticipantIdentityMaps,
+  type ParticipantPlannedSchedule,
+} from "~/server/tutor-scheduling";
+import {
   createSchoolCalendarSnapshot,
   groupSchoolCalendarHolidays,
   nextCalendarDate,
@@ -3338,6 +3348,120 @@ describe("10. Awaiting schedules, mutual availability, RFC 5545 ICS folding, rec
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ============================================================================
+// Round-2 regression properties: pre-cutover timetable swaps (#1082) &
+// cross-role/shared-tutee weekly pairing conflict invariants (#1099)
+// ============================================================================
+describe("Round-2 scheduling invariants (#1082, #1099)", () => {
+  it("timetableWeekdayMatchesPlan enforces baseline weekday on pre-cutover plans and suppresses closed/swapped days (#1082)", () => {
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.option(weekdayArb, { nil: null }),
+        fc.option(weekdayArb, { nil: null }),
+        fc.boolean(),
+        (originalDate, effectiveWeekday, scheduleDayOfWeek, preCutover) => {
+          const baseline = baselineCalendarWeekday(originalDate);
+          expect(baseline).toBeGreaterThanOrEqual(1);
+          expect(baseline).toBeLessThanOrEqual(7);
+
+          const matched = timetableWeekdayMatchesPlan(
+            effectiveWeekday,
+            originalDate,
+            scheduleDayOfWeek,
+            preCutover,
+          );
+
+          // Closed days (effectiveTimetableWeekday === null) are always suppressed.
+          if (effectiveWeekday === null) {
+            expect(matched).toBe(false);
+            return;
+          }
+
+          if (preCutover) {
+            // Pre-cutover plans ignore the pairing's future post-cutover weekday
+            // and MUST match the original date's baseline weekday; any swap away
+            // from baseline suppresses the session regardless of scheduleDayOfWeek.
+            expect(matched).toBe(effectiveWeekday === baseline);
+          } else {
+            expect(matched).toBe(
+              scheduleDayOfWeek !== null && effectiveWeekday === scheduleDayOfWeek,
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("findParticipantScheduleConflict is symmetric and catches shared-tutee and dual-role User overlaps (#1099)", () => {
+    const unitArb = fc
+      .record({
+        id: safeIdArb(2, 10),
+        termId: fc.constantFrom("term-1", "term-2"),
+        tutorId: fc.constantFrom("t1", "t2", "t3"),
+        tuteeIds: fc.uniqueArray(fc.constantFrom("s1", "s2", "s3", "s4"), {
+          minLength: 0,
+          maxLength: 3,
+        }),
+        dayOfWeek: weekdayArb,
+        startMin: fc.integer({ min: 0, max: 1380 }),
+        duration: fc.integer({ min: 15, max: 60 }),
+        scheduleConfirmed: fc.boolean(),
+      })
+      .map(
+        ({ duration, ...rest }): ParticipantPlannedSchedule => ({
+          ...rest,
+          endMin: Math.min(1440, rest.startMin + duration),
+        }),
+      );
+
+    const keysArb: fc.Arbitrary<ParticipantIdentityMaps> = fc
+      .tuple(
+        fc.option(fc.constantFrom("u-dual-1", "u-dual-2"), { nil: undefined }),
+        fc.option(fc.constantFrom("u-dual-1", "u-dual-2"), { nil: undefined }),
+      )
+      .map(([uForT1, uForS2]) => ({
+        tutor: new Map(uForT1 ? [["t1", `user:${uForT1}`]] : []),
+        tutee: new Map(uForS2 ? [["s2", `user:${uForS2}`]] : []),
+      }));
+
+    fc.assert(
+      fc.property(
+        unitArb,
+        unitArb,
+        keysArb,
+        (a, b, keys) => {
+          const bDistinct: ParticipantPlannedSchedule = {
+            ...b,
+            id: b.id === a.id ? `${b.id}-b` : b.id,
+          };
+          const ab = findParticipantScheduleConflict(a, [bDistinct], [], keys);
+          const ba = findParticipantScheduleConflict(bDistinct, [a], [], keys);
+          expect(Boolean(ab)).toBe(Boolean(ba));
+
+          // Excluding the peer always suppresses the conflict.
+          expect(
+            findParticipantScheduleConflict(a, [bDistinct], [bDistinct.id], keys),
+          ).toBeUndefined();
+
+          const aKeys = scheduleParticipantKeys(a, keys);
+          const bKeys = scheduleParticipantKeys(bDistinct, keys);
+          const sharesParticipant = [...aKeys].some((k) => bKeys.has(k));
+          const expectedConflict =
+            a.scheduleConfirmed &&
+            bDistinct.scheduleConfirmed &&
+            a.termId === bDistinct.termId &&
+            plannedIntervalsOverlap(a, bDistinct) &&
+            sharesParticipant;
+          expect(Boolean(ab)).toBe(expectedConflict);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

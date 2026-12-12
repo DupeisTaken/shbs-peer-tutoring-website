@@ -1361,10 +1361,8 @@ export async function proposalTargets(
   if (
     ["program.setCalendarDay", "program.removeCalendarDay"].includes(operation)
   ) {
-    await lockEntity(client, "program:period");
-    await lockUsernameNamespace(client);
-    const { lockSessionPlanning } = await import("./session-planning");
-    await lockSessionPlanning(client);
+    const { lockPlanningEntry } = await import("./session-planning");
+    await lockPlanningEntry(client);
     await lockEntity(
       client,
       `program-calendar:${z.string().parse(fields.date)}`,
@@ -1391,11 +1389,9 @@ export async function proposalTargets(
         : schoolCalendarReset.parse(input);
     // Replay retains these locks while the writer reconciles dated plans. Match
     // direct calendar writes before taking the date lock to avoid date → period
-    // inversion between approval and a concurrent direct save/reset.
-    await lockEntity(client, "program:period");
-    await lockUsernameNamespace(client);
-    const { lockSessionPlanning } = await import("./session-planning");
-    await lockSessionPlanning(client);
+    // or session-planning → User lock-order inversion.
+    const { lockPlanningEntry } = await import("./session-planning");
+    await lockPlanningEntry(client);
     await lockEntity(client, `school-calendar:${calendarInput.date}`);
     const day = await client.schoolCalendarDay.findUnique({
       where: { date: calendarInput.date },

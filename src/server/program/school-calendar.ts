@@ -14,7 +14,7 @@ import {
 import { notifySchoolCalendarChange } from "~/server/school-calendar-notifications";
 import {
   ensureSessionPlanningWindow,
-  lockSessionPlanning,
+  lockPlanningEntry,
 } from "~/server/session-planning";
 import {
   inTransaction,
@@ -23,6 +23,36 @@ import {
   type TransactionDb,
 } from "~/server/transactions";
 
+/** Re-verify live ADMIN/HEAD authority after acquiring the actor's User FOR SHARE
+ * lock ahead of session-planning so concurrent demotion, suspension, merge, or
+ * recovery-void writes cannot race past stale tRPC middleware snapshots. */
+export async function assertLiveAdminActor(
+  tx: TransactionDb,
+  actorId: string,
+) {
+  const actor = await tx.user.findUnique({
+    where: { id: actorId },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
+  });
+  if (
+    !actor ||
+    (actor.role !== "ADMIN" && actor.role !== "HEAD") ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Admin access is required.",
+    });
+  }
+}
+
 export async function saveSchoolCalendar(
   db: DomainDb,
   input: z.infer<typeof schoolCalendarWrite>,
@@ -30,10 +60,11 @@ export async function saveSchoolCalendar(
 ) {
   return inTransaction(db, async (tx) => {
     // A pre-start calendar decision and its dated commitments publish atomically.
-    // The order matches planning/attendance: period → room → session → calendar date.
-    await lockEntity(tx, "program:period");
-    await lockSessionPlanning(tx);
+    // Canonical lock order: period → username-namespace → active planning Users + actor
+    // (FOR SHARE) → planned-room-schedule → session-planning → calendar date.
+    await lockPlanningEntry(tx, [actorId]);
     await lockEntity(tx, `school-calendar:${input.date}`);
+    await assertLiveAdminActor(tx, actorId);
     const current = await tx.schoolCalendarDay.findUnique({
       where: { date: input.date },
     });
@@ -45,7 +76,9 @@ export async function saveSchoolCalendar(
     const changedAt = new Date();
     const change = await persistSchoolCalendar(tx, input, current, actorId);
     if (change.scheduleChanged) {
-      await ensureSessionPlanningWindow(tx, changedAt);
+      await ensureSessionPlanningWindow(tx, changedAt, {
+        prelockedUsers: true,
+      });
       await notifySchoolCalendarChange(tx, {
         before: current,
         after: change.saved,
@@ -111,11 +144,12 @@ async function persistSchoolCalendar(
 export async function lockSchoolCalendarHoliday(
   tx: TransactionDb,
   input: z.infer<typeof schoolCalendarHoliday>,
+  actorId?: string,
 ) {
-  await lockEntity(tx, "program:period");
-  await lockSessionPlanning(tx);
+  await lockPlanningEntry(tx, actorId ? [actorId] : []);
   const dates = schoolCalendarRangeDates(input.from, input.to);
   for (const date of dates) await lockEntity(tx, `school-calendar:${date}`);
+  if (actorId !== undefined) await assertLiveAdminActor(tx, actorId);
   const current = await tx.schoolCalendarDay.findMany({
     where: { date: { gte: input.from, lte: input.to } },
     orderBy: { date: "asc" },
@@ -137,7 +171,11 @@ export async function saveSchoolCalendarHoliday(
   actorId: string,
 ) {
   return inTransaction(db, async (tx) => {
-    const { dates, byDate } = await lockSchoolCalendarHoliday(tx, input);
+    const { dates, byDate } = await lockSchoolCalendarHoliday(
+      tx,
+      input,
+      actorId,
+    );
     const changedAt = new Date();
     const changes = [];
     for (const date of dates) {
@@ -158,7 +196,9 @@ export async function saveSchoolCalendarHoliday(
     }
     // Reconcile only the final range, preserving explicit dated exceptions atomically.
     if (changes.some((change) => change.scheduleChanged)) {
-      await ensureSessionPlanningWindow(tx, changedAt);
+      await ensureSessionPlanningWindow(tx, changedAt, {
+        prelockedUsers: true,
+      });
       for (const change of changes)
         if (change.scheduleChanged)
           await notifySchoolCalendarChange(tx, {
@@ -203,9 +243,9 @@ async function persistSchoolCalendarReset(
 export async function lockSchoolCalendarHolidayUpdate(
   tx: TransactionDb,
   input: z.infer<typeof schoolCalendarHolidayUpdate>,
+  actorId?: string,
 ) {
-  await lockEntity(tx, "program:period");
-  await lockSessionPlanning(tx);
+  await lockPlanningEntry(tx, actorId ? [actorId] : []);
   const originalDates = schoolCalendarRangeDates(
     input.originalFrom,
     input.originalTo,
@@ -218,6 +258,7 @@ export async function lockSchoolCalendarHolidayUpdate(
     input.to,
   );
   for (const date of allDates) await lockEntity(tx, `school-calendar:${date}`);
+  if (actorId !== undefined) await assertLiveAdminActor(tx, actorId);
   const current = await tx.schoolCalendarDay.findMany({
     where: { date: { in: allDates } },
     orderBy: { date: "asc" },
@@ -248,7 +289,7 @@ export async function updateSchoolCalendarHoliday(
 ) {
   return inTransaction(db, async (tx) => {
     const { originalDates, nextDates, byDate } =
-      await lockSchoolCalendarHolidayUpdate(tx, input);
+      await lockSchoolCalendarHolidayUpdate(tx, input, actorId);
     const nextSet = new Set(nextDates);
     const removedDates = originalDates.filter((date) => !nextSet.has(date));
     const changedAt = new Date();
@@ -279,7 +320,9 @@ export async function updateSchoolCalendarHoliday(
       changes.push({ ...change, before });
     }
     if (changes.some((change) => change.scheduleChanged)) {
-      await ensureSessionPlanningWindow(tx, changedAt);
+      await ensureSessionPlanningWindow(tx, changedAt, {
+        prelockedUsers: true,
+      });
       for (const change of changes)
         if (change.scheduleChanged)
           await notifySchoolCalendarChange(tx, {
@@ -297,11 +340,12 @@ export async function updateSchoolCalendarHoliday(
 export async function lockSchoolCalendarHolidayReset(
   tx: TransactionDb,
   input: z.infer<typeof schoolCalendarHolidayReset>,
+  actorId?: string,
 ) {
-  await lockEntity(tx, "program:period");
-  await lockSessionPlanning(tx);
+  await lockPlanningEntry(tx, actorId ? [actorId] : []);
   const dates = schoolCalendarRangeDates(input.from, input.to);
   for (const date of dates) await lockEntity(tx, `school-calendar:${date}`);
+  if (actorId !== undefined) await assertLiveAdminActor(tx, actorId);
   const current = await tx.schoolCalendarDay.findMany({
     where: { date: { gte: input.from, lte: input.to } },
     orderBy: { date: "asc" },
@@ -330,7 +374,11 @@ export async function resetSchoolCalendarHoliday(
   actorId: string,
 ) {
   return inTransaction(db, async (tx) => {
-    const { dates, byDate } = await lockSchoolCalendarHolidayReset(tx, input);
+    const { dates, byDate } = await lockSchoolCalendarHolidayReset(
+      tx,
+      input,
+      actorId,
+    );
     const changedAt = new Date();
     const changes: Array<{
       saved: SchoolCalendarDay;
@@ -343,7 +391,9 @@ export async function resetSchoolCalendarHoliday(
       changes.push({ ...change, before });
     }
     if (changes.some((change) => change.scheduleChanged)) {
-      await ensureSessionPlanningWindow(tx, changedAt);
+      await ensureSessionPlanningWindow(tx, changedAt, {
+        prelockedUsers: true,
+      });
       for (const change of changes)
         if (change.scheduleChanged)
           await notifySchoolCalendarChange(tx, {
@@ -361,9 +411,9 @@ export async function resetSchoolCalendar(
   actorId: string,
 ) {
   return inTransaction(db, async (tx) => {
-    await lockEntity(tx, "program:period");
-    await lockSessionPlanning(tx);
+    await lockPlanningEntry(tx, [actorId]);
     await lockEntity(tx, `school-calendar:${input.date}`);
+    await assertLiveAdminActor(tx, actorId);
     const current = await tx.schoolCalendarDay.findUnique({
       where: { date: input.date },
     });
@@ -375,7 +425,9 @@ export async function resetSchoolCalendar(
     const changedAt = new Date();
     const change = await persistSchoolCalendarReset(tx, current, actorId);
     if (change.scheduleChanged) {
-      await ensureSessionPlanningWindow(tx, changedAt);
+      await ensureSessionPlanningWindow(tx, changedAt, {
+        prelockedUsers: true,
+      });
       await notifySchoolCalendarChange(tx, {
         before: current,
         after: change.saved,

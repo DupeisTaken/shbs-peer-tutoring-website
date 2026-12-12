@@ -217,10 +217,14 @@ export const programRouter = createTRPCRouter({
     }),
   setCalendarDay: adminOnlyProcedure
     .input(programCalendarWrite)
-    .mutation(({ ctx, input }) => saveProgramCalendar(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      saveProgramCalendar(ctx.db, input, ctx.session.user.id),
+    ),
   removeCalendarDay: adminOnlyProcedure
     .input(programCalendarRemove)
-    .mutation(({ ctx, input }) => removeProgramCalendar(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      removeProgramCalendar(ctx.db, input, ctx.session.user.id),
+    ),
   captchaPublic: publicProcedure.query(({ ctx }) =>
     withSignupAdmission(ctx.db, ctx.headers, "read", undefined, () =>
       publicCaptcha(ctx.db),

@@ -25,7 +25,10 @@ import { insertSessionNotices } from "./notice-inserts";
 import { readContinuationPairingIds } from "./publication-continuations";
 import { lockActivePlanningUsers, lockPlanningSources } from "./source-locks";
 import { readOverlappingCohorts, readOverlappingHolds } from "./conflict-reads";
-import { evaluateOrdinaryCohorts } from "./room-occupancy";
+import {
+  evaluateOrdinaryCohorts,
+  timetableWeekdayMatchesPlan,
+} from "./room-occupancy";
 import {
   readSessionRefreshSchedules,
   readSessionRequestSources,
@@ -81,7 +84,7 @@ import {
   finishSchedulingInvalidationBatch,
   inSchedulingMaintenanceTransaction,
 } from "./maintenance";
-import { executionParticipantId, executionPairingId, executionPlanTutorId, executionResponseActor, executionResponseOwnerIds, executionAssignments, pairingEvidenceIds, supersededPairingIds, transferredPlanIsCurrent } from "~/server/participant-execution";
+import { executionParticipantId, executionPairingId, executionPlanTutorId, executionResponseActor, executionResponseOwnerIds, executionAssignments, executionSourceIdsBatch, pairingEvidenceIds, supersededPairingIds, transferredPlanIsCurrent } from "~/server/participant-execution";
 
 const planInclude = {
   assignments: true,
@@ -958,6 +961,7 @@ async function validateTarget(
   previewKind?: "RESCHEDULE" | "EXTRA",
   checkRoomOccupancy = false,
   captureSnapshot?: { current?: ValidationConflictSnapshot },
+  previewParentRequestId?: string,
 ) {
   let window: ReturnType<typeof plannedWindow>;
   try {
@@ -993,19 +997,20 @@ async function validateTarget(
         where: { id: excludeRequestId },
       })
     : null;
+  const effectiveKind = currentRequest?.kind ?? previewKind;
+  const effectiveParentRequestId =
+    currentRequest?.parentRequestId ?? previewParentRequestId ?? null;
   // Only children of one explicit split-extra request share an extra root. An
   // ordinary sibling cohort is never spare capacity for a new extra lesson.
   const sharedExtra =
-    currentRequest?.kind === "EXTRA" && currentRequest.parentRequestId
+    effectiveKind === "EXTRA" && effectiveParentRequestId
       ? await tx.sessionPlan.findUnique({
-          where: { generationKey: `extra:${currentRequest.parentRequestId}` },
+          where: { generationKey: `extra:${effectiveParentRequestId}` },
           select: { id: true },
         })
       : null;
   const reusablePlanId =
-    (currentRequest?.kind ?? previewKind) === "EXTRA"
-      ? sharedExtra?.id
-      : plan.id;
+    effectiveKind === "EXTRA" ? sharedExtra?.id : plan.id;
   // Only initial publication supplies a snapshot: its new cohort UUID has not
   // been inserted, so it cannot already own participants or a pending request.
   const sourceRoster = publication
@@ -1015,7 +1020,7 @@ async function validateTarget(
         select: { tuteeId: true },
       });
   const mayReleaseSource =
-    (currentRequest?.kind ?? previewKind) !== "EXTRA" &&
+    effectiveKind !== "EXTRA" &&
     // ALL captures its request's original audience. A later continuation can
     // leave someone at the source, so only actual roster coverage vacates it.
     // Initial publication validates a synthetic source without participants.
@@ -1149,9 +1154,9 @@ async function validateTarget(
   for (const hold of holds) {
     const offer = hold.offers.find((row) => row.id === hold.currentOfferId);
     if (
-      currentRequest?.parentRequestId &&
-      currentRequest.parentRequestId === hold.parentRequestId &&
-      currentRequest.kind === hold.kind &&
+      effectiveParentRequestId &&
+      effectiveParentRequestId === hold.parentRequestId &&
+      effectiveKind === hold.kind &&
       offer?.startsAt.getTime() === window.startsAt.getTime() &&
       offer.endsAt.getTime() === window.endsAt.getTime() &&
       offer.roomId === window.roomId &&
@@ -1182,8 +1187,10 @@ async function validateTarget(
       time.date === plan.originalDate;
     return !(own && (mayReleaseSource || mayShareSource));
   });
-  // Keep all regular exceptions, including cancellations/moves. Bound SQL parameters
-  // without one round trip per recurring candidate; the scheduling fence is still held.
+  // Keep all regular exceptions, including cancellations/moves, but exclude
+  // source-invalidated plans awaiting :r1 regeneration so live recurring slots
+  // still participate in conflict detection. Bound SQL parameters without one
+  // round trip per recurring candidate; the scheduling fence is still held.
   const materialized = publication?.materialized ?? new Set<string>();
   for (
     let offset = 0;
@@ -1195,7 +1202,11 @@ async function validateTarget(
         pairingId: {
           in: await pairingEvidenceIds(tx, recurringCandidates.slice(offset, offset + 500).map((row) => row.id)),
         },
-        plan: { originalDate: time.date, kind: "REGULAR" },
+        plan: {
+          originalDate: time.date,
+          kind: "REGULAR",
+          sourceScheduleFingerprint: { not: INVALIDATED_SCHEDULE_FINGERPRINT },
+        },
       },
       select: { pairingId: true },
     });
@@ -1227,8 +1238,8 @@ async function validateTarget(
       window,
       reusablePlanId,
       sourceId: source.id,
-      currentParentRequestId: currentRequest?.parentRequestId ?? null,
-      currentRequestKind: currentRequest?.kind ?? null,
+      currentParentRequestId: effectiveParentRequestId,
+      currentRequestKind: effectiveKind ?? null,
       cohorts: cohorts
         .filter(
           (cohort) =>
@@ -1785,7 +1796,8 @@ async function reconcileOrdinaryPlans(
       const effectiveDate = original.date;
       const day = calendar.resolve(effectiveDate);
       // Sessions scheduled before a pairing's scheduleEffectiveFrom remain on
-      // their kept slot/room (unless the school day closes or tutoring pauses).
+      // their kept slot/room, unless the school day closes, a timetable-swap
+      // override changes the day away from the original weekday, or tutoring pauses.
       const preCutover = Boolean(
         schedule?.scheduleEffectiveFrom &&
         plan.originalDate < schedule.scheduleEffectiveFrom &&
@@ -1794,7 +1806,12 @@ async function reconcileOrdinaryPlans(
       const applies =
         schedule !== null &&
         day.isSchoolDay &&
-        (preCutover || day.effectiveTimetableWeekday === schedule.dayOfWeek) &&
+        timetableWeekdayMatchesPlan(
+          day.effectiveTimetableWeekday,
+          plan.originalDate,
+          schedule.dayOfWeek,
+          preCutover,
+        ) &&
         !isRegularTutoringPaused(effectiveDate, computation.tutoringPauses ?? []);
       if (
         hasPending &&
@@ -2563,8 +2580,12 @@ async function finishAgreement(
         source.plan.assignments.find((row) => row.primary)?.pairingId ??
         source.plan.assignments[0]!.pairingId,
     },
-    select: { dayOfWeek: true },
+    select: { dayOfWeek: true, scheduleEffectiveFrom: true },
   });
+  const sourcePreCutover = Boolean(
+    sourcePairing?.scheduleEffectiveFrom &&
+      source.plan.originalDate < sourcePairing.scheduleEffectiveFrom,
+  );
   const calendarSuppressed =
     (source.sourceInvalidated ||
       source.plan.participants.some(
@@ -2573,7 +2594,12 @@ async function finishAgreement(
     source.plan.kind === "REGULAR" &&
     !source.rescheduled &&
     (!sourceCalendar.isSchoolDay ||
-      sourceCalendar.effectiveTimetableWeekday !== sourcePairing?.dayOfWeek);
+      !timetableWeekdayMatchesPlan(
+        sourceCalendar.effectiveTimetableWeekday,
+        source.plan.originalDate,
+        sourcePairing?.dayOfWeek,
+        sourcePreCutover,
+      ));
   const tutoringPauseSuppressed = source.plan.participants.some((person) =>
     person.cohortId === source.id && person.tutoringPauseSuppressed) &&
     isRegularTutoringPaused(source.date, await pauseRanges(tx));
@@ -3592,34 +3618,89 @@ async function respondingActor(
 ) {
   const account = await actorAccount(tx, actor, readOnly);
   const currentOffer = request.offers.find((row) => row.id === request.currentOfferId);
-  for (const response of currentOffer?.responses ?? []) {
-    const execution = await executionResponseActor(tx, response);
-    if (execution.userId !== actor.id || response.state !== "PENDING") continue;
+  const verifyExecutionResponse = async (
+    response: NonNullable<typeof currentOffer>["responses"][number],
+    execution: { userId: string; actorKey: string },
+  ) => {
     if (execution.actorKey.startsWith("tutor:"))
       await requireTutor(tx, actor, request.plan.tutorId, request.plan.id, readOnly);
-    else if ((await studentOwner(tx, execution.actorKey.slice(6))).id !== actor.id) return fail("This profile's owner changed.", "FORBIDDEN");
+    else if ((await studentOwner(tx, execution.actorKey.slice(6))).id !== actor.id)
+      return fail("This profile's owner changed.", "FORBIDDEN");
     return response.actorKey;
+  };
+  const resolvedResponses: Array<{
+    response: NonNullable<typeof currentOffer>["responses"][number];
+    execution: { userId: string; actorKey: string };
+  }> = [];
+  for (const response of currentOffer?.responses ?? []) {
+    const execution = await executionResponseActor(tx, response);
+    if (execution.userId !== actor.id) continue;
+    if (response.state === "PENDING") {
+      return verifyExecutionResponse(response, execution);
+    }
+    resolvedResponses.push({ response, execution });
   }
   if (account.tutorId === await executionPlanTutorId(tx, request.plan.id, request.plan.tutorId)) {
     await requireTutor(tx, actor, request.plan.tutorId, request.plan.id, readOnly);
     return `tutor:${request.plan.tutorId}`;
   }
+  // Support non-PENDING responses (e.g. a transferred/consolidated tutee who
+  // authored the current group counteroffer and is now calling requestSeparateSession),
+  // matching readSessionAgenda's myResponse / canRequestSplit resolution.
+  const participantIds = ids(request.participantIds);
+  for (const { response, execution } of resolvedResponses) {
+    if (
+      response.actorKey.startsWith("tutee:") &&
+      participantIds.includes(response.actorKey.slice("tutee:".length))
+    ) {
+      return verifyExecutionResponse(response, execution);
+    }
+  }
   const owned = await ownedStudentIds(tx, actor.id);
-  const offer = request.offers.find((row) => row.id === request.currentOfferId);
-  const pending = offer?.responses.find(
-    (row) =>
-      row.actorUserId === actor.id &&
-      row.state === "PENDING" &&
-      row.actorKey.startsWith("tutee:"),
+  // Prefer operationalStudentSources first (exact match to readSessionAgenda's
+  // ownedSources, excluding any participant transferred away via
+  // SessionParticipantExecution so it cannot shadow another owned participant).
+  const operationalOwned = await operationalStudentSources(
+    tx,
+    request.plan,
+    owned,
   );
-  const tuteeId = pending
-    ? pending.actorKey.slice("tutee:".length)
-    : ids(request.participantIds).find((id) => owned.includes(id));
-  if (tuteeId && !owned.includes(tuteeId))
-    return fail("This profile's owner changed.", "FORBIDDEN");
+  let tuteeId = participantIds.find((id) => operationalOwned.includes(id));
+  if (
+    !tuteeId &&
+    owned.length &&
+    typeof (tx as unknown as { participantConsolidation?: { findMany?: unknown } })
+      .participantConsolidation?.findMany === "function"
+  ) {
+    const byTarget = await executionSourceIdsBatch(tx, "TUTEE", owned);
+    const consolidatedOwned = new Set([...byTarget.values()].flat());
+    const participantExecutions = await tx.sessionParticipantExecution.findMany({
+      where: {
+        participantId: { in: request.plan.participants.map((row) => row.id) },
+      },
+    });
+    const pinnedByParticipantId = new Map(
+      participantExecutions.map((row) => [row.participantId, row.tuteeId]),
+    );
+    tuteeId = participantIds.find((id) => {
+      if (!consolidatedOwned.has(id)) return false;
+      const member = request.plan.participants.find((row) => row.tuteeId === id);
+      const pinned = member ? pinnedByParticipantId.get(member.id) : undefined;
+      return !pinned || owned.includes(pinned);
+    });
+  }
   if (!tuteeId)
     return fail("This request does not belong to your session.", "FORBIDDEN");
-  if ((await studentOwner(tx, tuteeId)).id !== actor.id)
+  const mappedParticipant = request.plan.participants.find(
+    (row) => row.tuteeId === tuteeId,
+  );
+  const participantExecution = mappedParticipant
+    ? await tx.sessionParticipantExecution.findUnique({
+        where: { participantId: mappedParticipant.id },
+      })
+    : null;
+  const effectiveTuteeId = participantExecution?.tuteeId ?? tuteeId;
+  if ((await studentOwner(tx, effectiveTuteeId)).id !== actor.id)
     return fail("This profile's owner changed.", "FORBIDDEN");
   return `tutee:${tuteeId}`;
 }
@@ -3805,7 +3886,11 @@ export async function requestSeparateSession(
 export async function formalizeSeparateSessions(
   db: DomainDb,
   actor: Actor,
-  input: Versioned & { requestId: string },
+  input: Versioned & {
+    requestId: string;
+    childOffers?: Record<string, PlanningTime>;
+    cancel?: boolean;
+  },
 ) {
   return inTransaction(db, async (tx) => {
     await lockPlanningEntry(tx, [actor.id]);
@@ -3824,6 +3909,14 @@ export async function formalizeSeparateSessions(
           parent.version !== input.expectedVersion
         )
           return fail("The split request changed. Reload first.", "CONFLICT");
+        if (
+          input.cancel &&
+          input.childOffers &&
+          Object.keys(input.childOffers).length > 0
+        )
+          return fail(
+            "Cannot supply individual child offers while cancelling a split request.",
+          );
         const offer = parent.offers.find(
           (row) => row.id === parent.currentOfferId,
         )!;
@@ -3834,8 +3927,84 @@ export async function formalizeSeparateSessions(
             "The original session has started or its roster changed. Reload the split outcome.",
             "CONFLICT",
           );
-        const responseOwners = await executionResponseOwnerIds(tx, offer.responses.map((row) => row.id));
-        for (const tuteeId of ids(parent.participantIds)) {
+        const participants = ids(parent.participantIds);
+        if (input.cancel) {
+          const expired = offer.startsAt <= now;
+          await closeRequest(
+            tx,
+            parent,
+            expired ? "EXPIRED" : "STALE",
+            expired ? "expired" : "stale",
+            now,
+          );
+          return {
+            id: parent.id,
+            childIds: [] as string[],
+            skippedParticipantIds: participants,
+          };
+        }
+        const resolvedChildOffers = new Map<string, PlanningTime>();
+        for (const [key, customTime] of Object.entries(input.childOffers ?? {})) {
+          let targetTuteeId: string | undefined;
+          if (participants.includes(key)) {
+            targetTuteeId = key;
+          } else {
+            const matched = (
+              await operationalStudentSources(tx, parent.plan, [key])
+            ).filter((id) => participants.includes(id));
+            if (matched.length === 1) targetTuteeId = matched[0];
+          }
+          if (!targetTuteeId)
+            return fail(
+              "Custom split offer references a participant not in this split request.",
+            );
+          if (resolvedChildOffers.has(targetTuteeId))
+            return fail(
+              "Duplicate custom split offer for the same participant.",
+            );
+          resolvedChildOffers.set(targetTuteeId, customTime);
+        }
+        const responseOwners = await executionResponseOwnerIds(
+          tx,
+          offer.responses.map((row) => row.id),
+        );
+        const childIds: string[] = [];
+        const skippedParticipantIds: string[] = [];
+        const parentKind =
+          parent.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE";
+        for (const tuteeId of participants) {
+          const customOffer = resolvedChildOffers.get(tuteeId);
+          if (!customOffer) {
+            if (offer.startsAt <= now) {
+              skippedParticipantIds.push(tuteeId);
+              continue;
+            }
+            try {
+              await validateTarget(
+                tx,
+                parent.plan,
+                offer,
+                [tuteeId],
+                source,
+                "ONE",
+                undefined,
+                now,
+                undefined,
+                false,
+                undefined,
+                parentKind,
+                false,
+                undefined,
+                parent.id,
+              );
+            } catch (error) {
+              if (error instanceof TRPCError) {
+                skippedParticipantIds.push(tuteeId);
+                continue;
+              }
+              throw error;
+            }
+          }
           const child = await tx.sessionPlanningRequest.create({
             data: {
               planId: parent.planId,
@@ -3847,31 +4016,59 @@ export async function formalizeSeparateSessions(
             },
           });
           const owner = await studentOwner(tx, tuteeId);
+          const targetOffer = customOffer ?? offer;
+          const matchesParentOffer =
+            !customOffer ||
+            (customOffer.date === offer.date &&
+              customOffer.startMin === offer.startMin &&
+              Boolean(customOffer.online) === offer.online &&
+              (customOffer.online ? null : (customOffer.roomId ?? null)) ===
+                (offer.online ? null : (offer.roomId ?? null)));
           const mutual =
+            matchesParentOffer &&
+            offer.startsAt > now &&
             offer.responses.some(
               (row) =>
                 row.actorKey === `tutor:${parent.plan.tutorId}` &&
                 (responseOwners.get(row.id) ?? row.actorUserId) === actor.id &&
-                row.state === "ACCEPTED" && affirmativeAcceptance.has(row.acceptedBy ?? ""),
+                row.state === "ACCEPTED" &&
+                affirmativeAcceptance.has(row.acceptedBy ?? ""),
             ) &&
             offer.responses.some(
               (row) =>
                 row.actorKey === `tutee:${tuteeId}` &&
                 (responseOwners.get(row.id) ?? row.actorUserId) === owner.id &&
-                row.state === "ACCEPTED" && affirmativeAcceptance.has(row.acceptedBy ?? ""),
+                row.state === "ACCEPTED" &&
+                affirmativeAcceptance.has(row.acceptedBy ?? ""),
             );
           const current = await makeOffer(
             tx,
             child.id,
             `tutor:${parent.plan.tutorId}`,
-            offer,
+            targetOffer,
             now,
             mutual ? `tutee:${tuteeId}` : undefined,
           );
           await finishAgreement(tx, current, now);
+          childIds.push(child.id);
         }
-        await closeRequest(tx, parent, "SPLIT", "split", now);
-        return { id: parent.id };
+        if (childIds.length > 0) {
+          await closeRequest(tx, parent, "SPLIT", "split", now);
+        } else {
+          // None of the carried parent offers could be reused individually
+          // (e.g. parent ALL offer overlapped source, lost its unheld slot, or
+          // started before source). Close the parent cleanly so participants
+          // can propose fresh individual times without deadlock.
+          const expired = offer.startsAt <= now;
+          await closeRequest(
+            tx,
+            parent,
+            expired ? "EXPIRED" : "STALE",
+            expired ? "expired" : "stale",
+            now,
+          );
+        }
+        return { id: parent.id, childIds, skippedParticipantIds };
       },
     );
   });
@@ -5006,8 +5203,12 @@ export async function syncContinuationPlanMembership(
     const suppressed =
       !input.releasedAt &&
       (!day.isSchoolDay ||
-        (!preCutover &&
-          day.effectiveTimetableWeekday !== sourcePairing?.dayOfWeek));
+        !timetableWeekdayMatchesPlan(
+          day.effectiveTimetableWeekday,
+          plan.originalDate,
+          sourcePairing?.dayOfWeek,
+          preCutover,
+        ));
     if (!input.releasedAt && !original && sourcePairing) {
       // Peers may already have completed an earlier agreed move. The new
       // learner still receives a future weekly default, never that past move.
@@ -5194,9 +5395,12 @@ export async function syncContinuationPlanMembership(
         tx,
         refreshed,
         changed,
-        suppressed ? "cancelled" : "schedule_updated",
+        suppressed || tutoringPaused ? "cancelled" : "schedule_updated",
         original.startsAt,
         [input.tuteeId],
+        tutoringPaused && !suppressed
+          ? tutoringPauseNoticeRange(plan.originalDate, tutoringPauses)
+          : undefined,
       );
     }
   }
