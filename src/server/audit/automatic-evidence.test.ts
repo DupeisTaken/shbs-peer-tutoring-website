@@ -112,6 +112,7 @@ function expiredFixture(failAudit = false) {
     tutee: { findUnique: async () => ({ status: current.status }), findUniqueOrThrow: async () => ({ id: "student", personId: null, historyIdentityRevision: 0, status: current.status }),
       updateMany: async () => { current.status = "INACTIVE"; return { count: 1 }; } },
     studentRequestReview: { updateMany: async () => ({ count: 1 }) },
+    studentSignupAppeal: { updateMany: async () => ({ count: 0 }) },
     auditLog: { create: async ({ data }: { data: unknown }) => {
       order.push("system-audit"); if (failAudit) throw new Error("Audit unavailable"); current.audits.push(data); return {};
     } },
