@@ -4,7 +4,7 @@ import { z } from "zod";
 import { assignParticipantPerson, personGraph, personSource, type PersonSource } from "./person-identity";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { lockUsernameNamespace } from "./auth/username";
-import { verifyPasswordConfirmation } from "./auth/password-confirmation";
+import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 
 const sourceKey = (source: PersonSource) => `${source.kind}:${source.id}`;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -157,7 +157,7 @@ export async function partitionPersonRecords(db: DomainDb, actorId: string, raw:
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "AcademicProfile", "AccountEmail", "SchoolDeparture", "StudentProfileOwnership", "TutorProfileOwnership" IN SHARE ROW EXCLUSIVE MODE`;
     const actor = await requireReviewer(tx, actorId);
     // A failed confirmation rejects this input; it does not revoke reviewer access.
-    if (!verifyPasswordConfirmation(actorId, input.confirmPassword, actor.passwordHash))
+    if (!(await verifyPasswordConfirmationAsync(actorId, input.confirmPassword, actor.passwordHash)))
       throw new TRPCError({ code: "BAD_REQUEST", message: "Password is incorrect." });
     const { graph, person, selected, preview } = await plan(tx, input);
     if (preview.fingerprint !== input.fingerprint)

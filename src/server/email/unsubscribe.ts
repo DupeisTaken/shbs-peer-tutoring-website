@@ -147,13 +147,19 @@ async function eligibleDelivery(client: DomainDb, deliveryId: string) {
       user: { include: { emails: true, notificationPreferences: true } },
     },
   });
-  if (!row?.user || row.user.mergedIntoId || row.previousPrimary) return null;
+  if (
+    !row?.user ||
+    row.user.mergedIntoId ||
+    row.user.recoveryVoidedAt ||
+    row.previousPrimary
+  )
+    return null;
   const legacyCategory = optionalEmailCategory(row.category);
   const topic = isNotificationCategory(row.preferenceTopic)
     ? row.preferenceTopic
     : null;
   const category = legacyCategory ? (topic ?? legacyCategory) : null;
-  // Retired accounts and removed/unverified addresses cannot control current preferences.
+  // Retired, recovery-voided accounts and removed/unverified addresses cannot control current preferences.
   // A still-owned secondary address remains valid even if secondary delivery was disabled.
   const owned = row.user.emails.some(
     (address) => address.email === row.recipient && address.verifiedAt !== null,
@@ -269,7 +275,7 @@ export async function unsubscribeFromEmail(
           ? (selectedCategories as readonly NotificationCategory[])
           : deliveryTopics(delivery);
     const topics = requestedTopics.filter((topic) => !locked.has(topic));
-    if (!topics.length && (scope === "category" || scope === "selected"))
+    if (!topics.length)
       return {
         status: "locked",
         category: delivery.category,

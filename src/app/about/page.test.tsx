@@ -9,6 +9,8 @@ import {
   getAboutContent,
 } from "~/lib/about-content";
 import { layoutSchema, type Block } from "~/lib/page-blocks";
+import type { SignedInLinkMap } from "~/lib/signed-in-landing-links";
+import type * as PageBlocksModule from "~/app/_components/page-blocks";
 
 const mocks = vi.hoisted(() => ({
   locale: "en",
@@ -23,6 +25,7 @@ const mocks = vi.hoisted(() => ({
     isPreview: boolean;
   } | null,
   authorize: { ok: false },
+  getSignedInLandingLinks: vi.fn<() => Promise<SignedInLinkMap | undefined>>(),
 }));
 
 vi.mock("next-intl/server", () => ({
@@ -58,6 +61,7 @@ vi.mock("~/lib/branding", () => ({
 }));
 vi.mock("~/app/_components/signed-in-workspace-header", () => ({
   getSignedInWorkspaceHeader: async () => null,
+  getSignedInLandingLinks: mocks.getSignedInLandingLinks,
 }));
 vi.mock("~/app/_components/language-switcher", () => ({
   LanguageSwitcher: () => <select aria-label="Language" />,
@@ -65,15 +69,21 @@ vi.mock("~/app/_components/language-switcher", () => ({
 vi.mock("~/app/_components/theme-switcher", () => ({
   ThemeSwitcher: () => <button>Theme</button>,
 }));
-vi.mock("~/app/_components/page-blocks", () => ({
-  PageBlocks: ({ blocks, locale }: { blocks: Block[]; locale: string }) => (
-    <div
-      data-testid="custom-about-blocks"
-      data-count={blocks.length}
-      lang={locale}
-    />
-  ),
-}));
+vi.mock("~/app/_components/page-blocks", async (importOriginal) => {
+  const actual = await importOriginal<typeof PageBlocksModule>();
+  return {
+    ...actual,
+    PageBlocks: (props: Parameters<typeof actual.PageBlocks>[0]) => (
+      <div
+        data-testid="custom-about-blocks"
+        data-count={props.blocks.length}
+        lang={props.locale}
+      >
+        <actual.PageBlocks {...props} />
+      </div>
+    ),
+  };
+});
 
 afterEach(() => {
   cleanup();
@@ -84,6 +94,7 @@ afterEach(() => {
   mocks.features = { CREW: true, VIEWER_SIGNUP: true };
   mocks.custom = null;
   mocks.authorize = { ok: false };
+  mocks.getSignedInLandingLinks.mockReset().mockResolvedValue(undefined);
 });
 
 it.each([...LOCALES, "custom"])(
@@ -248,4 +259,60 @@ it("keeps translated section anchors aligned and starter blocks valid across all
     expect(starterTitles[locale]).toBe(getAboutContent(locale).title);
   }
   expect(layoutSchema.safeParse(buildStarterAboutBlocks()).success).toBe(true);
+});
+
+it("passes signedInLinks to PageBlocks on live custom /about and omits them in draft preview and built-in mode (#1057)", async () => {
+  mocks.getSignedInLandingLinks.mockResolvedValue({
+    byPath: {
+      "/tutee": { href: "/student", label: "Enter Tutee Page" },
+      "/tutor": { href: "/dashboard", label: "Enter Tutor Page" },
+    },
+  });
+
+  // Live custom About rewrites signup CTAs to workspace links.
+  mocks.custom = {
+    title: "Custom About Live",
+    titleLocale: "en",
+    blocks: buildStarterAboutBlocks(),
+    isPreview: false,
+  };
+  render(await AboutPage());
+  expect(mocks.getSignedInLandingLinks).toHaveBeenCalledTimes(1);
+  expect(
+    screen
+      .getByRole("link", { name: "Enter Tutee Page" })
+      .getAttribute("href"),
+  ).toBe("/student");
+  expect(
+    screen
+      .getByRole("link", { name: "Enter Tutor Page" })
+      .getAttribute("href"),
+  ).toBe("/dashboard");
+  expect(document.querySelector('a[href="/tutee"]')).toBeNull();
+  expect(document.querySelector('a[href="/tutor"]')).toBeNull();
+
+  // Draft preview omits signedInLinks so editors see raw public visitor links.
+  cleanup();
+  mocks.getSignedInLandingLinks.mockClear();
+  mocks.custom = {
+    title: "Custom About Draft",
+    titleLocale: "en",
+    blocks: buildStarterAboutBlocks(),
+    isPreview: true,
+  };
+  mocks.authorize = { ok: true };
+  render(
+    await AboutPage({ searchParams: Promise.resolve({ preview: "custom" }) }),
+  );
+  expect(mocks.getSignedInLandingLinks).not.toHaveBeenCalled();
+  expect(document.querySelector('a[href="/tutee"]')).toBeTruthy();
+  expect(document.querySelector('a[href="/tutor"]')).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Enter Tutee Page" })).toBeNull();
+
+  // Built-in About skips getSignedInLandingLinks.
+  cleanup();
+  mocks.getSignedInLandingLinks.mockClear();
+  mocks.custom = null;
+  render(await AboutPage());
+  expect(mocks.getSignedInLandingLinks).not.toHaveBeenCalled();
 });

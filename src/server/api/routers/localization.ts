@@ -10,8 +10,43 @@ import { z } from "zod";
 
 import { createTRPCRouter, translatorProcedure } from "~/server/api/trpc";
 import { LOCALES } from "~/i18n/config";
+import { deferUntilCommit, translationPublicationScope } from "~/server/db-scope";
 import { listManagedLanguages } from "~/server/i18n/languages";
 import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
+
+const pendingStringDraftPayload = z.object({
+  locale: z.string(),
+  key: z.string(),
+  value: z.string(),
+});
+
+/**
+ * Overlay a translator's pending `localization.setString` drafts onto the live override map.
+ * Blank or base-matching draft values clear the effective override (matching `setString` publish
+ * semantics) so Reset drafts display `base` instead of an empty string.
+ */
+export function overlayPendingStringDrafts(
+  overrideMap: Map<string, string>,
+  drafts: readonly { payload: unknown }[],
+  locale: string,
+  enFlat: Readonly<Record<string, string>>,
+  localeFlat: Readonly<Record<string, string>>,
+): void {
+  for (const draft of drafts) {
+    const data = pendingStringDraftPayload.safeParse(draft.payload);
+    if (!data.success || data.data.locale !== locale) continue;
+    const { key, value } = data.data;
+    const base =
+      (Object.hasOwn(localeFlat, key) ? localeFlat[key] : undefined) ??
+      (Object.hasOwn(enFlat, key) ? enFlat[key] : undefined) ??
+      "";
+    if (!value.trim() || value === base) {
+      overrideMap.delete(key);
+    } else {
+      overrideMap.set(key, value);
+    }
+  }
+}
 
 const isBuiltin = (code: string) =>
   (LOCALES as readonly string[]).includes(code);
@@ -50,22 +85,22 @@ export const localizationRouter = createTRPCRouter({
         select: { key: true, value: true },
       });
       const overrideMap = new Map(overrides.map((o) => [o.key, o.value]));
-      if (!["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role)) {
+      if (!["HEAD", "ADMIN"].includes(ctx.session.role)) {
         const drafts = await ctx.db.translationDraft.findMany({
           where: {
             authorId: ctx.session.user.id,
             state: "PENDING",
             operation: "localization.setString",
           },
-          orderBy: { createdAt: "asc" },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         });
-        for (const draft of drafts) {
-          const data = z
-            .object({ locale: z.string(), key: z.string(), value: z.string() })
-            .safeParse(draft.payload);
-          if (data.success && data.data.locale === locale)
-            overrideMap.set(data.data.key, data.data.value);
-        }
+        overlayPendingStringDrafts(
+          overrideMap,
+          drafts,
+          locale,
+          enFlat,
+          localeFlat,
+        );
       }
 
       // Resolve the requested reference languages (dedup; drop the target + English).
@@ -109,6 +144,7 @@ export const localizationRouter = createTRPCRouter({
     .input(translationSetterInputs["localization.setString"])
     .mutation(async ({ ctx, input: parsed }) => {
       const { intent, ...input } = parsed;
+      const published: { locale: string | null } = { locale: null };
       const result = await dispatchTranslationWrite({
         db: ctx.db,
         session: ctx.session,
@@ -132,6 +168,7 @@ export const localizationRouter = createTRPCRouter({
             await tx.messageOverride.deleteMany({
               where: { locale, key: input.key },
             });
+            published.locale = locale;
             return { result: { ok: true, cleared: true } };
           }
           await tx.messageOverride.upsert({
@@ -144,10 +181,20 @@ export const localizationRouter = createTRPCRouter({
               updatedByName: actorSession.user.name,
             },
           });
+          published.locale = locale;
           return { result: { ok: true, cleared: false } };
         },
       });
-      invalidateMessageOverridesCache(input.locale);
+      if (published.locale !== null && !translationPublicationScope.getStore()) {
+        const locale = published.locale;
+        if (
+          !deferUntilCommit(async () => {
+            invalidateMessageOverridesCache(locale);
+          })
+        ) {
+          invalidateMessageOverridesCache(locale);
+        }
+      }
       return result;
     }),
 });

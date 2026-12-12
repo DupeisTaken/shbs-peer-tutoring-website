@@ -6,6 +6,8 @@ import { changeSchoolDeparture } from "./school-departure";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
+import { DEPARTURE_REQUEST_RATE_LIMIT } from "~/server/api/routers/departure";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const head = "c194000000000000000000001";
@@ -36,6 +38,7 @@ const change = (
 });
 
 beforeEach(async () => {
+  resetRateLimitsForTest();
   await resetTestDatabase(db);
   await db.tutor.create({
     data: {
@@ -782,3 +785,65 @@ it.each(["GRADUATED", "TRANSFERRED"] as const)(
     });
   },
 );
+
+it("blocks VIEWER departure requests, enforces one pending request per user, and rate-limits churn (#1068)", async () => {
+  await expect(
+    caller(viewer).departure.request({
+      action: "GRADUATED",
+      expectedRevision: 0,
+      explanation: "Viewer attempting departure",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(await db.approvalRequest.count()).toBe(0);
+
+  const first = await caller(person).departure.request({
+    action: "TRANSFERRED",
+    expectedRevision: 0,
+    explanation: "First departure explanation",
+  });
+  // Exact repeat returns the existing pending request idempotently.
+  const exactRepeat = await caller(person).departure.request({
+    action: "TRANSFERRED",
+    expectedRevision: 0,
+    explanation: "First departure explanation",
+  });
+  expect(exactRepeat.id).toBe(first.id);
+
+  // Varying explanation cannot bypass deduplication or flood reviewer notifications.
+  const notificationsBefore = await db.notification.count();
+  await expect(
+    caller(person).departure.request({
+      action: "TRANSFERRED",
+      expectedRevision: 0,
+      explanation: "Altered explanation attempting duplicate queue entry",
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await db.approvalRequest.count({ where: { state: "PENDING" } })).toBe(1);
+  expect(await db.notification.count()).toBe(notificationsBefore);
+
+  // After rejection, a fresh request succeeds until the per-user rate limit is reached.
+  await caller(admin).approval.decide({
+    id: first.id,
+    approve: false,
+    note: "Declined for retry test",
+  });
+  for (let i = 3; i < DEPARTURE_REQUEST_RATE_LIMIT.max; i++) {
+    const req = await caller(person).departure.request({
+      action: "TRANSFERRED",
+      expectedRevision: 0,
+      explanation: `Retry ${i}`,
+    });
+    await caller(admin).approval.decide({
+      id: req.id,
+      approve: false,
+      note: "Declined",
+    });
+  }
+  await expect(
+    caller(person).departure.request({
+      action: "TRANSFERRED",
+      expectedRevision: 0,
+      explanation: "Over rate limit",
+    }),
+  ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+});

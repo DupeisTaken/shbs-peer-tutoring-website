@@ -8,6 +8,7 @@ import { db } from "~/server/db";
 import { signIn } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import {
+  SIGNIN_IDENTIFIER_MAX_LENGTH,
   SIGNIN_MAX_PER_IDENTIFIER,
   SIGNIN_MAX_PER_IP,
   SIGNIN_WINDOW_MS,
@@ -268,6 +269,9 @@ export async function signInAction(
   const passwordRaw = formData.get("password");
   const identifier = typeof identifierRaw === "string" ? identifierRaw : "";
   const password = typeof passwordRaw === "string" ? passwordRaw : "";
+  if (identifier.length > SIGNIN_IDENTIFIER_MAX_LENGTH) {
+    return { step: "password", error: await authError("invalidCredentials") };
+  }
   const normalizedIdentifier = identifier.trim().toLowerCase();
   const ip = await clientIp();
   // Short-circuit already-throttled callers/identifiers BEFORE touching PostgreSQL

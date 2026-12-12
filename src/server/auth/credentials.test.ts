@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type * as PasswordModule from "./password";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
+import {
+  rateLimitEntryCountForTest,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
 const mocks = vi.hoisted(() => ({
   findFirst: vi.fn(),
   verifyPassword: vi.fn(),
@@ -8,7 +13,13 @@ vi.mock("~/server/db", () => ({
   db: { user: { findFirst: mocks.findFirst } },
 }));
 vi.mock("./password", () => ({ verifyPasswordAsync: mocks.verifyPassword }));
-import { clientIpFromRequest, verifySigninPassword } from "./credentials";
+import {
+  DUMMY_SCRYPT_HASH,
+  SIGNIN_IDENTIFIER_MAX_LENGTH,
+  clientIpFromRequest,
+  findSigninTwoFactorUser,
+  verifySigninPassword,
+} from "./credentials";
 
 const originalTrustProxy = process.env.SIGNUP_TRUST_PROXY;
 
@@ -18,6 +29,7 @@ afterEach(() => {
 });
 
 beforeEach(() => {
+  resetRateLimitsForTest();
   mocks.verifyPassword.mockReset().mockReturnValue(true);
   mocks.findFirst.mockReset().mockResolvedValue({
     id: "student",
@@ -31,6 +43,20 @@ beforeEach(() => {
 });
 
 it("allows a class of students to sign in behind one school IP", async () => {
+  mocks.findFirst.mockImplementation(
+    async (query: { where: { OR: Array<{ email?: string }> } }) => {
+      const email = query.where.OR[0]?.email ?? "student";
+      return {
+        id: `student-${email}`,
+        email,
+        name: "Student",
+        passwordHash: "hash",
+        sessionVersion: 0,
+        twoFactorEnabled: false,
+        suspendedAt: null,
+      };
+    },
+  );
   for (let i = 0; i < 35; i++)
     expect(
       (
@@ -94,7 +120,7 @@ it("still rejects incorrect credentials for a suspended account", async () => {
   ).toEqual({ ok: false, reason: "invalid" });
 });
 
-it("rejects a voided admission account even if a credential read contains an old hash", async () => {
+it("rejects a voided admission account after equalized dummy scrypt work without verifying the old hash", async () => {
   mocks.findFirst.mockResolvedValueOnce({
     id: "voided",
     passwordHash: "old-hash",
@@ -103,11 +129,100 @@ it("rejects a voided admission account even if a credential read contains an old
   expect(
     await verifySigninPassword("voided@example.test", "password", "voided-ip"),
   ).toEqual({ ok: false, reason: "invalid" });
-  expect(mocks.verifyPassword).not.toHaveBeenCalled();
+  expect(mocks.verifyPassword).toHaveBeenCalledTimes(1);
+  expect(mocks.verifyPassword).toHaveBeenCalledWith(
+    "password",
+    DUMMY_SCRYPT_HASH,
+  );
   const query = mocks.findFirst.mock.calls[0]?.[0] as {
     where: { recoveryVoidedAt: Date | null };
   };
   expect(query.where.recoveryVoidedAt).toBeNull();
+});
+
+it("shares one canonical signin:user budget across distinct aliases of the same account", async () => {
+  const aliases = [
+    "primary@example.test",
+    "alice",
+    "alice_tutor",
+    "secondary1@example.test",
+    "secondary2@example.test",
+  ];
+  mocks.verifyPassword.mockResolvedValue(false);
+  mocks.findFirst.mockResolvedValue({
+    id: "canonical-user-1",
+    email: "primary@example.test",
+    name: "Alice",
+    passwordHash: "real-hash",
+    sessionVersion: 0,
+    twoFactorEnabled: false,
+    suspendedAt: null,
+    recoveryVoidedAt: null,
+  });
+  for (let i = 0; i < 10; i++) {
+    const alias = aliases[i % 4]!;
+    expect(await verifySigninPassword(alias, "wrong", `198.51.100.${i}`)).toEqual(
+      { ok: false, reason: "invalid" },
+    );
+  }
+  expect(mocks.verifyPassword).toHaveBeenCalledTimes(10);
+  // 11th attempt via a brand-new 5th alias hits the shared canonical per-user bucket before scrypt.
+  expect(
+    await verifySigninPassword(aliases[4]!, "wrong", "198.51.100.99"),
+  ).toEqual({ ok: false, reason: "rate_limited" });
+  expect(mocks.verifyPassword).toHaveBeenCalledTimes(10);
+});
+
+it("rejects identifiers longer than SIGNIN_IDENTIFIER_MAX_LENGTH before rate-limiting or DB lookup", async () => {
+  for (const oversized of [
+    "a".repeat(SIGNIN_IDENTIFIER_MAX_LENGTH + 1),
+    " ".repeat(10_000),
+  ]) {
+    expect(
+      await verifySigninPassword(oversized, "password", "192.0.2.50"),
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(await findSigninTwoFactorUser(oversized)).toBeNull();
+  }
+  expect(mocks.findFirst).not.toHaveBeenCalled();
+  expect(mocks.verifyPassword).not.toHaveBeenCalled();
+  expect(rateLimitEntryCountForTest("signin")).toBe(0);
+
+  // Exact boundary (320 chars) is allowed through.
+  const exact = "a".repeat(SIGNIN_IDENTIFIER_MAX_LENGTH);
+  expect(
+    (await verifySigninPassword(exact, "password", "192.0.2.51")).ok,
+  ).toBe(true);
+});
+
+it("runs dummy scrypt equalization on missing and passwordless accounts", async () => {
+  mocks.findFirst.mockResolvedValueOnce(null);
+  expect(
+    await verifySigninPassword("unknown@example.test", "pw", "192.0.2.60"),
+  ).toEqual({ ok: false, reason: "invalid" });
+  expect(mocks.verifyPassword).toHaveBeenLastCalledWith("pw", DUMMY_SCRYPT_HASH);
+
+  mocks.findFirst.mockResolvedValueOnce({
+    id: "passwordless",
+    email: "nopw@example.test",
+    name: "NoPw",
+    passwordHash: null,
+    sessionVersion: 0,
+    twoFactorEnabled: false,
+    suspendedAt: null,
+    recoveryVoidedAt: null,
+  });
+  expect(
+    await verifySigninPassword("nopw@example.test", "pw2", "192.0.2.61"),
+  ).toEqual({ ok: false, reason: "invalid" });
+  expect(mocks.verifyPassword).toHaveBeenLastCalledWith("pw2", DUMMY_SCRYPT_HASH);
+});
+
+it("uses a syntactically valid DUMMY_SCRYPT_HASH that runs real scrypt without throwing", async () => {
+  expect(DUMMY_SCRYPT_HASH).toMatch(/^scrypt\$[0-9a-f]{32}\$[0-9a-f]{128}$/);
+  const actualPassword = await vi.importActual<typeof PasswordModule>("./password");
+  expect(
+    await actualPassword.verifyPasswordAsync("password", DUMMY_SCRYPT_HASH),
+  ).toBe(false);
 });
 
 it("rejects passwords exceeding PASSWORD_MAX_LENGTH before querying or hashing", async () => {
