@@ -534,7 +534,9 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
             "departure.setState",
             { userId: targetId, action: departureAction },
           );
+          // #1068: Standalone VIEWER accounts are never school participants and cannot queue departure requests.
           const isSelfDeparture =
+            nonMgmtRole !== "VIEWER" &&
             actorId === targetId &&
             (departureAction === "GRADUATED" ||
               departureAction === "TRANSFERRED" ||

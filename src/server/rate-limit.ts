@@ -89,6 +89,7 @@ const AUTHENTICATED_PREFIXES = [
   "history-link:",
   "tutor-history-link:",
   "home-images:user:",
+  "departure:",
 ];
 const SIGNIN_PREFIXES = ["signin:", "signin-2fa:", "signin-2fa-resend:"];
 const AUTH_BOUNDARY_PREFIXES = [

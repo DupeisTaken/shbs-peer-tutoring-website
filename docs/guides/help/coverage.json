@@ -1148,6 +1148,8 @@
     "route": "/student?view=requests",
     "sources": [
       "src/app/_components/student-signup-editor.tsx",
+      "src/server/student-signup-editor.ts",
+      "src/lib/subject-drop.ts",
       "src/server/api/routers/student-workflow.ts",
       "docs/guides/user-guide.md"
     ],
@@ -1156,6 +1158,9 @@
       "edit owned signup",
       "edit availability",
       "assigned subject restrictions",
+      "single-subject drop",
+      "14-day subject cooldown",
+      "reopen dropped subject",
       "recall unmatched request",
       "priority preservation"
     ],
@@ -1185,6 +1190,13 @@
       },
       {
         "number": 3,
+        "screenshot": null,
+        "supplementaryScreenshots": [],
+        "views": [],
+        "callouts": []
+      },
+      {
+        "number": 4,
         "screenshot": null,
         "supplementaryScreenshots": [],
         "views": [],
@@ -1794,11 +1806,16 @@
       "src/app/(tutor)/_components/attendance-form.tsx",
       "src/app/_components/session-agenda.tsx",
       "src/app/(tutor)/_components/tutor-schedule.tsx",
+      "src/server/api/routers/tutor.ts",
       "docs/guides/user-guide.md"
     ],
     "covers": [
       "dated attendance",
+      "00:00 attendance opening",
       "actual time location",
+      "odd-hour confirmation",
+      "pre-submission review warnings",
+      "0-hour hold session flag",
       "tutor student attendance",
       "absence reasons",
       "ratings comments",
@@ -3467,7 +3484,7 @@
   {
     "slug": "manage-crew-membership",
     "audience": "staff",
-    "route": "/admin/crew",
+    "route": "/admin/crew-review",
     "sources": [
       "src/app/(admin)/admin/crew-review/page.tsx",
       "src/app/(admin)/admin/crew/page.tsx",
@@ -3645,11 +3662,16 @@
     "route": "/admin/session-flags",
     "sources": [
       "src/app/(admin)/admin/session-flags/page.tsx",
+      "src/app/_components/session-flag-board.tsx",
+      "src/server/api/routers/tutor.ts",
+      "src/server/api/routers/admin.ts",
       "src/server/api/routers/corrections.ts",
       "src/server/api/routers/crew.ts"
     ],
     "covers": [
       "attendance flag evidence",
+      "submission-warning flags",
+      "0-hour hold restoration",
       "flag approval/rejection",
       "patrol correction",
       "flag deductions",

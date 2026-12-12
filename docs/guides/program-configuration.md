@@ -344,20 +344,39 @@ Viewer without converting to the exclusive Viewer role).
 
 ## Review attendance flags
 
-**Action Queue → Attendance Flags** compares in-person session present
-counts against Crew observations in the same room/date within ±15 minutes
-(online sessions excluded; combined blocks count distinct students once; `4+` is
-a lower bound).
+**Action Queue → Attendance Flags** (`/admin/session-flags`) collects two types
+of `PENDING` `SessionFlag` items for staff review:
 
-- Lower exact headcounts open a pending flag. Staff choose **Dismiss**, **Warn**,
-  **Penalize** (default 0.5 h deduction for that period) or **Escalate**
-  (Admin/Head direct; Coordinator proposes).
-- Attendance or patrol corrections reopen review and remove linked deductions.
-  Patrol corrections affect only overlapping in-person sessions and never clear
-  attendance-submission warnings; approving a warning re-checks Crew headcounts
-  and issues any withheld automatic absence cards.
-  Failed reads never render as an empty queue; denied access conceals flags until
-  a fresh successful read.
+- **Crew patrol headcount discrepancies:** Compares in-person session present
+  counts against Crew observations in the same room/date within ±15 minutes
+  (online sessions and roomless entries excluded; combined blocks count distinct
+  students once; `4+` is a lower bound). Lower exact headcounts open a pending
+  flag without imposing automatic penalties.
+- **Attendance submission-warning flags:** When a tutor confirms an attendance
+  submission of **at least 5 minutes** after a pre-submission review warning
+  (such as an overlapping saved attendance block, duration over 135 minutes / 3×
+  a regular 45-minute session, missing room, stale cohort version, or
+  schedule/roster drift), the server holds the session's service hours at `0`
+  (`shFactor = 0`, `shCount = 0`), creates a `PENDING` submission-warning
+  `SessionFlag`, and notifies both management and the submitting tutor. Sessions
+  shorter than 5 minutes do not trigger submission-warning flags, and automatic
+  patrol reconciliation preserves unapproved submission-warning flags.
+- **Review decisions:** Staff choose **Dismiss as Valid** (`DISMISS`), **Record
+  Warning** (`WARN`), **Apply Penalty** (`PENALIZE`, default `0.5` h deduction
+  for that period), or **Escalate for Removal** (`ESCALATE`) (Admin/Head direct;
+  Coordinator proposes). Choosing **Dismiss as Valid** on a submission-warning
+  flag automatically recomputes and restores the session's service hours on the
+  primary row, issues any withheld automatic `RED` absence cards (when
+  `DISCIPLINE` is enabled and the tutor was present), re-checks Crew headcounts
+  (replacing the dismissed warning with a fresh `PENDING` Crew flag on an
+  undercount), and notifies the tutor.
+- **Corrections & read safety:** Attendance corrections remove linked flag
+  deductions, reopen patrol discrepancy flags, and clear submission-warning
+  flags before rechecking patrol evidence. Patrol corrections affect only
+  overlapping in-person sessions (±15 minutes), reopen patrol discrepancy flags,
+  and never delete or reset submission-warning flags or their deductions. Failed
+  reads never render as an empty queue; denied access conceals flags until a
+  fresh successful read.
 
 ## Tutor hour adjustments
 
