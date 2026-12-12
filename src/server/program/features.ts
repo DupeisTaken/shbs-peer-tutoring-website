@@ -165,7 +165,9 @@ export async function applyPendingFeatures(
     if (
       !deferUntilCommit(async () => {
         invalidateFeaturesCache();
-      })
+      }) &&
+      !databaseScope.getStore() &&
+      "$connect" in db
     ) {
       invalidateFeaturesCache();
     }

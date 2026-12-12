@@ -130,7 +130,7 @@ export function evaluateQueueBacklogReasons(
     reasons.push("queue_backlog:student_signup_notice");
   }
   if (
-    queues.scheduledProgramRefresh.oldestDueSeconds > staleThresholdSeconds ||
+    queues.scheduledProgramRefresh.due > 0 ||
     queues.scheduledProgramRefresh.blocked > 0 ||
     queues.scheduledProgramRefresh.failed > 0
   ) {

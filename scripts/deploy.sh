@@ -363,7 +363,7 @@ SKIP_MIGRATIONS=1 docker compose "${COMPOSE_ARGS[@]}" up -d --no-deps --force-re
 check_slot_health() {
   local slot="$1"
   if ! docker compose "${COMPOSE_ARGS[@]}" exec -T "$slot" \
-    node -e "fetch('http://127.0.0.1:3000/api/trpc/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1
+    node -e "fetch('http://127.0.0.1:3000/api/trpc/health', { signal: AbortSignal.timeout(10000) }).then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))" >/dev/null 2>&1
   then
     return 1
   fi
@@ -371,7 +371,7 @@ check_slot_health() {
   # rather than passing secrets on host docker CLI argv. Gate cutover on slot readiness
   # (ready === true and not shutting down), falling back to ok && !degraded for older payloads.
   docker compose "${COMPOSE_ARGS[@]}" exec -T "$slot" \
-    node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h }).then(async (r) => { if (r.status !== 200) process.exit(1); const d = await r.json(); const ready = d && (typeof d.ready === 'boolean' ? d.ready === true : (d.ok === true && d.degraded !== true)); process.exit(ready && d.shuttingDown !== true ? 0 : 1); }).catch(() => process.exit(1))" >/dev/null 2>&1
+    node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) }).then(async (r) => { if (r.status !== 200) process.exit(1); const d = await r.json(); const ready = d && (typeof d.ready === 'boolean' ? d.ready === true : (d.ok === true && d.degraded !== true)); process.exit(ready && d.shuttingDown !== true ? 0 : 1); }).catch(() => process.exit(1))" >/dev/null 2>&1
 }
 
 echo "[deploy] Polling ${TARGET_SLOT} health (timeout: ${DEPLOY_HEALTH_TIMEOUT}s)..."

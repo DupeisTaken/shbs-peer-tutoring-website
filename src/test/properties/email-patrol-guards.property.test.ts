@@ -2264,18 +2264,25 @@ describe("Cluster 11: Windowed queue backlog readiness & request-notice retry tr
             attempts,
             maxAttempts,
           });
-          expect(res.signupNoticeState).toBe(res.deliveryStatus);
+          // Must always satisfy PostgreSQL StudentSignupNotice_state_check.
+          expect(["PENDING", "SENT", "FAILED", "BLOCKED"]).toContain(
+            res.signupNoticeState,
+          );
           if (sent) {
             expect(res.deliveryStatus).toBe("SENT");
+            expect(res.signupNoticeState).toBe("SENT");
             expect(res.terminal).toBe(true);
           } else if (!isCurrent) {
             expect(res.deliveryStatus).toBe("SUPERSEDED");
+            expect(res.signupNoticeState).toBe("BLOCKED");
             expect(res.terminal).toBe(true);
           } else if (attempts >= maxAttempts) {
             expect(res.deliveryStatus).toBe("FAILED");
+            expect(res.signupNoticeState).toBe("FAILED");
             expect(res.terminal).toBe(true);
           } else {
             expect(res.deliveryStatus).toBe("PENDING");
+            expect(res.signupNoticeState).toBe("PENDING");
             expect(res.terminal).toBe(false);
           }
         },

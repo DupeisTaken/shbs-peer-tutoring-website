@@ -536,10 +536,11 @@ test("inline status probe accepts ready:true even when degraded:true (business q
   const deploySource = readFileSync(path.join(root, "scripts/deploy.sh"), "utf8");
   const probeMatch = /node -e "(const t = .*?)"/.exec(deploySource);
   assert.ok(probeMatch, "expected inline /api/internal/status node probe in deploy.sh");
+  assert.match(probeMatch[1], /AbortSignal\.timeout\(10000\)/);
 
   const evaluatePayload = (status, payload) => {
     const script = probeMatch[1].replace(
-      "fetch('http://127.0.0.1:3000/api/internal/status', { headers: h })",
+      "fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) })",
       `Promise.resolve({ status: ${status}, json: async () => (${JSON.stringify(payload)}) })`,
     );
     return spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }).status;

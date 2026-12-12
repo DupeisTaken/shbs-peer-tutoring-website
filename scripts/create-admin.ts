@@ -252,13 +252,10 @@ export async function bootstrapAdminInTransaction(
   return account;
 }
 
-const isMain =
-  typeof process.argv[1] === "string" &&
-  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-
-if (isMain) {
-  loadDotenv();
-  const input = parseBootstrapAdminEnv(process.env);
+export async function runCreateAdmin(
+  source: Record<string, string | undefined> = process.env,
+): Promise<{ id: string; email: string; role: string }> {
+  const input = parseBootstrapAdminEnv(source);
   const passwordHash = hashPassword(input.password);
   const db = new PrismaClient({
     adapter: new PrismaPg({
@@ -267,7 +264,7 @@ if (isMain) {
   });
 
   try {
-    const account = await db.$transaction((tx) =>
+    return await db.$transaction((tx) =>
       bootstrapAdminInTransaction(tx as unknown as BootstrapTx, {
         email: input.email,
         name: input.name,
@@ -276,10 +273,19 @@ if (isMain) {
         quarter: input.quarter,
       }),
     );
-    console.info(
-      `Created or updated ${account.email} with role ${account.role}.`,
-    );
   } finally {
     await db.$disconnect();
   }
+}
+
+const isMain =
+  typeof process.argv[1] === "string" &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  loadDotenv();
+  const account = await runCreateAdmin(process.env);
+  console.info(
+    `Created or updated ${account.email} with role ${account.role}.`,
+  );
 }

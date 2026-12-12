@@ -367,6 +367,19 @@ export async function deliverSignupNotices(
   shouldStop?: () => boolean,
 ) {
   if (shouldStop?.()) return false;
+  const staleClaimCutoff = new Date(Date.now() - 5 * 60_000);
+  // Settle any final-attempt claims abandoned by a crash/restart so exhausted
+  // rows cannot stay permanently PENDING and poison queue backlog health.
+  await db.studentSignupNotice.updateMany({
+    where: {
+      ...(surveyId ? { surveyId } : {}),
+      kind: { not: "INVALID_FLAGGED" },
+      state: "PENDING",
+      attempts: { gte: 6 },
+      lastAttemptAt: { lte: staleClaimCutoff },
+    },
+    data: { state: "FAILED" },
+  });
   const rows = await db.studentSignupNotice.findMany({
     where: {
       ...(surveyId ? { surveyId } : {}),
@@ -375,7 +388,7 @@ export async function deliverSignupNotices(
       attempts: { lt: 6 },
       OR: [
         { lastAttemptAt: null },
-        { lastAttemptAt: { lte: new Date(Date.now() - 5 * 60_000) } },
+        { lastAttemptAt: { lte: staleClaimCutoff } },
       ],
     },
     orderBy: { createdAt: "asc" },

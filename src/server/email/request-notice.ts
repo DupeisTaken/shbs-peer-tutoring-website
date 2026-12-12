@@ -85,7 +85,8 @@ export const MAX_REQUEST_DELIVERY_ATTEMPTS = 5;
 export interface RequestDeliveryTransition {
   deliveryStatus: "SENT" | "PENDING" | "FAILED" | "SUPERSEDED";
   terminal: boolean;
-  signupNoticeState: "SENT" | "PENDING" | "FAILED" | "SUPERSEDED";
+  /** Matches StudentSignupNotice_state_check ('PENDING','SENT','FAILED','BLOCKED'). */
+  signupNoticeState: "SENT" | "PENDING" | "FAILED" | "BLOCKED";
 }
 
 /**
@@ -107,7 +108,7 @@ export function resolveRequestDeliveryTransition(input: {
     return {
       deliveryStatus: "SUPERSEDED",
       terminal: true,
-      signupNoticeState: "SUPERSEDED",
+      signupNoticeState: "BLOCKED",
     };
   }
   if (input.attempts >= maxAttempts) {
@@ -158,10 +159,10 @@ export async function queueRequestNotice(
       where: {
         surveyId: source.id,
         kind: "INVALID_FLAGGED",
-        state: { in: ["PENDING", "FAILED", "BLOCKED"] },
+        state: { in: ["PENDING", "FAILED"] },
         invalidityVersion: { lt: source.version },
       },
-      data: { state: "SUPERSEDED" },
+      data: { state: "BLOCKED" },
     });
   }
   await tx.emailDelivery.create({
@@ -584,7 +585,7 @@ export async function admitRequestDelivery(
             kind: "INVALID_FLAGGED",
             state: { not: "SENT" },
           },
-          data: { state: nextStatus },
+          data: { state: "BLOCKED" },
         });
       }
       return null;

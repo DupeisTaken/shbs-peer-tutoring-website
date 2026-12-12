@@ -527,12 +527,12 @@ describe("observability queue backlog collector", () => {
         signupNoticeFailed: 0,
         signupNoticeHistoricalFailed: 7,
         signupNoticeOldestPendingSeconds: 0,
-        refreshDue: 1,
+        refreshDue: 0,
         refreshBlocked: 0,
         refreshFailed: 0,
         refreshHistoricalBlocked: 1,
         refreshHistoricalFailed: 2,
-        refreshOldestDueSeconds: 12,
+        refreshOldestDueSeconds: 0,
       },
     ]);
 
@@ -551,7 +551,7 @@ describe("observability queue backlog collector", () => {
       scheduledProgramRefresh: { blocked: 1, failed: 2 },
     });
 
-    // Historical-only failures + fresh due refresh (12s <= 300s) must NOT degrade status.
+    // Historical-only failures must NOT degrade status.
     expect(evaluateQueueBacklogReasons(snapshot)).toEqual([]);
     const healthyEval = evaluateOperationalStatus({
       shuttingDown: false,

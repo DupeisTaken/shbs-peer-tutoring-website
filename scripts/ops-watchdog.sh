@@ -136,7 +136,7 @@ fetch_internal_status() {
     # rather than passing secrets on host docker CLI argv.
     raw="$(
       docker compose "${compose_args[@]}" exec -T "$service" \
-        node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h }).then(async (r) => { const body = await r.text(); process.stdout.write(body + '\n' + r.status); }).catch(() => process.exit(1));" 2>/dev/null
+        node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) }).then(async (r) => { const body = await r.text(); process.stdout.write(body + '\n' + r.status); }).catch(() => process.exit(1));" 2>/dev/null
     )" || rc=$?
   fi
 
