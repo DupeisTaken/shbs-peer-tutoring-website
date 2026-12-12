@@ -75,7 +75,16 @@ export async function previewCombine(db: DomainDb, input: Pair) {
   if (
     await db.studentSurvey.count({
       where: {
-        email: { in: duplicate.emails.map((address) => address.email) },
+        email: {
+          in: [
+            ...new Set(
+              [
+                duplicate.email,
+                ...duplicate.emails.map((address) => address.email),
+              ].filter((address): address is string => Boolean(address)),
+            ),
+          ],
+        },
         state: "OPEN",
         confirmedAt: null,
       },

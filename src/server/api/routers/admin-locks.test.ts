@@ -471,7 +471,9 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
     // setUserCanTranslate
     {
       events.length = 0;
-      const { tx } = makeAdminTx({ target: { id: "user-a-target", role: "STUDENT" } });
+      const { tx } = makeAdminTx({
+        target: { id: "user-a-target", role: "STUDENT", suspendedAt: null },
+      });
       const caller = createCaller({
         db: tx,
         headers: new Headers(),
@@ -534,7 +536,9 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
     // setUserCanTutor (includes program:period first)
     {
       events.length = 0;
-      const { tx } = makeAdminTx({ target: { id: "user-a-target", role: "ADMIN" } });
+      const { tx } = makeAdminTx({
+        target: { id: "user-a-target", role: "ADMIN", suspendedAt: null },
+      });
       const caller = createCaller({
         db: tx,
         headers: new Headers(),
@@ -786,7 +790,12 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
     "setUserCanTutor refuses email-matched Tutor owned by %s with CONFLICT (#1067)",
     async (_label, overrides) => {
       const { tx, raw } = makeAdminTx({
-        target: { id: "user-a-target", role: "ADMIN", tutorId: null },
+        target: {
+          id: "user-a-target",
+          role: "ADMIN",
+          tutorId: null,
+          suspendedAt: null,
+        },
         ...overrides,
       });
       const caller = createCaller({

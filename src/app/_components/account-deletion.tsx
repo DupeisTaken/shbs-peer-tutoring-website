@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
@@ -17,6 +18,22 @@ import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 type Preview = RouterOutputs["admin"]["previewDeleteUser"];
 type Target = { id: string; name: string };
+type DeletionMode = "user" | "crew";
+type DeletionInput = {
+  userId: string;
+  fingerprint: string;
+  confirmPassword: string;
+  reason?: string;
+};
+type DeletionMutation = {
+  isPending: boolean;
+  mutate: (input: DeletionInput) => void;
+};
+type DeletionCallbacks = {
+  onSuccess: (_result: unknown, variables: DeletionInput) => Promise<void> | void;
+  onError: (failure: { message: string; data?: { code?: string | null } | null }) => void;
+  onSettled: () => void;
+};
 
 /** One list-owned controller survives row removal and idle dismissal. The password
  * and reviewed fingerprint are feature drafts; accepted writes recover by reads. */
@@ -25,11 +42,13 @@ export function AccountDeletion({
   onClose,
   onDeleted,
   onRecoveryChange,
+  mode = "user",
 }: {
   target: Target | null;
   onClose: () => void;
   onDeleted: (id: string) => void;
   onRecoveryChange?: (blocked: boolean) => void;
+  mode?: DeletionMode;
 }) {
   const t = useTranslations("accountDeletion");
   const utils = api.useUtils();
@@ -56,7 +75,14 @@ export function AccountDeletion({
     setRefreshing(true);
     setRefreshError(false);
     try {
-      await invalidateAndReport(utils.admin.accounts);
+      if (mode === "crew") {
+        await settleRefreshes([
+          () => invalidateAndReport(utils.admin.crewRoster),
+          () => invalidateAndReport(utils.admin.crewSummary),
+        ]);
+      } else {
+        await invalidateAndReport(utils.admin.accounts);
+      }
       onRecoveryChange?.(false);
     } catch {
       setRefreshError(true);
@@ -65,6 +91,8 @@ export function AccountDeletion({
     }
   }
   const saved = !!accepted && accepted.id === target?.id;
+  const ReviewComponent =
+    mode === "crew" ? CrewDeletionReview : UserDeletionReview;
   return (
     <>
       {accepted && (
@@ -79,7 +107,7 @@ export function AccountDeletion({
         </InlineNotice>
       )}
       {target && (
-        <AccountDeletionReview
+        <ReviewComponent
           key={target.id}
           target={target}
           saved={saved}
@@ -100,6 +128,40 @@ export function AccountDeletion({
   );
 }
 
+type ReviewProps = {
+  target: Target;
+  saved: boolean;
+  refreshing: boolean;
+  recoveryBlocked: boolean;
+  admitted: boolean;
+  acquireAdmission: () => (() => void) | null;
+  isAdmitted: () => boolean;
+  onClose: () => void;
+  onAccepted: (target: Target) => Promise<void>;
+};
+
+function UserDeletionReview(props: ReviewProps) {
+  return (
+    <AccountDeletionReview
+      {...props}
+      useDeleteMutation={(callbacks) =>
+        api.admin.deleteUser.useMutation(callbacks)
+      }
+    />
+  );
+}
+
+function CrewDeletionReview(props: ReviewProps) {
+  return (
+    <AccountDeletionReview
+      {...props}
+      useDeleteMutation={(callbacks) =>
+        api.admin.deleteCrewMember.useMutation(callbacks)
+      }
+    />
+  );
+}
+
 /** A dialog opening owns its password and fingerprint. Remounting on target change
  * also isolates late reads; the parent alone owns accepted-write recovery. */
 function AccountDeletionReview({
@@ -112,16 +174,9 @@ function AccountDeletionReview({
   isAdmitted,
   onClose,
   onAccepted,
-}: {
-  target: Target;
-  saved: boolean;
-  refreshing: boolean;
-  recoveryBlocked: boolean;
-  admitted: boolean;
-  acquireAdmission: () => (() => void) | null;
-  isAdmitted: () => boolean;
-  onClose: () => void;
-  onAccepted: (target: Target) => Promise<void>;
+  useDeleteMutation,
+}: ReviewProps & {
+  useDeleteMutation: (callbacks: DeletionCallbacks) => DeletionMutation;
 }) {
   const t = useTranslations("accountDeletion");
   const actionReview = useTranslations("actionReview");
@@ -195,7 +250,7 @@ function AccountDeletionReview({
     if (!focusMoved.current && document.activeElement?.closest("dialog"))
       passwordInput.current?.focus();
   }, [review]);
-  const deletion = api.admin.deleteUser.useMutation({
+  const deletion = useDeleteMutation({
     onSuccess: async (_result, variables) => {
       const done = {
         id: variables.userId,
