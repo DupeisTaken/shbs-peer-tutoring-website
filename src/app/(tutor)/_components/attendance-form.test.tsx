@@ -479,7 +479,7 @@ it("gives excused-absence and disciplinary-card reasons persistent visible label
   fireEvent.change(cardSelect, { target: { value: "YELLOW" } });
 
   const reasonInputs = screen.getAllByLabelText<HTMLInputElement>(
-    /tutor\.attendance\.reasonRequired/,
+    /Remaining Learner tutor\.attendance\.reasonRequired/,
   );
   expect(reasonInputs).toHaveLength(2);
   for (const input of reasonInputs) {

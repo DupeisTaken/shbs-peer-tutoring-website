@@ -815,6 +815,13 @@ export function AttendanceForm({
                             htmlFor={`attendance-excused-${t2.tuteeId}-reason`}
                             className="label"
                           >
+                            <span className="sr-only">
+                              {participantNameLabel(
+                                t2.tutee.englishName,
+                                t2.tutee.user?.username,
+                                t("participantNames.unnamed"),
+                              )}{" "}
+                            </span>
                             {t("tutor.attendance.reasonRequired")}{" "}
                             <FieldRequirement state="required" />
                           </label>
@@ -996,6 +1003,13 @@ export function AttendanceForm({
                             htmlFor={`attendance-card-${t2.tuteeId}-reason`}
                             className="label"
                           >
+                            <span className="sr-only">
+                              {participantNameLabel(
+                                t2.tutee.englishName,
+                                t2.tutee.user?.username,
+                                t("participantNames.unnamed"),
+                              )}{" "}
+                            </span>
                             {t("tutor.attendance.reasonRequired")}{" "}
                             <FieldRequirement state="required" />
                           </label>

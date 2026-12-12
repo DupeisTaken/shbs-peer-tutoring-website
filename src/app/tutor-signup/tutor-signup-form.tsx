@@ -446,7 +446,7 @@ export function TutorSignupForm() {
                   />
                 )}
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="block space-y-1">
                   <span className="label">
                     {t("public.tutorSignup.fields.email")}

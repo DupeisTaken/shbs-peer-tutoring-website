@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import type { FieldState } from "~/lib/signup-fields";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
-import { NativeDialog } from "./ui/modal";
+import { canReceiveReturnFocus, NativeDialog } from "./ui/modal";
 
 function FieldDialogBody({
   titleId,
@@ -177,11 +177,10 @@ export function FieldDialog({
       onClose={onClose}
       returnFocusFallback={() => {
         const custom = returnFocusFallback?.();
-        if (custom?.isConnected) return custom;
-        return (
-          document.getElementById("admin-content") ??
-          document.getElementById("main-content")
-        );
+        if (canReceiveReturnFocus(custom)) return custom;
+        const admin = document.getElementById("admin-content");
+        if (canReceiveReturnFocus(admin)) return admin;
+        return document.getElementById("main-content");
       }}
       className="card fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto p-5 shadow-xl backdrop:bg-slate-900/50"
     >

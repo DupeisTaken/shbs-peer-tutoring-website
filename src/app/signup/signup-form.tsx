@@ -896,7 +896,7 @@ export function SignupForm({
                 )}
               </div>
               {fields.gradeLevel !== "hidden" && (
-                <div>
+                <div className="min-w-0">
                   <label className="block space-y-1">
                     <span className="label">
                       {t("public.signup.fields.gradeLevel")}
@@ -938,7 +938,7 @@ export function SignupForm({
                 }
               />
               {fields.phone !== "hidden" && (
-                <div>
+                <div className="min-w-0">
                   <label className="block space-y-1">
                     <span className="label">
                       {t("public.signup.fields.phone")}
@@ -1016,7 +1016,7 @@ export function SignupForm({
           </FormSection>
           <FormSection title={t("signupSections.subjectsTitle")}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
+              <div className="min-w-0">
                 <label className="block space-y-1">
                   <span className="label">
                     {t("public.signup.fields.firstChoice")}
@@ -1062,7 +1062,7 @@ export function SignupForm({
                 </FieldError>
               </div>
               {fields.secondSubject !== "hidden" && (
-                <div>
+                <div className="min-w-0">
                   <label className="block space-y-1">
                     <span className="label">
                       {t("signupFields.labels.secondSubject")}

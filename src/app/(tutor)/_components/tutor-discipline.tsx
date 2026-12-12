@@ -128,6 +128,7 @@ export function TutorDiscipline() {
                   className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600"
                 >
                   <DisciplineCardIndicator color={c.color} />
+                  <span aria-hidden="true">·</span>
                   <span className="text-slate-600">
                     {programFormat.dateTime(new Date(c.date), {
                       dateStyle: "medium",

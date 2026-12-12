@@ -1726,7 +1726,6 @@ function ImageLibrary({
               className="input w-full"
               value={alt}
               onChange={(e) => setAlt(e.target.value)}
-              placeholder={t("admin.landing.images.upload.altPlaceholder")}
             />
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -3283,7 +3282,6 @@ function ImageBlockEditor({
           id={captionId}
           className="input w-full"
           value={block.caption?.[locale] ?? ""}
-          placeholder={t("admin.landing.layout.image.caption")}
           onChange={(e) =>
             onChange({
               ...block,
@@ -3322,7 +3320,6 @@ function ButtonsBlockEditor({
             <input
               className="input field-auto min-w-32"
               value={b.label[locale] ?? ""}
-              placeholder={t("admin.landing.layout.buttons.label")}
               onChange={(e) =>
                 setButton(i, {
                   ...b,
@@ -3338,7 +3335,6 @@ function ButtonsBlockEditor({
             <input
               className="input field-auto min-w-40"
               value={b.href}
-              placeholder={t("admin.landing.layout.buttons.href")}
               onChange={(e) => setButton(i, { ...b, href: e.target.value })}
             />
           </label>

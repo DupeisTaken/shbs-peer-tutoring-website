@@ -221,7 +221,7 @@ export function AccountUsernameEditor({
           </label>
           <span
             id={`account-username-${userId}-help`}
-            className="muted block text-xs"
+            className="muted mt-1 block text-xs"
           >
             {t("usernameHelp")}
           </span>

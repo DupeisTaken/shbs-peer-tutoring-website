@@ -31,7 +31,9 @@ export function AdminMobileNavigation({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
-    <div className={embedded ? "lg:hidden" : "px-4 pb-2 lg:hidden"}>
+    <div
+      className={embedded ? "no-print lg:hidden" : "no-print px-4 pb-2 lg:hidden"}
+    >
       <button
         ref={triggerRef}
         type="button"

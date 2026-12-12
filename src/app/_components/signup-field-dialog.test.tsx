@@ -114,6 +114,38 @@ describe("FieldDialog return-focus fallback", () => {
       adminMain.remove();
     }
   });
+
+  it("cascades to #admin-content when an explicit returnFocusFallback is disabled or hidden", () => {
+    const adminMain = document.createElement("main");
+    adminMain.id = "admin-content";
+    adminMain.tabIndex = 0;
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    const disabledFallback = document.createElement("button");
+    disabledFallback.type = "button";
+    disabledFallback.disabled = true;
+    adminMain.append(trigger, disabledFallback);
+    document.body.append(adminMain);
+
+    try {
+      trigger.focus();
+      const view = render(
+        <NextIntlClientProvider locale="en" messages={en}>
+          <FieldDialog
+            {...defaultProps}
+            returnFocusFallback={() => disabledFallback}
+          />
+        </NextIntlClientProvider>,
+      );
+
+      trigger.remove();
+      view.unmount();
+
+      expect(document.activeElement).toBe(adminMain);
+    } finally {
+      adminMain.remove();
+    }
+  });
 });
 
 describe("FieldDialog NativeDialog safeguards (#1026)", () => {
