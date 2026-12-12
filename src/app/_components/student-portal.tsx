@@ -3,15 +3,17 @@ import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
 import { localizeAccountError } from "~/lib/account-error-message";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formText } from "~/lib/form-values";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal } from "./ui/modal";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
+import { StatusToast } from "./ui/top-toast";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -54,6 +56,16 @@ export function StudentPortal({
   const portal = useTranslations("tuteePortal");
   const attendance = useTranslations("tutor.attendance.tuteeStatusOpt");
   const scheduling = useTranslations("scheduling");
+  const validation = useTranslations("formValidation");
+  const appealFormId = useId();
+  const appealBodyId = `${appealFormId}-body`;
+  const appealBodyErrorId = `${appealFormId}-body-error`;
+  const {
+    formRef: appealFormRef,
+    attempted: appealAttempted,
+    markAttempted: markAppealAttempted,
+    resetValidation: resetAppealValidation,
+  } = useFormValidation<HTMLFormElement>();
   const queryClient = useQueryClient();
   const [deniedState, setDeniedState] = useState(false);
   const [page, setPage] = useSessionViewState({
@@ -97,6 +109,7 @@ export function StudentPortal({
       // Accepted writes are final even when the following read fails. Never offer a replay.
       setAcceptedAppeals((ids) => new Set(ids).add(variables.cardId));
       setAppealingCard(null);
+      resetAppealValidation();
       return data.refetch();
     },
     onSettled: () => {
@@ -142,11 +155,25 @@ export function StudentPortal({
     !acceptedAppeals.has(selectedCard.id) &&
     canSubmitCardAppeal(selectedCard);
   const closeAppeal = () => {
-    if (!appeal.isPending && !submittingAppeal.current) setAppealingCard(null);
+    if (!appeal.isPending && !submittingAppeal.current) {
+      appeal.reset?.();
+      resetAppealValidation();
+      setAppealingCard(null);
+    }
   };
+  const appealBodyInvalid = appealAttempted && !appealBody.trim();
   return (
     <div className="space-y-6">
       {feedback}
+      {appeal.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => appeal.reset?.()}
+        >
+          {localizeAccountError(appeal.error.message, locale)}
+        </StatusToast>
+      )}
       {appealingCard && (
         <Modal
           title={t("appeal")}
@@ -158,23 +185,10 @@ export function StudentPortal({
                 {t("cancel")}
               </Button>
               <Button
+                type="submit"
+                form={appealFormId}
                 variant="primary"
-                disabled={
-                  !appealAllowed || !appealBody.trim() || appeal.isPending
-                }
-                onClick={() => {
-                  if (
-                    !appealAllowed ||
-                    !appealBody.trim() ||
-                    submittingAppeal.current
-                  )
-                    return;
-                  submittingAppeal.current = true;
-                  appeal.mutate({
-                    cardId: appealingCard,
-                    body: appealBody.trim(),
-                  });
-                }}
+                disabled={!appealAllowed || appeal.isPending}
               >
                 {t("submit")}
               </Button>
@@ -183,22 +197,48 @@ export function StudentPortal({
         >
           {/* A read failure leaves the appeal draft mounted and makes Retry reachable in the dialog. */}
           {feedback}
-          <label className="block space-y-1">
-            <span className="label">{t("body")}</span>
-            <textarea
-              data-dialog-autofocus
-              disabled={appeal.isPending}
-              className="textarea"
-              rows={3}
-              value={appealBody}
-              onChange={(event) => setAppealBody(event.target.value)}
-            />
-          </label>
-          {appeal.error && (
-            <p role="alert">
-              {localizeAccountError(appeal.error.message, locale)}
-            </p>
-          )}
+          <form
+            id={appealFormId}
+            ref={appealFormRef}
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!appealAllowed || appeal.isPending || submittingAppeal.current)
+                return;
+              if (!appealBody.trim()) {
+                markAppealAttempted();
+                return;
+              }
+              resetAppealValidation();
+              submittingAppeal.current = true;
+              appeal.mutate({
+                cardId: appealingCard,
+                body: appealBody.trim(),
+              });
+            }}
+          >
+            <div>
+              <label className="block space-y-1" htmlFor={appealBodyId}>
+                <span className="label">{t("body")}</span>
+                <textarea
+                  id={appealBodyId}
+                  data-dialog-autofocus
+                  disabled={appeal.isPending}
+                  className="textarea"
+                  rows={3}
+                  aria-invalid={appealBodyInvalid || undefined}
+                  aria-describedby={
+                    appealBodyInvalid ? appealBodyErrorId : undefined
+                  }
+                  value={appealBody}
+                  onChange={(event) => setAppealBody(event.target.value)}
+                />
+              </label>
+              <FieldError id={appealBodyErrorId}>
+                {appealBodyInvalid ? validation("enterMessage") : null}
+              </FieldError>
+            </div>
+          </form>
         </Modal>
       )}
       {(view === "all" || view === "schedule") && (
@@ -334,6 +374,8 @@ export function StudentPortal({
                     }
                     onClick={() => {
                       if (readBlocked) return;
+                      appeal.reset();
+                      resetAppealValidation();
                       setAppealBody("");
                       setAppealingCard(card.id);
                     }}
@@ -343,11 +385,6 @@ export function StudentPortal({
                 )}
               </div>
             ))}
-            {appeal.error && (
-            <p role="alert">
-              {localizeAccountError(appeal.error.message, locale)}
-            </p>
-          )}
           </section>
           <section className="card p-6">
             <h2 className="section-title">{t("appeals")}</h2>
@@ -403,27 +440,51 @@ function FeedbackForm({
   readBlocked: boolean;
 }) {
   const t = useTranslations("workflows");
+  const validation = useTranslations("formValidation");
   const locale = useLocale();
+  const fieldId = useId();
+  const { formRef, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
+  const [errors, setErrors] = useState<{ rating?: boolean; body?: boolean }>(
+    {},
+  );
   const submitting = useRef(false);
   const save = api.student.feedback.useMutation({
     onSettled: () => {
       submitting.current = false;
     },
   });
+  const ratingErrorId = `${fieldId}-rating-error`;
+  const bodyErrorId = `${fieldId}-body-error`;
   return (
     <details className="mt-3">
       <summary className="link cursor-pointer">{t("feedback")}</summary>
       <form
+        ref={formRef}
+        noValidate
         className="mt-3 space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
           if (readBlocked || save.isPending || submitting.current) return;
           const d = new FormData(e.currentTarget);
+          const ratingRaw = formText(d, "rating").trim();
+          const rating = Number(ratingRaw);
+          const body = formText(d, "body");
+          const ratingBad =
+            !ratingRaw || !Number.isInteger(rating) || rating < 1 || rating > 5;
+          const bodyBad = !body.trim();
+          if (ratingBad || bodyBad) {
+            setErrors({ rating: ratingBad, body: bodyBad });
+            markAttempted();
+            return;
+          }
+          setErrors({});
+          resetValidation();
           submitting.current = true;
           save.mutate({
             sessionId,
-            rating: Number(d.get("rating")),
-            body: formText(d, "body"),
+            rating,
+            body,
           });
         }}
       >
@@ -437,28 +498,52 @@ function FeedbackForm({
             if (!save.isPending && (save.isSuccess || save.error)) save.reset();
           }}
         >
-          <label className="block">
-            <span className="label">{t("rating")}</span>
-            <input
-              className="input w-24"
-              type="number"
-              name="rating"
-              min={1}
-              max={5}
-              required
-              defaultValue={initial?.rating ?? 4}
-            />
-          </label>
-          <label className="block">
-            <span className="label">{t("body")}</span>
-            <textarea
-              name="body"
-              defaultValue={initial?.body ?? ""}
-              className="input w-full"
-              maxLength={2000}
-              required
-            />
-          </label>
+          <div>
+            <label className="block" htmlFor={`${fieldId}-rating`}>
+              <span className="label">{t("rating")}</span>
+              <input
+                id={`${fieldId}-rating`}
+                className="input w-24"
+                type="number"
+                name="rating"
+                min={1}
+                max={5}
+                required
+                aria-invalid={errors.rating ? true : undefined}
+                aria-describedby={errors.rating ? ratingErrorId : undefined}
+                defaultValue={initial?.rating ?? 4}
+                onChange={() => {
+                  if (errors.rating)
+                    setErrors((prev) => ({ ...prev, rating: false }));
+                }}
+              />
+            </label>
+            <FieldError id={ratingErrorId}>
+              {errors.rating ? validation("selectRating") : null}
+            </FieldError>
+          </div>
+          <div>
+            <label className="block" htmlFor={`${fieldId}-body`}>
+              <span className="label">{t("body")}</span>
+              <textarea
+                id={`${fieldId}-body`}
+                name="body"
+                defaultValue={initial?.body ?? ""}
+                className="input w-full"
+                maxLength={2000}
+                required
+                aria-invalid={errors.body ? true : undefined}
+                aria-describedby={errors.body ? bodyErrorId : undefined}
+                onChange={() => {
+                  if (errors.body)
+                    setErrors((prev) => ({ ...prev, body: false }));
+                }}
+              />
+            </label>
+            <FieldError id={bodyErrorId}>
+              {errors.body ? validation("enterMessage") : null}
+            </FieldError>
+          </div>
           <button
             className="btn-primary"
             disabled={readBlocked || save.isPending}
@@ -466,9 +551,23 @@ function FeedbackForm({
             {t("save")}
           </button>
         </fieldset>
-        {save.isSuccess && <p role="status">{t("saved")}</p>}
+        {save.isSuccess && (
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => save.reset?.()}
+          >
+            {t("saved")}
+          </StatusToast>
+        )}
         {save.error && (
-          <p role="alert">{localizeAccountError(save.error.message, locale)}</p>
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => save.reset?.()}
+          >
+            {localizeAccountError(save.error.message, locale)}
+          </StatusToast>
         )}
       </form>
     </details>

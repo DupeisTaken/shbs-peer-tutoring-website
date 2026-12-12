@@ -184,8 +184,19 @@ it("does not report a no-op retry as queued", async () => {
 it("pins decline reason/version through polling and reloads explicitly before a new appeal decision", async () => {
   query.data = { ...receipt, requestAppeal: appeal };
   const view = render(wrapper());
+  const reasonLabel = screen
+    .getByText(en.requestEmail.decisionReason)
+    .closest("label");
+  expect(reasonLabel).toBeTruthy();
+  expect(reasonLabel?.className).toContain("label");
+  expect(reasonLabel?.className).not.toContain("sr-only");
+  expect(
+    screen.getByRole("button", { name: en.requestEmail.decline }).className,
+  ).toContain("btn-danger");
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.requestEmail.decisionReason }),
+    screen.getByRole("textbox", {
+      name: `${en.requestEmail.decisionReason} ${en.signupFields.required}`,
+    }),
     { target: { value: "Reason for the first appeal only." } },
   );
   const newer = { ...appeal, id: "appeal_456", notice: { requestVersion: 3 } };
