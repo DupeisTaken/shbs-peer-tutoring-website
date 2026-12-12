@@ -2171,7 +2171,7 @@ export const managementArticles: HelpArticle[] = [
         t("Inspect exact posting amounts", "检查精确入账数量"),
         t(
           "The highlighted Hours amount is what to enter once. Open Details for school-account references, separate tutoring/Crew values and carry explanations. Do not separately post Carry In, Raw Change or Carry Out.",
-          "突出显示的入账时数是应入账一次的数量。打开详情查看学校账号参考、辅导和巡视分项及结转解释。不要另行入账转入、原始变化或转出余额。",
+          "突出显示的入账时数是应入账一次的数量。打开详情查看学校账号参考、辅导和巡查分项及结转解释。不要另行入账转入、原始变化或转出余额。",
         ),
       ],
       [

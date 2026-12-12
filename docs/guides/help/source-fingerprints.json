@@ -1,6 +1,6 @@
 {
   "baselineRevision": "8540496ad9f7c9e64c436270e5e466724c58bb81",
-  "reviewedAt": "2026-12-12T13:38:14.150Z",
+  "reviewedAt": "2026-12-12T13:53:14.561Z",
   "reviewNote": "Refreshed Help Center guides for student workspace/subject drop, tutor attendance/room booking, and Crew-split/submission-warning flags (#1049)",
   "files": {
     "messages/en.json": "4921757e82038d4f26621f8e91f1767038adff9d9e3faa58f04cdd1fa5e94ec3",
@@ -192,7 +192,7 @@
     "src/lib/approval-policy.ts": "48c91d42f177e69c4f0063885bff5590de61f3fc8b662aa90af1ab4c73aada59",
     "src/lib/help/capture-route.ts": "6127cf0226195f31a508eb4e303b0465898e952d2257cedada5f2938ab179966",
     "src/lib/help/catalogue.ts": "f9733cdee8d24dec3d5059ce646a8d21c838b7f8a0f3153c8706ed8f3f627035",
-    "src/lib/help/management-content.ts": "999eec639b6c3bc519c040551cbaaa7e20e42de58925e19a3c418691e9361249",
+    "src/lib/help/management-content.ts": "847e3a04cf35a7ca674b5031ef7ddc40e11983717c14fdfa19ad6be29e5858bf",
     "src/lib/help/participant-content.ts": "7adf7acdfdccd82a93aa09cc4a34f2dc0ac8e9222978739c5a48311a5a4ceee9",
     "src/lib/help/screenshot-copy.ts": "ce386cf553b86b4bf36ed5ace019e1ab87a44e1c2ac7b8043cf446694dd3490d",
     "src/lib/help/screenshots.ts": "221a85512b01967aecd704d6a5a09dfd262fd0adf2c4ca2f278a34e72a73c5e5",
