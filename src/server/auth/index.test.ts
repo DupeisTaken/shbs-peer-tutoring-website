@@ -56,6 +56,7 @@ vi.mock("./username", () => ({
   lockUsernameNamespace: mocks.lockUsernameNamespace,
 }));
 vi.mock("./credentials", () => ({
+  SIGNIN_IDENTIFIER_MAX_LENGTH: 320,
   SIGNIN_MAX_PER_IP: 1000,
   SIGNIN_WINDOW_MS: 15 * 60_000,
   clientIpFromRequest: () => "test-ip",
@@ -227,6 +228,19 @@ it("rejects passwords exceeding PASSWORD_MAX_LENGTH in credentialsSchema before 
       {
         identifier: "user@example.test",
         password: "p".repeat(PASSWORD_MAX_LENGTH + 1),
+      },
+      new Request("http://localhost"),
+    ),
+  ).toBeNull();
+  expect(mocks.verifyPassword).not.toHaveBeenCalled();
+});
+
+it("rejects identifiers exceeding SIGNIN_IDENTIFIER_MAX_LENGTH in credentialsSchema before verifySigninPassword", async () => {
+  expect(
+    await mocks.authorize!(
+      {
+        identifier: "a".repeat(321),
+        password: "Password123!",
       },
       new Request("http://localhost"),
     ),

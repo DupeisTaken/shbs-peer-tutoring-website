@@ -3,6 +3,125 @@ import { TRPCError } from "@trpc/server";
 import { hashPasswordAsync } from "./password";
 import { newPasswordLengthError } from "../../lib/password-contract";
 
+export type ScheduleEventsAccessStatus = "ok" | "unauthorized" | "forbidden";
+
+export interface ScheduleEventsAccessAccount {
+  sessionVersion: number;
+  historyAccessRevision: number;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  suspendedAt: Date | null;
+  mustChangePassword: boolean;
+  emailVerifiedAt: Date | null;
+  role: string;
+  schoolDeparture?: { reason: string | null } | null;
+}
+
+export interface ScheduleEventsAccessToken {
+  sub?: string;
+  sessionVersion?: unknown;
+  historyAccessRevision?: unknown;
+}
+
+/**
+ * Pure live-account eligibility check for `/api/schedule-events`, matching the
+ * account-alive (`401`) and account-verified/active (`403`) gates enforced by
+ * `protectedProcedure` and `readSchedulePollFingerprint`.
+ *
+ * Kept separate from `isSessionCurrent` because `src/proxy.ts` intentionally lets
+ * suspended, unverified, `mustChangePassword`, `VIEWER`, and departed accounts stay
+ * signed in so they can reach appeal, verification, password-change, and home flows.
+ */
+export function evaluateScheduleEventsAccess(
+  user: ScheduleEventsAccessAccount | null,
+  token: ScheduleEventsAccessToken,
+  options?: { requireSessionVersion?: boolean },
+): ScheduleEventsAccessStatus {
+  const requireSessionVersion = options?.requireSessionVersion ?? true;
+  if (!token.sub) return "unauthorized";
+  if (requireSessionVersion) {
+    if (!Number.isSafeInteger(token.sessionVersion)) return "unauthorized";
+  } else if (
+    token.sessionVersion !== undefined &&
+    !Number.isSafeInteger(token.sessionVersion)
+  ) {
+    return "unauthorized";
+  }
+  const expectedHistoryRevision =
+    token.historyAccessRevision === undefined ? 0 : token.historyAccessRevision;
+  if (
+    !Number.isSafeInteger(expectedHistoryRevision) ||
+    (expectedHistoryRevision as number) < 0
+  ) {
+    return "unauthorized";
+  }
+  if (!user || user.mergedIntoId || user.recoveryVoidedAt) {
+    return "unauthorized";
+  }
+  if (
+    token.sessionVersion !== undefined &&
+    user.sessionVersion !== token.sessionVersion
+  ) {
+    return "unauthorized";
+  }
+  if (user.historyAccessRevision !== expectedHistoryRevision) {
+    return "unauthorized";
+  }
+  if (
+    user.suspendedAt !== null ||
+    user.mustChangePassword === true ||
+    user.emailVerifiedAt === null ||
+    user.role === "VIEWER" ||
+    Boolean(user.schoolDeparture?.reason)
+  ) {
+    return "forbidden";
+  }
+  return "ok";
+}
+
+/** Never cache this check; SSE connect and periodic revalidation read live DB state. */
+export async function checkScheduleEventsSession(
+  db: Pick<DomainDb, "user">,
+  token: ScheduleEventsAccessToken,
+  options?: { requireSessionVersion?: boolean },
+): Promise<ScheduleEventsAccessStatus> {
+  const requireSessionVersion = options?.requireSessionVersion ?? true;
+  if (!token.sub) return "unauthorized";
+  if (requireSessionVersion && !Number.isSafeInteger(token.sessionVersion)) {
+    return "unauthorized";
+  }
+  if (
+    !requireSessionVersion &&
+    token.sessionVersion !== undefined &&
+    !Number.isSafeInteger(token.sessionVersion)
+  ) {
+    return "unauthorized";
+  }
+  const expectedHistoryRevision =
+    token.historyAccessRevision === undefined ? 0 : token.historyAccessRevision;
+  if (
+    !Number.isSafeInteger(expectedHistoryRevision) ||
+    (expectedHistoryRevision as number) < 0
+  ) {
+    return "unauthorized";
+  }
+  const user = await db.user.findUnique({
+    where: { id: token.sub },
+    select: {
+      sessionVersion: true,
+      historyAccessRevision: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      suspendedAt: true,
+      mustChangePassword: true,
+      emailVerifiedAt: true,
+      role: true,
+      schoolDeparture: { select: { reason: true } },
+    },
+  });
+  return evaluateScheduleEventsAccess(user, token, options);
+}
+
 /** Both Auth.js and the HTTP cookie-cleanup boundary use the same fail-closed comparison.
  * A missing version is a pre-migration session, not generation zero. Never cache this check. */
 export async function isSessionCurrent(

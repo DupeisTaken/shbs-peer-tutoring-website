@@ -25,9 +25,12 @@ import {
   enterDisplayedInvitation,
 } from "~/server/auth/account-invitations";
 import {
+  claimSignedInCrewInvitation,
   crewApplicationStatus,
   decideCrewApplication,
+  getSignedInCrewStatus,
   stageCrewVerification,
+  submitSignedInCrewApplication,
   verifyCrewApplication,
   type CrewApplicationResult,
 } from "./signup";
@@ -684,4 +687,94 @@ it("never issues the approved staff key equal to the recipient mailbox challenge
     (await db.crewSignupVerification.findUniqueOrThrow({ where: { email } }))
       .codeHash,
   );
+});
+
+it("blocks signed-in Crew reapplication when an ACCEPTED application still has an active CREW invitation code (#1045)", async () => {
+  const passwordHash = hashPasswordForTest("Password123!");
+  const primaryEmail = "crew-primary@example.test";
+  const secondaryEmail = "crew-secondary@example.test";
+  const user = await db.user.create({
+    data: {
+      id: "crew-signed-in-accepted",
+      name: "Crew Accepted",
+      firstName: "Crew",
+      lastName: "Accepted",
+      email: primaryEmail,
+      emailVerifiedAt: new Date(),
+      passwordHash,
+      role: "STUDENT",
+      crewStatus: null,
+    },
+  });
+  await db.accountEmail.create({
+    data: {
+      userId: user.id,
+      email: secondaryEmail,
+      verifiedAt: new Date(),
+    },
+  });
+
+  // Accepted application under a verified secondary email with an active CREW code.
+  const acceptedApp = await db.crewApplication.create({
+    data: {
+      name: "Crew Accepted",
+      email: secondaryEmail,
+      status: "ACCEPTED",
+      decidedAt: new Date(),
+    },
+  });
+  const issued = await issueRegistrationCode({
+    kind: "CREW",
+    email: secondaryEmail,
+    crewApplicationId: acceptedApp.id,
+    issuedById: "HEAD",
+  });
+
+  await expect(
+    submitSignedInCrewApplication(db, user.id, {
+      message: "Should not shadow accepted invitation",
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await db.crewApplication.count()).toBe(1);
+  expect(await db.notification.count()).toBe(0);
+  expect(
+    await db.auditLog.count({
+      where: { operation: "crew.submitSignedInApplication" },
+    }),
+  ).toBe(0);
+
+  const status = await getSignedInCrewStatus(db, user.id);
+  expect(status).toMatchObject({
+    ready: true,
+    application: {
+      id: acceptedApp.id,
+      status: "ACCEPTED",
+      invitationState: "AVAILABLE",
+    },
+  });
+  const claimed = await claimSignedInCrewInvitation(db, user.id);
+  expect(claimed.email).toBe(secondaryEmail);
+  expect(claimed.code).toMatch(/^[0-9A-Z]{5}$/);
+  expect(claimed.proof).toMatch(/^[a-f0-9]{64}$/);
+  expect(
+    await inspectAccountInvitation(db, {
+      invitationId: claimed.invitationId,
+      proof: claimed.proof!,
+    }),
+  ).toMatchObject({ kind: "CREW" });
+
+  // Once the code is expired (and user still has crewStatus: null), reapplication is permitted.
+  await db.registrationCode.update({
+    where: { id: issued.id },
+    data: { expiresAt: new Date(Date.now() - 60_000) },
+  });
+  const reapplied = await submitSignedInCrewApplication(db, user.id, {
+    message: "Reapplying after expired invitation",
+  });
+  expect(reapplied).toMatchObject({
+    ok: true,
+    status: "PENDING",
+    alreadyPending: false,
+  });
+  expect(await db.crewApplication.count()).toBe(2);
 });

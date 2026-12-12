@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Prisma } from "../../generated/prisma";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { lockUsernameNamespace } from "./auth/username";
-import { verifyPasswordConfirmation } from "./auth/password-confirmation";
+import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { lockCatalogue } from "./qualifications";
 import { lockSessionPlanning } from "./session-planning";
 import { allocateRoom, allocationData } from "./room-allocation";
@@ -227,7 +227,7 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "StudentProfileOwnership", "TutorProfileOwnership", "Pairing", "PairingTutee", "PairingGroup", "TutorQualification", "QualificationGrant", "StudentSurvey", "TutorStatusRequest", "TuteeRemovalRequest", "StudentQuarterBlock", "ParticipantConsolidation", "PairingExecutionSuccessor", "SessionPlanExecution", "SessionParticipantExecution", "SessionResponseExecution", "HistoryRowOwnership", "StudentRequestExecutionAssignment" IN SHARE ROW EXCLUSIVE MODE`;
     const actor = await reviewer(tx, actorId);
     // A failed confirmation rejects this input; it does not revoke reviewer access.
-    if (!verifyPasswordConfirmation(actorId, confirmPassword, actor.passwordHash)) throw new TRPCError({ code: "BAD_REQUEST", message: "Password is incorrect." });
+    if (!(await verifyPasswordConfirmationAsync(actorId, confirmPassword, actor.passwordHash))) throw new TRPCError({ code: "BAD_REQUEST", message: "Password is incorrect." });
     const current = await plan(tx, input);
     if (current.preview.fingerprint !== input.fingerprint) conflict("Participation changed. Reload and review the exact transfer again.");
     if (!current.preview.canTransfer) conflict("Resolve the displayed participation decisions before transferring work.");

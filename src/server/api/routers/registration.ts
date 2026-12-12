@@ -28,6 +28,7 @@ import {
   setEmailVerification,
 } from "~/server/auth/registration";
 import { normalizeRegCode, normalizeEmailCode } from "~/server/auth/code";
+import { hashesEqual } from "~/server/auth/timing-safe";
 import { deliverAccountInvitation } from "~/server/auth/account-invitations";
 import { inTransaction } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username";
@@ -195,13 +196,15 @@ export const registrationRouter = createTRPCRouter({
         !row.emailVerifiedAt ||
         !row.emailCodeHash ||
         !row.pendingEmail ||
-        input.completionProof !==
+        !hashesEqual(
+          input.completionProof,
           registrationCompletionProof(
             "invitation",
             row.id,
             row.emailCodeHash,
             row.emailVerifiedAt,
-          )
+          ),
+        )
       )
         throw new TRPCError({
           code: "BAD_REQUEST",

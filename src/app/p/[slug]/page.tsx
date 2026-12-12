@@ -68,6 +68,8 @@ export default async function SlugPage({
 
   if (section) {
     const editorView = await gateUnpublished(section.published);
+    const contentLocale =
+      section.locale && section.locale !== locale ? section.locale : undefined;
     const [signedInLinks, signedInHeader] = editorView
       ? [undefined, null]
       : await Promise.all([
@@ -81,9 +83,13 @@ export default async function SlugPage({
       <Shell
         editorView={editorView ? "sections" : null}
         title={section.title}
+        titleLocale={contentLocale}
         signedInHeader={signedInHeader}
       >
-        <article className="mx-auto max-w-3xl px-4 py-12">
+        <article
+          className="mx-auto max-w-3xl px-4 py-12"
+          lang={contentLocale}
+        >
           <div className="leading-relaxed text-slate-600">
             <ServerMarkdown signedInLinks={signedInLinks}>
               {section.body}
