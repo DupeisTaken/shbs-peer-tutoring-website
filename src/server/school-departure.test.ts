@@ -752,7 +752,6 @@ it.each(["GRADUATED", "TRANSFERRED"] as const)(
         invalidityVersion: 1,
         invalidatedAt: new Date(),
         payload: {},
-        currentPayload: {},
       },
     });
     const appeal = await db.studentSignupAppeal.create({
