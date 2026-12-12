@@ -111,6 +111,7 @@ beforeEach(async () => {
   mail.send.mockReset().mockResolvedValue(undefined);
 });
 afterAll(async () => {
+  await db.emailDelivery.deleteMany({ where: { userId } });
   await db.user.deleteMany({ where: { id: userId } });
   await db.programSettings.update({
     where: { id: "program" },

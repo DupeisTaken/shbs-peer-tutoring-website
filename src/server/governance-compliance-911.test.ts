@@ -310,6 +310,7 @@ describe("Issue #911 governance & compliance guards", () => {
     const targetId = "c000000000000000000000915";
     const studentActionDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
     const personUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const emailDeliveryUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
     const userDelete = vi.fn().mockResolvedValue({ id: targetId });
     const baseDb = (overrides?: {
       studentOwnership?: number;
@@ -354,6 +355,7 @@ describe("Issue #911 governance & compliance guards", () => {
       },
       sessionNotice: { count: vi.fn().mockResolvedValue(0) },
       studentActionConfirmation: { deleteMany: studentActionDeleteMany },
+      emailDelivery: { updateMany: emailDeliveryUpdateMany },
       auditLog: { create: vi.fn().mockResolvedValue({ id: "a1" }) },
       $executeRaw: vi.fn().mockImplementation(async () => {
         lockOrder.push("table-fence");
@@ -409,6 +411,18 @@ describe("Issue #911 governance & compliance guards", () => {
     expect(personUpdateMany).toHaveBeenCalledWith({
       where: { primaryUserId: targetId },
       data: { primaryUserId: null },
+    });
+    expect(emailDeliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        userId: targetId,
+        status: "PENDING",
+        attemptStartedAt: null,
+      },
+      data: {
+        status: "SKIPPED",
+        completedAt: expect.any(Date) as Date,
+        leaseUntil: null,
+      },
     });
     expect(userDelete).toHaveBeenCalledWith({ where: { id: targetId } });
   });

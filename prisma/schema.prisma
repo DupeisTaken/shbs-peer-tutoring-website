@@ -882,6 +882,7 @@ model Tutee {
   @@index([personId])
   @@index([intakeTermId])
   @@index([createdAt])
+  @@index([email])
 }
 
 /// A request to remove a tutee from the program, raised by their tutor (the person who knows the
@@ -1246,6 +1247,7 @@ model CrewApplication {
   createdAt        DateTime              @default(now())
 
   @@index([status])
+  @@index([email])
 }
 
 /// Mailbox-owned public crew draft/status challenge; never itself authorizes participation.
@@ -1558,6 +1560,8 @@ model TutorApplication {
   @@index([requestedTutorId, createdAt])
   @@index([status, invalidatedAt, createdAt])
   @@index([createdAt])
+  @@index([email])
+  @@index([promotedTutorId])
 }
 
 /// Immutable intake identity survives deleting the operational application. Database insertion
@@ -1811,6 +1815,8 @@ model EmailVerificationCode {
   createdAt  DateTime            @default(now())
 
   @@index([userId])
+  @@index([userId, purpose, consumedAt])
+  @@index([expiresAt])
 }
 
 /// A short-lived, single-use password-reset token for the forgot-password flow.
@@ -1829,6 +1835,8 @@ model PasswordResetToken {
   createdAt  DateTime  @default(now())
 
   @@index([userId])
+  @@index([userId, consumedAt])
+  @@index([expiresAt])
 }
 
 // ----------------------------------------------------------------------------
@@ -2106,6 +2114,7 @@ model StudentSignupIntent {
   resultVersion Int?
   survey StudentSurvey @relation(fields: [surveyId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   @@index([email, receivedAt])
+  @@index([surveyId])
 }
 
 enum StudentSurveyState {
@@ -2222,6 +2231,8 @@ model StudentRequestReview {
   @@index([surveyId, state])
   @@index([legacyTuteeId, legacyIntakeTermId])
   @@index([legacyIntakeTermId, state])
+  @@index([pairingId])
+  @@index([requestedByUserId])
 }
 
 enum StudentReviewKind {
@@ -2578,6 +2589,7 @@ model MessageTutorAssignment {
   source String
   recordedAt DateTime @default(now())
   @@id([tuteeId, tutorId])
+  @@index([tutorId])
 }
 
 /// Append-only review/moderation evidence, available only through the supervision API.
@@ -2738,7 +2750,7 @@ model EmailDelivery {
   /// Occurrence/lead/recipient receipt prevents duplicate event reminders across workers.
   reminderKey String? @unique
   userId String?
-  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
   category String
   /// Optional preference topic; null retains legacy broad-category semantics or essential delivery.
   preferenceTopic String?
@@ -3242,6 +3254,7 @@ model SessionPlanAssignment {
   tuteeIds Json
   primary Boolean @default(false)
   @@id([planId, pairingId])
+  @@index([pairingId])
 }
 
 model SessionPlanCohort {
@@ -3332,6 +3345,7 @@ model SessionPlanningRequest {
   @@index([status, planId])
   @@index([planId])
   @@index([parentRequestId])
+  @@index([cohortId])
 }
 
 model SessionPlanningOffer {
@@ -3351,6 +3365,7 @@ model SessionPlanningOffer {
   responses SessionPlanningResponse[]
   createdAt DateTime @default(now())
   @@unique([requestId, sequence])
+  @@index([startsAt, endsAt])
 }
 
 model SessionPlanningResponse {
@@ -3367,6 +3382,7 @@ model SessionPlanningResponse {
   notices SessionNotice[]
   @@unique([offerId, actorKey])
   @@index([state, deadline])
+  @@index([actorUserId])
 }
 
 model SessionPlanningReceipt {
@@ -3408,6 +3424,7 @@ model SessionNotice {
   @@index([offerId])
   @@index([recipientUserId])
   @@index([responseId])
+  @@index([requestId])
 }
 
 model SessionCalendarToken {
@@ -3604,4 +3621,6 @@ model StudentRequestExecutionAssignment {
   releasedAt DateTime?
   @@id([surveyId, pairingId])
   @@index([pairingId, tuteeId, releasedAt], map: "StudentRequestExecutionAssignment_membership_idx")
+  @@index([tuteeId])
+  @@index([sourceTuteeId])
 }

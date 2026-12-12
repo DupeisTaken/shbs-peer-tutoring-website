@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -559,6 +560,95 @@ describe("database query scalability & O(1) batching regressions", () => {
       expect(indexName).toBe(`${modelName}_${cols.join("_")}_idx`);
 
       // Verify model block in schema.prisma declares @@index([cols])
+      const modelMatch = new RegExp(
+        `model\\s+${modelName}\\s*\\{([\\s\\S]*?)\\n\\}`,
+      ).exec(schema);
+      expect(modelMatch, `Missing model ${modelName} in schema.prisma`).toBeTruthy();
+      expect(
+        modelMatch![1],
+        `Missing @@index([${cols.join(", ")}]) on model ${modelName}`,
+      ).toContain(`@@index([${cols.join(", ")}])`);
+    }
+  });
+
+  it("keeps Round-2 CONCURRENTLY index and EmailDelivery SetNull migrations safe and in exact parity with prisma/schema.prisma", () => {
+    const schema = readFileSync(
+      resolve(process.cwd(), "prisma/schema.prisma"),
+      "utf8",
+    );
+    const migrationsDir = resolve(process.cwd(), "prisma/migrations");
+
+    const setNullPath = resolve(
+      migrationsDir,
+      "20261212010000_email_delivery_user_set_null/migration.sql",
+    );
+    const setNullSql = readFileSync(setNullPath, "utf8");
+    expect(setNullSql).toContain("SET LOCAL lock_timeout");
+    expect(setNullSql).toContain("ON DELETE SET NULL");
+    expect(setNullSql).not.toContain("VALIDATE CONSTRAINT");
+
+    const validatePath = resolve(
+      migrationsDir,
+      "20261212010100_email_delivery_validate_constraints/migration.sql",
+    );
+    const validateSql = readFileSync(validatePath, "utf8");
+    expect(validateSql).toContain("SET LOCAL lock_timeout");
+    expect(validateSql).toContain('VALIDATE CONSTRAINT "EmailDelivery_request_source_check"');
+    expect(validateSql).toContain('VALIDATE CONSTRAINT "EmailDelivery_userId_fkey"');
+
+    const emailDeliveryBlock = /model\s+EmailDelivery\s*\{([\s\S]*?)\n\}/.exec(
+      schema,
+    );
+    expect(emailDeliveryBlock).toBeTruthy();
+    expect(emailDeliveryBlock![1]).toContain(
+      "user User? @relation(fields: [userId], references: [id], onDelete: SetNull)",
+    );
+
+    const indexMigrationDirs = readdirSync(migrationsDir)
+      .filter((name) => name.startsWith("2026121202"))
+      .sort();
+    expect(indexMigrationDirs).toHaveLength(19);
+
+    const allNewMigrationPaths = [
+      setNullPath,
+      validatePath,
+      ...indexMigrationDirs.map((dir) =>
+        resolve(migrationsDir, dir, "migration.sql"),
+      ),
+    ];
+    const lintOut = execFileSync(
+      process.execPath,
+      [
+        resolve(process.cwd(), "scripts/check-migrations.mjs"),
+        "--files",
+        ...allNewMigrationPaths,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(lintOut).toContain("OK (21 file(s) checked)");
+
+    const seenIndexes = new Set<string>();
+    for (const dir of indexMigrationDirs) {
+      const filePath = resolve(migrationsDir, dir, "migration.sql");
+      const sql = readFileSync(filePath, "utf8");
+
+      const matches = [
+        ...sql.matchAll(
+          /CREATE INDEX CONCURRENTLY "([^"]+)" ON "([^"]+)"\(([^)]+)\);/g,
+        ),
+      ];
+      expect(matches, `Expected single CONCURRENTLY index in ${dir}`).toHaveLength(
+        1,
+      );
+      const [, indexName, modelName, rawCols] = matches[0]!;
+      const cols = rawCols!
+        .split(",")
+        .map((c) => c.trim().replace(/^"|"$/g, ""));
+      expect(indexName).toBe(`${modelName}_${cols.join("_")}_idx`);
+      expect(indexName!.length).toBeLessThanOrEqual(63);
+      expect(seenIndexes.has(indexName!)).toBe(false);
+      seenIndexes.add(indexName!);
+
       const modelMatch = new RegExp(
         `model\\s+${modelName}\\s*\\{([\\s\\S]*?)\\n\\}`,
       ).exec(schema);
