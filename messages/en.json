@@ -1593,7 +1593,8 @@
       "status": {
         "present": "Present",
         "excusedAbsent": "Excused Absent",
-        "unexcusedAbsent": "Unexcused Absent"
+        "unexcusedAbsent": "Unexcused Absent",
+        "exempt": "Exempt"
       },
       "summary": {
         "show": "Show summary",
@@ -1624,7 +1625,8 @@
       "exemptNoAccount": "No account at meeting",
       "exemptInactive": "Inactive",
       "markAllPresent": "Mark all unmarked Present",
-      "periodCurrentBadge": "Current: {period}"
+      "periodCurrentBadge": "Current: {period}",
+      "countStatus": "{count} {status}"
     },
     "timeslots": {
       "title": "Time Slots",

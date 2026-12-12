@@ -162,7 +162,7 @@ export async function GET(request: Request) {
       }
       sendChunk("event: ready\ndata: 1\n\n");
       heartbeatTimer = setInterval(() => {
-        sendChunk(":\n\n");
+        sendChunk("event: heartbeat\ndata: 1\n\n");
       }, HEARTBEAT_INTERVAL_MS);
       heartbeatTimer.unref?.();
 

@@ -8,6 +8,8 @@ import { useRouter } from "next/navigation";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import { Button } from "~/app/_components/ui/button";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 
 /**
  * Start-of-term activation prompt, shown when the tutor's status is PENDING (a semester refresh
@@ -24,10 +26,28 @@ export function TutorActivation() {
       // Membership controls and attendance eligibility come from the server page.
       // Refresh that payload as well as the client cache after the applied choice.
       router.refresh();
-      await Promise.all([
-        utils.tutor.me.invalidate(),
-        utils.account.profileCompletion.invalidate(),
-      ]);
+      await settleRefreshes([
+        () => invalidateAndReport(utils.tutor.me),
+        () => invalidateAndReport(utils.account.profileCompletion),
+        ...(utils.account?.me
+          ? [() => invalidateAndReport(utils.account.me)]
+          : []),
+        ...(utils.tutor?.myPairings
+          ? [() => invalidateAndReport(utils.tutor.myPairings)]
+          : []),
+        ...(utils.tutor?.schedule
+          ? [() => invalidateAndReport(utils.tutor.schedule)]
+          : []),
+        ...(utils.sessionPlanning?.agenda
+          ? [() => invalidateAndReport(utils.sessionPlanning.agenda)]
+          : []),
+        ...(utils.admin?.tutors
+          ? [() => invalidateAndReport(utils.admin.tutors)]
+          : []),
+        ...(utils.admin?.accounts
+          ? [() => invalidateAndReport(utils.admin.accounts)]
+          : []),
+      ]).catch(() => undefined);
     },
   });
 

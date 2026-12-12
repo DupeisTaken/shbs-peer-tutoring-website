@@ -18,6 +18,11 @@ import zh from "../../../messages/zh.json";
 
 const mocks = vi.hoisted(() => ({
   queries: undefined as StaticTranslationQueryFixture | undefined,
+  drafts: null as null | Array<Record<string, unknown>>,
+  hasMore: false,
+  pagerProps: null as null | { page: number; more: boolean },
+  invalidateNavCounts: vi.fn(),
+  invalidateActivity: vi.fn(),
   me: { role: "TUTOR", canTranslate: true },
   locale: null as "en" | "zh" | null,
   draft: {
@@ -71,7 +76,13 @@ vi.mock("~/trpc/react", async () => {
   mocks.queries = queries;
   const review = queries.read(
     "translationReview.list",
-    () => ({ data: [mocks.draft], error: mocks.error }),
+    () => ({
+      data: {
+        items: mocks.drafts ?? [mocks.draft],
+        hasMore: mocks.hasMore,
+      },
+      error: mocks.error,
+    }),
     ["PENDING", "APPROVED", "REJECTED", undefined].map((state) => ({
       page: 0,
       state,
@@ -120,11 +131,20 @@ vi.mock("~/trpc/react", async () => {
         },
         localization: { strings: { invalidate: mocks.invalidate } },
         home: { invalidate: mocks.invalidate },
+        admin: {
+          navQueueCounts: { invalidate: mocks.invalidateNavCounts },
+          activitySummary: { invalidate: mocks.invalidateActivity },
+        },
       }),
     },
   };
 });
-vi.mock("./student-portal", () => ({ Pager: () => null }));
+vi.mock("./student-portal", () => ({
+  Pager: (props: { page: number; more: boolean }) => {
+    mocks.pagerProps = props;
+    return null;
+  },
+}));
 import { TranslationReview } from "./translation-review";
 
 afterEach(() => {
@@ -154,8 +174,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.mutate.mockReset();
   mocks.invalidate.mockResolvedValue(undefined);
-  mocks.originFetch.mockResolvedValue([]);
+  mocks.invalidateNavCounts.mockResolvedValue(undefined);
+  mocks.invalidateActivity.mockResolvedValue(undefined);
+  mocks.originFetch.mockResolvedValue({ items: [], hasMore: false });
   mocks.refetch.mockResolvedValue(undefined);
+  mocks.drafts = null;
+  mocks.hasMore = false;
+  mocks.pagerProps = null;
   mocks.me = { role: "TUTOR", canTranslate: true };
   mocks.locale = null;
   mocks.draft.operation = "localization.setString";
@@ -568,4 +593,26 @@ it("conceals denied cached evidence through later transport errors and manual su
   await waitFor(() =>
     expect(screen.getByText("Synthetic translation")).toBeTruthy(),
   );
+});
+
+it("uses server hasMore flag for Pager (avoiding exact-30 false Next) and invalidates admin nav/activity caches on decide (#1123)", async () => {
+  mocks.me = { role: "ADMIN", canTranslate: false };
+  mocks.drafts = Array.from({ length: 30 }, (_, i) => ({
+    ...mocks.draft,
+    id: `draft-${i}`,
+  }));
+  mocks.hasMore = false;
+  const view = render(<TranslationReview />);
+  expect(mocks.pagerProps).toMatchObject({ page: 0, more: false });
+
+  mocks.hasMore = true;
+  view.rerender(<TranslationReview />);
+  expect(mocks.pagerProps).toMatchObject({ page: 0, more: true });
+
+  await act(async () => {
+    await mocks.onSuccess!({ ok: true }, { id: "draft-0" });
+    mocks.onSettled!();
+  });
+  expect(mocks.invalidateNavCounts).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateActivity).toHaveBeenCalledTimes(1);
 });

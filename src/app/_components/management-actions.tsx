@@ -47,12 +47,14 @@ function RequestCard({
   request,
   canReview,
   canCancel,
+  embedded = false,
   onChanged,
   onEmailRetryNeeded,
 }: {
   request: Request;
   canReview: boolean;
   canCancel: boolean;
+  embedded?: boolean;
   onChanged: (operation?: string) => Promise<void>;
   onEmailRetryNeeded: () => void;
 }) {
@@ -173,17 +175,26 @@ function RequestCard({
       <div className="space-y-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-slate-900">
-              <Link
-                className="hover:underline"
-                href={`/admin/approvals?request=${encodeURIComponent(request.id)}`}
-              >
+            {embedded ? (
+              <h5 className="text-base font-semibold text-slate-900">
                 {eventTitle(titles, {
                   operation: request.operation,
                   kind: "SUBMISSION",
                 })}
-              </Link>
-            </h2>
+              </h5>
+            ) : (
+              <h2 className="text-lg font-semibold text-slate-900">
+                <Link
+                  className="hover:underline"
+                  href={`/admin/approvals?request=${encodeURIComponent(request.id)}`}
+                >
+                  {eventTitle(titles, {
+                    operation: request.operation,
+                    kind: "SUBMISSION",
+                  })}
+                </Link>
+              </h2>
+            )}
             <p className="mt-1 text-sm text-slate-500">
               {t("review.requestedBy", { name: request.requesterName })} ·{" "}
               {format.dateTime(new Date(request.createdAt), {
@@ -258,9 +269,15 @@ function RequestCard({
               ref={reviewContainerRef}
               className="space-y-3 border-t border-slate-100 pt-4"
             >
-              <h3 className="text-sm font-semibold text-slate-800">
-                {t("review.yourDecision")}
-              </h3>
+              {embedded ? (
+                <h6 className="text-sm font-semibold text-slate-800">
+                  {t("review.yourDecision")}
+                </h6>
+              ) : (
+                <h3 className="text-sm font-semibold text-slate-800">
+                  {t("review.yourDecision")}
+                </h3>
+              )}
               <p className="text-sm text-slate-600">
                 {t(
                   payload &&
@@ -401,7 +418,7 @@ function RequestCard({
               />
             </p>
           )}
-          {canReview && (
+          {canReview && !embedded && (
             <Link
               href={`/admin/audit?approval=${request.id}`}
               className="link text-xs"
@@ -419,19 +436,24 @@ function ApprovalQueue({
   reviewer,
   requestId,
   allStatuses,
+  embedded = false,
+  searchParams,
+  onReplaceUrl,
 }: {
   reviewer: boolean;
   requestId?: string;
   allStatuses: boolean;
+  embedded?: boolean;
+  searchParams?: URLSearchParams;
+  onReplaceUrl?: (url: string) => void;
 }) {
   const t = useTranslations("approvals");
   const recovery = useTranslations("managementRecovery");
   const common = useTranslations("common");
-  const router = useRouter();
   const [emailRetryNotice, setEmailRetryNotice] = useState(false);
-  const params = useSearchParams();
-  const selectedStatus = params.get("status");
-  const selectedPage = Number(params.get("page") ?? 0);
+  const paramsString = embedded ? "" : (searchParams?.toString() ?? "");
+  const selectedStatus = embedded ? null : (searchParams?.get("status") ?? null);
+  const selectedPage = embedded ? 0 : Number(searchParams?.get("page") ?? 0);
   const urlState: State | "" =
     selectedStatus &&
     ["PENDING", "APPROVED", "REJECTED", "CANCELLED"].includes(selectedStatus)
@@ -440,10 +462,13 @@ function ApprovalQueue({
         ? ""
         : "PENDING";
   const explicit =
-    params.has("status") ||
-    params.has("page") ||
-    params.has("requester") ||
-    !!requestId;
+    !embedded &&
+    (Boolean(
+      (searchParams?.has("status") ?? false) ||
+        (searchParams?.has("page") ?? false) ||
+        (searchParams?.has("requester") ?? false),
+    ) ||
+      !!requestId);
   const urlPage = viewPage(selectedPage) ?? 0;
   const [knownRequesterKey, setKnownRequesterKey] = useState<string | null>(
     null,
@@ -454,6 +479,15 @@ function ApprovalQueue({
       : (JSON.parse(knownRequesterKey) as string[]);
   const [accessDenied, setAccessDenied] = useState(false);
   const verified = useSessionViewVerified();
+  const [embeddedView, setEmbeddedView] = useState<{
+    state: State | "";
+    page: number;
+    requesterId: string;
+  }>({
+    state: reviewer ? "PENDING" : "",
+    page: 0,
+    requesterId: "",
+  });
   const [remembered, setRemembered] = useSessionViewState<{
     state: State | "";
     page: number;
@@ -466,7 +500,7 @@ function ApprovalQueue({
       requesterId: "",
     },
     scope: reviewer ? "reviewer" : "own",
-    enabled: !accessDenied,
+    enabled: !embedded && !accessDenied,
     parse: viewFields({
       state: viewEnum(["", "PENDING", "APPROVED", "REJECTED", "CANCELLED"]),
       page: viewPage,
@@ -481,7 +515,8 @@ function ApprovalQueue({
             : viewEnum(["", ...requesters])(value),
     }),
   });
-  const rawRequester = reviewer ? (params.get("requester") ?? "") : "";
+  const rawRequester =
+    !embedded && reviewer ? (searchParams?.get("requester") ?? "") : "";
   const urlRequester =
     requesters !== null && !requesters.includes(rawRequester)
       ? ""
@@ -492,27 +527,23 @@ function ApprovalQueue({
   } | null>(null);
   // Keep a control's immediate response while Next commits router.replace. A
   // different URL (including a banner link) always starts with its explicit values.
-  const current =
-    pendingUrlView?.query === params.toString()
+  const current = embedded
+    ? embeddedView
+    : pendingUrlView?.query === paramsString
       ? pendingUrlView.value
       : explicit
         ? { state: urlState, page: urlPage, requesterId: urlRequester }
         : remembered;
   const { state, page, requesterId } = current;
-  const setState = (value: State | "") =>
-    setRemembered((old) => ({ ...old, state: value }));
-  const setPage = (value: number) =>
-    setRemembered((old) => ({ ...old, page: value }));
-  const setRequesterId = (value: string) =>
-    setRemembered((old) => ({ ...old, requesterId: value }));
   useEffect(() => {
-    if (explicit && verified && !requestId)
+    if (!embedded && explicit && verified && !requestId)
       setRemembered({
         state: urlState,
         page: urlPage,
         requesterId: urlRequester,
       });
   }, [
+    embedded,
     explicit,
     verified,
     requestId,
@@ -521,18 +552,21 @@ function ApprovalQueue({
     urlRequester,
     setRemembered,
   ]);
-  // Persist list state in the URL so clicking the banner from a filtered or older
-  // page really returns to the full first page, even within the same route.
+  // Persist list state in the URL on the standalone route; embedded mode stays strictly local.
   const navigateList = (
     change: Partial<{ state: State | ""; page: number; requesterId: string }>,
   ) => {
+    if (embedded) {
+      setEmbeddedView((old) => ({ ...old, ...change }));
+      return;
+    }
     const next = { state, page, requesterId, ...change };
-    setPendingUrlView({ query: params.toString(), value: next });
+    setPendingUrlView({ query: paramsString, value: next });
     setRemembered(next);
     const search = new URLSearchParams({ status: next.state || "all" });
     if (next.page) search.set("page", String(next.page));
     if (next.requesterId) search.set("requester", next.requesterId);
-    router.replace(`/admin/approvals?${search.toString()}`, { scroll: false });
+    onReplaceUrl?.(`/admin/approvals?${search.toString()}`);
   };
   const utils = api.useUtils();
   const queryClient = useContext(QueryClientContext);
@@ -569,7 +603,7 @@ function ApprovalQueue({
     id: "approvals",
     scope: JSON.stringify([requestId ?? "all", state, page, requesterId]),
     ready: !!queue.data,
-    enabled: !denied,
+    enabled: !embedded && !denied,
   });
   const refresh = async (operation?: string) => {
     const reads: (() => Promise<unknown>)[] = [
@@ -654,7 +688,7 @@ function ApprovalQueue({
     return (
       <StatePanel
         kind="denied"
-        as="h1"
+        as={embedded ? "h4" : "h1"}
         title={recovery("denied", { section: t("title") })}
       >
         {queue.error?.message}
@@ -662,16 +696,27 @@ function ApprovalQueue({
     );
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="page-title">{t("title")}</h1>
-        <p className="mt-2 text-sm font-semibold text-slate-800">
-          {t(reviewer ? "reviewQueue" : "myRequests")}
-        </p>
-        <p className="muted mt-2 max-w-2xl">
-          {t(reviewer ? "subtitle" : "ownSubtitle")}
-        </p>
-        <p className="muted mt-2 max-w-2xl text-sm">{t("reviewPermissions")}</p>
-      </header>
+      {embedded ? (
+        <div>
+          <h4 className="text-base font-semibold text-slate-900">
+            {t(reviewer ? "reviewQueue" : "myRequests")}
+          </h4>
+          <p className="muted mt-1 text-sm">
+            {t(reviewer ? "subtitle" : "ownSubtitle")}
+          </p>
+        </div>
+      ) : (
+        <header>
+          <h1 className="page-title">{t("title")}</h1>
+          <p className="mt-2 text-sm font-semibold text-slate-800">
+            {t(reviewer ? "reviewQueue" : "myRequests")}
+          </p>
+          <p className="muted mt-2 max-w-2xl">
+            {t(reviewer ? "subtitle" : "ownSubtitle")}
+          </p>
+          <p className="muted mt-2 max-w-2xl text-sm">{t("reviewPermissions")}</p>
+        </header>
+      )}
       <div className="card p-4">
         <FilterToolbar
           label={t("status")}
@@ -695,18 +740,14 @@ function ApprovalQueue({
                 <ChoiceButton
                   key={value}
                   selected={state === value}
-                  onClick={() => {
-                    setState(value);
-                    setPage(0);
-                    navigateList({ state: value, page: 0 });
-                  }}
+                  onClick={() => navigateList({ state: value, page: 0 })}
                 >
                   {value ? t(`states.${value}`) : t("allStates")}
                 </ChoiceButton>
               ))}
             </div>
           )}
-          {queue.data?.canReview && !requestId && (
+          {queue.data?.canReview && !requestId && (!embedded || reviewer) && (
             <label className="min-w-48">
               <span className="label">{t("requester")}</span>
               {/* Native inputs declare their own padding/min-height after shared
@@ -714,11 +755,9 @@ function ApprovalQueue({
               <select
                 className="select control-compact mt-1 block w-full lg:min-h-8 lg:py-1"
                 value={requesterId}
-                onChange={(e) => {
-                  setRequesterId(e.target.value);
-                  setPage(0);
-                  navigateList({ requesterId: e.target.value, page: 0 });
-                }}
+                onChange={(e) =>
+                  navigateList({ requesterId: e.target.value, page: 0 })
+                }
               >
                 <option value="">{t("allUsers")}</option>
                 {queue.data.requesters.map((u) => (
@@ -736,10 +775,10 @@ function ApprovalQueue({
           >
             {t("refresh")}
           </Button>
-          {queue.data?.canReview && !queue.error && (
+          {queue.data?.canReview && !queue.error && (!embedded || reviewer) && (
             <ReviewerNotificationRefresh />
           )}
-          {requestId && (
+          {requestId && !embedded && (
             <Link className="link" href="/admin/approvals?status=all">
               {t("allRequests")}
             </Link>
@@ -767,6 +806,7 @@ function ApprovalQueue({
         loading={queue.isLoading}
         error={!!queue.error}
         retrying={queue.isFetching}
+        headingAs={embedded ? "p" : "h2"}
         loadingTitle={t("loading")}
         errorTitle={recovery("loadFailed", { section: t("title") })}
         errorDetail={queue.error?.message}
@@ -777,14 +817,16 @@ function ApprovalQueue({
         <RequestCard
           key={request.id}
           request={request}
+          embedded={embedded}
           canReview={
+            (!embedded || reviewer) &&
             // The server evaluates payload-dependent reversals and live reviewer authority.
-            request.canDecide ??
-            (queue.data.canReview &&
-              (request.requesterId !== queue.data.viewerId ||
-                queue.data.headReviewer) &&
-              (!HEAD_APPROVAL_OPERATIONS.has(request.operation) ||
-                queue.data.headReviewer))
+            (request.canDecide ??
+              (queue.data.canReview &&
+                (request.requesterId !== queue.data.viewerId ||
+                  queue.data.headReviewer) &&
+                (!HEAD_APPROVAL_OPERATIONS.has(request.operation) ||
+                  queue.data.headReviewer)))
           }
           canCancel={request.requesterId === queue.data.viewerId}
           onChanged={refresh}
@@ -803,7 +845,7 @@ function ApprovalQueue({
                   : "ownEmptyHint",
             )}
           </p>
-          {requestId && (
+          {requestId && !embedded && (
             <Link
               className="link mt-3 inline-block"
               href="/admin/approvals?status=all"
@@ -820,20 +862,14 @@ function ApprovalQueue({
           <button
             className="btn-secondary"
             disabled={page === 0 || queue.isFetching}
-            onClick={() => {
-              setPage(page - 1);
-              navigateList({ page: page - 1 });
-            }}
+            onClick={() => navigateList({ page: page - 1 })}
           >
             {t("previous")}
           </button>
           <button
             className="btn-secondary"
             disabled={(page + 1) * 25 >= queue.data.total || queue.isFetching}
-            onClick={() => {
-              setPage(page + 1);
-              navigateList({ page: page + 1 });
-            }}
+            onClick={() => navigateList({ page: page + 1 })}
           >
             {t("next")}
           </button>
@@ -897,6 +933,7 @@ function ReviewerNotificationRefresh() {
 }
 
 function LinkedQueue({ reviewer }: { reviewer: boolean }) {
+  const router = useRouter();
   const params = useSearchParams();
   // A banner or detail link starts a fresh list view rather than retaining hidden filters.
   return (
@@ -905,12 +942,25 @@ function LinkedQueue({ reviewer }: { reviewer: boolean }) {
       reviewer={reviewer}
       requestId={params.get("request") ?? undefined}
       allStatuses={params.get("status") === "all"}
+      searchParams={params}
+      onReplaceUrl={(url) => router.replace(url, { scroll: false })}
     />
   );
 }
 
-export function ManagementActions({ reviewer }: { reviewer: boolean }) {
+export function ManagementActions({
+  reviewer,
+  embedded = false,
+}: {
+  reviewer: boolean;
+  embedded?: boolean;
+}) {
   const t = useTranslations("approvals");
+  if (embedded) {
+    return (
+      <ApprovalQueue reviewer={reviewer} allStatuses={!reviewer} embedded />
+    );
+  }
   return (
     <Suspense
       fallback={

@@ -14,6 +14,7 @@ import { ReadOnlyProvider } from "~/app/_components/read-only";
 import MeetingsPage from "./page";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey } from "~/lib/session-view-state";
+import * as programTime from "~/lib/program-time";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const state = vi.hoisted(() => ({
@@ -548,12 +549,31 @@ it.each(["stats", "summary"] as const)(
     const row = within(table).getByText("Recorded Graduate").closest("tr")!;
     expect(within(row).getByText(messages.admin.summary.inactive)).toBeTruthy();
     // Zero totals and missing evidence keep their meaning after the presentation migration.
-    const cells = [...row.querySelectorAll("td")].map(
-      (cell) => cell.textContent,
-    );
-    expect(
-      entryPoint === "stats" ? cells.slice(1, 4) : cells.slice(0, 2),
-    ).toEqual(entryPoint === "stats" ? ["0", "1", "0"] : ["EA", "·"]);
+    const tdCells = [...row.querySelectorAll("td")];
+    if (entryPoint === "stats") {
+      expect(tdCells.slice(1, 4).map((cell) => cell.textContent)).toEqual([
+        "0",
+        "1",
+        "0",
+      ]);
+    } else {
+      expect(
+        tdCells
+          .slice(0, 2)
+          .map(
+            (cell) =>
+              cell.querySelector('[aria-hidden="true"]')?.textContent ?? "",
+          ),
+      ).toEqual(["EA", "·"]);
+      expect(
+        tdCells
+          .slice(0, 2)
+          .map((cell) => cell.querySelector(".sr-only")?.textContent ?? ""),
+      ).toEqual([
+        messages.admin.meetings.status.excusedAbsent,
+        messages.auditEventDetails.notRecorded,
+      ]);
+    }
     expect(screen.queryByText(reason, { exact: false })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     const trigger = within(row).getByRole("button", {
@@ -618,7 +638,12 @@ it("keeps an unrecorded past tutor available in summary details without inventin
     name: messages.admin.meetings.summary.show,
   });
   const row = within(summary).getByText("Past Tutor").closest("tr")!;
-  expect(within(row).getAllByTitle("—")).toHaveLength(2);
+  expect(
+    within(row).getAllByTitle(messages.auditEventDetails.notRecorded),
+  ).toHaveLength(2);
+  expect(
+    within(row).getAllByText(messages.auditEventDetails.notRecorded),
+  ).toHaveLength(2);
   fireEvent.click(
     within(row).getByRole("button", {
       name: `${messages.tablePatterns.details}: Past Tutor`,
@@ -652,7 +677,9 @@ it("identifies a recorded attendance correction and keeps queued changes out of 
     state.error = { message: "Queued", data: { approvalId: "request-1" } };
     mount();
     fireEvent.click(
-      screen.getByRole("button", {
+      within(
+        screen.getByRole("group", { name: new RegExp(state.longName) }),
+      ).getByRole("button", {
         name: messages.admin.meetings.status.unexcusedAbsent,
       }),
     );
@@ -931,4 +958,132 @@ it("auto-marks tutors without an account at the meeting date as read-only Exempt
   });
   const noAccountRow = within(matrix).getByText("No Account Tutor").closest("tr")!;
   expect(within(noAccountRow).getAllByText("X")).toHaveLength(2);
+});
+
+it("renders complete P/EA/UA/X legends, accessible sr-only expanded status labels, and localized invalid-date fallback (#1089)", () => {
+  state.extraTutors = [
+    {
+      id: "t-1",
+      englishName: "Alice Tutor",
+      status: "ACTIVE",
+      user: { createdAt: new Date("2025-01-01T00:00:00Z") },
+    },
+    {
+      id: "t-2",
+      englishName: "Bob Tutor",
+      status: "ACTIVE",
+      user: { createdAt: new Date("2025-01-01T00:00:00Z") },
+    },
+    {
+      id: "t-3",
+      englishName: "Cara Tutor",
+      status: "ACTIVE",
+      user: { createdAt: new Date("2025-01-01T00:00:00Z") },
+    },
+    {
+      id: "t-4",
+      englishName: "Dan Tutor",
+      status: "ACTIVE",
+      user: { createdAt: new Date("2025-01-01T00:00:00Z") },
+    },
+  ];
+  state.attendances = [
+    {
+      tutorId: "t-1",
+      status: "PRESENT",
+      excusedAt: null,
+      reason: null,
+      tutor: { englishName: "Alice Tutor" },
+    },
+    {
+      tutorId: "t-2",
+      status: "EXCUSED_ABSENT",
+      excusedAt: null,
+      reason: null,
+      tutor: { englishName: "Bob Tutor" },
+    },
+    {
+      tutorId: "t-3",
+      status: "UNEXCUSED_ABSENT",
+      excusedAt: null,
+      reason: null,
+      tutor: { englishName: "Cara Tutor" },
+    },
+    {
+      tutorId: "t-4",
+      status: "EXEMPT",
+      excusedAt: null,
+      reason: null,
+      tutor: { englishName: "Dan Tutor" },
+    },
+  ];
+
+  render(sessionMeetingPage());
+
+  // Both Meetings list and TutorMeetingStats cards include complete P/EA/UA/X legends.
+  const listCard = screen
+    .getByRole("heading", { name: messages.admin.meetings.listTitle })
+    .closest<HTMLElement>(".card")!;
+  const statsCard = screen
+    .getByRole("heading", { name: messages.admin.meetings.stats.title })
+    .closest<HTMLElement>(".card")!;
+  expect(listCard.textContent).toContain(`X: ${messages.admin.meetings.status.exempt}`);
+  expect(statsCard.textContent).toContain(`X: ${messages.admin.meetings.status.exempt}`);
+  // Sortable TutorMeetingStats column headers expose expanded accessible names.
+  expect(
+    within(statsCard).getByRole("columnheader", {
+      name: messages.admin.meetings.status.unexcusedAbsent,
+    }),
+  ).toBeTruthy();
+
+  // Meetings list badges expose aria-hidden visual codes + sr-only expanded status text.
+  expect(
+    screen.getByText(
+      messages.admin.meetings.countStatus
+        .replace("{count}", "1")
+        .replace("{status}", messages.admin.meetings.status.present),
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      messages.admin.meetings.countStatus
+        .replace("{count}", "1")
+        .replace("{status}", messages.admin.meetings.status.excusedAbsent),
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      messages.admin.meetings.countStatus
+        .replace("{count}", "1")
+        .replace("{status}", messages.admin.meetings.status.unexcusedAbsent),
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(
+      messages.admin.meetings.countStatus
+        .replace("{count}", "1")
+        .replace("{status}", messages.admin.meetings.status.exempt),
+    ),
+  ).toBeTruthy();
+
+  // Non-Error date parse throw falls back to localized workflows.invalidDate (never hardcoded "Invalid date").
+  const titleInput = screen.getByLabelText(
+    messages.admin.meetings.titlePlaceholder,
+  );
+  const dateInput = screen.getByLabelText(messages.uiPatterns.meetingDate);
+  fireEvent.change(titleInput, { target: { value: "Bad Date Meeting" } });
+  fireEvent.change(dateInput, { target: { value: "2026-10-01" } });
+  const parseSpy = vi
+    .spyOn(programTime, "parseProgramDateTime")
+    .mockImplementationOnce(() => {
+      throw Object.create(null) as Error;
+    });
+  try {
+    fireEvent.submit(titleInput.closest("form")!);
+    expect(screen.getByRole("alert").textContent).toBe(
+      messages.workflows.invalidDate,
+    );
+  } finally {
+    parseSpy.mockRestore();
+  }
 });

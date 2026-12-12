@@ -384,10 +384,56 @@ export default function PatrolPage() {
         </div>
       )}
       {(optOut.error ?? recall.error) && (
-        <p className="mt-2 text-sm text-red-600">
+        <p role="alert" className="mt-2 text-sm text-red-600">
           {(optOut.error ?? recall.error)?.message}
         </p>
       )}
+    </section>
+  );
+
+  const recentPatrolsSection = !historyHidden && (history.data?.length ?? 0) > 0 && (
+    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+      <div className="border-b border-slate-100 px-4 py-3">
+        <h2 className="text-sm font-semibold text-slate-900">
+          {t("crew.patrol.recent")}
+        </h2>
+      </div>
+      <div className="divide-y divide-slate-100">
+        {(history.data ?? []).map((p) => (
+          <div key={p.id} className="space-y-2 px-4 py-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-slate-700">
+                {programFormat.dateTime(new Date(p.createdAt), {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}
+              </p>
+              <span className="badge-slate tabular-nums">
+                {p.hours.toFixed(1)} h
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {p.observations.map((o, idx) => (
+                <span
+                  key={`${p.id}-${idx}`}
+                  className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700 tabular-nums"
+                >
+                  {o.room.name}:{" "}
+                  <strong className="font-semibold text-slate-900">
+                    {BUCKETS.find((b) => b.value === o.headcount)?.label ??
+                      o.headcount}
+                  </strong>
+                </span>
+              ))}
+            </div>
+            {p.note && (
+              <p className="text-xs break-words whitespace-pre-wrap text-slate-600">
+                {p.note}
+              </p>
+            )}
+          </div>
+        ))}
+      </div>
     </section>
   );
 
@@ -623,6 +669,7 @@ export default function PatrolPage() {
                       }}
                       placeholder={t("crew.patrol.notePlaceholder")}
                       rows={3}
+                      maxLength={500}
                       className="textarea bg-slate-50/50 focus:bg-white"
                     />
                     <button
@@ -655,51 +702,7 @@ export default function PatrolPage() {
 
                 {/* Recent patrols */}
                 {readFeedback("history", t("crew.patrol.recent"))}
-                {!historyHidden && (history.data?.length ?? 0) > 0 && (
-                  <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                    <div className="border-b border-slate-100 px-4 py-3">
-                      <h2 className="text-sm font-semibold text-slate-900">
-                        {t("crew.patrol.recent")}
-                      </h2>
-                    </div>
-                    <div className="divide-y divide-slate-100">
-                      {(history.data ?? []).map((p) => (
-                        <div key={p.id} className="space-y-2 px-4 py-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-medium text-slate-700">
-                              {programFormat.dateTime(new Date(p.createdAt), {
-                                dateStyle: "medium",
-                                timeStyle: "short",
-                              })}
-                            </p>
-                            <span className="badge-slate tabular-nums">
-                              {p.hours.toFixed(1)} h
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {p.observations.map((o, idx) => (
-                              <span
-                                key={`${p.id}-${idx}`}
-                                className="rounded bg-slate-100 px-1.5 py-0.5 text-xs text-slate-700 tabular-nums"
-                              >
-                                {o.room.name}:{" "}
-                                <strong className="font-semibold text-slate-900">
-                                  {BUCKETS.find((b) => b.value === o.headcount)
-                                    ?.label ?? o.headcount}
-                                </strong>
-                              </span>
-                            ))}
-                          </div>
-                          {p.note && (
-                            <p className="text-xs break-words whitespace-pre-wrap text-slate-600">
-                              {p.note}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                )}
+                {recentPatrolsSection}
 
                 {/* Quiet opt-out / membership footer (ACTIVE crew only) */}
                 {optOutSection}
@@ -711,6 +714,7 @@ export default function PatrolPage() {
           {(configHidden || config.data === undefined) && (
             <>
               {readFeedback("history", t("crew.patrol.recent"))}
+              {recentPatrolsSection}
               {optOutSection}
             </>
           )}

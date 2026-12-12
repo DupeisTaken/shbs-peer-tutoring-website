@@ -120,19 +120,40 @@ export function AccountEmails() {
       onRetry={retry}
     />
   );
-  if (denied)
+  if (denied || !settings.data) {
     return (
-      <StatePanel
-        kind="denied"
-        title={recovery("accessDenied")}
-        action={
-          <Button onClick={retry} disabled={settings.isFetching || refreshing}>
-            {ui("retry")}
-          </Button>
-        }
-      />
+      <section
+        id="associated-emails"
+        className="card scroll-mt-24 overflow-hidden"
+        aria-labelledby="account-emails-heading"
+      >
+        <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3.5 sm:px-5">
+          <h2 id="account-emails-heading" className="section-title">
+            {t("title")}
+          </h2>
+          <p className="muted mt-1 text-sm">{t("help")}</p>
+        </div>
+        <div className="p-4 sm:p-5">
+          {denied ? (
+            <StatePanel
+              kind="denied"
+              title={recovery("accessDenied")}
+              action={
+                <Button
+                  onClick={retry}
+                  disabled={settings.isFetching || refreshing}
+                >
+                  {ui("retry")}
+                </Button>
+              }
+            />
+          ) : (
+            feedback
+          )}
+        </div>
+      </section>
     );
-  if (!settings.data) return feedback;
+  }
   const busy =
     request.isPending ||
     confirm.isPending ||
@@ -525,19 +546,35 @@ export function EmailPreferences() {
       onRetry={retry}
     />
   );
-  if (denied)
+  if (denied || !settings.data) {
     return (
-      <StatePanel
-        kind="denied"
-        title={recovery("accessDenied")}
-        action={
-          <Button onClick={retry} disabled={settings.isFetching || refreshing}>
-            {ui("retry")}
-          </Button>
-        }
-      />
+      <section
+        id="notification-preferences"
+        className="card scroll-mt-24 space-y-4 p-4 sm:p-5"
+      >
+        <div>
+          <h2 className="section-title">{t("title")}</h2>
+          <p className="muted mt-1 text-sm">{t("help")}</p>
+        </div>
+        {denied ? (
+          <StatePanel
+            kind="denied"
+            title={recovery("accessDenied")}
+            action={
+              <Button
+                onClick={retry}
+                disabled={settings.isFetching || refreshing}
+              >
+                {ui("retry")}
+              </Button>
+            }
+          />
+        ) : (
+          feedback
+        )}
+      </section>
     );
-  if (!settings.data) return feedback;
+  }
   const data = settings.data;
   const preferences = draft ?? {
     categories: data.categories.map(

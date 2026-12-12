@@ -1593,7 +1593,8 @@
       "status": {
         "present": "Anwesend",
         "excusedAbsent": "Entschuldigt abwesend",
-        "unexcusedAbsent": "Unentschuldigt abwesend"
+        "unexcusedAbsent": "Unentschuldigt abwesend",
+        "exempt": "Befreit"
       },
       "summary": {
         "show": "Zusammenfassung anzeigen",
@@ -1624,7 +1625,8 @@
       "exemptNoAccount": "Kein Konto beim Treffen",
       "exemptInactive": "Inaktiv",
       "markAllPresent": "Alle offenen als anwesend markieren",
-      "periodCurrentBadge": "Aktuell: {period}"
+      "periodCurrentBadge": "Aktuell: {period}",
+      "countStatus": "{count} {status}"
     },
     "timeslots": {
       "title": "Zeitfenster",

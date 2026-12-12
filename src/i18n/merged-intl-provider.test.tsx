@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type * as NextIntlModule from "next-intl";
 import {
   NextIntlClientProvider,
@@ -10,6 +10,7 @@ import {
   type AbstractIntlMessages,
 } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getI18nBundleRegistry } from "~/i18n/apply-overrides";
 
 const intlState = vi.hoisted(() => ({
   throwMessagesOnce: false,
@@ -259,5 +260,89 @@ describe("MergedIntlProvider", () => {
     expect(parseJson(raw.getAttribute("data-messages"))).toEqual({
       route: { title: "Fallback Title" },
     });
+  });
+
+  it("ignores stale previous-locale cachedBundle across bundleId switches and removes injected script nodes", async () => {
+    const registry = getI18nBundleRegistry();
+    const enId = "merged-en-bundle-1149";
+    const zhId = "merged-zh-bundle-1149";
+    delete registry[enId];
+    delete registry[zhId];
+
+    registry[enId] = {
+      route: { title: "EN Route", subtitle: "EN Subtitle" },
+    };
+
+    const { rerender, unmount } = render(
+      <NextIntlClientProvider
+        locale="en"
+        timeZone="Asia/Shanghai"
+        messages={{ common: { ok: "OK" } }}
+      >
+        <MergedIntlProvider
+          bundleId={enId}
+          scriptUrl="/api/i18n/bundle/en/admin/en1149.js"
+        >
+          <RawMessagesProbe />
+        </MergedIntlProvider>
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      parseJson(screen.getByTestId("raw").getAttribute("data-messages")),
+    ).toEqual({
+      common: { ok: "OK" },
+      route: { title: "EN Route", subtitle: "EN Subtitle" },
+    });
+
+    // Switch to uncached zh bundle with override: EN route base must NOT leak!
+    rerender(
+      <NextIntlClientProvider
+        locale="zh"
+        timeZone="Asia/Shanghai"
+        messages={{ common: { ok: "确定" } }}
+      >
+        <MergedIntlProvider
+          bundleId={zhId}
+          scriptUrl="/api/i18n/bundle/zh/admin/zh1149.js"
+          overrides={[{ key: "route.title", value: "中文标题（覆盖）" }]}
+        >
+          <RawMessagesProbe />
+        </MergedIntlProvider>
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      parseJson(screen.getByTestId("raw").getAttribute("data-messages")),
+    ).toEqual({
+      common: { ok: "确定" },
+      route: { title: "中文标题（覆盖）" },
+    });
+
+    const script = document.head.querySelector(
+      `script[data-shbs-i18n-bundle="${zhId}"]`,
+    );
+    expect(script).not.toBeNull();
+
+    await act(async () => {
+      registry[zhId] = {
+        route: { title: "中文标题", subtitle: "中文副标题" },
+      };
+      script!.dispatchEvent(new Event("load"));
+    });
+
+    expect(
+      parseJson(screen.getByTestId("raw").getAttribute("data-messages")),
+    ).toEqual({
+      common: { ok: "确定" },
+      route: { title: "中文标题（覆盖）", subtitle: "中文副标题" },
+    });
+    expect(
+      document.head.querySelectorAll(`script[data-shbs-i18n-bundle="${zhId}"]`),
+    ).toHaveLength(0);
+
+    unmount();
+    delete registry[enId];
+    delete registry[zhId];
   });
 });

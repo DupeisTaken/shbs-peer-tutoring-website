@@ -63,16 +63,31 @@ export function StudentPortal({
     parse: viewPage,
     enabled: !deniedState,
   });
-  const data = api.student.me.useQuery({ page }, { enabled: !deniedState });
+  const [cardsPage, setCardsPage] = useSessionViewState({
+    id: "student-cards-page-v1",
+    scope: `${viewScope}:${view}`,
+    initialState: 0,
+    parse: viewPage,
+    enabled: !deniedState,
+  });
+  const [appealsPage, setAppealsPage] = useSessionViewState({
+    id: "student-appeals-page-v1",
+    scope: `${viewScope}:${view}`,
+    initialState: 0,
+    parse: viewPage,
+    enabled: !deniedState,
+  });
+  const queryInput = { page, cardsPage, appealsPage };
+  const data = api.student.me.useQuery(queryInput, { enabled: !deniedState });
   const denied = useSessionAccessDenied({
     ...data,
     denialKey: "student-portal-me",
-    queryKey: trpcQueryKey(api.student.me, ["student", "me"], { page }),
+    queryKey: trpcQueryKey(api.student.me, ["student", "me"], queryInput),
   });
   if (deniedState !== denied) setDeniedState(denied);
   useSessionPageScroll({
     id: "student-portal-v1",
-    scope: `${viewScope}:${view}:${page}`,
+    scope: `${viewScope}:${view}:${page}:${cardsPage}:${appealsPage}`,
     ready: !!data.data,
     enabled: !denied,
   });
@@ -134,7 +149,15 @@ export function StudentPortal({
       </StatePanel>
     );
   if (!data.data) return feedback;
-  const { schedule, sessions, cards, appeals } = data.data;
+  const {
+    schedule,
+    sessions,
+    sessionsMore,
+    cards,
+    cardsMore,
+    appeals,
+    appealsMore,
+  } = data.data;
   const selectedCard = cards.find((card) => card.id === appealingCard);
   const appealAllowed =
     !readBlocked &&
@@ -190,6 +213,7 @@ export function StudentPortal({
               disabled={appeal.isPending}
               className="textarea"
               rows={3}
+              maxLength={2000}
               value={appealBody}
               onChange={(event) => setAppealBody(event.target.value)}
             />
@@ -279,6 +303,12 @@ export function StudentPortal({
               />
             </div>
           ))}
+          <Pager
+            label={t("attendance")}
+            page={page}
+            setPage={setPage}
+            more={sessionsMore}
+          />
         </section>
       )}
       {(view === "all" || view === "support") && (
@@ -344,12 +374,18 @@ export function StudentPortal({
               </div>
             ))}
             {appeal.error && (
-            <p role="alert">
-              {localizeAccountError(appeal.error.message, locale)}
-            </p>
-          )}
+              <p role="alert">
+                {localizeAccountError(appeal.error.message, locale)}
+              </p>
+            )}
+            <Pager
+              label={t("cards")}
+              page={cardsPage}
+              setPage={setCardsPage}
+              more={cardsMore}
+            />
           </section>
-          <section className="card p-6">
+          <section className="card space-y-4 p-6">
             <h2 className="section-title">{t("appeals")}</h2>
             {!appeals.length ? (
               <p className="muted mt-2">{t("empty")}</p>
@@ -376,19 +412,14 @@ export function StudentPortal({
                 ))}
               </div>
             )}
+            <Pager
+              label={t("appeals")}
+              page={appealsPage}
+              setPage={setAppealsPage}
+              more={appealsMore}
+            />
           </section>
         </>
-      )}
-      {view !== "schedule" && (
-        <Pager
-          page={page}
-          setPage={setPage}
-          more={
-            (view !== "support" && sessions.length === 20) ||
-            (view !== "attendance" &&
-              (cards.length === 20 || appeals.length === 20))
-          }
-        />
       )}
     </div>
   );
@@ -404,12 +435,29 @@ function FeedbackForm({
 }) {
   const t = useTranslations("workflows");
   const locale = useLocale();
+  const utils = api.useUtils();
   const submitting = useRef(false);
+  const dirty = useRef(false);
+  const ratingRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const save = api.student.feedback.useMutation({
+    onSuccess: () => {
+      dirty.current = false;
+      return utils.student.me.invalidate();
+    },
     onSettled: () => {
       submitting.current = false;
     },
   });
+  useEffect(() => {
+    if (dirty.current) return;
+    if (ratingRef.current) {
+      ratingRef.current.value = String(initial?.rating ?? 4);
+    }
+    if (bodyRef.current) {
+      bodyRef.current.value = initial?.body ?? "";
+    }
+  }, [initial?.rating, initial?.body]);
   return (
     <details className="mt-3">
       <summary className="link cursor-pointer">{t("feedback")}</summary>
@@ -433,6 +481,7 @@ function FeedbackForm({
           aria-busy={save.isPending}
           className="min-w-0 space-y-3"
           onChange={() => {
+            dirty.current = true;
             // A receipt describes the submitted draft, not a later edit of these retained fields.
             if (!save.isPending && (save.isSuccess || save.error)) save.reset();
           }}
@@ -440,6 +489,7 @@ function FeedbackForm({
           <label className="block">
             <span className="label">{t("rating")}</span>
             <input
+              ref={ratingRef}
               className="input w-24"
               type="number"
               name="rating"
@@ -452,6 +502,7 @@ function FeedbackForm({
           <label className="block">
             <span className="label">{t("body")}</span>
             <textarea
+              ref={bodyRef}
               name="body"
               defaultValue={initial?.body ?? ""}
               className="input w-full"

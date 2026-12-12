@@ -644,7 +644,7 @@ function SchoolDepartureEditor({
       )}
       {!userId && (
         <DisclosureSection title={t("requests")} lifetime="lazy">
-          <ManagementActions reviewer={false} />
+          <ManagementActions reviewer={false} embedded />
         </DisclosureSection>
       )}
       {!!state.data?.events.length && (

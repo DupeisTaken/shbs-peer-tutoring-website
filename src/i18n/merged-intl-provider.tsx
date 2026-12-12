@@ -8,6 +8,7 @@ import {
   getI18nBundleRegistry,
   type ClientMessageOverrideRow,
 } from "~/i18n/apply-overrides";
+import { subscribeClientI18nBundle } from "~/i18n/load-client-bundle";
 
 const EMPTY_MESSAGES: AbstractIntlMessages = {};
 
@@ -117,30 +118,25 @@ export function MergedIntlProvider({
 
   useEffect(() => {
     if (!bundleId || !scriptUrl || typeof document === "undefined") return;
-    if (getI18nBundleRegistry()[bundleId]) return;
-    let cancelled = false;
-    const script = document.createElement("script");
-    script.src = scriptUrl;
-    script.async = true;
-    script.onload = () => {
-      if (cancelled) return;
-      const loaded = getI18nBundleRegistry()[bundleId];
-      if (loaded) {
-        setCachedBundle({ id: bundleId, messages: loaded });
-      }
-    };
-    document.head.appendChild(script);
-    return () => {
-      cancelled = true;
-    };
+    return subscribeClientI18nBundle(bundleId, scriptUrl, (loaded) => {
+      setCachedBundle((prev) =>
+        prev?.id === bundleId && prev.messages === loaded
+          ? prev
+          : { id: bundleId, messages: loaded },
+      );
+    });
   }, [bundleId, scriptUrl]);
 
   const deltaMessages = useMemo(() => {
     if (messages) return messages;
-    const base = registryMessages ?? cachedBundle?.messages ?? EMPTY_MESSAGES;
+    const matchedCached =
+      bundleId && cachedBundle?.id === bundleId
+        ? cachedBundle.messages
+        : undefined;
+    const base = registryMessages ?? matchedCached ?? EMPTY_MESSAGES;
     if (!overrides?.length) return base;
     return applyClientMessageOverrides(base, overrides);
-  }, [messages, registryMessages, cachedBundle, overrides]);
+  }, [messages, bundleId, registryMessages, cachedBundle, overrides]);
 
   const merged = useMemo(
     () => mergeMessageMaps(parentMessages, deltaMessages),
