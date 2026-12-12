@@ -83,7 +83,7 @@ export function IntlProvider({
   languages?: readonly EnabledLanguageOption[];
   children: React.ReactNode;
 }) {
-  const bundleMessages = useI18nBundle(
+  const bundle = useI18nBundle(
     messages ? undefined : bundleId,
     messages ? undefined : scriptUrl,
   );
@@ -94,10 +94,10 @@ export function IntlProvider({
 
   const resolvedMessages = useMemo(() => {
     if (messages) return messages;
-    const base = bundleMessages ?? EMPTY_MESSAGES;
-    if (!overrides?.length) return base;
+    const base = bundle.messages ?? EMPTY_MESSAGES;
+    if (!bundle.isCurrent || !overrides?.length) return base;
     return applyClientMessageOverrides(base, overrides);
-  }, [messages, bundleMessages, overrides]);
+  }, [messages, bundle.messages, bundle.isCurrent, overrides]);
 
   return (
     <NextIntlClientProvider

@@ -8,6 +8,13 @@ import { getI18nBundleRegistry } from "./apply-overrides";
 /** Bounded retry delays for dynamic client i18n bundle script loads (1 initial + 3 retries = 4 max). */
 export const I18N_BUNDLE_RETRY_DELAYS_MS = [250, 750, 1500] as const;
 
+export type I18nBundleState = {
+  /** Resolved base messages (current bundle when loaded, or last loaded bundle while switching). */
+  messages: AbstractIntlMessages | undefined;
+  /** True when `messages` belongs to the current `bundleId` (safe to merge current `overrides`). */
+  isCurrent: boolean;
+};
+
 function buildRetryUrl(scriptUrl: string, attempt: number): string {
   if (attempt <= 0) return scriptUrl;
   const separator = scriptUrl.includes("?") ? "&" : "?";
@@ -19,16 +26,18 @@ function buildRetryUrl(scriptUrl: string, attempt: number): string {
  * in the browser registry (e.g., during soft locale switches or public-to-signed-in transitions).
  *
  * - Performs zero network requests when `getI18nBundleRegistry()[bundleId]` is already populated.
+ * - Retains the last loaded bundle's base messages (with `isCurrent: false`) while a new
+ *   `bundleId` downloads so soft locale switches avoid flashing `⟦...⟧` fallback keys, while
+ *   preventing the new locale's DB `overrides` from mixing onto prior-locale messages.
  * - Cleans up failed `<script>` elements (on `onerror` or on `onload` without registry population)
  *   and schedules bounded retries, with a single online-reconnect recovery attempt if offline.
- * - Cancels timers, listeners, and in-flight scripts cleanly on unmount or bundle change, and
- *   never leaks messages from a previous `bundleId`.
+ * - Cancels timers, listeners, and in-flight scripts cleanly on unmount or bundle change.
  */
 export function useI18nBundle(
   bundleId: string | undefined,
   scriptUrl: string | undefined,
   retryDelaysMs: readonly number[] = I18N_BUNDLE_RETRY_DELAYS_MS,
-): AbstractIntlMessages | undefined {
+): I18nBundleState {
   const registryMessages = bundleId
     ? getI18nBundleRegistry()[bundleId]
     : undefined;
@@ -43,10 +52,27 @@ export function useI18nBundle(
   );
 
   useEffect(() => {
-    if (!bundleId || !scriptUrl || typeof document === "undefined") return;
-    if (registryMessages) return;
+    if (!bundleId || typeof document === "undefined") return;
 
     let cancelled = false;
+
+    // Keep `loadedBundle` synced with preloaded registry hits asynchronously (zero network
+    // requests) so a subsequent transition to an unloaded bundle retains the latest locale.
+    if (registryMessages) {
+      if (loadedBundle?.id !== bundleId) {
+        queueMicrotask(() => {
+          if (!cancelled) {
+            setLoadedBundle({ id: bundleId, messages: registryMessages });
+          }
+        });
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!scriptUrl) return;
+
     let activeScript: HTMLScriptElement | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let attempt = 0;
@@ -188,9 +214,12 @@ export function useI18nBundle(
         activeScript = null;
       }
     };
-  }, [bundleId, scriptUrl, registryMessages, retryDelaysMs]);
+  }, [bundleId, scriptUrl, registryMessages, loadedBundle?.id, retryDelaysMs]);
 
-  if (!bundleId) return undefined;
-  if (registryMessages) return registryMessages;
-  return loadedBundle?.id === bundleId ? loadedBundle.messages : undefined;
+  if (!bundleId) return { messages: undefined, isCurrent: true };
+  if (registryMessages) return { messages: registryMessages, isCurrent: true };
+  if (loadedBundle?.id === bundleId) {
+    return { messages: loadedBundle.messages, isCurrent: true };
+  }
+  return { messages: loadedBundle?.messages, isCurrent: false };
 }

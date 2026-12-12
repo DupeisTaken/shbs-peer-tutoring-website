@@ -631,22 +631,23 @@ export async function submitSignedInCrewApplication(
       });
     }
 
-    const acceptedApplications = await tx.crewApplication.findMany({
+    // Match claimSignedInCrewInvitation's latest ACCEPTED application lookup so we
+    // block reapplication if and only if an active claimable CREW invitation exists.
+    const latestAccepted = await tx.crewApplication.findFirst({
       where: {
         OR: verifiedEmails.map((address) => ({
           email: { equals: address, mode: "insensitive" as const },
         })),
         status: "ACCEPTED",
       },
+      orderBy: { createdAt: "desc" },
       select: { id: true },
     });
-    if (acceptedApplications.length > 0) {
+    if (latestAccepted) {
       const now = new Date();
       const activeInvitation = await tx.registrationCode.findFirst({
         where: {
-          crewApplicationId: {
-            in: acceptedApplications.map((app) => app.id),
-          },
+          crewApplicationId: latestAccepted.id,
           kind: "CREW",
           usedAt: null,
           expiresAt: { gt: now },

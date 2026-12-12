@@ -12,9 +12,9 @@ function Probe({
   bundleId?: string;
   scriptUrl?: string;
 }) {
-  const messages = useI18nBundle(bundleId, scriptUrl);
+  const { messages, isCurrent } = useI18nBundle(bundleId, scriptUrl);
   return (
-    <div data-testid="messages">
+    <div data-testid="messages" data-current={String(isCurrent)}>
       {messages ? JSON.stringify(messages) : "empty"}
     </div>
   );

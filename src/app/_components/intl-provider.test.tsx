@@ -275,7 +275,7 @@ describe("IntlProvider RTL direction sync and bundle loader recovery (#1035)", (
     expect(bundleScripts(unmountId)).toHaveLength(0);
   });
 
-  it("does not leak stale messages from a previous bundleId while the next bundle loads", () => {
+  it("preserves prior-locale messages without mixing new overrides while the next bundle loads, then swaps atomically", () => {
     vi.useFakeTimers();
     const bundleA = "test-intl:bundle-a";
     const bundleB = "test-intl:bundle-b";
@@ -297,16 +297,18 @@ describe("IntlProvider RTL direction sync and bundle loader recovery (#1035)", (
         locale="zh"
         bundleId={bundleB}
         scriptUrl="/api/i18n/bundle/zh/public/b"
+        overrides={[{ key: "common.loading", value: "覆盖 B" }]}
       >
         <Greeting />
       </IntlProvider>,
     );
-    expect(screen.getByTestId("label").textContent).not.toBe("Bundle A");
+    // Avoid flashing ⟦common.loading⟧ and do not apply zh overrides onto en base while B downloads.
+    expect(screen.getByTestId("label").textContent).toBe("Bundle A");
 
     act(() => {
       getI18nBundleRegistry()[bundleB] = { common: { loading: "Bundle B" } };
       bundleScripts(bundleB)[0]!.onload?.(new Event("load"));
     });
-    expect(screen.getByTestId("label").textContent).toBe("Bundle B");
+    expect(screen.getByTestId("label").textContent).toBe("覆盖 B");
   });
 });
