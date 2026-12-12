@@ -825,6 +825,9 @@ async function notice(
         event,
         context: {
           isActionable: actionable,
+          recipientRole: recipient.actorKey.startsWith("tutor:")
+            ? "tutor"
+            : "tutee",
           ...(requiresExplicitAcceptance ? { requiresExplicitAcceptance: true } : {}),
           startsAt: offer?.startsAt.toISOString() ?? null,
           endsAt: offer?.endsAt.toISOString() ?? null,
@@ -1313,6 +1316,7 @@ async function notifyPlanChange(
       event,
       context: {
         isActionable: false,
+        recipientRole: person.actorKey.startsWith("tutor:") ? "tutor" : "tutee",
         startsAt: cohort.startsAt.toISOString(),
         endsAt: cohort.endsAt.toISOString(),
         timeZone: plan.timeZone,
@@ -1325,7 +1329,6 @@ async function notifyPlanChange(
         ...(tutoringPause ? {
           outcomeReason: "TUTORING_PAUSE",
           ...tutoringPause,
-          recipientRole: person.actorKey.startsWith("tutor:") ? "tutor" : "tutee",
         } : {}),
       },
     })),
@@ -2583,14 +2586,17 @@ async function finishAgreement(
     source.plan.originalDate,
     await tx.schoolCalendarDay.findMany(),
   );
-  const sourcePairing = await tx.pairing.findUnique({
-    where: {
-      id:
-        source.plan.assignments.find((row) => row.primary)?.pairingId ??
-        source.plan.assignments[0]!.pairingId,
-    },
-    select: { dayOfWeek: true },
-  });
+  const primaryAssignment =
+    source.plan.assignments.find((row) => row.primary) ??
+    source.plan.assignments[0];
+  const sourcePairing = primaryAssignment
+    ? await tx.pairing.findUnique({
+        where: {
+          id: await executionPairingId(tx, primaryAssignment.pairingId),
+        },
+        select: { dayOfWeek: true },
+      })
+    : null;
   const calendarSuppressed =
     (source.sourceInvalidated ||
       source.plan.participants.some(
@@ -3396,6 +3402,9 @@ export async function suggestSessionTime(
             event: "suggestion",
             context: {
               isActionable: false,
+              recipientRole: person.actorKey.startsWith("tutor:")
+                ? "tutor"
+                : "tutee",
               startsAt: window.startsAt.toISOString(),
               endsAt: window.endsAt.toISOString(),
               timeZone: cohort.plan.timeZone,
@@ -6196,22 +6205,23 @@ export async function applyNewSessionSchedule(
                   rescheduled: false,
                 },
               });
-      if (updated.id !== cohort.id) {
-        for (const tuteeId of people) {
-          await tx.sessionPlanParticipant.update({
-            where: { planId_tuteeId: { planId: cohort.planId, tuteeId } },
-            data: {
-              cohortId: updated.id,
-              version: { increment: 1 },
-            },
-          });
-        }
-        if (movesWholeCohort) {
-          await tx.sessionPlanCohort.update({
-            where: { id: cohort.id },
-            data: { status: "CANCELLED", version: { increment: 1 } },
-          });
-        }
+      // Every effective clock/room/cohort change must advance participant.version
+      // so tutee calendar subscriptions emit a monotonically increasing SEQUENCE,
+      // even when the cohort is updated in place (updated.id === cohort.id).
+      for (const tuteeId of people) {
+        await tx.sessionPlanParticipant.update({
+          where: { planId_tuteeId: { planId: cohort.planId, tuteeId } },
+          data: {
+            ...(updated.id !== cohort.id ? { cohortId: updated.id } : {}),
+            version: { increment: 1 },
+          },
+        });
+      }
+      if (updated.id !== cohort.id && movesWholeCohort) {
+        await tx.sessionPlanCohort.update({
+          where: { id: cohort.id },
+          data: { status: "CANCELLED", version: { increment: 1 } },
+        });
       }
       const currentPlan = await tx.sessionPlan.findUniqueOrThrow({
         where: { id: cohort.planId },

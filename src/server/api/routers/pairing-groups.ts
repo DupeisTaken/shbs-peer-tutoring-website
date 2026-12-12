@@ -16,11 +16,8 @@ export const pairingGroupsRouter = createTRPCRouter({
   save: activeTutorProcedure
     .input(pairingGroupsInput)
     .mutation(({ ctx, input }) =>
-      savePairingGroups(
-        ctx.db,
-        ctx.session.tutorId,
-        input,
-        ctx.session.user.id,
-      ),
+      savePairingGroups(ctx.db, ctx.session.tutorId, input, {
+        actorUserId: ctx.session.user.id,
+      }),
     ),
 });
