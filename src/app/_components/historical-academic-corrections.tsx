@@ -294,7 +294,7 @@ export function HistoricalAcademicCorrections({
       {notice && (
         <p
           role="status"
-          className="rounded-lg bg-emerald-50 p-3 text-emerald-900"
+          className="rounded-lg bg-green-50 p-3 text-green-900"
         >
           {notice}
         </p>

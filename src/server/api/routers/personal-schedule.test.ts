@@ -68,7 +68,10 @@ beforeEach(async () => {
   });
 });
 afterEach(() => vi.useRealTimers());
-afterAll(() => db.$disconnect());
+afterAll(async () => {
+  await resetTestDatabase(db);
+  await db.$disconnect();
+});
 
 async function application(
   id: string,
@@ -703,6 +706,131 @@ it("only offers decision/completion review with live source permissions, panel e
   });
   expect((await caller().interviews()).actionableTasks).toEqual([]);
 });
+
+it("blocks panelReady decision/completion actions when any panelist is revoked or actively departed", async () => {
+  await db.tutor.create({
+    data: { id: "third", englishName: "Third panelist" },
+  });
+  await db.user.create({
+    data: {
+      emailVerifiedAt: new Date(),
+      id: "third",
+      email: "third@example.test",
+      role: "TUTOR",
+      tutorId: "third",
+    },
+  });
+  await db.user.update({ where: { id: "other" }, data: { role: "ADMIN" } });
+  await db.tutorQualification.create({
+    data: { tutorId: "mine", subjectId: "subject", approvedById: "owner" },
+  });
+  await db.qualificationGrant.create({
+    data: { tutorId: "mine", sourceSubjectId: "subject", subjectId: "subject" },
+  });
+  await application("decision", "2026-10-15T08:00:00Z", { completed: true });
+  await completePanel("decision");
+  await db.interviewVote.createMany({
+    data: ["mine", "other", "third"].map((tutorId) => ({
+      applicationId: "decision",
+      tutorId,
+      accept: true,
+    })),
+  });
+  await application("completion", "2026-10-15T08:00:00Z", {
+    status: "ACCEPTED",
+    isHead: false,
+  });
+  await completePanel("completion", false);
+
+  const expectedReady = [
+    { id: "decision", action: "decision" },
+    { id: "completion", action: "completion" },
+  ];
+  const readActions = async () =>
+    (await caller().interviews()).actionableTasks.map(({ id, action }) => ({
+      id,
+      action,
+    }));
+
+  expect(await readActions()).toEqual(expectedReady);
+
+  // Revoked tutor access blocks panelReady.
+  await db.user.update({
+    where: { id: "third" },
+    data: { tutorAccessRevoked: true },
+  });
+  expect(await readActions()).toEqual([]);
+  await db.user.update({
+    where: { id: "third" },
+    data: { tutorAccessRevoked: false },
+  });
+  expect(await readActions()).toEqual(expectedReady);
+
+  // Active school departure (reason IS NOT NULL) blocks panelReady; cleared return (reason IS NULL) restores it.
+  await db.schoolDeparture.create({
+    data: {
+      userId: "third",
+      reason: "GRADUATED",
+      source: "HEAD",
+      revision: 1,
+    },
+  });
+  expect(await readActions()).toEqual([]);
+  await db.schoolDeparture.update({
+    where: { userId: "third" },
+    data: { reason: null },
+  });
+  expect(await readActions()).toEqual(expectedReady);
+});
+
+it.each([
+  ["recovery-voided", { recoveryVoidedAt: now }],
+  ["merged", { mergedIntoId: "unlinked" }],
+] as const)(
+  "blocks panelReady decision/completion actions when a panelist account is %s (#1064)",
+  async (_label, accountRestriction) => {
+    await db.tutor.create({
+      data: { id: "third", englishName: "Third panelist" },
+    });
+    await db.user.create({
+      data: {
+        emailVerifiedAt: new Date(),
+        id: "third",
+        email: "third@example.test",
+        role: "TUTOR",
+        tutorId: "third",
+        ...accountRestriction,
+      },
+    });
+    await db.user.update({ where: { id: "other" }, data: { role: "ADMIN" } });
+    await db.tutorQualification.create({
+      data: { tutorId: "mine", subjectId: "subject", approvedById: "owner" },
+    });
+    await db.qualificationGrant.create({
+      data: {
+        tutorId: "mine",
+        sourceSubjectId: "subject",
+        subjectId: "subject",
+      },
+    });
+    await application("decision", "2026-10-15T08:00:00Z", { completed: true });
+    await completePanel("decision");
+    await db.interviewVote.createMany({
+      data: ["mine", "other", "third"].map((tutorId) => ({
+        applicationId: "decision",
+        tutorId,
+        accept: true,
+      })),
+    });
+    await application("completion", "2026-10-15T08:00:00Z", {
+      status: "ACCEPTED",
+      isHead: false,
+    });
+    await completePanel("completion", false);
+
+    expect((await caller().interviews()).actionableTasks).toEqual([]);
+  },
+);
 
 it("pages all personal meeting records while future review tasks exclude recorded, out-of-window and cutoff states", async () => {
   await db.tutorMeeting.createMany({
