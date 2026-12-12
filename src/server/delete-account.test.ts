@@ -110,12 +110,53 @@ it("preserves scheduling notices on the dedicated crew-only deletion path", asyn
     },
   });
   await expect(
-    caller().admin.deleteCrewMember({ userId: targetId }),
+    caller().admin.deleteCrewMember(await input()),
   ).rejects.toMatchObject({ code: "CONFLICT" });
   await expect(
-    caller().admin.deleteCrewMember({ userId: targetId }),
+    caller().admin.deleteCrewMember(await input()),
   ).rejects.toThrow(/Suspend this account/);
   expect(await db.user.findUnique({ where: { id: targetId } })).not.toBeNull();
+});
+
+it("blocks hard-deleting recovery-voided tombstones in deleteAccount and deleteCrewMember", async () => {
+  await db.user.update({
+    where: { id: targetId },
+    data: { role: "CREW", crewStatus: "ACTIVE", recoveryVoidedAt: new Date() },
+  });
+  const preview = await previewDeleteAccount(db, headId, targetId);
+  expect(preview.blockers).toContain("recoveryVoided");
+  const payload = {
+    userId: targetId,
+    confirmPassword: password,
+    fingerprint: preview.fingerprint,
+  };
+  await expect(caller().admin.deleteUser(payload)).rejects.toMatchObject({
+    code: "CONFLICT",
+  });
+  await expect(caller().admin.deleteCrewMember(payload)).rejects.toMatchObject({
+    code: "CONFLICT",
+  });
+  expect(await db.user.findUnique({ where: { id: targetId } })).not.toBeNull();
+});
+
+it("detects unconfirmed studentSurvey intake via primary user.email when AccountEmail is absent", async () => {
+  await db.accountEmail.deleteMany({ where: { userId: targetId } });
+  await db.studentSurvey.create({
+    data: {
+      email: "casey375@example.test",
+      intakeTermId: "intake",
+      payload: {},
+      policyRevision: "original",
+      policySnapshot: {},
+      tokenHash: "intake375-primary",
+      expiresAt: new Date(Date.now() + 60000),
+    },
+  });
+  const preview = await previewDeleteAccount(db, headId, targetId);
+  expect(preview.blockers).toContain("intake");
+  await expect(caller().admin.deleteUser(await input())).rejects.toMatchObject({
+    code: "CONFLICT",
+  });
 });
 
 it("includes private calendar capabilities in the reviewed credential cascade for an otherwise eligible account", async () => {

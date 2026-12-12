@@ -34,7 +34,7 @@ export const translationReviewRouter = createTRPCRouter({
     .input(
       z
         .object({
-          page: z.number().int().min(0).default(0),
+          page: z.number().int().min(0).max(10_000).default(0),
           state: z.enum(["PENDING", "APPROVED", "REJECTED"]).optional(),
         })
         .default({ page: 0 }),

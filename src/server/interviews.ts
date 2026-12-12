@@ -28,6 +28,7 @@ export async function validatePanel(
           suspendedAt: true,
           tutorAccessRevoked: true,
           mergedIntoId: true,
+          recoveryVoidedAt: true,
         },
       },
     },
@@ -39,7 +40,8 @@ export async function validatePanel(
         !t.user ||
         Boolean(t.user.suspendedAt) ||
         t.user.tutorAccessRevoked ||
-        Boolean(t.user.mergedIntoId),
+        Boolean(t.user.mergedIntoId) ||
+        Boolean(t.user.recoveryVoidedAt),
     )
   )
     throw new TRPCError({

@@ -221,10 +221,11 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     const initial = await plan(tx, input);
     const profileLockIds = [...new Set([actorId, ...initial.users.map((row) => row.id), ...initial.previousReaders.map((row) => row.id), ...initial.sourceRestrictions.flatMap((row) => row.sourceUserIds)])].sort();
     for (const userId of profileLockIds) await lockEntity(tx, `account-profile:${userId}`);
+    // Take table fences before User row locks, avoiding a ROW EXCLUSIVE -> SHARE ROW EXCLUSIVE upgrade inversion.
+    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "StudentProfileOwnership", "TutorProfileOwnership", "Pairing", "PairingTutee", "PairingGroup", "TutorQualification", "QualificationGrant", "StudentSurvey", "TutorStatusRequest", "TuteeRemovalRequest", "StudentQuarterBlock", "ParticipantConsolidation", "PairingExecutionSuccessor", "SessionPlanExecution", "SessionParticipantExecution", "SessionResponseExecution", "HistoryRowOwnership", "StudentRequestExecutionAssignment" IN SHARE ROW EXCLUSIVE MODE`;
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ANY(${profileLockIds}::text[]) ORDER BY id FOR UPDATE`;
     await lockCatalogue(tx);
     await lockSessionPlanning(tx);
-    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "StudentProfileOwnership", "TutorProfileOwnership", "Pairing", "PairingTutee", "PairingGroup", "TutorQualification", "QualificationGrant", "StudentSurvey", "TutorStatusRequest", "TuteeRemovalRequest", "StudentQuarterBlock", "ParticipantConsolidation", "PairingExecutionSuccessor", "SessionPlanExecution", "SessionParticipantExecution", "SessionResponseExecution", "HistoryRowOwnership", "StudentRequestExecutionAssignment" IN SHARE ROW EXCLUSIVE MODE`;
     const actor = await reviewer(tx, actorId);
     // A failed confirmation rejects this input; it does not revoke reviewer access.
     if (!verifyPasswordConfirmation(actorId, confirmPassword, actor.passwordHash)) throw new TRPCError({ code: "BAD_REQUEST", message: "Password is incorrect." });

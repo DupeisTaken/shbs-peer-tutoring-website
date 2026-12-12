@@ -6971,6 +6971,7 @@
       "schedulingHistory": "Scheduling notices must be retained. Suspend this account, change its memberships, or combine duplicate accounts instead.",
       "self": "You cannot delete your own login.",
       "head": "Transfer leadership before deleting the Head login.",
+      "recoveryVoided": "Recovery-voided account records must be retained to preserve historical evidence and audit trails.",
       "combined": "Combined identities and their ownership must remain. Update the surviving account instead.",
       "tutorHistory": "This login owns retained tutor history. Review historical ownership before deleting it.",
       "studentHistory": "This login owns retained tutee records. Review historical ownership before deletion, or use Combine accounts instead to retire a duplicate while retaining access.",

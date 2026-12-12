@@ -108,7 +108,11 @@ it("shows one crew member with both patrol histories and refuses merge-family de
   );
   for (const userId of [survivor.id, duplicate.id]) {
     await expect(
-      staff.admin.deleteCrewMember({ userId }),
+      staff.admin.deleteCrewMember({
+        fingerprint: "a".repeat(64),
+        userId,
+        confirmPassword: password,
+      }),
     ).rejects.toMatchObject({
       code: "CONFLICT",
     });

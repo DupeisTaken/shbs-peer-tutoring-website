@@ -492,7 +492,7 @@ export const homeRouter = createTRPCRouter({
 
   /** Persist a new display order (ids in the desired order). */
   reorderSections: adminProcedure
-    .input(z.object({ ids: z.array(z.string()).min(1) }))
+    .input(z.object({ ids: z.array(z.string()).min(1).max(200) }))
     .mutation(async ({ ctx, input }) => {
       await ctx.db.$transaction(
         input.ids.map((id, i) =>
@@ -735,7 +735,7 @@ export const homeRouter = createTRPCRouter({
 
   /** Persist page order (ids in the desired order) — drives nav order. */
   reorderPages: adminProcedure
-    .input(z.object({ ids: z.array(z.string()).min(1) }))
+    .input(z.object({ ids: z.array(z.string()).min(1).max(200) }))
     .mutation(async ({ ctx, input }) => {
       await ctx.db.$transaction(
         input.ids.map((id, i) =>

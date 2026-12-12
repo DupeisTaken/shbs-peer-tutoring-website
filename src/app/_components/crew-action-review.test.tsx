@@ -19,10 +19,7 @@ import { SessionViewProvider } from "./session-view-state";
 import CrewPage from "../(admin)/admin/crew/page";
 import CrewReviewPage from "../(admin)/admin/crew-review/page";
 import { ReadOnlyProvider } from "./read-only";
-import {
-  HIGH_RISK_REVIEW_DELAY_MS,
-  INTERVENTION_REVIEW_DELAY_MS,
-} from "~/lib/confirmation-timing";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
 
 const state = vi.hoisted(() => ({
@@ -132,12 +129,40 @@ vi.mock("~/trpc/react", () => ({
                         ]
                       : name === "crewIssuedCodes"
                         ? state.issuedCodes
-                        : state.empty,
+                        : name === "previewDeleteUser"
+                          ? {
+                              target: {
+                                id: "member-1",
+                                name: "Synthetic crew member",
+                                email: "crew@example.test",
+                                username: "crewmember",
+                                role: "CREW",
+                                tutorId: null,
+                                studentId: null,
+                              },
+                              fingerprint: "c".repeat(64),
+                              blockers: [],
+                              removed: { emails: 1, patrols: 2 },
+                              retained: { messages: 0, sessionNotices: 0 },
+                            }
+                          : state.empty,
           }),
           useMutation: (options?: {
             onSuccess?: (data: unknown, input: unknown) => unknown;
+            onError?: (error: Error) => unknown;
+            onSettled?: () => unknown;
           }) => ({
-            mutate: vi.fn(),
+            mutate: (input: unknown) => {
+              state.commit(String(name), input);
+              if (state.error) {
+                options?.onError?.(state.error);
+                options?.onSettled?.();
+                return;
+              }
+              void Promise.resolve(
+                options?.onSuccess?.({ ok: true }, input),
+              ).finally(() => options?.onSettled?.());
+            },
             isPending: false,
             mutateAsync: async (input: unknown) => {
               state.commit(String(name), input);
@@ -344,7 +369,12 @@ const cases = [
   [
     en.admin.crew.delete,
     "deleteCrewMember",
-    { userId: "member-1", reason: "Crew-only login retired" },
+    {
+      userId: "member-1",
+      fingerprint: "c".repeat(64),
+      confirmPassword: "SyntheticPassword123!",
+      reason: "Crew-only login retired",
+    },
     "Synthetic crew member",
   ],
   [
@@ -465,16 +495,25 @@ it.each(cases)(
     fireEvent.click(screen.getByRole("button", { name: label }));
     const dialog = screen.getByRole("dialog");
     if (operation === "deleteCrewMember") {
-      fireEvent.change(within(dialog).getByRole("textbox"), {
-        target: { value: "Crew-only login retired" },
-      });
-      finishReviewDelay(HIGH_RISK_REVIEW_DELAY_MS);
+      fireEvent.change(
+        within(dialog).getByLabelText(en.admin.users.confirm.passwordLabel, {
+          exact: false,
+        }),
+        { target: { value: "SyntheticPassword123!" } },
+      );
+      fireEvent.change(
+        within(dialog).getByLabelText(en.actionReview.reasonLabel, {
+          exact: false,
+        }),
+        { target: { value: "Crew-only login retired" } },
+      );
+      finishReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
     } else if (operation === "setCrewStatus") {
       finishReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
     }
     fireEvent.click(
       within(dialog).getByRole("button", {
-        name: label === en.admin.crew.delete ? en.common.delete : label,
+        name: label === en.admin.crew.delete ? en.admin.users.delete : label,
       }),
     );
     expect((await screen.findByRole("alert")).textContent).toBe(
