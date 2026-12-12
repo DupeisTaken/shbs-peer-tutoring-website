@@ -578,13 +578,13 @@ Open: `/admin/tutee-requests`
 
 ### Walkthrough
 
-1. **Choose the correct request section** Open Tutee Withdrawals. Separate self-submitted withdrawals from tutor-relayed requests and read the student, source, scope and submitted time.
+1. **Choose the correct request section** Open Tutee Withdrawals. Separate self-submitted withdrawals (whole-period or single-subject drops) from tutor-relayed requests and read the student, source, scope and submitted time.
 
    Look for: Read source, scope and effective date in Tutee Withdrawals.
 
 2. **Review effective timing** Read the approval-dependent effective date for a self-request. Tutor relays retain their own seven-day recall window and exact scheduled effective time; staff can cancel a relay before it takes effect.
 
-3. **Decide the exact scope** Open the full reason and related participation evidence, review the affected choices or membership and confirm the appropriate approval, decline or cancellation action.
+3. **Decide the exact scope** Open the full reason and related participation evidence, review the affected subject or whole-period membership and confirm the appropriate approval, decline or cancellation action. Approving a single-subject drop releases only that subject pairing and locks that choice for 14 days while keeping other subjects active.
 
 4. **Check the retained history** After an applied result, inspect current request status and affected assignments. Use resolved history to verify the source and timing rather than deleting old request evidence.
 
@@ -604,7 +604,7 @@ Signup-invalidity appeals and disciplinary-card appeals are separate from withdr
 
 Review public applications and membership requests in Crew Review, manage members in Crew Roster, set room patrol order in Rooms, and correct patrol logs in Attendance Submissions.
 
-Open: `/admin/crew`
+Open: `/admin/crew-review`
 
 ### Before you start
 
@@ -612,15 +612,15 @@ Open: `/admin/crew`
 
 ### Walkthrough
 
-1. **Review the application** Open Action Queue → Crew Review and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.
+1. **Review the application** Open Action Queue → Crew Review (/admin/crew-review) and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.
 
    Look for: Use Crew Review, Crew Roster, Rooms patrol order and the Attendance Submissions patrol tab.
 
-2. **Follow invitation setup** An approved public applicant still completes fresh mailbox verification and the shared invitation/account review before Crew access is added. Check the displayed setup status instead of assuming approval created a login.
+2. **Follow invitation setup** An approved public applicant still completes fresh mailbox verification and the shared invitation/account review before Crew access is added. Check Issued Codes on Crew Review (revoking an unused code in Registration Codes returns the application to pending review) instead of assuming approval created a login.
 
 3. **Review opt-out or reentry** Read membership requests separately in Crew Review. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.
 
-4. **Edit patrol order and corrections** Manage active members in Members → Crew Roster, set room patrol order in Configuration → Rooms, and review or correct recorded patrols under Sessions → Attendance Submissions → Patrol Corrections.
+4. **Manage roster, patrol order and corrections** Manage active members in Members → Crew Roster (/admin/crew), set room patrol order in Configuration → Rooms (/admin/rooms), and review or correct recorded patrols under Sessions → Attendance Submissions → Patrol Corrections (/admin/attendance).
 
 ### What happens next
 
@@ -704,7 +704,7 @@ Direct attendance corrections are a last-resort intervention for documented erro
 
 ## Review patrol evidence and attendance flags
 
-Compare lesson and patrol evidence, decide a flag and correct an observation through its own workflow.
+Compare lesson, patrol and submission-warning evidence, decide a flag, and correct source logs through their own workflow.
 
 Open: `/admin/session-flags`
 
@@ -714,23 +714,23 @@ Open: `/admin/session-flags`
 
 ### Walkthrough
 
-1. **Read all evidence** Open Attendance Flags and inspect the lesson, claimed time/location and related Crew observations. Check observation times and headcounts; a mismatch needs human review.
+1. **Read all evidence** Open Attendance Flags (/admin/session-flags). Flags come from either Crew patrol headcount discrepancies (fewer tutees observed than reported) or submission-warning SessionFlags created when a tutor confirms an attendance submission of at least 5 minutes after pre-submission review warnings (overlapping attendance, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift; service hours are held at 0 pending review). Inspect the lesson, claimed time/location, warning reasons and any Crew observations.
 
-   Look for: Open a flagged lesson to compare attendance and patrol observations.
+   Look for: Open a flagged lesson to inspect patrol discrepancies or submission warnings.
 
-2. **Record a reasoned decision** Open the flag review, read prior status and enter the required reason. Confirm only the displayed decision and any associated deductions or other consequences.
+2. **Record a reasoned decision** Open the flag review, read its prior status and choose Dismiss as Valid, Record Warning, Apply Penalty or Escalate for Removal (penalties and escalations require a note and timed confirmation). Dismissing a submission-warning flag as valid automatically restores the session's computed service hours and notifies the tutor.
 
-3. **Correct the source when necessary** If patrol evidence is wrong, open Crew patrol history and use its correction action with a reason. If attendance is wrong, use the lesson correction. Do not overwrite one source to conceal a mismatch in another.
+3. **Correct the source when necessary** If patrol evidence is wrong, open Sessions → Attendance Submissions → Patrol Corrections (/admin/attendance) and use Correct Patrol with a reason. If attendance is wrong, use Correct Attendance on the lesson. Do not overwrite one source to conceal a mismatch in another.
 
-4. **Verify recalculation** After the applied correction/decision, inspect the flag state and relevant hours. Later changes to reviewed deductions must follow current reversal authority.
+4. **Verify recalculation** After the applied correction or decision, inspect the flag state and resulting service hours (including restored hours after dismissing a submission-warning flag). Later changes to reviewed deductions must follow current reversal authority.
 
 ### What happens next
 
-The reviewed flag has a recorded outcome and each evidence source retains its own correction trail.
+The reviewed flag has a recorded outcome, restored hours when a submission-warning flag is dismissed, and each evidence source retains its own correction trail.
 
 ### How it works
 
-A patrol observation is supporting evidence, not an automatic verdict. Correcting observations can reconsider related flags/deductions while preserving the saved patrol hours; it does not re-award Crew credit.
+A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned submissions of at least 5 minutes until staff decide them (dismissing restores computed hours; sessions under 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.
 
 ### Troubleshooting
 
