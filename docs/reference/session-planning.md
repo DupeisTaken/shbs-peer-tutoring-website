@@ -650,11 +650,22 @@ counts, Activity, and Reports even when the optional `CREW` module is disabled),
 and both management and the submitting tutor
 receive an `attendance_review_warning` notification; sessions shorter than 5
 minutes do not trigger admin review warnings. Dismissing a submission-warning
-flag restores the computed service hours on the session. Extra and rescheduled
+flag restores the computed service hours on the session, issues any automatic
+`RED` absence cards that the warning withheld (when `DISCIPLINE` is enabled and
+the tutor was present, then re-evaluating punishment removal under the canonical
+profile → catalogue → planning → `tutee:*` lock order), and re-runs the Crew
+headcount comparison. If that comparison finds an undercount, the dismissed
+warning is replaced by a new `PENDING` Crew flag with a new id, so a repeated
+dismiss of the old flag cannot close it. Patrol corrections reconsider only
+in-person sessions whose window (±15 minutes) overlaps an old or new
+observation. They never delete or reset submission-warning flags or their
+deductions; only explicit attendance corrections clear those. Extra and rescheduled
 provenance still comes from planning, while tutor/tutee attendance outcomes
 remain explicit. A cohort-based immutable receipt still prevents changed clocks
 from earning a second credit on an already-recorded cohort; exact retries replay
-the original result. Planned records do not inherit mutable catalog-slot links.
+the original result, even if the assignment has since been transferred.
+Non-cohort submissions on a superseded (transferred) assignment are rejected.
+Planned records do not inherit mutable catalog-slot links.
 
 Legacy attendance payloads and historical corrections remain compatible. They are
 not exposed as a generic future-planning form. Combining unrelated dated cohorts

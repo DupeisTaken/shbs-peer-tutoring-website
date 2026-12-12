@@ -26,6 +26,7 @@ import type {
 import {
   eligibilityBlocker,
   fieldsOnly,
+  disbandedReservationRelease,
   participantIdentity,
   preservedCheckpointChange,
 } from "./shared";
@@ -258,6 +259,15 @@ function supported(
     typeof key.id === "string" &&
     pairingIds.has(key.id) &&
     fieldsOnly(change, "Pairing", ["roomVersion", "roomShortageKey"])
+  )
+    return true;
+  // Removal/lifecycle writers release reservations on emptied assignments (#1137).
+  // Restoring membership still fails closed on the changed schedule hash.
+  if (
+    originEvents.has(change.eventId) &&
+    (change.entity === "PairingGroup" ||
+      (typeof key.id === "string" && pairingIds.has(key.id))) &&
+    disbandedReservationRelease(change, pairingIds)
   )
     return true;
   if (

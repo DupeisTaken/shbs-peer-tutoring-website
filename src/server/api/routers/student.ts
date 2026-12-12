@@ -61,6 +61,11 @@ import {
   resetSchoolCalendarHoliday,
   resetSchoolCalendar,
 } from "~/server/program/school-calendar";
+import {
+  planCardAppealDecision,
+  type CardAppealDecisionPlan,
+} from "~/lib/discipline";
+export { planCardAppealDecision, type CardAppealDecisionPlan };
 const staff = (role: string) => ["HEAD", "ADMIN", "COORDINATOR"].includes(role);
 const text = z.string().trim().min(1).max(2000);
 const pageNumber = z.number().int().min(0).max(10000);
@@ -1279,7 +1284,6 @@ export const studentRouter = createTRPCRouter({
         )
           throw new TRPCError({ code: "FORBIDDEN" });
         await assertFeatureEnabled(tx, "DISCIPLINE");
-        let before;
         if (input.overturn) {
           await lockCorrectionAssignments(tx);
           for (const tuteeId of overturnTuteeIds) {
@@ -1290,26 +1294,49 @@ export const studentRouter = createTRPCRouter({
             else await lockLegacySignupReview(tx, tuteeId);
             await lockEntity(tx, `tutee:${tuteeId}`);
           }
-          const updated = await tx.studentAppeal.updateMany({
-            where: {
-              id: input.id,
-              state: "PENDING",
-              updatedAt: input.expectedUpdatedAt,
-            },
-            data: {
-              state: "UPHELD",
-              decision: input.reason,
-              decidedById: ctx.session.user.id,
-            },
+        } else {
+          await lockEntity(tx, `tutee:${appeal.studentId}`);
+        }
+        const liveAppeal = await tx.studentAppeal.findUniqueOrThrow({
+          where: { id: input.id },
+        });
+        if (
+          liveAppeal.state !== "PENDING" ||
+          liveAppeal.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This appeal was already reviewed. Refresh the page.",
           });
-          if (!updated.count)
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "This appeal was already reviewed. Refresh the page.",
-            });
-          before = await tx.disciplinaryCard.findUniqueOrThrow({
-            where: { id: appeal.cardId },
+        }
+        const before = await tx.disciplinaryCard.findUniqueOrThrow({
+          where: { id: appeal.cardId },
+        });
+        const plan = planCardAppealDecision(before.reviewStatus, input.overturn);
+        if (!plan.allowed) {
+          throw new TRPCError({
+            code: plan.code,
+            message: plan.message,
           });
+        }
+        const updated = await tx.studentAppeal.updateMany({
+          where: {
+            id: input.id,
+            state: "PENDING",
+            updatedAt: input.expectedUpdatedAt,
+          },
+          data: {
+            state: plan.nextAppealState,
+            decision: input.reason,
+            decidedById: ctx.session.user.id,
+          },
+        });
+        if (!updated.count)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This appeal was already reviewed. Refresh the page.",
+          });
+        if (plan.shouldInvalidateCard) {
           const { withAutomaticRecoveryCheckpoint } =
             await import("~/server/recovery/checkpoint");
           await withAutomaticRecoveryCheckpoint(
@@ -1332,28 +1359,6 @@ export const studentRouter = createTRPCRouter({
             },
             { allowedRoles: ["ADMIN", "HEAD"], prelockedProfiles: true },
           );
-        } else {
-          await lockEntity(tx, `tutee:${appeal.studentId}`);
-          const updated = await tx.studentAppeal.updateMany({
-            where: {
-              id: input.id,
-              state: "PENDING",
-              updatedAt: input.expectedUpdatedAt,
-            },
-            data: {
-              state: "REJECTED",
-              decision: input.reason,
-              decidedById: ctx.session.user.id,
-            },
-          });
-          if (!updated.count)
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "This appeal was already reviewed. Refresh the page.",
-            });
-          before = await tx.disciplinaryCard.findUniqueOrThrow({
-            where: { id: appeal.cardId },
-          });
         }
         await tx.auditLog.create({
           data: {
@@ -1362,19 +1367,20 @@ export const studentRouter = createTRPCRouter({
             operation: "student.decideAppeal",
             entity: "StudentAppeal",
             entityId: appeal.id,
-            action: input.overturn ? "Appeal upheld" : "Appeal rejected",
+            action: plan.auditAction,
             details: {
               before: safeAuditSnapshot(before, "DisciplinaryCard"),
               appeal: safeAuditSnapshot(
                 {
                   ...appeal,
-                  state: input.overturn ? "UPHELD" : "REJECTED",
+                  state: plan.nextAppealState,
                   decision: input.reason,
                   decidedById: ctx.session.user.id,
                 },
                 "StudentAppeal",
               ),
               overturn: input.overturn,
+              ...(plan.cardAlreadyInvalid ? { cardAlreadyInvalid: true } : {}),
             },
           },
         });
@@ -1391,17 +1397,29 @@ export const studentRouter = createTRPCRouter({
             before.createdAt,
             await getProgramTimeZone(tx),
           );
+          const noticeCopy =
+            plan.noticeKind === "already_invalid"
+              ? {
+                  en: `Your appeal of the ${notificationCard(before.color, "en")} from ${cardDate} was approved. The card was already invalidated and did not change.`,
+                  zh: `你对 ${cardDate} ${notificationCard(before.color, "zh")}的申诉已通过；该卡此前已作废，状态未更改。`,
+                }
+              : plan.noticeKind === "upheld_invalidated"
+                ? {
+                    en: `Your appeal of the ${notificationCard(before.color, "en")} from ${cardDate} was approved and the card was removed.`,
+                    zh: `你对 ${cardDate} ${notificationCard(before.color, "zh")}的申诉已通过，该卡已撤销。`,
+                  }
+                : {
+                    en: `Your appeal of the ${notificationCard(before.color, "en")} from ${cardDate} was declined and the card stays active.`,
+                    zh: `你对 ${cardDate} ${notificationCard(before.color, "zh")}的申诉未通过，该卡仍然有效。`,
+                  };
           await notifyUsers(
             [owner.id],
             {
-              ...notificationInAppEvent("tutee_appeal_reviewed", undefined, {
-                en: input.overturn
-                  ? `Your appeal of the ${notificationCard(before.color, "en")} from ${cardDate} was approved and the card was removed.`
-                  : `Your appeal of the ${notificationCard(before.color, "en")} from ${cardDate} was declined and the card stays active.`,
-                zh: input.overturn
-                  ? `你对 ${cardDate} ${notificationCard(before.color, "zh")}的申诉已通过，该卡已撤销。`
-                  : `你对 ${cardDate} ${notificationCard(before.color, "zh")}的申诉未通过，该卡仍然有效。`,
-              }),
+              ...notificationInAppEvent(
+                "tutee_appeal_reviewed",
+                undefined,
+                noticeCopy,
+              ),
               title: "Your appeal was reviewed",
               link: "/student?view=support",
             },

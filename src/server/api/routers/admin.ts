@@ -93,6 +93,7 @@ import {
   setApplicationInvalidity,
   setSignupInvalidity,
   lockApplicationReview,
+  lockLegacySignupReview,
   lockStudentRequestReview,
 } from "~/server/request-invalidity";
 import { synchronizeStudentSignupAnswers } from "~/server/student-signup-revisions";
@@ -248,7 +249,17 @@ import {
   reconcileManagementReviewNotifications,
 } from "~/server/notifications/create";
 import { standingFromCounts } from "~/lib/discipline";
-import { finalizeDueOptOuts } from "~/server/discipline/removal";
+import { autoAbsenceCardTuteeIds } from "~/lib/attendance-submission";
+import {
+  resolveMergedSurvivorId,
+  syncSessionFlag,
+} from "~/server/crew/flags";
+import {
+  finalizeDueOptOuts,
+  syncPunishmentRemoval,
+} from "~/server/discipline/removal";
+import { participantOwnerIds } from "~/server/recovery/adapters/participant";
+import { lockCheckpointActorAndProfiles } from "~/server/recovery/checkpoint-locks";
 import {
   QUARTERS,
   type Quarter,
@@ -5752,7 +5763,11 @@ export const adminRouter = createTRPCRouter({
     const scope = await getActiveSemesterPatrolScope(ctx.db);
     const [users, agg, retired] = await Promise.all([
       ctx.db.user.findMany({
-        where: { crewStatus: { not: null }, mergedIntoId: null },
+        where: {
+          crewStatus: { not: null },
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        },
         orderBy: { name: "asc" },
         // Fall back to username (never email) for the label — emails are PII masked from VIEWER, and
         // the unmasked `name` key must never carry one.
@@ -5791,7 +5806,8 @@ export const adminRouter = createTRPCRouter({
     );
     const byUser = new Map<string, { hours: number; count: number }>();
     for (const patrol of agg) {
-      const id = survivorById.get(patrol.crewUserId) ?? patrol.crewUserId;
+      const id = resolveMergedSurvivorId(patrol.crewUserId, survivorById);
+      if (!id) continue;
       const previous = byUser.get(id) ?? { hours: 0, count: 0 };
       byUser.set(id, {
         hours: previous.hours + (patrol._sum.hours ?? 0),
@@ -5855,7 +5871,13 @@ export const adminRouter = createTRPCRouter({
               _count: { _all: 0 },
             }),
         ctx.db.sessionFlag.count({ where: { state: "PENDING" } }),
-        ctx.db.user.count({ where: { crewStatus: "ACTIVE" } }),
+        ctx.db.user.count({
+          where: {
+            crewStatus: "ACTIVE",
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+          },
+        }),
         ctx.db.crewApplication.count({ where: { status: "PENDING" } }),
         ctx.db.crewStatusRequest.count({ where: { state: "PENDING" } }),
       ]);
@@ -6069,12 +6091,145 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        const reference = await tx.sessionFlag.findUniqueOrThrow({
+        // A DISMISSED submission warning can be replaced by a fresh crew flag row, so a
+        // retried decision on the old id resolves to a clean "already resolved" error.
+        const initialReference = await tx.sessionFlag.findUnique({
           where: { id: input.flagId },
-          select: { sessionId: true },
+          select: {
+            sessionId: true,
+            expected: true,
+            observed: true,
+          },
         });
-        await lockEntity(tx, `session-flag:${reference.sessionId}`);
-        const flag = await tx.sessionFlag.findUniqueOrThrow({
+        if (!initialReference)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This flag is already resolved.",
+          });
+        if (
+          (initialReference.expected < 0 || initialReference.observed < 0) &&
+          input.action === "DISMISS"
+        ) {
+          // Approving a submission-warning flag can issue withheld AUTO RED cards
+          // and trigger punishment removal, so acquire the full canonical lock DAG
+          // before locking session-flag:* and calling syncPunishmentRemoval.
+          await lockEntity(tx, "program:period");
+          await lockUsernameNamespace(tx);
+          // Re-read after period/username fences so a concurrent attendance correction
+          // changing tutorStatus or block membership cannot skip required pre-locks.
+          const reference = await tx.sessionFlag.findUnique({
+            where: { id: input.flagId },
+            select: {
+              sessionId: true,
+              expected: true,
+              observed: true,
+              session: {
+                select: {
+                  id: true,
+                  mergeGroupId: true,
+                },
+              },
+            },
+          });
+          if (!reference)
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "This flag is already resolved.",
+            });
+          const refPrimaryId =
+            reference.session.mergeGroupId ?? reference.session.id;
+          const refBlockWhere = reference.session.mergeGroupId
+            ? { OR: [{ id: refPrimaryId }, { mergeGroupId: refPrimaryId }] }
+            : { id: refPrimaryId };
+          // Pre-lock all UNEXCUSED_ABSENT tutees regardless of pre-lock tutorStatus
+          // so a concurrent TUTOR_ABSENT -> PRESENT correction cannot bypass pre-locking.
+          const refBlockTutees = await tx.sessionTutee.findMany({
+            where: { session: refBlockWhere },
+            select: { tuteeId: true, status: true },
+          });
+          const candidateAbsentIds = autoAbsenceCardTuteeIds({
+            tutorStatus: "PRESENT",
+            tutees: refBlockTutees,
+            overlappingReviewHold: false,
+          }).sort();
+          const executionByRaw =
+            candidateAbsentIds.length > 0 &&
+            typeof tx.participantConsolidation?.findMany === "function"
+              ? await executionParticipantIdsBatch(
+                  tx,
+                  "TUTEE",
+                  candidateAbsentIds,
+                )
+              : new Map<string, string>();
+          const lockTuteeIds = [
+            ...new Set([
+              ...candidateAbsentIds,
+              ...candidateAbsentIds.map(
+                (tuteeId) => executionByRaw.get(tuteeId) ?? tuteeId,
+              ),
+            ]),
+          ].sort();
+          const ownerIds = new Set<string>();
+          if (
+            typeof tx.term?.findFirst === "function" &&
+            typeof tx.studentProfileOwnership?.findUnique === "function"
+          ) {
+            for (const tuteeId of lockTuteeIds) {
+              for (const ownerId of await participantOwnerIds(
+                tx,
+                "TUTEE",
+                tuteeId,
+              )) {
+                ownerIds.add(ownerId);
+              }
+            }
+          }
+          await lockCheckpointActorAndProfiles(tx, ctx.session.user.id, [
+            ...ownerIds,
+          ]);
+          const liveActor = await tx.user.findUnique({
+            where: { id: ctx.session.user.id },
+            select: {
+              role: true,
+              suspendedAt: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+            },
+          });
+          if (
+            !liveActor ||
+            !["ADMIN", "HEAD"].includes(liveActor.role) ||
+            liveActor.suspendedAt ||
+            liveActor.mergedIntoId ||
+            liveActor.recoveryVoidedAt
+          ) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Administrator access required.",
+            });
+          }
+          await lockCatalogue(tx);
+          await lockSessionPlanning(tx);
+          for (const tuteeId of lockTuteeIds) {
+            if (typeof tx.studentSurvey?.findUnique === "function") {
+              const survey = await tx.studentSurvey.findUnique({
+                where: { tuteeId },
+                select: { id: true, email: true },
+              });
+              if (survey) await lockStudentRequestReview(tx, survey);
+              else await lockLegacySignupReview(tx, tuteeId);
+            }
+            await lockEntity(tx, `tutee:${tuteeId}`);
+          }
+          for (const sessionId of [
+            ...new Set([reference.sessionId, refPrimaryId]),
+          ].sort()) {
+            await lockEntity(tx, `session-flag:${sessionId}`);
+          }
+        } else {
+          await lockEntity(tx, `session-flag:${initialReference.sessionId}`);
+        }
+        const flag = await tx.sessionFlag.findUnique({
           where: { id: input.flagId },
           select: {
             id: true,
@@ -6102,7 +6257,7 @@ export const adminRouter = createTRPCRouter({
             },
           },
         });
-        if (flag.state !== "PENDING") {
+        if (flag?.state !== "PENDING") {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "This flag is already resolved.",
@@ -6135,16 +6290,17 @@ export const adminRouter = createTRPCRouter({
         if (changed.count !== 1) staleConflict();
 
         // When an admin dismisses (approves) a submission-warning flag whose hours were
-        // auto-marked null, restore the session's computed service hours on the primary row.
+        // auto-marked null, restore the session's computed service hours on the primary row,
+        // issue any withheld AUTO RED absence cards under canonical locks, and run crew
+        // patrol reconciliation so the approved entry is checked against patrol headcounts.
         let restoredHours: number | null = null;
         if (isSubmissionWarning && input.action === "DISMISS") {
           const primaryId = flag.session.mergeGroupId ?? flag.session.id;
+          const blockSessionWhere = flag.session.mergeGroupId
+            ? { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] }
+            : { id: primaryId };
           const blockTutees = await tx.sessionTutee.findMany({
-            where: {
-              session: flag.session.mergeGroupId
-                ? { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] }
-                : { id: primaryId },
-            },
+            where: { session: blockSessionWhere },
             select: { tuteeId: true, status: true },
           });
           const statusByTutee = new Map(
@@ -6165,6 +6321,49 @@ export const adminRouter = createTRPCRouter({
             },
           });
           restoredHours = restored.shCount;
+
+          const features = await getFeatures(tx);
+          const autoRed = autoAbsenceCardTuteeIds({
+            tutorStatus: flag.session.tutorStatus,
+            tutees: blockTutees,
+            overlappingReviewHold: false,
+          }).sort();
+          if (features.DISCIPLINE && autoRed.length > 0) {
+            const existingAuto = await tx.disciplinaryCard.findMany({
+              where: {
+                session: blockSessionWhere,
+                source: "AUTO",
+                tuteeId: { in: autoRed },
+              },
+              select: { tuteeId: true },
+            });
+            const alreadyIssued = new Set(
+              existingAuto.map((row) => row.tuteeId),
+            );
+            const missingAutoRed = autoRed.filter(
+              (tuteeId) => !alreadyIssued.has(tuteeId),
+            );
+            if (missingAutoRed.length > 0) {
+              await tx.disciplinaryCard.createMany({
+                data: missingAutoRed.map((tuteeId) => ({
+                  tuteeId,
+                  color: "RED" as const,
+                  source: "AUTO" as const,
+                  reason: "Unexcused absence (auto-issued).",
+                  reviewStatus: "VALID" as const,
+                  issuedByTutorId: flag.tutorId,
+                  sessionId: primaryId,
+                })),
+              });
+              for (const tuteeId of missingAutoRed) {
+                await syncPunishmentRemoval(tx, tuteeId, {
+                  prelockedProfiles: true,
+                });
+              }
+            }
+          }
+
+          await syncSessionFlag(tx, primaryId);
         }
 
         if (input.action === "PENALIZE") {

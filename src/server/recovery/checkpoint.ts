@@ -48,6 +48,9 @@ import {
   recoveryDeliveryRootIds,
 } from "./delivery-effects";
 
+import { lockCheckpointActorAndProfiles } from "./checkpoint-locks";
+export { lockCheckpointActorAndProfiles };
+
 const adapters: Record<CheckpointAdapterId, CheckpointAdapter> = {
   PARTICIPANT_TUTOR: tutorCheckpointAdapter,
   PARTICIPANT_TUTEE: tuteeCheckpointAdapter,
@@ -191,32 +194,45 @@ export async function resolveCheckpointProfileLockIds(
     }
     return [...ownerIds].sort();
   }
-  return [];
-}
-
-/** Pre-lock target account-profile:* advisory locks in sorted order, then lock
- * [actorId, ...targetIds] User rows in ascending ID order (FOR UPDATE for targets,
- * FOR SHARE only if actorId is not a target) so adapters never upgrade FOR SHARE -> FOR UPDATE. */
-export async function lockCheckpointActorAndProfiles(
-  tx: TransactionDb,
-  actorId: string | null,
-  targetOwnerIds: readonly string[],
-) {
-  const sortedTargets = [...new Set(targetOwnerIds)].sort();
-  for (const targetId of sortedTargets) {
-    await lockEntity(tx, `account-profile:${targetId}`);
-  }
-  const targetSet = new Set(sortedTargets);
-  const rowLockIds = [
-    ...new Set([...(actorId ? [actorId] : []), ...sortedTargets]),
-  ].sort();
-  for (const userId of rowLockIds) {
-    if (targetSet.has(userId)) {
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
+  if (adapterId === "CARD" || adapterId === "ATTENDANCE") {
+    // Card/attendance corrections may remove or reinstate tutees through
+    // syncPunishmentRemoval(..., { prelockedProfiles: true }). Pre-lock the same
+    // raw + consolidated owner set correctCardReview/correctAttendance would lock,
+    // before adapter.lock takes catalogue -> planning -> tutee:* (#1105).
+    const rawTuteeIds: string[] = [];
+    if (adapterId === "CARD") {
+      if (typeof tx.disciplinaryCard?.findUnique !== "function") return [];
+      const card = await tx.disciplinaryCard.findUnique({
+        where: { id: sourceId },
+        select: { tuteeId: true },
+      });
+      if (card) rawTuteeIds.push(card.tuteeId);
     } else {
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR SHARE`;
+      if (
+        typeof tx.session?.findUnique !== "function" ||
+        typeof tx.session?.findMany !== "function"
+      )
+        return [];
+      const session = await tx.session.findUnique({
+        where: { id: sourceId },
+        select: { id: true, mergeGroupId: true },
+      });
+      if (session) {
+        const primaryId = session.mergeGroupId ?? session.id;
+        const block = await tx.session.findMany({
+          where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
+          select: { tutees: { select: { tuteeId: true } } },
+        });
+        for (const row of block)
+          for (const tt of row.tutees) rawTuteeIds.push(tt.tuteeId);
+      }
     }
+    if (!rawTuteeIds.length) return [];
+    const { resolveTuteeLockPlan } = await import("~/server/corrections/card");
+    return (await resolveTuteeLockPlan(tx, actorId ?? "", rawTuteeIds))
+      .profileLockUserIds;
   }
+  return [];
 }
 
 async function currentActor(
