@@ -309,6 +309,13 @@ export function SignupAssignmentRelease({
           () => invalidateAndReport(utils.studentWorkflow.adminRequests),
           () => invalidateAndReport(utils.admin.tutees),
           () => invalidateAndReport(utils.admin.pairings),
+          () => invalidateWorkloads(utils, true),
+          ...(utils.admin.navQueueCounts
+            ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+            : []),
+          ...(utils.admin.activitySummary
+            ? [() => invalidateAndReport(utils.admin.activitySummary)]
+            : []),
         ])
       }
     />
@@ -364,6 +371,12 @@ export function SignupAppealReview({ row }: { row: Row }) {
                     invalidateAndReport(utils.studentWorkflow.adminRequests),
                   () => invalidateAndReport(utils.admin.tutees),
                   () => invalidateAndReport(utils.admin.pairings),
+                  ...(utils.admin.navQueueCounts
+                    ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+                    : []),
+                  ...(utils.admin.activitySummary
+                    ? [() => invalidateAndReport(utils.admin.activitySummary)]
+                    : []),
                 ])
               }
             />
@@ -1257,6 +1270,12 @@ function Assignment({
       () => invalidateAndReport(utils.admin.tutees),
       () => invalidateAndReport(utils.admin.pairings),
       () => invalidateWorkloads(utils, true),
+      ...(utils.admin.navQueueCounts
+        ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
+        : []),
     ]);
   if (previousAllowed !== allowed) {
     setPreviousAllowed(allowed);
@@ -1477,18 +1496,51 @@ function ReviewCard({
   > & { subjectName?: string | null };
 }) {
   const t = useTranslations("workflow");
+  const recovery = useTranslations("managementRecovery");
+  const readOnly = useReadOnly();
   const utils = api.useUtils();
   const [decision, setDecision] = useState<boolean | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshAfterResolve = async () => {
+    setRefreshing(true);
+    try {
+      await settleRefreshes([
+        () => invalidateAndReport(utils.studentWorkflow.adminRequests),
+        () => invalidateAndReport(utils.studentWorkflow.legacyReviews),
+        () => invalidateAndReport(utils.admin.tutees),
+        () => invalidateAndReport(utils.admin.pairings),
+        ...(utils.admin.tuteeRemovalRequests
+          ? [() => invalidateAndReport(utils.admin.tuteeRemovalRequests)]
+          : []),
+        ...(utils.admin.tuteeStats
+          ? [() => invalidateAndReport(utils.admin.tuteeStats)]
+          : []),
+        ...(utils.admin.accounts
+          ? [() => invalidateAndReport(utils.admin.accounts)]
+          : []),
+        ...(utils.tuteeHistory
+          ? [() => invalidateAndReport(utils.tuteeHistory)]
+          : []),
+        () => invalidateWorkloads(utils, true),
+        ...(utils.admin.navQueueCounts
+          ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin.activitySummary
+          ? [() => invalidateAndReport(utils.admin.activitySummary)]
+          : []),
+      ]);
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const resolve = api.studentWorkflow.resolveReview.useMutation({
     onSuccess: async () => {
       setDecision(null);
-      await Promise.all([
-        utils.studentWorkflow.adminRequests.invalidate(),
-        utils.studentWorkflow.legacyReviews.invalidate(),
-        utils.admin.tutees.invalidate(),
-        utils.admin.pairings.invalidate(),
-        invalidateWorkloads(utils),
-      ]);
+      await refreshAfterResolve();
     },
   });
   return (
@@ -1514,18 +1566,42 @@ function ReviewCard({
       <p className="rounded-lg bg-slate-50 p-4 text-sm whitespace-pre-wrap">
         {review.reason}
       </p>
-      <div className="flex gap-3">
-        <button className="btn-danger btn-sm" onClick={() => setDecision(true)}>
-          {t("approve")}
-        </button>
-        <button
-          className="btn-secondary btn-sm"
-          onClick={() => setDecision(false)}
+      {!readOnly && (
+        <div className="flex gap-3">
+          <button
+            className="btn-danger btn-sm"
+            disabled={resolve.isPending || refreshing || refreshFailed}
+            onClick={() => setDecision(true)}
+          >
+            {t("approve")}
+          </button>
+          <button
+            className="btn-secondary btn-sm"
+            disabled={resolve.isPending || refreshing || refreshFailed}
+            onClick={() => setDecision(false)}
+          >
+            {t("deny")}
+          </button>
+        </div>
+      )}
+      {refreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={refreshing}
+              onClick={() => void refreshAfterResolve()}
+            >
+              {recovery("retry", { section: t("needsReview") })}
+            </Button>
+          }
         >
-          {t("deny")}
-        </button>
-      </div>
-      {decision !== null && (
+          {recovery("refreshFailed", { section: t("needsReview") })}
+        </InlineNotice>
+      )}
+      {!readOnly && decision !== null && (
         <TimedActionDialog
           action={decision ? "APPROVE" : "DENY"}
           target={review.id}
@@ -1544,9 +1620,15 @@ function ReviewCard({
           busy={resolve.isPending}
           error={resolve.error?.message}
           onCancel={() => setDecision(null)}
-          onConfirm={(ticket) =>
-            resolve.mutateAsync({ id: review.id, approve: decision, ticket })
-          }
+          onConfirm={(ticket) => {
+            if (readOnly || resolve.isPending || refreshing || refreshFailed)
+              return;
+            return resolve.mutateAsync({
+              id: review.id,
+              approve: decision,
+              ticket,
+            });
+          }}
         />
       )}
     </article>

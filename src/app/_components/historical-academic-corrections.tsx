@@ -19,6 +19,7 @@ import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { InlineNotice } from "./ui/patterns";
+import { Button } from "./ui/button";
 import { useSessionAccessDenied, useSessionPageScroll, useSessionViewState } from "./session-view-state";
 import { viewEnum, viewPage, viewSearch } from "~/lib/session-view-state";
 
@@ -37,6 +38,7 @@ export function HistoricalAcademicCorrections({
   initialSearch?: string;
 }) {
   const t = useTranslations("historicalAcademics");
+  const common = useTranslations("common");
   const utils = api.useUtils();
   const [accessDenied, setAccessDenied] = useState(false);
   const scope = initialSearch ? `participant:${initialSearch}` : "all";
@@ -181,6 +183,8 @@ export function HistoricalAcademicCorrections({
       await settleRefreshes([
         () => invalidateAndReport(utils.historicalAcademics),
         () => invalidateAndReport(utils.admin.tutees),
+        () => invalidateAndReport(utils.admin.tutors),
+        () => invalidateAndReport(utils.admin.accounts),
         () => invalidateAndReport(utils.tuteeHistory),
       ]);
       setRefreshFailed(false);
@@ -305,7 +309,22 @@ export function HistoricalAcademicCorrections({
         </p>
       )}
       {refreshFailed && (
-        <InlineNotice tone="warning" announcement="alert">
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={busy || list.isFetching}
+              onClick={() => {
+                if (!busy && !applyingRef.current && !refreshingRef.current)
+                  void refreshRecords();
+              }}
+            >
+              {common("retry")}
+            </Button>
+          }
+        >
           {t("refreshFailed")}
         </InlineNotice>
       )}
@@ -435,9 +454,24 @@ export function HistoricalAcademicCorrections({
         </form>
         {list.isLoading && <p role="status">{t("loading")}</p>}
         {list.error && (
-          <p role="alert" className="text-red-700">
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              <Button
+                size="compact"
+                disabled={busy || list.isFetching}
+                onClick={() => {
+                  if (!busy && !applyingRef.current && !refreshingRef.current)
+                    void list.refetch();
+                }}
+              >
+                {common("retry")}
+              </Button>
+            }
+          >
             {t("loadFailed")}
-          </p>
+          </InlineNotice>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           {list.data?.records.map((record) => (
@@ -731,6 +765,7 @@ function HistoricalCorrectionAudit({
   onClose: () => void;
 }) {
   const t = useTranslations("historicalAcademics");
+  const common = useTranslations("common");
   const format = useFormatter();
   const [page, setPage] = useState(0);
   const audit = api.historicalAcademics.audit.useQuery({ recordId, page });
@@ -738,7 +773,23 @@ function HistoricalCorrectionAudit({
     <ProfileDialog title={t("allCorrections")} onClose={onClose}>
       <p className="muted mb-3 text-xs break-all">{recordId}</p>
       {audit.isLoading && <p role="status">{t("loading")}</p>}
-      {audit.error && <p role="alert">{t("loadFailed")}</p>}
+      {audit.error && (
+        <InlineNotice
+          tone="error"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={audit.isFetching}
+              onClick={() => void audit.refetch()}
+            >
+              {common("retry")}
+            </Button>
+          }
+        >
+          {t("loadFailed")}
+        </InlineNotice>
+      )}
       <ol className="space-y-4">
         {audit.data?.rows.map((row) => (
           <li

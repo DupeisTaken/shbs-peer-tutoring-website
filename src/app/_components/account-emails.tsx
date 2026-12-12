@@ -29,12 +29,14 @@ export function AccountEmails() {
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
   const validationText = useTranslations("formValidation");
+  // Span the prerequisite Current password field and the add-email form so
+  // validation focus reaches whichever invalid input needs attention.
   const {
-    containerRef: addFormRef,
+    containerRef: addValidationRef,
     attempted: addAttempted,
     markAttempted: markAddAttempted,
     resetValidation: resetAddValidation,
-  } = useFormValidation<HTMLFormElement>();
+  } = useFormValidation<HTMLDivElement>();
   const {
     containerRef: verifyFormRef,
     attempted: verifyAttempted,
@@ -174,9 +176,10 @@ export function AccountEmails() {
                 {t("bindingDisabled")}
               </p>
             )}
-            {(data.secondaryEmailBindingEnabled ||
-              data.emails.some((address) => address.email !== data.email)) && (
-              <label className="block space-y-1 border-b border-slate-100 pb-4">
+            <div ref={addValidationRef} className="space-y-4">
+              {(data.secondaryEmailBindingEnabled ||
+                data.emails.some((address) => address.email !== data.email)) && (
+                <label className="block space-y-1 border-b border-slate-100 pb-4">
                 <span className="label">{t("password")}</span>
                 <input
                   type="password"
@@ -286,7 +289,6 @@ export function AccountEmails() {
             )}
             {data.secondaryEmailBindingEnabled && (
               <form
-                ref={addFormRef}
                 noValidate
                 className="space-y-1.5"
                 onSubmit={(e) => {
@@ -347,6 +349,7 @@ export function AccountEmails() {
                 </p>
               </form>
             )}
+            </div>
             {selected && data.secondaryEmailBindingEnabled && (
               <form
                 ref={verifyFormRef}

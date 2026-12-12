@@ -23,7 +23,12 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ admin: { auditLog: { invalidate: vi.fn() } } }),
+    useUtils: () => ({
+      admin: {
+        auditLog: { invalidate: vi.fn() },
+        auditLogPage: { invalidate: vi.fn() },
+      },
+    }),
     program: {
       features: { useQuery: () => ({ data: { CREW: false } }) },
     },
@@ -34,9 +39,14 @@ vi.mock("~/trpc/react", () => ({
           data: projectManagementRead("admin.sessions", [sessionRow]),
         }),
       },
-      auditLog: {
+      auditLogPage: {
         useQuery: () => ({
-          data: projectManagementRead("admin.auditLog", [auditRow]),
+          isSuccess: true,
+          isFetching: false,
+          data: projectManagementRead("admin.auditLogPage", {
+            entries: [auditRow],
+            hasMore: true,
+          }),
         }),
       },
       auditFilterOptions: {

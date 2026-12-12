@@ -49,6 +49,7 @@ export function AttendanceCorrection({ id }: { id: string }) {
         utils.admin.sessions.invalidate(),
         utils.corrections.attendance.invalidate(),
         utils.admin.auditLog.invalidate(),
+        utils.admin.auditLogPage.invalidate(),
       ]);
       setCloseRequested(true);
     },

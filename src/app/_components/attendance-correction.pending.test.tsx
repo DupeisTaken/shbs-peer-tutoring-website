@@ -36,6 +36,7 @@ vi.mock("~/trpc/react", () => ({
       admin: {
         sessions: { invalidate: state.invalidate },
         auditLog: { invalidate: state.invalidate },
+        auditLogPage: { invalidate: state.invalidate },
       },
       corrections: { attendance: { invalidate: state.invalidate } },
     }),
@@ -295,7 +296,7 @@ it("collapses only after an applied correction has synchronized and settled", as
   state.pending = true;
   view.rerender(page());
   await act(() => state.options.onSuccess());
-  expect(state.invalidate).toHaveBeenCalledTimes(3);
+  expect(state.invalidate).toHaveBeenCalledTimes(4);
   expect(reason.closest("details")?.open).toBe(true);
   state.pending = false;
   state.options.onSettled();

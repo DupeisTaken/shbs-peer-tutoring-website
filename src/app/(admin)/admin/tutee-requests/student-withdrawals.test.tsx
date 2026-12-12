@@ -2,10 +2,12 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { StudentWithdrawals } from "./student-withdrawals";
@@ -14,6 +16,17 @@ const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   loaded: true,
   error: null as null | { message: string; data?: { code?: string } },
+  resolveOnSuccess: undefined as undefined | (() => Promise<void> | void),
+  invalidateAdminRequests: vi.fn(),
+  invalidateLegacyReviews: vi.fn(),
+  invalidateRemovalRequests: vi.fn(),
+  invalidateTutees: vi.fn(),
+  invalidateTuteeStats: vi.fn(),
+  invalidatePairings: vi.fn(),
+  invalidateAccounts: vi.fn(),
+  invalidateTuteeHistory: vi.fn(),
+  invalidateNavQueueCounts: vi.fn(),
+  invalidateActivitySummary: vi.fn(),
 }));
 vi.mock("@trpc/react-query", () => ({
   getQueryKey: () => ["withdrawal-test"],
@@ -24,7 +37,22 @@ vi.mock("next-intl", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({}),
+    useUtils: () => ({
+      studentWorkflow: {
+        adminRequests: { invalidate: mocks.invalidateAdminRequests },
+        legacyReviews: { invalidate: mocks.invalidateLegacyReviews },
+      },
+      admin: {
+        tuteeRemovalRequests: { invalidate: mocks.invalidateRemovalRequests },
+        tutees: { invalidate: mocks.invalidateTutees },
+        tuteeStats: { invalidate: mocks.invalidateTuteeStats },
+        pairings: { invalidate: mocks.invalidatePairings },
+        accounts: { invalidate: mocks.invalidateAccounts },
+        navQueueCounts: { invalidate: mocks.invalidateNavQueueCounts },
+        activitySummary: { invalidate: mocks.invalidateActivitySummary },
+      },
+      tuteeHistory: { invalidate: mocks.invalidateTuteeHistory },
+    }),
     studentWorkflow: {
       adminRequests: {
         useQuery: () => ({
@@ -73,10 +101,13 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       resolveReview: {
-        useMutation: () => ({
-          mutate: mocks.mutate,
-          mutateAsync: mocks.mutate,
-        }),
+        useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+          mocks.resolveOnSuccess = opts?.onSuccess;
+          return {
+            mutate: mocks.mutate,
+            mutateAsync: mocks.mutate,
+          };
+        },
       },
     },
   },
@@ -97,7 +128,22 @@ beforeEach(() => {
   client = createTestQueryClient();
   mocks.loaded = true;
   mocks.error = null;
+  mocks.resolveOnSuccess = undefined;
   mocks.mutate.mockClear();
+  for (const spy of [
+    mocks.invalidateAdminRequests,
+    mocks.invalidateLegacyReviews,
+    mocks.invalidateRemovalRequests,
+    mocks.invalidateTutees,
+    mocks.invalidateTuteeStats,
+    mocks.invalidatePairings,
+    mocks.invalidateAccounts,
+    mocks.invalidateTuteeHistory,
+    mocks.invalidateNavQueueCounts,
+    mocks.invalidateActivitySummary,
+  ]) {
+    spy.mockReset().mockResolvedValue(undefined);
+  }
 });
 afterEach(() => {
   cleanup();
@@ -196,4 +242,41 @@ it("keeps cached withdrawal details concealed after denial until both reads reco
   expect(screen.getByText("Survey Student")).toBeTruthy();
   expect(screen.getByText("Manual Student")).toBeTruthy();
   expect(mocks.mutate).not.toHaveBeenCalled();
+});
+
+it("invalidates navQueueCounts, activitySummary, and withdrawal/tutee caches on resolveReview (#1117)", async () => {
+  render(page());
+  await act(async () => {
+    await mocks.resolveOnSuccess?.();
+  });
+  for (const spy of [
+    mocks.invalidateAdminRequests,
+    mocks.invalidateLegacyReviews,
+    mocks.invalidateRemovalRequests,
+    mocks.invalidateTutees,
+    mocks.invalidateTuteeStats,
+    mocks.invalidatePairings,
+    mocks.invalidateAccounts,
+    mocks.invalidateTuteeHistory,
+    mocks.invalidateNavQueueCounts,
+    mocks.invalidateActivitySummary,
+  ]) {
+    expect(spy).toHaveBeenCalledTimes(1);
+  }
+});
+
+it("recovers from a failed post-resolveReview cache refresh with a read-only Retry button", async () => {
+  mocks.invalidateNavQueueCounts.mockRejectedValueOnce(
+    new Error("Transient badge failure"),
+  );
+  render(page());
+  await act(async () => {
+    await mocks.resolveOnSuccess?.();
+  });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  const retryButton = screen.getByRole("button", { name: "retry" });
+  fireEvent.click(retryButton);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(mocks.invalidateNavQueueCounts).toHaveBeenCalledTimes(2);
 });

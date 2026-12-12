@@ -313,3 +313,10 @@ it("surfaces a visible local Handbook link in the Tutor workspace masthead", asy
   expect(handbook.getAttribute("href")).toBe("/handbook");
   expect(handbook.className).toContain("btn-secondary");
 });
+
+it("gives the main landmark tabIndex=-1 so skip links move programmatic focus (#1119)", async () => {
+  render(await TutorDashboard());
+  const main = screen.getByRole("main");
+  expect(main.id).toBe("main-content");
+  expect(main.tabIndex).toBe(-1);
+});

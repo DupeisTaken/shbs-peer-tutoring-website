@@ -11,6 +11,7 @@ import {
   type SessionFlagFilter,
 } from "~/lib/session-flag-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { useReadOnly } from "./read-only";
 import { Button, ChoiceButton } from "./ui/button";
@@ -79,7 +80,33 @@ export function SessionFlagBoard() {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await invalidateAndReport(utils.admin.sessionFlags);
+      await settleRefreshes([
+        () => invalidateAndReport(utils.admin.sessionFlags),
+        ...(utils.admin.navQueueCounts
+          ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin.activitySummary
+          ? [() => invalidateAndReport(utils.admin.activitySummary)]
+          : []),
+        ...(utils.admin.adjustments
+          ? [() => invalidateAndReport(utils.admin.adjustments)]
+          : []),
+        ...(utils.admin.periodSummary
+          ? [() => invalidateAndReport(utils.admin.periodSummary)]
+          : []),
+        ...(utils.admin.sessions
+          ? [() => invalidateAndReport(utils.admin.sessions)]
+          : []),
+        ...(utils.tutor?.myMonthlyTotal
+          ? [() => invalidateAndReport(utils.tutor.myMonthlyTotal)]
+          : []),
+        ...(utils.schoolHours
+          ? [() => invalidateAndReport(utils.schoolHours)]
+          : []),
+        ...(utils.monthlyHours
+          ? [() => invalidateAndReport(utils.monthlyHours)]
+          : []),
+      ]);
       setRefreshFailed(false);
       setEditing(null);
     } catch {

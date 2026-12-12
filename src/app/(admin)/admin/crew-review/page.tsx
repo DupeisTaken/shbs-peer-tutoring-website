@@ -180,8 +180,17 @@ export default function CrewReviewPage() {
       () => invalidateAndReport(utils.admin.crewRequests),
       () => invalidateAndReport(utils.admin.crewIssuedCodes),
       () => invalidateAndReport(utils.admin.crewSummary),
+      ...(utils.admin.accounts
+        ? [() => invalidateAndReport(utils.admin.accounts)]
+        : []),
+      ...(utils.admin.registrationCodes
+        ? [() => invalidateAndReport(utils.admin.registrationCodes)]
+        : []),
       ...(utils.admin.navQueueCounts
         ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
         : []),
     ]);
 

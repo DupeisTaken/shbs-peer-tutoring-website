@@ -12,8 +12,10 @@ import { api } from "~/trpc/react";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
 import { SUBJECT_DROP_COOLDOWN_DAYS } from "~/lib/subject-drop";
 import { Button } from "~/app/_components/ui/button";
-import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
+import { FormActions, InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 
 export type WithdrawalViewReadState = { ready: boolean; denied: boolean };
 
@@ -91,15 +93,36 @@ export function StudentWithdrawals({
     subject?: string | null;
     approve: boolean;
   } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshAfterResolve = async () => {
+    setRefreshing(true);
+    try {
+      await settleRefreshes([
+        () => invalidateAndReport(utils.studentWorkflow.adminRequests),
+        () => invalidateAndReport(utils.studentWorkflow.legacyReviews),
+        () => invalidateAndReport(utils.admin.tuteeRemovalRequests),
+        async () => {
+          await invalidateTuteeViews(utils, { reportErrors: true });
+        },
+        ...(utils.admin.navQueueCounts
+          ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin.activitySummary
+          ? [() => invalidateAndReport(utils.admin.activitySummary)]
+          : []),
+      ]);
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const resolve = api.studentWorkflow.resolveReview.useMutation({
     onSuccess: async () => {
       setDecision(null);
-      await Promise.all([
-        utils.studentWorkflow.adminRequests.invalidate(),
-        utils.studentWorkflow.legacyReviews.invalidate(),
-        utils.admin.tuteeRemovalRequests.invalidate(),
-        invalidateTuteeViews(utils),
-      ]);
+      await refreshAfterResolve();
     },
   });
   const reviews = [
@@ -150,6 +173,23 @@ export function StudentWithdrawals({
         <p className="muted mt-1 text-sm">{t("studentHelp")}</p>
       </div>
       {readFeedback}
+      {refreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={refreshing}
+              onClick={() => void refreshAfterResolve()}
+            >
+              {recovery("retry", { section })}
+            </Button>
+          }
+        >
+          {recovery("refreshFailed", { section })}
+        </InlineNotice>
+      )}
       {(rows.data !== undefined || legacy.data !== undefined) && (
         <>
           {pending.map((review) => (
@@ -187,7 +227,12 @@ export function StudentWithdrawals({
                   <Button
                     variant="danger"
                     size="compact"
-                    disabled={readBlocked || resolve.isPending}
+                    disabled={
+                      readBlocked ||
+                      resolve.isPending ||
+                      refreshing ||
+                      refreshFailed
+                    }
                     onClick={() =>
                       setDecision({
                         id: review.id,
@@ -202,7 +247,12 @@ export function StudentWithdrawals({
                   </Button>
                   <Button
                     size="compact"
-                    disabled={readBlocked || resolve.isPending}
+                    disabled={
+                      readBlocked ||
+                      resolve.isPending ||
+                      refreshing ||
+                      refreshFailed
+                    }
                     onClick={() =>
                       setDecision({
                         id: review.id,

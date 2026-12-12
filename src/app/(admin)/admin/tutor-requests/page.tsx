@@ -26,7 +26,14 @@ import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
+
+const invalidateIfPresent = (target?: InvalidationTarget) =>
+  target ? invalidateAndReport(target) : Promise.resolve();
 
 /**
  * Admin review of tutor lifecycle requests (opt-out / reentry). Opt-out approvals are gated until
@@ -190,7 +197,15 @@ export default function TutorRequestsPage() {
         }
         return result;
       },
-      refresh: () => invalidateAndReport(utils.admin.tutorRequests),
+      refresh: () =>
+        settleRefreshes([
+          () => invalidateAndReport(utils.admin.tutorRequests),
+          () => invalidateIfPresent(utils.admin?.tutors),
+          () => invalidateIfPresent(utils.admin?.navQueueCounts),
+          () => invalidateIfPresent(utils.admin?.activitySummary),
+          () => invalidateIfPresent(utils.tutor?.me),
+          () => invalidateIfPresent(utils.tutor?.myStatusRequest),
+        ]),
       approvalId: queuedApprovalId,
       renderError: (message) => <AcademicError message={message} />,
     });
@@ -293,7 +308,20 @@ export default function TutorRequestsPage() {
                     setRequeue(null);
                     return result;
                   },
-                  refresh: () => invalidateAndReport(utils.admin.tutorRequests),
+                  refresh: () =>
+                    settleRefreshes([
+                      () => invalidateAndReport(utils.admin.tutorRequests),
+                      () => invalidateIfPresent(utils.admin?.tutees),
+                      () => invalidateIfPresent(utils.admin?.pairings),
+                      () => invalidateIfPresent(utils.admin?.assignmentWorkloads),
+                      () => invalidateIfPresent(utils.admin?.pendingSignupCount),
+                      () => invalidateIfPresent(utils.admin?.navQueueCounts),
+                      () => invalidateIfPresent(utils.admin?.activitySummary),
+                      () => invalidateIfPresent(utils.studentWorkflow),
+                      () => invalidateIfPresent(utils.student?.me),
+                      () => invalidateIfPresent(utils.tutor?.myPairings),
+                      () => invalidateIfPresent(utils.tutor?.workloadPreference),
+                    ]),
                   approvalId: queuedApprovalId,
                   renderError: (message) => <AcademicError message={message} />,
                 });

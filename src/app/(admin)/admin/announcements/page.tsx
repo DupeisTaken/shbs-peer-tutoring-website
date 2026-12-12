@@ -17,8 +17,15 @@ import { Button } from "~/app/_components/ui/button";
 import { api } from "~/trpc/react";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+
+const invalidateIfPresent = (target?: InvalidationTarget) =>
+  target ? invalidateAndReport(target) : Promise.resolve();
 import {
   defaultAnnouncementAudience,
   selectAnnouncementRecipients,
@@ -136,6 +143,7 @@ function AnnouncementCard({
           {!readOnly && (
             <button
               className="btn-secondary btn-sm"
+              disabled={update.isPending}
               onClick={() => update.mutate({ id: a.id, pinned: !a.pinned })}
             >
               {a.pinned
@@ -146,6 +154,7 @@ function AnnouncementCard({
           {!readOnly && (
             <button
               className="btn-secondary btn-sm"
+              disabled={update.isPending}
               onClick={() => update.mutate({ id: a.id, active: !a.active })}
             >
               {a.active
@@ -176,7 +185,11 @@ function AnnouncementCard({
                 details: <p>{a.title}</p>,
                 confirmLabel: t("common.delete"),
                 commit: () => del.mutateAsync({ id: a.id }),
-                refresh: () => invalidateAndReport(utils.admin.announcements),
+                refresh: () =>
+                  settleRefreshes([
+                    () => invalidateAndReport(utils.admin.announcements),
+                    () => invalidateIfPresent(utils.tutor?.myAnnouncements),
+                  ]),
                 approvalId: queuedApprovalId,
               })
             }
@@ -279,7 +292,13 @@ export default function AnnouncementsPage() {
     candidatesHidden ? [] : (candidates.data ?? []),
     audience,
   ).length;
-  const invalidate = () => utils.admin.announcements.invalidate();
+  const invalidate = () =>
+    settleRefreshes([
+      () => utils.admin.announcements.invalidate(),
+      ...(utils.tutor?.myAnnouncements
+        ? [() => utils.tutor.myAnnouncements.invalidate()]
+        : []),
+    ]);
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");

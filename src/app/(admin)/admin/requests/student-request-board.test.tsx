@@ -16,12 +16,20 @@ import {
 const mocks = vi.hoisted(() => ({
   unassign: vi.fn(),
   appeal: vi.fn(),
+  resolveReview: vi.fn(),
+  resolvePending: false,
+  resolveOnSuccess: undefined as undefined | (() => Promise<void> | void),
   refresh: vi.fn(),
+  invalidateLegacyReviews: vi.fn(),
+  invalidateNavQueueCounts: vi.fn(),
+  invalidateActivitySummary: vi.fn(),
+  invalidateWorkloads: vi.fn(),
   legacy: vi.fn(),
   ready: true,
   accountId: "head",
 }));
 import type { ReactNode } from "react";
+import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 
@@ -70,17 +78,32 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      studentWorkflow: { adminRequests: { invalidate: mocks.refresh } },
+      studentWorkflow: {
+        adminRequests: { invalidate: mocks.refresh },
+        legacyReviews: { invalidate: mocks.invalidateLegacyReviews },
+      },
       admin: {
         tutees: { invalidate: mocks.refresh },
         pairings: { invalidate: mocks.refresh },
+        assignmentWorkloads: { invalidate: mocks.invalidateWorkloads },
+        navQueueCounts: { invalidate: mocks.invalidateNavQueueCounts },
+        activitySummary: { invalidate: mocks.invalidateActivitySummary },
       },
+      tutor: { workloadPreference: { invalidate: mocks.invalidateWorkloads } },
     }),
     account: {
       me: { useQuery: () => ({ data: { id: mocks.accountId, role: "HEAD" } }) },
     },
     studentWorkflow: {
-      resolveReview: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+      resolveReview: {
+        useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+          mocks.resolveOnSuccess = opts?.onSuccess;
+          return {
+            mutateAsync: mocks.resolveReview,
+            isPending: mocks.resolvePending,
+          };
+        },
+      },
       headUnassign: { useMutation: () => ({ mutateAsync: mocks.unassign }) },
       resolveSignupAppeal: {
         useMutation: () => ({ mutateAsync: mocks.appeal }),
@@ -100,7 +123,14 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.unassign.mockResolvedValue({ ok: true, version: 3 });
   mocks.appeal.mockResolvedValue({ ok: true });
+  mocks.resolveReview.mockResolvedValue({ ok: true });
+  mocks.resolvePending = false;
+  mocks.resolveOnSuccess = undefined;
   mocks.refresh.mockResolvedValue(undefined);
+  mocks.invalidateLegacyReviews.mockResolvedValue(undefined);
+  mocks.invalidateNavQueueCounts.mockResolvedValue(undefined);
+  mocks.invalidateActivitySummary.mockResolvedValue(undefined);
+  mocks.invalidateWorkloads.mockResolvedValue(undefined);
   mocks.ready = true;
   mocks.accountId = "head";
   mocks.legacy.mockReturnValue({ data: [] });
@@ -868,4 +898,73 @@ it("reveals an unverified notification target and persists the reconciled reques
   expect(screen.queryByText("Unverified notification target")).toBeNull();
   expect(sessionStorage.getItem(key)).toBe(JSON.stringify("open"));
   view.unmount();
+});
+
+it("hides ReviewCard Approve/Deny triggers for read-only accounts, disables them while pending, and invalidates nav/activity caches (#1116, #1117)", async () => {
+  mocks.legacy.mockReturnValue({
+    data: [
+      {
+        id: "rev-1",
+        name: "Student Alpha",
+        kind: "SCHEDULE_CONFLICT",
+        state: "PENDING",
+        reason: "Cannot meet Tuesdays",
+        createdAt: new Date("2026-10-01T00:00:00Z"),
+        assignment: null,
+        subjectName: "Math",
+      },
+    ],
+  });
+
+  // 1. Read-only VIEWER sees the review card content but NO Approve/Deny triggers.
+  const viewerView = render(
+    <ReadOnlyProvider value={true}>
+      <StudentRequestBoard />
+    </ReadOnlyProvider>,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /^reviews / }));
+  expect(screen.getByText("Cannot meet Tuesdays")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "approve" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "deny" })).toBeNull();
+  viewerView.unmount();
+
+  // 2. Staff sees Approve/Deny disabled while resolve.isPending is true.
+  mocks.resolvePending = true;
+  render(
+    <ReadOnlyProvider value={false}>
+      <StudentRequestBoard />
+    </ReadOnlyProvider>,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /^reviews / }));
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "approve" }).disabled,
+  ).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "deny" }).disabled,
+  ).toBe(true);
+
+  // 3. Completing resolveReview invalidates navQueueCounts, activitySummary, legacyReviews, and workloads.
+  await act(async () => {
+    await mocks.resolveOnSuccess?.();
+  });
+  expect(mocks.invalidateLegacyReviews).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateActivitySummary).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateWorkloads).toHaveBeenCalled();
+
+  // 4. Refresh failure after resolveReview catches without rejecting and offers read-only Retry.
+  mocks.resolvePending = false;
+  mocks.invalidateNavQueueCounts.mockRejectedValueOnce(
+    new Error("Transient badge error"),
+  );
+  await act(async () => {
+    await mocks.resolveOnSuccess?.();
+  });
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "approve" }).disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mocks.invalidateNavQueueCounts).toHaveBeenCalledTimes(3);
 });

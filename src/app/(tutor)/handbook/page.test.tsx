@@ -55,3 +55,12 @@ it.each(["en", "zh"] as const)(
     expect(screen.getByText(state.policy.body)).toBeTruthy();
   },
 );
+
+it("gives the main landmark tabIndex=-1 so skip links move programmatic focus (#1119)", async () => {
+  state.locale = "en";
+  state.policy = null;
+  render(await HandbookPage());
+  const main = screen.getByRole("main");
+  expect(main.id).toBe("main-content");
+  expect(main.tabIndex).toBe(-1);
+});

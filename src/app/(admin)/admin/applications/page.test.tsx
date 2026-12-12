@@ -1152,3 +1152,30 @@ it("gates application deletion behind a warning review with deliberation pause a
   );
   vi.restoreAllMocks();
 });
+
+it.each(["en", "zh"] as const)(
+  "hides vote emojis from screen readers and exposes localized accept/reject labels in %s (#1119)",
+  (locale) => {
+    const catalog = locale === "zh" ? zh : en;
+    mocks.interview = true;
+    mocks.interviewPanel = ["chair", "second"];
+    mocks.interviewVotes = [true, false];
+    render(content(false, locale));
+    fireEvent.click(screen.getByRole("button", { name: /Candidate One/ }));
+    const heading = screen.getByText(
+      catalog.admin.applications.votesDecisionHeading,
+    );
+    const items = within(heading.parentElement!).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+
+    const acceptEmoji = items[0]!.querySelector('[aria-hidden="true"]');
+    const acceptSr = items[0]!.querySelector(".sr-only");
+    expect(acceptEmoji?.textContent).toBe("👍");
+    expect(acceptSr?.textContent).toBe(catalog.admin.applications.accept);
+
+    const rejectEmoji = items[1]!.querySelector('[aria-hidden="true"]');
+    const rejectSr = items[1]!.querySelector(".sr-only");
+    expect(rejectEmoji?.textContent).toBe("👎");
+    expect(rejectSr?.textContent).toBe(catalog.admin.applications.reject);
+  },
+);

@@ -283,32 +283,35 @@ export default function ActivityPage() {
       />
     );
   const hasAnyData = ownedQueries.some((q) => q.data !== undefined);
+  const retryFailedQueries = () => {
+    const failed = ownedQueries.filter((q) => q.error != null);
+    for (const q of failed.length > 0 ? failed : ownedQueries) void q.refetch();
+  };
   return (
     <div className="space-y-6">
       <div>
         <h1 className="page-title">{section}</h1>
         <p className="muted mt-1">{t("admin.activity.subtitle")}</p>
-        {dataIncomplete && (
-          <p
-            className="card warning-surface mt-3 px-4 py-3 text-sm text-amber-900"
-            role="alert"
-          >
-            {t("admin.activity.hero.incompleteData")}
-          </p>
-        )}
       </div>
 
       <QueryFeedback
         hasData={hasAnyData}
         loading={loading}
-        error={dataIncomplete && !hasAnyData}
+        error={dataIncomplete}
         retrying={ownedQueries.some((q) => q.isFetching)}
         loadingTitle={t("managementRecovery.loading", { section })}
-        errorTitle={t("managementRecovery.loadFailed", { section })}
+        errorTitle={
+          hasAnyData
+            ? t("admin.activity.hero.incompleteData")
+            : t("managementRecovery.loadFailed", { section })
+        }
+        errorDetail={
+          !hasAnyData ? (
+            <p>{t("admin.activity.hero.incompleteData")}</p>
+          ) : undefined
+        }
         retryLabel={t("managementRecovery.retry", { section })}
-        onRetry={() => {
-          for (const q of ownedQueries) void q.refetch();
-        }}
+        onRetry={retryFailedQueries}
       />
 
       {/* An explicit minmax(0, 1fr) mobile column keeps enlarged chart labels

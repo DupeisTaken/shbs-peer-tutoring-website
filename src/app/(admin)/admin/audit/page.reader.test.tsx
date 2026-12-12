@@ -48,7 +48,12 @@ vi.mock("~/app/_components/audit-filters", async (importOriginal) => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ admin: { auditLog: { invalidate: vi.fn() } } }),
+    useUtils: () => ({
+      admin: {
+        auditLog: { invalidate: vi.fn() },
+        auditLogPage: { invalidate: vi.fn() },
+      },
+    }),
     admin: {
       auditFilterOptions: {
         useQuery: () => ({
@@ -57,17 +62,20 @@ vi.mock("~/trpc/react", () => ({
           isFetching: false,
         }),
       },
-      auditLog: {
+      auditLogPage: {
         useQuery: () => ({
           isSuccess: true,
           isFetching: false,
-          data: [
-            {
-              id: "event-1",
-              ...mocks.entry,
-              undone: false,
-            },
-          ],
+          data: {
+            entries: [
+              {
+                id: "event-1",
+                ...mocks.entry,
+                undone: false,
+              },
+            ],
+            hasMore: false,
+          },
         }),
       },
       auditLogDetail: {

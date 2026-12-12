@@ -53,6 +53,11 @@ const mock = vi.hoisted(() => ({
   mutate: vi.fn(),
   refetch: vi.fn(),
   invalidate: vi.fn(),
+  invalidateNavQueueCounts: vi.fn(),
+  invalidateActivitySummary: vi.fn(),
+  invalidateAdjustments: vi.fn(),
+  invalidatePeriodSummary: vi.fn(),
+  invalidateSessions: vi.fn(),
   queryFn: undefined as
     undefined | ((input: { state: string }) => Promise<unknown[]>),
   success: undefined as
@@ -73,7 +78,14 @@ vi.mock("@trpc/react-query", () => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      admin: { sessionFlags: { invalidate: mock.invalidate } },
+      admin: {
+        sessionFlags: { invalidate: mock.invalidate },
+        navQueueCounts: { invalidate: mock.invalidateNavQueueCounts },
+        activitySummary: { invalidate: mock.invalidateActivitySummary },
+        adjustments: { invalidate: mock.invalidateAdjustments },
+        periodSummary: { invalidate: mock.invalidatePeriodSummary },
+        sessions: { invalidate: mock.invalidateSessions },
+      },
     }),
     admin: {
       sessionFlags: {
@@ -513,4 +525,27 @@ it("renders attendance submission-warning flags with their warning summary inste
     ),
   ).toBeTruthy();
   expect(screen.queryByText(/Crew saw -1/)).toBeNull();
+});
+
+it("invalidates navQueueCounts, activitySummary, adjustments, periodSummary, and sessions after decideSessionFlag (#1117)", async () => {
+  for (const spy of [
+    mock.invalidate,
+    mock.invalidateNavQueueCounts,
+    mock.invalidateActivitySummary,
+    mock.invalidateAdjustments,
+    mock.invalidatePeriodSummary,
+    mock.invalidateSessions,
+  ]) {
+    spy.mockReset().mockResolvedValue(undefined);
+  }
+  show();
+  await act(async () => {
+    await mock.success?.({}, { flagId: "flag" });
+  });
+  expect(mock.invalidate).toHaveBeenCalledTimes(1);
+  expect(mock.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(mock.invalidateActivitySummary).toHaveBeenCalledTimes(1);
+  expect(mock.invalidateAdjustments).toHaveBeenCalledTimes(1);
+  expect(mock.invalidatePeriodSummary).toHaveBeenCalledTimes(1);
+  expect(mock.invalidateSessions).toHaveBeenCalledTimes(1);
 });

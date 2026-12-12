@@ -34,8 +34,27 @@ const mocks = vi.hoisted(() => ({
   invalidateNavCounts: vi.fn(),
   invalidateActivity: vi.fn(),
   invalidateAuditLog: vi.fn(),
+  invalidateAuditLogPage: vi.fn(),
   invalidateNotifications: vi.fn(),
   invalidateRooms: vi.fn(),
+  invalidatePairings: vi.fn(),
+  invalidateMyPairings: vi.fn(),
+  invalidateStudentMe: vi.fn(),
+  invalidateSessions: vi.fn(),
+  invalidateCorrections: vi.fn(),
+  invalidateSessionFlags: vi.fn(),
+  invalidateProgram: vi.fn(),
+  invalidateRefreshSchedule: vi.fn(),
+  invalidateStudentCalendar: vi.fn(),
+  invalidateSchoolHours: vi.fn(),
+  invalidateI18n: vi.fn(),
+  invalidateMessaging: vi.fn(),
+  invalidateHistoricalAcademics: vi.fn(),
+  invalidateAppeals: vi.fn(),
+  invalidateTutees: vi.fn(),
+  invalidateHome: vi.fn(),
+  invalidateLocalization: vi.fn(),
+  invalidateTranslationReview: vi.fn(),
   decideResult: undefined as { id?: string; emailSent?: boolean } | undefined,
   reconcileNotices: vi.fn(),
 }));
@@ -97,16 +116,39 @@ vi.mock("~/trpc/react", () => ({
       },
     },
     useUtils: () => ({
-      tutor: { myInterviews: { invalidate: mocks.invalidateInterviews } },
+      tutor: {
+        myInterviews: { invalidate: mocks.invalidateInterviews },
+        myPairings: { invalidate: mocks.invalidateMyPairings },
+      },
+      student: {
+        me: { invalidate: mocks.invalidateStudentMe },
+        calendar: { invalidate: mocks.invalidateStudentCalendar },
+      },
       interviewManagement: { options: { invalidate: mocks.invalidateOptions } },
       notification: { invalidate: mocks.invalidateNotifications },
+      corrections: { invalidate: mocks.invalidateCorrections },
+      program: { invalidate: mocks.invalidateProgram },
+      schoolHours: { invalidate: mocks.invalidateSchoolHours },
+      i18n: { invalidate: mocks.invalidateI18n },
+      messaging: { invalidate: mocks.invalidateMessaging },
+      historicalAcademics: { invalidate: mocks.invalidateHistoricalAcademics },
+      home: { invalidate: mocks.invalidateHome },
+      localization: { invalidate: mocks.invalidateLocalization },
+      translationReview: { invalidate: mocks.invalidateTranslationReview },
       admin: {
         tutorApplications: { invalidate: mocks.invalidateApplications },
         registrationCodes: { invalidate: mocks.invalidateCodes },
         navQueueCounts: { invalidate: mocks.invalidateNavCounts },
         activitySummary: { invalidate: mocks.invalidateActivity },
         auditLog: { invalidate: mocks.invalidateAuditLog },
+        auditLogPage: { invalidate: mocks.invalidateAuditLogPage },
         rooms: { invalidate: mocks.invalidateRooms },
+        pairings: { invalidate: mocks.invalidatePairings },
+        sessions: { invalidate: mocks.invalidateSessions },
+        sessionFlags: { invalidate: mocks.invalidateSessionFlags },
+        refreshSchedule: { invalidate: mocks.invalidateRefreshSchedule },
+        appeals: { invalidate: mocks.invalidateAppeals },
+        tutees: { invalidate: mocks.invalidateTutees },
       },
     }),
     approval: {
@@ -207,8 +249,27 @@ beforeEach(() => {
     mocks.invalidateNavCounts,
     mocks.invalidateActivity,
     mocks.invalidateAuditLog,
+    mocks.invalidateAuditLogPage,
     mocks.invalidateNotifications,
     mocks.invalidateRooms,
+    mocks.invalidatePairings,
+    mocks.invalidateMyPairings,
+    mocks.invalidateStudentMe,
+    mocks.invalidateSessions,
+    mocks.invalidateCorrections,
+    mocks.invalidateSessionFlags,
+    mocks.invalidateProgram,
+    mocks.invalidateRefreshSchedule,
+    mocks.invalidateStudentCalendar,
+    mocks.invalidateSchoolHours,
+    mocks.invalidateI18n,
+    mocks.invalidateMessaging,
+    mocks.invalidateHistoricalAcademics,
+    mocks.invalidateAppeals,
+    mocks.invalidateTutees,
+    mocks.invalidateHome,
+    mocks.invalidateLocalization,
+    mocks.invalidateTranslationReview,
   ])
     invalidate.mockResolvedValue(undefined);
   queue();
@@ -1143,4 +1204,93 @@ it("retains the emailSent === false receipt notice after the decided card unmoun
   queue([], true, 0);
   rendered.rerender(view(true));
   expect(screen.getByText(en.approvals.emailRetry)).toBeTruthy();
+});
+
+it.each([
+  ["admin.createPairing", ["invalidatePairings", "invalidateMyPairings", "invalidateStudentMe"]],
+  ["corrections.correctAttendance", ["invalidateSessions", "invalidateCorrections"]],
+  ["corrections.correctPatrol", ["invalidateCorrections", "invalidateSessionFlags"]],
+  ["admin.decideSessionFlag", ["invalidateSessionFlags", "invalidateSessions"]],
+  ["admin.issueRegistrationCode", ["invalidateCodes"]],
+  ["student.setCalendarDay", ["invalidateStudentCalendar", "invalidateStudentMe"]],
+  ["program.setCalendarDay", ["invalidateProgram"]],
+  ["schoolHours.save", ["invalidateSchoolHours"]],
+  ["program.setFeaturePending", ["invalidateProgram"]],
+  ["admin.scheduleRefresh", ["invalidateRefreshSchedule"]],
+  ["i18n.setLanguageEnabled", ["invalidateI18n", "invalidateLocalization"]],
+  ["messaging.setPermission", ["invalidateMessaging"]],
+  ["messaging.moderate", ["invalidateMessaging"]],
+  ["historicalAcademics.correctBatch", ["invalidateHistoricalAcademics"]],
+  ["admin.decideAppeal", ["invalidateAppeals"]],
+  ["studentWorkflow.resolveSignupAppeal", ["invalidateTutees", "invalidateStudentMe"]],
+  ["home.setContent", ["invalidateHome"]],
+  ["home.createNews", ["invalidateHome"]],
+  ["home.createSection", ["invalidateHome"]],
+  ["home.createPage", ["invalidateHome"]],
+  ["localization.setString", ["invalidateLocalization", "invalidateTranslationReview"]],
+  ["translationReview.decide", ["invalidateTranslationReview", "invalidateLocalization", "invalidateHome"]],
+] as const)(
+  "invalidates auditLogPage and domain caches for %s (#1088)",
+  async (operation, expectedSpies) => {
+    queue(
+      [
+        {
+          ...row(),
+          operation,
+          canDecide: true,
+          payload: SuperJSON.serialize({ id: "rec-1" }),
+        },
+      ],
+      true,
+      1,
+      true,
+    );
+    render(view(true));
+    fireEvent.change(
+      screen.getByLabelText(en.approvals.review.noteRequired),
+      { target: { value: "Verified approval change" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+    const confirm = screen.queryByRole("button", {
+      name: "Confirm consequences",
+    });
+    if (confirm) fireEvent.click(confirm);
+    const qualConfirm = screen.queryByRole("button", {
+      name: "Confirm qualifications",
+    });
+    if (qualConfirm) fireEvent.click(qualConfirm);
+    await waitFor(() =>
+      expect(mocks.invalidateAuditLogPage).toHaveBeenCalledTimes(1),
+    );
+    for (const spyName of expectedSpies) {
+      expect(mocks[spyName]).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+
+it("recovers from a failed post-decision cache refresh with a read-only Retry button", async () => {
+  mocks.invalidateNavCounts.mockRejectedValueOnce(
+    new Error("Transient nav badge failure"),
+  );
+  queue([row()], true);
+  render(view(true));
+  fireEvent.change(screen.getByLabelText(en.approvals.review.noteRequired), {
+    target: { value: "Approved room update" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      en.managementRecovery.refreshFailed.replace(
+        "{section}",
+        en.approvals.title,
+      ),
+    ),
+  );
+  const retryButton = screen.getByRole("button", {
+    name: en.managementRecovery.retry.replace("{section}", en.approvals.title),
+  });
+  fireEvent.click(retryButton);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mocks.decide).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateNavCounts).toHaveBeenCalledTimes(2);
 });

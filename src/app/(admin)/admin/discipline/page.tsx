@@ -25,6 +25,7 @@ import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import {
   SummaryTable,
@@ -151,7 +152,25 @@ function PendingCard({
           submitting.current = false;
         }
       },
-      refresh: () => invalidateAndReport(utils.admin.disciplinaryCards),
+      refresh: () =>
+        settleRefreshes([
+          () => invalidateAndReport(utils.admin.disciplinaryCards),
+          ...(utils.admin.tutees
+            ? [() => invalidateAndReport(utils.admin.tutees)]
+            : []),
+          ...(utils.admin.tuteeStats
+            ? [() => invalidateAndReport(utils.admin.tuteeStats)]
+            : []),
+          ...(utils.admin.tuteeRemovalRequests
+            ? [() => invalidateAndReport(utils.admin.tuteeRemovalRequests)]
+            : []),
+          ...(utils.admin.navQueueCounts
+            ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+            : []),
+          ...(utils.admin.activitySummary
+            ? [() => invalidateAndReport(utils.admin.activitySummary)]
+            : []),
+        ]),
       approvalId: queuedApprovalId,
     });
   };

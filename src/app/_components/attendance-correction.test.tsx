@@ -12,6 +12,7 @@ vi.mock("~/trpc/react", () => ({
       admin: {
         sessions: { invalidate: vi.fn() },
         auditLog: { invalidate: vi.fn() },
+        auditLogPage: { invalidate: vi.fn() },
       },
       corrections: { attendance: { invalidate: vi.fn() } },
     }),
