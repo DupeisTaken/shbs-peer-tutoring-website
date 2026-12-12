@@ -28,7 +28,10 @@ import {
   notificationInstant,
 } from "~/lib/notification-facts";
 import { notificationInAppEvent } from "~/lib/notification-details";
-import { isInterviewChairRole } from "~/lib/interview-chair";
+import {
+  isInterviewChairRole,
+  isInterviewRejectionProposalChairRole,
+} from "~/lib/interview-chair";
 import {
   meetingPeriodInput,
   meetingPeriodContext,
@@ -2222,15 +2225,21 @@ export const tutorRouter = createTRPCRouter({
             tutorId: true,
             suspendedAt: true,
             mergedIntoId: true,
+            recoveryVoidedAt: true,
             tutorAccessRevoked: true,
           },
         });
+        const queuedRejectionProposal = Boolean(reviewId && !input.accept);
+        const chairRoleEligible = queuedRejectionProposal
+          ? isInterviewRejectionProposalChairRole(currentChair?.role)
+          : isInterviewChairRole(currentChair?.role);
         if (
           !chairTutorId ||
           currentChair?.tutorId !== chairTutorId ||
-          !isInterviewChairRole(currentChair?.role) ||
+          !chairRoleEligible ||
           currentChair.suspendedAt ||
           currentChair.mergedIntoId ||
+          currentChair.recoveryVoidedAt ||
           currentChair.tutorAccessRevoked ||
           !(await tx.tutor.count({
             where: { id: chairTutorId, status: "ACTIVE" },
@@ -2245,6 +2254,7 @@ export const tutorRouter = createTRPCRouter({
           input.applicationId,
           input.accept,
           chairTutorId,
+          queuedRejectionProposal ? { chairEligibility: "recorded" } : undefined,
         );
         const assignment = await tx.interviewAssignment.findUnique({
           where: {

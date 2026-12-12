@@ -26,7 +26,10 @@ import { approvalPresentation } from "~/lib/approval-presentation";
 import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
 import { requesterLabels } from "~/lib/requester-labels";
 import { reviewInstant, reviewInstantValue } from "~/lib/review-instant";
-import { isInterviewChairRole } from "~/lib/interview-chair";
+import {
+  isInterviewChairRole,
+  isInterviewRejectionProposalChairRole,
+} from "~/lib/interview-chair";
 import { isOpenInterview, orderInterviews } from "~/lib/interview-order";
 import {
   validateInterviewDecision,
@@ -1513,18 +1516,80 @@ describe("Cluster 3: Interviews, chair eligibility, ordering & panel/decision va
 // 4. Qualifications, course catalogue ordering, inheritance & assignment overrides
 // ============================================================================
 describe("Cluster 4: Qualifications, course catalogue ordering, inheritance & assignment overrides (8561a93ce, 84187e537, cfebb89eb, 9205c8fe2, 2dca03a12)", () => {
-  it("enforces isAssignableTutor and order-preserving disjoint partition in groupAssignmentTutors", () => {
+  it("enforces isAssignableTutor across all account restriction states and order-preserving disjoint partition in groupAssignmentTutors (#1135)", () => {
     fc.assert(
       fc.property(
         fc.constantFrom("ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"),
-        fc.option(fc.boolean(), { nil: null }),
-        (status, revoked) => {
-          const tutor = {
-            status,
-            user: revoked === null ? null : { tutorAccessRevoked: revoked },
-          };
-          expect(isAssignableTutor(tutor)).toBe(
-            status === "ACTIVE" && revoked !== true,
+        fc.option(
+          fc.record({
+            role: fc.constantFrom("HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW", "VIEWER"),
+            tutorAccessRevoked: fc.boolean(),
+            suspendedAt: fc.option(
+              fc.constantFrom(new Date("2026-09-01T00:00:00Z"), "2026-09-01T00:00:00Z"),
+              { nil: null },
+            ),
+            mergedIntoId: fc.option(safeIdArb(1, 10), { nil: null }),
+            recoveryVoidedAt: fc.option(
+              fc.constantFrom(new Date("2026-09-02T00:00:00Z"), "2026-09-02T00:00:00Z"),
+              { nil: null },
+            ),
+            schoolDeparture: fc.option(
+              fc.record({
+                reason: fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), { nil: null }),
+              }),
+              { nil: null },
+            ),
+          }),
+          { nil: null },
+        ),
+        (status, user) => {
+          const tutor = { status, user };
+          const expected =
+            status === "ACTIVE" &&
+            (user === null ||
+              (!user.tutorAccessRevoked &&
+                user.role !== "VIEWER" &&
+                !user.suspendedAt &&
+                !user.mergedIntoId &&
+                !user.recoveryVoidedAt &&
+                !user.schoolDeparture?.reason));
+          expect(isAssignableTutor(tutor)).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // #1112: tutor.decideInterview admits non-Admin/Head chairs in requesterRoles
+    // ONLY when accept === false explicitly; acceptance & omitted/non-boolean fail closed.
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constant(true),
+          fc.constant(false),
+          fc.constant(undefined),
+          fc.constant(null),
+          fc.constant("false"),
+        ),
+        fc.constantFrom("HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW", "VIEWER"),
+        (accept, role) => {
+          const authority = classifyApproval(
+            "tutor.decideInterview",
+            accept === undefined ? {} : { accept },
+          );
+          expect(authority?.directRoles).toEqual(["ADMIN", "HEAD"]);
+          expect(authority?.reviewerRoles).toEqual(["ADMIN", "HEAD"]);
+          if (accept === false) {
+            expect(authority?.requesterRoles).toEqual([
+              "TUTOR",
+              "COORDINATOR",
+              "ADMIN",
+              "HEAD",
+            ]);
+          } else {
+            expect(authority?.requesterRoles).toEqual(["ADMIN", "HEAD"]);
+          }
+          expect(isInterviewRejectionProposalChairRole(role)).toBe(
+            isInterviewChairRole(role) || role === "COORDINATOR" || role === "TUTOR",
           );
         },
       ),

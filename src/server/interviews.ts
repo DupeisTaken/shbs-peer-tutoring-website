@@ -2,17 +2,23 @@ import { lockCatalogue } from "~/server/qualifications";
 import { assertRequestProcessable } from "~/server/request-invalidity";
 import { TRPCError } from "@trpc/server";
 import type { TransactionDb } from "~/server/transactions";
-import { isInterviewChairRole } from "~/lib/interview-chair";
+import {
+  isInterviewChairRole,
+  isInterviewRejectionProposalChairRole,
+} from "~/lib/interview-chair";
 
 /** New panels, decisions and first completion require an Admin/Head chair.
- * A recorded completion may retain its historical chair for hour corrections;
- * every other panel and qualification requirement remains current. */
+ * A recorded completion may retain its historical chair for hour corrections,
+ * and queued rejection proposals may retain a recorded Tutor/Coordinator chair
+ * for Admin/Head review; every other panel and qualification requirement remains current. */
 export async function validatePanel(
   tx: TransactionDb,
   applicationId: string,
   tutorIds: string[],
   chairId: string,
-  options: { chairEligibility?: "current" | "recorded" } = {},
+  options: {
+    chairEligibility?: "current" | "recorded" | "rejectionProposal";
+  } = {},
 ) {
   if (new Set(tutorIds).size < 3)
     throw new TRPCError({
@@ -28,6 +34,7 @@ export async function validatePanel(
           suspendedAt: true,
           tutorAccessRevoked: true,
           mergedIntoId: true,
+          recoveryVoidedAt: true,
         },
       },
     },
@@ -39,7 +46,8 @@ export async function validatePanel(
         !t.user ||
         Boolean(t.user.suspendedAt) ||
         t.user.tutorAccessRevoked ||
-        Boolean(t.user.mergedIntoId),
+        Boolean(t.user.mergedIntoId) ||
+        Boolean(t.user.recoveryVoidedAt),
     )
   )
     throw new TRPCError({
@@ -47,11 +55,13 @@ export async function validatePanel(
       message: "Every panelist needs an active tutor account.",
     });
   const chair = tutors.find((t) => t.id === chairId);
-  if (
-    !chair ||
-    (options.chairEligibility !== "recorded" &&
-      !isInterviewChairRole(chair.user?.role))
-  )
+  const chairEligible =
+    options.chairEligibility === "recorded"
+      ? true
+      : options.chairEligibility === "rejectionProposal"
+        ? isInterviewRejectionProposalChairRole(chair?.user?.role)
+        : isInterviewChairRole(chair?.user?.role);
+  if (!chair || !chairEligible)
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Select an Admin or Head panelist as chair.",
@@ -82,6 +92,7 @@ export async function validateInterviewDecision(
   applicationId: string,
   accept: boolean,
   actorTutorId: string | null,
+  options: { chairEligibility?: "current" | "recorded" } = {},
 ) {
   assertRequestProcessable(
     await tx.tutorApplication.findUniqueOrThrow({
@@ -98,11 +109,16 @@ export async function validateInterviewDecision(
       code: "BAD_REQUEST",
       message: "Assign a valid interview panel first.",
     });
+  const chairEligibility =
+    !accept && options.chairEligibility === "recorded"
+      ? "rejectionProposal"
+      : "current";
   await validatePanel(
     tx,
     applicationId,
     panel.map((p) => p.tutorId),
     chair.tutorId,
+    { chairEligibility },
   );
   const votes = await tx.interviewVote.findMany({
     where: { applicationId, tutorId: { in: panel.map((p) => p.tutorId) } },

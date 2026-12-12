@@ -45,6 +45,11 @@ import {
 } from "~/server/email/notification-policy";
 import { requestNoticeEmailCopy } from "~/server/email/request-notice-copy";
 import {
+  assertRequestNoticeManager,
+  requestNoticeLocale,
+} from "~/server/email/request-notice";
+import type { DomainDb, TransactionDb } from "~/server/transactions";
+import {
   historyInvitationScope,
   invitationPurpose,
 } from "~/server/email/required-notice-details";
@@ -2106,6 +2111,79 @@ describe("Cluster 10: Bounded outbox storage retention safety invariants", () =>
           const safe = isRetentionPolicySafe(policy);
           expect(safe).toBe(
             optionalDays > UNSUBSCRIBE_TTL_DAYS && authHours >= 24,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("assertRequestNoticeManager and requestNoticeLocale reject recovery-voided/merged accounts (#1092)", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW", "VIEWER"),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom<EmailLocale>("en", "zh"),
+        fc.constantFrom<EmailLocale>("en", "zh"),
+        async (role, suspended, merged, voided, userLocale, fallbackLocale) => {
+          const ops: string[] = [];
+          const tx = {
+            $queryRaw: async (strings: TemplateStringsArray) => {
+              const sql = strings.join("?");
+              ops.push(sql.includes("FOR SHARE") ? "FOR_SHARE" : "LOCK");
+              return [];
+            },
+            $executeRaw: async () => {
+              ops.push("LOCK");
+              return 0;
+            },
+            user: {
+              findUnique: async () => {
+                ops.push("READ_USER");
+                return {
+                  role,
+                  email: "u@example.test",
+                  emailLocale: userLocale,
+                  suspendedAt: suspended ? new Date("2026-09-01T00:00:00Z") : null,
+                  mergedIntoId: merged ? "survivor" : null,
+                  recoveryVoidedAt: voided ? new Date("2026-09-02T00:00:00Z") : null,
+                };
+              },
+              findFirst: async () => null,
+            },
+            accountEmail: { findUnique: async () => null },
+            tutorApplication: { findUnique: async () => ({ emailLocale: fallbackLocale }) },
+            registrationCode: { findFirst: async () => ({ usedByUserId: "u1" }) },
+          };
+          const allowed =
+            (role === "ADMIN" || role === "HEAD") &&
+            !suspended &&
+            !merged &&
+            !voided;
+          if (allowed) {
+            await expect(
+              assertRequestNoticeManager(tx as unknown as TransactionDb, "u1"),
+            ).resolves.toBeUndefined();
+          } else {
+            await expect(
+              assertRequestNoticeManager(tx as unknown as TransactionDb, "u1"),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+          }
+          expect(ops.indexOf("FOR_SHARE")).toBeGreaterThanOrEqual(0);
+          expect(ops.indexOf("FOR_SHARE")).toBeLessThan(ops.indexOf("READ_USER"));
+
+          const resolvedLocale = await requestNoticeLocale(
+            tx as unknown as DomainDb,
+            {
+              requestKind: "application",
+              requestId: "app-1",
+              recipient: "u@example.test",
+            },
+          );
+          expect(resolvedLocale).toBe(
+            !merged && !voided ? userLocale : fallbackLocale,
           );
         },
       ),
