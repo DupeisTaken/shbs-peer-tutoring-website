@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { getQueryKey } from "@trpc/react-query";
 import { useQueryClient } from "@tanstack/react-query";
@@ -20,6 +20,7 @@ import { MonthlyHoursCounts } from "./monthly-hours-snapshot";
 import { useActionReview } from "./ui/action-review";
 import { Button } from "./ui/button";
 import { DisclosureSection } from "./ui/disclosure-section";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import {
@@ -56,9 +57,24 @@ export function SchoolHoursPanel() {
 function SchoolHoursController() {
   const t = useTranslations("schoolHours");
   const approvalText = useTranslations("approvals");
+  const validation = useTranslations("formValidation");
+  const timeZoneText = useTranslations("programTimeZone");
   const format = useFormatter();
+  const fieldId = useId();
   const client = useQueryClient();
   const review = useActionReview();
+  const {
+    formRef: settingsFormRef,
+    attempted: settingsAttempted,
+    markAttempted: markSettingsAttempted,
+    resetValidation: resetSettingsValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: issueRef,
+    attempted: issueAttempted,
+    markAttempted: markIssueAttempted,
+    resetValidation: resetIssueValidation,
+  } = useFormValidation<HTMLDivElement>();
   const [editingRecipient, setEditingRecipient] = useState(false);
   const [open, setOpen] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -68,7 +84,6 @@ function SchoolHoursController() {
   const [requested, setRequested] = useState("");
   const [reason, setReason] = useState("");
   const [overrideMonth, setOverrideMonth] = useState("");
-  const [formError, setFormError] = useState(false);
   const settings = api.schoolHours.settings.useQuery(undefined, {
     enabled: !denied,
   });
@@ -105,6 +120,8 @@ function SchoolHoursController() {
     setDraft(null);
     setRequested("");
     setReason("");
+    resetSettingsValidation();
+    resetIssueValidation();
   }
   const { revoke } = review;
   useEffect(() => {
@@ -160,7 +177,7 @@ function SchoolHoursController() {
   const update = (patch: Partial<Draft>) => {
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
     setRequested("");
-    setFormError(false);
+    resetIssueValidation();
   };
   async function reloadBaseline() {
     const result = await baseline.refetch();
@@ -185,64 +202,87 @@ function SchoolHoursController() {
     if (acceptConfig) {
       setDraft(draftFrom(fresh.data.config));
       setEditingRecipient(false);
+      resetSettingsValidation();
     }
     setRequested("");
+    resetIssueValidation();
     return basis.data;
   }
-  function saveDraft() {
-    if (!data?.canEdit || !draft || blocked || stale || editingRecipient)
-      return;
+  const trimmedZone = draft?.timeZone.trim() ?? "";
+  const zoneBad = !!draft && (!trimmedZone || !isProgramTimeZone(trimmedZone));
+  const recipientsBad = !!draft && draft.enabled && !draft.recipients.length;
+  const isOverrideInvalid = (key: string, value: string) => {
+    if (value.length < 7 || value.slice(0, 7) !== key) return true;
+    if (zoneBad) return false;
     try {
-      if (!isProgramTimeZone(draft.timeZone))
-        throw new Error("Invalid time zone");
-      const input = {
-        enabled: draft.enabled,
-        recipientEmails: draft.recipients.map(({ email }) => email),
-        recipientLabels: Object.fromEntries(
-          draft.recipients
-            .filter(({ label }) => label)
-            .map(({ email, label }) => [email, label]),
-        ),
-        timeZone: draft.timeZone,
-        includeStatistics: draft.includeStatistics,
-        dateOverrides: Object.fromEntries(
-          Object.entries(draft.dateOverrides).map(([key, value]) => {
-            if (value.slice(0, 7) !== key)
-              throw new Error("Override must stay within its month");
-            parseProgramDateTime(value, draft.timeZone);
-            return [key, value];
-          }),
-        ),
-        expectedVersion: draft.version,
-      };
-      review.open({
-        key: `school-settings:${draft.version}`,
-        title: t(data.canApply ? "save" : "requestSave"),
-        description: t("saveHelp"),
-        confirmLabel: t(data.canApply ? "save" : "requestSave"),
-        confirmVariant: "primary",
-        approvalId: queuedApprovalId,
-        details: (
-          <ul className="space-y-2">
-            {draft.recipients.map(({ email, label }) => (
-              <li key={email} className="flex flex-wrap items-center gap-2">
-                <span className="break-all">{email}</span>
-                {label && (
-                  <span className="bg-accent-100 text-accent-800 rounded-full px-2 py-1 text-xs [overflow-wrap:anywhere]">
-                    {label}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        ),
-        commit: () => save.mutateAsync(input),
-        refresh: () => refresh(true),
-        renderError: () => t("writeFailed"),
-      });
+      parseProgramDateTime(value, trimmedZone);
+      return false;
     } catch {
-      setFormError(true);
+      return true;
     }
+  };
+  const hasInvalidOverride =
+    !!draft &&
+    Object.entries(draft.dateOverrides).some(([key, value]) =>
+      isOverrideInvalid(key, value),
+    );
+  const recipientsInvalid = settingsAttempted && recipientsBad;
+  const zoneInvalid = settingsAttempted && zoneBad;
+  const reasonInvalid =
+    issueAttempted && !!snapshot && snapshot.revision > 1 && !reason.trim();
+  function saveDraft() {
+    if (
+      !data?.canEdit ||
+      !draft ||
+      blocked ||
+      stale ||
+      editingRecipient ||
+      !dirty
+    )
+      return;
+    if (recipientsBad || zoneBad || hasInvalidOverride) {
+      markSettingsAttempted();
+      return;
+    }
+    resetSettingsValidation();
+    const input = {
+      enabled: draft.enabled,
+      recipientEmails: draft.recipients.map(({ email }) => email),
+      recipientLabels: Object.fromEntries(
+        draft.recipients
+          .filter(({ label }) => label)
+          .map(({ email, label }) => [email, label]),
+      ),
+      timeZone: trimmedZone,
+      includeStatistics: draft.includeStatistics,
+      dateOverrides: { ...draft.dateOverrides },
+      expectedVersion: draft.version,
+    };
+    review.open({
+      key: `school-settings:${draft.version}`,
+      title: t(data.canApply ? "save" : "requestSave"),
+      description: t("saveHelp"),
+      confirmLabel: t(data.canApply ? "save" : "requestSave"),
+      confirmVariant: "primary",
+      approvalId: queuedApprovalId,
+      details: (
+        <ul className="space-y-2">
+          {draft.recipients.map(({ email, label }) => (
+            <li key={email} className="flex flex-wrap items-center gap-2">
+              <span className="break-all">{email}</span>
+              {label && (
+                <span className="bg-accent-100 text-accent-800 rounded-full px-2 py-1 text-xs [overflow-wrap:anywhere]">
+                  {label}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ),
+      commit: () => save.mutateAsync(input),
+      refresh: () => refresh(true),
+      renderError: () => t("writeFailed"),
+    });
   }
   function issue() {
     if (
@@ -252,10 +292,14 @@ function SchoolHoursController() {
       blocked ||
       snapshot.blockers.length ||
       preview.error ||
-      preview.isFetching ||
-      (snapshot.revision > 1 && !reason.trim())
+      preview.isFetching
     )
       return;
+    if (snapshot.revision > 1 && !reason.trim()) {
+      markIssueAttempted();
+      return;
+    }
+    resetIssueValidation();
     const input = {
       month: snapshot.month,
       expectedVersion: snapshot.configVersion,
@@ -369,6 +413,8 @@ function SchoolHoursController() {
                 </DisclosureSection>
               )}
               <form
+                ref={settingsFormRef}
+                noValidate
                 className="space-y-3 border-t border-slate-200 pt-4"
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -415,28 +461,62 @@ function SchoolHoursController() {
                       {t("activationHelp")}
                     </p>
                   )}
-                  <SchoolHoursRecipients
-                    key={draft.version}
-                    value={draft.recipients}
-                    onChange={(recipients) => update({ recipients })}
-                    onEditingChange={setEditingRecipient}
-                  />
+                  <div>
+                    <div
+                      role="group"
+                      aria-label={t("recipients")}
+                      data-invalid={recipientsInvalid ? "true" : undefined}
+                      aria-describedby={
+                        recipientsInvalid
+                          ? `${fieldId}-recipients-error`
+                          : undefined
+                      }
+                      className={
+                        recipientsInvalid
+                          ? "field-group-invalid rounded-lg"
+                          : undefined
+                      }
+                    >
+                      <SchoolHoursRecipients
+                        key={draft.version}
+                        value={draft.recipients}
+                        onChange={(recipients) => update({ recipients })}
+                        onEditingChange={setEditingRecipient}
+                      />
+                    </div>
+                    <FieldError id={`${fieldId}-recipients-error`}>
+                      {recipientsInvalid ? validation("selectRecipient") : null}
+                    </FieldError>
+                  </div>
                   {editingRecipient && (
                     <p className="text-sm text-slate-600">
                       {t("finishRecipient")}
                     </p>
                   )}
-                  <label className="block space-y-1 text-sm">
-                    <span className="block">{t("zone")}</span>
-                    <input
-                      className="input w-full"
-                      required
-                      value={draft.timeZone}
-                      onChange={(event) =>
-                        update({ timeZone: event.target.value })
-                      }
-                    />
-                  </label>
+                  <div>
+                    <label
+                      className="block space-y-1 text-sm"
+                      htmlFor={`${fieldId}-zone`}
+                    >
+                      <span className="block">{t("zone")}</span>
+                      <input
+                        id={`${fieldId}-zone`}
+                        className="input w-full"
+                        required
+                        aria-invalid={zoneInvalid || undefined}
+                        aria-describedby={
+                          zoneInvalid ? `${fieldId}-zone-error` : undefined
+                        }
+                        value={draft.timeZone}
+                        onChange={(event) =>
+                          update({ timeZone: event.target.value })
+                        }
+                      />
+                    </label>
+                    <FieldError id={`${fieldId}-zone-error`}>
+                      {zoneInvalid ? timeZoneText("invalid") : null}
+                    </FieldError>
+                  </div>
                   <p className="muted text-sm">{t("scheduleHelp")}</p>
                   <div className="flex flex-wrap items-end gap-3">
                     <label className="space-y-1 text-sm">
@@ -475,45 +555,61 @@ function SchoolHoursController() {
                   </div>
                   {Object.entries(draft.dateOverrides)
                     .sort(([a], [b]) => a.localeCompare(b))
-                    .map(([selected, value]) => (
-                      <div
-                        key={selected}
-                        className="flex flex-wrap items-end gap-3"
-                      >
-                        <label className="min-w-0 flex-1 space-y-1 text-sm">
-                          <span className="block">
-                            {t("overrideFor", { month: selected })}
-                          </span>
-                          <input
-                            type="datetime-local"
-                            className="input max-w-full"
-                            min={`${selected}-01T00:00`}
-                            max={`${selected}-${String(new Date(Date.UTC(Number(selected.slice(0, 4)), Number(selected.slice(5)), 0)).getUTCDate()).padStart(2, "0")}T23:59`}
-                            required
-                            value={value}
-                            onChange={(event) =>
-                              update({
-                                dateOverrides: {
-                                  ...draft.dateOverrides,
-                                  [selected]: event.target.value,
-                                },
-                              })
-                            }
-                          />
-                        </label>
-                        <Button
-                          size="compact"
-                          variant="ghost"
-                          onClick={() => {
-                            const next = { ...draft.dateOverrides };
-                            delete next[selected];
-                            update({ dateOverrides: next });
-                          }}
-                        >
-                          {t("removeOverride")}
-                        </Button>
-                      </div>
-                    ))}
+                    .map(([selected, value]) => {
+                      const overrideInvalid =
+                        settingsAttempted && isOverrideInvalid(selected, value);
+                      const overrideId = `${fieldId}-override-${selected}`;
+                      const overrideErrorId = `${overrideId}-error`;
+                      return (
+                        <div key={selected} className="space-y-1">
+                          <div className="flex flex-wrap items-end gap-3">
+                            <label
+                              className="min-w-0 flex-1 space-y-1 text-sm"
+                              htmlFor={overrideId}
+                            >
+                              <span className="block">
+                                {t("overrideFor", { month: selected })}
+                              </span>
+                              <input
+                                id={overrideId}
+                                type="datetime-local"
+                                className="input max-w-full"
+                                min={`${selected}-01T00:00`}
+                                max={`${selected}-${String(new Date(Date.UTC(Number(selected.slice(0, 4)), Number(selected.slice(5)), 0)).getUTCDate()).padStart(2, "0")}T23:59`}
+                                required
+                                aria-invalid={overrideInvalid || undefined}
+                                aria-describedby={
+                                  overrideInvalid ? overrideErrorId : undefined
+                                }
+                                value={value}
+                                onChange={(event) =>
+                                  update({
+                                    dateOverrides: {
+                                      ...draft.dateOverrides,
+                                      [selected]: event.target.value,
+                                    },
+                                  })
+                                }
+                              />
+                            </label>
+                            <Button
+                              size="compact"
+                              variant="ghost"
+                              onClick={() => {
+                                const next = { ...draft.dateOverrides };
+                                delete next[selected];
+                                update({ dateOverrides: next });
+                              }}
+                            >
+                              {t("removeOverride")}
+                            </Button>
+                          </div>
+                          <FieldError id={overrideErrorId}>
+                            {overrideInvalid ? t("invalidSchedule") : null}
+                          </FieldError>
+                        </div>
+                      );
+                    })}
                   <label className="flex min-h-11 items-center gap-3 text-sm">
                     <input
                       type="checkbox"
@@ -524,11 +620,6 @@ function SchoolHoursController() {
                     />
                     {t("includeStatistics")}
                   </label>
-                  {formError && (
-                    <p role="alert" className="text-sm text-red-700">
-                      {t("invalidSchedule")}
-                    </p>
-                  )}
                   {data.canEdit && (
                     <Button
                       type="submit"
@@ -537,7 +628,6 @@ function SchoolHoursController() {
                         !dirty ||
                         stale ||
                         editingRecipient ||
-                        (draft.enabled && !draft.recipients.length) ||
                         review.blocked(`school-settings:${draft.version}`)
                       }
                     >
@@ -558,6 +648,7 @@ function SchoolHoursController() {
                           if (result.isSuccess && result.data) {
                             setDraft(draftFrom(result.data.config));
                             setEditingRecipient(false);
+                            resetSettingsValidation();
                           }
                         })
                       }
@@ -587,6 +678,7 @@ function SchoolHoursController() {
                         setMonth(event.target.value);
                         setRequested("");
                         setReason("");
+                        resetIssueValidation();
                       }}
                     />
                   </label>
@@ -600,6 +692,7 @@ function SchoolHoursController() {
                       !data.serviceHoursEnabled
                     }
                     onClick={() => {
+                      resetIssueValidation();
                       setRequested(month);
                       if (requested === month) void preview.refetch();
                     }}
@@ -623,19 +716,34 @@ function SchoolHoursController() {
                   />
                 )}
                 {snapshot && (
-                  <>
+                  <div ref={issueRef} className="space-y-3">
                     <SchoolHoursPreview preview={snapshot} />
                     {snapshot.revision > 1 && (
-                      <label className="block space-y-1 text-sm">
-                        <span className="block">{t("revisionReason")}</span>
-                        <textarea
-                          className="input w-full"
-                          maxLength={1000}
-                          value={reason}
-                          disabled={review.busy}
-                          onChange={(event) => setReason(event.target.value)}
-                        />
-                      </label>
+                      <div>
+                        <label
+                          className="block space-y-1 text-sm"
+                          htmlFor={`${fieldId}-reason`}
+                        >
+                          <span className="block">{t("revisionReason")}</span>
+                          <textarea
+                            id={`${fieldId}-reason`}
+                            className="input w-full"
+                            maxLength={1000}
+                            aria-invalid={reasonInvalid || undefined}
+                            aria-describedby={
+                              reasonInvalid
+                                ? `${fieldId}-reason-error`
+                                : undefined
+                            }
+                            value={reason}
+                            disabled={review.busy}
+                            onChange={(event) => setReason(event.target.value)}
+                          />
+                        </label>
+                        <FieldError id={`${fieldId}-reason-error`}>
+                          {reasonInvalid ? validation("enterReason") : null}
+                        </FieldError>
+                      </div>
                     )}
                     {data.canGenerate && (
                       <Button
@@ -646,7 +754,6 @@ function SchoolHoursController() {
                           snapshot.blockers.length > 0 ||
                           !!preview.error ||
                           preview.isFetching ||
-                          (snapshot.revision > 1 && !reason.trim()) ||
                           review.blocked(
                             `school-issue:${snapshot.month}:${snapshot.contentHash}:${snapshot.revision}`,
                           )
@@ -656,7 +763,7 @@ function SchoolHoursController() {
                         {t(snapshot.revision > 1 ? "revise" : "issue")}
                       </Button>
                     )}
-                  </>
+                  </div>
                 )}
               </section>
               <section

@@ -21,6 +21,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { AcademicPanel } from "./academic-profile";
 import { InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { AcademicError } from "./academic-error";
 import {
   useProfilePolicy,
@@ -96,6 +97,7 @@ function TuteeProfileForm({
   // Keep explicit name drafts mounted while historical linking refreshes roster data.
   const historySection = useRef<HTMLDetailsElement>(null);
   const [historyLinked, setHistoryLinked] = useState(false);
+  const [dismissedSaveError, setDismissedSaveError] = useState<unknown>(null);
   const [names, setNames] = useState(() => nameDraft(row));
   const nameFields = useNameFieldPresentation();
   const [validationAttempted, setValidationAttempted] = useState(false);
@@ -314,6 +316,7 @@ function TuteeProfileForm({
                 : ""
               ).trim() || null;
             submitting.current = true;
+            setDismissedSaveError(null);
             save.mutate({
               id: row.id,
               expectedUpdatedAt,
@@ -486,15 +489,25 @@ function TuteeProfileForm({
               />
             </label>
             {save.error?.data?.approvalId && (
-              <InlineNotice tone="warning" announcement="status">
-                {common("approvals.queuedBody")}
-              </InlineNotice>
+              <div className="sm:col-span-2">
+                <QueuedApprovalNotice approvalId={save.error.data.approvalId} />
+              </div>
             )}
-            {save.error && !save.error.data?.approvalId && (
-              <StatusToast tone="error" announcement="alert">
-                <AcademicError message={save.error.message} />
-              </StatusToast>
-            )}
+            {save.error &&
+              !save.error.data?.approvalId &&
+              dismissedSaveError !== save.error && (
+                <StatusToast
+                  tone="error"
+                  announcement="alert"
+                  onDismiss={() => {
+                    if (save.error?.data?.code === "CONFLICT")
+                      setDismissedSaveError(save.error);
+                    else save.reset?.();
+                  }}
+                >
+                  <AcademicError message={save.error.message} />
+                </StatusToast>
+              )}
             {save.error?.data?.code === "CONFLICT" && (
               <div className="sm:col-span-2">
                 <button
@@ -511,7 +524,10 @@ function TuteeProfileForm({
                       return;
                     reloadFocus.beginReload();
                     const succeeded = await refreshProfile(false);
-                    if (succeeded) save.reset();
+                    if (succeeded) {
+                      setDismissedSaveError(null);
+                      save.reset();
+                    }
                     reloadFocus.finishReload(succeeded);
                   }}
                 >
@@ -520,7 +536,11 @@ function TuteeProfileForm({
               </div>
             )}
             {reloadError && !saved && (
-              <StatusToast tone="error" announcement="alert">
+              <StatusToast
+                tone="error"
+                announcement="alert"
+                onDismiss={() => setReloadError(null)}
+              >
                 {reloadError}
               </StatusToast>
             )}
@@ -597,9 +617,13 @@ function TuteeProfileForm({
               </div>
             </details>
             {historyLinked && (
-              <p role="status" className="mt-2 text-sm text-green-800">
+              <StatusToast
+                tone="success"
+                announcement="status"
+                onDismiss={() => setHistoryLinked(false)}
+              >
                 {history("linkSaved")}
-              </p>
+              </StatusToast>
             )}
           </section>
         )}

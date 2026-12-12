@@ -1453,7 +1453,7 @@ it("keeps ended missing attendance in Upcoming and its overview, preserving a dr
   expect(screen.getByRole("dialog")).toBe(draft);
   expect(screen.getByText("Already recorded")).toBeTruthy();
   expect(document.getElementById("session-recorded")!.className).toContain(
-    "border-l-emerald-400",
+    "border-l-green-400",
   );
   expect(
     within(document.getElementById("session-recorded")!).getByText(
