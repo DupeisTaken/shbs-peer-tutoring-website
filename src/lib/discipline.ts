@@ -86,3 +86,65 @@ export function disciplineStanding(cards: readonly CardLike[]): DisciplineStandi
 
   return standingFromCounts(counts);
 }
+
+export type CardAppealDecisionPlan =
+  | {
+      allowed: false;
+      code: "CONFLICT";
+      message: string;
+    }
+  | {
+      allowed: true;
+      nextAppealState: "UPHELD" | "REJECTED";
+      shouldInvalidateCard: boolean;
+      cardAlreadyInvalid: boolean;
+      auditAction: string;
+      noticeKind: "upheld_invalidated" | "already_invalid" | "rejected_active";
+    };
+
+/**
+ * Pure decision planner for `student.decideAppeal`.
+ * Guards against already-`INVALID` disciplinary cards so prior invalidation
+ * evidence is never overwritten and students never receive a false "card stays active" notice.
+ */
+export function planCardAppealDecision(
+  cardReviewStatus: CardReviewStatus,
+  overturn: boolean,
+): CardAppealDecisionPlan {
+  if (cardReviewStatus === "INVALID") {
+    if (!overturn) {
+      return {
+        allowed: false,
+        code: "CONFLICT",
+        message:
+          "This disciplinary card has already been invalidated. Reload and uphold the pending appeal to close it without changing the card.",
+      };
+    }
+    return {
+      allowed: true,
+      nextAppealState: "UPHELD",
+      shouldInvalidateCard: false,
+      cardAlreadyInvalid: true,
+      auditAction: "Appeal upheld (card already invalidated)",
+      noticeKind: "already_invalid",
+    };
+  }
+  if (overturn) {
+    return {
+      allowed: true,
+      nextAppealState: "UPHELD",
+      shouldInvalidateCard: true,
+      cardAlreadyInvalid: false,
+      auditAction: "Appeal upheld",
+      noticeKind: "upheld_invalidated",
+    };
+  }
+  return {
+    allowed: true,
+    nextAppealState: "REJECTED",
+    shouldInvalidateCard: false,
+    cardAlreadyInvalid: false,
+    auditAction: "Appeal rejected",
+    noticeKind: "rejected_active",
+  };
+}
