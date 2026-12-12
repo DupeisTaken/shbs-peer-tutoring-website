@@ -369,7 +369,7 @@ it("opens member voting for an assigned chair without chair controls and links t
   ).toBe("#chair-interviews");
   expect(screen.queryByLabelText("tutor.interviews.setTime")).toBeNull();
   expect(
-    screen.queryByLabelText("tutor.interviews.decisionCommentPlaceholder"),
+    screen.queryByPlaceholderText("tutor.interviews.decisionCommentPlaceholder"),
   ).toBeNull();
   expect(screen.queryByText("interviewReview.chairNeedsUpdate")).toBeNull();
 });
@@ -488,7 +488,7 @@ it("renders an explicit empty state in the chair workspace tab with manual refre
 it("refreshes votes in the chair workspace without discarding decision drafts and disables while fetching", () => {
   state.rows = [interview("chair", { isHead: true, canChair: true })];
   const view = render(<MyInterviews audience="chair" />);
-  const decision = screen.getByLabelText<HTMLInputElement>(
+  const decision = screen.getByPlaceholderText<HTMLInputElement>(
     "tutor.interviews.decisionCommentPlaceholder",
   );
   fireEvent.change(decision, { target: { value: "Keep chair draft" } });
