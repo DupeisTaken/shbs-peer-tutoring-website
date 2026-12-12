@@ -13,6 +13,14 @@ const mocks = vi.hoisted(() => ({
   stopSchoolHoursWorker: vi.fn<() => Promise<void>>(),
   closeTransports: vi.fn(),
   dbDisconnect: vi.fn<() => Promise<void>>(),
+  startPgListener: vi.fn(),
+  stopPgListener: vi.fn<() => Promise<void>>(),
+  channelHandlers: new Map<string, Array<(payload: string) => void>>(),
+  reconnectHandlers: [] as Array<() => void>,
+  invalidateMessageOverridesCache: vi.fn(),
+  invalidateLanguagesCache: vi.fn(),
+  invalidateProgramTimeZoneCache: vi.fn(),
+  invalidateFeaturesCache: vi.fn(),
 }));
 
 vi.mock("./server/student-deadline-worker", () => ({
@@ -41,8 +49,38 @@ vi.mock("./server/email/sender", () => ({
 vi.mock("./server/db", () => ({
   db: { $disconnect: mocks.dbDisconnect },
 }));
+vi.mock("./server/realtime/notify-bus", () => ({
+  startPgListener: mocks.startPgListener,
+  stopPgListener: mocks.stopPgListener,
+  subscribeNotifyChannel: (channel: string, cb: (payload: string) => void) => {
+    const list = mocks.channelHandlers.get(channel) ?? [];
+    list.push(cb);
+    mocks.channelHandlers.set(channel, list);
+    return () => undefined;
+  },
+  subscribePgReconnect: (cb: () => void) => {
+    mocks.reconnectHandlers.push(cb);
+    return () => undefined;
+  },
+}));
+vi.mock("./server/i18n/message-overrides-cache", () => ({
+  invalidateMessageOverridesCache: mocks.invalidateMessageOverridesCache,
+}));
+vi.mock("./server/i18n/languages", () => ({
+  invalidateLanguagesCache: mocks.invalidateLanguagesCache,
+}));
+vi.mock("./server/program/time-zone", () => ({
+  invalidateProgramTimeZoneCache: mocks.invalidateProgramTimeZoneCache,
+}));
+vi.mock("./server/program/features", () => ({
+  invalidateFeaturesCache: mocks.invalidateFeaturesCache,
+}));
 
 import { gracefulShutdown, register } from "./instrumentation";
+import {
+  readCachedHomeData,
+  setHomeCacheEnabledForTest,
+} from "./server/home/cache";
 import {
   getInFlightRequestCount,
   isShuttingDown,
@@ -69,6 +107,9 @@ beforeEach(() => {
   mocks.stopSessionPlanningWorker.mockResolvedValue(undefined);
   mocks.stopSchoolHoursWorker.mockResolvedValue(undefined);
   mocks.dbDisconnect.mockResolvedValue(undefined);
+  mocks.stopPgListener.mockResolvedValue(undefined);
+  mocks.channelHandlers.clear();
+  mocks.reconnectHandlers.length = 0;
 });
 
 afterEach(() => {
@@ -82,11 +123,15 @@ afterEach(() => {
       process.off("SIGINT", listener);
     }
   }
-  const shutdownState = globalThis as ShutdownState;
+  const shutdownState = globalThis as ShutdownState & {
+    shbsRealtimeWired?: boolean;
+  };
   delete shutdownState.shbsShutdownRegistered;
   delete shutdownState.shbsShuttingDown;
   delete shutdownState.shbsShutdownPromise;
   delete shutdownState.shbsResourcesClosed;
+  delete shutdownState.shbsRealtimeWired;
+  setHomeCacheEnabledForTest(false);
   resetShutdownStateForTest();
 
   vi.useRealTimers();
@@ -571,4 +616,65 @@ it("bounds a stalled mid-workersDrain HTTP request by the remaining shared 10s d
   } finally {
     releaseLateStalled();
   }
+});
+
+it("wires shbs_i18n home NOTIFY, wildcard *, and PG reconnect to invalidate home and all other server TTL caches", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+  setHomeCacheEnabledForTest(true);
+  const rootDb = { $connect: vi.fn() };
+  const homeLoader = vi
+    .fn<() => Promise<string>>()
+    .mockResolvedValueOnce("home-v1")
+    .mockResolvedValueOnce("home-v2")
+    .mockResolvedValueOnce("home-v3")
+    .mockResolvedValueOnce("home-v4");
+
+  await register();
+  const i18nHandlers = mocks.channelHandlers.get("shbs_i18n") ?? [];
+  expect(i18nHandlers.length).toBeGreaterThan(0);
+  expect(mocks.reconnectHandlers.length).toBeGreaterThan(0);
+
+  // Warm real home cache.
+  expect(await readCachedHomeData(rootDb, "landing", homeLoader, 30_000)).toBe(
+    "home-v1",
+  );
+
+  // Unrelated "language" NOTIFY must NOT invalidate home cache.
+  for (const h of i18nHandlers) h("language");
+  expect(mocks.invalidateLanguagesCache).toHaveBeenCalledTimes(1);
+  expect(await readCachedHomeData(rootDb, "landing", homeLoader, 30_000)).toBe(
+    "home-v1",
+  );
+
+  // "home" NOTIFY invalidates home cache without touching unrelated caches.
+  vi.clearAllMocks();
+  for (const h of i18nHandlers) h("home");
+  expect(mocks.invalidateLanguagesCache).not.toHaveBeenCalled();
+  expect(mocks.invalidateMessageOverridesCache).not.toHaveBeenCalled();
+  expect(await readCachedHomeData(rootDb, "landing", homeLoader, 30_000)).toBe(
+    "home-v2",
+  );
+
+  // Wildcard "*" NOTIFY invalidates home + all 4 other caches.
+  vi.clearAllMocks();
+  for (const h of i18nHandlers) h("*");
+  expect(mocks.invalidateMessageOverridesCache).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateLanguagesCache).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateProgramTimeZoneCache).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateFeaturesCache).toHaveBeenCalledTimes(1);
+  expect(await readCachedHomeData(rootDb, "landing", homeLoader, 30_000)).toBe(
+    "home-v3",
+  );
+
+  // PG reconnect invalidates home + all 4 other caches.
+  vi.clearAllMocks();
+  for (const h of mocks.reconnectHandlers) h();
+  expect(mocks.invalidateMessageOverridesCache).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateLanguagesCache).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateProgramTimeZoneCache).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateFeaturesCache).toHaveBeenCalledTimes(1);
+  expect(await readCachedHomeData(rootDb, "landing", homeLoader, 30_000)).toBe(
+    "home-v4",
+  );
 });
