@@ -142,6 +142,20 @@ describe("UI recovery and persistent field labels", () => {
     "accountInvitation.setupPageTitle",
     "accountInvitation.backupCodeHelp",
     "accountInvitation.backupCodeModalHelp",
+    "admin.landing.news.new.titleLabel",
+    "admin.landing.news.new.bodyLabel",
+    "admin.landing.images.upload.fileLabel",
+    "admin.landing.images.upload.altLabel",
+    "admin.landing.sections.new.titleLabel",
+    "admin.landing.sections.new.bodyLabel",
+    "admin.landing.layout.addBlockLabel",
+    "admin.landing.layout.columns.addBlockLabel",
+    "admin.landing.layout.buttons.style",
+    "admin.landing.pages.new.titleLabel",
+    "disciplineIndicators.standingSummary",
+    "disciplineIndicators.redCard",
+    "disciplineIndicators.yellowCard",
+    "disciplineIndicators.cardCounts",
   ];
   function messageAt(messages: unknown, path: string): unknown {
     let value = messages;
@@ -876,6 +890,45 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
         expect(value.trim(), `${locale}: ${value}`).not.toBe("");
         expect(value, `${locale}: ${value}`).not.toContain("—");
       }
+    }
+  });
+
+  it("keeps attendance reason labels free of parenthetical requirement markers and translates discipline indicators in every locale (#1041, #1054)", () => {
+    expect(en.tutor.attendance.reasonRequired).toBe("Reason");
+    expect(zh.tutor.attendance.reasonRequired).toBe("原因");
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      const reason = m.tutor.attendance.reasonRequired;
+      expect(reason.trim(), `${locale}: reasonRequired`).not.toBe("");
+      expect(reason, `${locale}: no ASCII parens`).not.toContain("(");
+      expect(reason, `${locale}: no fullwidth parens`).not.toContain("（");
+
+      const t = createTranslator({ locale, messages: m });
+      const summary = t("disciplineIndicators.standingSummary", {
+        red: 1,
+        yellow: 2,
+        filled: 5,
+        total: 6,
+      });
+      expect(summary, `${locale}: standingSummary`).toContain("1");
+      expect(summary, `${locale}: standingSummary`).toContain("2");
+      expect(summary, `${locale}: standingSummary`).toContain("5");
+      expect(summary, `${locale}: standingSummary`).toContain("6");
+
+      const counts = t("disciplineIndicators.cardCounts", {
+        red: 1,
+        yellow: 2,
+      });
+      expect(counts, `${locale}: cardCounts`).toContain("1");
+      expect(counts, `${locale}: cardCounts`).toContain("2");
+      expect(
+        m.disciplineIndicators.redCard.trim(),
+        `${locale}: redCard`,
+      ).not.toBe("");
+      expect(
+        m.disciplineIndicators.yellowCard.trim(),
+        `${locale}: yellowCard`,
+      ).not.toBe("");
     }
   });
 });

@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
+import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -75,14 +78,81 @@ describe("form-validation helpers", () => {
     );
   });
 
-  it("renders FieldError with an accessible alert role", () => {
+  it("renders FieldError with an accessible alert role outside <label>", () => {
     render(
       <NextIntlClientProvider locale="en" messages={en}>
-        <FieldError id="field-err">Enter a value.</FieldError>
+        <div>
+          <label>
+            <span>Field label</span>
+            <input aria-invalid="true" aria-describedby="field-err" />
+          </label>
+          <FieldError id="field-err">Enter a value.</FieldError>
+        </div>
       </NextIntlClientProvider>,
     );
 
+    const input = screen.getByLabelText("Field label");
     const alert = screen.getByRole("alert");
     expect(alert.textContent).toContain("Enter a value.");
+    expect(input.getAttribute("aria-describedby")).toBe("field-err");
+    expect(input.closest("label")?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("never nests <FieldError> inside <label> anywhere in src/app (#1025)", () => {
+    const appDir = path.resolve(process.cwd(), "src/app");
+    const violations: string[] = [];
+
+    function walk(dir: string) {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (
+          entry.isFile() &&
+          entry.name.endsWith(".tsx") &&
+          !entry.name.endsWith(".test.tsx")
+        ) {
+          const sourceText = fs.readFileSync(full, "utf8");
+          if (!sourceText.includes("FieldError")) continue;
+          const sf = ts.createSourceFile(
+            full,
+            sourceText,
+            ts.ScriptTarget.Latest,
+            true,
+            ts.ScriptKind.TSX,
+          );
+          const visit = (node: ts.Node, inLabel: boolean) => {
+            let nextInLabel = inLabel;
+            if (ts.isJsxElement(node)) {
+              const tag = node.openingElement.tagName.getText(sf);
+              if (tag === "label") nextInLabel = true;
+              if (tag === "FieldError" && inLabel) {
+                const { line } = sf.getLineAndCharacterOfPosition(
+                  node.getStart(sf),
+                );
+                violations.push(
+                  `${path.relative(process.cwd(), full)}:${line + 1}`,
+                );
+              }
+            } else if (ts.isJsxSelfClosingElement(node)) {
+              const tag = node.tagName.getText(sf);
+              if (tag === "FieldError" && inLabel) {
+                const { line } = sf.getLineAndCharacterOfPosition(
+                  node.getStart(sf),
+                );
+                violations.push(
+                  `${path.relative(process.cwd(), full)}:${line + 1}`,
+                );
+              }
+            }
+            ts.forEachChild(node, (child) => visit(child, nextInLabel));
+          };
+          visit(sf, false);
+        }
+      }
+    }
+
+    walk(appDir);
+    expect(violations).toEqual([]);
   });
 });
