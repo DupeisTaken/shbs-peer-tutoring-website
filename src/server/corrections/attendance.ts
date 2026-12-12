@@ -9,7 +9,11 @@ import {
   managementNotificationRecipients,
   notifyUsers,
 } from "~/server/notifications/core";
-import { computeSessionHours } from "~/lib/service-hours";
+import {
+  computeSessionHours,
+  type SessionTutorStatus,
+  type TuteeAttendanceStatus,
+} from "~/lib/service-hours";
 import {
   inTransaction,
   lockEntity,
@@ -78,6 +82,121 @@ export const attendanceCorrectionInput = z
     )
       fail("Complete all five ratings for a held session.");
   });
+
+export type AttendanceEvidenceSnapshot = {
+  date: Date;
+  startMin: number;
+  endMin: number;
+  tutorStatus: SessionTutorStatus;
+  online: boolean;
+  actualRoomId: string | null;
+};
+
+export type AttendanceTuteeStatusSnapshot = {
+  tuteeId: string;
+  status: TuteeAttendanceStatus;
+};
+
+export type AutoCardSnapshot = {
+  id: string;
+  tuteeId: string;
+  source: "TUTOR" | "AUTO";
+  reviewStatus: "PENDING" | "VALID" | "INVALID";
+};
+
+export type PriorBlockSessionSnapshot = {
+  tutorStatus: SessionTutorStatus;
+  tutees: readonly AttendanceTuteeStatusSnapshot[];
+  cards: readonly AutoCardSnapshot[];
+};
+
+export type AutoAbsenceCardPlan = {
+  /** IDs of non-INVALID AUTO cards across the block to mark INVALID. */
+  invalidateIds: string[];
+  /** Whether to issue a new VALID RED AUTO absence card on the primary session. */
+  createCard: boolean;
+};
+
+/** Determine whether any attendance evidence read by `reconcileFlag` changed so
+ * `reconsiderSessionFlag` runs (clearing stale flags/deductions or re-evaluating patrols). */
+export function attendanceEvidenceChanged(args: {
+  primary: AttendanceEvidenceSnapshot;
+  beforeSessions: readonly {
+    tutees: readonly AttendanceTuteeStatusSnapshot[];
+  }[];
+  next: AttendanceEvidenceSnapshot & {
+    tutees: readonly AttendanceTuteeStatusSnapshot[];
+  };
+}): boolean {
+  const { primary, beforeSessions, next } = args;
+  const nextActualRoomId = next.online ? null : next.actualRoomId;
+  return (
+    primary.date.getTime() !== next.date.getTime() ||
+    primary.startMin !== next.startMin ||
+    primary.endMin !== next.endMin ||
+    primary.tutorStatus !== next.tutorStatus ||
+    primary.online !== next.online ||
+    primary.actualRoomId !== nextActualRoomId ||
+    next.tutees.some((t) =>
+      beforeSessions.some((s) =>
+        s.tutees.some(
+          (old) => old.tuteeId === t.tuteeId && old.status !== t.status,
+        ),
+      ),
+    )
+  );
+}
+
+/** Pure reconciliation plan for one tutee's AUTO unexcused-absence cards across a
+ * standalone or merged attendance block during `correctAttendance`. */
+export function planAutoAbsenceCardReconciliation(args: {
+  tuteeId: string;
+  nextTutorStatus: SessionTutorStatus;
+  nextTuteeStatus: TuteeAttendanceStatus;
+  disciplineEnabled: boolean;
+  beforeSessions: readonly PriorBlockSessionSnapshot[];
+}): AutoAbsenceCardPlan {
+  const {
+    tuteeId,
+    nextTutorStatus,
+    nextTuteeStatus,
+    disciplineEnabled,
+    beforeSessions,
+  } = args;
+
+  const oldAutoCards = beforeSessions
+    .flatMap((s) => s.cards)
+    .filter((c) => c.tuteeId === tuteeId && c.source === "AUTO");
+
+  const absenceApplies =
+    nextTutorStatus !== "TUTOR_ABSENT" && nextTuteeStatus === "UNEXCUSED_ABSENT";
+
+  if (!absenceApplies) {
+    return {
+      invalidateIds: oldAutoCards
+        .filter((c) => c.reviewStatus !== "INVALID")
+        .map((c) => c.id),
+      createCard: false,
+    };
+  }
+
+  const wasPreviouslyCardableUnexcused = beforeSessions.some(
+    (s) =>
+      s.tutorStatus !== "TUTOR_ABSENT" &&
+      s.tutees.some(
+        (row) => row.tuteeId === tuteeId && row.status === "UNEXCUSED_ABSENT",
+      ),
+  );
+  const hasValidAutoCard = oldAutoCards.some(
+    (c) => c.reviewStatus === "VALID",
+  );
+
+  return {
+    invalidateIds: [],
+    createCard:
+      disciplineEnabled && !wasPreviouslyCardableUnexcused && !hasValidAutoCard,
+  };
+}
 
 /** Shared correction writer: caller supplies current management authority; this
  * service retains schedule/merge locks, exact roster validation and derived effects.
@@ -178,19 +297,19 @@ export async function correctAttendance(
           ...input,
           tuteeStatuses: tutees.map((t) => t.status),
         });
-        const evidenceChanged =
-          primary.date.getTime() !== input.date.getTime() ||
-          primary.startMin !== input.startMin ||
-          primary.endMin !== input.endMin ||
-          primary.online !== input.online ||
-          primary.actualRoomId !== (input.online ? null : input.actualRoomId) ||
-          tutees.some((t) =>
-            before.some((s) =>
-              s.tutees.some(
-                (old) => old.tuteeId === t.tuteeId && old.status !== t.status,
-              ),
-            ),
-          );
+        const evidenceChanged = attendanceEvidenceChanged({
+          primary,
+          beforeSessions: before,
+          next: {
+            date: input.date,
+            startMin: input.startMin,
+            endMin: input.endMin,
+            tutorStatus: input.tutorStatus,
+            online: input.online,
+            actualRoomId: input.actualRoomId,
+            tutees,
+          },
+        });
         const timeChanged =
           primary.date.getTime() !== input.date.getTime() ||
           primary.startMin !== input.startMin ||
@@ -265,32 +384,33 @@ export async function correctAttendance(
           }
         }
         const features = await getFeatures(tx);
+        const reviewedAt = new Date();
         for (const tt of [...tutees].sort((a, b) =>
           a.tuteeId.localeCompare(b.tuteeId),
         )) {
-          const old = before
-            .flatMap((s) => s.cards)
-            .filter((c) => c.tuteeId === tt.tuteeId && c.source === "AUTO");
-          // Keep issued cards as historical evidence, but withdraw an absence which was corrected.
-          if (tt.status !== "UNEXCUSED_ABSENT")
+          const cardPlan = planAutoAbsenceCardReconciliation({
+            tuteeId: tt.tuteeId,
+            nextTutorStatus: input.tutorStatus,
+            nextTuteeStatus: tt.status,
+            disciplineEnabled: features.DISCIPLINE,
+            beforeSessions: before,
+          });
+          // Keep issued cards as historical evidence, but withdraw non-INVALID AUTO
+          // absence cards when the absence was corrected or the tutor was absent.
+          if (cardPlan.invalidateIds.length > 0)
             await tx.disciplinaryCard.updateMany({
-              where: { id: { in: old.map((c) => c.id) } },
+              where: {
+                id: { in: cardPlan.invalidateIds },
+                reviewStatus: { not: "INVALID" },
+              },
               data: {
                 reviewStatus: "INVALID",
                 reviewNote: `Attendance correction: ${explanation}`,
+                reviewedById: actor.id,
+                reviewedAt,
               },
             });
-          else if (
-            features.DISCIPLINE &&
-            !before.some((s) =>
-              s.tutees.some(
-                (old) =>
-                  old.tuteeId === tt.tuteeId &&
-                  old.status === "UNEXCUSED_ABSENT",
-              ),
-            ) &&
-            !old.some((c) => c.reviewStatus === "VALID")
-          )
+          else if (cardPlan.createCard)
             await tx.disciplinaryCard.create({
               data: {
                 tuteeId: tt.tuteeId,

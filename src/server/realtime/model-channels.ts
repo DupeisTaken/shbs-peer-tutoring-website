@@ -64,15 +64,58 @@ const SCHEDULE_MODELS = new Set([
   "policyAcceptance",
 ]);
 
-const WORKER_ROUTES: Record<string, readonly string[]> = {
-  // session_planning
+/**
+ * Prisma camelCase models matching every PostgreSQL table guarded by
+ * `public.scheduling_verify_maintenance_triggers()` (`scheduling_source_dirty`).
+ * Every write on these models must wake the `session_planning` worker.
+ */
+export const SCHEDULING_DIRTY_SOURCE_MODELS = [
+  "pairing",
+  "pairingGroup",
+  "pairingTutee",
+  "tutor",
+  "tutee",
+  "user",
+  "tutorProfileOwnership",
+  "studentProfileOwnership",
+  "term",
+  "programSettings",
+  "scheduledProgramRefresh",
+  "programCalendarDay",
+  "schoolCalendarDay",
+  "schoolDeparture",
+  "policyAcceptance",
+  "studentContinuationPairing",
+  "studentContinuationAssignment",
+  "sessionPlanContinuationMember",
+  "sessionPlan",
+  "sessionPlanAssignment",
+  "sessionPlanCohort",
+  "sessionPlanParticipant",
+  "sessionPlanningRequest",
+  "sessionPlanningOffer",
+  "sessionPlanningResponse",
+  "room",
+  "roomUnavailability",
+  "historyRowOwnership",
+  "pairingExecutionSuccessor",
+  "participantConsolidation",
+  "personCombineReceipt",
+  "retiredHistoryOwnership",
+  "sessionParticipantExecution",
+  "sessionPlanExecution",
+  "sessionResponseExecution",
+  "studentRequestExecutionAssignment",
+  "studentSurvey",
+] as const;
+
+const BASE_WORKER_ROUTES: Record<string, readonly string[]> = {
+  // Operational session_planning queues/state (outside source triggers)
   sessionNotice: ["session_planning"],
-  sessionPlanningRequest: ["session_planning"],
-  sessionPlanningOffer: ["session_planning"],
-  sessionPlanningResponse: ["session_planning"],
-  sessionPlanCohort: ["session_planning", "notifications"],
   schedulingDirtyEvent: ["session_planning"],
   schedulingMaintenanceState: ["session_planning"],
+  // Shared session_planning + other workers
+  sessionPlanCohort: ["session_planning", "notifications"],
   programCalendarDay: ["session_planning", "notifications"],
   schoolCalendarDay: ["session_planning", "notifications"],
   scheduledProgramRefresh: ["session_planning", "scheduled_refresh"],
@@ -104,6 +147,19 @@ const WORKER_ROUTES: Record<string, readonly string[]> = {
   schoolHoursSchedule: ["school_hours"],
   schoolHoursReport: ["school_hours"],
 };
+
+function buildWorkerRoutes(): Record<string, readonly string[]> {
+  const routes: Record<string, readonly string[]> = { ...BASE_WORKER_ROUTES };
+  for (const model of SCHEDULING_DIRTY_SOURCE_MODELS) {
+    const existing = routes[model] ?? [];
+    routes[model] = existing.includes("session_planning")
+      ? existing
+      : ["session_planning", ...existing];
+  }
+  return routes;
+}
+
+const WORKER_ROUTES: Record<string, readonly string[]> = buildWorkerRoutes();
 
 const I18N_MODEL_TAGS: Record<string, string> = {
   messageOverride: "override",
