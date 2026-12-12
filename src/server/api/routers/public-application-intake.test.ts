@@ -466,14 +466,16 @@ it("deduplicates signed-in tutor applications across verified secondary emails w
       verifiedAt: new Date(),
     },
   });
-  const revision = (await currentPolicy(db, "tutor-policy")).revision;
+  const policy = await currentPolicy(db, "tutor-policy");
+  const revision = policy.revision;
   const existing = await db.tutorApplication.create({
     data: {
       name: "Secondary Dedup",
       email: "Secondary-Dedup@Example.Test",
       type: "INITIAL",
       status: "PENDING",
-      policyRevision: revision,
+      policyRevision: policy.revision,
+      policySnapshot: policy.documents,
       policyAcceptedAt: new Date(),
     },
   });
