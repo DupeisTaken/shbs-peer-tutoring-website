@@ -171,14 +171,14 @@ it("stores the exact legacy context and dedupe keys without overriding queue def
       recipientUserId: "tutor-user",
       recipientEmail: "tutor-user@example.test",
       event: "schedule_updated",
-      context,
+      context: { ...context, recipientRole: "tutor" },
     },
     {
       dedupeKey: "cohort:published:4:schedule_updated:tutee:tutee",
       recipientUserId: "student-user",
       recipientEmail: "student-user@example.test",
       event: "schedule_updated",
-      context,
+      context: { ...context, recipientRole: "tutee" },
     },
   ]);
   for (const notice of stored.values()) {
@@ -233,6 +233,7 @@ it.each(["missing", "empty"])(
         event: "cancelled",
         context: {
           isActionable: false,
+          recipientRole: "tutee",
           startsAt: "2026-11-02T07:00:00.000Z",
           endsAt: "2026-11-02T07:45:00.000Z",
           timeZone: "Asia/Shanghai",

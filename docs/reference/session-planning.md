@@ -172,8 +172,8 @@ visible window. Existing attendance and historical durations are not rewritten.
 
 ### End-of-week recurring schedule cutoff
 
-Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`
-or `admin.updatePairing`) applies an end-of-week cutoff at **22:00** in the program
+Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`,
+`admin.updatePairing` or `pairingGroups.save`) applies an end-of-week cutoff at **22:00** in the program
 time zone on the **last Mon–Fri school day before the weekend** (resolved through
 `SchoolCalendarDay` overrides; when Thursday and Friday are closed, the cutoff
 shifts automatically to Wednesday 22:00, and an all-closed week falls back to
@@ -645,7 +645,9 @@ unusually long duration over 135 minutes (3× a regular 45-minute session), a
 missing room, a stale cohort version, or roster/schedule drift). When a submission with review warnings is confirmed for a
 session of at least 5 minutes, its service hours are automatically held at `0`
 (`shFactor = 0`, `shCount = 0`), a `PENDING` `SessionFlag` is created for admin
-review on `/admin/session-flags`, and both management and the submitting tutor
+review on `/admin/session-flags` (which remains accessible in navigation, queue
+counts, Activity, and Reports even when the optional `CREW` module is disabled),
+and both management and the submitting tutor
 receive an `attendance_review_warning` notification; sessions shorter than 5
 minutes do not trigger admin review warnings. Dismissing a submission-warning
 flag restores the computed service hours on the session. Extra and rescheduled
