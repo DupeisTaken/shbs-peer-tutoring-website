@@ -281,19 +281,21 @@ import {
 } from "~/server/admin/queue-counts";
 
 /** Lock actor and target accounts in canonical two-phase sorted order:
- * sorted account-profile:* advisory locks first, then sorted User row locks
- * (FOR UPDATE for write targets, FOR SHARE for read-only actors). Eliminates
- * both User -> account-profile inversions and FOR SHARE -> FOR UPDATE upgrades. */
+ * sorted account-profile:* advisory locks for write targets only, then sorted
+ * User row locks (FOR UPDATE for write targets, FOR SHARE for read-only actors).
+ * Matches lockCheckpointActorAndProfiles / approval.decide / setUserRole so
+ * checkpoint/replay callers holding User(actor) FOR SHARE never invert into
+ * account-profile:actor, and self-edits never upgrade FOR SHARE -> FOR UPDATE. */
 async function lockManagementAccounts(
   tx: TransactionDb,
   actorId: string,
   targetUserIds: readonly string[],
 ) {
   const targetSet = new Set(targetUserIds);
-  const sortedIds = [...new Set([actorId, ...targetUserIds])].sort();
-  for (const id of sortedIds) {
+  for (const id of [...targetSet].sort()) {
     await lockEntity(tx, `account-profile:${id}`);
   }
+  const sortedIds = [...new Set([actorId, ...targetUserIds])].sort();
   for (const id of sortedIds) {
     if (targetSet.has(id)) {
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
@@ -5118,6 +5120,7 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockApplicationReview(tx, input.id);
         await assertMutableProgramRecords(tx, [
           { entity: "TutorApplication", recordId: input.id },
@@ -6464,10 +6467,12 @@ export const adminRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
+        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+        await activeManagementActor(tx, ctx.session.user.id, false, true);
         return confirmCurrentAccountAcademics(tx, input.userId, input, {
           actorId: ctx.session.user.id,
           source: "STAFF",
+          skipLock: true,
         });
       }),
     ),
@@ -6499,13 +6504,19 @@ export const adminRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
-        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          true,
+        );
         const { reason, ...profileInput } = input;
         const updated = await updateAccountProfile(
           tx,
           input.userId,
           profileInput,
-          { management: true },
+          { management: true, skipLock: true },
         );
         await recordAudit(
           {
@@ -6945,6 +6956,7 @@ export const adminRouter = createTRPCRouter({
             role: true,
             mergedIntoId: true,
             recoveryVoidedAt: true,
+            suspendedAt: true,
             tutorId: true,
             tutorAccessRevoked: true,
             tuteeMember: true,
@@ -6961,6 +6973,12 @@ export const adminRouter = createTRPCRouter({
           throw new TRPCError({
             code: "CONFLICT",
             message: "Cannot modify a retired or recovery-voided account.",
+          });
+        if (target.suspendedAt)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Suspended accounts cannot change role. Reinstate the account first.",
           });
         if (
           input.role === "VIEWER" &&
@@ -7052,7 +7070,9 @@ export const adminRouter = createTRPCRouter({
                   ? "CREW"
                   : "STUDENT";
           // Leave Viewer before assigning any capability; the database enforces exclusivity too.
-          await ensureNameFallbackForRole(tx, target.id, role);
+          await ensureNameFallbackForRole(tx, target.id, role, {
+            skipLock: true,
+          });
           if (value.crew && target.crewStatus == null) {
             await assertFeatureEnabled(tx, "CREW");
             await requireSchoolParticipation(tx, target.id);
@@ -7169,8 +7189,12 @@ export const adminRouter = createTRPCRouter({
             code: "CONFLICT",
             message: "Leadership target changed. Review the current profile.",
           });
-        await ensureNameFallbackForRole(tx, ctx.session.user.id, "ADMIN");
-        await ensureNameFallbackForRole(tx, target.id, "HEAD");
+        await ensureNameFallbackForRole(tx, ctx.session.user.id, "ADMIN", {
+          skipLock: true,
+        });
+        await ensureNameFallbackForRole(tx, target.id, "HEAD", {
+          skipLock: true,
+        });
         const demoted = await tx.user.updateMany({
           where: { id: ctx.session.user.id, role: "HEAD" },
           data: { role: "ADMIN" },
@@ -7473,10 +7497,21 @@ export const adminRouter = createTRPCRouter({
       // Re-read terminal state only after the account fence shared with submit.
       await lockUsernameNamespace(ctx.db);
       await lockEntity(ctx.db, "program:leadership");
-      await activeManagementActor(ctx.db, ctx.session.user.id);
+      const appealTarget = await ctx.db.accountAppeal.findUnique({
+        where: { id: review.appealId },
+        select: { userId: true },
+      });
+      await lockManagementAccounts(
+        ctx.db,
+        ctx.session.user.id,
+        appealTarget ? [appealTarget.userId] : [],
+      );
+      await activeManagementActor(ctx.db, ctx.session.user.id, false, true);
       const { appeal, account } = await lockAccountAppealDecisionReview(
         ctx.db,
         review,
+        ctx.session.user.id,
+        { prelockedProfiles: Boolean(appealTarget) },
       );
       // Approval reconciles legacy duplicate requests at the account boundary,
       // preserving each original and every already-terminal historical decision.

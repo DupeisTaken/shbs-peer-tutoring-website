@@ -178,15 +178,17 @@ describe("Round-2 #1078: Direct admin account/membership guards & canonical lock
       expect(update).not.toHaveBeenCalled();
 
       // Verify canonical lock order: account-profile:* before any User row lock
-      const lastProfileIdx = Math.max(
-        lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
-        lockEvents.indexOf(`lockEntity:account-profile:${TARGET_ID}`),
+      const targetProfileIdx = lockEvents.indexOf(
+        `lockEntity:account-profile:${TARGET_ID}`,
       );
       const firstRowIdx = lockEvents.findIndex((e) =>
         e.startsWith("userRow:"),
       );
-      expect(lastProfileIdx).toBeGreaterThanOrEqual(0);
-      expect(firstRowIdx).toBeGreaterThan(lastProfileIdx);
+      expect(targetProfileIdx).toBeGreaterThanOrEqual(0);
+      expect(
+        lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
+      ).toBe(-1);
+      expect(firstRowIdx).toBeGreaterThan(targetProfileIdx);
     }
 
     // Departed user enabling tutee or translator is rejected by requireSchoolParticipation
@@ -267,15 +269,17 @@ describe("Round-2 #1078: Direct admin account/membership guards & canonical lock
       ).rejects.toMatchObject({ code: expectedCode });
       expect(update).not.toHaveBeenCalled();
 
-      const lastProfileIdx = Math.max(
-        lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
-        lockEvents.indexOf(`lockEntity:account-profile:${TARGET_ID}`),
+      const targetProfileIdx = lockEvents.indexOf(
+        `lockEntity:account-profile:${TARGET_ID}`,
       );
       const firstRowIdx = lockEvents.findIndex((e) =>
         e.startsWith("userRow:"),
       );
-      expect(lastProfileIdx).toBeGreaterThanOrEqual(0);
-      expect(firstRowIdx).toBeGreaterThan(lastProfileIdx);
+      expect(targetProfileIdx).toBeGreaterThanOrEqual(0);
+      expect(
+        lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
+      ).toBe(-1);
+      expect(firstRowIdx).toBeGreaterThan(targetProfileIdx);
     }
   });
 
@@ -314,17 +318,19 @@ describe("Round-2 #1078: Direct admin account/membership guards & canonical lock
 
         const nsIdx = lockEvents.indexOf("lockUsernameNamespace");
         const leadIdx = lockEvents.indexOf("lockEntity:program:leadership");
-        const lastProfileIdx = Math.max(
-          lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
-          lockEvents.indexOf(`lockEntity:account-profile:${TARGET_ID}`),
+        const targetProfileIdx = lockEvents.indexOf(
+          `lockEntity:account-profile:${TARGET_ID}`,
         );
         const firstRowIdx = lockEvents.findIndex((e) =>
           e.startsWith("userRow:"),
         );
         expect(nsIdx).toBeGreaterThanOrEqual(0);
         expect(leadIdx).toBeGreaterThan(nsIdx);
-        expect(lastProfileIdx).toBeGreaterThan(leadIdx);
-        expect(firstRowIdx).toBeGreaterThan(lastProfileIdx);
+        expect(targetProfileIdx).toBeGreaterThan(leadIdx);
+        expect(
+          lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
+        ).toBe(-1);
+        expect(firstRowIdx).toBeGreaterThan(targetProfileIdx);
       }
     }
   });
@@ -391,15 +397,17 @@ describe("Round-2 #1078: Direct admin account/membership guards & canonical lock
       ).rejects.toMatchObject({ code: expectedCode });
       expect(update).not.toHaveBeenCalled();
 
-      const lastProfileIdx = Math.max(
-        lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
-        lockEvents.indexOf(`lockEntity:account-profile:${TARGET_ID}`),
+      const targetProfileIdx = lockEvents.indexOf(
+        `lockEntity:account-profile:${TARGET_ID}`,
       );
       const firstRowIdx = lockEvents.findIndex((e) =>
         e.startsWith("userRow:"),
       );
-      expect(lastProfileIdx).toBeGreaterThanOrEqual(0);
-      expect(firstRowIdx).toBeGreaterThan(lastProfileIdx);
+      expect(targetProfileIdx).toBeGreaterThanOrEqual(0);
+      expect(
+        lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
+      ).toBe(-1);
+      expect(firstRowIdx).toBeGreaterThan(targetProfileIdx);
     }
   });
 
@@ -836,17 +844,19 @@ describe("Round-2 #1132: admin.updateTutor and admin.updateTutee canonical lock 
       }),
     ).rejects.toThrow("STOP_AFTER_LOCKS");
 
-    const lastProfileIdx = Math.max(
-      lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
-      lockEvents.indexOf(`lockEntity:account-profile:${TARGET_ID}`),
+    const targetProfileIdx = lockEvents.indexOf(
+      `lockEntity:account-profile:${TARGET_ID}`,
     );
     const firstRowIdx = lockEvents.findIndex((e) => e.startsWith("userRow:"));
     const catIdx = lockEvents.indexOf("lockCatalogue");
     const roomIdx = lockEvents.indexOf("lockPlannedRoomSchedule");
     expect(catIdx).toBeGreaterThanOrEqual(0);
     expect(roomIdx).toBeGreaterThan(catIdx);
-    expect(lastProfileIdx).toBeGreaterThan(roomIdx);
-    expect(firstRowIdx).toBeGreaterThan(lastProfileIdx);
+    expect(targetProfileIdx).toBeGreaterThan(roomIdx);
+    expect(
+      lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
+    ).toBe(-1);
+    expect(firstRowIdx).toBeGreaterThan(targetProfileIdx);
   });
 });
 

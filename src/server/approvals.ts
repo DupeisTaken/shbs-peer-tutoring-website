@@ -1597,6 +1597,13 @@ export async function proposalTargets(
       ) {
         staleConflict();
       }
+      if (currentUser && fields.status === "ACTIVE") {
+        const { assertFeatureEnabled } = await import("./program/features");
+        await assertFeatureEnabled(client, "CREW");
+        const { requireSchoolParticipation } =
+          await import("./school-departure");
+        await requireSchoolParticipation(client, fields.userId);
+      }
     } else if (
       operation === "admin.suspendUser" ||
       operation === "admin.reinstateUser"
@@ -3459,7 +3466,6 @@ export async function queueProposal(
         operation === "program.setEmailNotifications" ||
         operation === "program.setNotificationLocks"
       ) {
-        await lockUsernameNamespace(tx);
         await lockEntity(tx, "email-notifications-setting");
       }
       if (operation === "program.setSecondaryEmailBinding") {
