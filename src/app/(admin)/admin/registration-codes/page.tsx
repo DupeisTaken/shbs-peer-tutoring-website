@@ -29,11 +29,8 @@ import { ShareCard } from "./share-card";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
-import {
-  FilterToolbar,
-  InlineNotice,
-  StatePanel,
-} from "~/app/_components/ui/patterns";
+import { FilterToolbar, StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useActionReview } from "~/app/_components/ui/action-review";
@@ -383,13 +380,32 @@ export default function RegistrationCodesPage() {
           </form>
         </section>
       )}
-      {issue.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
+      {queuedApprovalId(issue.error) && (
+        <StatusToast
+          tone="warning"
+          announcement="status"
+          onDismiss={() => issue.reset?.()}
+          action={
+            <Link
+              className="link text-xs font-semibold"
+              href={`/admin/approvals?request=${encodeURIComponent(queuedApprovalId(issue.error)!)}`}
+              onClick={() => issue.reset?.()}
+            >
+              {t("approvals.viewRequest")}
+            </Link>
+          }
+        >
           {t("approvals.queuedBody")}
-        </InlineNotice>
+        </StatusToast>
       )}
-      {issue.error && !issue.error.data?.approvalId && (
-        <p className="text-sm text-red-600">{issue.error.message}</p>
+      {issue.error && !queuedApprovalId(issue.error) && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => issue.reset?.()}
+        >
+          {issue.error.message}
+        </StatusToast>
       )}
 
       {/* Just issued — show the screenshot-ready panel immediately. */}

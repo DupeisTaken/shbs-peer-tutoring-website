@@ -10,6 +10,8 @@ import { ParticipantName } from "./participant-name";
 import { Button, ChoiceButton } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, FormActions } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { useActionReview } from "./ui/action-review";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
@@ -135,11 +137,11 @@ function Supervision() {
   });
   const moderate = api.messaging.moderate.useMutation();
   const moderateReview = useActionReview();
-  const error =
-    rows.error ??
+  const supervisionApprovalId =
+    review.error?.data?.approvalId ?? moderate.error?.data?.approvalId;
+  const mutationError =
     (review.error?.data?.approvalId ? null : review.error) ??
     (moderate.error?.data?.approvalId ? null : moderate.error);
-  const approvals = useTranslations("approvals");
   if (denied)
     return <p role="alert">{rows.error?.message ?? ui("loadFailed")}</p>;
   return (
@@ -206,12 +208,22 @@ function Supervision() {
           </button>
         </div>
       )}
-      {(review.error?.data?.approvalId ?? moderate.error?.data?.approvalId) && (
-        <InlineNotice tone="warning" announcement="status">
-          {approvals("queuedBody")}
-        </InlineNotice>
+      {supervisionApprovalId && (
+        <QueuedApprovalNotice approvalId={supervisionApprovalId} />
       )}
-      {error && <p role="alert">{error.message}</p>}
+      {rows.error && <p role="alert">{rows.error.message}</p>}
+      {mutationError && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => {
+            if (review.error) review.reset?.();
+            if (moderate.error) moderate.reset?.();
+          }}
+        >
+          {mutationError.message}
+        </StatusToast>
+      )}
       {rows.isLoading && <p role="status">{t("loading")}</p>}
       {rows.data?.rows.length === 0 && (
         <p role="status" className="card muted p-5">
@@ -456,7 +468,6 @@ function UserPermission({
 }) {
   const t = useTranslations("messaging");
   const locale = useSafeLocale();
-  const approvals = useTranslations("approvals");
   const [reason, setReason] = useState("");
   const {
     formRef: restrictContainerRef,
@@ -557,17 +568,27 @@ function UserPermission({
         >
           {t(permission.data.restricted ? "allowAccess" : "restrictAccess")}
         </button>
-        {restrict.error?.data?.approvalId && (
-          <InlineNotice tone="warning" announcement="status">
-            {approvals("queuedBody")}
-          </InlineNotice>
+        {queuedApprovalId(restrict.error) && (
+          <QueuedApprovalNotice approvalId={queuedApprovalId(restrict.error)} />
         )}
-        {restrict.error && !restrict.error.data?.approvalId && (
-          <p role="alert">
+        {restrict.error && !queuedApprovalId(restrict.error) && (
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => restrict.reset?.()}
+          >
             {localizeAccountError(restrict.error.message, locale)}
-          </p>
+          </StatusToast>
         )}
-        {restrict.isSuccess && <p role="status">{t("saved")}</p>}
+        {restrict.isSuccess && (
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => restrict.reset?.()}
+          >
+            {t("saved")}
+          </StatusToast>
+        )}
       </div>
     </div>
   );
@@ -680,15 +701,27 @@ function PermissionEditor({
           </Button>
         </FormActions>
       </fieldset>
-      {save.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
-          {approvals("queuedBody")}
-        </InlineNotice>
+      {queuedApprovalId(save.error) && (
+        <QueuedApprovalNotice approvalId={queuedApprovalId(save.error)} />
       )}
-      {save.error && !save.error.data?.approvalId && (
-        <p role="alert">{localizeAccountError(save.error.message, locale)}</p>
+      {save.error && !queuedApprovalId(save.error) && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => save.reset?.()}
+        >
+          {localizeAccountError(save.error.message, locale)}
+        </StatusToast>
       )}
-      {save.isSuccess && <p role="status">{t("saved")}</p>}
+      {save.isSuccess && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => save.reset?.()}
+        >
+          {t("saved")}
+        </StatusToast>
+      )}
     </form>
   );
 }

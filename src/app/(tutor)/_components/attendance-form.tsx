@@ -800,10 +800,24 @@ export function AttendanceForm({
                         ))}
                       </select>
                       {status === "EXCUSED_ABSENT" && (
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 space-y-1 sm:basis-full">
+                          <label
+                            htmlFor={`attendance-excused-${t2.tuteeId}`}
+                            className="label"
+                          >
+                            <span className="sr-only">
+                              {participantNameLabel(
+                                t2.tutee.englishName,
+                                t2.tutee.user?.username,
+                                t("participantNames.unnamed"),
+                              )}{" "}
+                            </span>
+                            {t("tutor.attendance.reasonRequired")}
+                            <FieldRequirement state="required" />
+                          </label>
                           <input
+                            id={`attendance-excused-${t2.tuteeId}`}
                             className="input w-full min-w-0"
-                            placeholder={t("tutor.attendance.reasonRequired")}
                             aria-invalid={
                               attempted &&
                               missingExcusedTuteeIds.has(t2.tuteeId)
@@ -974,10 +988,24 @@ export function AttendanceForm({
                         </option>
                       </select>
                       {(color === "YELLOW" || color === "RED") && (
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 space-y-1 sm:basis-full">
+                          <label
+                            htmlFor={`attendance-card-${t2.tuteeId}`}
+                            className="label"
+                          >
+                            <span className="sr-only">
+                              {participantNameLabel(
+                                t2.tutee.englishName,
+                                t2.tutee.user?.username,
+                                t("participantNames.unnamed"),
+                              )}{" "}
+                            </span>
+                            {t("tutor.attendance.reasonRequired")}
+                            <FieldRequirement state="required" />
+                          </label>
                           <input
+                            id={`attendance-card-${t2.tuteeId}`}
                             className="input w-full min-w-0"
-                            placeholder={t("tutor.attendance.reasonRequired")}
                             aria-invalid={
                               cardReasonMissing ? true : undefined
                             }

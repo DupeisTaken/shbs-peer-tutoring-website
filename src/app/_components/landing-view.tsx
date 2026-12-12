@@ -398,7 +398,7 @@ export async function LandingView({
 }
 
 /** Sticky banner shown only in the editor preview. */
-function PreviewRibbon({
+export function PreviewRibbon({
   title,
   note,
   back,
@@ -410,13 +410,13 @@ function PreviewRibbon({
   return (
     // Not sticky: the page's own header is sticky top-0, so the ribbon stays at the very top and
     // scrolls away rather than overlapping it.
-    <div className="border-accent-200 bg-accent-600 border-b text-white">
+    <div className="border-accent-200 border-b bg-[color:var(--action-background)] text-white">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
         <span className="flex items-center gap-2">
-          <span className="rounded bg-white/20 px-2 py-0.5 text-xs font-semibold tracking-wide uppercase">
+          <span className="rounded bg-black/20 px-2 py-0.5 text-xs font-semibold tracking-wide text-white uppercase ring-1 ring-white/25">
             {title}
           </span>
-          <span className="text-white/90">{note}</span>
+          <span className="text-white">{note}</span>
         </span>
         <Link
           href="/admin/landing"

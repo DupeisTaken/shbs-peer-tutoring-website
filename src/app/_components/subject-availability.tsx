@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
@@ -10,6 +11,7 @@ import { sortTutorSubjectRows } from "~/lib/subject-display-order";
 import { DisclosureIcon } from "./icons";
 import { Button, ChoiceButton } from "./ui/button";
 import { FilterToolbar, InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { ProfileDialog } from "./profile-dialog";
 import { useActionReview } from "./ui/action-review";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
@@ -30,6 +32,7 @@ export function SubjectAvailability() {
   const names = useTranslations("participantNames");
   const workflow = useTranslations("workflows");
   const ui = useTranslations("uiPatterns");
+  const approvals = useTranslations("approvals");
   const queryClient = useQueryClient();
   const [denied, setDenied] = useState(false);
   const data = api.subjectAvailability.options.useQuery(undefined, {
@@ -266,12 +269,59 @@ export function SubjectAvailability() {
           {data.error.message}
         </InlineNotice>
       )}
-      {(qualify.error ?? willingness.error) && (
-        <p role="alert">{(qualify.error ?? willingness.error)?.message}</p>
-      )}
-      {(qualify.isSuccess || willingness.isSuccess) && (
-        <p role="status">{workflow("saved")}</p>
-      )}
+      {(() => {
+        const mutationError = qualify.error ?? willingness.error;
+        const mutationApprovalId = queuedApprovalId(mutationError);
+        const dismissMutationError = () => {
+          if (qualify.error) qualify.reset?.();
+          if (willingness.error) willingness.reset?.();
+        };
+        const dismissMutationSuccess = () => {
+          if (qualify.isSuccess) qualify.reset?.();
+          if (willingness.isSuccess) willingness.reset?.();
+        };
+        return (
+          <>
+            {mutationApprovalId ? (
+              <StatusToast
+                tone="warning"
+                announcement="status"
+                onDismiss={dismissMutationError}
+                action={
+                  <Link
+                    className="link text-xs font-semibold"
+                    href={`/admin/approvals?request=${encodeURIComponent(mutationApprovalId)}`}
+                    onClick={dismissMutationError}
+                  >
+                    {approvals("viewRequest")}
+                  </Link>
+                }
+              >
+                {approvals("queuedBody")}
+              </StatusToast>
+            ) : (
+              mutationError && (
+                <StatusToast
+                  tone="error"
+                  announcement="alert"
+                  onDismiss={dismissMutationError}
+                >
+                  {mutationError.message}
+                </StatusToast>
+              )
+            )}
+            {(qualify.isSuccess || willingness.isSuccess) && (
+              <StatusToast
+                tone="success"
+                announcement="status"
+                onDismiss={dismissMutationSuccess}
+              >
+                {workflow("saved")}
+              </StatusToast>
+            )}
+          </>
+        );
+      })()}
       {groups.map((tutor) => {
         const displayName = participantNameLabel(
           tutor.englishName,
@@ -542,11 +592,6 @@ export function SubjectAvailability() {
                   >
                     {t("refreshFailed")}
                   </InlineNotice>
-                )}
-                {(qualify.error ?? willingness.error) && (
-                  <p role="alert">
-                    {(qualify.error ?? willingness.error)?.message}
-                  </p>
                 )}
                 <div className="space-y-2">
                   <InlineNotice tone="warning">

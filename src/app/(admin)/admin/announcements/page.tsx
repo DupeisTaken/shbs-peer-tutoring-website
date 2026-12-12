@@ -13,6 +13,10 @@ import { getQueryKey } from "@trpc/react-query";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 
 import { api } from "~/trpc/react";
 import { useReadOnly } from "~/app/_components/read-only";
@@ -55,86 +59,126 @@ function AnnouncementCard({
   const [title, setTitle] = useState(a.title);
   const [body, setBody] = useState(a.body);
   const fieldId = useId();
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const update = api.admin.updateAnnouncement.useMutation({
-    onSuccess: onChanged,
+    onSuccess: () => {
+      resetValidation();
+      onChanged();
+    },
   });
   const del = api.admin.deleteAnnouncement.useMutation();
 
   const dirty = title !== a.title || body !== a.body;
+  const titleInvalid = attempted && !title.trim();
+  const bodyInvalid = attempted && !body.trim();
+  const titleErrorId = `${fieldId}-title-error`;
+  const bodyErrorId = `${fieldId}-body-error`;
 
   return (
-    <div className={`card space-y-3 p-4 ${a.active ? "" : "bg-slate-50"}`}>
+    <form
+      ref={formRef}
+      noValidate
+      className={`card space-y-3 p-4 ${a.active ? "" : "bg-slate-50"}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (readOnly || !dirty || update.isPending) return;
+        if (!title.trim() || !body.trim()) {
+          markAttempted();
+          return;
+        }
+        resetValidation();
+        update.mutate({
+          id: a.id,
+          title: title.trim(),
+          body: body.trim(),
+        });
+      }}
+    >
       {/* Explicit sibling tracks align badges with the input rectangle, avoiding
        * auto-placement of a spanning label after reserved badge grid cells. */}
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1">
-        {readOnly ? (
-          <span className="flex-1 font-semibold text-slate-900">{a.title}</span>
-        ) : (
-          <>
-            <label
-              className="label col-span-3 row-start-1"
-              htmlFor={`${fieldId}-title`}
+      <div>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-1">
+          {readOnly ? (
+            <span className="flex-1 font-semibold text-slate-900">
+              {a.title}
+            </span>
+          ) : (
+            <>
+              <label
+                className="label col-span-3 row-start-1"
+                htmlFor={`${fieldId}-title`}
+              >
+                {t("admin.announcements.new.titlePlaceholder")}
+              </label>
+              <input
+                id={`${fieldId}-title`}
+                className="input col-span-3 row-start-2 w-full min-w-0 font-semibold lg:col-span-1"
+                aria-invalid={titleInvalid || undefined}
+                aria-describedby={titleInvalid ? titleErrorId : undefined}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </>
+          )}
+          {a.pinned && (
+            <span
+              className={`badge-slate ${readOnly ? "" : "col-start-2 row-start-3 lg:row-start-2"}`}
             >
-              {t("admin.announcements.new.titlePlaceholder")}
-            </label>
-            <input
-              id={`${fieldId}-title`}
-              className="input col-span-3 row-start-2 w-full min-w-0 font-semibold lg:col-span-1"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </>
-        )}
-        {a.pinned && (
+              {t("admin.announcements.badge.pinned")}
+            </span>
+          )}
           <span
-            className={`badge-slate ${readOnly ? "" : "col-start-2 row-start-3 lg:row-start-2"}`}
+            className={`${a.active ? "badge-green" : "badge-slate"} ${readOnly ? "" : "col-start-3 row-start-3 lg:row-start-2"}`}
           >
-            {t("admin.announcements.badge.pinned")}
+            {a.active
+              ? t("admin.announcements.badge.active")
+              : t("admin.announcements.badge.inactive")}
           </span>
+        </div>
+        {!readOnly && (
+          <FieldError id={titleErrorId}>
+            {titleInvalid ? t("formValidation.titleRequired") : null}
+          </FieldError>
         )}
-        <span
-          className={`${a.active ? "badge-green" : "badge-slate"} ${readOnly ? "" : "col-start-3 row-start-3 lg:row-start-2"}`}
-        >
-          {a.active
-            ? t("admin.announcements.badge.active")
-            : t("admin.announcements.badge.inactive")}
-        </span>
       </div>
       {readOnly ? (
         <p className="whitespace-pre-wrap text-slate-700">{a.body}</p>
       ) : (
-        <label className="block" htmlFor={`${fieldId}-body`}>
-          <span className="label">{t("admin.announcements.messageLabel")}</span>
-          <textarea
-            id={`${fieldId}-body`}
-            className="textarea w-full"
-            rows={3}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-          />
-        </label>
+        <div>
+          <label className="block" htmlFor={`${fieldId}-body`}>
+            <span className="label">
+              {t("admin.announcements.messageLabel")}
+            </span>
+            <textarea
+              id={`${fieldId}-body`}
+              className="textarea w-full"
+              rows={3}
+              aria-invalid={bodyInvalid || undefined}
+              aria-describedby={bodyInvalid ? bodyErrorId : undefined}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </label>
+          <FieldError id={bodyErrorId}>
+            {bodyInvalid ? t("formValidation.enterMessage") : null}
+          </FieldError>
+        </div>
       )}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           {!readOnly && (
             <button
+              type="submit"
               className="btn-primary btn-sm"
-              disabled={
-                !dirty || !title.trim() || !body.trim() || update.isPending
-              }
-              onClick={() =>
-                update.mutate({
-                  id: a.id,
-                  title: title.trim(),
-                  body: body.trim(),
-                })
-              }
+              disabled={!dirty || update.isPending}
             >
               {t("admin.announcements.card.save")}
             </button>
           )}
           {!readOnly && (
             <button
+              type="button"
               className="btn-secondary btn-sm"
               onClick={() => update.mutate({ id: a.id, pinned: !a.pinned })}
             >
@@ -145,6 +189,7 @@ function AnnouncementCard({
           )}
           {!readOnly && (
             <button
+              type="button"
               className="btn-secondary btn-sm"
               onClick={() => update.mutate({ id: a.id, active: !a.active })}
             >
@@ -166,6 +211,7 @@ function AnnouncementCard({
         </div>
         {!readOnly && (
           <button
+            type="button"
             className="link-danger self-start text-sm sm:ms-auto sm:self-center"
             disabled={review.blocked(a.id) || update.isPending}
             onClick={() =>
@@ -201,7 +247,7 @@ function AnnouncementCard({
           </p>
         )
       )}
-    </div>
+    </form>
   );
 }
 
@@ -284,6 +330,12 @@ export default function AnnouncementsPage() {
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [pinned, setPinned] = useState(false);
+  const {
+    formRef: createFormRef,
+    attempted: createAttempted,
+    markAttempted: markCreateAttempted,
+    resetValidation: resetCreateValidation,
+  } = useFormValidation<HTMLFormElement>();
   const create = api.admin.createAnnouncement.useMutation({
     onSuccess: async () => {
       setCreateOpen(false);
@@ -291,9 +343,16 @@ export default function AnnouncementsPage() {
       setBody("");
       setPinned(false);
       setAudience(defaultAnnouncementAudience());
+      resetCreateValidation();
       await invalidate();
     },
   });
+  const createTitleInvalid = createAttempted && !title.trim();
+  const createBodyInvalid = createAttempted && !body.trim();
+  const createRecipientsInvalid = createAttempted && !recipientCount;
+  const createTitleErrorId = `${fieldId}-title-error`;
+  const createBodyErrorId = `${fieldId}-body-error`;
+  const createRecipientsErrorId = `${fieldId}-recipients-error`;
 
   return (
     <div className="space-y-6">
@@ -319,34 +378,80 @@ export default function AnnouncementsPage() {
           title={t("admin.announcements.new.title")}
           size="wide"
           pending={create.isPending}
-          onClose={() => setCreateOpen(false)}
+          onClose={() => {
+            resetCreateValidation();
+            setCreateOpen(false);
+          }}
         >
-          <section className="space-y-3">
-            <label className="block" htmlFor={`${fieldId}-title`}>
-              <span className="label">
-                {t("admin.announcements.new.titlePlaceholder")}
-              </span>
-              <input
-                id={`${fieldId}-title`}
-                className="input w-full"
-                placeholder={t("admin.announcements.new.titlePlaceholder")}
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-            </label>
-            <label className="block" htmlFor={`${fieldId}-body`}>
-              <span className="label">
-                {t("admin.announcements.messageLabel")}
-              </span>
-              <textarea
-                id={`${fieldId}-body`}
-                className="textarea w-full"
-                rows={3}
-                placeholder={t("admin.announcements.new.messagePlaceholder")}
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
-              />
-            </label>
+          <form
+            ref={createFormRef}
+            noValidate
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (
+                create.isPending ||
+                candidates.isLoading ||
+                candidates.isError ||
+                candidatesHidden
+              )
+                return;
+              if (!title.trim() || !body.trim() || !recipientCount) {
+                markCreateAttempted();
+                return;
+              }
+              resetCreateValidation();
+              create.mutate({
+                title: title.trim(),
+                body: body.trim(),
+                pinned,
+                audience,
+              });
+            }}
+          >
+            <div>
+              <label className="block" htmlFor={`${fieldId}-title`}>
+                <span className="label">
+                  {t("admin.announcements.new.titlePlaceholder")}
+                </span>
+                <input
+                  id={`${fieldId}-title`}
+                  className="input w-full"
+                  aria-invalid={createTitleInvalid || undefined}
+                  aria-describedby={
+                    createTitleInvalid ? createTitleErrorId : undefined
+                  }
+                  placeholder={t("admin.announcements.new.titlePlaceholder")}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </label>
+              <FieldError id={createTitleErrorId}>
+                {createTitleInvalid ? t("formValidation.titleRequired") : null}
+              </FieldError>
+            </div>
+            <div>
+              <label className="block" htmlFor={`${fieldId}-body`}>
+                <span className="label">
+                  {t("admin.announcements.messageLabel")}
+                </span>
+                <textarea
+                  id={`${fieldId}-body`}
+                  className="textarea w-full"
+                  rows={3}
+                  aria-invalid={createBodyInvalid || undefined}
+                  aria-describedby={
+                    createBodyInvalid ? createBodyErrorId : undefined
+                  }
+                  placeholder={t("admin.announcements.new.messagePlaceholder")}
+                  value={body}
+                  onChange={(e) => setBody(e.target.value)}
+                />
+              </label>
+              <FieldError id={createBodyErrorId}>
+                {createBodyInvalid ? t("formValidation.enterMessage") : null}
+              </FieldError>
+            </div>
             {candidatesHidden ? (
               <StatePanel
                 kind="denied"
@@ -386,12 +491,27 @@ export default function AnnouncementsPage() {
               />
             )}
             {!candidatesHidden && candidates.data !== undefined && (
-              <RecipientPicker
-                candidates={candidates.data ?? []}
-                audience={audience}
-                onChange={setAudience}
-                loading={candidates.isLoading}
-              />
+              <div
+                className={
+                  createRecipientsInvalid ? "field-group-invalid" : undefined
+                }
+                data-invalid={createRecipientsInvalid ? "true" : undefined}
+                aria-describedby={
+                  createRecipientsInvalid ? createRecipientsErrorId : undefined
+                }
+              >
+                <RecipientPicker
+                  candidates={candidates.data ?? []}
+                  audience={audience}
+                  onChange={setAudience}
+                  loading={candidates.isLoading}
+                />
+                <FieldError id={createRecipientsErrorId}>
+                  {createRecipientsInvalid
+                    ? t("formValidation.selectRecipient")
+                    : null}
+                </FieldError>
+              </div>
             )}
             {queuedApprovalId(create.error) ? (
               <QueuedApprovalNotice
@@ -414,23 +534,13 @@ export default function AnnouncementsPage() {
                 {t("admin.announcements.new.pinLabel")}
               </label>
               <button
+                type="submit"
                 className="btn-primary btn-sm"
                 disabled={
-                  !title.trim() ||
-                  !body.trim() ||
                   create.isPending ||
-                  !recipientCount ||
                   candidates.isLoading ||
                   candidates.isError ||
                   candidatesHidden
-                }
-                onClick={() =>
-                  create.mutate({
-                    title: title.trim(),
-                    body: body.trim(),
-                    pinned,
-                    audience,
-                  })
                 }
               >
                 {create.isPending
@@ -438,7 +548,7 @@ export default function AnnouncementsPage() {
                   : t("admin.announcements.new.broadcast")}
               </button>
             </div>
-          </section>
+          </form>
         </ProfileDialog>
       )}
 

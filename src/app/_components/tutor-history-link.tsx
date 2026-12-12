@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { Button } from "./ui/button";
 import { DisclosureSection } from "./ui/disclosure-section";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import {
   ChangeReview,
   FormSection,
@@ -140,8 +141,26 @@ export function TutorHistoryLinkForm({
 }) {
   const t = useTranslations("tutorHistory");
   const common = useTranslations("uiPatterns");
+  const validation = useTranslations("formValidation");
   const utils = api.useUtils();
   const accountLabelId = useId();
+  const searchInputId = useId();
+  const searchErrorId = `${searchInputId}-error`;
+  const accountErrorId = `${accountLabelId}-error`;
+  const reasonInputId = useId();
+  const reasonErrorId = `${reasonInputId}-error`;
+  const {
+    formRef: searchFormRef,
+    attempted: searchAttempted,
+    markAttempted: markSearchAttempted,
+    resetValidation: resetSearchValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: previewRef,
+    attempted: previewAttempted,
+    markAttempted: markPreviewAttempted,
+    resetValidation: resetPreviewValidation,
+  } = useFormValidation<HTMLDivElement>();
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [userId, setUserId] = useState("");
@@ -208,6 +227,9 @@ export function TutorHistoryLinkForm({
   const disabled = busy || reviewing || unavailable || accessDenied || saved;
   const errorText = (message: string) =>
     t.has(message) ? t(message) : t("failed");
+  const searchInvalid = searchAttempted && search.trim().length < 2;
+  const accountInvalid = previewAttempted && !userId;
+  const reasonInvalid = previewAttempted && reason.trim().length < 10;
   return (
     <div className="space-y-4">
       {saved && (
@@ -237,33 +259,42 @@ export function TutorHistoryLinkForm({
           disabled={disabled}
         >
           <form
-            className="flex flex-wrap items-end gap-2"
+            ref={searchFormRef}
+            noValidate
+            className="space-y-1.5"
             onSubmit={(event) => {
               event.preventDefault();
-              if (
-                disabled ||
-                submitting.current ||
-                reviewingRef.current ||
-                search.trim().length < 2
-              )
+              if (disabled || submitting.current || reviewingRef.current)
                 return;
+              if (search.trim().length < 2) {
+                markSearchAttempted();
+                return;
+              }
+              resetSearchValidation();
+              resetPreviewValidation();
               setQuery(search.trim());
               setUserId("");
               resetReview();
             }}
           >
-            <label className="min-w-0 flex-1">
-              <span className="label">{t("searchAccount")}</span>
-              <input
-                className="input min-h-11 w-full lg:min-h-10"
-                value={search}
-                maxLength={100}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-            <Button type="submit" disabled={search.trim().length < 2}>
-              {t("search")}
-            </Button>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 flex-1" htmlFor={searchInputId}>
+                <span className="label">{t("searchAccount")}</span>
+                <input
+                  id={searchInputId}
+                  className="input min-h-11 w-full lg:min-h-10"
+                  aria-invalid={searchInvalid || undefined}
+                  aria-describedby={searchInvalid ? searchErrorId : undefined}
+                  value={search}
+                  maxLength={100}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </label>
+              <Button type="submit">{t("search")}</Button>
+            </div>
+            <FieldError id={searchErrorId}>
+              {searchInvalid ? validation("minCharacters", { min: 2 }) : null}
+            </FieldError>
           </form>
           {query && candidates.isFetching && !candidates.data && (
             <StatePanel kind="loading" title={t("loading")} />
@@ -285,74 +316,96 @@ export function TutorHistoryLinkForm({
           {query && candidates.data?.length === 0 && (
             <StatePanel kind="empty" title={t("noAccounts")} />
           )}
-          <label className="block">
-            <span id={accountLabelId} className="label">
-              {t("chooseAccount")}
-            </span>
-            <select
-              aria-labelledby={accountLabelId}
-              className="select min-h-11 w-full lg:min-h-10"
-              value={userId}
-              disabled={!candidates.data?.length || !!candidates.error}
-              onChange={(event) => {
-                setUserId(event.target.value);
+          <div ref={previewRef} className="space-y-4">
+            <div>
+              <label className="block">
+                <span id={accountLabelId} className="label">
+                  {t("chooseAccount")}
+                </span>
+                <select
+                  aria-labelledby={accountLabelId}
+                  aria-invalid={accountInvalid || undefined}
+                  aria-describedby={accountInvalid ? accountErrorId : undefined}
+                  className="select min-h-11 w-full lg:min-h-10"
+                  value={userId}
+                  disabled={!candidates.data?.length || !!candidates.error}
+                  onChange={(event) => {
+                    setUserId(event.target.value);
+                    resetReview();
+                  }}
+                >
+                  <option value="">{t("chooseAccount")}</option>
+                  {candidates.data?.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name ?? account.username ?? account.email} ·{" "}
+                      {account.email}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <FieldError id={accountErrorId}>
+                {accountInvalid ? validation("selectOption") : null}
+              </FieldError>
+            </div>
+            <div>
+              <label className="block" htmlFor={reasonInputId}>
+                <span className="label">{t("evidence")}</span>
+                <textarea
+                  id={reasonInputId}
+                  className="input w-full"
+                  rows={3}
+                  aria-invalid={reasonInvalid || undefined}
+                  aria-describedby={reasonInvalid ? reasonErrorId : undefined}
+                  value={reason}
+                  minLength={10}
+                  maxLength={1000}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    resetReview();
+                  }}
+                />
+              </label>
+              <FieldError id={reasonErrorId}>
+                {reasonInvalid
+                  ? validation("minCharacters", { min: 10 })
+                  : null}
+              </FieldError>
+            </div>
+            <Button
+              disabled={!!candidates.error}
+              onClick={() => {
+                if (
+                  disabled ||
+                  submitting.current ||
+                  reviewingRef.current ||
+                  committed.current
+                )
+                  return;
+                if (!userId || reason.trim().length < 10) {
+                  markPreviewAttempted();
+                  return;
+                }
+                resetPreviewValidation();
+                reviewingRef.current = true;
+                setReviewing(true);
                 resetReview();
+                void utils.tutorHistory.preview
+                  .fetch({ tutorId, userId })
+                  .then(setPreview)
+                  .catch((failure: unknown) => {
+                    setError(
+                      failure instanceof Error ? failure.message : "failed",
+                    );
+                  })
+                  .finally(() => {
+                    reviewingRef.current = false;
+                    setReviewing(false);
+                  });
               }}
             >
-              <option value="">{t("chooseAccount")}</option>
-              {candidates.data?.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name ?? account.username ?? account.email} ·{" "}
-                  {account.email}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block">
-            <span className="label">{t("evidence")}</span>
-            <textarea
-              className="input w-full"
-              rows={3}
-              value={reason}
-              minLength={10}
-              maxLength={1000}
-              onChange={(event) => {
-                setReason(event.target.value);
-                resetReview();
-              }}
-            />
-          </label>
-          <Button
-            disabled={
-              !userId || reason.trim().length < 10 || !!candidates.error
-            }
-            onClick={() => {
-              if (
-                disabled ||
-                submitting.current ||
-                reviewingRef.current ||
-                committed.current
-              )
-                return;
-              reviewingRef.current = true;
-              setReviewing(true);
-              resetReview();
-              void utils.tutorHistory.preview
-                .fetch({ tutorId, userId })
-                .then(setPreview)
-                .catch((failure: unknown) => {
-                  setError(
-                    failure instanceof Error ? failure.message : "failed",
-                  );
-                })
-                .finally(() => {
-                  reviewingRef.current = false;
-                  setReviewing(false);
-                });
-            }}
-          >
-            {t("preview")}
-          </Button>
+              {t("preview")}
+            </Button>
+          </div>
           {preview && (
             <ChangeReview
               title={t("reviewTitle")}

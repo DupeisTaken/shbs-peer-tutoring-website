@@ -395,12 +395,19 @@ it("requires a revision reason, admits one confirmed generation and recovers fai
   render(show());
   await openPanel();
   await previewReport();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: en.monthlyHours.generateRevision,
-    }).disabled,
-  ).toBe(true);
-  fireEvent.change(screen.getByLabelText(en.monthlyHours.revisionReason), {
+  const generateBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.monthlyHours.generateRevision,
+  });
+  expect(generateBtn.disabled).toBe(false);
+  fireEvent.click(generateBtn);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const reasonBox = screen.getByLabelText(en.monthlyHours.revisionReason);
+  expect(reasonBox.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(reasonBox);
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.formValidation.enterReason,
+  );
+  fireEvent.change(reasonBox, {
     target: { value: "Corrected stored credit" },
   });
   fireEvent.click(

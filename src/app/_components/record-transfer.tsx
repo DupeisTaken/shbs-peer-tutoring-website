@@ -9,7 +9,8 @@ import {
   type TransferFile,
 } from "~/lib/record-transfer";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
-import { InlineNotice } from "./ui/patterns";
+import { InlineNotice, ScrollTable } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useActionReview } from "./ui/action-review";
 import { FieldRequirement } from "./field-requirement";
 import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
@@ -17,6 +18,7 @@ import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
 export function RecordTransfer() {
   const t = useTranslations("recordTransfer");
   const history = useTranslations("tuteeHistory");
+  const ui = useTranslations("uiPatterns");
   const interventions = useTranslations("admin.interventions");
   const actionReview = useTranslations("actionReview");
   const utils = api.useUtils();
@@ -25,11 +27,13 @@ export function RecordTransfer() {
   const [reading, setReading] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [importReason, setImportReason] = useState("");
+  const [dismissedImport, setDismissedImport] = useState<unknown>(null);
   const selection = useRef(0);
   const exportReview = useActionReview();
   const preview = api.recordTransfer.preview.useMutation();
   const importer = api.recordTransfer.import.useMutation({
     onSuccess: async () => {
+      setDismissedImport(null);
       await utils.invalidate();
     },
   });
@@ -42,6 +46,12 @@ export function RecordTransfer() {
     preview.error?.message ??
     importer.error?.message ??
     exporter.error?.message;
+  const dismissError = () => {
+    if (fileError) setFileError(null);
+    else if (preview.error) preview.reset?.();
+    else if (importer.error) importer.reset?.();
+    else if (exporter.error) exporter.reset?.();
+  };
 
   async function download(templates: boolean, reason?: string) {
     setFileError(null);
@@ -71,6 +81,7 @@ export function RecordTransfer() {
     setFileError(null);
     setConfirmed(false);
     setImportReason("");
+    setDismissedImport(null);
     preview.reset();
     importer.reset();
     exporter.reset();
@@ -203,6 +214,7 @@ export function RecordTransfer() {
           onClick={() => {
             setConfirmed(false);
             setImportReason("");
+            setDismissedImport(null);
             importer.reset();
             preview.mutate({ files });
           }}
@@ -210,8 +222,11 @@ export function RecordTransfer() {
           {preview.isPending ? t("working") : t("preview")}
         </button>
         {summary && (
-          <div className="overflow-x-auto rounded-lg border border-slate-200">
-            <table className="data-table">
+          <ScrollTable
+            label={importer.data ? t("complete") : t("previewTitle")}
+            hint={ui("scrollTable")}
+          >
+            <table className="data-table rounded-lg border border-slate-200">
               <caption className="px-4 py-3 text-left text-sm font-semibold">
                 {importer.data ? t("complete") : t("previewTitle")}
               </caption>
@@ -232,7 +247,7 @@ export function RecordTransfer() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollTable>
         )}
         {preview.data && !importer.data && (
           <ImportConfirmation
@@ -252,22 +267,24 @@ export function RecordTransfer() {
             }
           />
         )}
-        {importer.data && (
-          <p
-            role="status"
-            className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800"
+        {importer.data && dismissedImport !== importer.data && (
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => setDismissedImport(importer.data)}
           >
             {t("success")}
-          </p>
+          </StatusToast>
         )}
       </section>
       {error && (
-        <p
-          role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm break-words text-red-800"
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={dismissError}
         >
           {error}
-        </p>
+        </StatusToast>
       )}
       <p className="muted text-sm">{t("scope")}</p>
     </div>

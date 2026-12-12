@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { getQueryKey } from "@trpc/react-query";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { translationAccess } from "~/lib/translation-access";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -15,6 +16,7 @@ import {
   useSessionAccessDenied,
   useSessionViewState,
 } from "./session-view-state";
+import { useActionReview } from "./ui/action-review";
 import { ChoiceButton } from "./ui/button";
 import { FilterToolbar } from "./ui/patterns";
 import { TranslationReviewError } from "./translation-review-error";
@@ -72,6 +74,7 @@ export function TranslationReview({
   const submittedRead = useRef<(() => Promise<unknown>) | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<Error | null>(null);
+  const review = useActionReview();
   const reviewInput = { page, state: state === "ALL" ? undefined : state };
   const rows = api.translationReview.list.useQuery(reviewInput, {
     // Current page labels must revalidate on return after a title/slug edit.
@@ -96,7 +99,11 @@ export function TranslationReview({
   useLayoutEffect(() => {
     synchronizationAllowed.current = !concealed && !denied && access.enter;
   });
-  const refresh = async () => {
+  const revokeReview = review.revoke;
+  useEffect(() => {
+    if (concealed || denied || !access.enter || !access.publish) revokeReview();
+  }, [concealed, denied, access.enter, access.publish, revokeReview]);
+  const refresh = async (throwOnError = false) => {
     setRefreshing(true);
     try {
       if (!ownerActive.current || !synchronizationAllowed.current)
@@ -133,12 +140,14 @@ export function TranslationReview({
       setRefreshError(
         error instanceof Error ? error : new Error(String(error)),
       );
+      if (throwOnError) throw error;
     } finally {
       setRefreshing(false);
     }
   };
   const decide = api.translationReview.decide.useMutation({
     onSuccess: async (_result, input) => {
+      if (input.approve === false) return;
       acceptedIds.current.add(input.id);
       setAccepted((previous) => new Set(previous).add(input.id));
       await refresh();
@@ -146,7 +155,7 @@ export function TranslationReview({
     onError: async (error, input) => {
       if (error.message === TRANSLATION_PAGE_MISSING)
         setMissingPages((previous) => ({ ...previous, [input.id]: true }));
-      if (error.data?.approvalId) {
+      if (input.approve !== false && error.data?.approvalId) {
         const id = error.data.approvalId;
         acceptedIds.current.add(input.id);
         setAccepted((previous) => new Set(previous).add(input.id));
@@ -166,6 +175,7 @@ export function TranslationReview({
   const blocked =
     concealed ||
     decide.isPending ||
+    review.busy ||
     refreshing ||
     !!readError ||
     !!refreshError;
@@ -211,6 +221,83 @@ export function TranslationReview({
     };
     decide.mutate({ id, approve, expectedUpdatedAt });
   };
+  const openRejectReview = (
+    draft: NonNullable<typeof rows.data>[number],
+  ) => {
+    if (
+      !ownerActive.current ||
+      admission.current ||
+      blocked ||
+      acceptedIds.current.has(draft.id) ||
+      !access.publish
+    )
+      return;
+    const payload = draft.payload as Record<string, unknown>;
+    const summaryParts = [
+      t(operationLabels[draft.operation] ?? "website"),
+      typeof payload.locale === "string" ? payload.locale : null,
+      typeof payload.key === "string"
+        ? payload.key
+        : typeof payload.title === "string"
+          ? payload.title
+          : (draft.pageTarget?.address ?? null),
+    ].filter((part): part is string => Boolean(part));
+    review.open({
+      key: draft.id,
+      title: t("rejectConfirmTitle"),
+      description: t("rejectConfirmHelp"),
+      confirmLabel: workflow("rejectDraft"),
+      details: summaryParts.length ? (
+        <p className="text-sm font-medium text-slate-800 [overflow-wrap:anywhere]">
+          {summaryParts.join(" · ")}
+        </p>
+      ) : undefined,
+      commit: async () => {
+        if (
+          !ownerActive.current ||
+          !synchronizationAllowed.current ||
+          admission.current ||
+          acceptedIds.current.has(draft.id) ||
+          decide.isPending ||
+          refreshing ||
+          !!readError ||
+          !!refreshError
+        )
+          throw new Error(t("readFailed"));
+        admission.current = true;
+        const scope = { page, state: state === "ALL" ? undefined : state };
+        submittedRead.current = async () => {
+          const data = await utils.translationReview.list.fetch(scope, {
+            staleTime: 0,
+          });
+          if (data == null) throw new Error(t("readFailed"));
+        };
+        try {
+          const result = await decide.mutateAsync({
+            id: draft.id,
+            approve: false,
+            expectedUpdatedAt: draft.updatedAt,
+          });
+          acceptedIds.current.add(draft.id);
+          setAccepted((previous) => new Set(previous).add(draft.id));
+          return result;
+        } catch (error) {
+          const approvalId = queuedApprovalId(error);
+          if (approvalId) {
+            acceptedIds.current.add(draft.id);
+            setAccepted((previous) => new Set(previous).add(draft.id));
+            setRequested((previous) => ({ ...previous, [draft.id]: approvalId }));
+          }
+          throw error;
+        } finally {
+          admission.current = false;
+        }
+      },
+      refresh: () => refresh(true),
+      approvalId: queuedApprovalId,
+      renderError: (message) => <TranslationReviewError message={message} />,
+    });
+  };
   if (concealed) return null;
   if (denied || !access.enter)
     return (
@@ -228,7 +315,10 @@ export function TranslationReview({
         )}
       </div>
     );
-  const decisionError = decide.error?.data?.approvalId ? null : decide.error;
+  const decisionError =
+    decide.error?.data?.approvalId || decide.variables?.approve === false
+      ? null
+      : decide.error;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -381,10 +471,12 @@ export function TranslationReview({
             {draft.state === "PENDING" && access.publish && (
               <div className="flex flex-wrap gap-3">
                 <button
+                  type="button"
                   className="btn-primary"
                   disabled={
                     blocked ||
                     accepted.has(draft.id) ||
+                    review.blocked(draft.id) ||
                     draft.needsResubmission ||
                     pageMissing
                   }
@@ -393,11 +485,14 @@ export function TranslationReview({
                   {workflow("approve")}
                 </button>
                 <button
-                  className="btn-secondary"
-                  disabled={blocked || accepted.has(draft.id)}
-                  onClick={() =>
-                    submitDecision(draft.id, false, draft.updatedAt)
+                  type="button"
+                  className="btn-danger"
+                  disabled={
+                    blocked ||
+                    accepted.has(draft.id) ||
+                    review.blocked(draft.id)
                   }
+                  onClick={() => openRejectReview(draft)}
                 >
                   {workflow("rejectDraft")}
                 </button>
@@ -462,6 +557,7 @@ export function TranslationReview({
       {page > 0 && rows.data?.length === 0 && (
         <Pager page={page} setPage={setPage} more={false} />
       )}
+      {review.dialog}
     </div>
   );
 }

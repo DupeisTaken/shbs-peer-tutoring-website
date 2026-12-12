@@ -1,17 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
+import { isProgramTimeZone } from "~/lib/program-time";
 import { useReadOnly } from "./read-only";
 import { useActionReview } from "./ui/action-review";
 import { Button } from "./ui/button";
 import { DisclosureSection } from "./ui/disclosure-section";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import {
@@ -56,9 +58,24 @@ export function MonthlyHoursPanel() {
 function MonthlyHoursSettings() {
   const t = useTranslations("monthlyHours");
   const approvals = useTranslations("approvals");
+  const validation = useTranslations("formValidation");
+  const timeZoneText = useTranslations("programTimeZone");
   const format = useFormatter();
+  const fieldId = useId();
   const queryClient = useQueryClient();
   const review = useActionReview();
+  const {
+    formRef: settingsFormRef,
+    attempted: settingsAttempted,
+    markAttempted: markSettingsAttempted,
+    resetValidation: resetSettingsValidation,
+  } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: generateRef,
+    attempted: generateAttempted,
+    markAttempted: markGenerateAttempted,
+    resetValidation: resetGenerateValidation,
+  } = useFormValidation<HTMLDivElement>();
   const [denied, setDenied] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [month, setMonth] = useState("");
@@ -95,6 +112,8 @@ function MonthlyHoursSettings() {
     setDraft(null);
     setRequestedMonth("");
     setReason("");
+    resetSettingsValidation();
+    resetGenerateValidation();
   }
   const { revoke } = review;
   useEffect(() => {
@@ -147,11 +166,37 @@ function MonthlyHoursSettings() {
       throw new Error("Monthly report settings refresh failed");
     setDraft(draftFrom(result.data.config));
     setRequestedMonth("");
+    resetSettingsValidation();
+    resetGenerateValidation();
   };
+  const dayBad =
+    !!draft &&
+    (!Number.isInteger(draft.dayOfMonth) ||
+      draft.dayOfMonth < 1 ||
+      draft.dayOfMonth > 28);
+  const timeBad =
+    !!draft && !/^\d{2}:\d{2}$/.test(draft.localTime.trim());
+  const zoneBad =
+    !!draft &&
+    (!draft.timeZone.trim() || !isProgramTimeZone(draft.timeZone.trim()));
+  const recipientsBad =
+    !!draft && draft.enabled && draft.recipientUserIds.length === 0;
+  const dayInvalid = settingsAttempted && dayBad;
+  const timeInvalid = settingsAttempted && timeBad;
+  const zoneInvalid = settingsAttempted && zoneBad;
+  const recipientsInvalid = settingsAttempted && recipientsBad;
+  const reasonInvalid =
+    generateAttempted && !!snapshot && snapshot.latestRevision > 0 && !reason.trim();
   const saveDraft = () => {
-    if (!ready || !draft || !data?.canEdit || stale) return;
+    if (!ready || !draft || !data?.canEdit || stale || !dirty) return;
+    if (dayBad || timeBad || zoneBad || recipientsBad) {
+      markSettingsAttempted();
+      return;
+    }
+    resetSettingsValidation();
     const { version, ...fields } = draft;
-    const input = { ...fields, expectedVersion: version };
+    const trimmedZone = fields.timeZone.trim();
+    const input = { ...fields, timeZone: trimmedZone, expectedVersion: version };
     const key = `monthly-settings:${draft.version}`;
     review.open({
       key,
@@ -165,7 +210,7 @@ function MonthlyHoursSettings() {
           {t("scheduleSummary", {
             day: draft.dayOfMonth,
             time: draft.localTime,
-            zone: draft.timeZone,
+            zone: trimmedZone,
             count: draft.recipientUserIds.length,
           })}
         </p>
@@ -183,10 +228,14 @@ function MonthlyHoursSettings() {
       !data.serviceHoursEnabled ||
       !data.config.enabled ||
       preview.error ||
-      preview.isFetching ||
-      (snapshot.latestRevision > 0 && !reason.trim())
+      preview.isFetching
     )
       return;
+    if (snapshot.latestRevision > 0 && !reason.trim()) {
+      markGenerateAttempted();
+      return;
+    }
+    resetGenerateValidation();
     const input = {
       month: snapshot.month,
       expectedVersion: snapshot.configVersion,
@@ -319,6 +368,8 @@ function MonthlyHoursSettings() {
                 <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
               )}
               <form
+                ref={settingsFormRef}
+                noValidate
                 className="space-y-3"
                 onSubmit={(event) => {
                   event.preventDefault();
@@ -348,99 +399,165 @@ function MonthlyHoursSettings() {
                     {t("enable")}
                   </label>
                   <div className="grid gap-3 sm:grid-cols-3">
-                    <label className="space-y-1 text-sm">
-                      <span className="block">{t("day")}</span>
-                      <input
-                        type="number"
-                        min={1}
-                        max={28}
-                        required
-                        className="input w-full"
-                        value={draft.dayOfMonth}
-                        onChange={(event) =>
-                          update({ dayOfMonth: Number(event.target.value) })
-                        }
-                      />
-                    </label>
-                    <label className="space-y-1 text-sm">
-                      <span className="block">{t("time")}</span>
-                      <input
-                        type="time"
-                        required
-                        className="input w-full"
-                        value={draft.localTime}
-                        onChange={(event) =>
-                          update({ localTime: event.target.value })
-                        }
-                      />
-                    </label>
-                    <label className="min-w-0 space-y-1 text-sm">
-                      <span className="block">{t("zone")}</span>
-                      <input
-                        required
-                        className="input w-full"
-                        value={draft.timeZone}
-                        onChange={(event) =>
-                          update({ timeZone: event.target.value })
-                        }
-                      />
-                    </label>
+                    <div>
+                      <label
+                        className="block space-y-1 text-sm"
+                        htmlFor={`${fieldId}-day`}
+                      >
+                        <span className="block">{t("day")}</span>
+                        <input
+                          id={`${fieldId}-day`}
+                          type="number"
+                          min={1}
+                          max={28}
+                          required
+                          aria-invalid={dayInvalid || undefined}
+                          aria-describedby={
+                            dayInvalid ? `${fieldId}-day-error` : undefined
+                          }
+                          className="input w-full"
+                          value={
+                            Number.isNaN(draft.dayOfMonth)
+                              ? ""
+                              : draft.dayOfMonth
+                          }
+                          onChange={(event) =>
+                            update({
+                              dayOfMonth:
+                                event.target.value === ""
+                                  ? Number.NaN
+                                  : Number(event.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <FieldError id={`${fieldId}-day-error`}>
+                        {dayInvalid ? t("invalidDay") : null}
+                      </FieldError>
+                    </div>
+                    <div>
+                      <label
+                        className="block space-y-1 text-sm"
+                        htmlFor={`${fieldId}-time`}
+                      >
+                        <span className="block">{t("time")}</span>
+                        <input
+                          id={`${fieldId}-time`}
+                          type="time"
+                          required
+                          aria-invalid={timeInvalid || undefined}
+                          aria-describedby={
+                            timeInvalid ? `${fieldId}-time-error` : undefined
+                          }
+                          className="input w-full"
+                          value={draft.localTime}
+                          onChange={(event) =>
+                            update({ localTime: event.target.value })
+                          }
+                        />
+                      </label>
+                      <FieldError id={`${fieldId}-time-error`}>
+                        {timeInvalid ? validation("requiredField") : null}
+                      </FieldError>
+                    </div>
+                    <div className="min-w-0">
+                      <label
+                        className="block min-w-0 space-y-1 text-sm"
+                        htmlFor={`${fieldId}-zone`}
+                      >
+                        <span className="block">{t("zone")}</span>
+                        <input
+                          id={`${fieldId}-zone`}
+                          required
+                          aria-invalid={zoneInvalid || undefined}
+                          aria-describedby={
+                            zoneInvalid ? `${fieldId}-zone-error` : undefined
+                          }
+                          className="input w-full"
+                          value={draft.timeZone}
+                          onChange={(event) =>
+                            update({ timeZone: event.target.value })
+                          }
+                        />
+                      </label>
+                      <FieldError id={`${fieldId}-zone-error`}>
+                        {zoneInvalid ? timeZoneText("invalid") : null}
+                      </FieldError>
+                    </div>
                   </div>
                   <p id="monthly-schedule-help" className="muted text-sm">
                     {t("scheduleHelp")}
                   </p>
-                  <fieldset className="space-y-2">
-                    <legend className="mb-2 text-sm font-semibold">
-                      {t("recipients")}
-                    </legend>
-                    <p className="muted text-sm">{t("recipientHelp")}</p>
-                    {data.staff.length === 0 && (
-                      <p className="muted text-sm">{t("noRecipients")}</p>
-                    )}
-                    {data.staff.map((staff) => (
-                      <label
-                        key={staff.userId}
-                        className="flex min-h-11 items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm"
-                      >
-                        <input
-                          type="checkbox"
-                          className="mt-1 shrink-0"
-                          disabled={
-                            !staff.eligible &&
-                            !draft.recipientUserIds.includes(staff.userId)
-                          }
-                          checked={draft.recipientUserIds.includes(
-                            staff.userId,
-                          )}
-                          onChange={(event) =>
-                            update({
-                              recipientUserIds: event.target.checked
-                                ? [...draft.recipientUserIds, staff.userId]
-                                : draft.recipientUserIds.filter(
-                                    (id) => id !== staff.userId,
-                                  ),
-                            })
-                          }
-                        />
-                        <span className="min-w-0 break-words">
-                          <span className="font-medium">
-                            {staff.name ?? t("unnamed")}
-                          </span>
-                          <span className="muted block">
-                            {staff.addresses
-                              .map((address) => address.email)
-                              .join(", ") || t("noAddress")}
-                          </span>
-                          {!staff.eligible && (
-                            <span className="block text-amber-800">
-                              {t("ineligible")}
+                  <div>
+                    <fieldset
+                      data-invalid={recipientsInvalid ? "true" : undefined}
+                      aria-invalid={recipientsInvalid || undefined}
+                      aria-describedby={
+                        recipientsInvalid
+                          ? `${fieldId}-recipients-error`
+                          : undefined
+                      }
+                      className={
+                        recipientsInvalid
+                          ? "field-group-invalid space-y-2 rounded-lg"
+                          : "space-y-2"
+                      }
+                    >
+                      <legend className="mb-2 text-sm font-semibold">
+                        {t("recipients")}
+                      </legend>
+                      <p className="muted text-sm">{t("recipientHelp")}</p>
+                      {data.staff.length === 0 && (
+                        <p className="muted text-sm">{t("noRecipients")}</p>
+                      )}
+                      {data.staff.map((staff) => (
+                        <label
+                          key={staff.userId}
+                          className="flex min-h-11 items-start gap-3 rounded-lg border border-slate-200 p-3 text-sm"
+                        >
+                          <input
+                            type="checkbox"
+                            className="mt-1 shrink-0"
+                            disabled={
+                              !staff.eligible &&
+                              !draft.recipientUserIds.includes(staff.userId)
+                            }
+                            checked={draft.recipientUserIds.includes(
+                              staff.userId,
+                            )}
+                            onChange={(event) =>
+                              update({
+                                recipientUserIds: event.target.checked
+                                  ? [...draft.recipientUserIds, staff.userId]
+                                  : draft.recipientUserIds.filter(
+                                      (id) => id !== staff.userId,
+                                    ),
+                              })
+                            }
+                          />
+                          <span className="min-w-0 break-words">
+                            <span className="font-medium">
+                              {staff.name ?? t("unnamed")}
                             </span>
-                          )}
-                          <MonthlyHoursReason reason={staff.reason} />
-                        </span>
-                      </label>
-                    ))}
-                  </fieldset>
+                            <span className="muted block">
+                              {staff.addresses
+                                .map((address) => address.email)
+                                .join(", ") || t("noAddress")}
+                            </span>
+                            {!staff.eligible && (
+                              <span className="block text-amber-800">
+                                {t("ineligible")}
+                              </span>
+                            )}
+                            <MonthlyHoursReason reason={staff.reason} />
+                          </span>
+                        </label>
+                      ))}
+                    </fieldset>
+                    <FieldError id={`${fieldId}-recipients-error`}>
+                      {recipientsInvalid ? validation("selectRecipient") : null}
+                    </FieldError>
+                  </div>
                   {data.canEdit && (
                     <Button
                       type="submit"
@@ -448,8 +565,6 @@ function MonthlyHoursSettings() {
                       disabled={
                         !dirty ||
                         stale ||
-                        (draft.enabled &&
-                          draft.recipientUserIds.length === 0) ||
                         review.blocked(`monthly-settings:${draft.version}`)
                       }
                     >
@@ -493,6 +608,7 @@ function MonthlyHoursSettings() {
                         setMonth(event.target.value);
                         setRequestedMonth("");
                         setReason("");
+                        resetGenerateValidation();
                       }}
                     />
                   </label>
@@ -532,7 +648,7 @@ function MonthlyHoursSettings() {
                   />
                 )}
                 {snapshot && (
-                  <div className="space-y-3">
+                  <div ref={generateRef} className="space-y-3">
                     <MonthlyHoursPreview preview={snapshot} />
                     <ul className="space-y-2 text-sm">
                       {snapshot.recipients.map((recipient) => (
@@ -550,17 +666,32 @@ function MonthlyHoursSettings() {
                       ))}
                     </ul>
                     {snapshot.latestRevision > 0 && (
-                      <label className="block space-y-1 text-sm">
-                        <span className="block">{t("revisionReason")}</span>
-                        <textarea
-                          className="input w-full"
-                          required
-                          maxLength={1000}
-                          value={reason}
-                          disabled={review.busy}
-                          onChange={(event) => setReason(event.target.value)}
-                        />
-                      </label>
+                      <div>
+                        <label
+                          className="block space-y-1 text-sm"
+                          htmlFor={`${fieldId}-reason`}
+                        >
+                          <span className="block">{t("revisionReason")}</span>
+                          <textarea
+                            id={`${fieldId}-reason`}
+                            className="input w-full"
+                            required
+                            maxLength={1000}
+                            aria-invalid={reasonInvalid || undefined}
+                            aria-describedby={
+                              reasonInvalid
+                                ? `${fieldId}-reason-error`
+                                : undefined
+                            }
+                            value={reason}
+                            disabled={review.busy}
+                            onChange={(event) => setReason(event.target.value)}
+                          />
+                        </label>
+                        <FieldError id={`${fieldId}-reason-error`}>
+                          {reasonInvalid ? validation("enterReason") : null}
+                        </FieldError>
+                      </div>
                     )}
                     {data.canGenerate && (
                       <Button
@@ -571,7 +702,6 @@ function MonthlyHoursSettings() {
                           !data.config.enabled ||
                           !!preview.error ||
                           preview.isFetching ||
-                          (snapshot.latestRevision > 0 && !reason.trim()) ||
                           review.blocked(
                             `monthly-generate:${snapshot.month}:${snapshot.contentHash}:${snapshot.latestRevision}`,
                           )
