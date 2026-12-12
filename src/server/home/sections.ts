@@ -12,6 +12,8 @@ export interface PublicSection {
   title: string;
   /** Markdown — rendered via <Markdown>; may embed images as ![alt](/api/images/<id>). */
   body: string;
+  /** Resolved translation locale (may fall back to "en" when the active UI locale is untranslated). */
+  locale: string;
   openByDefault: boolean;
   /** INLINE expands an accordion in place; PAGE links to /p/<slug>. */
   mode: "INLINE" | "PAGE";
@@ -61,6 +63,7 @@ export async function getLandingSections(
         id: section.id,
         title: tr.title,
         body: tr.body,
+        locale: tr.locale,
         openByDefault: section.openByDefault,
         mode: section.mode,
         slug: section.slug,
@@ -78,7 +81,12 @@ export async function getSectionBySlug(
   db: typeof DbClient,
   slug: string,
   locale: string,
-): Promise<{ title: string; body: string; published: boolean } | null> {
+): Promise<{
+  title: string;
+  body: string;
+  locale: string;
+  published: boolean;
+} | null> {
   return readCachedHomeData(db, `section:${slug}:${locale}`, async () => {
     const section = await db.landingSection.findUnique({
       where: { slug },
@@ -91,6 +99,11 @@ export async function getSectionBySlug(
     if (section?.mode !== "PAGE") return null;
     const tr = pickTranslation(section.translations, locale);
     if (!tr) return null;
-    return { title: tr.title, body: tr.body, published: section.published };
+    return {
+      title: tr.title,
+      body: tr.body,
+      locale: tr.locale,
+      published: section.published,
+    };
   });
 }

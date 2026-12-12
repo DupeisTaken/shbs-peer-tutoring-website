@@ -110,6 +110,9 @@ describe("rateLimit", () => {
     expect(resolveRateLimitNamespace("home-images:user:u-1")).toBe(
       "authenticated",
     );
+    expect(resolveRateLimitNamespace("departure:request:u-1")).toBe(
+      "authenticated",
+    );
     expect(resolveRateLimitNamespace("trpc-unauth:ip:192.0.2.1")).toBe(
       "public-endpoints",
     );

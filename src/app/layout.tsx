@@ -18,6 +18,7 @@ import { sessionIdentity } from "~/lib/session-identity";
 import { TranslationIntentRecoveryLink } from "~/app/_components/translation-intent-recovery-link";
 import { prepareRootClientI18nBundle } from "~/server/i18n/client-bundle";
 import { listLanguages } from "~/server/i18n/languages";
+import { localeDirection } from "~/i18n/config";
 import { CSP_NONCE_HEADER } from "~/server/security-headers";
 
 export async function generateMetadata() {
@@ -52,7 +53,12 @@ export default async function RootLayout({
     session?.user ? "signed-in" : "public",
   );
   return (
-    <html lang={locale} data-theme={theme} className={GeistSans.variable}>
+    <html
+      lang={locale}
+      dir={localeDirection(locale)}
+      data-theme={theme}
+      className={GeistSans.variable}
+    >
       <head>
         {/* eslint-disable-next-line @next/next/no-sync-scripts */}
         <script src={i18nBundle.scriptUrl} nonce={nonce} />

@@ -127,13 +127,13 @@ When interviews are enabled, the panel has at least **three distinct active tuto
 
 Retain the teaching demonstration format: the team supplies a topic at least 24 hours beforehand and normally allows 15–20 minutes for the demonstration. These are organizational expectations, not automatic website timers. Confirm arrangements with the chair.
 
-Every panelist must vote before a final decision. A simple majority decides; the chair resolves a tie. When approving, the ADMIN or HEAD chair records actual completion, duration and attendance. Acceptance, service credits and initial-applicant registration setup apply together, and active ADMIN and HEAD accounts are notified. An existing linked account does not need a new registration code; additional-qualification requests do not create one. An ADMIN chair’s rejection still requires HEAD approval. A pending proposal is not admission. Changed panel or review evidence requires fresh review.
+Every panelist must vote before a final decision. A simple majority decides; the chair resolves a tie. When approving, the ADMIN or HEAD chair records actual completion, duration and attendance. Acceptance, service credits and initial-applicant registration setup apply together, and active ADMIN and HEAD accounts are notified. An existing linked account does not need a new registration code; additional-qualification requests do not create one. An ADMIN or HEAD chair’s rejection also applies directly. A pending proposal is not admission. Changed panel or review evidence requires fresh review.
 
 ### 3. Qualifications and continued participation
 
 Use the additional-subject or higher-level qualification application where available. Approval records eligibility; willingness and timetable availability remain separate and do not guarantee assignments.
 
-At a refresh crossing a semester boundary, continuing active tutors become pending and must confirm availability or opt out. Quarter mode graduates active tutors in grade 12 or above on entry to Q4; semester mode does so at the school-year boundary. Other continuing active tutors with recorded grades advance one grade at that boundary. Check profile details before refresh. Attendance and hours remain in history.
+At a refresh crossing a semester boundary, continuing active tutors become pending and must confirm availability or opt out. Quarter mode graduates active tutors with a confirmed grade 12 report for the graduating school year on entry to Q4; semester mode does so at the school-year boundary. Program refresh never automatically advances reported grades; at a new school year, reported grades remain unchanged and academic details must be reconfirmed in **Account Settings** before continuing participation. Check profile details before refresh. Attendance and hours remain in history.
 
 ## VIII. Communication Protocols
 
