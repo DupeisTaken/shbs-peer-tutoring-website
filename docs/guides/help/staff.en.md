@@ -246,7 +246,7 @@ Open: `/admin/subject-availability`
 
 3. **Inspect qualification sources** Read the direct approval and recorded inherited lower-level grants. Compare willingness separately: Not recorded means the tutor has not saved a choice.
 
-4. **Use the correct follow-up** Open Edit details. Changing Willing to tutor saves immediately; Approve this subject and Remove approval source also submit immediately. Read the saved or Coordinator approval-request outcome before continuing. Admin/Head decide additional qualification applications separately. Check schedule and capacity independently when matching.
+4. **Use the correct follow-up** Open Edit details. Changing Willing to tutor updates a draft until you choose Save Override. Approve this subject and Remove approval source each open a confirmation dialog with a 3-second countdown and a required Reason for Intervention before submitting. Read the saved or Coordinator approval-request outcome before continuing. Admin/Head decide additional qualification applications separately. Check schedule and capacity independently when matching.
 
 ### What happens next
 
@@ -276,9 +276,9 @@ Open: `/admin/subject-availability`
 
    Look for: Expand the tutor and inspect the exact variant and its approval source.
 
-2. **Check and grant the qualification** In Edit details, check the named tutor, subject and level. Inspect the group's lower levels, then choose Approve this subject to submit immediately. Admin and Head apply the grant directly. A Coordinator follows the pending proposal in Management Actions.
+2. **Check and grant the qualification** In Edit details, check the named tutor, subject and level. Inspect the group's lower levels, then choose Approve this subject. In the confirmation dialog, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Approve this subject. Admin and Head apply the grant directly. A Coordinator follows the pending proposal in Management Actions.
 
-3. **Remove only the intended source** Open Edit details for the variant with direct approval. Read its direct and inherited sources before choosing Remove approval source, which submits immediately. Once the change is applied, reopen the record and check which qualifications still have another source.
+3. **Remove only the intended source** Open Edit details for the variant with direct approval. Read its direct and inherited sources before choosing Remove approval source. In the confirmation dialog, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Remove approval source. Once the change is applied, reopen the record and check which qualifications still have another source.
 
 4. **Verify willingness separately** Reload the tutor's qualifications and independently inspect the Willing to tutor value. Return to Tutor Applications for panel/interview evidence when needed.
 
@@ -550,9 +550,9 @@ Open: `/admin/tutor-requests`
 
 2. **Check eligibility and timing** Opt-out approval requires seven elapsed days; reentry has no seven-day wait. Confirm the request is still pending and membership has not changed since submission.
 
-3. **Submit the decision** Check the tutor, reason and any affected students before choosing Approve or Deny. Both buttons submit immediately. Verify the updated roster after a direct decision or follow the Coordinator proposal in Management Actions.
+3. **Submit the decision** Check the tutor, reason and any affected students, then choose Approve or Deny to open the confirmation dialog. Approving an opt-out requires waiting through a 3-second countdown before confirming Approve; approving a reentry request or choosing Deny confirms in the dialog without a countdown. Verify the updated roster after a direct decision or follow the Coordinator proposal in Management Actions.
 
-4. **Requeue affected students** After an opt-out is applied, the prompt identifies any affected students. Choose Re-Queue Tutees to return them to matching, or Not Now to leave them for later review. Verify the signup queue and remaining pairings.
+4. **Requeue affected students** After an opt-out is applied, the prompt identifies any affected students. Choose Re-Queue Tutees, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Re-Queue Tutees to return them to matching—or choose Not Now to leave them for later review. Verify the signup queue and remaining pairings.
 
 ### What happens next
 
@@ -752,9 +752,9 @@ Open: `/admin/discipline`
 
    Look for: Open the card's review and full record before deciding.
 
-2. **Review validation** Choose Edit on the named pending card. Check its reason and add relevant context in Review note (optional). Valid or Invalid submits the decision immediately. Changes to a prior decision follow current Admin/Head review rules.
+2. **Review validation** Choose Edit on the named pending card. Check its reason and add relevant context in Review note. Choosing Valid or Invalid opens a confirmation dialog with a 3-second countdown before you confirm; Invalid also requires a Reason for Intervention in the dialog when Review note is empty. Changes to a prior decision follow current Admin/Head review rules.
 
-3. **Open card appeals** In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, then enter a Decision Reason and submit. Use the School calendar in Program Settings link to check which days count as school days.
+3. **Open card appeals** In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, enter the required reason in the confirmation dialog (Overturn Card also waits through a 3-second countdown) and choose Submit. Use the School calendar in Program Settings link to check which days count as school days.
 
 4. **Verify the resulting standing** In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Tutee Withdrawals.
 
@@ -850,13 +850,13 @@ Open: `/admin/hour-adjustments`
 
 ### Walkthrough
 
-1. **Check existing adjustments** Open Hour Adjustments and locate the tutor/month. Show past tutors is inside New hour adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.
+1. **Check existing adjustments** Open Hour Adjustments and locate the tutor/month. Show past tutors is inside New Hour Adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.
 
    Look for: Use the creation action, then inspect Tutor, Month, Type, Amount and Reason.
 
-2. **Enter the adjustment** Open New hour adjustment. Select Tutor, Month and Type, enter a positive amount in the form's half-hour increments, such as 0.5, and give a specific reason. Check whether the type adds or deducts hours, then choose Add. This submits immediately.
+2. **Enter the adjustment** Choose New Hour Adjustment, read the manual-entry warning, check the acknowledgement and choose Continue to form. Select Tutor, Month and Type, enter a positive amount in the form's half-hour increments, such as 0.5, and give a specific reason. Check whether the type adds or deducts hours, wait through the 3-second review countdown, then choose Add.
 
-3. **Review a removal separately** Open an existing row's details to read its full reason. Use its delete/removal action only after reviewing the named adjustment and effect on totals; this is a reversal of saved evidence.
+3. **Review a removal separately** Open an existing row's details to read its full reason. Use Delete only after reviewing the named adjustment and effect on totals; it opens a confirmation dialog with a 3-second countdown and a required Reason for Intervention because this is a reversal of saved evidence.
 
 4. **Verify totals** Read the saved or approval result and inspect Service Hours for the same month. A successful write with a failed refresh uses read-only recovery.
 
@@ -1058,11 +1058,11 @@ Open: `/admin/registration-codes`
 
    Look for: Inspect the role on the invitation card and active/used/expired states.
 
-2. **Check binding and issue** Select Kind, enter Label and optional Email, then check the role and recipient binding. For Admin/Head, Issue submits directly and emails any bound recipient best-effort when security mail is configured. Read the resulting expiry and Active status on the card or list. A Coordinator's issuance request remains pending until approved.
+2. **Check binding and issue** Select Account type, enter For (Label) and optional Bind to Email, then check the role and recipient binding. Choosing Issue Code (Admin/Head) or Request Admin Approval (Coordinator) opens a confirmation dialog with a 3-second countdown and a required Reason for Intervention. After confirming, Admin/Head issue directly and email any bound recipient best-effort when security mail is configured; read the resulting expiry and Active status on the card or list. A Coordinator's issuance request remains pending until approved.
 
 3. **Share the active card** Expand an active code and use its copy/share controls. Export Image downloads account-setup.png with only the setup card in the current language/accent; share it only with the intended recipient.
 
-4. **Inspect status, source or revoke** The list also shows auto-issued codes with source badges (Interview, Accepted application, Crew application), Issued by, bound email, a View application link and Unavailable reason annotations (failed attempts, invalid or inactive application). Used/expired cards stay readable without sharing actions; Admin/Head can revoke an eligible code through the named review.
+4. **Inspect status, source or revoke** The list also shows auto-issued codes with source badges (Interview, Accepted application, Crew application), Issued By, bound email, a View application link and Unavailable reason annotations (failed attempts, invalid or inactive application). Used/expired cards stay readable without sharing actions; Admin/Head can revoke an eligible code through the Revoke confirmation dialog (3-second countdown and required Reason for Intervention).
 
 ### What happens next
 
