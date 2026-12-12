@@ -445,3 +445,55 @@ it("maintains selected time-slot contrast and uses shared warning notice / acces
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
+
+it("allows unsplit legacyName users to satisfy another required name field without overwriting legacyName", () => {
+  mocks.queryData = incompleteTutorSnapshot({
+    missing: ["name"],
+    username: "achen28",
+    legacyName: "Alice Chen",
+    names: {
+      firstName: "",
+      lastName: "",
+      preferredName: "",
+      alternativeNames: "",
+    },
+    nameFieldPolicy: {
+      firstName: "required",
+      lastName: "optional",
+      preferredName: "optional",
+      alternativeNames: "required",
+    },
+  });
+  renderGate();
+  const dialog = screen.getByRole("dialog");
+  const proceed = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: en.profileCompletion.proceed,
+  });
+
+  // Before filling alternativeNames, Proceed blocks and flags only alternativeNames (not firstName)
+  fireEvent.click(proceed);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  const firstNameInput = within(dialog).getByLabelText<HTMLInputElement>(
+    /^First Name/,
+  );
+  const altNameInput = within(dialog).getByLabelText<HTMLInputElement>(
+    /^Name in Another Language/,
+  );
+  expect(firstNameInput.getAttribute("aria-invalid")).toBeNull();
+  expect(altNameInput.getAttribute("aria-invalid")).toBe("true");
+
+  // Filling alternativeNames while leaving firstName blank marks the draft ready and submits
+  fireEvent.change(altNameInput, { target: { value: "陈爱丽" } });
+  expect(altNameInput.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(proceed);
+  expect(mocks.mutate).toHaveBeenCalledOnce();
+  expect(mocks.mutate).toHaveBeenCalledWith({
+    expectedProfileVersion: 3,
+    name: {
+      firstName: "",
+      lastName: "",
+      preferredName: null,
+      alternativeNames: "陈爱丽",
+    },
+  });
+});
