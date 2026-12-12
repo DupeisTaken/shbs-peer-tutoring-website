@@ -495,3 +495,66 @@ it("prevents follow-up ticks after stopStudentDeadlineWorker and avoids 0ms erro
   await vi.advanceTimersByTimeAsync(60_000);
   expect(domain.expire).toHaveBeenCalledTimes(2);
 });
+
+it("does not let a draining pre-stop tick clobber a restarted worker's running state or pending wake (#1072)", async () => {
+  vi.useFakeTimers();
+  setPgListenerConnectedForTest(true);
+  let resolveProbe1: (() => void) | undefined;
+  let resolveProbe2: (() => void) | undefined;
+  const idleRow = {
+    openingDue: false,
+    expiryDue: false,
+    noticesDue: false,
+    pruneDue: false,
+    hasAssignedContinuations: false,
+    nextWakeAt: null,
+  };
+  const queryRaw = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveProbe1 = () => resolve([idleRow]);
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveProbe2 = () => resolve([idleRow]);
+        }),
+    )
+    .mockResolvedValue([idleRow]);
+  (db as { $queryRaw?: unknown }).$queryRaw = queryRaw;
+
+  try {
+    startStudentDeadlineWorker();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+
+    // Stop without awaiting drain, then immediately restart a new worker instance.
+    void stopStudentDeadlineWorker();
+    startStudentDeadlineWorker();
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+
+    // Pre-stop tick1 finishes while restarted tick2 is still running.
+    resolveProbe1?.();
+    resolveProbe1 = undefined;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // tick1 MUST NOT have clobbered tick2's running flag or written a 60-min backoff.
+    expect(state.studentDeadlineRunning).toBe(true);
+    expect(state.studentDeadlineNextFastProbeAt).toBe(0);
+
+    // A wake arriving for tick2 is queued and executes immediately once tick2 completes.
+    wakeStudentDeadlineWorker({ immediate: true });
+    expect(state.studentDeadlineWakePending).toBe(true);
+
+    resolveProbe2?.();
+    resolveProbe2 = undefined;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryRaw).toHaveBeenCalledTimes(3);
+  } finally {
+    resolveProbe1?.();
+    resolveProbe2?.();
+  }
+});

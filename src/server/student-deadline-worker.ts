@@ -114,8 +114,10 @@ export function startStudentDeadlineWorker() {
     Date.now() + STORAGE_RETENTION_INITIAL_DELAY_MS;
   recordWorkerStart("student-deadlines", 60_000);
   let running = false;
+  const isCurrentWorker = () =>
+    state.studentDeadlineWorker === worker && !state.studentDeadlineShutdown;
   const run = async () => {
-    if (running || state.studentDeadlineShutdown) return;
+    if (running || !isCurrentWorker()) return;
     running = true;
     state.studentDeadlineRunning = true;
     const tickWakeGeneration = state.studentDeadlineWakeGeneration ?? 0;
@@ -132,11 +134,12 @@ export function startStudentDeadlineWorker() {
         currentWakeGeneration: state.studentDeadlineWakeGeneration ?? 0,
         wakePending: Boolean(state.studentDeadlineWakePending),
         shutdown: Boolean(state.studentDeadlineShutdown),
-        hasWorker: Boolean(state.studentDeadlineWorker),
+        hasWorker: state.studentDeadlineWorker === worker,
         tickFailed: false,
         computedNextAllowedAt,
       });
     const now = Date.now();
+    const tickRef: { current?: Promise<void> } = {};
     const tick = (async () => {
       try {
         await recordWorkerTick("student-deadlines", async ({ markFailed }) => {
@@ -264,7 +267,7 @@ export function startStudentDeadlineWorker() {
                     const wakeResolution = canApplyBackoff(
                       Date.now() + Math.min(cap, untilDue),
                     );
-                    if (wakeResolution.applyComputedBackoff) {
+                    if (wakeResolution.applyComputedBackoff && isCurrentWorker()) {
                       state.studentDeadlineNextFastProbeAt =
                         wakeResolution.nextAllowedAt;
                       recordWorkerNextWake(
@@ -309,7 +312,7 @@ export function startStudentDeadlineWorker() {
                             ? NOTIFY_SAFETY_CAP_MS
                             : RECONCILE_CONTINUATIONS_INTERVAL_MS),
                       );
-                      if (wakeResolution.applyComputedBackoff) {
+                      if (wakeResolution.applyComputedBackoff && isCurrentWorker()) {
                         state.studentDeadlineNextReconcileAt =
                           wakeResolution.nextAllowedAt;
                       }
@@ -332,7 +335,7 @@ export function startStudentDeadlineWorker() {
                             ? NOTIFY_SAFETY_CAP_MS
                             : PRUNE_CONFIRMATIONS_INTERVAL_MS),
                       );
-                      if (wakeResolution.applyComputedBackoff) {
+                      if (wakeResolution.applyComputedBackoff && isCurrentWorker()) {
                         state.studentDeadlineNextPruneAt =
                           wakeResolution.nextAllowedAt;
                       }
@@ -374,8 +377,10 @@ export function startStudentDeadlineWorker() {
               await task();
             } catch (error) {
               tickFailed = true;
-              state.studentDeadlineNextFastProbeAt = 0;
-              recordWorkerNextWake("student-deadlines", null);
+              if (isCurrentWorker()) {
+                state.studentDeadlineNextFastProbeAt = 0;
+                recordWorkerNextWake("student-deadlines", null);
+              }
               markFailed(error);
               console.error(
                 `[student-deadlines] ${label} failed`,
@@ -386,37 +391,43 @@ export function startStudentDeadlineWorker() {
         });
         tickCompletedCleanly = !tickFailed;
       } finally {
-        const wakeResolution = resolveStudentDeadlineWakeAfterTick({
-          tickWakeGeneration,
-          currentWakeGeneration: state.studentDeadlineWakeGeneration ?? 0,
-          wakePending: Boolean(state.studentDeadlineWakePending),
-          shutdown: Boolean(state.studentDeadlineShutdown),
-          hasWorker: Boolean(state.studentDeadlineWorker),
-          tickFailed: !tickCompletedCleanly,
-          computedNextAllowedAt: 0,
-        });
         running = false;
-        state.studentDeadlineRunning = false;
-        state.studentDeadlineActiveTick = undefined;
-        state.studentDeadlineWakePending = false;
-        if (
-          wakeResolution.scheduleFollowUp &&
-          !state.studentDeadlineFollowUpTimer
-        ) {
-          state.studentDeadlineFollowUpTimer = setTimeout(() => {
-            state.studentDeadlineFollowUpTimer = undefined;
-            void run();
-          }, 0);
-          state.studentDeadlineFollowUpTimer.unref?.();
+        if (state.studentDeadlineActiveTick === tickRef.current) {
+          state.studentDeadlineRunning = false;
+          state.studentDeadlineActiveTick = undefined;
+        }
+        if (state.studentDeadlineWorker === worker) {
+          const wakeResolution = resolveStudentDeadlineWakeAfterTick({
+            tickWakeGeneration,
+            currentWakeGeneration: state.studentDeadlineWakeGeneration ?? 0,
+            wakePending: Boolean(state.studentDeadlineWakePending),
+            shutdown: Boolean(state.studentDeadlineShutdown),
+            hasWorker: true,
+            tickFailed: !tickCompletedCleanly,
+            computedNextAllowedAt: 0,
+          });
+          state.studentDeadlineWakePending = false;
+          if (
+            wakeResolution.scheduleFollowUp &&
+            !state.studentDeadlineFollowUpTimer
+          ) {
+            state.studentDeadlineFollowUpTimer = setTimeout(() => {
+              state.studentDeadlineFollowUpTimer = undefined;
+              void run();
+            }, 0);
+            state.studentDeadlineFollowUpTimer.unref?.();
+          }
         }
       }
     })();
+    tickRef.current = tick;
     state.studentDeadlineActiveTick = tick;
     await tick;
   };
   state.studentDeadlineRunNow = () => void run();
-  state.studentDeadlineWorker = setInterval(() => void run(), 60_000);
-  state.studentDeadlineWorker.unref();
+  const worker = setInterval(() => void run(), 60_000);
+  state.studentDeadlineWorker = worker;
+  worker.unref();
   void run();
 }
 

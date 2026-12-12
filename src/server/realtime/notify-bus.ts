@@ -356,6 +356,7 @@ async function connectListener(connectionString: string): Promise<void> {
       dispatchReconnect();
     }
   } catch (error) {
+    if (disconnected) return;
     if (s.shbsPgListenerStopped || s.shbsPgListenerClient !== client) {
       detachClientListeners(client);
       await client.end().catch(() => undefined);

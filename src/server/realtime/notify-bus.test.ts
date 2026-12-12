@@ -331,6 +331,27 @@ describe("realtime notify bus", () => {
     expect(() =>
       failedClient.emit("error", new Error("post-connect-failure error")),
     ).not.toThrow();
+
+    // 4. Error emitted while connect() is pending followed by connect() rejection still calls client.end() once.
+    await stopPgListener();
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+    let rejectConnect: ((err: Error) => void) | undefined;
+    pgMock.nextBehavior = {
+      connectImpl: () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectConnect = reject;
+        }),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(pgMock.clients.length).toBe(1));
+    const racingClient = pgMock.clients[0]!;
+    racingClient.emit("error", new Error("socket reset during connect"));
+    rejectConnect?.(new Error("connect aborted"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(racingClient.end).toHaveBeenCalledTimes(1);
+    expect(getPgListenerStatus().disconnectCount).toBe(1);
   });
 
   it("detaches listeners before stopPgListener and handles stop during in-flight connect (#1071)", async () => {

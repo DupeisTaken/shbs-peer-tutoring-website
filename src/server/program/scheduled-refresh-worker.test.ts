@@ -342,3 +342,57 @@ it("arbitrates pure wake resolution deterministically", () => {
     scheduleFollowUp: false,
   });
 });
+
+it("does not let a draining pre-stop tick clobber a restarted worker's running state or pending wake (#1072)", async () => {
+  vi.useFakeTimers();
+  setPgListenerConnectedForTest(true);
+  let finishTick1: (() => void) | undefined;
+  let finishTick2: (() => void) | undefined;
+  domain.sweep
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishTick1 = () => resolve({ nextWakeAt: null });
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishTick2 = () => resolve({ nextWakeAt: null });
+        }),
+    )
+    .mockResolvedValue({ nextWakeAt: null });
+
+  try {
+    startScheduledRefreshWorker();
+    expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+    // Stop without awaiting drain, then immediately restart a new worker instance.
+    void stopScheduledRefreshWorker();
+    startScheduledRefreshWorker();
+    expect(domain.sweep).toHaveBeenCalledTimes(2);
+
+    // Pre-stop tick1 completes while restarted tick2 is still running.
+    finishTick1?.();
+    finishTick1 = undefined;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // tick1 MUST NOT have cleared tick2's running flag or written a 60-min backoff.
+    expect(state.scheduledRefreshRunning).toBe(true);
+    expect(state.scheduledRefreshNextAllowedAt).toBe(0);
+
+    // A wake arriving for tick2 is queued (not dropped) and runs immediately once tick2 finishes.
+    wakeScheduledRefreshWorker({ immediate: true });
+    expect(state.scheduledRefreshWakePending).toBe(true);
+
+    finishTick2?.();
+    finishTick2 = undefined;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(domain.sweep).toHaveBeenCalledTimes(3);
+  } finally {
+    finishTick1?.();
+    finishTick2?.();
+  }
+});
