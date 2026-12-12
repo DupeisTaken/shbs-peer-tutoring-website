@@ -645,6 +645,13 @@ it.each([false, true])(
       where: { id: "pairing" },
       data: { groupId: "group" },
     });
+    await db.tutee.create({
+      data: {
+        id: "peer-learner",
+        englishName: "Synthetic peer learner",
+        status: "ACTIVE",
+      },
+    });
     await db.pairing.create({
       data: {
         id: "group-peer",
@@ -657,8 +664,11 @@ it.each([false, true])(
         endMin: 960,
       },
     });
-    await db.pairingTutee.create({
-      data: { pairingId: "pairing", tuteeId: "learner" },
+    await db.pairingTutee.createMany({
+      data: [
+        { pairingId: "pairing", tuteeId: "learner" },
+        { pairingId: "group-peer", tuteeId: "peer-learner" },
+      ],
     });
     await db.disciplinaryCard.create({
       data: {

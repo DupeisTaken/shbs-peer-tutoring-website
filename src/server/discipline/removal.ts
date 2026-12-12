@@ -11,8 +11,11 @@ import { isImportedProgramRecord } from "~/server/imported-records";
 import {
   executionParticipantId,
   executionSourceIds,
+  releaseDisbandedPairingReservations,
   supersededPairingIds,
 } from "~/server/participant-execution";
+import { pairingGroupEligibility } from "~/lib/pairing-group-eligibility";
+import { pairingEntries } from "~/lib/pairing-groups";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { assertTutorScheduleAvailable } from "~/server/tutor-scheduling";
 import {
@@ -38,9 +41,80 @@ import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 
 export const TUTEE_OPT_OUT_COOLDOWN_DAYS = 7;
 
+export type CombinedGroupRestorationMember = {
+  id: string;
+  groupId: string | null;
+  tutorId?: string;
+  termId?: string;
+  subject: string;
+  scheduleConfirmed: boolean;
+  dayOfWeek: number;
+  startMin: number;
+  endMin: number;
+  roomId?: string | null;
+  timeSlotId?: string | null;
+  group?: { primaryPairingId: string } | null;
+  tutees: readonly { tuteeId: string }[];
+};
+
+/**
+ * Validate atomic restoration of a combined `PairingGroup` against all live
+ * members of that group. Returns true iff every requested live member passed
+ * individual eligibility AND adding `tuteeId` back to `eligibleCandidateIds`
+ * leaves the entire combined group eligible and free of `needsRepair`.
+ */
+export function isCombinedGroupRestorationEligible(params: {
+  tuteeId: string;
+  requestedPairingIds: ReadonlySet<string>;
+  eligibleCandidateIds: ReadonlySet<string>;
+  liveMembers: readonly CombinedGroupRestorationMember[];
+}): boolean {
+  const { tuteeId, requestedPairingIds, eligibleCandidateIds, liveMembers } =
+    params;
+  if (
+    eligibleCandidateIds.size === 0 ||
+    liveMembers.length < 2 ||
+    liveMembers.length > 6
+  ) {
+    return false;
+  }
+  const first = liveMembers[0]!;
+  if (!first.groupId) return false;
+  const liveIds = new Set<string>();
+  for (const member of liveMembers) {
+    if (member.groupId !== first.groupId) return false;
+    if (first.tutorId !== undefined && member.tutorId !== first.tutorId)
+      return false;
+    if (first.termId !== undefined && member.termId !== first.termId)
+      return false;
+    liveIds.add(member.id);
+    if (requestedPairingIds.has(member.id) && !eligibleCandidateIds.has(member.id))
+      return false;
+  }
+  for (const id of eligibleCandidateIds) {
+    if (!liveIds.has(id)) return false;
+  }
+  const simulated = liveMembers.map((member) => {
+    if (!eligibleCandidateIds.has(member.id)) return member;
+    if (member.tutees.some((row) => row.tuteeId === tuteeId)) return member;
+    return {
+      ...member,
+      tutees: [...member.tutees, { tuteeId }],
+    };
+  });
+  if (!pairingGroupEligibility(simulated).eligible) return false;
+  const entries = pairingEntries(simulated);
+  return (
+    entries.length === 1 &&
+    entries[0]!.groupId === first.groupId &&
+    entries[0]!.groupStatus !== "needsRepair"
+  );
+}
+
 /** Keep original assignments/custom subjects, but never reenroll into a current
- * independent restriction or collision. Validate every candidate before writing. */
-async function restorationPairings(
+ * independent restriction or collision. Validate every candidate before writing,
+ * and restore or skip each combined `PairingGroup` atomically. */
+export async function restorationPairings(
   tx: TransactionDb,
   tuteeId: string,
   pairingIds: string[],
@@ -65,33 +139,105 @@ async function restorationPairings(
       tutees: { some: { tuteeId } },
     },
   });
-  const accepted: typeof pairings = [];
+  const groupIds = [
+    ...new Set(
+      pairings
+        .map((pairing) => pairing.groupId)
+        .filter((groupId): groupId is string => Boolean(groupId)),
+    ),
+  ].sort();
+  const liveGroupMembers = groupIds.length
+    ? await tx.pairing.findMany({
+        where: {
+          AND: [{ id: { notIn: superseded } }],
+          groupId: { in: groupIds },
+          term: { active: true },
+        },
+        select: {
+          id: true,
+          groupId: true,
+          tutorId: true,
+          termId: true,
+          subject: true,
+          scheduleConfirmed: true,
+          dayOfWeek: true,
+          startMin: true,
+          endMin: true,
+          roomId: true,
+          timeSlotId: true,
+          group: { select: { primaryPairingId: true } },
+          tutees: {
+            where: {
+              OR: [{ tutee: { status: { not: "INACTIVE" } } }, { tuteeId }],
+            },
+            select: { tuteeId: true },
+          },
+        },
+        orderBy: { id: "asc" },
+      })
+    : [];
+  const liveMembersByGroupId = new Map<
+    string,
+    CombinedGroupRestorationMember[]
+  >();
+  for (const member of liveGroupMembers) {
+    if (!member.groupId) continue;
+    const list = liveMembersByGroupId.get(member.groupId);
+    if (list) list.push(member);
+    else liveMembersByGroupId.set(member.groupId, [member]);
+  }
+
+  type PairingCandidate = (typeof pairings)[number];
+  const units: { groupId: string | null; members: PairingCandidate[] }[] = [];
+  const groupUnitById = new Map<
+    string,
+    { groupId: string | null; members: PairingCandidate[] }
+  >();
   for (const pairing of pairings) {
+    if (!pairing.groupId) {
+      units.push({ groupId: null, members: [pairing] });
+      continue;
+    }
+    const existingUnit = groupUnitById.get(pairing.groupId);
+    if (existingUnit) {
+      existingUnit.members.push(pairing);
+    } else {
+      const unit = { groupId: pairing.groupId, members: [pairing] };
+      groupUnitById.set(pairing.groupId, unit);
+      units.push(unit);
+    }
+  }
+
+  const requestedPairingIds = new Set(pairingIds);
+  const accepted: PairingCandidate[] = [];
+
+  const canRestorePairing = async (
+    pairing: PairingCandidate,
+  ): Promise<boolean> => {
     if (
       pairing.tutor.user &&
       (pairing.tutor.user.tutorAccessRevoked ||
         pairing.tutor.user.mergedIntoId ||
         pairing.tutor.user.role === "VIEWER")
     )
-      continue;
+      return false;
     try {
       await requireParticipantSourceParticipation(tx, "TUTOR", pairing.tutorId);
       if (pairing.scheduleConfirmed) {
-        const group = pairing.groupId
-          ? await tx.pairing.findMany({
-              where: {
-                groupId: pairing.groupId,
-                tutorId: pairing.tutorId,
-                termId: pairing.termId,
-                dayOfWeek: pairing.dayOfWeek,
-                startMin: pairing.startMin,
-                endMin: pairing.endMin,
-                roomId: pairing.roomId,
-              },
-              select: { id: true },
-            })
+        const groupMembers = pairing.groupId
+          ? (liveMembersByGroupId.get(pairing.groupId) ?? []).filter(
+              (other) =>
+                other.tutorId === pairing.tutorId &&
+                other.termId === pairing.termId &&
+                other.dayOfWeek === pairing.dayOfWeek &&
+                other.startMin === pairing.startMin &&
+                other.endMin === pairing.endMin &&
+                other.roomId === pairing.roomId,
+            )
           : [];
-        const sameBlock = (other: typeof pairing | (typeof existing)[number]) =>
+        const sameBlock = (
+          other: PairingCandidate | (typeof existing)[number],
+        ) =>
           pairing.groupId &&
           other.groupId === pairing.groupId &&
           other.tutorId === pairing.tutorId &&
@@ -111,8 +257,10 @@ async function restorationPairings(
               !sameBlock(other),
           )
         )
-          continue;
-        const excludePairingIds = [pairing.id, ...group.map((row) => row.id)];
+          return false;
+        const excludePairingIds = [
+          ...new Set([pairing.id, ...groupMembers.map((row) => row.id)]),
+        ];
         await assertTutorScheduleAvailable(tx, {
           ...pairing,
           excludePairingIds,
@@ -128,7 +276,7 @@ async function restorationPairings(
           tuteeIds: [tuteeId],
         });
       }
-      accepted.push(pairing);
+      return true;
     } catch (error) {
       if (
         !(error instanceof TRPCError) ||
@@ -140,7 +288,37 @@ async function restorationPairings(
         ].includes(error.code)
       )
         throw error;
+      return false;
     }
+  };
+
+  for (const unit of units) {
+    if (!unit.groupId) {
+      const pairing = unit.members[0]!;
+      if (await canRestorePairing(pairing)) accepted.push(pairing);
+      continue;
+    }
+    const liveMembers = liveMembersByGroupId.get(unit.groupId) ?? [];
+    const candidateIds = new Set(unit.members.map((member) => member.id));
+    if (
+      !isCombinedGroupRestorationEligible({
+        tuteeId,
+        requestedPairingIds,
+        eligibleCandidateIds: candidateIds,
+        liveMembers,
+      })
+    ) {
+      continue;
+    }
+    let allEligible = true;
+    for (const pairing of unit.members) {
+      if (!(await canRestorePairing(pairing))) {
+        allEligible = false;
+        break;
+      }
+    }
+    if (!allEligible) continue;
+    accepted.push(...unit.members);
   }
   return accepted;
 }
@@ -204,9 +382,11 @@ export async function finalizeRemoval(
     where: { id: tuteeId },
     data: { status: "INACTIVE", updatedAt: now },
   });
+  const removedPairingIds = links.map((l) => l.pairingId);
   await tx.pairingTutee.deleteMany({
-    where: { tuteeId, pairingId: { in: links.map((l) => l.pairingId) } },
+    where: { tuteeId, pairingId: { in: removedPairingIds } },
   });
+  await releaseDisbandedPairingReservations(tx, removedPairingIds);
   const recipients = new Map<string, string>();
   for (const link of links) {
     const user = link.pairing.tutor.user;
@@ -480,6 +660,7 @@ async function finalizeSingleDueOptOut(
     { adapter: "PARTICIPANT_TUTEE", sourceId: request.tuteeId },
     null,
     async () => {
+      await lockPlannedRoomSchedule(tx);
       await lockEntity(tx, `tutee:${request.tuteeId}`);
       const current = await tx.tuteeRemovalRequest.findUnique({
         where: { id: request.id },
