@@ -305,6 +305,17 @@ it("re-displays a StatusToast when a new message replaces a previously dismissed
   expect(screen.getByRole("status").textContent).toBe("Second saved.");
 });
 
+it("uses var(--action-background) on accent ToneIcon so white glyph meets >=4.5:1 across all themes (#1056)", () => {
+  const { container } = render(
+    <StatusToast tone="accent">Theme notice</StatusToast>,
+    { wrapper: wrapperEn },
+  );
+  const icon = container.querySelector('[aria-hidden="true"]');
+  expect(icon?.className).toContain("bg-[color:var(--action-background)]");
+  expect(icon?.className).toContain("text-white");
+  expect(icon?.className).not.toContain("bg-accent-600");
+});
+
 it("defines top-layer toast viewport, enter/exit animations, reduced-motion, and high-contrast rules in globals.css", () => {
   const css = readFileSync(
     resolve(process.cwd(), "src/styles/globals.css"),

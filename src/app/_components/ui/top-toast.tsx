@@ -232,7 +232,7 @@ function ToneIcon({ tone }: { tone: ToastTone }) {
     error: "bg-red-600 text-white shadow-xs",
     warning: "bg-amber-700 text-white shadow-xs",
     info: "bg-slate-600 text-white shadow-xs",
-    accent: "bg-accent-600 text-white shadow-xs",
+    accent: "bg-[color:var(--action-background)] text-white shadow-xs",
   };
   return (
     <span

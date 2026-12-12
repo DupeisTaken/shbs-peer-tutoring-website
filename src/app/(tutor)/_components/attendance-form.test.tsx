@@ -416,6 +416,22 @@ it("marks Ratings as optional when no tutee is marked PRESENT and required when 
   expect(ratingsLegend.textContent).toContain("required");
 });
 
+it("renders a visible label with FieldRequirement for excused absence reason (#1056)", () => {
+  render(tree());
+  const tuteeSelect = screen.getByLabelText<HTMLSelectElement>(
+    "Remaining Learner tutor.attendance.tuteeAttendance",
+  );
+  fireEvent.change(tuteeSelect, { target: { value: "EXCUSED_ABSENT" } });
+  const reasonInput = screen.getByLabelText<HTMLInputElement>(
+    /Remaining Learner tutor\.attendance\.reasonRequired/,
+  );
+  expect(reasonInput.id).toBeTruthy();
+  const label = document.querySelector(`label[for="${reasonInput.id}"]`);
+  expect(label).toBeTruthy();
+  expect(label?.textContent).toContain("required");
+  expect(reasonInput.getAttribute("placeholder")).toBeNull();
+});
+
 it("prompts via Edit/Submit popup when the tutor edits the time to an odd hour", async () => {
   render(tree());
   for (const name of [
