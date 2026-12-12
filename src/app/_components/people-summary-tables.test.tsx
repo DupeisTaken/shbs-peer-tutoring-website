@@ -332,7 +332,9 @@ vi.mock("~/trpc/react", async () => ({
           isPending: state.pending,
         }),
       },
-      deleteCrewMember: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+      deleteCrewMember: {
+        useMutation: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+      },
       decideCrewApplication: { useMutation: () => ({ mutateAsync: vi.fn() }) },
       decideCrewRequest: { useMutation: () => ({ mutateAsync: vi.fn() }) },
     },

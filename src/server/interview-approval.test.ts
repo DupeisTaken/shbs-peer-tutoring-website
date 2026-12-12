@@ -838,15 +838,48 @@ it("marks interview registration codes unavailable when invalidated or exhausted
     where: { id: code!.id },
     data: { attempts: 0 },
   });
-  await caller("head").admin.deleteApplication({ id: app.id });
+  // Completed/promoted interview applications must be retained for history (#1134).
+  await expect(
+    caller("head").admin.deleteApplication({ id: app.id }),
+  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   expect(await caller("head").admin.registrationCodes()).toMatchObject([
     {
       id: code!.id,
-      applicationId: null,
-      status: "expired",
+      applicationId: app.id,
+      status: "active",
       statusReason: null,
     },
   ]);
+
+  // Deleting an unpromoted, non-interview-completed INITIAL application still expires its unused code.
+  const unpromotedApp = await db.tutorApplication.create({
+    data: {
+      name: "Unpromoted Applicant",
+      email: "unpromoted-app@example.test",
+      type: "INITIAL",
+      status: "PENDING",
+    },
+  });
+  const orphanCode = await db.registrationCode.create({
+    data: {
+      email: "unpromoted-app@example.test",
+      kind: "TUTOR",
+      code: "Z9Y8X",
+      applicationId: unpromotedApp.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    },
+  });
+  await caller("head").admin.deleteApplication({ id: unpromotedApp.id });
+  expect(
+    (await caller("head").admin.registrationCodes()).find(
+      (row) => row.id === orphanCode.id,
+    ),
+  ).toMatchObject({
+    id: orphanCode.id,
+    applicationId: null,
+    status: "expired",
+    statusReason: null,
+  });
 });
 
 it("rechecks a revocation committed while approval waits for the account lock", async () => {
