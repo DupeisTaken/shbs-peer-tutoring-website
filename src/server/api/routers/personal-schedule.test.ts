@@ -785,7 +785,7 @@ it("blocks panelReady decision/completion actions when any panelist is revoked o
 
 it.each([
   ["recovery-voided", { recoveryVoidedAt: now }],
-  ["merged", { mergedIntoId: "owner" }],
+  ["merged", { mergedIntoId: "unlinked" }],
 ] as const)(
   "blocks panelReady decision/completion actions when a panelist account is %s (#1064)",
   async (_label, accountRestriction) => {
