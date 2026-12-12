@@ -172,8 +172,8 @@ visible window. Existing attendance and historical durations are not rewritten.
 
 ### End-of-week recurring schedule cutoff
 
-Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`
-or `admin.updatePairing`) applies an end-of-week cutoff at **22:00** in the program
+Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`,
+`admin.updatePairing` or `pairingGroups.save`) applies an end-of-week cutoff at **22:00** in the program
 time zone on the **last Mon–Fri school day before the weekend** (resolved through
 `SchoolCalendarDay` overrides; when Thursday and Friday are closed, the cutoff
 shifts automatically to Wednesday 22:00, and an all-closed week falls back to

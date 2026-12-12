@@ -168,9 +168,26 @@ import {
   schoolCalendarReminderDue,
 } from "~/server/school-calendar-notifications";
 import {
+  partitionReleasedPairingIds,
+  resolvePairingGroupScheduleTransition,
+  shouldClearReleasedPairingRoom,
+} from "~/server/pairing-groups";
+import { resolveWorkerWakeAfterTick } from "~/server/program/scheduled-refresh-worker";
+import {
+  isNotifyTrackedModel,
+  notificationsForModelMutation,
+  SCHEDULING_DIRTY_SOURCE_MODELS,
+  WRITE_METHODS,
+} from "~/server/realtime/model-channels";
+import {
+  resolveSessionNoticeDestination,
+  resolveSessionNoticeRecipientRole,
+} from "~/server/session-planning-delivery";
+import {
   sessionNoticeContext,
   sessionPlanningNoticeCopy,
 } from "~/server/session-planning-notice-copy";
+import { resolveStudentDeadlineWakeAfterTick } from "~/server/student-deadline-worker";
 import {
   createParticipantOverlapChecker,
   participantsOverlap,
@@ -3794,6 +3811,396 @@ describe("10. Awaiting schedules, mutual availability, RFC 5545 ICS folding, rec
           ).toBe(false);
         },
       ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 19. Session notice role routing, pairing-group cutoff/room release, dirty-trigger
+//     routes, and worker wake/backoff arbitration (#1029, #1062, #1071, #1072)
+// ============================================================================
+describe("19. Session notice routing, pairing-group cutoff/release, dirty routes, and worker wakeups (#1029, #1062, #1071, #1072)", () => {
+  it("resolveSessionNoticeRecipientRole/Destination enforces responseActorKey > context.recipientRole > trailing dedupeKey and never misroutes tutee notices (#1029)", () => {
+    const roleArb = fc.constantFrom<"tutor" | "tutee">("tutor", "tutee");
+    const nonColonIdArb = safeIdArb(1, 16);
+    const dedupePrefixArb = fc.array(
+      fc.oneof(nonColonIdArb, fc.constantFrom("cohort", "suggestion", "tutor", "tutee")),
+      { minLength: 1, maxLength: 4 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.option(fc.tuple(roleArb, nonColonIdArb), { nil: null }),
+        fc.option(
+          fc.oneof(roleArb, fc.constantFrom("admin", "", "TUTOR", "TUTEE", null, 42)),
+          { nil: undefined },
+        ),
+        fc.option(fc.tuple(dedupePrefixArb, roleArb, nonColonIdArb), { nil: null }),
+        (responsePair, rawContextRole, dedupeParts) => {
+          const responseActorKey = responsePair
+            ? `${responsePair[0]}:${responsePair[1]}`
+            : null;
+          const context =
+            rawContextRole === undefined ? {} : { recipientRole: rawContextRole };
+          const dedupeKey = dedupeParts
+            ? `${dedupeParts[0].join(":")}:${dedupeParts[1]}:${dedupeParts[2]}`
+            : "opaque-legacy-key";
+
+          const expectedRole = responsePair
+            ? responsePair[0]
+            : rawContextRole === "tutor" || rawContextRole === "tutee"
+              ? rawContextRole
+              : dedupeParts
+                ? dedupeParts[1]
+                : null;
+
+          expect(
+            resolveSessionNoticeRecipientRole({
+              responseActorKey,
+              context,
+              dedupeKey,
+            }),
+          ).toBe(expectedRole);
+
+          expect(
+            resolveSessionNoticeDestination({
+              responseActorKey,
+              context,
+              dedupeKey,
+            }),
+          ).toBe(
+            expectedRole === "tutor"
+              ? "/schedule#sessions"
+              : "/student?view=schedule#sessions",
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolvePairingGroupScheduleTransition and partitionReleasedPairingIds uphold cutoff and AUTO/NONE room-clear invariants (#1062)", () => {
+    const slotArb = fc.record({
+      id: safeIdArb(2, 10),
+      dayOfWeek: weekdayArb,
+      startMin: fc.integer({ min: 480, max: 1080 }),
+      endMin: fc.integer({ min: 525, max: 1140 }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(safeIdArb(2, 8), { minLength: 2, maxLength: 5 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.option(slotArb, { nil: undefined }),
+        fc.boolean(),
+        fc.option(isoDateKeyArb, { nil: null }),
+        isoDateKeyArb,
+        fc.array(fc.integer({ min: 0, max: 100 }), { minLength: 2, maxLength: 5 }),
+        (
+          baseIds,
+          hasExistingGroup,
+          existingGroupConfirmed,
+          primaryConfirmed,
+          slot,
+          retainScheduleFlag,
+          priorEffectiveFrom,
+          cutoffDate,
+          permKeys,
+        ) => {
+          const primary = {
+            dayOfWeek: 1,
+            startMin: 900,
+            endMin: 960,
+            timeSlotId: "slot-primary",
+            scheduleConfirmed: primaryConfirmed,
+            scheduleEffectiveFrom: priorEffectiveFrom,
+          };
+          // Test both permuted identical membership and modified membership.
+          const permuted = permuteWithKeys(baseIds, permKeys);
+          const sameMembershipRes = resolvePairingGroupScheduleTransition(
+            {
+              existingGroup: hasExistingGroup
+                ? { pairingIds: baseIds, scheduleConfirmed: existingGroupConfirmed }
+                : undefined,
+              nextPairingIds: permuted,
+              primary,
+              slot,
+              retainSchedule: retainScheduleFlag,
+            },
+            cutoffDate,
+          );
+
+          expect(sameMembershipRes.unchangedMembership).toBe(hasExistingGroup);
+          const wasConfirmed =
+            hasExistingGroup && existingGroupConfirmed && primaryConfirmed;
+          const nextConfirmed = Boolean(slot) || retainScheduleFlag;
+          const matchesPrimaryClock =
+            retainScheduleFlag ||
+            (slot?.dayOfWeek === primary.dayOfWeek &&
+              slot.startMin === primary.startMin &&
+              slot.endMin === primary.endMin);
+
+          expect(sameMembershipRes.sameExistingSchedule).toBe(
+            wasConfirmed && nextConfirmed && matchesPrimaryClock,
+          );
+          expect(sameMembershipRes.needsRecurringCutoff).toBe(
+            wasConfirmed && nextConfirmed && !matchesPrimaryClock,
+          );
+          if (sameMembershipRes.sameExistingSchedule) {
+            expect(sameMembershipRes.schedule.scheduleEffectiveFrom).toBe(
+              priorEffectiveFrom,
+            );
+          } else if (sameMembershipRes.needsRecurringCutoff) {
+            expect(sameMembershipRes.schedule.scheduleEffectiveFrom).toBe(
+              cutoffDate,
+            );
+          } else {
+            expect(sameMembershipRes.schedule.scheduleEffectiveFrom).toBeNull();
+          }
+
+          // Membership change never triggers recurring cutoff.
+          const changedMembershipRes = resolvePairingGroupScheduleTransition(
+            {
+              existingGroup: hasExistingGroup
+                ? { pairingIds: baseIds, scheduleConfirmed: existingGroupConfirmed }
+                : undefined,
+              nextPairingIds: [...baseIds, "extra-pairing-id"],
+              primary,
+              slot,
+              retainSchedule: false,
+            },
+            cutoffDate,
+          );
+          expect(changedMembershipRes.unchangedMembership).toBe(false);
+          expect(changedMembershipRes.needsRecurringCutoff).toBe(false);
+          expect(changedMembershipRes.schedule.scheduleEffectiveFrom).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const pairingReleaseArb = fc.record({
+      id: safeIdArb(2, 10),
+      groupId: fc.option(safeIdArb(2, 8), { nil: null }),
+      roomMode: roomModeArb,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(pairingReleaseArb, {
+          selector: (p) => p.id,
+          minLength: 0,
+          maxLength: 12,
+        }),
+        fc.array(fc.boolean(), { minLength: 0, maxLength: 12 }),
+        (pairings, regroupFlags) => {
+          const regroupedIds = new Set(
+            pairings
+              .filter((_, i) => regroupFlags[i] === true)
+              .map((p) => p.id),
+          );
+          const { keepRoomIds, clearRoomIds } = partitionReleasedPairingIds(
+            pairings,
+            regroupedIds,
+          );
+          const keepSet = new Set(keepRoomIds);
+          const clearSet = new Set(clearRoomIds);
+
+          // Disjointness and no duplicates
+          expect(keepSet.size).toBe(keepRoomIds.length);
+          expect(clearSet.size).toBe(clearRoomIds.length);
+          for (const id of keepRoomIds) expect(clearSet.has(id)).toBe(false);
+
+          // Exact partition of affected pairings according to roomMode
+          for (const p of pairings) {
+            const affected = p.groupId !== null || regroupedIds.has(p.id);
+            const clears = shouldClearReleasedPairingRoom(p.roomMode);
+            if (!affected) {
+              expect(keepSet.has(p.id)).toBe(false);
+              expect(clearSet.has(p.id)).toBe(false);
+            } else if (clears) {
+              expect(clearSet.has(p.id)).toBe(true);
+              expect(keepSet.has(p.id)).toBe(false);
+              expect(["AUTO", "NONE"]).toContain(p.roomMode);
+            } else {
+              expect(keepSet.has(p.id)).toBe(true);
+              expect(clearSet.has(p.id)).toBe(false);
+              expect(["FIXED", "LEGACY"]).toContain(p.roomMode);
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("every write method on every SCHEDULING_DIRTY_SOURCE_MODELS entry wakes session_planning while reads emit nothing (#1071)", () => {
+    const writeMethodArb = fc.constantFrom(...WRITE_METHODS);
+    const readMethodArb = fc.constantFrom(
+      "findUnique",
+      "findFirst",
+      "findMany",
+      "count",
+      "aggregate",
+      "groupBy",
+    );
+    const dirtyModelArb = fc.constantFrom(...SCHEDULING_DIRTY_SOURCE_MODELS);
+
+    fc.assert(
+      fc.property(dirtyModelArb, writeMethodArb, readMethodArb, (model, writeMethod, readMethod) => {
+        expect(isNotifyTrackedModel(model)).toBe(true);
+        expect(notificationsForModelMutation(model, writeMethod, [])).toContainEqual({
+          channel: "shbs_workers",
+          payload: "session_planning",
+        });
+        expect(notificationsForModelMutation(model, readMethod, [])).toEqual([]);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveWorkerWakeAfterTick and resolveStudentDeadlineWakeAfterTick preserve zero lost wakeups and clean shutdown across arbitrary interleavings (#1072)", () => {
+    // 1. Algebraic equivalence and per-call invariants
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 50 }),
+        fc.integer({ min: 0, max: 50 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 10_000_000 }),
+        (
+          tickWakeGeneration,
+          delta,
+          wakePending,
+          shutdown,
+          hasWorker,
+          tickFailed,
+          computedNextAllowedAt,
+        ) => {
+          const input = {
+            tickWakeGeneration,
+            currentWakeGeneration: tickWakeGeneration + delta,
+            wakePending,
+            shutdown,
+            hasWorker,
+            tickFailed,
+            computedNextAllowedAt,
+          };
+          const refreshRes = resolveWorkerWakeAfterTick(input);
+          const deadlineRes = resolveStudentDeadlineWakeAfterTick(input);
+
+          expect(refreshRes).toEqual(deadlineRes);
+          expect(refreshRes.wokeDuringTick).toBe(delta > 0);
+
+          // Concurrent wake or tick failure MUST NEVER apply stale backoff
+          if (delta > 0 || tickFailed) {
+            expect(refreshRes.applyComputedBackoff).toBe(false);
+            expect(refreshRes.nextAllowedAt).toBe(0);
+          } else {
+            expect(refreshRes.applyComputedBackoff).toBe(true);
+            expect(refreshRes.nextAllowedAt).toBe(computedNextAllowedAt);
+          }
+
+          // Shutdown, stopped worker, or failed tick MUST NEVER schedule 0ms follow-up
+          if (shutdown || !hasWorker || tickFailed) {
+            expect(refreshRes.scheduleFollowUp).toBe(false);
+          } else {
+            expect(refreshRes.scheduleFollowUp).toBe(wakePending);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // 2. Stateful interleaving model: no immediate wake while active is ever lost until processed or stopped
+    type Event =
+      | { kind: "wake"; immediate: boolean }
+      | { kind: "finishTick"; failed: boolean; computedBackoff: number }
+      | { kind: "stop" };
+    const eventArb: fc.Arbitrary<Event> = fc.oneof(
+      fc.record({ kind: fc.constant("wake" as const), immediate: fc.boolean() }),
+      fc.record({
+        kind: fc.constant("finishTick" as const),
+        failed: fc.boolean(),
+        computedBackoff: fc.integer({ min: 60_000, max: 3_600_000 }),
+      }),
+      fc.record({ kind: fc.constant("stop" as const) }),
+    );
+
+    fc.assert(
+      fc.property(fc.array(eventArb, { minLength: 1, maxLength: 30 }), (events) => {
+        let running = true;
+        let shutdown = false;
+        let hasWorker = true;
+        let wakeGeneration = 0;
+        let tickWakeGeneration = 0;
+        let wakePending = false;
+        let nextAllowedAt = 0;
+        let followUpScheduled = false;
+        let sawWakeDuringActiveTick = false;
+
+        for (const ev of events) {
+          if (ev.kind === "wake") {
+            wakeGeneration += 1;
+            nextAllowedAt = 0;
+            if (running) sawWakeDuringActiveTick = true;
+            if (ev.immediate && hasWorker && !shutdown) {
+              if (running) {
+                wakePending = true;
+              } else {
+                running = true;
+                tickWakeGeneration = wakeGeneration;
+                wakePending = false;
+                followUpScheduled = false;
+                sawWakeDuringActiveTick = false;
+              }
+            }
+          } else if (ev.kind === "stop") {
+            shutdown = true;
+            hasWorker = false;
+            wakePending = false;
+            followUpScheduled = false;
+          } else if (ev.kind === "finishTick" && running) {
+            const res = resolveWorkerWakeAfterTick({
+              tickWakeGeneration,
+              currentWakeGeneration: wakeGeneration,
+              wakePending,
+              shutdown,
+              hasWorker,
+              tickFailed: ev.failed,
+              computedNextAllowedAt: ev.computedBackoff,
+            });
+            if (res.applyComputedBackoff) {
+              nextAllowedAt = res.nextAllowedAt;
+            }
+            if (sawWakeDuringActiveTick) {
+              // Stale sleep MUST NOT overwrite the cleared 0 timestamp
+              expect(nextAllowedAt).toBe(0);
+            }
+            if (shutdown) {
+              expect(res.scheduleFollowUp).toBe(false);
+            }
+            running = false;
+            wakePending = false;
+            sawWakeDuringActiveTick = false;
+            followUpScheduled = res.scheduleFollowUp;
+            if (followUpScheduled) {
+              // Simulate the 0ms follow-up timer firing while still alive
+              running = true;
+              tickWakeGeneration = wakeGeneration;
+              followUpScheduled = false;
+            }
+          }
+        }
+        if (shutdown) {
+          expect(followUpScheduled).toBe(false);
+        }
+      }),
       { numRuns: PROP_RUNS.standard },
     );
   });
