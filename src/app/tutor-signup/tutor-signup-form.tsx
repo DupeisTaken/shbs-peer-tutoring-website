@@ -92,7 +92,9 @@ export function TutorSignupForm() {
     signedInAccount.tutorStatus === "ACTIVE" &&
     !signedInAccount.tutorAccessRevoked;
   const tutorRevoked =
-    isSignedInReady && signedInAccount.tutorAccessRevoked;
+    isSignedInReady &&
+    Boolean(signedInAccount.tutorId) &&
+    signedInAccount.tutorAccessRevoked;
   const hasPendingApplication =
     isSignedInReady && signedInAccount.hasPendingApplication;
   const transition = options.data?.transition;

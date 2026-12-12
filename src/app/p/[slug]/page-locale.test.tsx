@@ -15,7 +15,12 @@ const mocks = vi.hoisted(() => ({
     title: Record<string, string>;
     published: boolean;
   } | null,
-  section: null as { title: string; body: string; published: boolean } | null,
+  section: null as {
+    title: string;
+    body: string;
+    locale: string;
+    published: boolean;
+  } | null,
   getLayout: vi.fn(),
   authorize: vi.fn(),
 }));
@@ -147,7 +152,12 @@ it("does not expose unpublished content to visitors", async () => {
 
 it("retains section resolution and unknown-page behavior", async () => {
   mocks.page = null;
-  mocks.section = { title: "中文信息", body: "中文段落", published: true };
+  mocks.section = {
+    title: "中文信息",
+    body: "中文段落",
+    locale: "zh",
+    published: true,
+  };
   await renderRoute();
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
     "中文信息",

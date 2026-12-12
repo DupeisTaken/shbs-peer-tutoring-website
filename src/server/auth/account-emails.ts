@@ -12,7 +12,7 @@ import { rateLimit } from "~/server/rate-limit";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
 import { DEFAULT_EMAIL_LOCALE, emailText, normalizeEmailLocale, type EmailLocale } from "~/lib/email-locale";
-import { verifyPasswordConfirmation } from "./password-confirmation";
+import { verifyPasswordConfirmationAsync } from "./password-confirmation";
 import { hashCode, freshEmailCode } from "./registration";
 import { normalizeEmailCode } from "./code";
 import { hashesEqual } from "~/server/auth/timing-safe";
@@ -101,7 +101,7 @@ export async function authenticateEmailAction(
       message:
         "Confirm your email address and password before making account changes.",
     });
-  if (!verifyPasswordConfirmation(userId, password, user.passwordHash))
+  if (!(await verifyPasswordConfirmationAsync(userId, password, user.passwordHash)))
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Current password is incorrect.",
