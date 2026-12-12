@@ -176,6 +176,12 @@ beforeEach(async () => {
   await db.user.createMany({
     data: [
       {
+        id: admin.id,
+        email: "planning-admin@example.test",
+        role: "ADMIN",
+        emailVerifiedAt: now,
+      },
+      {
         id: tutor.id,
         email: "planning-tutor@example.test",
         tutorId: tutor.tutorId,
@@ -1061,7 +1067,7 @@ describe("regular tutoring pauses and affirmative exceptions", () => {
         ? await saveSchoolCalendar(db, {
           date: original.date, isSchoolDay: false, timetableWeekday: null,
           note: "Synthetic closure before counteroffer", expectedVersion: 0,
-        }, tutor.id)
+        }, admin.id)
         : null;
       await respond(pending.id, one, "REJECT", {
         date: original.date, startMin: original.startMin,
@@ -1085,7 +1091,7 @@ describe("regular tutoring pauses and affirmative exceptions", () => {
       expect(suppressedSource.status).toBe("CANCELLED");
       const beforeReset = await readFeeds();
       if (closure)
-        await resetSchoolCalendar(db, { date: original.date, expectedVersion: closure.version }, tutor.id);
+        await resetSchoolCalendar(db, { date: original.date, expectedVersion: closure.version }, admin.id);
       else
         await remove(original.date);
 
@@ -1379,7 +1385,7 @@ describe("regular tutoring pauses and affirmative exceptions", () => {
 
   it("adds independent pause markers to school-cancelled lessons without another cancellation notice", async () => {
     const original = await source();
-    await saveSchoolCalendar(db, { date: original.date, isSchoolDay: false, timetableWeekday: null, note: "Synthetic school closure", expectedVersion: 0 }, tutor.id);
+    await saveSchoolCalendar(db, { date: original.date, isSchoolDay: false, timetableWeekday: null, note: "Synthetic school closure", expectedVersion: 0 }, admin.id);
     const noticesBefore = await db.sessionNotice.count();
     await pause(original.date);
     expect((await members(original.id)).every((person) => person.status === "CANCELLED" && person.calendarSuppressed && person.tutoringPauseSuppressed)).toBe(true);
@@ -1601,13 +1607,13 @@ describe("regular tutoring pauses and affirmative exceptions", () => {
     const original = await source();
     await db.sessionPlanParticipant.updateMany({ where: { cohortId: original.id, tuteeId: "planning-one" }, data: { status: "CANCELLED", calendarSuppressed: false, tutoringPauseSuppressed: false } });
     await pause();
-    await saveSchoolCalendar(db, { date: original.date, isSchoolDay: false, timetableWeekday: null, note: "Synthetic closure", expectedVersion: 0 }, tutor.id);
+    await saveSchoolCalendar(db, { date: original.date, isSchoolDay: false, timetableWeekday: null, note: "Synthetic closure", expectedVersion: 0 }, admin.id);
     await remove(original.date);
     const people = await members(original.id);
     expect(people.find((person) => person.tuteeId === "planning-one")).toMatchObject({ status: "CANCELLED", calendarSuppressed: false, tutoringPauseSuppressed: false });
     expect(people.find((person) => person.tuteeId === "planning-two")).toMatchObject({ status: "CANCELLED", calendarSuppressed: true, tutoringPauseSuppressed: false });
     const school = await db.schoolCalendarDay.findUniqueOrThrow({ where: { date: original.date } });
-    await resetSchoolCalendar(db, { date: original.date, expectedVersion: school.version }, tutor.id);
+    await resetSchoolCalendar(db, { date: original.date, expectedVersion: school.version }, admin.id);
     expect((await members(original.id)).find((person) => person.tuteeId === "planning-two")?.status).toBe("SCHEDULED");
   });
 
@@ -1627,10 +1633,10 @@ describe("regular tutoring pauses and affirmative exceptions", () => {
   it.each(["closure-first", "pause-first"] as const)("retains independent pause exception entry for %s school-calendar transitions", async (order) => {
     const original = await source();
     if (order === "pause-first") await pause();
-    await saveSchoolCalendar(db, { date: original.date, isSchoolDay: false, timetableWeekday: null, note: "Synthetic closure", expectedVersion: 0 }, tutor.id);
+    await saveSchoolCalendar(db, { date: original.date, isSchoolDay: false, timetableWeekday: null, note: "Synthetic closure", expectedVersion: 0 }, admin.id);
     if (order === "closure-first") await pause();
     const school = await db.schoolCalendarDay.findUniqueOrThrow({ where: { date: original.date } });
-    await resetSchoolCalendar(db, { date: original.date, expectedVersion: school.version }, tutor.id);
+    await resetSchoolCalendar(db, { date: original.date, expectedVersion: school.version }, admin.id);
     const agenda = await readSessionAgenda(db, tutor, "tutor");
     expect(agenda.cohorts.find((row) => row.id === original.id)).toMatchObject({ tutoringPaused: true, canArrangeException: true, unavailable: false, canRecordAttendance: false });
     const proposed = await propose("ONE", "RESCHEDULE", "2026-11-03");
@@ -1963,14 +1969,6 @@ describe("automatic dated-room review", () => {
 
 describe("durable individual agreement", () => {
   it("serializes a committed departure before concurrent consent and refuses the stale actor", async () => {
-    await db.user.create({
-      data: {
-        id: admin.id,
-        email: "planning-admin@example.test",
-        role: "ADMIN",
-        emailVerifiedAt: now,
-      },
-    });
     const { id } = await propose();
     const ready = signal(),
       release = signal(),
@@ -2749,7 +2747,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic pre-start closure",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     const saved = await db.sessionPlanCohort.findUniqueOrThrow({
       where: { id: original.id },
@@ -2798,7 +2796,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic retrospective note",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     expect(
       (
@@ -2842,7 +2840,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic shared cohort closure",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     const kept = await db.sessionPlanParticipant.findUniqueOrThrow({
       where: { id: before.id },
@@ -2876,7 +2874,7 @@ describe("publication and scoped attendance", () => {
     await resetSchoolCalendar(
       db,
       { date: original.date, expectedVersion: closed.version },
-      tutor.id,
+      admin.id,
     );
     const restored = await db.sessionPlanParticipant.findUniqueOrThrow({
       where: { id: peerBefore.id },
@@ -2905,7 +2903,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic second closure",
         expectedVersion: reset.version,
       },
-      tutor.id,
+      admin.id,
     );
     const context = await db.$transaction((tx) =>
       sessionAttendanceContext(
@@ -3268,7 +3266,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic makeup school day",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     await ensureSessionPlanningWindow(db, now);
     const mapped = await db.sessionPlanCohort.findFirstOrThrow({
@@ -3282,7 +3280,7 @@ describe("publication and scoped attendance", () => {
     await resetSchoolCalendar(
       db,
       { date: "2026-10-31", expectedVersion: override.version },
-      tutor.id,
+      admin.id,
     );
     await ensureSessionPlanningWindow(db, now);
     const cancelled = await db.sessionPlanCohort.findUniqueOrThrow({
@@ -3305,7 +3303,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic first note",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     await ensureSessionPlanningWindow(db, now);
     const { id } = await propose();
@@ -3324,7 +3322,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic revised note",
         expectedVersion: first.version,
       },
-      tutor.id,
+      admin.id,
     );
     expect(edited.scheduleRevision).toBe(first.scheduleRevision);
     await ensureSessionPlanningWindow(db, now);
@@ -3356,7 +3354,7 @@ describe("publication and scoped attendance", () => {
           version: 0,
         })),
       },
-      tutor.id,
+      admin.id,
     );
     const elapsedMs = Math.round(performance.now() - started);
     expect(saved).toHaveLength(366);
@@ -3388,7 +3386,7 @@ describe("publication and scoped attendance", () => {
             note: "Synthetic make-up timetable",
             expectedVersion: 0,
           },
-          tutor.id,
+          admin.id,
         ),
       );
     const ordinary = await db.sessionPlanCohort.findMany({
@@ -3431,7 +3429,7 @@ describe("publication and scoped attendance", () => {
           ...mapped.map((day) => ({ date: day.date, version: day.version })),
         ],
       },
-      tutor.id,
+      admin.id,
     );
     expect(closed).toHaveLength(3);
     const changed = await db.sessionPlanCohort.findMany({
@@ -3481,7 +3479,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic holiday",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     for (const date of ["2026-11-03", "2026-11-04"])
       await saveSchoolCalendar(
@@ -3493,7 +3491,7 @@ describe("publication and scoped attendance", () => {
           note: "Synthetic holiday",
           expectedVersion: 0,
         },
-        tutor.id,
+        admin.id,
       );
     await ensureSessionPlanningWindow(db, now);
     expect(
@@ -3520,7 +3518,7 @@ describe("publication and scoped attendance", () => {
     await resetSchoolCalendar(
       db,
       { date: closed.date, expectedVersion: closed.version },
-      tutor.id,
+      admin.id,
     );
     await ensureSessionPlanningWindow(db, now);
     expect(
@@ -3556,7 +3554,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic closure",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     await ensureSessionPlanningWindow(db, now);
     expect(
@@ -3593,7 +3591,7 @@ describe("publication and scoped attendance", () => {
     await resetSchoolCalendar(
       db,
       { date: original.date, expectedVersion: override.version },
-      tutor.id,
+      admin.id,
     );
     await ensureSessionPlanningWindow(db, now);
     expect(
@@ -3629,7 +3627,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic closure",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     await ensureSessionPlanningWindow(db, now);
     await sweepSessionPlanning(db, new Date("2026-10-26T09:00:00Z"));
@@ -3658,7 +3656,7 @@ describe("publication and scoped attendance", () => {
         note: "Synthetic closure",
         expectedVersion: 0,
       },
-      tutor.id,
+      admin.id,
     );
     const extra = await proposeSession(db, tutor, {
       cohortId: original.id,

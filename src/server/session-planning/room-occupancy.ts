@@ -47,6 +47,30 @@ type PlanExecutionRow = {
   assignments: unknown;
 };
 
+/** Baseline ISO weekday (1=Mon..7=Sun) for a YYYY-MM-DD calendar date. */
+export function baselineCalendarWeekday(date: string): number {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() || 7;
+}
+
+/** Check whether a date's effective timetable weekday still matches a regular
+ * plan's expected weekday. Pre-cutover sessions preserve their original date's
+ * baseline weekday (rather than the pairing's future post-cutover weekday), so
+ * a school-calendar timetable-swap override still suppresses them. */
+export function timetableWeekdayMatchesPlan(
+  effectiveTimetableWeekday: number | null,
+  originalDate: string,
+  scheduleDayOfWeek: number | null | undefined,
+  preCutover: boolean,
+): boolean {
+  if (effectiveTimetableWeekday === null) return false;
+  const expectedWeekday = preCutover
+    ? baselineCalendarWeekday(originalDate)
+    : scheduleDayOfWeek;
+  return (
+    expectedWeekday != null && effectiveTimetableWeekday === expectedWeekday
+  );
+}
+
 /** Only an unmoved REGULAR publication with captured source assignments can be
  * a lazily reconciled ordinary weekly projection. Extras, moved dates and
  * explicitly rescheduled cohorts are always treated as dated commitments. */
@@ -185,12 +209,13 @@ export async function evaluateOrdinaryCohorts(
           rows.every((row) => groupMemberCounts.get(sharedGroupId)!.has(row.id));
     // A cohort before its pairing's scheduleEffectiveFrom is an intentionally
     // preserved pre-cutover session from the old slot; keep its live occupancy
-    // (participants and room) until that date passes.
+    // (participants and room) until that date passes, UNLESS a school-calendar
+    // closure or timetable-swap override suppresses its original weekday.
     const preCutoverPreserved =
       rows.length === mapped.length &&
       rows.every(
         (row) =>
-          row.scheduleEffectiveFrom !== null &&
+          row.scheduleEffectiveFrom != null &&
           cohort.date < row.scheduleEffectiveFrom,
       );
     const scheduleLive =
@@ -205,9 +230,13 @@ export async function evaluateOrdinaryCohorts(
           row.tutor.status === "ACTIVE" &&
           row.termId === cohort.plan.termId &&
           (expectedTutorId === undefined || row.tutorId === expectedTutorId) &&
-          (preCutoverPreserved ||
-            (row.dayOfWeek === day.effectiveTimetableWeekday &&
-              row.startMin === cohort.startMin)),
+          timetableWeekdayMatchesPlan(
+            day.effectiveTimetableWeekday,
+            cohort.plan.originalDate,
+            row.dayOfWeek,
+            preCutoverPreserved,
+          ) &&
+          (preCutoverPreserved || row.startMin === cohort.startMin),
       ) &&
       rows.some((row) => row.tutees.length > 0);
 

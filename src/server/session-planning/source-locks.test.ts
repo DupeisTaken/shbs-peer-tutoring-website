@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TransactionDb } from "~/server/transactions";
-import { lockPlanningSources } from "./source-locks";
+import { lockActivePlanningUsers, lockPlanningSources } from "./source-locks";
 
 type Statement = { sql: string; parameters: unknown[] };
 function fixture({
@@ -182,5 +182,111 @@ describe("batched planning source locks", () => {
         statement.sql.includes('FROM "PairingTutee"'),
       ),
     ).toBe(false);
+  });
+});
+
+describe("lockActivePlanningUsers (#1084)", () => {
+  it("pre-locks transferred execution tutor, participant, and response Users ahead of session-planning in sorted order", async () => {
+    const statements: Statement[] = [];
+    const raw = {
+      pairing: {
+        findMany: vi.fn().mockResolvedValue([
+          { tutorId: "orig-tutor", tutees: [{ tuteeId: "orig-tutee" }] },
+        ]),
+      },
+      sessionPlanExecution: {
+        findMany: vi.fn().mockResolvedValue([
+          { planId: "active-plan", tutorId: "exec-tutor" },
+          { planId: "inactive-plan", tutorId: "old-term-tutor" },
+        ]),
+      },
+      sessionParticipantExecution: {
+        findMany: vi.fn().mockResolvedValue([
+          { participantId: "part-active", tuteeId: "exec-tutee" },
+          { participantId: "part-old", tuteeId: "old-term-tutee" },
+        ]),
+      },
+      sessionResponseExecution: {
+        findMany: vi.fn().mockResolvedValue([
+          { responseId: "resp-active", userId: "exec-resp-user" },
+          { responseId: "resp-old", userId: "old-term-resp-user" },
+        ]),
+      },
+      sessionPlan: {
+        findMany: vi.fn().mockResolvedValue([{ id: "active-plan" }]),
+      },
+      sessionPlanParticipant: {
+        findMany: vi.fn().mockResolvedValue([{ id: "part-active" }]),
+      },
+      sessionPlanningResponse: {
+        findMany: vi.fn().mockResolvedValue([{ id: "resp-active" }]),
+      },
+      studentProfileOwnership: {
+        findMany: vi.fn().mockResolvedValue([{ userId: "exec-tutee-retained-user" }]),
+      },
+      user: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            { id: "orig-tutor-user" },
+            { id: "exec-tutor-user" },
+            { id: "exec-tutee-user" },
+          ]),
+      },
+      $queryRaw: vi.fn(
+        async (strings: TemplateStringsArray, ...parameters: unknown[]) => {
+          statements.push({
+            sql: strings.join("?").replace(/\s+/g, " ").trim(),
+            parameters,
+          });
+          return [];
+        },
+      ),
+    };
+
+    await lockActivePlanningUsers(raw as unknown as TransactionDb, ["actor-z"]);
+
+    // Verify user.findMany receives both ordinary and active transferred tutor/tutee IDs,
+    // excluding inactive-term transfer projections.
+    expect(raw.user.findMany).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { tutorId: { in: ["orig-tutor", "exec-tutor"] } },
+          { studentId: { in: ["orig-tutee", "exec-tutee"] } },
+        ],
+      },
+      select: { id: true },
+    });
+    expect(statements).toEqual([
+      {
+        sql: 'SELECT id FROM "User" WHERE id=ANY(?::text[]) ORDER BY id FOR SHARE',
+        parameters: [
+          [
+            "actor-z",
+            "exec-resp-user",
+            "exec-tutee-retained-user",
+            "exec-tutee-user",
+            "exec-tutor-user",
+            "orig-tutor-user",
+          ],
+        ],
+      },
+    ]);
+  });
+
+  it("skips SessionPlan scoping queries on the fast path when no transfer rows exist", async () => {
+    const raw = {
+      pairing: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionParticipantExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionResponseExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlan: { findMany: vi.fn() },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+    };
+    await lockActivePlanningUsers(raw as unknown as TransactionDb, ["actor-1"], {
+      nowait: true,
+    });
+    expect(raw.sessionPlan.findMany).not.toHaveBeenCalled();
+    expect(raw.$queryRaw).toHaveBeenCalledTimes(1);
   });
 });

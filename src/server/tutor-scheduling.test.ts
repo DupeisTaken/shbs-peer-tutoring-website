@@ -4,6 +4,8 @@ import {
   assertPairingGroupsRemainEligible,
   assertTutorScheduleAvailable,
   assertTutorScheduleCohortAvailable,
+  findParticipantScheduleConflict,
+  scheduleParticipantKeys,
 } from "./tutor-scheduling";
 import type { TransactionDb } from "./transactions";
 
@@ -19,7 +21,8 @@ type Row = typeof candidate & {
   id: string;
   groupId?: string | null;
   subject?: string;
-  tutees?: { tuteeId: string }[];
+  tutees?: { tuteeId: string; status?: "ACTIVE" | "INACTIVE" }[];
+  scheduleEffectiveFrom?: string | null;
 };
 
 /** Query-aware fixture verifies the server predicate, rather than returning an
@@ -29,15 +32,51 @@ function fixture(rows: Row[] = []) {
   const planExecutions: { planId: string; tutorId: string }[] = [];
   const originalParticipants: { id: string; planId: string; tuteeId: string }[] = [];
   const participantExecutions: { participantId: string; tuteeId: string }[] = [];
+  const users: { id: string; tutorId: string | null; studentId: string | null }[] = [];
+  const tutorOwnerships: { tutorId: string; userId: string }[] = [];
+  const studentOwnerships: { tuteeId: string; userId: string }[] = [];
+  const consolidations: { kind: "TUTOR" | "TUTEE"; sourceId: string; targetId: string; active: boolean }[] = [];
+
+  const matchesTutor = (row: Row, predicate: unknown): boolean => {
+    if (typeof predicate === "string") return row.tutorId === predicate;
+    if (predicate && typeof predicate === "object" && "in" in predicate) {
+      return (predicate as { in: string[] }).in.includes(row.tutorId);
+    }
+    return false;
+  };
+  const matchesTutees = (row: Row, predicate: unknown): boolean => {
+    const some = (predicate as {
+      some?: {
+        tuteeId?: { in: string[] };
+        tutee?: { status?: { not: string } };
+      };
+    })?.some;
+    if (!some?.tuteeId?.in) return false;
+    return (row.tutees ?? []).some(
+      (member) =>
+        some.tuteeId!.in.includes(member.tuteeId) &&
+        (some.tutee?.status?.not
+          ? (member.status ?? "ACTIVE") !== some.tutee.status.not
+          : true),
+    );
+  };
 
   const findFirst = vi.fn(
     async ({ where }: { where: Record<string, unknown> }) =>
       rows.find((row) => {
         const excluded = where.id as { notIn: string[] } | undefined;
         const constraints = where.AND as { id: { notIn: string[] } }[] | undefined;
+        const orClauses = where.OR as Record<string, unknown>[] | undefined;
+        const participantMatches = orClauses
+          ? orClauses.some(
+              (clause) =>
+                (clause.tutorId !== undefined && matchesTutor(row, clause.tutorId)) ||
+                (clause.tutees !== undefined && matchesTutees(row, clause.tutees)),
+            )
+          : matchesTutor(row, where.tutorId);
         return (
           row.termId === where.termId &&
-          row.tutorId === where.tutorId &&
+          participantMatches &&
           row.scheduleConfirmed &&
           row.dayOfWeek === where.dayOfWeek &&
           row.startMin < (where.startMin as { lt: number }).lt &&
@@ -52,6 +91,26 @@ function fixture(rows: Row[] = []) {
     // This fixture has no direct or retained ownership; role:id keys stay distinct.
     $queryRaw: vi.fn().mockResolvedValue([]),
     pairing: { findFirst, findMany: vi.fn() },
+    pairingTutee: {
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { pairingId: { in: string[] }; tutee?: { status?: { not: string } } };
+        }) =>
+          rows
+            .filter((row) => where.pairingId.in.includes(row.id))
+            .flatMap((row) =>
+              (row.tutees ?? [])
+                .filter((member) =>
+                  where.tutee?.status?.not
+                    ? (member.status ?? "ACTIVE") !== where.tutee.status.not
+                    : true,
+                )
+                .map((member) => ({ tuteeId: member.tuteeId })),
+            ),
+      ),
+    },
     room: { count: vi.fn().mockResolvedValue(1) },
     schoolCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
     programCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
@@ -82,11 +141,31 @@ function fixture(rows: Row[] = []) {
     },
     sessionPlanCohort: { findMany: vi.fn().mockResolvedValue([]) },
     sessionPlanningRequest: { findMany: vi.fn().mockResolvedValue([]) },
-    user: { findMany: vi.fn().mockResolvedValue([]) },
-    tutorProfileOwnership: { findMany: vi.fn().mockResolvedValue([]) },
-    studentProfileOwnership: { findMany: vi.fn().mockResolvedValue([]) },
+    user: {
+      findMany: vi.fn(async () => users),
+    },
+    tutorProfileOwnership: {
+      findMany: vi.fn(async () => tutorOwnerships),
+    },
+    studentProfileOwnership: {
+      findMany: vi.fn(async () => studentOwnerships),
+    },
+    participantConsolidation: {
+      findMany: vi.fn(async () => consolidations.filter((row) => row.active)),
+    },
   };
-  return { raw, db: raw as unknown as TransactionDb, successorRows, planExecutions, originalParticipants, participantExecutions };
+  return {
+    raw,
+    db: raw as unknown as TransactionDb,
+    successorRows,
+    planExecutions,
+    originalParticipants,
+    participantExecutions,
+    users,
+    tutorOwnerships,
+    studentOwnerships,
+    consolidations,
+  };
 }
 
 describe("authoritative tutor scheduling", () => {
@@ -402,6 +481,295 @@ describe("authoritative tutor scheduling", () => {
     await expect(
       assertTutorScheduleAvailable(db, { ...candidate, termId: "past-term" }),
     ).resolves.toBeUndefined();
+  });
+
+  it("rejects overlapping recurring pairings for a multi-tutor tutee even when unmaterialized (#1099)", async () => {
+    const { db, successorRows } = fixture([
+      {
+        ...candidate,
+        id: "other-tutor-pairing",
+        tutorId: "tutor-a",
+        tutees: [{ tuteeId: "shared-tutee", status: "ACTIVE" }],
+        scheduleEffectiveFrom: "2026-12-01",
+      },
+    ]);
+    await expect(
+      assertTutorScheduleAvailable(db, {
+        ...candidate,
+        tutorId: "tutor-b",
+        tuteeIds: ["shared-tutee"],
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Adjacent or different weekday remains allowed.
+    await expect(
+      assertTutorScheduleAvailable(db, {
+        ...candidate,
+        tutorId: "tutor-b",
+        tuteeIds: ["shared-tutee"],
+        startMin: 660,
+        endMin: 720,
+      }),
+    ).resolves.toBeUndefined();
+
+    // Excluded or superseded pairing no longer blocks.
+    await expect(
+      assertTutorScheduleAvailable(db, {
+        ...candidate,
+        tutorId: "tutor-b",
+        tuteeIds: ["shared-tutee"],
+        excludePairingIds: ["other-tutor-pairing"],
+      }),
+    ).resolves.toBeUndefined();
+    successorRows.push({
+      sourcePairingId: "other-tutor-pairing",
+      targetPairingId: "successor-1",
+    });
+    await expect(
+      assertTutorScheduleAvailable(db, {
+        ...candidate,
+        tutorId: "tutor-b",
+        tuteeIds: ["shared-tutee"],
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("ignores INACTIVE tutee rows on existing pairings when checking recurring tutee overlaps (#1099)", async () => {
+    const { db } = fixture([
+      {
+        ...candidate,
+        id: "disbanded-tutee-pairing",
+        tutorId: "tutor-a",
+        tutees: [{ tuteeId: "shared-tutee", status: "INACTIVE" }],
+      },
+    ]);
+    await expect(
+      assertTutorScheduleAvailable(db, {
+        ...candidate,
+        tutorId: "tutor-b",
+        tuteeIds: ["shared-tutee"],
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("rejects recurring overlaps for dual-role tutor/tutee users in both directions (#1099)", async () => {
+    // Direction 1: user is already scheduled as a tutee, now assigned as tutor at the same time.
+    const f1 = fixture([
+      {
+        ...candidate,
+        id: "as-tutee",
+        tutorId: "other-tutor",
+        tutees: [{ tuteeId: "dual-student", status: "ACTIVE" }],
+      },
+    ]);
+    f1.users.push({
+      id: "dual-user",
+      tutorId: "dual-tutor",
+      studentId: "dual-student",
+    });
+    await expect(
+      assertTutorScheduleAvailable(f1.db, {
+        ...candidate,
+        tutorId: "dual-tutor",
+        tuteeIds: ["unrelated-tutee"],
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Direction 2: user is already scheduled as a tutor, now assigned as tutee at the same time (via retained ownership).
+    const f2 = fixture([
+      {
+        ...candidate,
+        id: "as-tutor",
+        tutorId: "dual-tutor",
+        tutees: [{ tuteeId: "someone-else", status: "ACTIVE" }],
+      },
+    ]);
+    f2.tutorOwnerships.push({ tutorId: "dual-tutor", userId: "dual-user" });
+    f2.studentOwnerships.push({ tuteeId: "dual-student", userId: "dual-user" });
+    await expect(
+      assertTutorScheduleAvailable(f2.db, {
+        ...candidate,
+        tutorId: "other-tutor",
+        tuteeIds: ["dual-student"],
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("rejects intra-cohort shared-tutee and dual-role overlaps in assertTutorScheduleCohortAvailable (#1099)", async () => {
+    // Two distinct tutors in one cohort sharing a tutee.
+    const f1 = fixture();
+    await expect(
+      assertTutorScheduleCohortAvailable(f1.db, [
+        { ...candidate, tutorId: "tutor-a", tuteeIds: ["shared-tutee"], memberIds: ["p1"] },
+        { ...candidate, tutorId: "tutor-b", tuteeIds: ["shared-tutee"], memberIds: ["p2"] },
+      ]),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(f1.raw.pairing.findFirst).not.toHaveBeenCalled();
+
+    // Two distinct units in one cohort where unit 1's tutor is unit 2's tutee (dual-role User).
+    const f2 = fixture();
+    f2.users.push({
+      id: "dual-user",
+      tutorId: "dual-tutor",
+      studentId: "dual-student",
+    });
+    await expect(
+      assertTutorScheduleCohortAvailable(f2.db, [
+        { ...candidate, tutorId: "dual-tutor", tuteeIds: ["other-student"], memberIds: ["p1"] },
+        { ...candidate, tutorId: "other-tutor", tuteeIds: ["dual-student"], memberIds: ["p2"] },
+      ]),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(f2.raw.pairing.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("hydrates active tuteeIds when omitted on existing pairings and ignores INACTIVE hydrated rows (#1099)", async () => {
+    const f1 = fixture([
+      {
+        ...candidate,
+        id: "self-pairing",
+        tutorId: "tutor-b",
+        tutees: [{ tuteeId: "hydrated-tutee", status: "ACTIVE" }],
+      },
+      {
+        ...candidate,
+        id: "other-pairing",
+        tutorId: "tutor-a",
+        tutees: [{ tuteeId: "hydrated-tutee", status: "ACTIVE" }],
+      },
+    ]);
+    await expect(
+      assertTutorScheduleAvailable(f1.db, {
+        ...candidate,
+        id: "self-pairing",
+        tutorId: "tutor-b",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const f2 = fixture([
+      {
+        ...candidate,
+        id: "self-pairing",
+        tutorId: "tutor-b",
+        tutees: [{ tuteeId: "inactive-tutee", status: "INACTIVE" }],
+      },
+      {
+        ...candidate,
+        id: "other-pairing",
+        tutorId: "tutor-a",
+        tutees: [{ tuteeId: "inactive-tutee", status: "ACTIVE" }],
+      },
+    ]);
+    await expect(
+      assertTutorScheduleAvailable(f2.db, {
+        ...candidate,
+        id: "self-pairing",
+        tutorId: "tutor-b",
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("keeps direct User links authoritative over stale retained ownerships in forward and reverse expansion (#1099)", async () => {
+    // Forward: T1 has stale retained ownership to old-user, but direct User link to new-user.
+    // old-user's other student (old-student) must NOT conflict with T1.
+    const f1 = fixture([
+      {
+        ...candidate,
+        id: "old-user-pairing",
+        tutorId: "unrelated-tutor",
+        tutees: [{ tuteeId: "old-student", status: "ACTIVE" }],
+      },
+    ]);
+    f1.tutorOwnerships.push({ tutorId: "t1", userId: "old-user" });
+    f1.studentOwnerships.push({ tuteeId: "old-student", userId: "old-user" });
+    f1.users.push(
+      { id: "new-user", tutorId: "t1", studentId: null },
+      { id: "old-user", tutorId: null, studentId: "old-student" },
+    );
+    await expect(
+      assertTutorScheduleAvailable(f1.db, {
+        ...candidate,
+        tutorId: "t1",
+        tuteeIds: ["new-student"],
+      }),
+    ).resolves.toBeUndefined();
+
+    // Reverse: u1 owns t1 directly and has stale retained StudentProfileOwnership(s-reassigned -> u1),
+    // but s-reassigned is now directly linked to u2. s-reassigned must NOT conflict with t1.
+    const f2 = fixture([
+      {
+        ...candidate,
+        id: "reassigned-student-pairing",
+        tutorId: "unrelated-tutor",
+        tutees: [{ tuteeId: "s-reassigned", status: "ACTIVE" }],
+      },
+    ]);
+    f2.users.push(
+      { id: "u1", tutorId: "t1", studentId: null },
+      { id: "u2", tutorId: null, studentId: "s-reassigned" },
+    );
+    f2.studentOwnerships.push({ tuteeId: "s-reassigned", userId: "u1" });
+    await expect(
+      assertTutorScheduleAvailable(f2.db, {
+        ...candidate,
+        tutorId: "t1",
+        tuteeIds: ["other-student"],
+      }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("resolves consolidation target root ownership and tolerates minimal mock DBs (#1099)", async () => {
+    // a-old consolidates into z-new; a-old has stale retained owner u-old,
+    // while z-new is directly owned by u-new (who also tutors as t-new).
+    const f1 = fixture();
+    f1.consolidations.push({
+      kind: "TUTEE",
+      sourceId: "a-old",
+      targetId: "z-new",
+      active: true,
+    });
+    f1.studentOwnerships.push({ tuteeId: "a-old", userId: "u-old" });
+    f1.users.push({ id: "u-new", tutorId: "t-new", studentId: "z-new" });
+    await expect(
+      assertTutorScheduleCohortAvailable(f1.db, [
+        { ...candidate, tutorId: "t-new", tuteeIds: ["someone"], memberIds: ["p1"] },
+        { ...candidate, tutorId: "other-tutor", tuteeIds: ["a-old"], memberIds: ["p2"] },
+      ]),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Minimal mock DB omitting optional identity delegates still works cleanly.
+    const minimalRaw = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      pairing: { findFirst: vi.fn().mockResolvedValue(null) },
+      pairingExecutionSuccessor: { findMany: vi.fn().mockResolvedValue([]) },
+      schoolCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
+      programCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
+      scheduledProgramRefresh: { findMany: vi.fn().mockResolvedValue([]) },
+      programSettings: { findUnique: vi.fn().mockResolvedValue({ timeZone: "Asia/Shanghai" }) },
+      term: { findUniqueOrThrow: vi.fn().mockResolvedValue({ startDate: null, endDate: null }) },
+      sessionPlanCohort: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanningRequest: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanParticipant: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionParticipantExecution: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+    await expect(
+      assertTutorScheduleAvailable(minimalRaw as unknown as TransactionDb, {
+        ...candidate,
+        tuteeIds: ["tutee-1"],
+      }),
+    ).resolves.toBeUndefined();
+
+    // Pure helpers: self-pairing within one unit does not self-conflict when excluded.
+    const keys = {
+      tutor: new Map([["t1", "user:u1"]]),
+      tutee: new Map([["s1", "user:u1"]]),
+    };
+    expect([...scheduleParticipantKeys({ tutorId: "t1", tuteeIds: ["s1"] }, keys)]).toEqual([
+      "user:u1",
+    ]);
+    const single = { ...candidate, id: "u1", tutorId: "t1", tuteeIds: ["s1"] };
+    expect(findParticipantScheduleConflict(single, [single], ["u1"], keys)).toBeUndefined();
   });
 });
 

@@ -610,13 +610,13 @@ describe("fresh initial-publication validation snapshot", () => {
     });
   });
 
-  it("materializes only regular exceptions for the target date, including cancelled and moved plans and earlier own writes", async () => {
+  it("materializes only regular exceptions for the target date, including cancelled and moved plans and earlier own writes, while excluding invalidated plans", async () => {
     await withFixture(async (tx, f) => {
       const day = new Date(`${f.input.date}T00:00:00Z`).getUTCDay() || 7;
       const pairings = [];
-      for (let i = 0; i < 5; i++)
+      for (let i = 0; i < 6; i++)
         pairings.push(await pairing(tx, f, `materialized-${i}`, day));
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 5; i++) {
         const plan = await tx.sessionPlan.create({
           data: {
             generationKey: `${f.prefix}-exception-${i}`,
@@ -625,6 +625,7 @@ describe("fresh initial-publication validation snapshot", () => {
             originalDate: i === 3 ? "2096-10-07" : f.input.date,
             kind: i === 2 ? "EXTRA" : "REGULAR",
             sourceFingerprint: f.prefix,
+            sourceScheduleFingerprint: i === 4 ? "invalidated" : "",
             timeZone: "Asia/Shanghai",
             assignments: {
               create: {
@@ -640,7 +641,7 @@ describe("fresh initial-publication validation snapshot", () => {
                 endMin: 645,
                 startsAt: new Date("2096-10-07T02:00:00Z"),
                 endsAt: new Date("2096-10-07T02:45:00Z"),
-                status: i === 0 ? "CANCELLED" : "SCHEDULED",
+                status: i === 0 || i === 4 ? "CANCELLED" : "SCHEDULED",
                 rescheduled: i === 1,
               },
             },
@@ -652,7 +653,7 @@ describe("fresh initial-publication validation snapshot", () => {
       await tx.sessionPlanAssignment.create({
         data: {
           planId: f.planId,
-          pairingId: pairings[4]!.id,
+          pairingId: pairings[5]!.id,
           subject: "Synthetic",
           tuteeIds: f.tuteeIds,
         },
@@ -664,7 +665,11 @@ describe("fresh initial-publication validation snapshot", () => {
       const expected = await tx.sessionPlanAssignment.findMany({
         where: {
           pairingId: { in: pairings.map((row) => row.id) },
-          plan: { kind: "REGULAR", originalDate: f.input.date },
+          plan: {
+            kind: "REGULAR",
+            originalDate: f.input.date,
+            sourceScheduleFingerprint: { not: "invalidated" },
+          },
         },
         select: { pairingId: true },
       });
@@ -672,8 +677,9 @@ describe("fresh initial-publication validation snapshot", () => {
         new Set(expected.map((row) => row.pairingId)),
       );
       expect(snapshot.materialized).toEqual(
-        new Set([pairings[0]!.id, pairings[1]!.id, pairings[4]!.id]),
+        new Set([pairings[0]!.id, pairings[1]!.id, pairings[5]!.id]),
       );
+      expect(snapshot.materialized.has(pairings[4]!.id)).toBe(false);
     });
   });
 
