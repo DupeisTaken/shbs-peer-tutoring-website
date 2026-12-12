@@ -62,7 +62,7 @@ export async function saveSchoolCalendar(
     // A pre-start calendar decision and its dated commitments publish atomically.
     // Canonical lock order: period → username-namespace → active planning Users + actor
     // (FOR SHARE) → planned-room-schedule → session-planning → calendar date.
-    await lockPlanningEntry(tx, [actorId]);
+    await lockPlanningEntry(tx, actorId ? [actorId] : []);
     await lockEntity(tx, `school-calendar:${input.date}`);
     await assertLiveAdminActor(tx, actorId);
     const current = await tx.schoolCalendarDay.findUnique({
@@ -411,7 +411,7 @@ export async function resetSchoolCalendar(
   actorId: string,
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actorId]);
+    await lockPlanningEntry(tx, actorId ? [actorId] : []);
     await lockEntity(tx, `school-calendar:${input.date}`);
     await assertLiveAdminActor(tx, actorId);
     const current = await tx.schoolCalendarDay.findUnique({

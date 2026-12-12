@@ -47,27 +47,27 @@ export async function lockActivePlanningUsers(
   // Also pre-lock Users backing transferred execution projections so
   // transferredPlanIsCurrent and response handlers never lock User FOR SHARE
   // after lockSessionPlanning. Fast-path when no transfer rows exist.
-  const planExecutions = asArray(
-    typeof tx.sessionPlanExecution?.findMany === "function"
-      ? await tx.sessionPlanExecution.findMany({
-          select: { planId: true, tutorId: true },
-        })
-      : ([] as Array<{ planId: string; tutorId: string }>),
-  );
-  const participantExecutions = asArray(
-    typeof tx.sessionParticipantExecution?.findMany === "function"
-      ? await tx.sessionParticipantExecution.findMany({
-          select: { participantId: true, tuteeId: true },
-        })
-      : ([] as Array<{ participantId: string; tuteeId: string }>),
-  );
-  const responseExecutions = asArray(
-    typeof tx.sessionResponseExecution?.findMany === "function"
-      ? await tx.sessionResponseExecution.findMany({
-          select: { responseId: true, userId: true },
-        })
-      : ([] as Array<{ responseId: string; userId: string }>),
-  );
+  const [planExecutionsRaw, participantExecutionsRaw, responseExecutionsRaw] =
+    await Promise.all([
+      typeof tx.sessionPlanExecution?.findMany === "function"
+        ? tx.sessionPlanExecution.findMany({
+            select: { planId: true, tutorId: true },
+          })
+        : Promise.resolve([] as Array<{ planId: string; tutorId: string }>),
+      typeof tx.sessionParticipantExecution?.findMany === "function"
+        ? tx.sessionParticipantExecution.findMany({
+            select: { participantId: true, tuteeId: true },
+          })
+        : Promise.resolve([] as Array<{ participantId: string; tuteeId: string }>),
+      typeof tx.sessionResponseExecution?.findMany === "function"
+        ? tx.sessionResponseExecution.findMany({
+            select: { responseId: true, userId: true },
+          })
+        : Promise.resolve([] as Array<{ responseId: string; userId: string }>),
+    ]);
+  const planExecutions = asArray(planExecutionsRaw);
+  const participantExecutions = asArray(participantExecutionsRaw);
+  const responseExecutions = asArray(responseExecutionsRaw);
 
   if (
     planExecutions.length ||

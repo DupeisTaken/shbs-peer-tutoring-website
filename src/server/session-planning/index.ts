@@ -1524,9 +1524,21 @@ async function reconcileTutoringPauses(tx: TransactionDb, ranges: readonly Tutor
       }
       const day = calendar.resolve(cohort.date);
       const primary = plan.assignments.find((assignment) => assignment.primary) ?? plan.assignments[0];
-      const pairing = primary ? await tx.pairing.findUnique({ where: { id: await executionPairingId(tx, primary.pairingId) }, select: { dayOfWeek: true, scheduleConfirmed: true } }) : null;
+      const pairing = primary ? await tx.pairing.findUnique({ where: { id: await executionPairingId(tx, primary.pairingId) }, select: { dayOfWeek: true, scheduleConfirmed: true, scheduleEffectiveFrom: true } }) : null;
+      const preCutover = Boolean(
+        pairing?.scheduleEffectiveFrom &&
+          plan.originalDate < pairing.scheduleEffectiveFrom &&
+          cohort.date < pairing.scheduleEffectiveFrom,
+      );
       const calendarBlocked = plan.kind === "REGULAR" && !person.scheduleOverride
-        ? !pairing?.scheduleConfirmed || !day.isSchoolDay || day.effectiveTimetableWeekday !== pairing.dayOfWeek
+        ? !pairing?.scheduleConfirmed ||
+          !day.isSchoolDay ||
+          !timetableWeekdayMatchesPlan(
+            day.effectiveTimetableWeekday,
+            plan.originalDate,
+            pairing.dayOfWeek,
+            preCutover,
+          )
         : person.calendarSuppressed;
       let available = !calendarBlocked;
       if (available) {
@@ -1600,14 +1612,35 @@ export async function previewProgramCalendarImpact(
         } else if (person.tutoringPauseSuppressed) {
           const day = computation.calendar.resolve(cohort.date);
           const primary = cohort.plan.assignments.find((assignment) => assignment.primary) ?? cohort.plan.assignments[0];
-          const pairing = primary ? await tx.pairing.findUnique({ where: { id: await executionPairingId(tx, primary.pairingId) }, select: { scheduleConfirmed: true, dayOfWeek: true, startMin: true, roomId: true } }) : null;
+          const pairing = primary ? await tx.pairing.findUnique({ where: { id: await executionPairingId(tx, primary.pairingId) }, select: { scheduleConfirmed: true, dayOfWeek: true, startMin: true, roomId: true, scheduleEffectiveFrom: true } }) : null;
           const ordinary = cohort.plan.kind === "REGULAR" && !person.scheduleOverride;
+          const preCutover = Boolean(
+            pairing?.scheduleEffectiveFrom &&
+              cohort.plan.originalDate < pairing.scheduleEffectiveFrom &&
+              cohort.date < pairing.scheduleEffectiveFrom,
+          );
           const blocked = ordinary
-            ? !pairing?.scheduleConfirmed || !day.isSchoolDay || day.effectiveTimetableWeekday !== pairing.dayOfWeek
+            ? !pairing?.scheduleConfirmed ||
+              !day.isSchoolDay ||
+              !timetableWeekdayMatchesPlan(
+                day.effectiveTimetableWeekday,
+                cohort.plan.originalDate,
+                pairing.dayOfWeek,
+                preCutover,
+              )
             : person.calendarSuppressed;
           if (!blocked) try {
             const target = ordinary && pairing
-              ? plannedWindow({ date: cohort.plan.originalDate, startMin: pairing.startMin, roomId: pairing.roomId, online: false }, cohort.plan.timeZone, computation.parseDateTime)
+              ? plannedWindow(
+                  {
+                    date: cohort.plan.originalDate,
+                    startMin: preCutover ? cohort.startMin : pairing.startMin,
+                    roomId: preCutover ? cohort.roomId : pairing.roomId,
+                    online: false,
+                  },
+                  cohort.plan.timeZone,
+                  computation.parseDateTime,
+                )
               : cohort;
             await validateTarget(tx, cohort.plan, target, [person.tuteeId], cohort, "ALL", undefined, now, computation, true);
             counts.restorationCount++;
@@ -3648,12 +3681,37 @@ async function respondingActor(
   // authored the current group counteroffer and is now calling requestSeparateSession),
   // matching readSessionAgenda's myResponse / canRequestSplit resolution.
   const participantIds = ids(request.participantIds);
+  let sawStaleNonPendingOwner = false;
   for (const { response, execution } of resolvedResponses) {
     if (
-      response.actorKey.startsWith("tutee:") &&
-      participantIds.includes(response.actorKey.slice("tutee:".length))
-    ) {
-      return verifyExecutionResponse(response, execution);
+      !response.actorKey.startsWith("tutee:") ||
+      !participantIds.includes(response.actorKey.slice("tutee:".length))
+    )
+      continue;
+    const originalId = response.actorKey.slice("tutee:".length);
+    let effectiveTuteeId = execution.actorKey.slice("tutee:".length);
+    if (execution.actorKey === response.actorKey) {
+      const mapped = request.plan.participants.find(
+        (row) => row.tuteeId === originalId,
+      );
+      const participantExecution = mapped
+        ? await tx.sessionParticipantExecution.findUnique({
+            where: { participantId: mapped.id },
+          })
+        : null;
+      if (participantExecution) effectiveTuteeId = participantExecution.tuteeId;
+    }
+    try {
+      if ((await studentOwner(tx, effectiveTuteeId)).id === actor.id) {
+        return response.actorKey;
+      }
+      sawStaleNonPendingOwner = true;
+    } catch (error) {
+      if (error instanceof TRPCError) {
+        sawStaleNonPendingOwner = true;
+        continue;
+      }
+      throw error;
     }
   }
   const owned = await ownedStudentIds(tx, actor.id);
@@ -3690,7 +3748,12 @@ async function respondingActor(
     });
   }
   if (!tuteeId)
-    return fail("This request does not belong to your session.", "FORBIDDEN");
+    return fail(
+      sawStaleNonPendingOwner
+        ? "This profile's owner changed."
+        : "This request does not belong to your session.",
+      "FORBIDDEN",
+    );
   const mappedParticipant = request.plan.participants.find(
     (row) => row.tuteeId === tuteeId,
   );
@@ -3919,7 +3982,12 @@ export async function formalizeSeparateSessions(
           );
         const offer = parent.offers.find(
           (row) => row.id === parent.currentOfferId,
-        )!;
+        );
+        if (!offer)
+          return fail(
+            "The split request has no active offer. Reload first.",
+            "CONFLICT",
+          );
         const now = new Date();
         const source = await loadCohort(tx, parent.cohortId);
         if (source.startsAt <= now || !(await sourceIsCurrent(tx, parent.plan)))
@@ -3979,13 +4047,14 @@ export async function formalizeSeparateSessions(
               skippedParticipantIds.push(tuteeId);
               continue;
             }
+            const currentSource = await loadCohort(tx, parent.cohortId);
             try {
               await validateTarget(
                 tx,
                 parent.plan,
                 offer,
                 [tuteeId],
-                source,
+                currentSource,
                 "ONE",
                 undefined,
                 now,
@@ -4015,7 +4084,18 @@ export async function formalizeSeparateSessions(
               parentRequestId: parent.id,
             },
           });
-          const owner = await studentOwner(tx, tuteeId);
+          const mappedParticipant = parent.plan.participants.find(
+            (row) => row.tuteeId === tuteeId,
+          );
+          const participantExecution = mappedParticipant
+            ? await tx.sessionParticipantExecution.findUnique({
+                where: { participantId: mappedParticipant.id },
+              })
+            : null;
+          const owner = await studentOwner(
+            tx,
+            participantExecution?.tuteeId ?? tuteeId,
+          );
           const targetOffer = customOffer ?? offer;
           const matchesParentOffer =
             !customOffer ||

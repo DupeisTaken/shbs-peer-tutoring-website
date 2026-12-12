@@ -172,37 +172,44 @@ async function resolveParticipantScheduleScope(
 
   // Direct User links take precedence over retained TutorProfileOwnership /
   // StudentProfileOwnership rows, matching session-planning/participants.ts.
-  const retainedTutors = asArray(
-    tutorIds.length && typeof opt.tutorProfileOwnership?.findMany === "function"
-      ? await opt.tutorProfileOwnership.findMany({
-          where: { tutorId: { in: tutorIds } },
-          select: { tutorId: true, userId: true },
-        })
-      : ([] as Array<{ tutorId: string; userId: string }>),
-  );
-  const retainedStudents = asArray(
-    tuteeIds.length &&
+  const [retainedTutorsRaw, retainedStudentsRaw, directUsersRaw] =
+    await Promise.all([
+      tutorIds.length &&
+      typeof opt.tutorProfileOwnership?.findMany === "function"
+        ? opt.tutorProfileOwnership.findMany({
+            where: { tutorId: { in: tutorIds } },
+            select: { tutorId: true, userId: true },
+          })
+        : Promise.resolve([] as Array<{ tutorId: string; userId: string }>),
+      tuteeIds.length &&
       typeof opt.studentProfileOwnership?.findMany === "function"
-      ? await opt.studentProfileOwnership.findMany({
-          where: { tuteeId: { in: tuteeIds } },
-          select: { tuteeId: true, userId: true },
-        })
-      : ([] as Array<{ tuteeId: string; userId: string }>),
-  );
-  const directUsers = asArray(
-    (tutorIds.length || tuteeIds.length) &&
+        ? opt.studentProfileOwnership.findMany({
+            where: { tuteeId: { in: tuteeIds } },
+            select: { tuteeId: true, userId: true },
+          })
+        : Promise.resolve([] as Array<{ tuteeId: string; userId: string }>),
+      (tutorIds.length || tuteeIds.length) &&
       typeof opt.user?.findMany === "function"
-      ? await opt.user.findMany({
-          where: {
-            OR: [
-              ...(tutorIds.length ? [{ tutorId: { in: tutorIds } }] : []),
-              ...(tuteeIds.length ? [{ studentId: { in: tuteeIds } }] : []),
-            ],
-          },
-          select: { id: true, tutorId: true, studentId: true },
-        })
-      : ([] as Array<{ id: string; tutorId: string | null; studentId: string | null }>),
-  );
+        ? opt.user.findMany({
+            where: {
+              OR: [
+                ...(tutorIds.length ? [{ tutorId: { in: tutorIds } }] : []),
+                ...(tuteeIds.length ? [{ studentId: { in: tuteeIds } }] : []),
+              ],
+            },
+            select: { id: true, tutorId: true, studentId: true },
+          })
+        : Promise.resolve(
+            [] as Array<{
+              id: string;
+              tutorId: string | null;
+              studentId: string | null;
+            }>,
+          ),
+    ]);
+  const retainedTutors = asArray(retainedTutorsRaw);
+  const retainedStudents = asArray(retainedStudentsRaw);
+  const directUsers = asArray(directUsersRaw);
 
   // Filter defensively in JS so unit-test mocks returning unfiltered rows do not
   // link unrelated profiles. Apply retained ownership first, then overwrite with
@@ -244,30 +251,35 @@ async function resolveParticipantScheduleScope(
   // excluding retained ownership rows superseded by another User's direct link.
   if (matchedUserIds.size > 0) {
     const userIds = [...matchedUserIds];
-    const peerTutors = asArray(
+    const [peerTutorsRaw, peerStudentsRaw, peerUsersRaw] = await Promise.all([
       typeof opt.tutorProfileOwnership?.findMany === "function"
-        ? await opt.tutorProfileOwnership.findMany({
+        ? opt.tutorProfileOwnership.findMany({
             where: { userId: { in: userIds } },
             select: { tutorId: true, userId: true },
           })
-        : ([] as Array<{ tutorId: string; userId: string }>),
-    );
-    const peerStudents = asArray(
+        : Promise.resolve([] as Array<{ tutorId: string; userId: string }>),
       typeof opt.studentProfileOwnership?.findMany === "function"
-        ? await opt.studentProfileOwnership.findMany({
+        ? opt.studentProfileOwnership.findMany({
             where: { userId: { in: userIds } },
             select: { tuteeId: true, userId: true },
           })
-        : ([] as Array<{ tuteeId: string; userId: string }>),
-    );
-    const peerUsers = asArray(
+        : Promise.resolve([] as Array<{ tuteeId: string; userId: string }>),
       typeof opt.user?.findMany === "function"
-        ? await opt.user.findMany({
+        ? opt.user.findMany({
             where: { id: { in: userIds } },
             select: { id: true, tutorId: true, studentId: true },
           })
-        : ([] as Array<{ id: string; tutorId: string | null; studentId: string | null }>),
-    );
+        : Promise.resolve(
+            [] as Array<{
+              id: string;
+              tutorId: string | null;
+              studentId: string | null;
+            }>,
+          ),
+    ]);
+    const peerTutors = asArray(peerTutorsRaw);
+    const peerStudents = asArray(peerStudentsRaw);
+    const peerUsers = asArray(peerUsersRaw);
     for (const row of peerUsers) {
       if (!row.id || !matchedUserIds.has(row.id)) continue;
       if (row.tutorId) {
