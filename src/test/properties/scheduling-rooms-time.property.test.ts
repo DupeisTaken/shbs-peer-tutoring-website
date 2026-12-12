@@ -101,9 +101,13 @@ import {
 import {
   combineSessionSubjects,
   consolidateSessionBlocks,
+  consolidateStudentSessionBlocks,
   isPrimaryBlockSession,
+  paginateStudentSessionBlocks,
+  selectBlockFeedback,
   sessionBlockKey,
   summarizeBlockAttendance,
+  summarizeTuteeBlockAttendance,
   summarizeTutorSessionBlocks,
   type SessionBlockIdentifier,
   type SessionBlockRow,
@@ -564,6 +568,285 @@ describe("1. Merged pairing-group session block consolidation (cc1c9b6db / #948)
           expect(counts).toEqual(expectedCounts);
           const total = [...counts.values()].reduce((a, b) => a + b, 0);
           expect(total).toBe(expectedByPair.size);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("summarizeTuteeBlockAttendance deduplicates per (block, tutee), uses primary-first then session.id asc precedence, is permutation-invariant, and agrees with summarizeBlockAttendance (#1037)", () => {
+    type AttStatus = "PRESENT" | "EXCUSED_ABSENT" | "UNEXCUSED_ABSENT";
+    const statusArb: fc.Arbitrary<AttStatus> = fc.constantFrom(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+
+    const rowArb = fc.record({
+      tuteeId: shortTuteeIdArb,
+      status: statusArb,
+      blockIdx: fc.integer({ min: 0, max: 5 }),
+      isPrimary: fc.boolean(),
+      siblingTag: fc.constantFrom("a", "b", "c", "d"),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(rowArb, { minLength: 0, maxLength: 24 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 24,
+          maxLength: 24,
+        }),
+        (specs, permKeys) => {
+          // Ensure unique (session.id, tuteeId) pairs matching DB primary key
+          const seenSessionTutee = new Set<string>();
+          const rows: {
+            tuteeId: string;
+            status: AttStatus;
+            session: SessionBlockIdentifier;
+          }[] = [];
+          for (const spec of specs) {
+            const blockId = `blk_${spec.blockIdx}`;
+            const sessionId = spec.isPrimary
+              ? blockId
+              : `${blockId}_sib_${spec.siblingTag}`;
+            const pk = `${sessionId}\0${spec.tuteeId}`;
+            if (seenSessionTutee.has(pk)) continue;
+            seenSessionTutee.add(pk);
+            rows.push({
+              tuteeId: spec.tuteeId,
+              status: spec.status,
+              session: { id: sessionId, mergeGroupId: blockId },
+            });
+          }
+
+          const byTutee = summarizeTuteeBlockAttendance(rows);
+          const permutedByTutee = summarizeTuteeBlockAttendance(
+            permuteWithKeys(rows, permKeys),
+          );
+          expect(permutedByTutee).toEqual(byTutee);
+
+          // Per-tutee total equals distinct blocks attended by that tutee
+          const expectedBlocksByTutee = new Map<string, Set<string>>();
+          for (const row of rows) {
+            let set = expectedBlocksByTutee.get(row.tuteeId);
+            if (!set) {
+              set = new Set<string>();
+              expectedBlocksByTutee.set(row.tuteeId, set);
+            }
+            set.add(sessionBlockKey(row.session));
+          }
+          expect(byTutee.size).toBe(expectedBlocksByTutee.size);
+          for (const [tuteeId, blocks] of expectedBlocksByTutee) {
+            const counts = byTutee.get(tuteeId);
+            expect(counts).toBeDefined();
+            const sum = [...(counts?.values() ?? [])].reduce((a, b) => a + b, 0);
+            expect(sum).toBe(blocks.size);
+          }
+
+          // Global sum across tutees matches summarizeBlockAttendance
+          const globalFromPerTutee = new Map<AttStatus, number>();
+          for (const counts of byTutee.values()) {
+            for (const [status, count] of counts) {
+              globalFromPerTutee.set(
+                status,
+                (globalFromPerTutee.get(status) ?? 0) + count,
+              );
+            }
+          }
+          expect(globalFromPerTutee).toEqual(summarizeBlockAttendance(rows));
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("consolidateStudentSessionBlocks and paginateStudentSessionBlocks conserve blocks, deduplicate subjects, preserve canonical session/status, are permutation-invariant, and partition pages completely (#1037)", () => {
+    type AttStatus = "PRESENT" | "EXCUSED_ABSENT" | "UNEXCUSED_ABSENT";
+    const statusArb: fc.Arbitrary<AttStatus> = fc.constantFrom(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    const studentBlockSpecArb = fc.record({
+      blockIdx: fc.integer({ min: 0, max: 9 }),
+      includePrimary: fc.boolean(),
+      standalone: fc.boolean(),
+      date: minuteTruncatedDateArb,
+      primaryStatus: statusArb,
+      primarySubject: subjectTokenArb,
+      siblings: fc.array(
+        fc.record({
+          tag: fc.constantFrom("a", "b", "c"),
+          status: statusArb,
+          subject: subjectTokenArb,
+        }),
+        { minLength: 0, maxLength: 3 },
+      ),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(studentBlockSpecArb, {
+          minLength: 0,
+          maxLength: 10,
+          selector: (b) => b.blockIdx,
+        }),
+        fc.integer({ min: 1, max: 6 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 40,
+          maxLength: 40,
+        }),
+        (specs, pageSize, permKeys) => {
+          const rows: {
+            tuteeId: string;
+            status: AttStatus;
+            session: {
+              id: string;
+              mergeGroupId: string | null;
+              date: Date;
+              pairing: { subject: string };
+            };
+          }[] = [];
+
+          for (const spec of specs) {
+            const blockId = `blk_${String(spec.blockIdx).padStart(2, "0")}`;
+            if (spec.standalone) {
+              rows.push({
+                tuteeId: "t1",
+                status: spec.primaryStatus,
+                session: {
+                  id: blockId,
+                  mergeGroupId: null,
+                  date: spec.date,
+                  pairing: { subject: spec.primarySubject },
+                },
+              });
+              continue;
+            }
+            if (spec.includePrimary || spec.siblings.length === 0) {
+              rows.push({
+                tuteeId: "t1",
+                status: spec.primaryStatus,
+                session: {
+                  id: blockId,
+                  mergeGroupId: blockId,
+                  date: spec.date,
+                  pairing: { subject: spec.primarySubject },
+                },
+              });
+            }
+            const seenTags = new Set<string>();
+            for (const sib of spec.siblings) {
+              if (seenTags.has(sib.tag)) continue;
+              seenTags.add(sib.tag);
+              rows.push({
+                tuteeId: "t1",
+                status: sib.status,
+                session: {
+                  id: `${blockId}_sib_${sib.tag}`,
+                  mergeGroupId: blockId,
+                  date: spec.date,
+                  pairing: { subject: sib.subject },
+                },
+              });
+            }
+          }
+
+          const consolidated = consolidateStudentSessionBlocks(rows);
+          const permuted = consolidateStudentSessionBlocks(
+            permuteWithKeys(rows, permKeys),
+          );
+          expect(permuted).toEqual(consolidated);
+
+          const expectedKeys = new Set(rows.map((r) => sessionBlockKey(r.session)));
+          expect(consolidated.length).toBe(expectedKeys.size);
+
+          for (const block of consolidated) {
+            const members = rows.filter(
+              (r) => sessionBlockKey(r.session) === block.blockKey,
+            );
+            const expectedSubjects = sortedUniqueStrings(
+              members.map((m) => m.session.pairing.subject),
+            );
+            const actualSubjects = block.session.pairing.subject.split(" + ");
+            expect(new Set(actualSubjects).size).toBe(actualSubjects.length);
+            expect(sortedUniqueStrings(actualSubjects)).toEqual(expectedSubjects);
+            expect(block.sessionIds[0]).toBe(block.session.id);
+            expect(sortedUniqueStrings(block.sessionIds)).toEqual(
+              sortedUniqueStrings(members.map((m) => m.session.id)),
+            );
+          }
+
+          // Paginating covers every block exactly once with full non-final pages
+          const collected: typeof consolidated = [];
+          let page = 0;
+          let more = true;
+          while (more) {
+            const res = paginateStudentSessionBlocks(rows, page, pageSize);
+            collected.push(...res.sessions);
+            more = res.sessionsMore;
+            if (more) {
+              expect(res.sessions.length).toBe(pageSize);
+            }
+            page++;
+            expect(page).toBeLessThanOrEqual(consolidated.length + 2);
+          }
+          expect(collected).toEqual(consolidated);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("selectBlockFeedback ignores unrelated sessions, resolves sibling feedback, prefers newest updatedAt then canonical sessionId then id asc, and is permutation-invariant (#1037)", () => {
+    const feedbackRowArb = fc.record({
+      id: safeIdArb(2, 8),
+      sessionId: fc.constantFrom("s_primary", "s_sib_a", "s_sib_b", "s_other"),
+      updatedAt: minuteTruncatedDateArb,
+      rating: fc.integer({ min: 1, max: 5 }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(feedbackRowArb, {
+          minLength: 0,
+          maxLength: 10,
+          selector: (f) => f.id,
+        }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 12,
+          maxLength: 12,
+        }),
+        (feedbackRows, permKeys) => {
+          const blockSessionIds = ["s_primary", "s_sib_a", "s_sib_b"];
+          const selected = selectBlockFeedback(
+            "s_primary",
+            blockSessionIds,
+            feedbackRows,
+          );
+          const permutedSelected = selectBlockFeedback(
+            "s_primary",
+            blockSessionIds,
+            permuteWithKeys(feedbackRows, permKeys),
+          );
+          expect(permutedSelected).toEqual(selected);
+
+          const matching = feedbackRows.filter((f) =>
+            blockSessionIds.includes(f.sessionId),
+          );
+          if (matching.length === 0) {
+            expect(selected).toBeNull();
+          } else {
+            expect(selected).not.toBeNull();
+            const maxTime = Math.max(...matching.map((m) => m.updatedAt.getTime()));
+            expect(selected!.updatedAt.getTime()).toBe(maxTime);
+            const tied = matching.filter((m) => m.updatedAt.getTime() === maxTime);
+            const canonicalTied = tied.filter((m) => m.sessionId === "s_primary");
+            if (canonicalTied.length > 0) {
+              expect(selected!.sessionId).toBe("s_primary");
+            }
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

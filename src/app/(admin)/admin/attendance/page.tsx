@@ -5,6 +5,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api } from "~/trpc/react";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import { AttendanceCorrection } from "~/app/_components/attendance-correction";
 import {
   ParticipantName,
@@ -321,7 +322,7 @@ export default function SubmissionsPage() {
                     {t(`tutor.attendance.tutorStatusOpt.${s.tutorStatus}`)}
                   </td>
                   <td>{s.tutees.length}</td>
-                  <td className="text-right">{s.shCount.toFixed(1)}</td>
+                  <td className="text-right">{formatSchoolHours(s.shCount)}</td>
                   <TableActions>
                     <TableDetails
                       longReader

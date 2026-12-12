@@ -86,7 +86,8 @@ it.each([
     if (page === "attendance") {
       expect(screen.getByText("Tutor One")).toBeTruthy();
       expect(screen.queryByText("Tutee One")).toBeNull();
-      expect(screen.getByText("1.0")).toBeTruthy();
+      const cells = within(screen.getByRole("table")).getAllByRole("cell");
+      expect(cells[5]?.textContent).toBe("1");
     } else {
       const table = screen.getByRole("table", {
         name: messages.admin.audit.title,
