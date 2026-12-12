@@ -2371,7 +2371,9 @@
           "title": "新規投稿",
           "titlePlaceholder": "投稿のタイトル",
           "bodyPlaceholder": "お知らせを入力…Markdown 対応。",
-          "create": "下書きを作成"
+          "create": "下書きを作成",
+          "titleLabel": "投稿のタイトル",
+          "bodyLabel": "投稿の内容（Markdown）"
         },
         "empty": "投稿はまだありません。",
         "untitled": "無題",
@@ -2399,7 +2401,9 @@
           "altPlaceholder": "説明（代替テキスト）、任意",
           "button": "アップロード",
           "uploading": "アップロード中…",
-          "hint": "PNG・JPEG・WebP・GIF、最大 2 MB。"
+          "hint": "PNG・JPEG・WebP・GIF、最大 2 MB。",
+          "fileLabel": "画像ファイル",
+          "altLabel": "説明（代替テキスト）"
         },
         "empty": "まだ画像がアップロードされていません。",
         "copyUrl": "URL をコピー",
@@ -2428,7 +2432,9 @@
           "title": "新規セクション",
           "titlePlaceholder": "セクションのタイトル（例：チューターの方へ）",
           "bodyPlaceholder": "セクションを入力…Markdown 対応。",
-          "create": "セクションを追加"
+          "create": "セクションを追加",
+          "titleLabel": "セクションのタイトル",
+          "bodyLabel": "セクションの内容（Markdown）"
         },
         "empty": "セクションはまだありません。",
         "untitled": "無題",
@@ -2515,7 +2521,8 @@
           "href": "リンク（URL または /パス）",
           "primary": "プライマリ",
           "secondary": "セカンダリ",
-          "add": "ボタンを追加"
+          "add": "ボタンを追加",
+          "style": "スタイル"
         },
         "presets": {
           "cta": "行動喚起",
@@ -2526,14 +2533,17 @@
           "columnLabel": "段 {n}",
           "removeColumn": "段を削除",
           "addColumn": "段を追加",
-          "addBlock": "この段に追加…"
-        }
+          "addBlock": "この段に追加…",
+          "addBlockLabel": "この段に追加"
+        },
+        "addBlockLabel": "ブロックを追加"
       },
       "pages": {
         "new": {
           "title": "新規ページ",
           "placeholder": "ページのタイトル（例：私たちについて）",
-          "create": "ページを作成"
+          "create": "ページを作成",
+          "titleLabel": "ページのタイトル"
         },
         "empty": "ページはまだありません。",
         "untitled": "無題",
@@ -2744,7 +2754,7 @@
         "EXCUSED_ABSENT": "公欠",
         "UNEXCUSED_ABSENT": "無断欠席"
       },
-      "reasonRequired": "理由（必須）",
+      "reasonRequired": "理由",
       "ratings": "自己評価",
       "rating": {
         "ratingPreparedness": "準備",
@@ -9304,5 +9314,11 @@
     "invalidTimeRange": "終了時刻は開始時刻より後にしてください。",
     "selectDate": "日付を選択してください。",
     "enterId": "レコードIDを入力してください。"
+  },
+  "disciplineIndicators": {
+    "standingSummary": "規律状況：レッド {red}、イエロー {yellow}（{total}枠中{filled}枠）",
+    "redCard": "レッドカード",
+    "yellowCard": "イエローカード",
+    "cardCounts": "レッド {red}、イエロー {yellow}"
   }
 }

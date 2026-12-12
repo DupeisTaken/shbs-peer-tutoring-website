@@ -7,7 +7,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "~/trpc/react";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
-import { DisciplineSlots } from "~/app/_components/discipline-slots";
+import {
+  DisciplineCardIndicator,
+  DisciplineSlots,
+} from "~/app/_components/discipline-slots";
 import { NativeDisclosureIcon } from "~/app/_components/icons";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
@@ -72,8 +75,6 @@ export function TutorDiscipline() {
   // Only a completed, successful empty read may hide this optional section.
   if (discipline.isSuccess && rows.length === 0) return null;
 
-  const dot = (color: "YELLOW" | "RED") => (color === "RED" ? "🟥" : "🟨");
-
   return (
     <section className="card p-4 sm:p-5">
       <h2 className="section-title">{t("tutor.discipline.title")}</h2>
@@ -122,8 +123,12 @@ export function TutorDiscipline() {
             </summary>
             <ul className="mt-2 ml-1 space-y-1">
               {d.cards.map((c) => (
-                <li key={c.id} className="text-xs text-slate-600">
-                  {dot(c.color)}{" "}
+                <li
+                  key={c.id}
+                  className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600"
+                >
+                  <DisciplineCardIndicator color={c.color} />
+                  <span aria-hidden="true">·</span>
                   <span className="text-slate-600">
                     {programFormat.dateTime(new Date(c.date), {
                       dateStyle: "medium",

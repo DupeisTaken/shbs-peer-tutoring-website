@@ -218,7 +218,16 @@ export const personalScheduleRouter = createTRPCRouter({
             AND NOT EXISTS (
               SELECT 1 FROM "InterviewAssignment" p JOIN "Tutor" t ON t.id = p."tutorId"
                 LEFT JOIN "User" u ON u."tutorId" = t.id
-              WHERE p."applicationId" = a.id AND (t.status <> 'ACTIVE' OR u.id IS NULL OR u."suspendedAt" IS NOT NULL)
+                LEFT JOIN "SchoolDeparture" sd ON sd."userId" = u.id
+              WHERE p."applicationId" = a.id AND (
+                t.status <> 'ACTIVE'
+                OR u.id IS NULL
+                OR u."suspendedAt" IS NOT NULL
+                OR u."tutorAccessRevoked"
+                OR u."mergedIntoId" IS NOT NULL
+                OR u."recoveryVoidedAt" IS NOT NULL
+                OR sd.reason IS NOT NULL
+              )
             )
             AND EXISTS (
               SELECT 1 FROM "InterviewAssignment" p JOIN "User" u ON u."tutorId" = p."tutorId"

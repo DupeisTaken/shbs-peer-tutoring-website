@@ -294,3 +294,62 @@ it("toggles between the built-in About page and a custom editor alternative in t
   fireEvent.click(toggle);
   expect(state.setAboutMode).toHaveBeenCalledWith({ useCustom: true });
 });
+
+it("gives News, Layout, and Pages controls persistent visible labels and uses >=4.5:1 empty-image contrast (#1041, #1042)", () => {
+  const { container } = render(
+    <QueryClientProvider client={queryClient}>
+      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+        <LandingAdminPage />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+
+  // News tab creation controls have persistent visible labels outside FieldError.
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.admin.landing.tabs.news }),
+  );
+  const newsTitle = screen.getByLabelText(en.admin.landing.news.new.titleLabel);
+  const newsBody = screen.getByLabelText(en.admin.landing.news.new.bodyLabel);
+  expect(newsTitle.tagName).toBe("INPUT");
+  expect(newsBody.tagName).toBe("TEXTAREA");
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.landing.news.new.create }),
+  );
+  expect(newsTitle.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById("landing-news-title-error")?.closest("label"),
+  ).toBeNull();
+
+  // Pages tab creation title has a persistent visible label.
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.admin.landing.tabs.pages }),
+  );
+  expect(
+    screen.getByLabelText(en.admin.landing.pages.new.titleLabel).tagName,
+  ).toBe("INPUT");
+
+  // Layout tab Add Block select & Image/Buttons block controls have persistent labels and text-slate-600 empty preview.
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.admin.landing.tabs.layout }),
+  );
+  const addBlock = screen.getByLabelText(en.admin.landing.layout.addBlockLabel);
+  fireEvent.change(addBlock, { target: { value: "content:IMAGE" } });
+  const emptyPreview = screen.getByText(en.admin.landing.content.heroImage.none);
+  expect(emptyPreview.className).toContain("text-slate-600");
+  expect(emptyPreview.className).not.toContain("text-slate-400");
+  expect(
+    screen.getByLabelText(en.admin.landing.layout.image.caption).tagName,
+  ).toBe("INPUT");
+
+  fireEvent.change(addBlock, { target: { value: "content:BUTTONS" } });
+  expect(
+    screen.getByLabelText(en.admin.landing.layout.buttons.label).tagName,
+  ).toBe("INPUT");
+  expect(
+    screen.getByLabelText(en.admin.landing.layout.buttons.href).tagName,
+  ).toBe("INPUT");
+  expect(
+    screen.getByLabelText(en.admin.landing.layout.buttons.style).tagName,
+  ).toBe("SELECT");
+  expect(container.querySelector(".text-slate-400")).toBeNull();
+});

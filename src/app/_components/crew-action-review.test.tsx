@@ -331,9 +331,26 @@ it.each(["en", "zh"])(
     showRoster(true, locale);
     const row = screen.getByText("Synthetic crew member").closest("tr")!;
     expect(within(row).getByRole("cell", { name: "0" })).toBeTruthy();
-    expect(within(row).getByRole("cell", { name: "0.0 h" })).toBeTruthy();
+    expect(within(row).getByRole("cell", { name: "0 h" })).toBeTruthy();
   },
 );
+
+it("preserves fractional quarter-hour crew totals in the roster table and details dialog (#1059)", () => {
+  state.patrols = 3;
+  state.hours = 2.25;
+  showRoster(true, "en");
+  const row = screen.getByText("Synthetic crew member").closest("tr")!;
+  expect(within(row).getByRole("cell", { name: "2.25 h" })).toBeTruthy();
+  expect(within(row).queryByText("2.3 h")).toBeNull();
+  fireEvent.click(
+    within(row).getByRole("button", {
+      name: `${en.tablePatterns.details}: Synthetic crew member`,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("2.25 h")).toBeTruthy();
+  expect(within(dialog).queryByText("2.3 h")).toBeNull();
+});
 const cases = [
   [
     en.admin.crew.softRemove,
