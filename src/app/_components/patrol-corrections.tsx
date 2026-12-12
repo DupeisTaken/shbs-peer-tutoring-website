@@ -589,7 +589,7 @@ function PatrolEditor({
         {riskAcknowledged && baseline && roomChoices && !roomsDenied && (
           <form
             key={revision}
-            className="warning-surface mt-3 space-y-3 rounded-lg p-4"
+            className="warning-surface mt-3 space-y-3 rounded-lg border p-4"
             onSubmit={async (e) => {
               e.preventDefault();
               if (
