@@ -50,6 +50,7 @@ import {
 import { executionParticipantId } from "~/server/participant-execution";
 import { undoSchema } from "~/server/audit/record";
 import { resolveAdmissionRecoveryProfileLockIds } from "~/server/recovery/admission";
+import { resolveQuarterWithdrawalProfileLockIds } from "~/server/student-quarter-withdrawal";
 
 async function reviewRequesterOptions(database: DomainDb) {
   return inTransaction(
@@ -79,20 +80,6 @@ function extractPayloadString(payload: unknown, key: string): string | null {
       return null;
     const value = (decoded as Record<string, unknown>)[key];
     return typeof value === "string" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-function extractPayloadBoolean(payload: unknown, key: string): boolean | null {
-  try {
-    const decoded = superjson.deserialize(
-      payload as Parameters<typeof superjson.deserialize>[0],
-    );
-    if (!decoded || typeof decoded !== "object" || !(key in decoded))
-      return null;
-    const value = (decoded as Record<string, unknown>)[key];
-    return typeof value === "boolean" ? value : null;
   } catch {
     return null;
   }
@@ -746,6 +733,17 @@ export async function resolveApprovalProfileLockIds(
             )),
           );
         }
+      } else if (checkpoint?.adapter === "STUDENT_QUARTER_WITHDRAWAL") {
+        // applyRecoveryCheckpoint -> lockCheckpointActorAndProfiles acquires
+        // account-profile:* and User FOR UPDATE for all withdrawal owners;
+        // pre-lock them upfront in canonical order before User FOR SHARE and approval:${id}.
+        resolvedProfileIds.push(
+          ...(await resolveQuarterWithdrawalProfileLockIds(
+            tx,
+            checkpoint.sourceId,
+            checkpoint.action.before,
+          )),
+        );
       }
     }
   } else if (operation === "student.decideAppeal") {
@@ -769,6 +767,10 @@ export async function resolveApprovalProfileLockIds(
       }
     }
   } else if (operation === "studentWorkflow.resolveReview") {
+    // resolveStudentReview locks the acting reviewer via STUDENT_WORKFLOW checkpoint
+    // locking for survey-backed reviews (SCHEDULE_CONFLICT, SUBJECT_DROP, denied STUDENT_ABORT);
+    // pre-lock actorId here so approval replay never upgrades FOR SHARE -> FOR UPDATE.
+    if (actorId) resolvedProfileIds.push(actorId);
     const reviewId = extractPayloadString(payload, "id");
     if (reviewId) {
       const review = await tx.studentRequestReview.findUnique({
@@ -847,6 +849,7 @@ export async function resolveApprovalProfileLockIds(
     operation === "studentWorkflow.headEditSignup" ||
     operation === "studentWorkflow.headUnassign"
   ) {
+    if (actorId) resolvedProfileIds.push(actorId);
     const surveyId = extractPayloadString(payload, "id");
     if (surveyId) {
       const survey = await tx.studentSurvey.findUnique({
@@ -893,6 +896,7 @@ export async function resolveApprovalProfileLockIds(
       if (readerId) resolvedProfileIds.push(readerId);
     }
   } else if (operation === "historicalAcademics.correctBatch") {
+    if (actorId) resolvedProfileIds.push(actorId);
     const recordIds = extractHistoricalCorrectionRecordIds(payload);
     if (recordIds.length) {
       const saved = await tx.historicalAcademicRecord.findMany({
@@ -936,16 +940,12 @@ export async function resolveApprovalProfileLockIds(
       ...(await resolveProgramRefreshProfileLockIds(tx, sourceId, null)),
     );
   } else if (operation === "admin.setApplicationStatus") {
-    if (extractPayloadString(payload, "status") === "ACCEPTED") {
-      const applicationId = extractPayloadString(payload, "id");
-      if (applicationId) {
-        resolvedProfileIds.push(
-          ...(await resolveApplicationPromotionProfileLockIds(
-            tx,
-            applicationId,
-          )),
-        );
-      }
+    // reconcileApplication unconditionally pre-locks promotion profiles for every status.
+    const applicationId = extractPayloadString(payload, "id");
+    if (applicationId) {
+      resolvedProfileIds.push(
+        ...(await resolveApplicationPromotionProfileLockIds(tx, applicationId)),
+      );
     }
   } else if (operation === "admin.assignInterviewers") {
     const applicationId = extractPayloadString(payload, "applicationId");
@@ -955,16 +955,12 @@ export async function resolveApprovalProfileLockIds(
       );
     }
   } else if (operation === "tutor.decideInterview") {
-    if (extractPayloadBoolean(payload, "accept") === true) {
-      const applicationId = extractPayloadString(payload, "applicationId");
-      if (applicationId) {
-        resolvedProfileIds.push(
-          ...(await resolveApplicationPromotionProfileLockIds(
-            tx,
-            applicationId,
-          )),
-        );
-      }
+    // reconcileApplication unconditionally pre-locks promotion profiles for both accept and reject.
+    const applicationId = extractPayloadString(payload, "applicationId");
+    if (applicationId) {
+      resolvedProfileIds.push(
+        ...(await resolveApplicationPromotionProfileLockIds(tx, applicationId)),
+      );
     }
   } else if (operation === "admin.reviewCard") {
     const cardId = extractPayloadString(payload, "id");
@@ -987,6 +983,7 @@ export async function resolveApprovalProfileLockIds(
       }
     }
   } else if (operation === "recovery.voidAdmission") {
+    if (actorId) resolvedProfileIds.push(actorId);
     const actionId = extractPayloadString(payload, "actionId");
     if (actionId) {
       resolvedProfileIds.push(
@@ -1147,17 +1144,13 @@ function requestAuthority(
   let checkpointRequiresHead: boolean | undefined;
   if (request.operation === "recovery.restoreCheckpoint") {
     const checkpointId = extractCheckpointId(request.payload);
-    const adapter = checkpointId ? checkpointAdapters?.get(checkpointId) : undefined;
-    if (adapter !== undefined) {
-      checkpointRequiresHead = adapter === "PROGRAM_REFRESH";
-    } else if (targets?.reviewAuthority) {
-      // Fail closed when the checkpoint is unavailable or not preloaded: preserve
-      // Head-only review authority if recorded, otherwise require Head review.
-      checkpointRequiresHead =
-        !targets.reviewAuthority.reviewerRoles.includes("ADMIN");
-    } else {
-      checkpointRequiresHead = true;
-    }
+    const adapter = checkpointId
+      ? checkpointAdapters?.get(checkpointId)
+      : undefined;
+    // Fail closed to Head-only review whenever the checkpoint is missing or
+    // not preloaded, matching proposalAuthority and reconcileManagementReviewNotifications.
+    checkpointRequiresHead =
+      adapter === undefined || adapter === "PROGRAM_REFRESH";
   }
   const current = classifyApproval(request.operation, deserialized, {
     checkpointRequiresHead,
@@ -1354,6 +1347,7 @@ export const approvalRouter = createTRPCRouter({
           initial.operation === "recovery.voidAdmission" ||
           initial.operation === "studentWorkflow.headEditSignup" ||
           initial.operation === "studentWorkflow.headUnassign" ||
+          initial.operation === "studentWorkflow.resolveReview" ||
           initial.operation === "historicalAcademics.correctBatch" ||
           (initial.operation === "recovery.restoreCheckpoint" &&
             initialCheckpointAdapter === "STUDENT_WORKFLOW")
@@ -1588,6 +1582,7 @@ export const approvalRouter = createTRPCRouter({
                         tx,
                         request.operation,
                         decodedValue,
+                        { prelockedNamespace: true },
                       );
                     } catch (error) {
                       if (input.approve) throw error;
@@ -1656,7 +1651,9 @@ export const approvalRouter = createTRPCRouter({
                     await parseProposal(request.operation, value);
                     const recheckAuthority =
                       liveAuthority ??
-                      (await proposalAuthority(tx, request.operation, value));
+                      (await proposalAuthority(tx, request.operation, value, {
+                        prelockedNamespace: true,
+                      }));
                     const evidence = request.targets as Record<string, unknown>;
                     // Legacy self-service evidence is accepted only for the same owner and a
                     // non-management rank; a stored request never grants current role authority.

@@ -1,5 +1,7 @@
 import { withTranslationWrite } from "~/server/translation-destination";
 import { inTransaction, lockEntity } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
 import { slugify, uniquePageSlug } from "~/server/home/slugs";
 import { proposeTranslation } from "~/server/translation-drafts";
 import { TRPCError } from "@trpc/server";
@@ -232,41 +234,55 @@ export const homeRouter = createTRPCRouter({
         pinned: z.boolean().optional(),
         // Date string (yyyy-mm-dd or ISO) or null to clear.
         publishedAt: z.string().nullable().optional(),
+        expectedUpdatedAt: expectedUpdatedAt.optional(),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      const post = await ctx.db.newsPost.findUnique({
-        where: { id: input.id },
-        select: { status: true, publishedAt: true },
-      });
-      if (!post) throw new TRPCError({ code: "NOT_FOUND" });
-
-      const data: {
-        status?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
-        pinned?: boolean;
-        publishedAt?: Date | null;
-      } = {};
-      if (input.status) data.status = input.status;
-      if (input.pinned !== undefined) data.pinned = input.pinned;
-      if (input.publishedAt !== undefined) {
-        if (input.publishedAt) {
-          const timeZone = await getProgramTimeZone(ctx.db);
-          data.publishedAt = parseNewsPublishedAt(input.publishedAt, timeZone);
-        } else {
-          data.publishedAt = null;
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, `home:news:${input.id}`);
+        const post = await tx.newsPost.findUnique({
+          where: { id: input.id },
+          select: { status: true, publishedAt: true, updatedAt: true },
+        });
+        if (!post) throw new TRPCError({ code: "NOT_FOUND" });
+        if (
+          input.expectedUpdatedAt !== undefined &&
+          post.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This news post changed. Reload before saving.",
+          });
         }
-      }
-      // Stamp a publish date the first time it goes live and none was given.
-      if (
-        input.status === "PUBLISHED" &&
-        !post.publishedAt &&
-        data.publishedAt === undefined
-      ) {
-        data.publishedAt = new Date();
-      }
-      await ctx.db.newsPost.update({ where: { id: input.id }, data });
-      return { ok: true };
-    }),
+
+        const data: {
+          status?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+          pinned?: boolean;
+          publishedAt?: Date | null;
+        } = {};
+        if (input.status) data.status = input.status;
+        if (input.pinned !== undefined) data.pinned = input.pinned;
+        if (input.publishedAt !== undefined) {
+          if (input.publishedAt) {
+            const timeZone = await getProgramTimeZone(tx);
+            data.publishedAt = parseNewsPublishedAt(input.publishedAt, timeZone);
+          } else {
+            data.publishedAt = null;
+          }
+        }
+        // Stamp a publish date the first time it goes live and none was given.
+        if (
+          input.status === "PUBLISHED" &&
+          !post.publishedAt &&
+          data.publishedAt === undefined
+        ) {
+          data.publishedAt = new Date();
+        }
+        await tx.newsPost.update({ where: { id: input.id }, data });
+        return { ok: true };
+      }),
+    ),
 
   /** Add or edit one locale's title + body. */
   setNewsTranslation: translatorProcedure
@@ -352,14 +368,33 @@ export const homeRouter = createTRPCRouter({
   }),
 
   setImageAlt: adminProcedure
-    .input(z.object({ id: z.string(), alt: z.string().max(300) }))
-    .mutation(async ({ ctx, input }) => {
-      await ctx.db.homeImage.update({
-        where: { id: input.id },
-        data: { alt: input.alt.trim() || null },
-      });
-      return { ok: true };
-    }),
+    .input(
+      z.object({
+        id: z.string(),
+        alt: z.string().max(300),
+        expectedAlt: z.string().nullable().optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "home:images");
+        if (input.expectedAlt !== undefined) {
+          const current = await tx.homeImage.findUnique({
+            where: { id: input.id },
+            select: { alt: true },
+          });
+          if (!current || (current.alt ?? null) !== input.expectedAlt) {
+            staleConflict();
+          }
+        }
+        await tx.homeImage.update({
+          where: { id: input.id },
+          data: { alt: input.alt.trim() || null },
+        });
+        return { ok: true };
+      }),
+    ),
 
   deleteImage: adminProcedure
     .input(z.object({ id: z.string() }))
@@ -457,10 +492,12 @@ export const homeRouter = createTRPCRouter({
           )
           .or(z.literal(""))
           .optional(),
+        expectedUpdatedAt: expectedUpdatedAt.optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         // The namespace is shared by custom pages and PAGE-mode landing sections.
         await lockEntity(tx, "home:page-slugs");
         const data: {
@@ -479,10 +516,20 @@ export const homeRouter = createTRPCRouter({
           select: {
             slug: true,
             mode: true,
+            updatedAt: true,
             translations: { select: { locale: true, title: true } },
           },
         });
         if (!current) throw new TRPCError({ code: "NOT_FOUND" });
+        if (
+          input.expectedUpdatedAt !== undefined &&
+          current.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This landing section changed. Reload before saving.",
+          });
+        }
 
         const goingToPage = (input.mode ?? current.mode) === "PAGE";
         // An explicit slug wins; otherwise a PAGE section without one gets a slug derived from its title.
@@ -508,18 +555,42 @@ export const homeRouter = createTRPCRouter({
 
   /** Persist a new display order (ids in the desired order). */
   reorderSections: adminProcedure
-    .input(z.object({ ids: z.array(z.string()).min(1) }))
-    .mutation(async ({ ctx, input }) => {
-      await ctx.db.$transaction(
-        input.ids.map((id, i) =>
-          ctx.db.landingSection.update({
-            where: { id },
+    .input(
+      z.object({
+        ids: z.array(z.string()).min(1),
+        expectedIds: z.array(z.string()).optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "home:sections");
+        if (input.expectedIds !== undefined) {
+          const rows = await tx.landingSection.findMany({
+            orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+            select: { id: true },
+          });
+          const currentIds = rows.map((row) => row.id);
+          if (
+            JSON.stringify(currentIds) !== JSON.stringify(input.expectedIds) ||
+            input.ids.length !== currentIds.length ||
+            new Set(input.ids).size !== currentIds.length ||
+            currentIds.some((id) => !input.ids.includes(id))
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "Landing sections changed. Reload before reordering.",
+            });
+          }
+        }
+        for (let i = 0; i < input.ids.length; i++) {
+          await tx.landingSection.update({
+            where: { id: input.ids[i]! },
             data: { sortOrder: i },
-          }),
-        ),
-      );
-      return { ok: true };
-    }),
+          });
+        }
+        return { ok: true };
+      }),
+    ),
 
   setSectionTranslation: translatorProcedure
     .input(translationSetterInputs["home.setSectionTranslation"])
@@ -599,20 +670,46 @@ export const homeRouter = createTRPCRouter({
 
   /** Persist the whole block array for a container (one document). First save creates the row. */
   setLayout: adminProcedure
-    .input(z.object({ owner: ownerInput, blocks: layoutSchema }))
-    .mutation(async ({ ctx, input }) => {
-      const blocks = input.blocks as object;
-      await ctx.db.pageLayout.upsert({
-        where: { ownerKey: input.owner },
-        update: { blocks, updatedByName: ctx.session.user.name },
-        create: {
-          ownerKey: input.owner,
-          blocks,
-          updatedByName: ctx.session.user.name,
-        },
-      });
-      return { ok: true };
-    }),
+    .input(
+      z.object({
+        owner: ownerInput,
+        blocks: layoutSchema,
+        expectedUpdatedAt: expectedUpdatedAt.nullable().optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, `home:layout:${input.owner}`);
+        if (input.expectedUpdatedAt !== undefined) {
+          const existing = await tx.pageLayout.findUnique({
+            where: { ownerKey: input.owner },
+            select: { updatedAt: true },
+          });
+          const liveTime = existing ? existing.updatedAt.getTime() : null;
+          const expectedTime = input.expectedUpdatedAt
+            ? input.expectedUpdatedAt.getTime()
+            : null;
+          if (liveTime !== expectedTime) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "The page layout changed. Reload before saving.",
+            });
+          }
+        }
+        const blocks = input.blocks as object;
+        await tx.pageLayout.upsert({
+          where: { ownerKey: input.owner },
+          update: { blocks, updatedByName: ctx.session.user.name },
+          create: {
+            ownerKey: input.owner,
+            blocks,
+            updatedByName: ctx.session.user.name,
+          },
+        });
+        return { ok: true };
+      }),
+    ),
 
   // ---- Custom pages (standalone /p/<slug> pages) ----------------------------
 
@@ -675,10 +772,12 @@ export const homeRouter = createTRPCRouter({
           .max(60)
           .regex(SLUG_RE, "Use lowercase letters, numbers and hyphens.")
           .optional(),
+        expectedUpdatedAt: expectedUpdatedAt.optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         // The namespace is shared by custom pages and PAGE-mode landing sections.
         await lockEntity(tx, "home:page-slugs");
         const data: {
@@ -692,9 +791,18 @@ export const homeRouter = createTRPCRouter({
         if (input.navOrder !== undefined) data.navOrder = input.navOrder;
         const current = await tx.customPage.findUnique({
           where: { id: input.id },
-          select: { slug: true },
+          select: { slug: true, updatedAt: true },
         });
         if (!current) throw new TRPCError({ code: "NOT_FOUND" });
+        if (
+          input.expectedUpdatedAt !== undefined &&
+          current.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This custom page changed. Reload before saving.",
+          });
+        }
         if (input.slug)
           data.slug = await uniquePageSlug(tx, input.slug, {
             pageId: input.id,
@@ -751,15 +859,43 @@ export const homeRouter = createTRPCRouter({
 
   /** Persist page order (ids in the desired order) — drives nav order. */
   reorderPages: adminProcedure
-    .input(z.object({ ids: z.array(z.string()).min(1) }))
-    .mutation(async ({ ctx, input }) => {
-      await ctx.db.$transaction(
-        input.ids.map((id, i) =>
-          ctx.db.customPage.update({ where: { id }, data: { navOrder: i } }),
-        ),
-      );
-      return { ok: true };
-    }),
+    .input(
+      z.object({
+        ids: z.array(z.string()).min(1),
+        expectedIds: z.array(z.string()).optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "home:page-slugs");
+        if (input.expectedIds !== undefined) {
+          const rows = await tx.customPage.findMany({
+            orderBy: [{ navOrder: "asc" }, { createdAt: "asc" }],
+            select: { id: true },
+          });
+          const currentIds = rows.map((row) => row.id);
+          if (
+            JSON.stringify(currentIds) !== JSON.stringify(input.expectedIds) ||
+            input.ids.length !== currentIds.length ||
+            new Set(input.ids).size !== currentIds.length ||
+            currentIds.some((id) => !input.ids.includes(id))
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "Custom pages changed. Reload before reordering.",
+            });
+          }
+        }
+        for (let i = 0; i < input.ids.length; i++) {
+          await tx.customPage.update({
+            where: { id: input.ids[i]! },
+            data: { navOrder: i },
+          });
+        }
+        return { ok: true };
+      }),
+    ),
 
   // ---- Dedicated About page alternative mode --------------------------------
 
@@ -772,9 +908,40 @@ export const homeRouter = createTRPCRouter({
    * none exists yet; disabling restores the built-in page while preserving the custom draft.
    */
   setAboutMode: adminProcedure
-    .input(z.object({ useCustom: z.boolean() }))
+    .input(
+      z.object({
+        useCustom: z.boolean(),
+        expectedUseCustom: z.boolean().optional(),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "home:page-slugs");
+        if (input.expectedUseCustom !== undefined) {
+          const [toggleRow, existingPage] = await Promise.all([
+            tx.homeContent.findUnique({
+              where: {
+                key_locale: {
+                  key: ABOUT_CUSTOM_MODE_KEY,
+                  locale: GLOBAL_LOCALE,
+                },
+              },
+              select: { value: true },
+            }),
+            tx.customPage.findUnique({
+              where: { slug: ABOUT_PAGE_SLUG },
+              select: { id: true },
+            }),
+          ]);
+          const currentUseCustom = toggleRow?.value === "true" && !!existingPage;
+          if (currentUseCustom !== input.expectedUseCustom) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "The About page mode changed. Reload before saving.",
+            });
+          }
+        }
         if (!input.useCustom) {
           await tx.homeContent.deleteMany({
             where: { key: ABOUT_CUSTOM_MODE_KEY, locale: GLOBAL_LOCALE },
@@ -787,7 +954,6 @@ export const homeRouter = createTRPCRouter({
           };
         }
 
-        await lockEntity(tx, "home:page-slugs");
         let page = await tx.customPage.findUnique({
           where: { slug: ABOUT_PAGE_SLUG },
           select: { id: true },

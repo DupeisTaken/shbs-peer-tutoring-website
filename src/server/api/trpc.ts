@@ -724,13 +724,14 @@ export const protectedProcedure = t.procedure
         }
       }
     }
-    // Preserve management authorization before the source-aware version check:
-    // forbidden callers must not inspect private source ownership through conflicts.
+    // Preserve management authorization before source-aware and catalogue authority
+    // checks: forbidden callers must not inspect source ownership or touch locks/state.
     if (
       type === "mutation" &&
-      ["interviewManagement.complete", "admin.deleteAdjustment"].includes(
+      (["interviewManagement.complete", "admin.deleteAdjustment"].includes(
         path,
-      ) &&
+      ) ||
+        CATALOGUE_AUTHORITY_OPERATIONS.has(path)) &&
       !["HEAD", "ADMIN", "COORDINATOR"].includes(account.role)
     )
       throw new TRPCError({ code: "FORBIDDEN", message: "Admin access required." });
@@ -745,7 +746,9 @@ export const protectedProcedure = t.procedure
     ].includes(path);
     if (type === "mutation" && !translationDraftWrite && Object.hasOwn(APPROVAL_OPERATIONS, path)) {
       const raw = await getRawInput();
-      const authority = await proposalAuthority(ctx.db, path, raw);
+      const authority = await proposalAuthority(ctx.db, path, raw, {
+        lock: false,
+      });
       if (authority && !authority.directRoles.includes(account.role)) {
         // This check precedes queuing and resolver-specific gates, so a forbidden role
         // cannot turn an inaccessible management mutation into a request/replay loophole.
@@ -904,7 +907,14 @@ export const protectedProcedure = t.procedure
         }
         // Conditional direct authority is re-read inside the application transaction.
         // Its Serializable boundary rejects a concurrent first decision/correction too.
-        const currentAuthority = await proposalAuthority(auditedDb, path, await getRawInput());
+        const currentAuthority = await proposalAuthority(
+          auditedDb,
+          path,
+          await getRawInput(),
+          CATALOGUE_AUTHORITY_OPERATIONS.has(path)
+            ? { prelockedNamespace: true }
+            : undefined,
+        );
         if (!currentAuthority?.directRoles.includes(account.role))
           throw new TRPCError({ code: "CONFLICT", message: "The action now requires review. Reload and submit a fresh request." });
       }
