@@ -1,5 +1,11 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { notificationsForModelMutation } from "./model-channels";
+import {
+  isNotifyTrackedModel,
+  notificationsForModelMutation,
+  SCHEDULING_DIRTY_SOURCE_MODELS,
+} from "./model-channels";
 
 describe("notificationsForModelMutation auth-revoke filtering", () => {
   it("never emits shbs_auth_revoke on user create/createMany/createManyAndReturn", () => {
@@ -8,7 +14,10 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
         notificationsForModelMutation("user", method, [
           { data: { email: "new@example.com", role: "STUDENT" } },
         ]),
-      ).toEqual([{ channel: "shbs_workers", payload: "scheduled_refresh" }]);
+      ).toEqual([
+        { channel: "shbs_workers", payload: "session_planning" },
+        { channel: "shbs_workers", payload: "scheduled_refresh" },
+      ]);
     }
   });
 
@@ -20,7 +29,10 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
           data: { name: "Updated Name", profileVersion: { increment: 1 } },
         },
       ]),
-    ).toEqual([{ channel: "shbs_workers", payload: "scheduled_refresh" }]);
+    ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
+      { channel: "shbs_workers", payload: "scheduled_refresh" },
+    ]);
 
     expect(
       notificationsForModelMutation("user", "update", [
@@ -29,13 +41,19 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
           data: { emailLocale: "zh", username: "new-handle" },
         },
       ]),
-    ).toEqual([{ channel: "shbs_workers", payload: "scheduled_refresh" }]);
+    ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
+      { channel: "shbs_workers", payload: "scheduled_refresh" },
+    ]);
 
     expect(
       notificationsForModelMutation("user", "updateMany", [
         { where: { id: "user-1" }, data: { emailLocale: "en", role: undefined } },
       ]),
-    ).toEqual([{ channel: "shbs_workers", payload: "scheduled_refresh" }]);
+    ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
+      { channel: "shbs_workers", payload: "scheduled_refresh" },
+    ]);
   });
 
   it("emits shbs_auth_revoke on suspendedAt, sessionVersion, and all auth-sensitive user fields", () => {
@@ -61,6 +79,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
           { where: { id: "user-7" }, data },
         ]),
       ).toEqual([
+        { channel: "shbs_workers", payload: "session_planning" },
         { channel: "shbs_workers", payload: "scheduled_refresh" },
         { channel: "shbs_auth_revoke", payload: "user-7" },
       ]);
@@ -76,7 +95,10 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
           update: { name: "Only Name" },
         },
       ]),
-    ).toEqual([{ channel: "shbs_workers", payload: "scheduled_refresh" }]);
+    ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
+      { channel: "shbs_workers", payload: "scheduled_refresh" },
+    ]);
 
     expect(
       notificationsForModelMutation("user", "upsert", [
@@ -105,9 +127,104 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
     ).toContainEqual({ channel: "shbs_auth_revoke", payload: "user-6" });
     expect(
       notificationsForModelMutation("retiredHistoryOwnership", "create", [{}]),
-    ).toEqual([{ channel: "shbs_auth_revoke", payload: "*" }]);
+    ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
+      { channel: "shbs_auth_revoke", payload: "*" },
+    ]);
     expect(
       notificationsForModelMutation("historyRowOwnership", "deleteMany", [{}]),
-    ).toEqual([{ channel: "shbs_auth_revoke", payload: "*" }]);
+    ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
+      { channel: "shbs_auth_revoke", payload: "*" },
+    ]);
+  });
+});
+
+function extractLatestSchedulingDirtyTriggerModels(): string[] {
+  const migrationsRoot = path.resolve(process.cwd(), "prisma", "migrations");
+  const migrationDirs = readdirSync(migrationsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .reverse();
+
+  for (const dir of migrationDirs) {
+    const sqlPath = path.join(migrationsRoot, dir, "migration.sql");
+    let sql: string;
+    try {
+      sql = readFileSync(sqlPath, "utf8");
+    } catch {
+      continue;
+    }
+    const fnMatch =
+      /CREATE\s+OR\s+REPLACE\s+FUNCTION\s+(?:public\.)?scheduling_verify_maintenance_triggers\s*\(\s*\)/i.exec(
+        sql,
+      );
+    if (!fnMatch) continue;
+    const arrayMatch = /unnest\s*\(\s*ARRAY\s*\[([\s\S]*?)\]\s*\)/i.exec(
+      sql.slice(fnMatch.index),
+    );
+    if (!arrayMatch?.[1]) continue;
+    return Array.from(arrayMatch[1].matchAll(/'([A-Za-z0-9_]+)'/g)).map(
+      ([, tableName]) =>
+        tableName!.charAt(0).toLowerCase() + tableName!.slice(1),
+    );
+  }
+  throw new Error(
+    "Could not locate scheduling_verify_maintenance_triggers() table list in prisma/migrations",
+  );
+}
+
+describe("WORKER_ROUTES scheduling_source_dirty parity (#1071)", () => {
+  it("routes every table in the latest scheduling_verify_maintenance_triggers() migration to session_planning", () => {
+    const triggerModels = extractLatestSchedulingDirtyTriggerModels();
+    expect(triggerModels.length).toBeGreaterThanOrEqual(37);
+    expect(new Set(SCHEDULING_DIRTY_SOURCE_MODELS)).toEqual(
+      new Set(triggerModels),
+    );
+
+    for (const model of triggerModels) {
+      expect(isNotifyTrackedModel(model), `${model} must be tracked`).toBe(
+        true,
+      );
+      expect(
+        notificationsForModelMutation(model, "update", []),
+        `${model} must wake session_planning`,
+      ).toContainEqual({
+        channel: "shbs_workers",
+        payload: "session_planning",
+      });
+    }
+  });
+
+  it("preserves all non-session_planning worker routes on shared models", () => {
+    const sharedExpectations: ReadonlyArray<
+      readonly [string, readonly string[]]
+    > = [
+      ["pairing", ["session_planning", "notifications", "student_deadlines"]],
+      ["pairingTutee", ["session_planning", "student_deadlines"]],
+      ["term", ["session_planning", "student_deadlines", "scheduled_refresh"]],
+      ["sessionPlanCohort", ["session_planning", "notifications"]],
+      ["programCalendarDay", ["session_planning", "notifications"]],
+      ["schoolCalendarDay", ["session_planning", "notifications"]],
+      ["programSettings", ["session_planning", "notifications"]],
+      ["scheduledProgramRefresh", ["session_planning", "scheduled_refresh"]],
+      ["tutor", ["session_planning", "student_deadlines"]],
+      ["user", ["session_planning", "scheduled_refresh"]],
+      ["studentSurvey", ["session_planning", "student_deadlines"]],
+      [
+        "studentContinuationAssignment",
+        ["session_planning", "student_deadlines"],
+      ],
+      ["participantConsolidation", ["session_planning", "student_deadlines"]],
+      ["pairingExecutionSuccessor", ["session_planning", "student_deadlines"]],
+    ];
+
+    for (const [model, expectedWorkers] of sharedExpectations) {
+      const workerPayloads = notificationsForModelMutation(model, "update", [])
+        .filter((entry) => entry.channel === "shbs_workers")
+        .map((entry) => entry.payload);
+      expect(workerPayloads, `${model} worker routes`).toEqual(expectedWorkers);
+    }
   });
 });

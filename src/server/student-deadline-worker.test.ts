@@ -37,15 +37,27 @@ vi.mock("./student-signup-appeals", () => ({
   deliverSignupNotices: domain.notices,
 }));
 
+import { db } from "./db";
+import { setPgListenerConnectedForTest } from "./realtime/notify-bus";
 import {
   startStudentDeadlineWorker,
   stopStudentDeadlineWorker,
+  wakeStudentDeadlineWorker,
 } from "./student-deadline-worker";
 
 const state = globalThis as typeof globalThis & {
   studentDeadlineWorker?: ReturnType<typeof setInterval>;
   studentDeadlineShutdown?: boolean;
   studentDeadlineActiveTick?: Promise<void>;
+  studentDeadlineRunning?: boolean;
+  studentDeadlineNextFastProbeAt?: number;
+  studentDeadlineNextReconcileAt?: number;
+  studentDeadlineNextPruneAt?: number;
+  studentDeadlineNextRetentionAt?: number;
+  studentDeadlineWakeGeneration?: number;
+  studentDeadlineWakePending?: boolean;
+  studentDeadlineFollowUpTimer?: ReturnType<typeof setTimeout>;
+  studentDeadlineRunNow?: () => void;
 };
 
 beforeEach(() => {
@@ -59,9 +71,23 @@ beforeEach(() => {
 afterEach(async () => {
   await stopStudentDeadlineWorker();
   if (state.studentDeadlineWorker) clearInterval(state.studentDeadlineWorker);
+  if (state.studentDeadlineFollowUpTimer) {
+    clearTimeout(state.studentDeadlineFollowUpTimer);
+  }
   delete state.studentDeadlineWorker;
   delete state.studentDeadlineShutdown;
   delete state.studentDeadlineActiveTick;
+  delete state.studentDeadlineRunning;
+  delete state.studentDeadlineNextFastProbeAt;
+  delete state.studentDeadlineNextReconcileAt;
+  delete state.studentDeadlineNextPruneAt;
+  delete state.studentDeadlineNextRetentionAt;
+  delete state.studentDeadlineWakeGeneration;
+  delete state.studentDeadlineWakePending;
+  delete state.studentDeadlineFollowUpTimer;
+  delete state.studentDeadlineRunNow;
+  delete (db as { $queryRaw?: unknown }).$queryRaw;
+  setPgListenerConnectedForTest(false);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -272,4 +298,263 @@ it("passes a live shutdown predicate to deliverSignupNotices and stops mid-batch
     () => true,
   );
   expect(findMany).toHaveBeenCalledTimes(1);
+});
+
+it("triggers an immediate follow-up probe and prevents stale 60-min sleep on concurrent wake during fast probe (#1072)", async () => {
+  vi.useFakeTimers();
+  setPgListenerConnectedForTest(true);
+  let resolveFirstProbe: (() => void) | undefined;
+  const idleRow = {
+    openingDue: false,
+    expiryDue: false,
+    noticesDue: false,
+    pruneDue: false,
+    hasAssignedContinuations: false,
+    nextWakeAt: null,
+  };
+  const queryRaw = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstProbe = () => resolve([idleRow]);
+        }),
+    )
+    .mockResolvedValue([idleRow]);
+  (db as { $queryRaw?: unknown }).$queryRaw = queryRaw;
+
+  try {
+    startStudentDeadlineWorker();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+
+    // Concurrent immediate wake during in-flight idle probe.
+    wakeStudentDeadlineWorker({ immediate: true });
+    resolveFirstProbe?.();
+    resolveFirstProbe = undefined;
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+    expect(state.studentDeadlineNextFastProbeAt ?? 0).toBeGreaterThan(Date.now());
+  } finally {
+    resolveFirstProbe?.();
+  }
+});
+
+it("blocks stale 60-min fast-probe sleep on concurrent non-immediate wake and runs on next 60s tick (#1072)", async () => {
+  vi.useFakeTimers();
+  setPgListenerConnectedForTest(true);
+  let resolveFirstProbe: (() => void) | undefined;
+  const idleRow = {
+    openingDue: false,
+    expiryDue: false,
+    noticesDue: false,
+    pruneDue: false,
+    hasAssignedContinuations: false,
+    nextWakeAt: null,
+  };
+  const queryRaw = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstProbe = () => resolve([idleRow]);
+        }),
+    )
+    .mockResolvedValue([idleRow]);
+  (db as { $queryRaw?: unknown }).$queryRaw = queryRaw;
+
+  try {
+    startStudentDeadlineWorker();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+
+    // Non-immediate wake during in-flight idle probe prevents 60-min overwrite without triggering a 0ms follow-up.
+    wakeStudentDeadlineWorker({ immediate: false });
+    resolveFirstProbe?.();
+    resolveFirstProbe = undefined;
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(state.studentDeadlineNextFastProbeAt).toBe(0);
+
+    // Runs promptly on the next 60s cadence instead of stalling for 60 minutes.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+  } finally {
+    resolveFirstProbe?.();
+  }
+});
+
+it("preserves cleared fast-probe, reconcile, and prune timestamps on concurrent wakes (#1072)", async () => {
+  vi.useFakeTimers();
+  setPgListenerConnectedForTest(true);
+
+  let releaseReconcile: (() => void) | undefined;
+  let releasePrune: (() => void) | undefined;
+  domain.reconcile
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseReconcile = () => resolve({ released: 0 });
+        }),
+    )
+    .mockResolvedValue({ released: 0 });
+  domain.prune
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releasePrune = () => resolve({ count: 0 });
+        }),
+    )
+    .mockResolvedValue({ count: 0 });
+
+  try {
+    startStudentDeadlineWorker();
+    await vi.waitFor(() => {
+      expect(releaseReconcile).toBeTypeOf("function");
+    });
+
+    // Non-immediate wake during reconcile prevents both reconcile AND subsequent prune from writing stale 60-min backoffs.
+    wakeStudentDeadlineWorker({ immediate: false });
+    releaseReconcile?.();
+    releaseReconcile = undefined;
+
+    await vi.waitFor(() => {
+      expect(releasePrune).toBeTypeOf("function");
+    });
+    expect(state.studentDeadlineNextReconcileAt).toBe(0);
+
+    // Multiple immediate wakes during prune coalesce into a single follow-up tick.
+    wakeStudentDeadlineWorker({ immediate: true });
+    wakeStudentDeadlineWorker({ immediate: true });
+    wakeStudentDeadlineWorker({ immediate: false });
+    releasePrune?.();
+    releasePrune = undefined;
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(domain.reconcile).toHaveBeenCalledTimes(2);
+    expect(domain.prune).toHaveBeenCalledTimes(2);
+  } finally {
+    releaseReconcile?.();
+    releasePrune?.();
+  }
+});
+
+it("prevents follow-up ticks after stopStudentDeadlineWorker and avoids 0ms error spin (#1072)", async () => {
+  vi.useFakeTimers();
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  let releaseOpening: (() => void) | undefined;
+  domain.opening.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        releaseOpening = () => resolve(undefined);
+      }),
+  );
+
+  let stopping: Promise<void> | undefined;
+  try {
+    startStudentDeadlineWorker();
+    wakeStudentDeadlineWorker({ immediate: true });
+    stopping = stopStudentDeadlineWorker();
+    releaseOpening?.();
+    releaseOpening = undefined;
+    await stopping;
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(domain.opening).toHaveBeenCalledTimes(1);
+    expect(state.studentDeadlineFollowUpTimer).toBeUndefined();
+  } finally {
+    releaseOpening?.();
+    await Promise.allSettled(stopping ? [stopping] : []);
+  }
+
+  // Throwing task with concurrent wake resets state without 0ms spin and recovers on next 60s tick.
+  let rejectExpire: ((err: Error) => void) | undefined;
+  domain.expire
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectExpire = reject;
+        }),
+    )
+    .mockResolvedValue(undefined);
+  domain.opening.mockReset().mockResolvedValue(undefined);
+
+  startStudentDeadlineWorker();
+  await vi.waitFor(() => {
+    expect(rejectExpire).toBeTypeOf("function");
+  });
+  wakeStudentDeadlineWorker({ immediate: true });
+  rejectExpire?.(new Error("transient expire failure"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(domain.expire).toHaveBeenCalledTimes(1);
+  expect(state.studentDeadlineRunning).toBe(false);
+  expect(state.studentDeadlineWakePending).toBe(false);
+  expect(errorSpy).toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(domain.expire).toHaveBeenCalledTimes(2);
+});
+
+it("does not let a draining pre-stop tick clobber a restarted worker's running state or pending wake (#1072)", async () => {
+  vi.useFakeTimers();
+  setPgListenerConnectedForTest(true);
+  let resolveProbe1: (() => void) | undefined;
+  let resolveProbe2: (() => void) | undefined;
+  const idleRow = {
+    openingDue: false,
+    expiryDue: false,
+    noticesDue: false,
+    pruneDue: false,
+    hasAssignedContinuations: false,
+    nextWakeAt: null,
+  };
+  const queryRaw = vi
+    .fn()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveProbe1 = () => resolve([idleRow]);
+        }),
+    )
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveProbe2 = () => resolve([idleRow]);
+        }),
+    )
+    .mockResolvedValue([idleRow]);
+  (db as { $queryRaw?: unknown }).$queryRaw = queryRaw;
+
+  try {
+    startStudentDeadlineWorker();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+
+    // Stop without awaiting drain, then immediately restart a new worker instance.
+    void stopStudentDeadlineWorker();
+    startStudentDeadlineWorker();
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+
+    // Pre-stop tick1 finishes while restarted tick2 is still running.
+    resolveProbe1?.();
+    resolveProbe1 = undefined;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // tick1 MUST NOT have clobbered tick2's running flag or written a 60-min backoff.
+    expect(state.studentDeadlineRunning).toBe(true);
+    expect(state.studentDeadlineNextFastProbeAt).toBe(0);
+
+    // A wake arriving for tick2 is queued and executes immediately once tick2 completes.
+    wakeStudentDeadlineWorker({ immediate: true });
+    expect(state.studentDeadlineWakePending).toBe(true);
+
+    resolveProbe2?.();
+    resolveProbe2 = undefined;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queryRaw).toHaveBeenCalledTimes(3);
+  } finally {
+    resolveProbe1?.();
+    resolveProbe2?.();
+  }
 });
