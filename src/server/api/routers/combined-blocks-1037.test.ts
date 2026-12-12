@@ -364,11 +364,26 @@ describe("student.me, student.feedback & fetchFeedbackPage combined blocks (#103
           mergedFrom: [],
           retainedParticipants: [],
         })),
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "user-1",
+          mergedIntoId: null,
+        })),
       },
       studentProfileOwnership: {
         findMany: vi.fn(async () => [{ tuteeId: "tutee-1" }]),
       },
-      policyDocument: { findFirst: vi.fn(async () => null) },
+      policyDocument: {
+        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => [
+          { locale: "en", title: "Tutee Policy", body: "Published", version: "1" },
+        ]),
+      },
+      retiredHistoryOwnership: {
+        findMany: vi.fn(async () => []),
+      },
+      policyAcceptance: {
+        findFirst: vi.fn(async () => ({ id: "pa-1" })),
+      },
       sessionTutee: {
         findFirst: vi.fn(async () => ({
           tuteeId: "tutee-1",
@@ -559,11 +574,26 @@ describe("student.me, student.feedback & fetchFeedbackPage combined blocks (#103
           mergedFrom: [],
           retainedParticipants: [],
         })),
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "user-1",
+          mergedIntoId: null,
+        })),
       },
       studentProfileOwnership: {
         findMany: vi.fn(async () => [{ tuteeId: "tutee-1" }]),
       },
-      policyDocument: { findFirst: vi.fn(async () => null) },
+      policyDocument: {
+        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => [
+          { locale: "en", title: "Tutee Policy", body: "Published", version: "1" },
+        ]),
+      },
+      retiredHistoryOwnership: {
+        findMany: vi.fn(async () => []),
+      },
+      policyAcceptance: {
+        findFirst: vi.fn(async () => ({ id: "pa-1" })),
+      },
       sessionTutee: {
         findFirst: vi.fn(async () => ({
           tuteeId: "tutee-1",

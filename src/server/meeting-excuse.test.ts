@@ -4,6 +4,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -81,6 +82,25 @@ async function seedMeeting(minutesAhead = 120) {
         tutorId: TUTOR_ID,
       },
     ],
+  });
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: "tutor-user",
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Tutor User",
+    },
   });
   await db.tutorMeeting.create({
     data: {

@@ -6,6 +6,7 @@ import { db } from "./db";
 import { closeStudentRequest, stampStudentAssignment } from "./student-request-state";
 import { admitStudentRequestExecution, recordStudentRequestExecution, releaseStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
 import { applyScheduleRejection, assignStudentRequest, resolveStudentReview, studentScheduleRequestSources } from "./student-workflow";
+import { currentPolicy } from "./policy-acceptance";
 import { lockEntity } from "./transactions";
 import { transferredPlanIsCurrent } from "./participant-execution";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -21,6 +22,9 @@ beforeEach(async () => {
   await db.term.create({ data: { id: "term", name: "Original request term", schoolYear: "26-27", quarter: "Q1", active: true } });
   await db.tutor.create({ data: { id: "tutor", englishName: "Synthetic tutor", status: "ACTIVE" } });
   await db.user.create({ data: { id: "tutor-user", name: "Synthetic tutor", email: "tutor@example.test", tutorId: "tutor", role: "TUTOR" } });
+  await db.policyDocument.create({ data: { slug: "tutor-policy", locale: "en", title: "Tutor Policy", body: "Follow tutor rules." } });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({ data: { userId: "tutor-user", slug: "tutor-policy", revision: tutorPolicy.revision, snapshot: tutorPolicy.documents, signature: "Synthetic tutor" } });
   await db.tutee.createMany({ data: ["original-a", "original-b", "canonical"].map((id) => ({ id, englishName: id, status: id === "canonical" ? "ACTIVE" as const : "INACTIVE" as const, intakeTermId: "term", signatureName: `Signed ${id}`, signedAt: originalTime, signupSubmittedAt: originalTime })) });
   await db.studentSurvey.createMany({ data: ["a", "b"].map((id) => ({ id: `request-${id}`, tuteeId: `original-${id}`, email: `${id}@example.test`, intakeTermId: "term", payload: { englishName: `Original ${id}`, signatureName: `Signed original-${id}`, email: `${id}@example.test`, firstChoiceId: "future-subject", agreed: true, policyRevision: "original-policy" }, policyRevision: "original-policy", policySnapshot: { original: true }, tokenHash: `synthetic-${id}`, expiresAt: deadline, confirmedAt: originalTime, submittedAt: originalTime, firstAssignedAt: originalTime, verificationDueAt: deadline })) });
   await db.pairing.create({ data: { id: "shared", tutorId: "tutor", termId: "term", subject: "Mathematics", dayOfWeek: 1, startMin: 600, endMin: 660, tutees: { create: { tuteeId: "canonical" } } } });

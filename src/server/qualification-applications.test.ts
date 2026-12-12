@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import {
   approveQualification,
   eligibleSubjectIds,
@@ -87,6 +88,33 @@ beforeEach(async () => {
       },
     });
   }
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.createMany({
+    data: [
+      "applicant",
+      "other",
+      "admin",
+      "head",
+      "coordinator",
+      "panel-a",
+      "panel-b",
+    ].map((userId) => ({
+      userId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: `Synthetic ${userId}`,
+    })),
+  });
   await db.courseGroup.createMany({
     data: [
       { id: "history", name: "History", rank: 0 },

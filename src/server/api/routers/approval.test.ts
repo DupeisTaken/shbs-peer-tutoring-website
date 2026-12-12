@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 import type { Prisma } from "../../../../generated/prisma";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "../root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { db } from "~/server/db";
 import {
   ApprovalQueued,
@@ -1165,6 +1166,27 @@ it("lets a different Admin apply a legacy chair decision with its original panel
   }
   await db.interviewVote.create({
     data: { applicationId: application.id, tutorId: tutor.id, accept: false },
+  });
+  await db.policyDocument.upsert({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    create: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Approval tutor policy",
+      body: "Approval tutor policy body",
+      version: "1",
+    },
+    update: {},
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: "approval-interview-chair",
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Approval Interview Chair",
+    },
   });
   const request = await legacyProposal("tutor.decideInterview", {
     applicationId: application.id, accept: false,

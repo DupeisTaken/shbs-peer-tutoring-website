@@ -3,6 +3,7 @@ import { assertFeatureEnabled } from "./program/features";
 import { lockAccountProfile } from "~/server/account-profile";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { requireAcademicConfirmation } from "~/server/academics";
+import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 import { TRPCError } from "@trpc/server";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import {
@@ -53,8 +54,12 @@ async function lockMember(tx: TransactionDb, member: Member) {
 }
 
 /** Share decideMembership's canonical lock order (program:period -> lockAccountProfile ->
- * lockMember) so self-service writes never deadlock with review or profile updates. */
-async function lockAndVerifySelfMember(tx: TransactionDb, member: Member) {
+ * optional policy:tutor-policy -> lockMember) so self-service writes never deadlock with review or profile updates. */
+async function lockAndVerifySelfMember(
+  tx: TransactionDb,
+  member: Member,
+  options?: { requireTutorPolicy?: boolean },
+) {
   await lockEntity(tx, "program:period");
   if (member.kind === "crew") await assertFeatureEnabled(tx, "CREW");
   const initialOwner =
@@ -66,6 +71,9 @@ async function lockAndVerifySelfMember(tx: TransactionDb, member: Member) {
         });
   const ownerId = member.kind === "crew" ? member.id : initialOwner?.id;
   if (ownerId) await lockAccountProfile(tx, ownerId);
+  if (member.kind === "tutor" && options?.requireTutorPolicy) {
+    await lockPolicy(tx, "tutor-policy");
+  }
   const current = await lockMember(tx, member);
   if (member.kind === "crew") {
     if (
@@ -102,6 +110,9 @@ async function lockAndVerifySelfMember(tx: TransactionDb, member: Member) {
     throw new TRPCError({ code: "FORBIDDEN" });
   }
   await requireSchoolParticipation(tx, owner.id);
+  if (options?.requireTutorPolicy) {
+    await requirePolicy(tx, owner.id, "tutor-policy");
+  }
   return current;
 }
 
@@ -113,7 +124,9 @@ export async function requestMembership(
   reason?: string,
 ) {
   return inTransaction(db, async (tx) => {
-    const current = await lockAndVerifySelfMember(tx, member);
+    const current = await lockAndVerifySelfMember(tx, member, {
+      requireTutorPolicy: member.kind === "tutor" && kind === "REENTRY",
+    });
     if (current.status !== (kind === "OPT_OUT" ? "ACTIVE" : "OPTED_OUT")) {
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -288,6 +301,9 @@ export async function decideMembership(
           await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
         }
       }
+      if (kind === "tutor" && approve && initial.kind === "REENTRY") {
+        await lockPolicy(tx, "tutor-policy");
+      }
       const current = await lockMember(tx, member);
       const liveActor = await tx.user.findUnique({
         where: { id: actor.id },
@@ -408,6 +424,9 @@ export async function decideMembership(
                 )?.id;
           if (owner) {
             await requireSchoolParticipation(tx, owner);
+            if (kind === "tutor") {
+              await requirePolicy(tx, owner, "tutor-policy");
+            }
             await requireAcademicConfirmation(tx, owner);
           }
         }

@@ -4,6 +4,7 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { approvalScope, databaseScope } from "~/server/db-scope";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { codePrefill, completeRegistration, confirmEmailCode, setEmailVerification } from "~/server/auth/registration";
@@ -74,6 +75,25 @@ beforeEach(async () => {
     await db.user.create({ data: { id: `identity-${role.toLowerCase()}`, role,
       name: `Synthetic ${role}`, username: `identity-${role.toLowerCase()}`,
       email: `${role.toLowerCase()}@example.test`, emailVerifiedAt: new Date() } });
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.createMany({
+    data: ["identity-head", "identity-admin", "identity-tutor"].map((userId) => ({
+      userId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: userId,
+    })),
+  });
 });
 afterAll(() => db.$disconnect());
 

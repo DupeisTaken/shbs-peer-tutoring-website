@@ -8,6 +8,7 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { approveQualification } from "~/server/qualifications";
 import {
   inspectInterviewCompletionReview,
@@ -101,6 +102,37 @@ beforeEach(async () => {
         emailVerifiedAt: new Date(),
       },
     });
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.createMany({
+    data: [
+      "applicant",
+      "head",
+      "coordinator",
+      "old-chair",
+      "old-qualified",
+      "old-member",
+      "old-missed",
+      "new-chair",
+      "new-qualified",
+      "new-member",
+      "unrelated",
+    ].map((userId) => ({
+      userId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: `Synthetic ${userId}`,
+    })),
+  });
   await db.subject.create({
     data: { id: "historical-subject", name: "Synthetic History" },
   });

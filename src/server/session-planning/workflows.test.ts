@@ -198,24 +198,52 @@ beforeEach(async () => {
       },
     ],
   });
-  await db.policyDocument.create({
-    data: {
-      slug: "tutor-policy",
-      locale: "en",
-      title: "Synthetic policy",
-      body: "Synthetic tutoring rules",
-      version: "1",
-    },
+  await db.policyDocument.createMany({
+    data: [
+      {
+        slug: "tutor-policy",
+        locale: "en",
+        title: "Synthetic policy",
+        body: "Synthetic tutoring rules",
+        version: "1",
+      },
+      {
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Synthetic tutee policy",
+        body: "Synthetic tutee rules",
+        version: "1",
+      },
+    ],
   });
-  const policy = await currentPolicy(db, "tutor-policy");
-  await db.policyAcceptance.create({
-    data: {
-      userId: tutor.id,
-      slug: "tutor-policy",
-      revision: policy.revision,
-      snapshot: policy.documents,
-      signature: "Synthetic Tutor",
-    },
+  const [policy, tuteePolicy] = await Promise.all([
+    currentPolicy(db, "tutor-policy"),
+    currentPolicy(db, "tutee-policy"),
+  ]);
+  await db.policyAcceptance.createMany({
+    data: [
+      {
+        userId: tutor.id,
+        slug: "tutor-policy",
+        revision: policy.revision,
+        snapshot: policy.documents,
+        signature: "Synthetic Tutor",
+      },
+      {
+        userId: one.id,
+        slug: "tutee-policy",
+        revision: tuteePolicy.revision,
+        snapshot: tuteePolicy.documents,
+        signature: "Synthetic One",
+      },
+      {
+        userId: two.id,
+        slug: "tutee-policy",
+        revision: tuteePolicy.revision,
+        snapshot: tuteePolicy.documents,
+        signature: "Synthetic Two",
+      },
+    ],
   });
   await db.pairing.create({
     data: {

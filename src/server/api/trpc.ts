@@ -1094,7 +1094,13 @@ export const headProcedure = protectedProcedure.use(({ ctx, next }) => {
  * Active-tutor procedure: a tutor procedure that additionally requires the linked Tutor to be
  * ACTIVE. Inactive tutors (graduated / opted-out / archived) keep read-only access to their own
  * history but may not perform tutoring actions (attendance, slot picks, etc.). Mutations that
- * only an active tutor may run go on this; read-only tutor queries stay on `tutorProcedure`.
+ * only an active tutor may run go on this; read-only tutor queries stay on `tutorProcedure`
+ * (or read-only active views like `personalSchedule.*` / `checkAttendanceWarnings`).
+ *
+ * Policy consent (`lockPolicy(tx, "tutor-policy")` + `requirePolicy`) is enforced inside each
+ * participation mutation's transaction in canonical lock order (after Tier 1–4 account/period
+ * locks and before Tier 6–8 resource locks), rather than here, so read queries and opt-out/recall
+ * mutations stay usable and middleware never acquires `policy:tutor-policy` ahead of account locks.
  */
 export const activeTutorProcedure = tutorProcedure.use(
   async ({ ctx, next, type }) => {

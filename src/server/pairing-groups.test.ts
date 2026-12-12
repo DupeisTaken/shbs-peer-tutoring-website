@@ -9,6 +9,13 @@ const mocks = vi.hoisted(() => ({
   notifyRoomShortage: vi.fn(),
   supersededPairingIds: vi.fn(),
   activePairingRosterWhere: vi.fn(),
+  lockPolicy: vi.fn(),
+  requirePolicy: vi.fn(),
+}));
+
+vi.mock("./policy-acceptance", () => ({
+  lockPolicy: mocks.lockPolicy,
+  requirePolicy: mocks.requirePolicy,
 }));
 
 vi.mock("./session-planning", () => ({
@@ -119,6 +126,18 @@ function makeMockTx(options: {
   const tx = {
     $queryRaw: vi.fn().mockResolvedValue([]),
     $executeRaw: vi.fn().mockResolvedValue(0),
+    user: {
+      findUnique: vi.fn().mockResolvedValue({
+        id: "tutor-user-1",
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: false,
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        schoolDeparture: null,
+      }),
+    },
     term: {
       findFirst: vi.fn().mockResolvedValue({ id: "term-1" }),
     },
@@ -175,6 +194,8 @@ beforeEach(() => {
   mocks.notifyRoomShortage.mockReset().mockResolvedValue(undefined);
   mocks.supersededPairingIds.mockReset().mockResolvedValue([]);
   mocks.activePairingRosterWhere.mockReset().mockReturnValue({});
+  mocks.lockPolicy.mockReset().mockResolvedValue(undefined);
+  mocks.requirePolicy.mockReset().mockResolvedValue(undefined);
 });
 
 describe("pairing-groups pure helpers (#1062)", () => {
@@ -338,7 +359,7 @@ describe("savePairingGroups cutoff materialization and AUTO room cleanup (#1062)
         snapshot,
         groups: [{ id: "group-1", pairingIds: ["p1", "p2"], slotId: "slot-tue" }],
       },
-      beforeCutoffNow,
+      { now: beforeCutoffNow },
     );
 
     expect(mocks.materializePreCutoverPlansForPairings).toHaveBeenCalledWith(
@@ -397,7 +418,7 @@ describe("savePairingGroups cutoff materialization and AUTO room cleanup (#1062)
         snapshot,
         groups: [{ id: "group-1", pairingIds: ["p1", "p2"], slotId: "slot-wed" }],
       },
-      atHolidayCutoff,
+      { now: atHolidayCutoff },
     );
 
     expect(mocks.materializePreCutoverPlansForPairings).toHaveBeenCalledWith(

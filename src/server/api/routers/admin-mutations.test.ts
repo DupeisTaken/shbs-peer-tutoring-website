@@ -4,6 +4,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { createCaller } from "~/server/api/root";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { db } from "~/server/db";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -214,6 +215,14 @@ describe("admin mutations", () => {
         },
       ],
     });
+    const [enDoc, zhDoc] = await Promise.all([
+      db.policyDocument.findUniqueOrThrow({
+        where: { slug_locale: { slug: "tutee-policy", locale: "en" } },
+      }),
+      db.policyDocument.findUniqueOrThrow({
+        where: { slug_locale: { slug: "tutee-policy", locale: "zh" } },
+      }),
+    ]);
     await db.policyArchive.create({
       data: {
         slug: "tutor-policy",
@@ -230,6 +239,7 @@ describe("admin mutations", () => {
       callerFor(adminSession).admin.deletePolicyLocale({
         slug: "tutee-policy",
         locale: "en",
+        expectedUpdatedAt: enDoc.updatedAt,
       }),
     ).rejects.toMatchObject({
       code: "BAD_REQUEST",
@@ -240,6 +250,7 @@ describe("admin mutations", () => {
       callerFor(adminSession).admin.deletePolicyLocale({
         slug: "tutee-policy",
         locale: "zh",
+        expectedUpdatedAt: zhDoc.updatedAt,
       }),
     ).resolves.toEqual({ ok: true });
 
@@ -249,13 +260,21 @@ describe("admin mutations", () => {
       }),
     ).toBeNull();
 
-    // Missing locale is an idempotent no-op without duplicating archives.
+    // Removing a missing or already-deleted locale rejects with CONFLICT without duplicating archives.
     await expect(
       callerFor(adminSession).admin.deletePolicyLocale({
         slug: "tutee-policy",
         locale: "fr",
+        expectedUpdatedAt: zhDoc.updatedAt,
       }),
-    ).resolves.toEqual({ ok: true });
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      callerFor(adminSession).admin.deletePolicyLocale({
+        slug: "tutee-policy",
+        locale: "zh",
+        expectedUpdatedAt: zhDoc.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
 
     const archives = await callerFor(adminSession).admin.policyArchives();
     expect(archives).toHaveLength(2);
@@ -278,6 +297,459 @@ describe("admin mutations", () => {
     await expect(
       callerFor(tutorSession).admin.policyArchives(),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("upsertPolicy and deletePolicyLocale validate slugs and body bounds, enforce optimistic concurrency, and recheck live actor state", async () => {
+    const admin = callerFor(adminSession);
+
+    // Reject unknown slugs, whitespace-only bodies, and oversized bodies.
+    await expect(
+      admin.admin.upsertPolicy({
+        slug: "unknown-policy" as "tutee-policy",
+        locale: "en",
+        title: "Invalid",
+        body: "Body",
+        expectedUpdatedAt: null,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.upsertPolicy({
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Blank body",
+        body: "   \n\t  ",
+        expectedUpdatedAt: null,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      admin.admin.upsertPolicy({
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Oversized body",
+        body: "x".repeat(100_001),
+        expectedUpdatedAt: null,
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    // Create with expectedUpdatedAt: null preserves intentional Markdown whitespace.
+    const markdownBody = "    code block\n\n# Tutee Handbook\n";
+    const created = await admin.admin.upsertPolicy({
+      slug: "tutee-policy",
+      locale: "en",
+      title: "Tutee Handbook",
+      version: "v1",
+      body: markdownBody,
+      expectedUpdatedAt: null,
+    });
+    expect(created.body).toBe(markdownBody);
+
+    // Concurrent create with expectedUpdatedAt: null now fails with CONFLICT.
+    await expect(
+      admin.admin.upsertPolicy({
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Competing create",
+        body: "Other copy",
+        expectedUpdatedAt: null,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Rename admin in DB while keeping stale session name to verify fresh actor identity.
+    await db.user.update({
+      where: { id: adminSession.user.id },
+      data: { name: "Renamed Admin" },
+    });
+    const staleTimestamp = new Date(created.updatedAt.getTime() - 1_000);
+    await expect(
+      admin.admin.upsertPolicy({
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Stale edit",
+        body: "Should fail",
+        expectedUpdatedAt: staleTimestamp,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const updated = await admin.admin.upsertPolicy({
+      slug: "tutee-policy",
+      locale: "en",
+      title: "Tutee Handbook v2",
+      version: "v2",
+      body: "Updated handbook copy",
+      expectedUpdatedAt: created.updatedAt,
+    });
+    const afterUpdateArchives = await db.policyArchive.findMany({
+      where: { slug: "tutee-policy", locale: "en" },
+    });
+    expect(afterUpdateArchives).toHaveLength(1);
+    expect(afterUpdateArchives[0]?.archivedByName).toBe("Renamed Admin");
+
+    // Stale delete fails with CONFLICT; matching updatedAt succeeds with fresh actor name.
+    const zhCreated = await admin.admin.upsertPolicy({
+      slug: "tutee-policy",
+      locale: "zh",
+      title: "学生手册",
+      version: "v2",
+      body: "中文正文",
+      expectedUpdatedAt: null,
+    });
+    await expect(
+      admin.admin.deletePolicyLocale({
+        slug: "tutee-policy",
+        locale: "zh",
+        expectedUpdatedAt: new Date(zhCreated.updatedAt.getTime() - 1_000),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Demoted (even mid-flight to COORDINATOR), suspended, merged, or recovery-voided actors
+    // are rejected under lockUsernameNamespace + User FOR SHARE even after passing middleware.
+    // Use a dedicated fresh admin row per case so irreversible SQL triggers (mergedIntoId,
+    // recoveryVoidedAt) are never reverted.
+    const targetUser = await db.user.create({
+      data: {
+        id: "merge-target-admin",
+        name: "Merge Target",
+        email: "merge-target-admin@example.test",
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const revocationCases = [
+      { key: "coordinator", data: { role: "COORDINATOR" as const } },
+      { key: "viewer", data: { role: "VIEWER" as const } },
+      { key: "suspended", data: { suspendedAt: new Date() } },
+      { key: "merged", data: { mergedIntoId: targetUser.id } },
+      { key: "voided", data: { recoveryVoidedAt: new Date() } },
+    ] as const;
+    for (const revocation of revocationCases) {
+      const raceAdminId = `race-admin-${revocation.key}`;
+      const raceAdminEmail = `${raceAdminId}@example.test`;
+      await db.user.create({
+        data: {
+          id: raceAdminId,
+          name: `Race Admin ${revocation.key}`,
+          email: raceAdminEmail,
+          role: "ADMIN",
+          emailVerifiedAt: new Date(),
+        },
+      });
+      const raceCaller = callerFor(
+        makeSession(
+          raceAdminId,
+          "ADMIN",
+          `Race Admin ${revocation.key}`,
+          raceAdminEmail,
+        ),
+      );
+      // Hold lockUsernameNamespace while both mutations enter, then mutate the actor before releasing.
+      let releaseBarrier!: () => void;
+      let lockedBarrier!: () => void;
+      const barrierLocked = new Promise<void>((resolve) => {
+        lockedBarrier = resolve;
+      });
+      const barrierRelease = new Promise<void>((resolve) => {
+        releaseBarrier = resolve;
+      });
+      const blocker = db
+        .$transaction(
+          async (tx) => {
+            await lockUsernameNamespace(tx);
+            lockedBarrier();
+            await barrierRelease;
+            await tx.user.update({
+              where: { id: raceAdminId },
+              data: revocation.data,
+            });
+          },
+          { timeout: 10_000 },
+        )
+        .then(
+          () => ({ status: "fulfilled" as const }),
+          (reason: unknown) => {
+            lockedBarrier();
+            return { status: "rejected" as const, reason };
+          },
+        );
+      await barrierLocked;
+      const pendingUpsert = raceCaller.admin
+        .upsertPolicy({
+          slug: "tutee-policy",
+          locale: "en",
+          title: "Unauthorized edit",
+          body: "Must not apply",
+          expectedUpdatedAt: updated.updatedAt,
+        })
+        .then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason: unknown) => ({ status: "rejected" as const, reason }),
+        );
+      const pendingDelete = raceCaller.admin
+        .deletePolicyLocale({
+          slug: "tutee-policy",
+          locale: "zh",
+          expectedUpdatedAt: zhCreated.updatedAt,
+        })
+        .then(
+          (value) => ({ status: "fulfilled" as const, value }),
+          (reason: unknown) => ({ status: "rejected" as const, reason }),
+        );
+      let observed = false;
+      try {
+        const deadline = Date.now() + 3_000;
+        while (Date.now() < deadline) {
+          const rows = await db.$queryRaw<{ waiting: number }[]>`
+            SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+          if ((rows[0]?.waiting ?? 0) >= 2) {
+            observed = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      } finally {
+        releaseBarrier();
+      }
+      expect(await blocker).toMatchObject({ status: "fulfilled" });
+      expect(observed).toBe(true);
+      expect(await pendingUpsert).toMatchObject({
+        status: "rejected",
+        reason: { code: "FORBIDDEN" },
+      });
+      expect(await pendingDelete).toMatchObject({
+        status: "rejected",
+        reason: { code: "FORBIDDEN" },
+      });
+    }
+
+    // Rename admin again and verify deletePolicyLocale records fresh actor name.
+    await db.user.update({
+      where: { id: adminSession.user.id },
+      data: {
+        name: "Restored Admin",
+      },
+    });
+    await expect(
+      admin.admin.deletePolicyLocale({
+        slug: "tutee-policy",
+        locale: "zh",
+        expectedUpdatedAt: zhCreated.updatedAt,
+      }),
+    ).resolves.toEqual({ ok: true });
+    const zhArchive = await db.policyArchive.findFirstOrThrow({
+      where: { slug: "tutee-policy", locale: "zh" },
+    });
+    expect(zhArchive.archivedByName).toBe("Restored Admin");
+
+    // Coordinator proposals also enforce expectedUpdatedAt at proposal capture.
+    const coordinator = callerFor(coordinatorSession);
+    await expect(
+      coordinator.admin.upsertPolicy({
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Stale proposal",
+        body: "Should reject stale timestamp",
+        expectedUpdatedAt: staleTimestamp,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      coordinator.admin.upsertPolicy({
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Current proposal",
+        body: "Queued against current revision",
+        expectedUpdatedAt: updated.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(
+      await db.approvalRequest.count({
+        where: { operation: "admin.upsertPolicy", state: "PENDING" },
+      }),
+    ).toBe(1);
+  });
+
+  it("replays Coordinator policy create, update, and delete approvals through approval.decide with SuperJSON expectedUpdatedAt and drift rejection", async () => {
+    const admin = callerFor(adminSession);
+    const coordinator = callerFor(coordinatorSession);
+
+    // 1. Coordinator proposes creating a new policy (expectedUpdatedAt: null); Admin approves replay.
+    await expect(
+      coordinator.admin.upsertPolicy({
+        slug: "tutor-policy",
+        locale: "en",
+        title: "Tutor Handbook v1",
+        version: "v1",
+        body: "Initial tutor handbook body",
+        expectedUpdatedAt: null,
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const createReq = await db.approvalRequest.findFirstOrThrow({
+      where: { operation: "admin.upsertPolicy", state: "PENDING" },
+      orderBy: { createdAt: "desc" },
+    });
+    await admin.approval.decide({
+      id: createReq.id,
+      approve: true,
+      note: "Approve initial tutor policy publication",
+    });
+    const createdDoc = await db.policyDocument.findUniqueOrThrow({
+      where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    });
+    expect(createdDoc).toMatchObject({
+      title: "Tutor Handbook v1",
+      body: "Initial tutor handbook body",
+      version: "v1",
+      updatedById: adminSession.user.id,
+    });
+
+    // 2. Coordinator proposes updating the policy with Date expectedUpdatedAt; Admin approves replay.
+    await expect(
+      coordinator.admin.upsertPolicy({
+        slug: "tutor-policy",
+        locale: "en",
+        title: "Tutor Handbook v2",
+        version: "v2",
+        body: "Updated tutor handbook body",
+        expectedUpdatedAt: createdDoc.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const updateReq = await db.approvalRequest.findFirstOrThrow({
+      where: { operation: "admin.upsertPolicy", state: "PENDING" },
+      orderBy: { createdAt: "desc" },
+    });
+    await admin.approval.decide({
+      id: updateReq.id,
+      approve: true,
+      note: "Approve tutor policy update",
+    });
+    const updatedDoc = await db.policyDocument.findUniqueOrThrow({
+      where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    });
+    expect(updatedDoc).toMatchObject({
+      title: "Tutor Handbook v2",
+      body: "Updated tutor handbook body",
+      version: "v2",
+    });
+    expect(
+      await db.policyArchive.count({
+        where: { slug: "tutor-policy", locale: "en", title: "Tutor Handbook v1" },
+      }),
+    ).toBe(1);
+
+    // 3. Drift rejection on upsertPolicy replay: concurrent Admin edit invalidates pending proposal.
+    await expect(
+      coordinator.admin.upsertPolicy({
+        slug: "tutor-policy",
+        locale: "en",
+        title: "Stale Coordinator Update",
+        version: "v3-coord",
+        body: "Should be rejected on drift",
+        expectedUpdatedAt: updatedDoc.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const driftedUpdateReq = await db.approvalRequest.findFirstOrThrow({
+      where: { operation: "admin.upsertPolicy", state: "PENDING" },
+      orderBy: { createdAt: "desc" },
+    });
+    await admin.admin.upsertPolicy({
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Direct Admin Edit",
+      version: "v3-admin",
+      body: "Direct admin override",
+      expectedUpdatedAt: updatedDoc.updatedAt,
+    });
+    await expect(
+      admin.approval.decide({
+        id: driftedUpdateReq.id,
+        approve: true,
+        note: "Attempt replay after drift",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(
+      (
+        await db.policyDocument.findUniqueOrThrow({
+          where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+        })
+      ).title,
+    ).toBe("Direct Admin Edit");
+
+    // 4. Coordinator proposes deleting a non-default locale; Admin approves replay.
+    const zhDoc = await admin.admin.upsertPolicy({
+      slug: "tutor-policy",
+      locale: "zh",
+      title: "辅导伙伴手册",
+      version: "v1",
+      body: "中文辅导手册",
+      expectedUpdatedAt: null,
+    });
+    await expect(
+      coordinator.admin.deletePolicyLocale({
+        slug: "tutor-policy",
+        locale: "zh",
+        expectedUpdatedAt: zhDoc.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const deleteReq = await db.approvalRequest.findFirstOrThrow({
+      where: { operation: "admin.deletePolicyLocale", state: "PENDING" },
+      orderBy: { createdAt: "desc" },
+    });
+    await admin.approval.decide({
+      id: deleteReq.id,
+      approve: true,
+      note: "Approve zh locale removal",
+    });
+    expect(
+      await db.policyDocument.findUnique({
+        where: { slug_locale: { slug: "tutor-policy", locale: "zh" } },
+      }),
+    ).toBeNull();
+    expect(
+      await db.policyArchive.count({
+        where: { slug: "tutor-policy", locale: "zh", title: "辅导伙伴手册" },
+      }),
+    ).toBe(1);
+
+    // 5. Drift rejection on deletePolicyLocale replay: concurrent Admin edit blocks stale delete.
+    const frDoc = await admin.admin.upsertPolicy({
+      slug: "tutor-policy",
+      locale: "fr",
+      title: "Manuel v1",
+      version: "v1",
+      body: "Contenu initial",
+      expectedUpdatedAt: null,
+    });
+    await expect(
+      coordinator.admin.deletePolicyLocale({
+        slug: "tutor-policy",
+        locale: "fr",
+        expectedUpdatedAt: frDoc.updatedAt,
+      }),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const driftedDeleteReq = await db.approvalRequest.findFirstOrThrow({
+      where: { operation: "admin.deletePolicyLocale", state: "PENDING" },
+      orderBy: { createdAt: "desc" },
+    });
+    await admin.admin.upsertPolicy({
+      slug: "tutor-policy",
+      locale: "fr",
+      title: "Manuel v2",
+      version: "v2",
+      body: "Contenu mis à jour",
+      expectedUpdatedAt: frDoc.updatedAt,
+    });
+    await expect(
+      admin.approval.decide({
+        id: driftedDeleteReq.id,
+        approve: true,
+        note: "Attempt stale delete replay after drift",
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(
+      (
+        await db.policyDocument.findUniqueOrThrow({
+          where: { slug_locale: { slug: "tutor-policy", locale: "fr" } },
+        })
+      ).title,
+    ).toBe("Manuel v2");
   });
 
   it("createSubjectLevel, deleteSubject, and courseGroups manage the subject catalogue", async () => {

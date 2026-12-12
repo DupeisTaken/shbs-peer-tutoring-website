@@ -26,6 +26,7 @@ vi.mock("./recovery/checkpoint", () => ({
     ) => work(),
   ),
   resolveCheckpointProfileLockIds: vi.fn(async () => []),
+  lockCheckpointActorAndProfiles: vi.fn(async () => undefined),
 }));
 vi.mock("./recovery/delivery-effects", () => ({
   withRecoveryDeliverySource: vi.fn(
@@ -43,6 +44,7 @@ vi.mock("./student-ownership", () => ({
 }));
 vi.mock("./policy-acceptance", () => ({
   currentPolicy: vi.fn(),
+  lockPolicy: vi.fn(),
   publishedPolicy: vi.fn(),
   findAccountPolicy: vi.fn(),
   requirePolicy: mocks.requirePolicy,

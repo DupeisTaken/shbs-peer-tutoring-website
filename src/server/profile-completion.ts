@@ -11,9 +11,9 @@ import {
 import { accountUsernameSchema } from "~/lib/username";
 import { confirmCurrentAccountAcademics } from "./academics";
 import { lockAccountProfile, updateAccountProfile } from "./account-profile";
-import { lockUsernameNamespace } from "./auth/username";
 import { staleConflict } from "./concurrency";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
+import { lockPolicy, requirePolicy } from "./policy-acceptance";
 import { getNameFieldPolicy } from "./program/name-fields";
 import { getProfilePolicy } from "./program/profile-policy";
 import { lockCatalogue } from "./qualifications";
@@ -169,23 +169,10 @@ export async function completeRequiredAccountProfile(
   const input = completeRequiredProfileInput.parse(rawInput);
 
   return inTransaction(db, async (tx) => {
-    // Follow the repository's canonical lock order so concurrent refreshes,
-    // continuation assignments, username allocations and profile edits cannot deadlock.
+    // Follow the repository's canonical lock order (period -> account-profile/User
+    // -> optional policy:tutor-policy -> catalogue -> session-planning -> continuations)
+    // so concurrent refreshes, policy edits, continuation assignments and profile edits cannot deadlock.
     await lockEntity(tx, "program:period");
-    await lockUsernameNamespace(tx);
-
-    if (input.availability !== undefined) {
-      const link = await tx.user.findUnique({
-        where: { id: userId },
-        select: { tutorId: true },
-      });
-      await lockCatalogue(tx);
-      await lockSessionPlanning(tx);
-      if (link?.tutorId) {
-        await lockTutorContinuationRequests(tx, link.tutorId);
-      }
-    }
-
     await lockAccountProfile(tx, userId);
 
     const status = await getProfileCompletionStatus(tx, userId);
@@ -194,6 +181,26 @@ export async function completeRequiredAccountProfile(
         code: "FORBIDDEN",
         message: "This account cannot complete profile requirements right now.",
       });
+    }
+
+    // Initial onboarding fills genuinely missing required fields; modifying already-populated
+    // tutor participation preferences through this endpoint requires current tutor-policy consent.
+    const updatesExistingTutorParticipation =
+      (input.availability !== undefined &&
+        !status.missing.includes("availability")) ||
+      (input.preferredSessions !== undefined &&
+        !status.missing.includes("preferredSessions"));
+    if (updatesExistingTutorParticipation) {
+      await lockPolicy(tx, "tutor-policy");
+      await requirePolicy(tx, userId, "tutor-policy");
+    }
+
+    if (input.availability !== undefined) {
+      await lockCatalogue(tx);
+      await lockSessionPlanning(tx);
+      if (status.linkedTutorId) {
+        await lockTutorContinuationRequests(tx, status.linkedTutorId);
+      }
     }
 
     const writesProfileVersion =
