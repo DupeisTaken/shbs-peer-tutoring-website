@@ -253,7 +253,7 @@ aggregate totals, or matching emails.
   authority. Binds database identity, applied schema revision, current row
   hashes, typed recovery references, automation effects, and full before/after
   school-hours ledger simulation without writing. Active live records, current
-  reference configuration (`Term`, `TimeSlot`, `Room`, `Subject`, `CourseGroup`,
+  reference configuration (`Term`, `TimeSlot`, `Room`, `RoomAllowedSlot`, `Subject`, `CourseGroup`,
   `SubjectLevel`, `RoomUnavailability`, `SchoolCalendarDay`), original-import
   value drift, opening/committed school-hours overlaps, manufactured reversals,
   and silent archive credit releases fail closed with explicit blockers.

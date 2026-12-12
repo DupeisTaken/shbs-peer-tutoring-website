@@ -281,10 +281,12 @@ export function acceptanceAccountAllowed(
     "VIEWER",
   ].includes(String(account.role));
 }
-async function acceptanceAccount(db: OperatorSql, userId: string) {
+// Returned users retain their SchoolDeparture row with reason = NULL; only a
+// non-null reason represents an active departure (see school-departure.ts).
+export async function acceptanceAccount(db: OperatorSql, userId: string) {
   return (
     await db.query(
-      `SELECT u.id,u."passwordHash",u."sessionVersion",to_jsonb(u)->'historyAccessRevision' AS "historyAccessRevision",u.role,u."tutorId",u."mergedIntoId",u."recoveryVoidedAt",u."suspendedAt",u."twoFactorEnabled",u."tutorAccessRevoked",u."crewStatus",u."tuteeMember",t.status AS "tutorStatus",(d."userId" IS NOT NULL) AS "departurePresent",d."observerRevoked"
+      `SELECT u.id,u."passwordHash",u."sessionVersion",to_jsonb(u)->'historyAccessRevision' AS "historyAccessRevision",u.role,u."tutorId",u."mergedIntoId",u."recoveryVoidedAt",u."suspendedAt",u."twoFactorEnabled",u."tutorAccessRevoked",u."crewStatus",u."tuteeMember",t.status AS "tutorStatus",(d."reason" IS NOT NULL) AS "departurePresent",d."observerRevoked"
     FROM public."User" u LEFT JOIN public."Tutor" t ON t.id=u."tutorId" LEFT JOIN public."SchoolDeparture" d ON d."userId"=u.id WHERE u.id=$1`,
       [userId],
     )

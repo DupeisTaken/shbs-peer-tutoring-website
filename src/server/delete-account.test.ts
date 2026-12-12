@@ -603,3 +603,277 @@ it("admits one concurrent deletion and records one explicit successful audit", a
     }),
   ).toBe(1);
 });
+
+it("retains report, recovery, and ordinary EmailDelivery evidence with userId=null across deleteAccount instead of cascading or crashing with P2003", async () => {
+  const monthlySchedule = await db.monthlyHoursSchedule.create({
+    data: { id: "program" },
+  });
+  const monthlyReport = await db.monthlyHoursReport.create({
+    data: {
+      scheduleId: monthlySchedule.id,
+      month: "2026-10",
+      revision: 1,
+      configVersion: 1,
+      timeZone: "Asia/Shanghai",
+      contentHash: "monthly-hash",
+      snapshot: {},
+      intendedRecipients: [],
+      generationKey: "delete-account-monthly-gen",
+      generationHash: "monthly-gen-hash",
+    },
+  });
+  const schoolSchedule = await db.schoolHoursSchedule.create({
+    data: { id: "program" },
+  });
+  const schoolReport = await db.schoolHoursReport.create({
+    data: {
+      scheduleId: schoolSchedule.id,
+      month: "2026-10",
+      revision: 1,
+      configVersion: 1,
+      baselineVersion: 1,
+      timeZone: "Asia/Shanghai",
+      snapshot: {},
+      sourceBaseline: {},
+      intendedRecipients: ["casey375@example.test"],
+      contentHash: "school-hash",
+      generationKey: "delete-account-school-gen",
+      generationHash: "school-gen-hash",
+      linkTokenHash: "school-token-hash",
+    },
+  });
+
+  const ordinaryDelivery = await db.emailDelivery.create({
+    data: {
+      userId: targetId,
+      category: "info",
+      event: "general_update",
+      recipient: "casey375@example.test",
+      status: "PENDING",
+    },
+  });
+  const monthlyDelivery = await db.emailDelivery.create({
+    data: {
+      userId: targetId,
+      category: "monthly_hours",
+      event: "monthly_hours_report",
+      recipient: "casey375@example.test",
+      monthlyHoursReportId: monthlyReport.id,
+      status: "SENT",
+    },
+  });
+  const recoveryDelivery = await db.emailDelivery.create({
+    data: {
+      userId: targetId,
+      category: "review",
+      event: "admission_notice",
+      recipient: "casey375@example.test",
+      status: "SENT",
+    },
+  });
+  const recoveryAction = await db.recoveryAction.create({
+    data: { kind: "ADMISSION", before: {} },
+  });
+  const recoveryEvent = await db.recoveryEvent.create({
+    data: {
+      actionId: recoveryAction.id,
+      transactionId: "tx-delete-account-delivery",
+      kind: "DOMAIN_WRITE",
+    },
+  });
+  await db.recoveryDeliveryEffect.create({
+    data: {
+      id: "eff-delete-account-delivery",
+      actionId: recoveryAction.id,
+      eventId: recoveryEvent.id,
+      deliveryId: recoveryDelivery.id,
+    },
+  });
+
+  const schoolInitial = await db.emailDelivery.create({
+    data: {
+      userId: null,
+      category: "school_hours",
+      event: "school_hours_report",
+      recipient: "casey375@example.test",
+      schoolHoursReportId: schoolReport.id,
+      schoolHoursSendKey: "initial",
+      status: "SENT",
+    },
+  });
+  const schoolReminder = await db.emailDelivery.create({
+    data: {
+      userId: null,
+      category: "school_hours",
+      event: "school_hours_reminder",
+      recipient: "casey375@example.test",
+      schoolHoursReportId: schoolReport.id,
+      schoolHoursSendKey: "reminder:1",
+      schoolHoursReminderSourceId: schoolInitial.id,
+      schoolHoursScheduledFor: new Date(),
+      schoolHoursReminderLinkVersion: 1,
+      schoolHoursReminderIntentHash: "reminder-intent-hash",
+      status: "SENT",
+    },
+  });
+  const requestNotice = await db.emailDelivery.create({
+    data: {
+      userId: null,
+      category: "request_service",
+      event: "request_invalidated",
+      recipient: "casey375@example.test",
+      requestKind: "application",
+      requestId: "req-delete-account",
+      requestVersion: 1,
+      requestInvalid: true,
+      requestReason: "Incomplete details",
+      requestTimeZone: "Asia/Shanghai",
+      status: "SENT",
+    },
+  });
+  const invalidityAppeal = await db.requestInvalidityAppeal.create({
+    data: {
+      noticeId: requestNotice.id,
+      body: "Clarification evidence",
+    },
+  });
+
+  const preview = await previewDeleteAccount(db, headId, targetId);
+  expect(preview.blockers).toEqual([]);
+  expect(preview.retained.deliveries).toBe(3);
+  expect("deliveries" in preview.removed).toBe(false);
+
+  await caller().admin.deleteUser(await input());
+
+  expect(await db.user.findUnique({ where: { id: targetId } })).toBeNull();
+  for (const id of [ordinaryDelivery.id, monthlyDelivery.id, recoveryDelivery.id]) {
+    const retained = await db.emailDelivery.findUnique({ where: { id } });
+    expect(retained).not.toBeNull();
+    expect(retained?.userId).toBeNull();
+  }
+  expect(
+    (await db.emailDelivery.findUnique({ where: { id: ordinaryDelivery.id } }))
+      ?.status,
+  ).toBe("SKIPPED");
+  expect(
+    (await db.emailDelivery.findUnique({ where: { id: monthlyDelivery.id } }))
+      ?.monthlyHoursReportId,
+  ).toBe(monthlyReport.id);
+  expect(
+    await db.recoveryDeliveryEffect.findUnique({
+      where: { id: "eff-delete-account-delivery" },
+    }),
+  ).toMatchObject({ deliveryId: recoveryDelivery.id });
+  expect(
+    await db.emailDelivery.findUnique({ where: { id: schoolReminder.id } }),
+  ).toMatchObject({ schoolHoursReminderSourceId: schoolInitial.id });
+  expect(
+    await db.requestInvalidityAppeal.findUnique({
+      where: { id: invalidityAppeal.id },
+    }),
+  ).toMatchObject({ noticeId: requestNotice.id });
+
+  const audit = await db.auditLog.findFirst({
+    where: { operation: "admin.deleteUser", entityId: targetId },
+  });
+  expect(audit?.details).toMatchObject({
+    effects: { retained: { deliveries: 3 } },
+  });
+});
+
+it("retains EmailDelivery rows with userId=null on deleteCrewMember", async () => {
+  await db.user.update({
+    where: { id: targetId },
+    data: { role: "CREW", crewStatus: "ACTIVE" },
+  });
+  const delivery = await db.emailDelivery.create({
+    data: {
+      userId: targetId,
+      category: "info",
+      event: "crew_update",
+      recipient: "casey375@example.test",
+      status: "SENT",
+    },
+  });
+  await caller().admin.deleteCrewMember({ userId: targetId });
+  expect(await db.user.findUnique({ where: { id: targetId } })).toBeNull();
+  expect(
+    await db.emailDelivery.findUnique({ where: { id: delivery.id } }),
+  ).toMatchObject({ id: delivery.id, userId: null });
+});
+
+it("enforces EmailDelivery_request_source_check cross-category isolation after relaxing userId nullability", async () => {
+  await expect(
+    db.emailDelivery.create({
+      data: {
+        userId: targetId,
+        category: "request_service",
+        event: "request_invalidated",
+        recipient: "casey375@example.test",
+        requestKind: "application",
+        requestId: "req-invalid-user",
+        requestVersion: 1,
+        requestInvalid: true,
+        requestReason: "Reason",
+        requestTimeZone: "Asia/Shanghai",
+      },
+    }),
+  ).rejects.toThrow();
+
+  await expect(
+    db.emailDelivery.create({
+      data: {
+        userId: null,
+        category: "info",
+        event: "cross_category_attempt",
+        recipient: "casey375@example.test",
+        requestKind: "application",
+      },
+    }),
+  ).rejects.toThrow();
+
+  const schoolSchedule = await db.schoolHoursSchedule.create({
+    data: { id: "program" },
+  });
+  const schoolReport = await db.schoolHoursReport.create({
+    data: {
+      scheduleId: schoolSchedule.id,
+      month: "2026-11",
+      revision: 1,
+      configVersion: 1,
+      baselineVersion: 1,
+      timeZone: "Asia/Shanghai",
+      snapshot: {},
+      sourceBaseline: {},
+      intendedRecipients: ["casey375@example.test"],
+      contentHash: "school-check-hash",
+      generationKey: "school-check-gen",
+      generationHash: "school-check-gen-hash",
+      linkTokenHash: "school-check-token-hash",
+    },
+  });
+
+  await expect(
+    db.emailDelivery.create({
+      data: {
+        userId: targetId,
+        category: "school_hours",
+        event: "school_hours_report",
+        recipient: "casey375@example.test",
+        schoolHoursReportId: schoolReport.id,
+      },
+    }),
+  ).rejects.toThrow();
+
+  await expect(
+    db.emailDelivery.create({
+      data: {
+        userId: null,
+        category: "info",
+        event: "cross_category_school_report",
+        recipient: "casey375@example.test",
+        schoolHoursReportId: schoolReport.id,
+      },
+    }),
+  ).rejects.toThrow();
+});

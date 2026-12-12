@@ -5,6 +5,7 @@ import { open, stat } from "node:fs/promises";
 import { basename, extname, resolve } from "node:path";
 import { z } from "zod";
 import { Prisma } from "../../../generated/prisma";
+import { programDateKey } from "~/lib/program-time";
 import {
   decodeRecordCell,
   parseRecordCsv,
@@ -26,6 +27,7 @@ import {
   type ProvenanceRecoveryReference,
 } from "~/server/imported-records";
 import { historicalImportError } from "~/server/record-transfer-boundary";
+import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { lockImportedSessionSources } from "~/server/record-transfer-session-lock";
 import { lockApplicationReview } from "~/server/request-review";
 import {
@@ -55,7 +57,7 @@ const DATE_KEY_FIELDS: Readonly<Record<string, ReadonlySet<string>>> = {
   PatrolCreditWindow: new Set(["windowStart"]),
 };
 
-const REFERENCE_CONFIGURATION_TABLES = new Set<string>([
+export const REFERENCE_CONFIGURATION_TABLES = new Set<string>([
   "SubjectLevel",
   "CourseGroup",
   "Subject",
@@ -73,7 +75,7 @@ const FINANCIAL_TABLES = new Set<string>([
   "Patrol",
 ]);
 
-const SAFE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
+export const SAFE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   Session: [
     "id",
     "tutorId",
@@ -89,7 +91,7 @@ const SAFE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
     "tutorStatus",
     "online",
   ],
-  SessionTutee: ["sessionId", "tuteeId", "status", "createdAt"],
+  SessionTutee: ["sessionId", "tuteeId", "status"],
   ServiceHourAdjustment: [
     "id",
     "tutorId",
@@ -98,17 +100,11 @@ const SAFE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
     "month",
     "schoolYear",
     "quarter",
-    "createdById",
     "createdAt",
   ],
   Patrol: ["id", "crewUserId", "hours", "creditAwardedAt", "createdAt"],
   PatrolObservation: ["id", "patrolId", "roomId", "headcount", "observedAt"],
-  PatrolCreditWindow: [
-    "crewUserId",
-    "windowStart",
-    "patrolId",
-    "creditAwardedAt",
-  ],
+  PatrolCreditWindow: ["crewUserId", "windowStart", "patrolId"],
   SessionFlag: ["id", "sessionId", "tutorId", "expected", "observed", "state", "createdAt"],
   TutorMeeting: ["id", "date", "termId", "createdAt"],
   MeetingAttendance: ["id", "meetingId", "tutorId", "status", "excusedAt"],
@@ -125,7 +121,7 @@ const SAFE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   InterviewAssignment: ["applicationId", "tutorId", "isHead", "attended"],
   InterviewVote: ["applicationId", "tutorId", "accept", "createdAt"],
   Tutor: ["id", "status", "personId", "createdAt"],
-  Tutee: ["id", "status", "termId", "personId", "createdAt"],
+  Tutee: ["id", "status", "intakeTermId", "personId", "createdAt"],
   TuteeRemovalRequest: [
     "id",
     "tuteeId",
@@ -150,11 +146,11 @@ const SAFE_SUMMARY_FIELDS: Readonly<Record<string, readonly string[]>> = {
   TimeSlot: ["id", "label", "dayOfWeek", "startMin", "endMin", "active"],
   Subject: ["id", "name", "levelId", "groupId", "active"],
   CourseGroup: ["id", "name", "rank"],
-  SubjectLevel: ["id", "name", "rank"],
+  SubjectLevel: ["id", "name", "rank", "active"],
   Room: ["id", "name", "restrictToAllowedSlots"],
   RoomAllowedSlot: ["roomId", "slotId"],
-  RoomUnavailability: ["id", "roomId", "date", "startMin", "endMin"],
-  SchoolCalendarDay: ["date", "schoolYear", "quarter", "isSchoolDay"],
+  RoomUnavailability: ["id", "roomId", "dayOfWeek", "startMin", "endMin"],
+  SchoolCalendarDay: ["date", "isSchoolDay", "timetableWeekday", "active"],
   TutorQualification: ["tutorId", "subjectId", "status"],
   QualificationGrant: ["tutorId", "sourceSubjectId", "subjectId", "grantedAt"],
   Announcement: ["id", "active", "pinned", "createdAt"],
@@ -1497,11 +1493,10 @@ export async function previewArchiveProvenance(
     loadSchoolHoursData(tx),
     tx.term.findMany({
       where: { active: true },
-      select: { id: true, schoolYear: true },
+      select: { id: true, startDate: true, endDate: true },
     }),
   ]);
   const activeTermIds = new Set(activeTerms.map((t) => t.id));
-  const activeSchoolYears = new Set(activeTerms.map((t) => t.schoolYear));
 
   const existingProvenanceRows = await tx.importedRecordProvenance.findMany({
     where: {
@@ -1653,8 +1648,8 @@ export async function previewArchiveProvenance(
           tx,
           candidate.entity,
           row,
+          activeTerms,
           activeTermIds,
-          activeSchoolYears,
           now,
         );
         if (activeRef) {
@@ -1992,12 +1987,18 @@ export async function previewArchiveProvenance(
   };
 }
 
+type ActiveTermWindow = {
+  id: string;
+  startDate: Date | null;
+  endDate: Date | null;
+};
+
 async function isActiveReferenceConfiguration(
   tx: TransactionDb,
   entity: ProvenanceRecordTable,
   row: Record<string, unknown>,
+  activeTerms: readonly ActiveTermWindow[],
   activeTermIds: ReadonlySet<string>,
-  activeSchoolYears: ReadonlySet<string>,
   now: Date,
 ): Promise<boolean> {
   if (row.active === true) return true;
@@ -2019,6 +2020,35 @@ async function isActiveReferenceConfiguration(
     });
     return used > 0;
   }
+  if (entity === "RoomAllowedSlot") {
+    const roomId = typeof row.roomId === "string" ? row.roomId : null;
+    const slotId = typeof row.slotId === "string" ? row.slotId : null;
+    if (!roomId || !slotId) return true;
+    const [room, slot] = await Promise.all([
+      tx.room.findUnique({
+        where: { id: roomId },
+        select: { id: true },
+      }),
+      tx.timeSlot.findUnique({
+        where: { id: slotId },
+        select: { active: true },
+      }),
+    ]);
+    if (!room || !slot || slot.active) return true;
+    if (!activeTermIds.size) return false;
+    const used = await tx.pairing.count({
+      where: {
+        termId: { in: [...activeTermIds] },
+        OR: [{ roomId }, { timeSlotId: slotId }],
+      },
+    });
+    return used > 0;
+  }
+  if (entity === "RoomUnavailability") {
+    // RoomUnavailability models recurring weekly room blackouts (dayOfWeek/startMin/endMin)
+    // with no active flag or date column; every blackout governs live recurring scheduling.
+    return true;
+  }
   if (entity === "Subject") {
     if (!activeTermIds.size) return false;
     const used = await tx.pairing.count({
@@ -2032,8 +2062,9 @@ async function isActiveReferenceConfiguration(
   if (entity === "CourseGroup") {
     const subjects = await tx.subject.findMany({
       where: { groupId: String(row.id) },
-      select: { name: true },
+      select: { name: true, active: true },
     });
+    if (subjects.some((s) => s.active)) return true;
     if (!subjects.length || !activeTermIds.size) return false;
     const used = await tx.pairing.count({
       where: {
@@ -2046,8 +2077,9 @@ async function isActiveReferenceConfiguration(
   if (entity === "SubjectLevel") {
     const subjects = await tx.subject.findMany({
       where: { levelId: String(row.id) },
-      select: { name: true },
+      select: { name: true, active: true },
     });
+    if (subjects.some((s) => s.active)) return true;
     if (!subjects.length || !activeTermIds.size) return false;
     const used = await tx.pairing.count({
       where: {
@@ -2057,20 +2089,36 @@ async function isActiveReferenceConfiguration(
     });
     return used > 0;
   }
-  if (entity === "RoomUnavailability") {
-    const dt =
-      typeof row.date === "string" || row.date instanceof Date
-        ? new Date(row.date)
-        : null;
-    return !!dt && Number.isFinite(dt.getTime()) && dt.getTime() >= now.getTime();
-  }
   if (entity === "SchoolCalendarDay") {
-    if (typeof row.schoolYear === "string" && activeSchoolYears.has(row.schoolYear))
+    if (
+      typeof row.date !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(row.date)
+    ) {
       return true;
-    if (typeof row.date === "string") {
-      const today = now.toISOString().slice(0, 10);
-      return row.date >= today;
     }
+    const parsed = new Date(`${row.date}T00:00:00Z`);
+    if (
+      !Number.isFinite(parsed.getTime()) ||
+      parsed.toISOString().slice(0, 10) !== row.date
+    ) {
+      return true;
+    }
+    const todayUtc = now.toISOString().slice(0, 10);
+    if (row.date >= todayUtc) return true;
+    const timeZone = await getProgramTimeZone(tx);
+    const programToday = programDateKey(now, timeZone);
+    if (row.date >= programToday) return true;
+    for (const term of activeTerms) {
+      if (!term.startDate) continue;
+      const startKey = term.startDate.toISOString().slice(0, 10);
+      const endKey = term.endDate
+        ? term.endDate.toISOString().slice(0, 10)
+        : null;
+      if (row.date >= startKey && (!endKey || row.date <= endKey)) {
+        return true;
+      }
+    }
+    return false;
   }
   return false;
 }
@@ -2231,7 +2279,11 @@ async function acquireSharedWriterFences(
   actorId: string,
 ) {
   const hasAttendance = candidates.some(
-    (c) => c.entity === "Session" || c.entity === "SessionTutee",
+    (c) =>
+      c.entity === "Session" ||
+      c.entity === "SessionTutee" ||
+      c.entity === "SessionFlag" ||
+      (c.entity === "ServiceHourAdjustment" && c.recordId.startsWith("flag:")),
   );
   const hasFinancial = candidates.some((c) => FINANCIAL_TABLES.has(c.entity));
 
@@ -2332,8 +2384,9 @@ async function acquireSharedWriterFences(
     await lockEntity(tx, `meeting-hours:${id}`);
   for (const id of [...applicationIds].sort())
     await lockApplicationReview(tx, id);
-  if (sessionIds.size) await lockImportedSessionSources(tx, sessionIds, []);
+  // Match correctAttendance and attendanceCheckpointAdapter: tutee:* strictly precedes session-flag:*.
   for (const id of [...tuteeIds].sort()) await lockEntity(tx, `tutee:${id}`);
+  if (sessionIds.size) await lockImportedSessionSources(tx, sessionIds, []);
   for (const id of [...tutorIds].sort())
     await lockEntity(tx, `membership:tutor:${id}`);
 }

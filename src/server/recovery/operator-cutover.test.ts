@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  acceptanceAccount,
   acceptanceAccountAllowed,
   assertIsolatedRehearsalIdentity,
 } from "./operator-cutover";
@@ -472,6 +473,146 @@ describe("live isolated acceptance restrictions", () => {
         role: "ADMIN",
         tutorAccessRevoked: true,
       }),
+    ).toBe(true);
+  });
+
+  it.each([
+    {
+      role: "TUTOR" as const,
+      user: {
+        id: "tutor-user",
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: false,
+        tutorStatus: "ACTIVE",
+        crewStatus: null,
+        tuteeMember: false,
+      },
+    },
+    {
+      role: "CREW" as const,
+      user: {
+        id: "crew-user",
+        role: "CREW",
+        tutorId: null,
+        tutorAccessRevoked: false,
+        tutorStatus: null,
+        crewStatus: "ACTIVE",
+        tuteeMember: false,
+      },
+    },
+    {
+      role: "STUDENT" as const,
+      user: {
+        id: "student-user",
+        role: "STUDENT",
+        tutorId: null,
+        tutorAccessRevoked: false,
+        tutorStatus: null,
+        crewStatus: null,
+        tuteeMember: true,
+      },
+    },
+  ])(
+    "treats returned $role accounts (SchoolDeparture.reason = null) as not departed and rejects active departures",
+    async ({ user }) => {
+      const load = async (
+        departure: {
+          userId: string;
+          reason: "GRADUATED" | "TRANSFERRED" | null;
+          observerRevoked: boolean;
+        } | null,
+      ) => {
+        const queries: { sql: string; values: unknown[] | undefined }[] = [];
+        const db: OperatorSql = {
+          async query(sql, values) {
+            queries.push({ sql, values });
+            // Mirror PostgreSQL evaluation of the SELECT's departurePresent expression.
+            let departurePresent: boolean;
+            if (sql.includes('(d."reason" IS NOT NULL) AS "departurePresent"')) {
+              departurePresent = departure?.reason != null;
+            } else if (
+              sql.includes('(d."userId" IS NOT NULL) AS "departurePresent"')
+            ) {
+              departurePresent = departure !== null;
+            } else {
+              throw new Error(
+                `Unexpected departurePresent predicate in SQL: ${sql}`,
+              );
+            }
+            return {
+              rows: [
+                {
+                  ...user,
+                  passwordHash: null,
+                  sessionVersion: 1,
+                  historyAccessRevision: 0,
+                  mergedIntoId: null,
+                  recoveryVoidedAt: null,
+                  suspendedAt: null,
+                  twoFactorEnabled: false,
+                  departurePresent,
+                  observerRevoked: departure?.observerRevoked ?? null,
+                },
+              ],
+            };
+          },
+          async close() {
+            throw new Error(
+              "acceptanceAccount must not close its caller-owned connection",
+            );
+          },
+        };
+        const account = await acceptanceAccount(db, user.id);
+        expect(queries).toHaveLength(1);
+        expect(queries[0]?.values).toEqual([user.id]);
+        expect(queries[0]?.sql).toContain(
+          '(d."reason" IS NOT NULL) AS "departurePresent"',
+        );
+        expect(queries[0]?.sql).not.toContain('d."userId" IS NOT NULL');
+        return account;
+      };
+
+      const noDepartureRow = await load(null);
+      expect(noDepartureRow?.departurePresent).toBe(false);
+      expect(acceptanceAccountAllowed(noDepartureRow)).toBe(true);
+
+      const returned = await load({
+        userId: user.id,
+        reason: null,
+        observerRevoked: false,
+      });
+      expect(returned?.departurePresent).toBe(false);
+      expect(acceptanceAccountAllowed(returned)).toBe(true);
+
+      for (const reason of ["GRADUATED", "TRANSFERRED"] as const) {
+        const departed = await load({
+          userId: user.id,
+          reason,
+          observerRevoked: false,
+        });
+        expect(departed?.departurePresent).toBe(true);
+        expect(acceptanceAccountAllowed(departed)).toBe(false);
+      }
+    },
+  );
+
+  it("keeps VIEWER observerRevoked independent of returned SchoolDeparture rows", () => {
+    const viewer = {
+      role: "VIEWER",
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      twoFactorEnabled: false,
+      departurePresent: false,
+      observerRevoked: false,
+    };
+    expect(acceptanceAccountAllowed(viewer)).toBe(true);
+    expect(
+      acceptanceAccountAllowed({ ...viewer, observerRevoked: true }),
+    ).toBe(false);
+    expect(
+      acceptanceAccountAllowed({ ...viewer, departurePresent: true }),
     ).toBe(true);
   });
 });

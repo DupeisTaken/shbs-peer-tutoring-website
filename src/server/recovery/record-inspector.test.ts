@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "../../../generated/prisma";
 import type { DomainDb } from "../transactions";
+import { RECORD_PRIMARY_KEYS } from "./record-catalog";
 import {
+  RECORD_FIELD_POLICIES,
   inspectRecords,
   inspectRecoveryEvidence,
   listRecordTables,
@@ -1027,4 +1030,375 @@ describe("safe recovery journal evidence", () => {
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(db.recoveryChange.findMany).not.toHaveBeenCalled();
   });
+});
+
+describe("field policy schema alignment", () => {
+  it("keeps every fieldPolicies model and field aligned with Prisma DMMF scalar/enum columns", async () => {
+    const modelsByName = new Map(
+      Prisma.dmmf.datamodel.models.map((model) => [model.name, model]),
+    );
+    const { client } = fixture();
+    const tables = await listRecordTables(client, operator);
+    const tablesByName = new Map(tables.map((table) => [table.name, table]));
+
+    for (const [modelName, policy] of Object.entries(RECORD_FIELD_POLICIES)) {
+      const model = modelsByName.get(modelName);
+      expect(
+        model,
+        `fieldPolicies model ${modelName} must exist in Prisma DMMF`,
+      ).toBeDefined();
+      const tokens = policy.split(" ");
+      expect(
+        tokens.every((token) => token.length > 0),
+        `${modelName} policy must not contain empty tokens`,
+      ).toBe(true);
+      expect(
+        new Set(tokens).size,
+        `${modelName} policy must not contain duplicate fields`,
+      ).toBe(tokens.length);
+
+      const fieldsByName = new Map(
+        model!.fields.map((field) => [field.name, field]),
+      );
+      for (const fieldName of tokens) {
+        const field = fieldsByName.get(fieldName);
+        expect(
+          field,
+          `${modelName}.${fieldName} must exist on the Prisma model`,
+        ).toBeDefined();
+        expect(
+          field?.kind,
+          `${modelName}.${fieldName} must be a scalar or enum field, not a relation`,
+        ).not.toBe("object");
+        expect(
+          field?.type,
+          `${modelName}.${fieldName} must not select raw Bytes`,
+        ).not.toBe("Bytes");
+        if (field?.type === "Json") {
+          expect(
+            modelName === "RecoveryChange" &&
+              (fieldName === "recordKey" || fieldName === "changedFields"),
+            `${modelName}.${fieldName} is an unreviewed Json column`,
+          ).toBe(true);
+        }
+      }
+
+      const keyFields = RECORD_PRIMARY_KEYS[modelName] ?? [];
+      expect(
+        keyFields.length,
+        `${modelName} must have primary keys in RECORD_PRIMARY_KEYS`,
+      ).toBeGreaterThan(0);
+      for (const keyField of keyFields) {
+        expect(
+          tokens,
+          `${modelName} policy must include primary key ${keyField}`,
+        ).toContain(keyField);
+      }
+
+      const table = tablesByName.get(modelName);
+      expect(table?.available, `${modelName} must be available`).toBe(true);
+      const tokenSet = new Set(tokens);
+      for (const field of table!.fields) {
+        if (tokenSet.has(field.name)) {
+          expect(
+            field.readable,
+            `${modelName}.${field.name} should be readable`,
+          ).toBe(true);
+        } else {
+          expect(
+            field.readable,
+            `${modelName}.${field.name} should not be readable`,
+          ).toBe(false);
+          expect(field.reason).toBe(
+            fieldsByName.get(field.name)?.kind === "object"
+              ? "relation"
+              : "restricted",
+          );
+        }
+      }
+    }
+  });
+
+  it.each([
+    {
+      model: "RoomUnavailability",
+      readable: ["id", "roomId", "dayOfWeek", "startMin", "endMin", "createdAt"],
+      restricted: ["reason"],
+    },
+    {
+      model: "SessionFlag",
+      readable: [
+        "id",
+        "sessionId",
+        "tutorId",
+        "expected",
+        "observed",
+        "state",
+        "createdAt",
+        "resolvedAt",
+        "resolvedById",
+        "resolvedByName",
+      ],
+      restricted: ["decisionNote"],
+    },
+    {
+      model: "Patrol",
+      readable: [
+        "id",
+        "crewUserId",
+        "termId",
+        "hours",
+        "creditAwardedAt",
+        "createdAt",
+        "updatedAt",
+      ],
+      restricted: ["submissionKey", "submissionPayloadHash", "note"],
+    },
+    {
+      model: "ServiceHourAdjustment",
+      readable: [
+        "id",
+        "tutorId",
+        "month",
+        "schoolYear",
+        "quarter",
+        "type",
+        "amount",
+        "createdAt",
+      ],
+      restricted: ["reason"],
+    },
+    {
+      model: "Session",
+      readable: [
+        "id",
+        "pairingId",
+        "tutorId",
+        "planningCohortId",
+        "date",
+        "tutorStatus",
+        "startMin",
+        "endMin",
+        "month",
+        "schoolYear",
+        "quarter",
+        "durationMin",
+        "shFactor",
+        "shCount",
+        "mergeGroupId",
+        "timeSlotId",
+        "actualRoomId",
+        "online",
+        "createdAt",
+        "updatedAt",
+      ],
+      restricted: [
+        "submissionKey",
+        "submissionPayloadHash",
+        "tutorAbsentReason",
+        "comments",
+        "ratingPreparedness",
+        "ratingParticipation",
+        "ratingUnderstanding",
+        "ratingBehavior",
+        "ratingProgress",
+      ],
+    },
+    {
+      model: "SchoolCalendarDay",
+      readable: [
+        "date",
+        "isSchoolDay",
+        "timetableWeekday",
+        "active",
+        "version",
+        "scheduleRevision",
+        "updatedAt",
+      ],
+      restricted: ["note"],
+    },
+    {
+      model: "ProgramCalendarDay",
+      readable: [
+        "date",
+        "endDate",
+        "schedulingEffect",
+        "active",
+        "version",
+        "updatedAt",
+      ],
+      restricted: ["reason"],
+    },
+    {
+      model: "AcademicProfile",
+      readable: [
+        "userId",
+        "status",
+        "gradeLevel",
+        "rawGrade",
+        "schoolYear",
+        "confirmedAt",
+        "reconfirmRequired",
+      ],
+      restricted: [],
+    },
+    {
+      model: "SchoolDeparture",
+      readable: [
+        "userId",
+        "reason",
+        "effectiveAt",
+        "confirmedAt",
+        "confirmedById",
+        "source",
+        "revision",
+        "observerRevoked",
+        "tutorDerived",
+      ],
+      restricted: [],
+    },
+    {
+      model: "Subject",
+      readable: [
+        "id",
+        "name",
+        "baseName",
+        "groupId",
+        "levelId",
+        "active",
+        "createdAt",
+      ],
+      restricted: [],
+    },
+    {
+      model: "Language",
+      readable: ["code", "label", "sortOrder", "builtIn", "enabled", "createdAt"],
+      restricted: [],
+    },
+    {
+      model: "NewsTranslation",
+      readable: ["id", "postId", "locale", "title", "body"],
+      restricted: [],
+    },
+    {
+      model: "NextRecruitmentPreparation",
+      readable: [
+        "sourceTermId",
+        "audience",
+        "sourceSchoolYear",
+        "sourceQuarter",
+        "destinationSchoolYear",
+        "destinationQuarter",
+        "semesterMode",
+        "modeRevision",
+        "opensAt",
+        "timeZone",
+        "version",
+        "createdById",
+        "updatedById",
+        "updatedByName",
+        "createdAt",
+        "updatedAt",
+      ],
+      restricted: [],
+    },
+    {
+      model: "CrewStatusRequest",
+      readable: [
+        "id",
+        "userId",
+        "kind",
+        "state",
+        "eligibleAt",
+        "decidedByName",
+        "decidedAt",
+        "createdAt",
+      ],
+      restricted: ["reason"],
+    },
+    {
+      model: "Tutee",
+      readable: [
+        "id",
+        "personId",
+        "englishName",
+        "gradeLevel",
+        "status",
+        "intakeTermId",
+        "firstChoiceId",
+        "secondChoiceId",
+      ],
+      restricted: [
+        "phone",
+        "preferredContact",
+        "notes",
+        "signedRulebook",
+        "signatureName",
+        "signedAt",
+      ],
+    },
+    {
+      model: "ApplicationSubjectIntent",
+      readable: [
+        "id",
+        "applicationId",
+        "subjectId",
+        "taken",
+        "hasApScore",
+        "selfStudied",
+      ],
+      restricted: ["grade", "apScore", "selfStudyNote"],
+    },
+    {
+      model: "ProgramSettings",
+      readable: [
+        "id",
+        "timeZone",
+        "captchaEnabled",
+        "offeredGrades",
+        "emailNotificationsEnabled",
+        "secondaryEmailBindingEnabled",
+      ],
+      restricted: ["signupFields", "nameFields", "notificationLocks"],
+    },
+    {
+      model: "HomeImage",
+      readable: ["id", "mimeType", "byteSize", "alt", "createdByName", "createdAt"],
+      restricted: ["data"],
+    },
+    {
+      model: "CustomPage",
+      readable: [
+        "id",
+        "slug",
+        "published",
+        "showInNav",
+        "navOrder",
+        "createdByName",
+        "createdAt",
+        "updatedAt",
+      ],
+      restricted: ["title"],
+    },
+  ])(
+    "exposes core non-private fields and restricts private fields on $model",
+    async ({ model, readable, restricted }) => {
+      const { client } = fixture();
+      const tables = await listRecordTables(client, operator);
+      const table = tables.find((candidate) => candidate.name === model);
+      expect(table?.available).toBe(true);
+      const byName = new Map(table!.fields.map((field) => [field.name, field]));
+      for (const name of readable) {
+        expect(byName.get(name), `${model}.${name}`).toMatchObject({
+          readable: true,
+        });
+      }
+      for (const name of restricted) {
+        expect(byName.get(name), `${model}.${name}`).toMatchObject({
+          readable: false,
+          reason: "restricted",
+        });
+      }
+    },
+  );
 });

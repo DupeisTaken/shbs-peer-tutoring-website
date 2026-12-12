@@ -5676,6 +5676,18 @@ export const adminRouter = createTRPCRouter({
           where: { primaryUserId: target.id },
           data: { primaryUserId: null },
         });
+        await tx.emailDelivery.updateMany({
+          where: {
+            userId: target.id,
+            status: "PENDING",
+            attemptStartedAt: null,
+          },
+          data: {
+            status: "SKIPPED",
+            completedAt: new Date(),
+            leaseUntil: null,
+          },
+        });
         await tx.user.delete({ where: { id: target.id } });
         await recordAudit(
           {

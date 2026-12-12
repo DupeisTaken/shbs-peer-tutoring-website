@@ -561,3 +561,28 @@ it("releases the old target's lease after a rejected deletion without attaching 
   expect(state.mutate).toHaveBeenCalledTimes(2);
   expect(state.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "second" }));
 });
+
+it("displays retained email deliveries under Retained rather than Removed", () => {
+  state.data = {
+    ...preview(),
+    removed: { emails: 1, academicProfiles: 1 },
+    retained: { messages: 2, deliveries: 3, sessionNotices: 0 },
+  };
+  mount();
+  open();
+  const retainedHeading = screen.getByRole("heading", {
+    name: messages.accountDeletion.retained,
+  });
+  const removedHeading = screen.getByRole("heading", {
+    name: messages.accountDeletion.removed,
+  });
+  const retainedSection = retainedHeading.closest("section")!;
+  const removedSection = removedHeading.closest("section")!;
+  expect(retainedSection.textContent).toContain(
+    messages.accountDeletion.counts.deliveries,
+  );
+  expect(retainedSection.textContent).toContain("3");
+  expect(removedSection.textContent).not.toContain(
+    messages.accountDeletion.counts.deliveries,
+  );
+});

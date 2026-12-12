@@ -3360,4 +3360,41 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
       { numRuns: PROP_RUNS.fast },
     );
   });
+
+  it("historicalImportError(SchoolCalendarDay): out-of-range ISO-shaped dates fail closed without throwing RangeError (#1095)", () => {
+    const invalidIsoDateArb = fc.oneof(
+      fc
+        .tuple(
+          fc.integer({ min: 1900, max: 2100 }),
+          fc.oneof(fc.constant(0), fc.integer({ min: 13, max: 99 })),
+          fc.integer({ min: 1, max: 28 }),
+        )
+        .map(
+          ([y, m, d]) =>
+            `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+        ),
+      fc
+        .tuple(
+          fc.integer({ min: 1900, max: 2100 }),
+          fc.integer({ min: 1, max: 12 }),
+          fc.oneof(fc.constant(0), fc.integer({ min: 32, max: 99 })),
+        )
+        .map(
+          ([y, m, d]) =>
+            `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+        ),
+    );
+
+    fc.assert(
+      fc.property(invalidIsoDateArb, (badDate) => {
+        const result = historicalImportError("SchoolCalendarDay", {
+          date: badDate,
+          active: false,
+        });
+        expect(typeof result).toBe("string");
+        expect(result!.length).toBeGreaterThan(0);
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
 });

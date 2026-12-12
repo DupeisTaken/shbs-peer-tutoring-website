@@ -127,7 +127,7 @@ const fieldPolicies: Record<string, string> = {
   CrewApplication:
     "id firstName lastName preferredName alternativeNames name email gradeLevel preferredContact status decidedByName decidedAt createdAt",
   CrewStatusRequest:
-    "id userId kind state eligibleAt createdAt resolvedAt resolvedById resolvedByName",
+    "id userId kind state eligibleAt decidedByName decidedAt createdAt",
   ApplicationIdentityOriginal: "applicationId submittedAt",
   ApplicationIdentityCorrection:
     "id applicationId revision actorId actorName approvalId appliedUpdatedAt createdAt",
@@ -137,7 +137,7 @@ const fieldPolicies: Record<string, string> = {
     "id title pinned active audienceRestricted createdById createdAt",
   AnnouncementAck: "announcementId userId ackedAt",
   StudentSurvey:
-    "id invalidatedAt invalidatedById invalidatedByName invalidityVersion email intakeTermId currentVersion submittedAt expiresAt confirmedAt publicSignupEmailConfirmedAt state tuteeId firstAssignedAt verificationDueAt editedAt resolvedAt lastLinkSentAt",
+    "id invalidatedAt invalidatedById invalidatedByName invalidityVersion email intakeTermId currentVersion submittedAt expiresAt confirmedAt publicSignupEmailConfirmedAt state tuteeId firstAssignedAt verificationDueAt priorityAt editedAt resolvedAt lastLinkSentAt",
   StudentSignupRevision:
     "id surveyId expectedVersion version actorUserId actorUserName createdAt",
   StudentSignupIntent:
@@ -151,7 +151,7 @@ const fieldPolicies: Record<string, string> = {
   LegacySignupDecline:
     "tuteeId termId resolvedAt resolvedById resolvedByName expectedUpdatedAt",
   StudentRequestReview:
-    "id surveyId legacyTuteeId legacyIntakeTermId kind requestedByUserId pairingId state createdAt resolvedAt resolvedByUserId",
+    "id surveyId legacyTuteeId legacyIntakeTermId kind requestedByUserId pairingId subjectId state createdAt resolvedAt resolvedByUserId reopenEligibleAt reopenedAt",
   StudentQuarterBlock:
     "id email intakeTermId surveyId legacyTuteeId userId createdAt",
   StudentProfileOwnership: "tuteeId userId revision",
@@ -173,72 +173,74 @@ const fieldPolicies: Record<string, string> = {
     "id tutorId tuteeId rawGrade academicallyGraduated schoolYear source originalConfirmedAt recordedAt",
   HistoricalAcademicCorrection:
     "id recordId revision rawGrade schoolYear actorId actorName approvalId method correctedAt",
-  User: "id personId studentId name firstName lastName preferredName legacyName alternativeNames profileVersion email username mergedIntoId recoveryVoidedAt role tuteeMember tutorAccessRevoked canTranslate crewStatus gradeLevel suspendedAt tutorId createdAt updatedAt",
-  Language: "code name nativeName enabled order createdAt updatedAt",
-  ProgramFeature: "key enabled updatedAt",
-  SubjectLevel: "id name order active createdAt updatedAt",
-  Term: "id name schoolYear quarter startDate endDate active scheduleConfirmed tutorSignupOpen tuteeSignupOpen signupOpeningStateSince signupFirstOpenedAt continuationSourceTermId continuationQuarterTransition createdAt updatedAt",
+  User: "id personId studentId name firstName lastName preferredName legacyName alternativeNames profileVersion email username mergedIntoId recoveryVoidedAt role tuteeMember tutorAccessRevoked canTranslate crewStatus gradeLevel suspendedAt tutorId createdAt",
+  Language: "code label sortOrder builtIn enabled createdAt",
+  ProgramFeature: "key enabled pendingEnabled revision updatedByName updatedAt",
+  SubjectLevel: "id name prefix rank apScored active createdAt",
+  Term: "id name schoolYear quarter startDate endDate active signupEnabled signupOpensAt signupClosesAt signupOpeningStateSince signupFirstOpenedAt continuationSourceTermId continuationQuarterTransition tutorSignupEnabled tutorSignupOpensAt tutorSignupClosesAt nextRecruitmentRevision createdAt",
   NextRecruitmentPreparation:
-    "sourceTermId audience targetTermId createdAt updatedAt",
+    "sourceTermId audience sourceSchoolYear sourceQuarter destinationSchoolYear destinationQuarter semesterMode modeRevision opensAt timeZone version createdById updatedById updatedByName createdAt updatedAt",
   ScheduledProgramRefresh:
     "id sourceTermId sourceSchoolYear sourceQuarter destinationSchoolYear destinationQuarter semesterMode executeAt timeZone state version attempts blockedReason completedAt createdAt updatedAt",
   Tutor:
-    "id personId username name englishName chineseName firstName lastName preferredName alternativeNames email grade gradeLevel classYear status canTutor createdAt updatedAt",
-  CourseGroup: "id name active order createdAt updatedAt",
-  Subject: "id name levelId courseGroupId active order createdAt updatedAt",
+    "id personId historyIdentityRevision username englishName firstName lastName preferredName legacyName nameFieldsConfirmed alternativeNames email status preferredAssignedBlocks workloadPreferenceVersion gradeLevel academicallyGraduated gradeSchoolYear gradeConfirmedAt createdAt updatedAt",
+  CourseGroup: "id name rank createdAt",
+  Subject: "id name baseName groupId levelId active createdAt",
   TutorSubjectWillingness: "tutorId subjectId willing updatedAt",
   Tutee:
-    "id name firstName lastName preferredName alternativeNames email grade gradeLevel classYear status subjectId termId createdAt updatedAt",
-  TimeSlot: "id termId dayOfWeek startMin endMin active createdAt updatedAt",
+    "id personId historyIdentityRevision englishName firstName lastName preferredName legacyName alternativeNames email gradeLevel academicallyGraduated status signupSource intakeTermId signupSubmittedAt firstChoiceId secondChoiceId createdAt updatedAt",
+  TimeSlot: "id label dayOfWeek startMin endMin active createdAt",
   TutorAvailability: "tutorId slotId",
   TuteeAvailability: "tuteeId slotId",
-  Room: "id name capacity active order programOrder restrictToAllowedSlots createdAt updatedAt",
+  Room: "id name programOrder patrolOrder restrictToAllowedSlots createdAt",
   RoomAllowedSlot: "roomId slotId createdAt",
-  RoomUnavailability: "id roomId date startMin endMin createdAt updatedAt",
+  RoomUnavailability: "id roomId dayOfWeek startMin endMin createdAt",
   Pairing:
-    "id tutorId tuteeId subjectId timeSlotId roomId termId groupId status active createdAt updatedAt roomVersion roomMode roomNeedsAssignment scheduleEffectiveFrom",
-  PairingGroup:
-    "id termId subjectId timeSlotId tutorId roomId createdAt updatedAt",
-  PairingTutee: "pairingId tuteeId createdAt",
+    "id tutorId termId subject dayOfWeek startMin endMin timeSlotId roomId groupId scheduleConfirmed scheduleEffectiveFrom roomVersion roomMode roomNeedsAssignment roomShortageKey createdAt",
+  PairingGroup: "id tutorId termId primaryPairingId createdAt updatedAt",
+  PairingTutee: "pairingId tuteeId",
   Session:
-    "id pairingId tutorId date status roomId actualRoomId timeSlotId durationMin shFactor shCount attendanceConfirmed createdAt updatedAt",
-  SessionTutee:
-    "sessionId tuteeId status ratingPreparedness ratingParticipation createdAt updatedAt",
-  TutorMeeting:
-    "id title date startMin endMin durationMin termId createdAt updatedAt",
-  MeetingAttendance:
-    "id meetingId tutorId status hours excusedAt createdAt updatedAt",
+    "id pairingId tutorId planningCohortId date tutorStatus startMin endMin month schoolYear quarter durationMin shFactor shCount mergeGroupId timeSlotId actualRoomId online createdAt updatedAt",
+  SessionTutee: "sessionId tuteeId status",
+  TutorMeeting: "id title date termId createdAt",
+  MeetingAttendance: "id meetingId tutorId status excusedAt",
   ServiceHourAdjustment:
-    "id tutorId amount hours termId createdById createdAt updatedAt",
-  Patrol: "id crewUserId date observedAt createdAt updatedAt",
-  PatrolCreditWindow:
-    "crewUserId windowStart patrolId creditAwardedAt createdAt",
-  PatrolObservation:
-    "id patrolId roomId sessionId headcount expected observed createdAt updatedAt",
+    "id tutorId month schoolYear quarter type amount createdAt",
+  Patrol: "id crewUserId termId hours creditAwardedAt createdAt updatedAt",
+  PatrolCreditWindow: "crewUserId windowStart patrolId",
+  PatrolObservation: "id patrolId roomId headcount observedAt",
   SessionFlag:
-    "id sessionId observationId patrolId status type resolvedAt resolvedById createdAt updatedAt",
+    "id sessionId tutorId expected observed state createdAt resolvedAt resolvedById resolvedByName",
   ApplicationSubjectIntent:
-    "id applicationId subjectId willing createdAt updatedAt",
-  InterviewAssignment: "applicationId tutorId createdAt",
-  InterviewVote: "applicationId tutorId vote createdAt updatedAt",
-  TutorQualification: "tutorId subjectId createdAt updatedAt",
+    "id applicationId subjectId taken hasApScore selfStudied",
+  InterviewAssignment: "applicationId tutorId isHead attended createdAt",
+  InterviewVote: "applicationId tutorId accept createdAt",
+  TutorQualification: "tutorId subjectId approvedById status createdAt",
   QualificationGrant: "tutorId sourceSubjectId subjectId grantedAt",
-  SchoolCalendarDay: "date schoolYear quarter isSchoolDay createdAt updatedAt",
-  ProgramCalendarDay: "date active createdAt updatedAt",
+  SchoolCalendarDay:
+    "date isSchoolDay timetableWeekday active version scheduleRevision updatedAt",
+  ProgramCalendarDay:
+    "date endDate schedulingEffect active version updatedAt",
   ProgramSettings:
-    "id timeZone requireLatinNames requireLatinLegalNames usePreferredNames showAlternateNames currentTermId createdAt updatedAt",
-  AcademicProfile: "userId gradeLevel classYear version updatedAt",
-  SchoolDeparture: "userId confirmedAt confirmedById createdAt updatedAt",
-  MessageOverride: "id locale key value status createdAt updatedAt",
-  HomeContent: "key locale value updatedAt",
-  NewsPost: "id title slug publishedAt active createdAt updatedAt",
-  NewsTranslation: "id newsPostId locale title body createdAt updatedAt",
-  HomeImage: "id url alt order active createdAt updatedAt",
-  LandingSection: "id key type order active createdAt updatedAt",
-  LandingSectionTranslation:
-    "id sectionId locale title body createdAt updatedAt",
-  CustomPage: "id slug title body published active createdAt updatedAt",
+    "id timeZone captchaEnabled captchaVersion nameFieldsVersion requireLatinNames requireLatinLegalNames usePreferredNames showAlternateNames offeredGrades emailNotificationsEnabled secondaryEmailBindingEnabled updatedAt",
+  AcademicProfile:
+    "userId status gradeLevel rawGrade schoolYear confirmedAt reconfirmRequired",
+  SchoolDeparture:
+    "userId reason effectiveAt confirmedAt confirmedById source revision observerRevoked tutorDerived",
+  MessageOverride: "id locale key value updatedByName updatedAt",
+  HomeContent: "key locale value updatedByName updatedAt",
+  NewsPost: "id status pinned publishedAt createdByName createdAt updatedAt",
+  NewsTranslation: "id postId locale title body",
+  HomeImage: "id mimeType byteSize alt createdByName createdAt",
+  LandingSection:
+    "id sortOrder published openByDefault mode slug createdByName createdAt updatedAt",
+  LandingSectionTranslation: "id sectionId locale title body",
+  CustomPage:
+    "id slug published showInNav navOrder createdByName createdAt updatedAt",
 };
+
+export const RECORD_FIELD_POLICIES: Readonly<Record<string, string>> =
+  fieldPolicies;
 
 const models = Prisma.dmmf.datamodel.models;
 // Prisma 7's runtime datamodel strips both primary-key flags and enum definitions.
