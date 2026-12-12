@@ -480,7 +480,9 @@ it.each(["en", "zh"])(
     render(view(true, locale));
     const note = "Checked the immutable room proposal.\n已核对原始记录。";
     fireEvent.change(
-      screen.getByRole("textbox", { name: copy.approvals.review.noteRequired }),
+      screen.getByRole("textbox", {
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
+      }),
       { target: { value: note } },
     );
     const requested = screen.getByRole("button", {
@@ -494,7 +496,7 @@ it.each(["en", "zh"])(
     expect(request.getAttribute("aria-expanded")).toBe("false");
     expect(
       screen.queryByRole("textbox", {
-        name: copy.approvals.review.noteRequired,
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
       }),
     ).toBeNull();
     expect(
@@ -504,7 +506,7 @@ it.each(["en", "zh"])(
     fireEvent.click(request);
     expect(
       screen.getByRole<HTMLTextAreaElement>("textbox", {
-        name: copy.approvals.review.noteRequired,
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
       }).value,
     ).toBe(note);
     expect(requested.getAttribute("aria-expanded")).toBe("false");
@@ -532,7 +534,9 @@ it.each(["en", "zh"])(
     );
     render(view(true, locale));
     fireEvent.change(
-      screen.getByRole("textbox", { name: copy.approvals.review.noteRequired }),
+      screen.getByRole("textbox", {
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
+      }),
       { target: { value: "Review retained during confirmation" } },
     );
     fireEvent.click(
@@ -554,7 +558,7 @@ it.each(["en", "zh"])(
     expect(request.disabled).toBe(false);
     expect(
       screen.getByRole<HTMLTextAreaElement>("textbox", {
-        name: copy.approvals.review.noteRequired,
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
       }).value,
     ).toBe("Review retained during confirmation");
   },
@@ -564,7 +568,9 @@ it("prevents request collapse during a pending decision and reopens with its dra
   queue([row()], true);
   const mounted = render(view(true));
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.approvals.review.noteRequired }),
+    screen.getByRole("textbox", {
+      name: `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    }),
     { target: { value: "Retained decision note" } },
   );
   mocks.decisionState = { isPending: true };
@@ -589,7 +595,7 @@ it("prevents request collapse during a pending decision and reopens with its dra
   expect(section.disabled).toBe(false);
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: en.approvals.review.noteRequired,
+      name: `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
     }).value,
   ).toBe("Retained decision note");
 });
@@ -722,12 +728,19 @@ it("requires a nonblank note and explains both proposal outcomes", () => {
   expect(mocks.decide).not.toHaveBeenCalled();
   expect(
     screen
-      .getByLabelText("Your decision note (required)")
+      .getByLabelText(
+        `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+      )
       .getAttribute("aria-invalid"),
   ).toBe("true");
-  fireEvent.change(screen.getByLabelText("Your decision note (required)"), {
-    target: { value: "   " },
-  });
+  fireEvent.change(
+    screen.getByLabelText(
+      `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    ),
+    {
+      target: { value: "   " },
+    },
+  );
   fireEvent.click(reject);
   expect(mocks.decide).not.toHaveBeenCalled();
   expect(screen.getByText(en.approvals.review.decisionHelp)).toBeTruthy();
@@ -1113,7 +1126,9 @@ it("requires the current reviewer's fresh password for legacy management role re
   );
   render(view(true));
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.approvals.review.noteRequired }),
+    screen.getByRole("textbox", {
+      name: `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    }),
     { target: { value: "Authority verified" } },
   );
   const approveBtn = screen.getByRole<HTMLButtonElement>("button", {
@@ -1189,9 +1204,14 @@ it("retains the emailSent === false receipt notice after the decided card unmoun
   mocks.decideResult = { emailSent: false };
   queue([row()], true);
   const rendered = render(view(true));
-  fireEvent.change(screen.getByLabelText(en.approvals.review.noteRequired), {
-    target: { value: "Approved room update" },
-  });
+  fireEvent.change(
+    screen.getByLabelText(
+      `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    ),
+    {
+      target: { value: "Approved room update" },
+    },
+  );
   const rejectButton = screen.getByRole("button", { name: en.approvals.reject });
   expect(rejectButton.className).toContain("btn-danger");
   fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
@@ -1247,7 +1267,7 @@ it.each([
     );
     render(view(true));
     fireEvent.change(
-      screen.getByLabelText(en.approvals.review.noteRequired),
+      screen.getByLabelText(en.approvals.review.noteRequired, { exact: false }),
       { target: { value: "Verified approval change" } },
     );
     fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
@@ -1274,9 +1294,12 @@ it("recovers from a failed post-decision cache refresh with a read-only Retry bu
   );
   queue([row()], true);
   render(view(true));
-  fireEvent.change(screen.getByLabelText(en.approvals.review.noteRequired), {
-    target: { value: "Approved room update" },
-  });
+  fireEvent.change(
+    screen.getByLabelText(en.approvals.review.noteRequired, { exact: false }),
+    {
+      target: { value: "Approved room update" },
+    },
+  );
   fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toContain(

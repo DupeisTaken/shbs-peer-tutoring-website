@@ -268,7 +268,7 @@ export function AccountEmails() {
                       )}
                       <button
                         type="button"
-                        className="btn-secondary min-h-11 text-xs lg:min-h-8"
+                        className="btn-danger min-h-11 text-xs lg:min-h-8"
                         disabled={busy || !password}
                         onClick={() => {
                           clear();

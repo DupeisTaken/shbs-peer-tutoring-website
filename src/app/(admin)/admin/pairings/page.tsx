@@ -1158,6 +1158,7 @@ export default function PairingsPage() {
                   title: a("retryAllocation"),
                   description: a("retryHelp"),
                   confirmLabel: a("retryAllocation"),
+                  confirmVariant: "primary",
                   details: (
                     <p>
                       {personName(p.tutor)} · {p.subject}

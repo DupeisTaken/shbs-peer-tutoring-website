@@ -1,5 +1,5 @@
-/** @vitest-environment jsdom */
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+// @vitest-environment jsdom
+import { QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -9,13 +9,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../../../messages/en.json";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
-import CrewReviewPage from "./page";
 
 const state = vi.hoisted(() => ({
   decideApp: vi.fn(),
@@ -25,11 +24,17 @@ const state = vi.hoisted(() => ({
   invalidateCrewRequests: vi.fn(),
   invalidateCrewIssuedCodes: vi.fn(),
   invalidateCrewSummary: vi.fn(),
+  invalidateAccounts: vi.fn(),
   invalidateRegistrationCodes: vi.fn(),
   invalidateNavQueueCounts: vi.fn(),
   invalidateActivitySummary: vi.fn(),
 }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => "/admin/crew-review",
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
@@ -39,6 +44,7 @@ vi.mock("~/trpc/react", () => ({
         crewRequests: { invalidate: state.invalidateCrewRequests },
         crewIssuedCodes: { invalidate: state.invalidateCrewIssuedCodes },
         crewSummary: { invalidate: state.invalidateCrewSummary },
+        accounts: { invalidate: state.invalidateAccounts },
         registrationCodes: { invalidate: state.invalidateRegistrationCodes },
         navQueueCounts: { invalidate: state.invalidateNavQueueCounts },
         activitySummary: { invalidate: state.invalidateActivitySummary },
@@ -47,68 +53,71 @@ vi.mock("~/trpc/react", () => ({
     admin: {
       crewApplications: {
         useQuery: () => ({
-          isSuccess: true,
-          isFetching: false,
-          error: null,
-          refetch: vi.fn(),
           data: [
             {
-              id: "crew-app-1",
-              name: "Jordan Crew",
-              email: "jordan@example.test",
-              gradeLevel: "G11",
-              reason: "Want to help patrol rooms",
-              status: "PENDING",
-              createdAt: new Date("2026-10-01T00:00:00Z"),
-              reviewedAt: null,
-              decisionNote: null,
+              id: "app-1",
+              name: "Casey Applicant",
+              email: "casey@example.test",
+              gradeLevel: 11,
+              message: "Excited to join Crew.",
+              createdAt: new Date("2026-09-10T00:00:00Z"),
             },
           ],
+          error: null,
+          isLoading: false,
+          isFetching: false,
+          isSuccess: true,
+          refetch: vi.fn(),
         }),
       },
       crewRequests: {
         useQuery: () => ({
-          isSuccess: true,
-          isFetching: false,
-          error: null,
-          refetch: vi.fn(),
           data: [
             {
-              id: "crew-req-1",
-              kind: "OPT_OUT",
-              reason: "Scheduling conflict",
+              id: "req-1",
+              kind: "REENTRY",
+              member: "Riley Member",
+              canonicalName: "Riley Member",
+              username: "riley",
+              reason: "Back on campus.",
               approvable: true,
-              eligibleAt: new Date("2026-09-01T00:00:00Z"),
-              createdAt: new Date("2026-09-01T00:00:00Z"),
-              user: { id: "u-crew", name: "Casey Crew", username: "casey" },
+              eligibleAt: null,
             },
           ],
+          error: null,
+          isLoading: false,
+          isFetching: false,
+          isSuccess: true,
+          refetch: vi.fn(),
         }),
       },
       crewIssuedCodes: {
         useQuery: () => ({
-          isSuccess: true,
-          isFetching: false,
-          error: null,
-          refetch: vi.fn(),
           data: [],
+          error: null,
+          isLoading: false,
+          isFetching: false,
+          isSuccess: true,
+          refetch: vi.fn(),
         }),
       },
       decideCrewApplication: {
         useMutation: () => ({
-          isPending: false,
           mutateAsync: state.decideApp,
+          isPending: false,
         }),
       },
       decideCrewRequest: {
         useMutation: () => ({
-          isPending: false,
           mutateAsync: state.decideReq,
+          isPending: false,
         }),
       },
     },
   },
 }));
+
+import CrewReviewPage from "./page";
 
 let perfNow = 1_000;
 const advanceDelay = () => {
@@ -122,12 +131,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   perfNow = 1_000;
   vi.spyOn(performance, "now").mockImplementation(() => perfNow);
-  HTMLDialogElement.prototype.showModal = function () {
-    this.setAttribute("open", "");
-  };
-  HTMLDialogElement.prototype.close = function () {
-    this.removeAttribute("open");
-  };
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.setAttribute("open", "");
+      },
+    },
+    close: {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.removeAttribute("open");
+      },
+    },
+  });
   state.decideApp.mockResolvedValue({ ok: true, code: "CREW5" });
   state.decideReq.mockResolvedValue({ ok: true });
   for (const spy of [
@@ -136,6 +153,7 @@ beforeEach(() => {
     state.invalidateCrewRequests,
     state.invalidateCrewIssuedCodes,
     state.invalidateCrewSummary,
+    state.invalidateAccounts,
     state.invalidateRegistrationCodes,
     state.invalidateNavQueueCounts,
     state.invalidateActivitySummary,
@@ -143,18 +161,19 @@ beforeEach(() => {
     spy.mockResolvedValue(undefined);
   }
 });
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
 });
 
-it("invalidates registrationCodes and activitySummary along with crew caches after deciding a crew application (#1117)", async () => {
-  render(
+function mount() {
+  return render(
     <QueryClientProvider client={createTestQueryClient()}>
       <NextIntlClientProvider
         locale="en"
-        messages={en}
         timeZone="Asia/Shanghai"
+        messages={en}
       >
         <ReadOnlyProvider value={false}>
           <CrewReviewPage />
@@ -162,6 +181,10 @@ it("invalidates registrationCodes and activitySummary along with crew caches aft
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
+}
+
+it("invalidates registrationCodes, accounts, and activitySummary along with crew caches after deciding a crew application (#1117)", async () => {
+  mount();
 
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.crew.accept }),
@@ -179,7 +202,57 @@ it("invalidates registrationCodes and activitySummary along with crew caches aft
   expect(state.invalidateCrewRequests).toHaveBeenCalledTimes(1);
   expect(state.invalidateCrewIssuedCodes).toHaveBeenCalledTimes(1);
   expect(state.invalidateCrewSummary).toHaveBeenCalledTimes(1);
+  expect(state.invalidateAccounts).toHaveBeenCalledTimes(1);
   expect(state.invalidateRegistrationCodes).toHaveBeenCalledTimes(1);
   expect(state.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
   expect(state.invalidateActivitySummary).toHaveBeenCalledTimes(1);
+});
+
+it("styles Reject/Deny with btn-danger and uses neutral primary modals for Accept/Approve (#1055)", () => {
+  mount();
+
+  const acceptBtn = screen.getByRole("button", { name: en.admin.crew.accept });
+  const rejectBtn = screen.getByRole("button", { name: en.admin.crew.reject });
+  const approveBtn = screen.getByRole("button", {
+    name: en.admin.crew.approve,
+  });
+  const denyBtn = screen.getByRole("button", { name: en.admin.crew.deny });
+
+  expect(rejectBtn.className).toContain("btn-danger");
+  expect(denyBtn.className).toContain("btn-danger");
+
+  // Accept opens a neutral review modal with a primary confirm button
+  fireEvent.click(acceptBtn);
+  const acceptDialog = screen.getByRole("dialog");
+  expect(acceptDialog.getAttribute("data-tone")).toBeNull();
+  expect(acceptDialog.className).not.toContain("warning-surface");
+  expect(
+    within(acceptDialog).getByRole("button", { name: en.admin.crew.accept })
+      .className,
+  ).toContain("btn-primary");
+  fireEvent.click(
+    within(acceptDialog).getByRole("button", { name: en.actionReview.cancel }),
+  );
+
+  // Approve opens a neutral review modal with a primary confirm button
+  fireEvent.click(approveBtn);
+  const approveDialog = screen.getByRole("dialog");
+  expect(approveDialog.getAttribute("data-tone")).toBeNull();
+  expect(approveDialog.className).not.toContain("warning-surface");
+  expect(
+    within(approveDialog).getByRole("button", { name: en.admin.crew.approve })
+      .className,
+  ).toContain("btn-primary");
+  fireEvent.click(
+    within(approveDialog).getByRole("button", { name: en.actionReview.cancel }),
+  );
+
+  // Reject keeps warning framing and btn-danger confirmation
+  fireEvent.click(rejectBtn);
+  const rejectDialog = screen.getByRole("dialog");
+  expect(rejectDialog.getAttribute("data-tone")).toBe("warning");
+  expect(
+    within(rejectDialog).getByRole("button", { name: en.admin.crew.reject })
+      .className,
+  ).toContain("btn-danger");
 });

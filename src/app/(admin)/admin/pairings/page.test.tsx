@@ -1260,3 +1260,28 @@ it("announces pairing editor save errors with role=alert (#1119)", async () => {
   const alert = await within(dialog).findByRole("alert");
   expect(alert.textContent).toContain("Room conflict");
 });
+
+it("opens Retry Room Allocation in a neutral modal with primary confirm button (#1055)", () => {
+  state.readOnly = false;
+  state.rows = [
+    {
+      id: "needs-room",
+      subject: "Biology",
+      room: null,
+      roomNeedsAssignment: true,
+      tutees: [],
+    },
+  ];
+  mount("en");
+  fireEvent.click(
+    screen.getByRole("button", { name: en.roomAllocation.retryAllocation }),
+  );
+  const dialog = screen.getByRole("dialog");
+  expect(dialog.getAttribute("data-tone")).toBeNull();
+  expect(dialog.className).not.toContain("warning-surface");
+  expect(
+    within(dialog).getByRole("button", {
+      name: en.roomAllocation.retryAllocation,
+    }).className,
+  ).toContain("btn-primary");
+});

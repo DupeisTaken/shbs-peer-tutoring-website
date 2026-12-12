@@ -8,8 +8,9 @@ import {
 } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { FieldRequirement } from "./field-requirement";
 import { Button } from "./ui/button";
-import { FormSection, InlineNotice, StatePanel } from "./ui/patterns";
+import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useDialogPending } from "./ui/modal";
 import { computeInFlightDeliveryBackoffMs } from "~/lib/idle-poll";
@@ -348,31 +349,37 @@ export function RequestEmailStatus({
             source.kind !== "survey" &&
             appeal.status === "PENDING" &&
             appeal.notice.requestVersion === data.requestVersion && (
-              <FormSection
-                title={t("decisionReason")}
-                busy={busy}
-                disabled={needsRead || !!status.error || staleDraft}
+              <fieldset
+                disabled={busy || needsRead || !!status.error || staleDraft}
+                aria-busy={busy}
+                className="min-w-0 space-y-3"
               >
-                <label
-                  className="sr-only"
-                  htmlFor={`appeal-decline-${appeal.id}`}
-                >
-                  {t("decisionReason")}
-                </label>
-                <textarea
-                  id={`appeal-decline-${appeal.id}`}
-                  className="input min-h-24 w-full"
-                  maxLength={1000}
-                  value={decisionDraft?.reason ?? ""}
-                  onChange={(event) =>
-                    setDecisionDraft((old) => ({
-                      appealId: old?.appealId ?? appeal.id,
-                      reviewVersion: old?.reviewVersion ?? appeal.reviewVersion,
-                      reason: event.target.value,
-                    }))
-                  }
-                />
+                <div className="space-y-1">
+                  <label
+                    className="label"
+                    htmlFor={`appeal-decline-${appeal.id}`}
+                  >
+                    {t("decisionReason")}
+                    <FieldRequirement state="required" />
+                  </label>
+                  <textarea
+                    id={`appeal-decline-${appeal.id}`}
+                    className="input min-h-24 w-full"
+                    required
+                    maxLength={1000}
+                    value={decisionDraft?.reason ?? ""}
+                    onChange={(event) =>
+                      setDecisionDraft((old) => ({
+                        appealId: old?.appealId ?? appeal.id,
+                        reviewVersion:
+                          old?.reviewVersion ?? appeal.reviewVersion,
+                        reason: event.target.value,
+                      }))
+                    }
+                  />
+                </div>
                 <Button
+                  variant="danger"
                   size="compact"
                   disabled={
                     busy ||
@@ -386,7 +393,7 @@ export function RequestEmailStatus({
                 >
                   {t("decline")}
                 </Button>
-              </FormSection>
+              </fieldset>
             )}
         </div>
       )}

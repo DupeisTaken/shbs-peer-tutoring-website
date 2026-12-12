@@ -1495,12 +1495,17 @@ function LocalizedBodyEditor({
   saveError: string | undefined;
 }) {
   const t = useTranslations();
+  const validationText = useTranslations("formValidation");
   const fieldId = useId();
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const [title, setTitle] = useState(row?.title ?? "");
   const [body, setBody] = useState(row?.body ?? "");
   const [preview, setPreview] = useState(false);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const dirty = title !== (row?.title ?? "") || body !== (row?.body ?? "");
+  const titleInvalid = attempted && !title.trim();
+  const titleErrorId = `${fieldId}-title-error`;
 
   const insertImage = (img: ImageInfo) => {
     const snippet = `![${img.alt ?? ""}](${img.url})`;
@@ -1515,19 +1520,40 @@ function LocalizedBodyEditor({
   };
 
   return (
-    <div className="space-y-2">
-      <label className="label" htmlFor={`${fieldId}-title`}>
-        {t("admin.landing.translation.titleLabel")}
-      </label>
-      <input
-        id={`${fieldId}-title`}
-        className="input w-full font-semibold"
-        value={title}
-        readOnly={readOnly}
-        disabled={saving}
-        onChange={(e) => setTitle(e.target.value)}
-        placeholder={t("admin.landing.translation.titlePlaceholder")}
-      />
+    <form
+      ref={formRef}
+      noValidate
+      className="space-y-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (readOnly || !dirty || saving) return;
+        if (!title.trim()) {
+          markAttempted();
+          return;
+        }
+        resetValidation();
+        onSave(locale, title.trim(), body);
+      }}
+    >
+      <div>
+        <label className="label" htmlFor={`${fieldId}-title`}>
+          {t("admin.landing.translation.titleLabel")}
+        </label>
+        <input
+          id={`${fieldId}-title`}
+          className="input w-full font-semibold"
+          aria-invalid={titleInvalid || undefined}
+          aria-describedby={titleInvalid ? titleErrorId : undefined}
+          value={title}
+          readOnly={readOnly}
+          disabled={saving}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder={t("admin.landing.translation.titlePlaceholder")}
+        />
+        <FieldError id={titleErrorId}>
+          {titleInvalid ? validationText("titleRequired") : null}
+        </FieldError>
+      </div>
       {preview ? (
         <div className="min-h-[6rem] rounded-md border border-slate-200 px-3 py-2 text-sm text-slate-700">
           {body.trim() ? (
@@ -1597,17 +1623,16 @@ function LocalizedBodyEditor({
               </span>
             )}
             <button
-              type="button"
+              type="submit"
               className="btn-primary btn-sm"
-              disabled={!dirty || !title.trim() || saving}
-              onClick={() => onSave(locale, title.trim(), body)}
+              disabled={!dirty || saving}
             >
               {t("common.save")}
             </button>
           </div>
         )}
       </div>
-    </div>
+    </form>
   );
 }
 
