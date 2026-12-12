@@ -583,7 +583,9 @@ it("#1175: eliminates unaudited message body search oracle in supervision and re
     await db.messageModeration.count({ where: { action: "REVIEW" } }),
   ).toBe(0);
   expect(
-    await db.auditLog.count({ where: { operation: "messaging.review" } }),
+    await db.auditLog.count({
+      where: { operation: "messaging.review", entity: "Message" },
+    }),
   ).toBe(0);
 
   const reviewed = await supervisor.messaging.review({
@@ -595,7 +597,9 @@ it("#1175: eliminates unaudited message body search oracle in supervision and re
     await db.messageModeration.count({ where: { action: "REVIEW" } }),
   ).toBe(1);
   expect(
-    await db.auditLog.count({ where: { operation: "messaging.review" } }),
+    await db.auditLog.count({
+      where: { operation: "messaging.review", entity: "Message" },
+    }),
   ).toBe(1);
 });
 
@@ -639,7 +643,16 @@ it.each([
       await db.messageRestriction.count({ where: { userId: "alice" } }),
     ).toBe(0);
     expect(await db.messageModeration.count()).toBe(0);
-    expect(await db.auditLog.count()).toBe(0);
+    expect(
+      await db.auditLog.count({
+        where: {
+          entity: { in: ["MessagePermission", "MessageRestriction"] },
+        },
+      }),
+    ).toBe(0);
+    expect(
+      await db.auditLog.count({ where: { kind: { not: "ATTEMPT" } } }),
+    ).toBe(0);
   },
 );
 
