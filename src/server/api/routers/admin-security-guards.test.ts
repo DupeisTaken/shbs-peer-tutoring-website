@@ -259,6 +259,25 @@ describe("admin router security guards (#1065, #1066, #1061)", () => {
         select: { id: true, canTranslate: true },
       }),
     );
+
+    // Self-modification (HEAD updating its own translator flag) takes account-profile
+    // before a single User FOR UPDATE lock (no FOR SHARE -> FOR UPDATE upgrade).
+    mocks.lockEntity.mockClear();
+    mocks.queryRaw.mockClear();
+    mocks.findUniqueUser.mockResolvedValue(
+      makeAccount({ id: HEAD_TARGET_ID, role: "HEAD" }),
+    );
+    await expect(
+      caller(HEAD_TARGET_ID, "HEAD").admin.setUserCanTranslate({
+        userId: HEAD_TARGET_ID,
+        canTranslate: false,
+      }),
+    ).resolves.toEqual({ id: HEAD_TARGET_ID, canTranslate: false });
+    expect(mocks.lockEntity).toHaveBeenCalledWith(
+      expect.anything(),
+      `account-profile:${HEAD_TARGET_ID}`,
+    );
+    expect(mocks.queryRaw).toHaveBeenCalledTimes(1);
   });
 
   it.each([

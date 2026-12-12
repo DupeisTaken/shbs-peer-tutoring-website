@@ -292,8 +292,11 @@ async function activeManagementActor(
   tx: TransactionDb,
   userId: string,
   headOnly = false,
+  skipLock = false,
 ) {
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+  if (!skipLock) {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+  }
   const actor = await tx.user.findUnique({ where: { id: userId } });
   if (
     !actor ||
@@ -6956,11 +6959,27 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
+        // Canonical two-phase lock order: username-namespace -> program:leadership ->
+        // account-profile:* -> sorted User row locks (FOR UPDATE target, FOR SHARE distinct actor).
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockEntity(tx, `account-profile:${input.userId}`);
+        for (const id of [
+          ...new Set([ctx.session.user.id, input.userId]),
+        ].sort()) {
+          if (id === input.userId) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+          } else {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+          }
+        }
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          true,
+        );
         await requireManagementPassword(actor, input.confirmPassword);
-        await lockAccountProfile(tx, input.userId);
         const target = await tx.user.findUniqueOrThrow({
           where: { id: input.userId },
           select: {
@@ -7211,12 +7230,26 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ userId: cuid, canTranslate: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
-        // Canonical lock order matching setUserRole/setMemberships/transferHead so a
-        // concurrent leadership transfer cannot race the HEAD guard below.
+        // Canonical two-phase lock order matching setUserRole/approval.decide so neither
+        // leadership transfers nor self-modification can race or deadlock on User rows.
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        const actor = await activeManagementActor(tx, ctx.session.user.id);
-        await lockAccountProfile(tx, input.userId);
+        await lockEntity(tx, `account-profile:${input.userId}`);
+        for (const id of [
+          ...new Set([ctx.session.user.id, input.userId]),
+        ].sort()) {
+          if (id === input.userId) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+          } else {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+          }
+        }
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          true,
+        );
         const target = await tx.user.findUniqueOrThrow({
           where: { id: input.userId },
           select: {
