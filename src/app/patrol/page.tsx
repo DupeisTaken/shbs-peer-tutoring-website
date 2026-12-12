@@ -14,6 +14,7 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 
 type Headcount = "ZERO" | "ONE" | "TWO" | "THREE" | "FOUR_PLUS";
 const BUCKETS: { value: Headcount; label: string }[] = [
@@ -417,7 +418,7 @@ export default function PatrolPage() {
                   )}
                 </div>
                 <p className="mt-2 text-4xl leading-none font-bold tracking-tight text-slate-900 tabular-nums">
-                  {config.data.myHours.toFixed(1)} <span>h</span>
+                  {formatSchoolHours(config.data.myHours)} <span>h</span>
                 </p>
                 <p className="mt-3 border-t border-slate-100 pt-2 text-sm leading-5 text-slate-600 tabular-nums">
                   {t("crew.patrol.patrolCount", {
@@ -673,7 +674,7 @@ export default function PatrolPage() {
                               })}
                             </p>
                             <span className="badge-slate tabular-nums">
-                              {p.hours.toFixed(1)} h
+                              {formatSchoolHours(p.hours)} h
                             </span>
                           </div>
                           <div className="flex flex-wrap gap-1.5">
