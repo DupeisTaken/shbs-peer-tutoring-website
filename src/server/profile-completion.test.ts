@@ -386,14 +386,26 @@ it("blocks recovery-voided accounts from profile completion reads and writes", a
     },
   });
 
+  // Direct service guards return null / FORBIDDEN even if a caller bypasses tRPC middleware.
+  expect(await getProfileCompletionStatus(db, "user-voided")).toBeNull();
+  await expect(
+    completeRequiredAccountProfile(db, "user-voided", {
+      expectedProfileVersion: 0,
+      username: "voideduser",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+  // Protected tRPC procedures also reject recovery-voided accounts at session verification.
   const api = caller("user-voided", "STUDENT", null);
-  expect(await api.account.profileCompletion()).toBeNull();
+  await expect(api.account.profileCompletion()).rejects.toMatchObject({
+    code: "UNAUTHORIZED",
+  });
   await expect(
     api.account.completeRequiredProfile({
       expectedProfileVersion: 0,
       username: "voideduser",
     }),
-  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
 
   const unchanged = await db.user.findUniqueOrThrow({
     where: { id: "user-voided" },

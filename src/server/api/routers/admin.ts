@@ -5550,7 +5550,7 @@ export const adminRouter = createTRPCRouter({
           false,
           true,
         );
-        const target = await tx.user.findUniqueOrThrow({
+        const target = await tx.user.findUnique({
           where: { id: input.userId },
           select: {
             id: true,
@@ -5558,6 +5558,7 @@ export const adminRouter = createTRPCRouter({
             recoveryVoidedAt: true,
           },
         });
+        if (!target) throw new TRPCError({ code: "NOT_FOUND" });
         if (target.mergedIntoId || target.recoveryVoidedAt)
           throw new TRPCError({
             code: "CONFLICT",
