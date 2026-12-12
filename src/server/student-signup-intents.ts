@@ -129,6 +129,30 @@ export async function stageStudentSignupIntent(
     // -> policy:tutee-policy -> course-catalogue -> student-signup-intent / student-survey.
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
+    const existingIntent = await tx.studentSignupIntent.findUnique({
+      where: { keyHash: hashKey(clientKey) },
+      select: { id: true },
+    });
+    let term: Awaited<ReturnType<typeof tx.term.findFirst>> = null;
+    if (!existingIntent) {
+      term = await tx.term.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: "desc" },
+      });
+      // Recover an accepted intent above first. A new draft must never be silently
+      // enrolled into a different quarter after a manual or scheduled refresh.
+      if (term && posted.expectedTermId && term.id !== posted.expectedTermId)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "SIGNUP_PERIOD_CHANGED",
+        });
+      if (!term || recruitmentStatus(recruitmentWindow(term, "tutee")) !== "open")
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "Tutee recruitment is currently closed. You can still preview the form.",
+        });
+    }
     let account = await emailOwner(tx, posted.email);
     if (account) {
       await lockAccountProfile(tx, account.id);
@@ -145,23 +169,23 @@ export async function stageStudentSignupIntent(
       true,
     );
     if (prior) return { prior, intent: null };
-    const term = await tx.term.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: "desc" },
-    });
-    // Recover an accepted intent above first. A new draft must never be silently
-    // enrolled into a different quarter after a manual or scheduled refresh.
-    if (term && posted.expectedTermId && term.id !== posted.expectedTermId)
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "SIGNUP_PERIOD_CHANGED",
+    if (!term) {
+      term = await tx.term.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: "desc" },
       });
-    if (!term || recruitmentStatus(recruitmentWindow(term, "tutee")) !== "open")
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message:
-          "Tutee recruitment is currently closed. You can still preview the form.",
-      });
+      if (term && posted.expectedTermId && term.id !== posted.expectedTermId)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "SIGNUP_PERIOD_CHANGED",
+        });
+      if (!term || recruitmentStatus(recruitmentWindow(term, "tutee")) !== "open")
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "Tutee recruitment is currently closed. You can still preview the form.",
+        });
+    }
     if (account) {
       await requireSchoolParticipation(tx, account.id);
       if (account.mergedIntoId || account.suspendedAt || account.recoveryVoidedAt)

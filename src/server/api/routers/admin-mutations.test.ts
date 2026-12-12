@@ -403,6 +403,8 @@ describe("admin mutations", () => {
 
     // Demoted (even mid-flight to COORDINATOR), suspended, merged, or recovery-voided actors
     // are rejected under lockUsernameNamespace + User FOR SHARE even after passing middleware.
+    // Use a dedicated fresh admin row per case so irreversible SQL triggers (mergedIntoId,
+    // recoveryVoidedAt) are never reverted.
     const targetUser = await db.user.create({
       data: {
         id: "merge-target-admin",
@@ -412,26 +414,33 @@ describe("admin mutations", () => {
         emailVerifiedAt: new Date(),
       },
     });
-    for (const mutation of [
-      { role: "COORDINATOR" as const },
-      { role: "VIEWER" as const },
-      { role: "ADMIN" as const, suspendedAt: new Date() },
-      { role: "ADMIN" as const, suspendedAt: null, mergedIntoId: targetUser.id },
-      {
-        role: "ADMIN" as const,
-        mergedIntoId: null,
-        recoveryVoidedAt: new Date(),
-      },
-    ]) {
-      await db.user.update({
-        where: { id: adminSession.user.id },
+    const revocationCases = [
+      { key: "coordinator", data: { role: "COORDINATOR" as const } },
+      { key: "viewer", data: { role: "VIEWER" as const } },
+      { key: "suspended", data: { suspendedAt: new Date() } },
+      { key: "merged", data: { mergedIntoId: targetUser.id } },
+      { key: "voided", data: { recoveryVoidedAt: new Date() } },
+    ] as const;
+    for (const revocation of revocationCases) {
+      const raceAdminId = `race-admin-${revocation.key}`;
+      const raceAdminEmail = `${raceAdminId}@example.test`;
+      await db.user.create({
         data: {
+          id: raceAdminId,
+          name: `Race Admin ${revocation.key}`,
+          email: raceAdminEmail,
           role: "ADMIN",
-          suspendedAt: null,
-          mergedIntoId: null,
-          recoveryVoidedAt: null,
+          emailVerifiedAt: new Date(),
         },
       });
+      const raceCaller = callerFor(
+        makeSession(
+          raceAdminId,
+          "ADMIN",
+          `Race Admin ${revocation.key}`,
+          raceAdminEmail,
+        ),
+      );
       // Hold lockUsernameNamespace while both mutations enter, then mutate the actor before releasing.
       let releaseBarrier!: () => void;
       let lockedBarrier!: () => void;
@@ -448,8 +457,8 @@ describe("admin mutations", () => {
             lockedBarrier();
             await barrierRelease;
             await tx.user.update({
-              where: { id: adminSession.user.id },
-              data: mutation,
+              where: { id: raceAdminId },
+              data: revocation.data,
             });
           },
           { timeout: 10_000 },
@@ -462,7 +471,7 @@ describe("admin mutations", () => {
           },
         );
       await barrierLocked;
-      const pendingUpsert = admin.admin
+      const pendingUpsert = raceCaller.admin
         .upsertPolicy({
           slug: "tutee-policy",
           locale: "en",
@@ -474,7 +483,7 @@ describe("admin mutations", () => {
           (value) => ({ status: "fulfilled" as const, value }),
           (reason: unknown) => ({ status: "rejected" as const, reason }),
         );
-      const pendingDelete = admin.admin
+      const pendingDelete = raceCaller.admin
         .deletePolicyLocale({
           slug: "tutee-policy",
           locale: "zh",
@@ -511,14 +520,10 @@ describe("admin mutations", () => {
       });
     }
 
-    // Restore actor and verify deletePolicyLocale records fresh actor name.
+    // Rename admin again and verify deletePolicyLocale records fresh actor name.
     await db.user.update({
       where: { id: adminSession.user.id },
       data: {
-        role: "ADMIN",
-        suspendedAt: null,
-        mergedIntoId: null,
-        recoveryVoidedAt: null,
         name: "Restored Admin",
       },
     });
