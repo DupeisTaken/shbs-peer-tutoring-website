@@ -1,7 +1,13 @@
 import { createTRPCReact } from "@trpc/react-query";
 import { TRPCError } from "@trpc/server";
 import * as fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
+
+vi.mock("~/server/auth", () => ({ auth: async () => null }));
+vi.mock("~/server/db", () => ({ db: {} }));
+
+import { appRouter, type AppRouter } from "~/server/api/root";
 import type { EmailLocale } from "~/lib/email-locale";
 import { notificationEvents } from "~/lib/notification-events";
 import {
@@ -18,7 +24,6 @@ import {
   trpcQueryKey,
   trpcRouterPredicate,
 } from "~/lib/trpc-query-key";
-import type { AppRouter } from "~/server/api/root";
 import {
   UsernameSnapshotConflict,
   isSerializationFailure,
@@ -2110,6 +2115,298 @@ describe("Cluster 10: Bounded outbox storage retention safety invariants", () =>
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 11: real tRPC router page-offset & array-bound schemas (#1131)", () => {
+  const MAX_INT4 = 2_147_483_647;
+  const CUID = "c000000000000000000004001";
+  const UUID = "11111111-1111-4111-8111-111111111111";
+  const NOW = new Date("2026-09-01T12:00:00.000Z");
+
+  const procedures = appRouter._def.procedures as unknown as Record<
+    string,
+    { _def: { inputs: readonly z.ZodTypeAny[] } }
+  >;
+
+  function procedureInputSchema(path: string): z.ZodTypeAny {
+    const schema = procedures[path]?._def.inputs[0];
+    if (!schema) throw new Error(`Missing Zod input schema for ${path}`);
+    return schema;
+  }
+
+  const makeCuids = (n: number) =>
+    Array.from({ length: n }, (_, i) => `c${String(i).padStart(24, "0")}`);
+
+  it("real paginated router schemas accept [0, 10_000] within INT4 OFFSET and reject out-of-range pages", () => {
+    const paginated = [
+      { path: "approval.list", pageSize: 25 },
+      { path: "translationReview.list", pageSize: 30 },
+      { path: "interviewManagement.options", pageSize: 20 },
+    ] as const;
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...paginated),
+        fc.integer({ min: 0, max: 10_000 }),
+        ({ path, pageSize }, page) => {
+          const parsed = procedureInputSchema(path).safeParse({ page });
+          expect(parsed.success).toBe(true);
+          const skip = page * pageSize;
+          expect(Number.isSafeInteger(skip)).toBe(true);
+          expect(skip).toBeGreaterThanOrEqual(0);
+          expect(skip).toBeLessThanOrEqual(MAX_INT4);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...paginated),
+        fc.oneof(
+          fc.integer({ min: -1_000_000, max: -1 }),
+          fc.integer({ min: 10_001, max: 2_147_483_647 }),
+        ),
+        ({ path }, outOfRangePage) => {
+          expect(
+            procedureInputSchema(path).safeParse({ page: outOfRangePage })
+              .success,
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("real bounded-array router schemas accept exact max-length inputs and reject every length above max", () => {
+    const specs: ReadonlyArray<{
+      path: string;
+      max: number;
+      build: (n: number) => unknown;
+    }> = [
+      {
+        path: "tutor.checkAttendanceWarnings",
+        max: 100,
+        build: (n) => ({ pairingId: CUID, date: NOW, tuteeIds: makeCuids(n) }),
+      },
+      {
+        path: "tutor.checkAttendanceWarnings",
+        max: 5,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tuteeIds: [CUID],
+          mergePairingIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "tutor.submitAttendance",
+        max: 100,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tutorStatus: "PRESENT",
+          tutees: makeCuids(n).map((tuteeId) => ({
+            tuteeId,
+            status: "PRESENT",
+          })),
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          comments: "Bounded check",
+        }),
+      },
+      {
+        path: "tutor.submitAttendance",
+        max: 5,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tutorStatus: "PRESENT",
+          tutees: [{ tuteeId: CUID, status: "PRESENT" }],
+          mergePairingIds: makeCuids(n),
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          comments: "Bounded check",
+        }),
+      },
+      {
+        path: "tutor.submitAttendance",
+        max: 20,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tutorStatus: "PRESENT",
+          tutees: [{ tuteeId: CUID, status: "PRESENT" }],
+          cards: Array.from({ length: n }, () => ({
+            tuteeId: CUID,
+            color: "RED",
+            reason: "Late",
+          })),
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          comments: "Bounded check",
+        }),
+      },
+      {
+        path: "tutor.setAvailability",
+        max: 200,
+        build: (n) => ({ slotIds: makeCuids(n) }),
+      },
+      {
+        path: "crew.submitPatrol",
+        max: 200,
+        build: (n) => ({
+          submissionKey: UUID,
+          observations: makeCuids(n).map((roomId) => ({
+            roomId,
+            headcount: "ONE",
+          })),
+        }),
+      },
+      {
+        path: "corrections.correctPatrol",
+        max: 200,
+        build: (n) => ({
+          id: CUID,
+          expectedUpdatedAt: NOW,
+          reason: "Bounded patrol check",
+          note: null,
+          observations: makeCuids(n).map((id) => ({
+            id,
+            headcount: "ONE",
+            observedAt: NOW,
+            roomId: CUID,
+          })),
+        }),
+      },
+      {
+        path: "home.reorderSections",
+        max: 200,
+        build: (n) => ({ ids: makeCuids(n) }),
+      },
+      {
+        path: "home.reorderPages",
+        max: 200,
+        build: (n) => ({ ids: makeCuids(n) }),
+      },
+      {
+        path: "i18n.reorderLanguages",
+        max: 50,
+        build: (n) => ({
+          codes: Array.from({ length: n }, (_, i) => `l${i}`),
+        }),
+      },
+      {
+        path: "localization.strings",
+        max: 20,
+        build: (n) => ({
+          locale: "zh",
+          refLocales: Array.from({ length: n }, (_, i) => `l${i}`),
+        }),
+      },
+      {
+        path: "admin.reorderCatalogue",
+        max: 500,
+        build: (n) => ({ kind: "levels", ids: makeCuids(n) }),
+      },
+      {
+        path: "admin.createPairing",
+        max: 100,
+        build: (n) => ({
+          tutorId: CUID,
+          timeSlotId: CUID,
+          subject: "Math",
+          tuteeIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "admin.updatePairing",
+        max: 100,
+        build: (n) => ({
+          id: CUID,
+          tutorId: CUID,
+          timeSlotId: CUID,
+          subject: "Math",
+          tuteeIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "admin.updateTutee",
+        max: 200,
+        build: (n) => ({
+          id: CUID,
+          expectedUpdatedAt: NOW,
+          englishName: "Student",
+          status: "ACTIVE",
+          slotIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "admin.assignSignup",
+        max: 50,
+        build: (n) => ({
+          tuteeId: CUID,
+          expectedUpdatedAt: NOW,
+          assignments: makeCuids(n).map((tutorId) => ({
+            subject: "Math",
+            tutorId,
+          })),
+        }),
+      },
+      {
+        path: "admin.batchUpdateSubjects",
+        max: 500,
+        build: (n) => ({ ids: makeCuids(n), active: true }),
+      },
+      {
+        path: "admin.recordMeetingAttendance",
+        max: 500,
+        build: (n) => ({
+          meetingId: CUID,
+          entries: makeCuids(n).map((tutorId) => ({
+            tutorId,
+            status: "PRESENT",
+          })),
+        }),
+      },
+      {
+        path: "admin.setPatrolOrder",
+        max: 500,
+        build: (n) => ({ roomIds: makeCuids(n) }),
+      },
+    ];
+
+    for (const spec of specs) {
+      const schema = procedureInputSchema(spec.path);
+      expect(
+        schema.safeParse(spec.build(spec.max)).success,
+        `${spec.path} should accept exact max (${spec.max})`,
+      ).toBe(true);
+    }
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...specs),
+        fc.integer({ min: 1, max: 25 }),
+        (spec, excess) => {
+          const schema = procedureInputSchema(spec.path);
+          expect(schema.safeParse(spec.build(spec.max + excess)).success).toBe(
+            false,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

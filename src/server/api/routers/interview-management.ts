@@ -84,7 +84,7 @@ export const interviewManagementRouter = createTRPCRouter({
     .input(
       z
         .object({
-          page: z.number().int().min(0).default(0),
+          page: z.number().int().min(0).max(10_000).default(0),
           search: z.string().trim().max(100).default(""),
           completion: z.enum(["OPEN", "COMPLETED", "ALL"]).default("OPEN"),
           status: z

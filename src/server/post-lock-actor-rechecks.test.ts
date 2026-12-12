@@ -1045,7 +1045,7 @@ describe("Issue #1172 & #1174: canonical two-phase lock order, retired/voided se
           callerFor(actorId).admin.setCrewStatus({ userId: targetId, status }),
         ).rejects.toMatchObject({
           code: "CONFLICT",
-          message: "Cannot modify a retired or recovery-voided account.",
+          message: "Retired or voided accounts cannot be modified.",
         });
         expect(state.locks).toEqual(expectedLocks);
       }

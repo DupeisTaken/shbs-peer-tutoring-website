@@ -488,7 +488,7 @@ export const tutorRouter = createTRPCRouter({
         date: z.coerce.date(),
         startMin: z.number().int().min(0).max(1439).optional(),
         endMin: z.number().int().min(1).max(1440).optional(),
-        tuteeIds: z.array(z.string().min(1)).min(1),
+        tuteeIds: z.array(z.string().min(1)).min(1).max(100),
         actualRoomId: roomReference.nullable().optional(),
         online: z.boolean().optional(),
       }),
@@ -665,7 +665,8 @@ export const tutorRouter = createTRPCRouter({
                 absenceReason: z.string().trim().max(500).optional(),
               }),
             )
-            .min(1),
+            .min(1)
+            .max(100),
           // Optional overrides; default to the pairing's scheduled time.
           startMin: z.number().int().min(0).max(1439).optional(),
           endMin: z.number().int().min(1).max(1440).optional(),
@@ -1439,7 +1440,7 @@ export const tutorRouter = createTRPCRouter({
 
   /** Replace the signed-in tutor's availability with the given set of slot ids. */
   setAvailability: activeTutorProcedure
-    .input(z.object({ slotIds: z.array(z.string().min(1)) }))
+    .input(z.object({ slotIds: z.array(z.string().min(1)).max(200) }))
     .mutation(async ({ ctx, input }) => {
       const slotIds = [...new Set(input.slotIds)];
       return inTransaction(ctx.db, async (tx) => {
@@ -1461,6 +1462,7 @@ export const tutorRouter = createTRPCRouter({
           account.tutorId !== ctx.session.tutorId ||
           account.suspendedAt ||
           account.mergedIntoId ||
+          account.recoveryVoidedAt ||
           account.tutorAccessRevoked ||
           account.role === "VIEWER" ||
           tutor?.status !== "ACTIVE"
@@ -2222,6 +2224,7 @@ export const tutorRouter = createTRPCRouter({
             tutorId: true,
             suspendedAt: true,
             mergedIntoId: true,
+            recoveryVoidedAt: true,
             tutorAccessRevoked: true,
           },
         });
@@ -2231,6 +2234,7 @@ export const tutorRouter = createTRPCRouter({
           !isInterviewChairRole(currentChair?.role) ||
           currentChair.suspendedAt ||
           currentChair.mergedIntoId ||
+          currentChair.recoveryVoidedAt ||
           currentChair.tutorAccessRevoked ||
           !(await tx.tutor.count({
             where: { id: chairTutorId, status: "ACTIVE" },
@@ -2362,6 +2366,7 @@ export const tutorRouter = createTRPCRouter({
                 tutorAccessRevoked: false,
                 suspendedAt: null,
                 mergedIntoId: null,
+                recoveryVoidedAt: null,
               },
             }));
           const codes = tutorId

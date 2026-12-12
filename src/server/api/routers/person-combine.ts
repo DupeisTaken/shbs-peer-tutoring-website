@@ -71,6 +71,7 @@ export const personCombineRouter = createTRPCRouter({
             personId: true,
             role: true,
             mergedIntoId: true,
+            recoveryVoidedAt: true,
           },
           orderBy: { id: "asc" },
           take: 50,
@@ -90,8 +91,17 @@ export const personCombineRouter = createTRPCRouter({
             email: true,
             personId: true,
             status: true,
-            user: { select: { id: true } },
-            retainedOwner: { select: { userId: true } },
+            user: {
+              select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+            },
+            retainedOwner: {
+              select: {
+                userId: true,
+                user: {
+                  select: { mergedIntoId: true, recoveryVoidedAt: true },
+                },
+              },
+            },
           },
           orderBy: { id: "asc" },
           take: 50,
@@ -110,7 +120,9 @@ export const personCombineRouter = createTRPCRouter({
             email: true,
             personId: true,
             status: true,
-            user: { select: { id: true } },
+            user: {
+              select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+            },
           },
           orderBy: { id: "asc" },
           take: 50,
@@ -118,16 +130,33 @@ export const personCombineRouter = createTRPCRouter({
       ]);
       const owners = await ctx.db.studentProfileOwnership.findMany({
         where: { tuteeId: { in: tutees.map((r) => r.id) } },
-        select: { tuteeId: true },
+        select: { tuteeId: true, userId: true },
       });
+      const liveOwnerIds = owners.length
+        ? new Set(
+            (
+              await ctx.db.user.findMany({
+                where: {
+                  id: { in: [...new Set(owners.map((o) => o.userId))] },
+                  mergedIntoId: null,
+                  recoveryVoidedAt: null,
+                },
+                select: { id: true },
+              })
+            ).map((u) => u.id),
+          )
+        : new Set<string>();
+      const isLiveLogin = (
+        u: { mergedIntoId: string | null; recoveryVoidedAt: Date | null } | null | undefined,
+      ) => Boolean(u && !u.mergedIntoId && !u.recoveryVoidedAt);
       return [
         ...users.map((r) => ({
           ref: { kind: "USER" as const, id: r.id },
           name: r.name ?? r.username ?? r.email,
           email: r.email,
           personId: r.personId,
-          status: r.mergedIntoId ? "RETIRED" : r.role,
-          hasLogin: !r.mergedIntoId,
+          status: r.mergedIntoId || r.recoveryVoidedAt ? "RETIRED" : r.role,
+          hasLogin: !r.mergedIntoId && !r.recoveryVoidedAt,
         })),
         ...tutors.map((r) => ({
           ref: { kind: "TUTOR" as const, id: r.id },
@@ -135,7 +164,7 @@ export const personCombineRouter = createTRPCRouter({
           email: r.email,
           personId: r.personId,
           status: r.status,
-          hasLogin: !!r.user || !!r.retainedOwner,
+          hasLogin: isLiveLogin(r.user) || isLiveLogin(r.retainedOwner?.user),
         })),
         ...tutees.map((r) => ({
           ref: { kind: "TUTEE" as const, id: r.id },
@@ -143,7 +172,9 @@ export const personCombineRouter = createTRPCRouter({
           email: r.email,
           personId: r.personId,
           status: r.status,
-          hasLogin: !!r.user || owners.some((o) => o.tuteeId === r.id),
+          hasLogin:
+            isLiveLogin(r.user) ||
+            owners.some((o) => o.tuteeId === r.id && liveOwnerIds.has(o.userId)),
         })),
       ];
     }),
