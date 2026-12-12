@@ -2371,7 +2371,9 @@
           "title": "새 게시물",
           "titlePlaceholder": "게시물 제목",
           "bodyPlaceholder": "소식을 작성하세요… Markdown 지원.",
-          "create": "초안 만들기"
+          "create": "초안 만들기",
+          "titleLabel": "게시물 제목",
+          "bodyLabel": "게시물 내용 (Markdown)"
         },
         "empty": "게시물이 없습니다.",
         "untitled": "제목 없음",
@@ -2399,7 +2401,9 @@
           "altPlaceholder": "설명(대체 텍스트), 선택 사항",
           "button": "업로드",
           "uploading": "업로드 중…",
-          "hint": "PNG, JPEG, WebP 또는 GIF, 최대 2 MB."
+          "hint": "PNG, JPEG, WebP 또는 GIF, 최대 2 MB.",
+          "fileLabel": "이미지 파일",
+          "altLabel": "설명(대체 텍스트)"
         },
         "empty": "업로드된 이미지가 없습니다.",
         "copyUrl": "URL 복사",
@@ -2428,7 +2432,9 @@
           "title": "새 섹션",
           "titlePlaceholder": "섹션 제목 (예: 튜터를 위한 안내)",
           "bodyPlaceholder": "섹션을 작성하세요… Markdown 지원.",
-          "create": "섹션 추가"
+          "create": "섹션 추가",
+          "titleLabel": "섹션 제목",
+          "bodyLabel": "섹션 내용 (Markdown)"
         },
         "empty": "섹션이 없습니다.",
         "untitled": "제목 없음",
@@ -2515,7 +2521,8 @@
           "href": "링크 (URL 또는 /경로)",
           "primary": "기본",
           "secondary": "보조",
-          "add": "버튼 추가"
+          "add": "버튼 추가",
+          "style": "스타일"
         },
         "presets": {
           "cta": "행동 유도",
@@ -2526,14 +2533,17 @@
           "columnLabel": "{n}번째 단",
           "removeColumn": "단 제거",
           "addColumn": "단 추가",
-          "addBlock": "단에 추가…"
-        }
+          "addBlock": "단에 추가…",
+          "addBlockLabel": "단에 추가"
+        },
+        "addBlockLabel": "블록 추가"
       },
       "pages": {
         "new": {
           "title": "새 페이지",
           "placeholder": "페이지 제목 (예: 소개)",
-          "create": "페이지 만들기"
+          "create": "페이지 만들기",
+          "titleLabel": "페이지 제목"
         },
         "empty": "페이지가 없습니다.",
         "untitled": "제목 없음",
@@ -2744,7 +2754,7 @@
         "EXCUSED_ABSENT": "공결",
         "UNEXCUSED_ABSENT": "무단결석"
       },
-      "reasonRequired": "사유 (필수)",
+      "reasonRequired": "사유",
       "ratings": "자기 평가",
       "rating": {
         "ratingPreparedness": "준비도",
@@ -9305,5 +9315,11 @@
     "invalidTimeRange": "종료 시간은 시작 시간보다 늦어야 합니다.",
     "selectDate": "날짜를 선택해 주세요.",
     "enterId": "기록 ID를 입력해 주세요."
+  },
+  "disciplineIndicators": {
+    "standingSummary": "징계 현황: 레드 {red}, 옐로 {yellow} ({total}칸 중 {filled}칸)",
+    "redCard": "레드카드",
+    "yellowCard": "옐로카드",
+    "cardCounts": "레드 {red}, 옐로 {yellow}"
   }
 }

@@ -13,7 +13,7 @@ This GitHub training copy includes role-specific instructions. Signing in and cu
 - [Set subject willingness and request qualifications](#set-subject-willingness-and-request-qualifications)
 - [Read your pairing and choose a weekly time](#read-your-pairing-and-choose-a-weekly-time)
 - [Combine, repair or split recurring pairings](#combine-repair-or-split-recurring-pairings)
-- [Record attendance for an ended tutoring session](#record-attendance-for-an-ended-tutoring-session)
+- [Record attendance for a tutoring session](#record-attendance-for-a-tutoring-session)
 - [Reschedule a session or add an extra lesson](#reschedule-a-session-or-add-an-extra-lesson)
 - [Request cancellation of an agreed extra lesson](#request-cancellation-of-an-agreed-extra-lesson)
 - [Vote on an interview or complete chair duties](#vote-on-an-interview-or-complete-chair-duties)
@@ -185,33 +185,33 @@ A–Chemistry and B–Chemistry can combine; mixing Chemistry and Mathematics fo
 
 - **Save rejects coverage, time or room** Use Back to correct the selection. A fixed-room or overlapping independent-block conflict cannot be silently overridden. If saved groups changed, Reload saved groups explicitly replaces the draft after a successful read; a saved-result Retry only refreshes.
 
-## Record attendance for an ended tutoring session
+## Record attendance for a tutoring session
 
-Open the exact dated lesson and record what actually happened once.
+Open the exact dated lesson on or after its planned date and record what actually happened once.
 
 Open: `/dashboard#sessions`
 
 ### Before you start
 
-- You are active, have current tutor-policy acceptance and the lesson has ended without a saved attendance entry.
+- You are active, have current tutor-policy acceptance, and it is at least 00:00 on the lesson's planned date in the program time zone with no saved attendance entry yet.
 
 ### Walkthrough
 
-1. **Choose the ended lesson** In Schedule → Needs attendance open Record attendance on the exact lesson. Check its captured subjects and tutees, including separately rescheduled participants. Do not use another lesson to record missing history.
+1. **Choose the session** In Schedule, open Record attendance on the exact lesson. Attendance opens at 00:00 on the planned session date in the program time zone and remains available under Needs Attendance after the lesson ends. Submissions before the planned date, or for unscheduled, cancelled, paused or suppressed sessions, are blocked. Check the captured subjects and tutees, including separately rescheduled participants, and do not use another lesson to record missing history.
 
-   Look for: Ended lesson marked Needs attendance
+   Look for: Scheduled session ready for Record attendance
 
-2. **Record actual time and location** Confirm actual start/end and room or Online; planned lessons use 45 minutes but attendance records the duration that actually occurred. Read any room-conflict warning; a truthful historical report does not reserve a future conflicting room.
+2. **Record actual time and location** Confirm actual start/end and room or Online; planned lessons use 45 minutes but attendance records the duration that actually occurred. Manually edited actual times outside typical daytime hours (06:00–22:00) require confirmation before saving. Multiple sessions may share a room in attendance reports, and a truthful historical report does not reserve a future room.
 
    Look for: Actual times, location and attendance rows
 
 3. **Complete every attendance row** Record your attendance and every student's actual attendance. Supply required absence/excuse reasons, comments, session ratings and reasons for requested disciplinary cards. Combined lessons count distinct students once and retain captured subjects.
 
-4. **Submit and check the receipt** Submit once and read the saved receipt. The accepted entry is locked; Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.
+4. **Review warnings, submit and check the receipt** Before saving, the form checks for manually edited times outside 06:00–22:00 and server review warnings (overlapping saved attendance on the same date, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift). When any apply, Confirm Attendance Submission opens with Edit and Submit. Confirming a submission with server review warnings for a session of at least 5 minutes holds its service hours at 0, creates a pending Attendance Flag on /admin/session-flags, and notifies both you and management (odd-hour-only edits prompt without holding hours; sessions under 5 minutes do not trigger review warnings); if management dismisses the flag as valid, the computed hours are restored. Submit once and read the saved receipt. The accepted entry is locked; Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.
 
 ### What happens next
 
-One attendance record and its calculated consequences are saved for the exact lesson.
+One attendance record and its calculated consequences (or pending review hold) are saved for the exact lesson.
 
 ### How it works
 
@@ -223,7 +223,7 @@ An identical retry does not award another credit; changed answers after saving r
 
 ## Reschedule a session or add an extra lesson
 
-Review exact participants, time and room before sending an agreement proposal.
+Review exact participants, time and suggested room before sending an agreement proposal.
 
 Open: `/dashboard#sessions`
 
@@ -237,11 +237,11 @@ Open: `/dashboard#sessions`
 
    Look for: Session action menu and dated event
 
-2. **Choose scope, time and mode** Keep Include all tutees in this session checked, or uncheck it and choose one person. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration.
+2. **Choose scope, time and mode** Keep Include all tutees in this session checked, or uncheck it and choose one person. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration. If the proposed time is outside typical daytime hours (06:00–22:00), confirm the odd-time checkbox before sending.
 
    Look for: Proposal editor with included tutees, date/time and In person or Online
 
-3. **Review availability and room** Choose Review and read the assigned room before sending. Review reserves nothing; if that room becomes unavailable, edit and review again. The system does not silently change the reviewed room or switch to Online.
+3. **Review availability and suggested room** Choose Review Proposal and inspect the suggested room before sending. Review creates no reservation. Physical room assignments on dated proposals are suggested and non-binding: if the suggested room is occupied or no classroom is free at that time, submission and agreement are not blocked—you can still proceed and use another available classroom or space outside of classrooms. Online remains an explicit choice and is never selected silently; tutor or tutee time conflicts still block submission.
 
 4. **Send and follow agreement** Send the reviewed proposal and inspect essential-email delivery and each response. Use this suggestion can formalize an exact current tutee suggestion. For one tutee, accept their alternative or reject with one final proposal. If a group shows Separate rescheduling requested, choose Start individual requests and review/confirm the affected participants; then follow each individual request. The group timer stops while separate rescheduling is requested, and the weekly pairing group remains intact.
 

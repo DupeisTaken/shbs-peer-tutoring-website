@@ -4,7 +4,7 @@ import { z } from "zod";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { lockAccountProfile } from "./account-profile";
 import { lockUsernameNamespace } from "./auth/username";
-import { verifyPasswordConfirmation } from "./auth/password-confirmation";
+import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { recordAudit } from "./audit/log";
 import { schedulingNoticeRetentionMessage } from "./session-planning/deletion-guards";
 
@@ -267,11 +267,11 @@ export async function deleteAccount(
         message: "Only a current active Admin or Head can delete accounts.",
       });
     if (
-      !verifyPasswordConfirmation(
+      !(await verifyPasswordConfirmationAsync(
         actorId,
         input.confirmPassword,
         actor.passwordHash,
-      )
+      ))
     )
       throw new TRPCError({
         code: "FORBIDDEN",

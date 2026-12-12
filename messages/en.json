@@ -2371,7 +2371,9 @@
           "title": "New Post",
           "titlePlaceholder": "Post title",
           "bodyPlaceholder": "Write the update… Markdown supported.",
-          "create": "Create Draft"
+          "create": "Create Draft",
+          "titleLabel": "Post title",
+          "bodyLabel": "Post content (Markdown)"
         },
         "empty": "No posts yet.",
         "untitled": "Untitled",
@@ -2399,7 +2401,9 @@
           "altPlaceholder": "Description (alt text), optional",
           "button": "Upload",
           "uploading": "Uploading…",
-          "hint": "PNG, JPEG, WebP or GIF, up to 2 MB."
+          "hint": "PNG, JPEG, WebP or GIF, up to 2 MB.",
+          "fileLabel": "Image file",
+          "altLabel": "Description (alt text)"
         },
         "empty": "No images uploaded yet.",
         "copyUrl": "Copy URL",
@@ -2428,7 +2432,9 @@
           "title": "New Section",
           "titlePlaceholder": "Section title (e.g. For Tutors)",
           "bodyPlaceholder": "Write the section… Markdown supported.",
-          "create": "Add Section"
+          "create": "Add Section",
+          "titleLabel": "Section title",
+          "bodyLabel": "Section content (Markdown)"
         },
         "empty": "No sections yet.",
         "untitled": "Untitled",
@@ -2515,7 +2521,8 @@
           "href": "Link (URL or /path)",
           "primary": "Primary",
           "secondary": "Secondary",
-          "add": "Add button"
+          "add": "Add button",
+          "style": "Style"
         },
         "presets": {
           "cta": "Call to Action",
@@ -2526,14 +2533,17 @@
           "columnLabel": "Column {n}",
           "removeColumn": "Remove column",
           "addColumn": "Add column",
-          "addBlock": "Add to column…"
-        }
+          "addBlock": "Add to column…",
+          "addBlockLabel": "Add to column"
+        },
+        "addBlockLabel": "Add block"
       },
       "pages": {
         "new": {
           "title": "New Page",
           "placeholder": "Page title (e.g. About Us)",
-          "create": "Create Page"
+          "create": "Create Page",
+          "titleLabel": "Page title"
         },
         "empty": "No pages yet.",
         "untitled": "Untitled",
@@ -2744,7 +2754,7 @@
         "EXCUSED_ABSENT": "Excused Absent",
         "UNEXCUSED_ABSENT": "Unexcused Absent"
       },
-      "reasonRequired": "Reason (required)",
+      "reasonRequired": "Reason",
       "ratings": "Self Evaluation",
       "rating": {
         "ratingPreparedness": "Preparedness",
@@ -9305,5 +9315,11 @@
     "invalidTimeRange": "End time must be after start time.",
     "selectDate": "Select a date.",
     "enterId": "Enter a record ID."
+  },
+  "disciplineIndicators": {
+    "standingSummary": "Discipline standing: {red} red, {yellow} yellow ({filled} of {total} slots)",
+    "redCard": "Red card",
+    "yellowCard": "Yellow card",
+    "cardCounts": "{red} red, {yellow} yellow"
   }
 }

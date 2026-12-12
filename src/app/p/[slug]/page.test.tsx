@@ -113,6 +113,7 @@ it.each([
       id: "synthetic-page",
       title: "Synthetic draft",
       titleLocale: locale,
+      locale,
       body: "Section body",
       published: false,
     };
@@ -154,6 +155,7 @@ it.each(["pages", "sections"] as const)(
       id: "synthetic-page",
       title: "Private draft",
       titleLocale: "en",
+      locale: "en",
       body: "Private text",
       published: false,
     });
@@ -171,6 +173,7 @@ it.each(["pages", "sections"] as const)(
       id: "synthetic-page",
       title: "Public page",
       titleLocale: "en",
+      locale: "en",
       body: "Public text",
       published: true,
     });
@@ -200,4 +203,38 @@ it("redirects legacy /p/about bookmarks to the dedicated /about page", async () 
   await expect(
     SlugPage({ params: Promise.resolve({ slug: "about" }) }),
   ).rejects.toThrow("redirect:/about");
+});
+
+it("sets lang='en' on heading and article for English-fallback PAGE sections under zh and omits lang when translated (#1060)", async () => {
+  state.locale = "zh";
+  state.section.mockResolvedValue({
+    title: "English Fallback Title",
+    body: "English fallback body prose",
+    locale: "en",
+    published: false,
+  });
+  await renderDetail();
+
+  const heading = screen.getByRole("heading", { level: 1 });
+  expect(heading.getAttribute("lang")).toBe("en");
+  const article = screen.getByRole("article");
+  expect(article.getAttribute("lang")).toBe("en");
+  // Localized draft badge and return link stay outside the English fallback lang scope.
+  const draftBadge = screen.getByText(zh.landing.preview.draftBadge);
+  expect(draftBadge.closest("[lang='en']")).toBeNull();
+  const backLink = screen.getByRole("link", {
+    name: zh.landing.preview.ribbon.back,
+  });
+  expect(backLink.closest("[lang='en']")).toBeNull();
+
+  cleanup();
+  state.section.mockResolvedValue({
+    title: "中文标题",
+    body: "中文正文",
+    locale: "zh",
+    published: true,
+  });
+  await renderDetail();
+  expect(screen.getByRole("heading", { level: 1 }).getAttribute("lang")).toBeNull();
+  expect(screen.getByRole("article").getAttribute("lang")).toBeNull();
 });

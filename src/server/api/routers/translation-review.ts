@@ -1,5 +1,10 @@
-import { translationPublicationScope } from "~/server/db-scope";
+import {
+  deferUntilCommit,
+  translationPublicationScope,
+} from "~/server/db-scope";
 import { accountHistoryIds } from "~/server/account-history";
+import { invalidateHomeCache } from "~/server/home/cache";
+import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -95,100 +100,138 @@ export const translationReviewRouter = createTRPCRouter({
     .input(translationReviewDecisionInput)
     .mutation(async ({ ctx, input }) => {
       const authority = captureTranslationReviewAuthority(ctx.session);
-      return withTranslationWrite(ctx.db, async (tx) => {
-        const reviewer = await lockTranslationReviewAuthority(
-          tx,
-          authority,
-          "DECIDE",
-          input,
-        );
-        const draft = await lockTranslationReviewDecision(tx, input);
-        if (input.approve) {
-          const context = {
-            ...ctx,
-            db: tx as PrismaClient,
-            session: { ...ctx.session, role: reviewer.role },
-          };
-          const home = homeRouter.createCaller(context);
-          const localization = localizationRouter.createCaller(context);
-          const value = z.object({
-            locale: z.string(),
-            key: z.string(),
-            value: z.string(),
-          });
-          await translationPublicationScope.run(
-            { reviewerId: ctx.session.user.id, operation: draft.operation },
-            async () => {
-              switch (draft.operation) {
-                case "localization.setString":
-                  await localization.setString(value.parse(draft.payload));
-                  break;
-                case "home.setContent":
-                  await home.setContent(value.parse(draft.payload));
-                  break;
-                case "home.setNewsTranslation":
-                  await home.setNewsTranslation(
-                    z
-                      .object({
-                        postId: z.string(),
-                        locale: z.string(),
-                        title: z.string(),
-                        body: z.string(),
-                      })
-                      .parse(draft.payload),
-                  );
-                  break;
-                case "home.setSectionTranslation":
-                  await home.setSectionTranslation(
-                    z
-                      .object({
-                        sectionId: z.string(),
-                        locale: z.string(),
-                        title: z.string(),
-                        body: z.string(),
-                      })
-                      .parse(draft.payload),
-                  );
-                  break;
-                case "home.setPageTitle":
-                  await home.setPageTitle(
-                    z
-                      .object({
-                        id: z.string(),
-                        locale: z.string(),
-                        value: z.string(),
-                      })
-                      .parse(draft.payload),
-                  );
-                  break;
-                default:
-                  throw new TRPCError({
-                    code: "BAD_REQUEST",
-                    message: "Unknown draft type.",
-                  });
-              }
-            },
+      const { result, messageLocale, homeInvalidated } =
+        await withTranslationWrite(ctx.db, async (tx) => {
+          const reviewer = await lockTranslationReviewAuthority(
+            tx,
+            authority,
+            "DECIDE",
+            input,
           );
+          const draft = await lockTranslationReviewDecision(tx, input);
+          let published: {
+            messageLocale: string | null;
+            homeInvalidated: boolean;
+          } = {
+            messageLocale: null,
+            homeInvalidated: false,
+          };
+          if (input.approve) {
+            const context = {
+              ...ctx,
+              db: tx as PrismaClient,
+              session: { ...ctx.session, role: reviewer.role },
+            };
+            const home = homeRouter.createCaller(context);
+            const localization = localizationRouter.createCaller(context);
+            const value = z.object({
+              locale: z.string(),
+              key: z.string(),
+              value: z.string(),
+            });
+            published = await translationPublicationScope.run(
+              { reviewerId: ctx.session.user.id, operation: draft.operation },
+              async (): Promise<{
+                messageLocale: string | null;
+                homeInvalidated: boolean;
+              }> => {
+                switch (draft.operation) {
+                  case "localization.setString": {
+                    const parsed = value.parse(draft.payload);
+                    await localization.setString(parsed);
+                    return {
+                      messageLocale: parsed.locale,
+                      homeInvalidated: false,
+                    };
+                  }
+                  case "home.setContent":
+                    await home.setContent(value.parse(draft.payload));
+                    return { messageLocale: null, homeInvalidated: true };
+                  case "home.setNewsTranslation":
+                    await home.setNewsTranslation(
+                      z
+                        .object({
+                          postId: z.string(),
+                          locale: z.string(),
+                          title: z.string(),
+                          body: z.string(),
+                        })
+                        .parse(draft.payload),
+                    );
+                    return { messageLocale: null, homeInvalidated: true };
+                  case "home.setSectionTranslation":
+                    await home.setSectionTranslation(
+                      z
+                        .object({
+                          sectionId: z.string(),
+                          locale: z.string(),
+                          title: z.string(),
+                          body: z.string(),
+                        })
+                        .parse(draft.payload),
+                    );
+                    return { messageLocale: null, homeInvalidated: true };
+                  case "home.setPageTitle":
+                    await home.setPageTitle(
+                      z
+                        .object({
+                          id: z.string(),
+                          locale: z.string(),
+                          value: z.string(),
+                        })
+                        .parse(draft.payload),
+                    );
+                    return { messageLocale: null, homeInvalidated: true };
+                  default:
+                    throw new TRPCError({
+                      code: "BAD_REQUEST",
+                      message: "Unknown draft type.",
+                    });
+                }
+              },
+            );
+          }
+          await tx.translationDraft.update({
+            where: { id: input.id },
+            data: {
+              state: input.approve ? "APPROVED" : "REJECTED",
+              reviewedById: ctx.session.user.id,
+            },
+          });
+          await tx.auditLog.create({
+            data: {
+              userId: ctx.session.user.id,
+              entity: "TranslationDraft",
+              entityId: input.id,
+              action: input.approve
+                ? "Published translation draft"
+                : "Rejected translation draft",
+              details: draft.payload!,
+            },
+          });
+          return {
+            result: { ok: true as const },
+            messageLocale: published.messageLocale,
+            homeInvalidated: published.homeInvalidated,
+          };
+        });
+      if (messageLocale !== null || homeInvalidated) {
+        const invalidate = () => {
+          if (messageLocale !== null) {
+            invalidateMessageOverridesCache(messageLocale);
+          }
+          if (homeInvalidated) {
+            invalidateHomeCache();
+          }
+        };
+        if (
+          !deferUntilCommit(async () => {
+            invalidate();
+          })
+        ) {
+          invalidate();
         }
-        await tx.translationDraft.update({
-          where: { id: input.id },
-          data: {
-            state: input.approve ? "APPROVED" : "REJECTED",
-            reviewedById: ctx.session.user.id,
-          },
-        });
-        await tx.auditLog.create({
-          data: {
-            userId: ctx.session.user.id,
-            entity: "TranslationDraft",
-            entityId: input.id,
-            action: input.approve
-              ? "Published translation draft"
-              : "Rejected translation draft",
-            details: draft.payload!,
-          },
-        });
-        return { ok: true };
-      });
+      }
+      return result;
     }),
 });

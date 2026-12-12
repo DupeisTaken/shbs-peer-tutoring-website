@@ -439,6 +439,7 @@ export function canRequestProposal(
   if (authority.requesterRoles.includes(role)) return true;
   if (
     operation === "departure.setState" &&
+    role !== "VIEWER" &&
     input.userId === userId &&
     ["GRADUATED", "TRANSFERRED", "RETURN"].includes(String(input.action))
   )
@@ -3724,6 +3725,31 @@ export async function queueProposal(
           code: "CONFLICT",
           message:
             "You already have a pending membership request. Cancel or wait for it before submitting another.",
+        });
+      }
+    }
+    // Allow at most one pending school-departure request per target account so varying
+    // free-text explanations cannot flood management approval queues and notifications.
+    if (
+      operation === "departure.setState" &&
+      typeof valueFields.userId === "string"
+    ) {
+      const pendingForTarget = await tx.approvalRequest.findFirst({
+        where: {
+          operation: "departure.setState",
+          state: "PENDING",
+          payload: {
+            path: ["json", "userId"],
+            equals: valueFields.userId,
+          },
+        },
+        select: { id: true },
+      });
+      if (pendingForTarget) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "A school departure request for this account is already pending review.",
         });
       }
     }
