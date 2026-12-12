@@ -617,4 +617,75 @@ describe("canReinstatePunishmentRemoval", () => {
       ),
     ).resolves.toBe(false);
   });
+
+  it("#1137 exempts same-event disbanded-reservation release on Pairing while rejecting later schedule edits", async () => {
+    const tutee = { id: "tutee-1", status: "INACTIVE" };
+    const sameEventDisbandedRelease = {
+      id: 14n,
+      actionId: "act-1",
+      eventId: 100n,
+      entity: "Pairing",
+      operation: "UPDATE",
+      recordKey: { id: "p-1" },
+      before: {
+        id: "p-1",
+        groupId: "g-1",
+        scheduleConfirmed: true,
+        roomId: "room-1",
+        roomNeedsAssignment: false,
+        roomShortageKey: null,
+        roomVersion: 1,
+      },
+      after: {
+        id: "p-1",
+        groupId: null,
+        scheduleConfirmed: false,
+        roomId: null,
+        roomNeedsAssignment: false,
+        roomShortageKey: null,
+        roomVersion: 2,
+      },
+      changedFields: [
+        "groupId",
+        "scheduleConfirmed",
+        "roomId",
+        "roomVersion",
+      ],
+    };
+
+    await expect(
+      canReinstatePunishmentRemoval(
+        makeTx({ laterChanges: [sameEventDisbandedRelease] }),
+        tutee,
+        makeRemoval(),
+      ),
+    ).resolves.toBe(true);
+
+    // Same fields updated in a LATER event must still block automatic reinstatement.
+    await expect(
+      canReinstatePunishmentRemoval(
+        makeTx({
+          laterChanges: [{ ...sameEventDisbandedRelease, eventId: 101n }],
+        }),
+        tutee,
+        makeRemoval(),
+      ),
+    ).resolves.toBe(false);
+
+    // Same-event Pairing edit with non-disbanded values (e.g. roomId still set) must fail closed.
+    await expect(
+      canReinstatePunishmentRemoval(
+        makeTx({
+          laterChanges: [
+            {
+              ...sameEventDisbandedRelease,
+              after: { ...sameEventDisbandedRelease.after, roomId: "room-2" },
+            },
+          ],
+        }),
+        tutee,
+        makeRemoval(),
+      ),
+    ).resolves.toBe(false);
+  });
 });
