@@ -91,10 +91,16 @@ import {
 import { recoveryDeliveryDisposition } from "~/server/recovery/delivery-effects";
 import {
   effectiveNotificationPreference,
+  eligibleManagementNotificationRecipient,
+  eligibleReviewRecipient,
+  isCategoryPermittedForUser,
   notificationCategories,
+  notificationCategory,
   notificationCategoryGroups,
+  notificationEventCategories,
   notificationLockCategories,
   notificationLockFor,
+  reviewNotificationEvents,
   type NotificationCategory,
 } from "~/lib/notification-categories";
 import {
@@ -2873,6 +2879,94 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
           }
           if (badgeLocked && category !== "reminders") {
             expect(effective.badgeEnabled).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("gates eligibleReviewRecipient, eligibleManagementNotificationRecipient, isCategoryPermittedForUser, and notificationCategory on recoveryVoidedAt (Issue #1165)", () => {
+    const roleArb = fc.constantFrom(
+      "HEAD",
+      "ADMIN",
+      "COORDINATOR",
+      "TUTOR",
+      "CREW",
+      "STUDENT",
+      "VIEWER",
+    );
+    const maybeDateArb = fc.option(
+      fc.constant(new Date("2026-02-01T00:00:00Z")),
+      { nil: null },
+    );
+    const maybeMergedArb = fc.option(safeIdArb(1, 10), { nil: null });
+    const reviewEventArb = fc.constantFrom(...reviewNotificationEvents);
+
+    fc.assert(
+      fc.property(
+        roleArb,
+        fc.boolean(),
+        maybeDateArb,
+        maybeMergedArb,
+        maybeDateArb,
+        reviewEventArb,
+        fc.constantFrom<NotificationCategory>(...notificationCategories),
+        (
+          role,
+          canTranslate,
+          suspendedAt,
+          mergedIntoId,
+          recoveryVoidedAt,
+          event,
+          category,
+        ) => {
+          const user = {
+            role,
+            canTranslate,
+            suspendedAt,
+            mergedIntoId,
+            recoveryVoidedAt,
+          };
+          const inactive =
+            suspendedAt !== null ||
+            mergedIntoId !== null ||
+            recoveryVoidedAt !== null;
+          const expectedReview =
+            !inactive &&
+            (role === "HEAD" ||
+              (role === "ADMIN" && event !== "management_head_review_pending"));
+          const expectedAnyReview =
+            !inactive && (role === "HEAD" || role === "ADMIN");
+          const expectedManagement =
+            !inactive &&
+            (role === "HEAD" ||
+              role === "ADMIN" ||
+              role === "COORDINATOR" ||
+              canTranslate);
+
+          expect(eligibleReviewRecipient(user, event)).toBe(expectedReview);
+          expect(eligibleReviewRecipient(user)).toBe(expectedAnyReview);
+          expect(eligibleManagementNotificationRecipient(user)).toBe(
+            expectedManagement,
+          );
+          expect(isCategoryPermittedForUser(user, "reviews")).toBe(
+            expectedAnyReview,
+          );
+          expect(isCategoryPermittedForUser(user, "management")).toBe(
+            expectedManagement,
+          );
+          if (category !== "reviews" && category !== "management") {
+            expect(isCategoryPermittedForUser(user, category)).toBe(true);
+          }
+
+          const resolved = notificationCategory(event, user);
+          if (inactive) {
+            expect(resolved).toBe(notificationEventCategories[event]);
+          } else {
+            expect(resolved).toBe(
+              expectedReview ? "reviews" : notificationEventCategories[event],
+            );
           }
         },
       ),

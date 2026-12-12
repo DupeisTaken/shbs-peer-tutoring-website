@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import { notificationEvents } from "./notification-events";
 import {
   effectiveNotificationPreference,
+  eligibleManagementNotificationRecipient,
+  eligibleReviewRecipient,
   isCategoryPermittedForUser,
   notificationCategories,
   notificationCategory,
@@ -75,6 +77,52 @@ it("gates staff-only categories by active permission without hiding ordinary cat
       "management",
     ),
   ).toBe(false);
+  expect(
+    eligibleReviewRecipient({ role: "HEAD", recoveryVoidedAt: new Date() }),
+  ).toBe(false);
+  expect(
+    eligibleReviewRecipient(
+      { role: "ADMIN", recoveryVoidedAt: new Date() },
+      "crew_application_pending",
+    ),
+  ).toBe(false);
+  expect(
+    eligibleManagementNotificationRecipient({
+      role: "HEAD",
+      recoveryVoidedAt: new Date(),
+    }),
+  ).toBe(false);
+  expect(
+    eligibleManagementNotificationRecipient({
+      role: "COORDINATOR",
+      recoveryVoidedAt: new Date(),
+    }),
+  ).toBe(false);
+  expect(
+    eligibleManagementNotificationRecipient({
+      role: "TUTOR",
+      canTranslate: true,
+      recoveryVoidedAt: new Date(),
+    }),
+  ).toBe(false);
+  expect(
+    isCategoryPermittedForUser(
+      { role: "HEAD", recoveryVoidedAt: new Date() },
+      "reviews",
+    ),
+  ).toBe(false);
+  expect(
+    isCategoryPermittedForUser(
+      { role: "ADMIN", recoveryVoidedAt: new Date() },
+      "management",
+    ),
+  ).toBe(false);
+  expect(
+    isCategoryPermittedForUser(
+      { role: "TUTOR", canTranslate: true, recoveryVoidedAt: new Date() },
+      "management",
+    ),
+  ).toBe(false);
 });
 it("overlays only valid ON requirements and restores saved values without changing them", () => {
   const saved = [
@@ -125,6 +173,12 @@ it("distinguishes reviewers from participants without changing the event's domai
     notificationCategory("management_review_pending", {
       role: "HEAD",
       suspendedAt: new Date(),
+    }),
+  ).toBe("management");
+  expect(
+    notificationCategory("management_review_pending", {
+      role: "HEAD",
+      recoveryVoidedAt: new Date(),
     }),
   ).toBe("management");
 });

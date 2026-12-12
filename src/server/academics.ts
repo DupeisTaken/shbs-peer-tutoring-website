@@ -38,10 +38,17 @@ export async function confirmCurrentAccountAcademics(
   db: DomainDb,
   userId: string,
   input: z.infer<typeof currentAcademicInput>,
-  options: { actorId: string; source: string; skipLock?: boolean },
+  options: {
+    actorId: string;
+    source: string;
+    skipLock?: boolean;
+    skipProgramPeriodLock?: boolean;
+  },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockEntity(tx, "program:period");
+    if (!options.skipProgramPeriodLock && !options.skipLock) {
+      await lockEntity(tx, "program:period");
+    }
     const term = await tx.term.findFirst({
       where: { active: true },
       select: { schoolYear: true },
@@ -89,6 +96,13 @@ export async function confirmAccountAcademics(
         code: "CONFLICT",
         message:
           "Cannot update academics for a retired or recovery-voided account.",
+      });
+    // Self-service academic edits recheck suspension after locking so a
+    // concurrent suspension cannot be bypassed while waiting on identity locks.
+    if (options.source === "SELF_SERVICE" && user.suspendedAt)
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Your account is suspended.",
       });
     if (user.profileVersion !== parsed.expectedProfileVersion) staleConflict();
     const data = {
