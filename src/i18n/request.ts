@@ -5,8 +5,7 @@ import { getProgramTimeZone } from "~/server/program/time-zone";
 import { db } from "~/server/db";
 import { listLanguages } from "~/server/i18n/languages";
 import {
-  getCachedMessageOverrides,
-  setCachedMessageOverrides,
+  readCachedMessageOverrides,
   type MessageOverrideRow,
 } from "~/server/i18n/message-overrides-cache";
 import {
@@ -116,15 +115,13 @@ function applyOverridesImmutable(
 async function loadDbOverrides(
   locale: string,
 ): Promise<readonly MessageOverrideRow[]> {
-  const cached = getCachedMessageOverrides(locale);
-  if (cached) return cached;
   try {
-    const rows = await db.messageOverride.findMany({
-      where: { locale },
-      select: { key: true, value: true },
-    });
-    setCachedMessageOverrides(locale, rows);
-    return rows;
+    return await readCachedMessageOverrides(locale, () =>
+      db.messageOverride.findMany({
+        where: { locale },
+        select: { key: true, value: true },
+      }),
+    );
   } catch {
     // No overrides table yet / transient DB error — fall back to bundled messages.
     return [];
