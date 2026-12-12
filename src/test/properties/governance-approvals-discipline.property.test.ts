@@ -780,7 +780,7 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
           expect(executeRawCalls).toHaveLength(0);
           expect(preAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
 
-          // Root PrismaClient (has $transaction, outside databaseScope) never executes autocommit locks/writes.
+          // Root PrismaClient (has $transaction function, outside databaseScope) never executes autocommit locks/writes.
           const rootClientMock = { ...baseMock, $transaction: vi.fn() };
           const rootAuth = await proposalAuthority(
             rootClientMock as unknown as TransactionDb,
@@ -789,6 +789,32 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
           );
           expect(executeRawCalls).toHaveLength(0);
           expect(rootAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
+
+          // Prisma interactive transaction Proxy (`"$transaction" in tx === true`, `tx.$transaction === undefined`)
+          // MUST still be treated as an active transaction and acquire locks in canonical order.
+          const prismaTxProxy = new Proxy(rootClientMock, {
+            get(target, prop, receiver) {
+              if (prop === "$transaction") return undefined;
+              return Reflect.get(target, prop, receiver) as unknown;
+            },
+          });
+          expect("$transaction" in prismaTxProxy).toBe(true);
+          expect(Reflect.get(prismaTxProxy, "$transaction")).toBeUndefined();
+          const proxyAuth = await proposalAuthority(
+            prismaTxProxy as unknown as TransactionDb,
+            op,
+            input,
+          );
+          expect(proxyAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
+          const proxyNsIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("UsernameNamespaceGuard"),
+          );
+          const proxyCatIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("course-catalogue"),
+          );
+          expect(proxyNsIdx).toBeGreaterThanOrEqual(0);
+          expect(proxyCatIdx).toBeGreaterThan(proxyNsIdx);
+          executeRawCalls.length = 0;
 
           // Inside a transaction with prelockedNamespace: true, acquires course-catalogue without touching UsernameNamespaceGuard.
           const prelockedAuth = await proposalAuthority(

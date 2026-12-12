@@ -213,8 +213,11 @@ export async function proposalAuthority(
   // Catalogue restoration includes implicit archived offerings retained by group/level.
   // Acquire locks only inside an active transaction (never in autocommit pre-classification),
   // locking username-namespace before course-catalogue to maintain the canonical lock DAG.
+  // Note: Prisma's interactive transaction client is a Proxy where `"$transaction" in tx`
+  // is true while `tx.$transaction` evaluates to `undefined`, so check `typeof !== "function"`.
   const inActiveTransaction =
-    Boolean(databaseScope.getStore()) || !("$transaction" in client);
+    Boolean(databaseScope.getStore()) ||
+    typeof (client as { $transaction?: unknown }).$transaction !== "function";
   if (
     CATALOGUE_AUTHORITY_OPERATIONS.has(operation) &&
     options?.lock !== false &&
