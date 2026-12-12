@@ -30,6 +30,36 @@ type Entity = z.infer<typeof entity>;
 type Row = { entity: Entity; recordId: string; label: string; readerUserId: string | null; provenance: "REVIEW_REQUIRED"; assignable: boolean; deliveryStatus?: string; sourceNotificationId?: string | null };
 const rowKey = (row: { entity: string; recordId: string }) => `${row.entity}:${row.recordId}`;
 
+/** Collect every active reader whose effective or stored RetiredHistoryOwnership grant
+ * changes under this correction so historyAccessRevision invalidation always fires,
+ * even when no per-row HistoryRowOwnership overrides change. */
+export function collectRetiredOwnershipChangedReaders(
+  sources: ReadonlyArray<{
+    id: string;
+    readerUserId: string | null;
+    storedReaderUserId?: string | null;
+  }>,
+  nextReaderUserId: string | null,
+): string[] {
+  const changed = new Set<string>();
+  for (const source of sources) {
+    const previousEffective = source.readerUserId ?? null;
+    const previousStored =
+      source.storedReaderUserId !== undefined
+        ? (source.storedReaderUserId ?? null)
+        : previousEffective;
+    if (previousEffective !== nextReaderUserId) {
+      if (previousEffective) changed.add(previousEffective);
+      if (nextReaderUserId) changed.add(nextReaderUserId);
+    }
+    if (previousStored !== nextReaderUserId) {
+      if (previousStored) changed.add(previousStored);
+      if (nextReaderUserId) changed.add(nextReaderUserId);
+    }
+  }
+  return [...changed].sort();
+}
+
 async function reviewer(db: DomainDb, actorId: string) {
   const actor = await db.user.findUnique({ where: { id: actorId } });
   if (!actor || actor.mergedIntoId || actor.recoveryVoidedAt || actor.suspendedAt || !["ADMIN", "HEAD"].includes(actor.role))
@@ -188,7 +218,22 @@ export async function correctPersonHistory(db: DomainDb, actorId: string, raw: z
     type RowEvidence = { entity: Entity; recordId: string; readerUserId: string | null; personId: string | null; quarantineUserIds: string[]; sourceUserIds: string[]; deliveryStatus?: string };
     const before: RowEvidence[] = [];
     const after: (RowEvidence & { action: string })[] = [];
-    const changedReaders = new Set<string>();
+    const storedReaderBySource = new Map(
+      planned.snapshot.mappings.map((mapping) => [
+        mapping.sourceUserId,
+        mapping.readerUserId,
+      ]),
+    );
+    const changedReaders = new Set<string>(
+      collectRetiredOwnershipChangedReaders(
+        planned.preview.sourceUsers.map((source) => ({
+          id: source.id,
+          readerUserId: source.readerUserId,
+          storedReaderUserId: storedReaderBySource.get(source.id) ?? null,
+        })),
+        input.recipientUserId ?? null,
+      ),
+    );
     const changedRows = new Set<string>();
     const changedPersonIds = new Set([planned.person.id, destination.id]);
     for (const row of planned.preview.rows) {
@@ -243,7 +288,7 @@ export async function correctPersonHistory(db: DomainDb, actorId: string, raw: z
     }
     // Explicit epoch changes are honored by the DB credential trigger. Increment
     // previous readers too when a first per-row override revokes their old grant.
-    await tx.user.updateMany({ where: { id: { in: [...changedReaders] }, mergedIntoId: null }, data: { historyAccessRevision: { increment: 1 } } });
+    await tx.user.updateMany({ where: { id: { in: [...changedReaders] }, mergedIntoId: null, recoveryVoidedAt: null }, data: { historyAccessRevision: { increment: 1 } } });
     await tx.person.updateMany({ where: { id: { in: [...changedPersonIds] } }, data: { resolutionState: "REVIEW_REQUIRED", revision: { increment: 1 } } });
     const subjects = [
       ...[...changedPersonIds].map((recordId) => ({ entity: "Person", recordId })),

@@ -18,6 +18,8 @@ export const deleteAccountInput = z.object({
 const blockerMessages = {
   self: "You cannot delete your own account.",
   head: "Transfer leadership before deleting the head account.",
+  recoveryVoided:
+    "Recovery-voided account records must be retained to preserve historical evidence and audit trails.",
   combined:
     "Combined account history must be retained. Update the surviving account's memberships instead.",
   tutorHistory:
@@ -128,7 +130,16 @@ export async function previewDeleteAccount(
     // This is the existing email-bound intake dependency, not historical ownership.
     db.studentSurvey.count({
       where: {
-        email: { in: user.emails.map((address) => address.email) },
+        email: {
+          in: [
+            ...new Set(
+              [
+                user.email,
+                ...user.emails.map((address) => address.email),
+              ].filter((address): address is string => Boolean(address)),
+            ),
+          ],
+        },
         state: "OPEN",
         confirmedAt: null,
       },
@@ -138,6 +149,7 @@ export async function previewDeleteAccount(
   const blockers: (keyof typeof blockerMessages)[] = [];
   if (userId === actorId) blockers.push("self");
   if (user.role === "HEAD") blockers.push("head");
+  if (user.recoveryVoidedAt) blockers.push("recoveryVoided");
   if (
     user.mergedIntoId ||
     combined ||
@@ -227,6 +239,10 @@ export async function deleteAccount(
   db: DomainDb,
   actorId: string,
   input: z.infer<typeof deleteAccountInput>,
+  options?: {
+    crewOnly?: boolean;
+    operation?: "admin.deleteUser" | "admin.deleteCrewMember";
+  },
 ) {
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
@@ -274,6 +290,13 @@ export async function deleteAccount(
         message: preview.blockers.map((key) => blockerMessages[key]).join(" "),
       });
     }
+    if (options?.crewOnly && preview.target.role !== "CREW") {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "Only crew-only logins can be deleted here. Use Users & Roles for other accounts.",
+      });
+    }
     if (input.fingerprint !== preview.fingerprint)
       throw new TRPCError({
         code: "CONFLICT",
@@ -301,9 +324,11 @@ export async function deleteAccount(
         userName: actor.name ?? actor.username,
         entity: "User",
         entityId: input.userId,
-        operation: "admin.deleteUser",
+        operation: options?.operation ?? "admin.deleteUser",
         role: actor.role,
-        action: `Deleted account ${preview.target.name ?? preview.target.email}`,
+        action: options?.crewOnly
+          ? `Deleted crew account ${preview.target.name ?? preview.target.email}`
+          : `Deleted account ${preview.target.name ?? preview.target.email}`,
         before: preview.target,
         after: null,
         reason: input.reason,
