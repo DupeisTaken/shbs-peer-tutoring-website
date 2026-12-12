@@ -40,6 +40,7 @@ import {
 import {
   inTransaction,
   lockEntity,
+  type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
 import { notifyAdmins } from "~/server/notifications/create";
@@ -63,6 +64,23 @@ const tutorSubjectsInput = z
   )
   .min(1, "Pick at least one subject")
   .max(3, "At most three subjects");
+
+async function findPendingInitialTutorApplication(
+  db: DomainDb,
+  verifiedEmails: readonly string[],
+) {
+  if (verifiedEmails.length === 0) return null;
+  return db.tutorApplication.findFirst({
+    where: {
+      OR: verifiedEmails.map((address) => ({
+        email: { equals: address, mode: "insensitive" as const },
+      })),
+      type: "INITIAL",
+      status: { in: ["PENDING", "INTERVIEW"] },
+    },
+    select: { id: true },
+  });
+}
 
 async function validateTutorApplicationAnswers(
   tx: TransactionDb,
@@ -203,16 +221,7 @@ export const applicationRouter = createTRPCRouter({
       } else {
         const { user, verifiedEmails } = resolvedAccount;
         const [pending, owned] = await Promise.all([
-          ctx.db.tutorApplication.findFirst({
-            where: {
-              OR: verifiedEmails.map((address) => ({
-                email: { equals: address, mode: "insensitive" as const },
-              })),
-              type: "INITIAL",
-              status: { in: ["PENDING", "INTERVIEW"] },
-            },
-            select: { id: true },
-          }),
+          findPendingInitialTutorApplication(ctx.db, verifiedEmails),
           ownedStudentIds(ctx.db, user.id),
         ]);
         const prefills = await resolveSignedInAccountPrefills(
@@ -402,10 +411,10 @@ export const applicationRouter = createTRPCRouter({
             message: "EMAIL_VERIFICATION_REQUIRED",
           });
         }
-        const { user } = resolved;
+        const { user, verifiedEmails } = resolved;
         await requireSchoolParticipation(tx, user.id);
 
-        if (user.tutorAccessRevoked) {
+        if (user.tutorId && user.tutorAccessRevoked) {
           throw new TRPCError({
             code: "FORBIDDEN",
             message:
@@ -422,6 +431,19 @@ export const applicationRouter = createTRPCRouter({
 
         const { fields, policy, apEligibleById, normalized } =
           await validateTutorApplicationAnswers(tx, input);
+
+        // Lock and deduplicate across all verified addresses (including secondary emails)
+        // in deterministic order so an existing PENDING/INTERVIEW initial application on
+        // another verified address cannot be shadowed by a duplicate submission.
+        const sortedVerifiedEmails = [...verifiedEmails].sort();
+        for (const address of sortedVerifiedEmails) {
+          await lockEntity(tx, `public-application:tutor:${address}`);
+        }
+        const existingPending = await findPendingInitialTutorApplication(
+          tx,
+          sortedVerifiedEmails,
+        );
+        if (existingPending) return;
 
         const displayName = canonicalAccountDisplayName(user);
         const canonicalEmail = user.email.trim().toLowerCase();

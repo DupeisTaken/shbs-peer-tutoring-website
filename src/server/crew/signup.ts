@@ -631,6 +631,44 @@ export async function submitSignedInCrewApplication(
       });
     }
 
+    const acceptedApplications = await tx.crewApplication.findMany({
+      where: {
+        OR: verifiedEmails.map((address) => ({
+          email: { equals: address, mode: "insensitive" as const },
+        })),
+        status: "ACCEPTED",
+      },
+      select: { id: true },
+    });
+    if (acceptedApplications.length > 0) {
+      const now = new Date();
+      const activeInvitation = await tx.registrationCode.findFirst({
+        where: {
+          crewApplicationId: {
+            in: acceptedApplications.map((app) => app.id),
+          },
+          kind: "CREW",
+          usedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: MAX_CODE_ATTEMPTS },
+          OR: [
+            { email: null },
+            ...verifiedEmails.map((address) => ({
+              email: { equals: address, mode: "insensitive" as const },
+            })),
+          ],
+        },
+        select: { id: true },
+      });
+      if (activeInvitation) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Your Crew application is already approved. Refresh to activate your Crew access.",
+        });
+      }
+    }
+
     await assertOfferedGrade(tx, input.gradeLevel);
 
     const existing = await tx.crewApplication.findFirst({

@@ -26,6 +26,7 @@ import {
   applicationLimitKey,
 } from "~/server/public-application-intake";
 import { resetTestDatabase } from "~/test/db-reset";
+import { hashPasswordForTest } from "~/test/password-fixture";
 
 const client = (ip = "192.0.2.1") =>
   createCaller({
@@ -343,4 +344,194 @@ it("canonicalizes trusted IPv6 networks and mapped IPv4, ignores spoofable forwa
 
   delete process.env.SIGNUP_TRUST_PROXY;
   expect(ip("192.0.2.1")).toBe("unknown");
+});
+
+it("allows neutral historical-claim accounts (tutorId: null, tutorAccessRevoked: true) to submit signed-in tutor applications while blocking revoked tutors (#1045)", async () => {
+  const passwordHash = hashPasswordForTest("Password123!");
+  const neutral = await db.user.create({
+    data: {
+      id: "neutral-claim-user",
+      name: "Neutral Claim",
+      firstName: "Neutral",
+      lastName: "Claim",
+      email: "neutral-claim@example.test",
+      emailVerifiedAt: new Date(),
+      passwordHash,
+      role: "STUDENT",
+      tutorId: null,
+      tutorAccessRevoked: true,
+    },
+  });
+  const neutralCaller = createCaller({
+    db,
+    session: {
+      user: { id: neutral.id, name: neutral.name, email: neutral.email },
+      role: "STUDENT",
+      tutorId: null,
+      expires: "2099-01-01T00:00:00.000Z",
+    },
+    headers: new Headers({ "x-signup-client-ip": "192.0.2.10" }),
+  });
+
+  const opts = await neutralCaller.application.options();
+  expect(opts.signedInAccount).toMatchObject({
+    ready: true,
+    tutorId: null,
+    tutorAccessRevoked: true,
+    hasPendingApplication: false,
+  });
+
+  const revision = (await currentPolicy(db, "tutor-policy")).revision;
+  await expect(
+    neutralCaller.application.submitSignedIn({
+      agreed: true,
+      policyRevision: revision,
+      preferredContact: "Email",
+      subjects: [{ subjectId: "intake-math" }],
+    }),
+  ).resolves.toEqual({ ok: true });
+  expect(
+    await db.tutorApplication.count({ where: { email: neutral.email } }),
+  ).toBe(1);
+  await expectReviewerNotifications(["ADMIN"]);
+
+  const revokedTutor = await db.tutor.create({
+    data: {
+      englishName: "Revoked Tutor",
+      email: "revoked-tutor@example.test",
+      status: "ARCHIVED",
+    },
+  });
+  const revokedUser = await db.user.create({
+    data: {
+      id: "revoked-tutor-user",
+      name: "Revoked Tutor",
+      firstName: "Revoked",
+      lastName: "Tutor",
+      email: "revoked-tutor@example.test",
+      emailVerifiedAt: new Date(),
+      passwordHash,
+      role: "STUDENT",
+      tutorId: revokedTutor.id,
+      tutorAccessRevoked: true,
+    },
+  });
+  const revokedCaller = createCaller({
+    db,
+    session: {
+      user: {
+        id: revokedUser.id,
+        name: revokedUser.name,
+        email: revokedUser.email,
+      },
+      role: "STUDENT",
+      tutorId: revokedTutor.id,
+      expires: "2099-01-01T00:00:00.000Z",
+    },
+    headers: new Headers({ "x-signup-client-ip": "192.0.2.11" }),
+  });
+
+  await expect(
+    revokedCaller.application.submitSignedIn({
+      agreed: true,
+      policyRevision: revision,
+      preferredContact: "Email",
+      subjects: [{ subjectId: "intake-math" }],
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(
+    await db.tutorApplication.count({ where: { email: revokedUser.email } }),
+  ).toBe(0);
+  await expectReviewerNotifications(["ADMIN"]);
+});
+
+it("deduplicates signed-in tutor applications across verified secondary emails while permitting reapplication after rejection (#1045)", async () => {
+  const passwordHash = hashPasswordForTest("Password123!");
+  const user = await db.user.create({
+    data: {
+      id: "secondary-dedup-user",
+      name: "Secondary Dedup",
+      firstName: "Secondary",
+      lastName: "Dedup",
+      email: "primary-dedup@example.test",
+      emailVerifiedAt: new Date(),
+      passwordHash,
+      role: "STUDENT",
+    },
+  });
+  await db.accountEmail.create({
+    data: {
+      userId: user.id,
+      email: "secondary-dedup@example.test",
+      verifiedAt: new Date(),
+    },
+  });
+  const revision = (await currentPolicy(db, "tutor-policy")).revision;
+  const existing = await db.tutorApplication.create({
+    data: {
+      name: "Secondary Dedup",
+      email: "Secondary-Dedup@Example.Test",
+      type: "INITIAL",
+      status: "PENDING",
+      policyRevision: revision,
+      policyAcceptedAt: new Date(),
+    },
+  });
+  const signedInCaller = createCaller({
+    db,
+    session: {
+      user: { id: user.id, name: user.name, email: user.email },
+      role: "STUDENT",
+      tutorId: null,
+      expires: "2099-01-01T00:00:00.000Z",
+    },
+    headers: new Headers({ "x-signup-client-ip": "192.0.2.12" }),
+  });
+
+  expect((await signedInCaller.application.options()).signedInAccount).toMatchObject({
+    ready: true,
+    hasPendingApplication: true,
+  });
+
+  await expect(
+    signedInCaller.application.submitSignedIn({
+      agreed: true,
+      policyRevision: revision,
+      preferredContact: "Email",
+      subjects: [{ subjectId: "intake-math" }],
+    }),
+  ).resolves.toEqual({ ok: true });
+  expect(await db.tutorApplication.count()).toBe(1);
+  expect(await db.publicApplicationRateLimit.count()).toBe(0);
+  expect(await db.notification.count()).toBe(0);
+
+  await db.tutorApplication.update({
+    where: { id: existing.id },
+    data: { status: "INTERVIEW" },
+  });
+  await expect(
+    signedInCaller.application.submitSignedIn({
+      agreed: true,
+      policyRevision: revision,
+      preferredContact: "Email",
+      subjects: [{ subjectId: "intake-math" }],
+    }),
+  ).resolves.toEqual({ ok: true });
+  expect(await db.tutorApplication.count()).toBe(1);
+  expect(await db.notification.count()).toBe(0);
+
+  await db.tutorApplication.update({
+    where: { id: existing.id },
+    data: { status: "REJECTED" },
+  });
+  await expect(
+    signedInCaller.application.submitSignedIn({
+      agreed: true,
+      policyRevision: revision,
+      preferredContact: "Email",
+      subjects: [{ subjectId: "intake-math" }],
+    }),
+  ).resolves.toEqual({ ok: true });
+  expect(await db.tutorApplication.count()).toBe(2);
+  await expectReviewerNotifications(["ADMIN"]);
 });
