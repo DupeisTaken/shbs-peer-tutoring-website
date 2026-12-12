@@ -47,7 +47,7 @@ afterAll(async () => {
 });
 
 it("cuts off real cross-action hashes, leaves state unchanged, and recovers without extending denial", async () => {
-  const verify = vi.spyOn(passwords, "verifyPassword");
+  const verify = vi.spyOn(passwords, "verifyPasswordAsync");
   const now = Date.now();
   const time = vi.spyOn(Date, "now").mockReturnValue(now);
   for (let i = 0; i < 5; i++) {
@@ -77,7 +77,7 @@ it("cuts off real cross-action hashes, leaves state unchanged, and recovers with
 });
 
 it("does not refund a successful password check when its enclosing transaction rolls back", async () => {
-  const verify = vi.spyOn(passwords, "verifyPassword");
+  const verify = vi.spyOn(passwords, "verifyPasswordAsync");
   for (let i = 0; i < 10; i++) {
     await expect(db.$transaction(async (tx) => {
       await authenticateEmailAction(tx, userId, password);

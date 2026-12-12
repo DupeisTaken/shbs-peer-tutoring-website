@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { NextAuthConfig } from "next-auth";
 import { SESSION_RECOVERY_COOKIE } from "~/lib/session-recovery";
 import { returnDestination } from "~/lib/return-destination";
+import { isHttpsRequest } from "~/server/security-headers";
 import { authConfig } from "./config";
 
 const sessionCookie = /^(?:__Secure-)?authjs\.session-token(?:\.\d+)?$/;
@@ -138,6 +139,7 @@ export async function recoverInvalidSession(
     });
   response.headers.set("Cache-Control", "private, no-store");
 
+  const isHttps = isHttpsRequest(request);
   // Carry the session-expired explanation across API/protected recoveries. On public
   // routes, avoid polluting unrelated capability flows (and clear any stale marker on /signin).
   if (!isPublic) {
@@ -146,7 +148,7 @@ export async function recoverInvalidSession(
       httpOnly: true,
       sameSite: "lax",
       maxAge: 60,
-      secure: request.nextUrl.protocol === "https:",
+      secure: isHttps,
     });
   } else if (
     request.nextUrl.pathname === "/signin" &&
@@ -157,7 +159,7 @@ export async function recoverInvalidSession(
       httpOnly: true,
       sameSite: "lax",
       maxAge: 0,
-      secure: request.nextUrl.protocol === "https:",
+      secure: isHttps,
     });
   }
   return response;

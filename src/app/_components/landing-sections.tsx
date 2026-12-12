@@ -10,6 +10,8 @@ export type LandingSectionItem = {
   title: string;
   /** Pre-rendered server Markdown node so the landing page ships 0 KB of client markdown parser. */
   bodyNode?: ReactNode;
+  /** Explicit language tag when this section falls back to a different locale than the active UI. */
+  lang?: string;
   openByDefault: boolean;
   /** INLINE expands an accordion in place; PAGE links to its detail page. */
   mode: "INLINE" | "PAGE";
@@ -50,7 +52,12 @@ export function LandingSections({
                 href={`/p/${s.slug}`}
                 className="group flex w-full items-center gap-3 py-4 text-left"
               >
-                <span className="flex-1 text-lg font-semibold text-slate-900">{s.title}</span>
+                <span
+                  lang={s.lang}
+                  className="flex-1 text-lg font-semibold text-slate-900"
+                >
+                  {s.title}
+                </span>
                 {s.draftLabel && <span className="badge-amber">{s.draftLabel}</span>}
                 <span
                   aria-hidden
@@ -72,11 +79,19 @@ export function LandingSections({
               className="flex w-full items-center gap-3 py-4 text-left"
             >
               <DisclosureIcon open={isOpen} />
-              <span className="text-lg font-semibold text-slate-900">{s.title}</span>
+              <span
+                lang={s.lang}
+                className="text-lg font-semibold text-slate-900"
+              >
+                {s.title}
+              </span>
               {s.draftLabel && <span className="badge-amber">{s.draftLabel}</span>}
             </button>
             {isOpen && (
-              <div className="pb-5 pl-7 text-sm leading-relaxed text-slate-600">
+              <div
+                lang={s.lang}
+                className="pb-5 pl-7 text-sm leading-relaxed text-slate-600"
+              >
                 {s.bodyNode}
               </div>
             )}
