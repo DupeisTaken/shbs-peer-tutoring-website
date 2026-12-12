@@ -86,6 +86,7 @@ vi.mock("~/trpc/react", () => ({
           mutate: vi.fn(),
           isPending: false,
           error: null,
+          reset: vi.fn(),
         }),
       },
       feedback: {

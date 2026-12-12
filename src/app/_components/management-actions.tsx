@@ -9,6 +9,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { isAssignmentOperation } from "~/lib/assignment-qualification";
 import { AssignmentConfirmation } from "./assignment-confirmation";
+import { FieldRequirement } from "./field-requirement";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Suspense, useContext, useEffect, useRef, useState } from "react";
 import {
@@ -291,7 +292,10 @@ function RequestCard({
               </p>
               <div>
                 <label className="block">
-                  <span className="label">{t("review.noteRequired")}</span>
+                  <span className="label">
+                    {t("review.noteRequired")}
+                    <FieldRequirement state="required" />
+                  </span>
                   <textarea
                     className="input mt-1 w-full"
                     rows={2}
