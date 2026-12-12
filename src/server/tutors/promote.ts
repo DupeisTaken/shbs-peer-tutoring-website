@@ -372,7 +372,10 @@ async function promoteApplicantToTutorInLockedTx(
       await assertEmailMatchedTutorReusable(
         db,
         existing.id,
-        hasLogin && (hasLogin.emailVerifiedAt || freshAdmission)
+        hasLogin &&
+          (hasLogin.emailVerifiedAt ||
+            freshAdmission ||
+            rosterOwner?.id === hasLogin.id)
           ? hasLogin.id
           : null,
         { allowVoidedUserId: freshAdmission ? (hasLogin?.id ?? null) : null },

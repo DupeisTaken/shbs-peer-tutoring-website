@@ -114,6 +114,7 @@ async function deliveryOwner(tx: DomainDb, row: StudentSurvey) {
   if (row.confirmedAt) return null;
   const candidate = await tx.user.findFirst({
     where: {
+      mergedIntoId: null,
       recoveryVoidedAt: null,
       OR: [
         { email: row.email },
