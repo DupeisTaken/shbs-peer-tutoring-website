@@ -37,8 +37,10 @@ export async function updateAccountProfile(
   } = {},
 ) {
   return inTransaction(db, async (tx) => {
-    await lockUsernameNamespace(tx);
-    if (!options.skipLock) await lockAccountProfile(tx, userId);
+    if (!options.skipLock) {
+      await lockUsernameNamespace(tx);
+      await lockAccountProfile(tx, userId);
+    }
     const current = await tx.user.findUniqueOrThrow({ where: { id: userId } });
     if (current.mergedIntoId || current.recoveryVoidedAt)
       throw new TRPCError({

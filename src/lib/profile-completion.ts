@@ -101,6 +101,23 @@ export type ProfileCompletionEvaluationInput = {
   workloadPreferenceVersion?: number;
 };
 
+function isPreservedLegacyName(
+  names: PersonNameDraft,
+  legacyName?: string | null,
+  originalNames?: PersonNameDraft,
+): boolean {
+  return (
+    Boolean(legacyName?.trim()) &&
+    !names.firstName.trim() &&
+    !names.lastName.trim() &&
+    !names.preferredName.trim() &&
+    (!originalNames ||
+      (!originalNames.firstName.trim() &&
+        !originalNames.lastName.trim() &&
+        !originalNames.preferredName.trim()))
+  );
+}
+
 /** Compute which required profile fields are still missing for a signed-in account.
  * Viewers sign in by email without usernames or school grades; tutor-only requirements
  * apply strictly to active, non-revoked participating tutors. */
@@ -115,11 +132,10 @@ export function computeMissingProfileFields(
   }
 
   if (hasVisibleNameFields(input.nameFieldPolicy)) {
-    const preservedLegacy =
-      Boolean(input.legacyName?.trim()) &&
-      !input.names.firstName.trim() &&
-      !input.names.lastName.trim() &&
-      !input.names.preferredName.trim();
+    const preservedLegacy = isPreservedLegacyName(
+      input.names,
+      input.legacyName,
+    );
     const missingNames = missingPersonNames(
       input.names,
       input.nameFieldPolicy,
@@ -165,6 +181,7 @@ export type ProfileCompletionDraftContext = {
   missing: readonly RequiredProfileField[];
   nameFieldPolicy: NameFieldStates;
   originalNames: PersonNameDraft;
+  legacyName?: string | null;
   currentSchoolYear: string | null;
   offeredGrades: readonly number[];
 };
@@ -178,8 +195,15 @@ export function isProfileCompletionFieldReady(
     case "username":
       return accountUsernameSchema.safeParse(draft.username).success;
     case "name": {
+      const preservedLegacy = isPreservedLegacyName(
+        draft.names,
+        context.legacyName,
+        context.originalNames,
+      );
       if (
-        missingPersonNames(draft.names, context.nameFieldPolicy).length > 0
+        missingPersonNames(draft.names, context.nameFieldPolicy).some(
+          (key) => !(preservedLegacy && key === "firstName"),
+        )
       ) {
         return false;
       }
