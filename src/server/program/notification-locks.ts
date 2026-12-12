@@ -9,6 +9,7 @@ import {
   lockEntity,
   type DomainDb,
 } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 
 const categoryLocks = z
   .array(
@@ -54,16 +55,23 @@ export async function saveNotificationLocks(
   actor: { id: string; name?: string | null },
 ) {
   return inTransaction(client, async (tx) => {
+    await lockUsernameNamespace(tx);
     await lockEntity(tx, "email-notifications-setting");
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
     const currentActor = await tx.user.findUnique({
       where: { id: actor.id },
-      select: { role: true, suspendedAt: true, mergedIntoId: true },
+      select: {
+        role: true,
+        suspendedAt: true,
+        mergedIntoId: true,
+        recoveryVoidedAt: true,
+      },
     });
     if (
       !currentActor ||
       currentActor.suspendedAt ||
       currentActor.mergedIntoId ||
+      currentActor.recoveryVoidedAt ||
       !["ADMIN", "HEAD"].includes(currentActor.role)
     )
       throw new TRPCError({
