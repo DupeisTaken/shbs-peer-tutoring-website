@@ -95,7 +95,11 @@ it("shows locked essentials without edit controls and sends a field-specific exp
   trigger.focus();
   fireEvent.click(trigger);
   const dialog = screen.getByRole("dialog", { name: "How can we reach you?" });
-  expect(dialog.getAttribute("aria-describedby")).toBe("signup-field-help");
+  const helpId = dialog.getAttribute("aria-describedby");
+  expect(helpId).toBeTruthy();
+  expect(document.getElementById(helpId!)?.textContent).toBe(
+    en.signupFields.popupHelp,
+  );
   fireEvent.click(screen.getByRole("radio", { name: "Hidden" }));
   fireEvent.click(screen.getByRole("button", { name: "Save field" }));
   expect(mocks.mutate).toHaveBeenCalledWith({

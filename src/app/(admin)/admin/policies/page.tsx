@@ -251,7 +251,7 @@ function PolicyVersionEditor({
               </span>
             )}
             {upsert.isSuccess && !dirty && (
-              <span className="text-sm text-green-600">
+              <span role="status" className="text-sm text-green-700">
                 {t("admin.policies.editor.saved")}
               </span>
             )}
@@ -261,7 +261,7 @@ function PolicyVersionEditor({
               </InlineNotice>
             )}
             {upsert.error && !upsert.error.data?.approvalId && (
-              <span className="text-sm text-red-600">
+              <span role="alert" className="text-sm text-red-600">
                 {upsert.error.message}
               </span>
             )}

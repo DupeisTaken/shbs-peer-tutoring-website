@@ -28,6 +28,7 @@ import { useReadOnly } from "~/app/_components/read-only";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { DisciplineCardIndicator } from "~/app/_components/discipline-slots";
 import { toCsv, type CsvCell as Cell } from "~/lib/csv";
 import { formatSchoolHours } from "~/lib/school-hours-format";
 import {
@@ -713,7 +714,9 @@ export default function ReportsPage() {
                         {d(c.date)}
                       </td>
                       <td>{c.tutee}</td>
-                      <td>{c.color === "RED" ? "🟥" : "🟨"}</td>
+                      <td>
+                        <DisciplineCardIndicator color={c.color} />
+                      </td>
                       <td className="text-slate-500">
                         {cardSourceLabel(c.source)}
                       </td>
@@ -871,7 +874,7 @@ export default function ReportsPage() {
                         className={
                           a.type === "PUNISHMENT"
                             ? "text-red-600"
-                            : "text-green-600"
+                            : "text-green-700"
                         }
                       >
                         {adjustmentTypeLabel(a.type)}

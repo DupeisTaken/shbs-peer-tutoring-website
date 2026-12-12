@@ -2373,7 +2373,9 @@
           "title": "Nueva Publicación",
           "titlePlaceholder": "Título de la publicación",
           "bodyPlaceholder": "Escribe la novedad… Compatible con Markdown.",
-          "create": "Crear Borrador"
+          "create": "Crear Borrador",
+          "titleLabel": "Título de la publicación",
+          "bodyLabel": "Contenido de la publicación (Markdown)"
         },
         "empty": "Aún no hay publicaciones.",
         "untitled": "Sin título",
@@ -2401,7 +2403,9 @@
           "altPlaceholder": "Descripción (texto alternativo), opcional",
           "button": "Subir",
           "uploading": "Subiendo…",
-          "hint": "PNG, JPEG, WebP o GIF, hasta 2 MB."
+          "hint": "PNG, JPEG, WebP o GIF, hasta 2 MB.",
+          "fileLabel": "Archivo de imagen",
+          "altLabel": "Descripción (texto alternativo)"
         },
         "empty": "Aún no se han subido imágenes.",
         "copyUrl": "Copiar URL",
@@ -2430,7 +2434,9 @@
           "title": "Nueva Sección",
           "titlePlaceholder": "Título de la sección (p. ej. Para Tutores)",
           "bodyPlaceholder": "Escribe la sección… Compatible con Markdown.",
-          "create": "Añadir Sección"
+          "create": "Añadir Sección",
+          "titleLabel": "Título de la sección",
+          "bodyLabel": "Contenido de la sección (Markdown)"
         },
         "empty": "Aún no hay secciones.",
         "untitled": "Sin título",
@@ -2517,7 +2523,8 @@
           "href": "Enlace (URL o /ruta)",
           "primary": "Principal",
           "secondary": "Secundario",
-          "add": "Añadir botón"
+          "add": "Añadir botón",
+          "style": "Estilo"
         },
         "presets": {
           "cta": "Llamada a la Acción",
@@ -2528,14 +2535,17 @@
           "columnLabel": "Columna {n}",
           "removeColumn": "Quitar columna",
           "addColumn": "Añadir columna",
-          "addBlock": "Añadir a la columna…"
-        }
+          "addBlock": "Añadir a la columna…",
+          "addBlockLabel": "Añadir a la columna"
+        },
+        "addBlockLabel": "Añadir bloque"
       },
       "pages": {
         "new": {
           "title": "Nueva Página",
           "placeholder": "Título de la página (p. ej. Sobre nosotros)",
-          "create": "Crear Página"
+          "create": "Crear Página",
+          "titleLabel": "Título de la página"
         },
         "empty": "Aún no hay páginas.",
         "untitled": "Sin título",
@@ -2746,7 +2756,7 @@
         "EXCUSED_ABSENT": "Ausencia justificada",
         "UNEXCUSED_ABSENT": "Ausencia injustificada"
       },
-      "reasonRequired": "Motivo (obligatorio)",
+      "reasonRequired": "Motivo",
       "ratings": "Autoevaluación",
       "rating": {
         "ratingPreparedness": "Preparación",
@@ -9306,5 +9316,11 @@
     "invalidTimeRange": "La hora de finalización debe ser posterior a la de inicio.",
     "selectDate": "Selecciona una fecha.",
     "enterId": "Ingresa un ID de registro."
+  },
+  "disciplineIndicators": {
+    "standingSummary": "Estado disciplinario: {red} rojas, {yellow} amarillas ({filled} de {total} casillas)",
+    "redCard": "Tarjeta roja",
+    "yellowCard": "Tarjeta amarilla",
+    "cardCounts": "{red} rojas, {yellow} amarillas"
   }
 }
