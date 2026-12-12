@@ -425,3 +425,15 @@ it("shows Patrol Corrections as a second tab when CREW is enabled and omits tabs
     screen.getByRole("region", { name: "Patrol Corrections Panel" }),
   ).toBeTruthy();
 });
+
+it("preserves quarter-hour fractional credits in the attendance table without rounding (#1059)", () => {
+  state.data = [
+    { ...row, id: "sess-q1", shCount: 0.25 },
+    { ...row, id: "sess-q2", shCount: 2.25 },
+  ];
+  render(<AttendancePage />, { wrapper });
+  expect(screen.getByText("0.25")).toBeTruthy();
+  expect(screen.getByText("2.25")).toBeTruthy();
+  expect(screen.queryByText("0.3")).toBeNull();
+  expect(screen.queryByText("2.3")).toBeNull();
+});

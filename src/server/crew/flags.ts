@@ -67,7 +67,7 @@ export async function reconsiderSessionFlag(
     await tx.serviceHourAdjustment.deleteMany({
       where: { id: `flag:${flag.id}` },
     });
-    if ((flag.expected ?? 0) < 0) {
+    if ((flag.expected ?? 0) < 0 || (flag.observed ?? 0) < 0) {
       // An explicit attendance correction reviewed this submission-warning flag;
       // clear it before checking crew patrol evidence against the corrected record.
       await tx.sessionFlag.delete({ where: { id: flag.id } });
@@ -123,13 +123,18 @@ async function reconcileFlag(
 
   const existing = await db.sessionFlag.findUnique({
     where: { sessionId },
-    select: { id: true, state: true, expected: true },
+    select: { id: true, state: true, expected: true, observed: true },
   });
   if (await frozenFlagEvidence(db, session, existing))
     return { flagged: false };
   // An admin already acted, or this flag was raised by an attendance submission warning
-  // (expected < 0) — leave it intact rather than letting crew sync clear or overwrite it.
-  if (existing && (existing.state !== "PENDING" || (existing.expected ?? 0) < 0))
+  // (expected < 0 or observed < 0) — leave it intact rather than letting crew sync clear or overwrite it.
+  if (
+    existing &&
+    (existing.state !== "PENDING" ||
+      (existing.expected ?? 0) < 0 ||
+      (existing.observed ?? 0) < 0)
+  )
     return { flagged: existing.state === "PENDING" };
 
   const clearFlag = async () => {
