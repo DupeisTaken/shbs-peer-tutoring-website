@@ -9,19 +9,40 @@ import {
 } from "~/i18n/config";
 
 const LANGUAGES_CACHE_TTL_MS = 30_000;
-let languagesCacheEnabled =
-  !process.env.VITEST && process.env.NODE_ENV !== "test";
-let cachedLanguages: { value: LanguageInfo[]; expiresAt: number } | null = null;
+const LANGUAGES_CACHE_STATE_KEY = Symbol.for("shbs.server.languagesCacheState");
+
+type LanguagesCacheState = {
+  enabled: boolean;
+  generation: number;
+  entry: { value: LanguageInfo[]; expiresAt: number } | null;
+};
+
+function getLanguagesCacheState(): LanguagesCacheState {
+  const g = globalThis as Record<symbol, LanguagesCacheState | undefined>;
+  let state = g[LANGUAGES_CACHE_STATE_KEY];
+  if (!state) {
+    state = {
+      enabled: !process.env.VITEST && process.env.NODE_ENV !== "test",
+      generation: 0,
+      entry: null,
+    };
+    g[LANGUAGES_CACHE_STATE_KEY] = state;
+  }
+  return state;
+}
 
 /** Clear cached public languages after any language addition, toggle, reorder, or deletion. */
 export function invalidateLanguagesCache(): void {
-  cachedLanguages = null;
+  const state = getLanguagesCacheState();
+  state.generation += 1;
+  state.entry = null;
 }
 
 /** Test-only toggle so dedicated cache tests can exercise TTL and invalidation explicitly. */
 export function setLanguagesCacheEnabledForTest(enabled: boolean): void {
-  languagesCacheEnabled = enabled;
-  cachedLanguages = null;
+  const state = getLanguagesCacheState();
+  state.enabled = enabled;
+  invalidateLanguagesCache();
 }
 
 export type LanguageInfo = {
@@ -84,19 +105,32 @@ export async function listManagedLanguages(): Promise<LanguageInfo[]> {
 
 /** Public rendering deliberately retains bundled enabled languages during outages. */
 export async function listLanguages(): Promise<LanguageInfo[]> {
-  const cacheable = languagesCacheEnabled && !databaseScope.getStore();
-  if (cacheable && cachedLanguages && cachedLanguages.expiresAt > Date.now()) {
-    return cachedLanguages.value.map((language) => ({ ...language }));
+  const state = getLanguagesCacheState();
+  const cacheable = state.enabled && !databaseScope.getStore();
+  const startedAt = Date.now();
+  if (cacheable && state.entry) {
+    if (state.entry.expiresAt > startedAt) {
+      return state.entry.value.map((language) => ({ ...language }));
+    }
+    state.entry = null;
   }
+  const generation = state.generation;
   try {
     const rows = await db.language.findMany({
       orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
     });
     const merged = mergeLanguages(rows);
-    if (cacheable) {
-      cachedLanguages = {
+    const expiresAt = startedAt + LANGUAGES_CACHE_TTL_MS;
+    if (
+      cacheable &&
+      state.enabled &&
+      state.generation === generation &&
+      !databaseScope.getStore() &&
+      expiresAt > Date.now()
+    ) {
+      state.entry = {
         value: merged,
-        expiresAt: Date.now() + LANGUAGES_CACHE_TTL_MS,
+        expiresAt,
       };
       return merged.map((language) => ({ ...language }));
     }

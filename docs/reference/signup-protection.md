@@ -25,24 +25,28 @@ availability guarantees: an attacker can intentionally exhaust a global budget.
 Tune using actual admissions and legitimate peak demand. Invalid overrides fail
 closed. Restart the application after changing environment limits.
 
-Before sessions or JSON parsing, tRPC HTTP requests allow at most 20 operations,
-a 32 KiB query string, and a five-second body deadline. Requests classified as
-public — any request without a session cookie (`!hasSessionCookie`) or any batch
-containing a signup-lane procedure — are capped at 32 KiB bodies; authenticated
-non-signup requests allow 32 MiB to retain existing record-transfer capacity. A
-process enforces two independent 32-slot in-flight concurrency pools
-(`AUTH_IN_FLIGHT_MAX = 32` for authenticated non-signup traffic and
-`PUBLIC_IN_FLIGHT_MAX = 32` for unauthenticated or signup-lane traffic), while
-bodyless `GET /api/trpc/health` probes stay exempt so liveness/readiness checks
-never starve or block shutdown drain. Each signup-lane operation in a batch
-counts separately, including malformed input. Three independent memory burst
-stores permit 240 operations/network/minute and 600 globally/minute, with at
-most 2048 keys each; unknown keys fail closed at capacity. Router admissions
-also count against these burst stores. Unauthenticated requests targeting
-non-signup tRPC paths are additionally bounded by a 240/IP/minute and
-1,200/global/minute burst cap (`trpc-unauth:*` in the shared in-memory
-rate-limit store). Shared legacy in-memory limits now have a 10,000-key hard
-cap. Bursts reset on restart.
+Before tRPC parsing or `auth()`, tRPC HTTP requests allow at most 20 operations,
+a 32 KiB query string, and a five-second body deadline. Ingress cryptographically
+verifies Auth.js JWT session cookies (`authjs.session-token` / `__Secure-authjs.session-token`,
+including chunked cookies and rotated `AUTH_SECRET_*` keys) before admitting a
+request to the 32-slot authenticated concurrency pool (`AUTH_IN_FLIGHT_MAX = 32`),
+bypassing `trpc-unauth` limits, or raising the request body cap. Unauthenticated
+traffic, forged/expired session cookies, signup-protected batches, and ordinary
+authenticated procedures are all capped at 32 KiB, while unauthenticated or
+signup-lane traffic stays isolated in a separate 32-slot public pool
+(`PUBLIC_IN_FLIGHT_MAX = 32`); bodyless `GET /api/trpc/health` probes stay exempt
+so liveness/readiness checks never starve or block shutdown drain. Verified
+sessions receive 2 MiB strictly on allowlisted CMS/import/policy procedures and
+32 MiB strictly on single-operation `recordTransfer.preview` /
+`recordTransfer.import` calls. Each signup-lane operation in a batch counts
+separately, including malformed input. Three independent memory burst stores
+permit 240 operations/network/minute and 600 globally/minute, with at most 2048
+keys each; unknown keys fail closed at capacity. Router admissions also count
+against these burst stores. Unauthenticated requests (including forged or expired
+session cookies) targeting non-signup tRPC paths are additionally bounded by a
+240/IP/minute and 1,200/global/minute burst cap (`trpc-unauth:*` in the shared
+in-memory rate-limit store). Shared legacy in-memory limits now have a 10,000-key
+hard cap. Bursts reset on restart.
 
 ## Durability and concurrency
 

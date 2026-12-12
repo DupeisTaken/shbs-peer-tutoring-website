@@ -267,9 +267,11 @@ it("passes a live shutdown predicate to deliverSignupNotices and stops mid-batch
       }),
     },
   };
+  const updateMany = vi.fn().mockResolvedValue({ count: 0 });
   const fakeDb = {
     studentSignupNotice: {
       findMany,
+      updateMany,
       findUnique: vi.fn().mockResolvedValue({
         id: "notice-1",
         surveyId: "survey-1",
@@ -287,6 +289,7 @@ it("passes a live shutdown predicate to deliverSignupNotices and stops mid-batch
     5,
     () => stopFlag,
   );
+  expect(updateMany).toHaveBeenCalledTimes(1);
   expect(findMany).toHaveBeenCalledTimes(1);
   expect(claimedIds).toEqual(["notice-1"]);
 
@@ -297,6 +300,7 @@ it("passes a live shutdown predicate to deliverSignupNotices and stops mid-batch
     5,
     () => true,
   );
+  expect(updateMany).toHaveBeenCalledTimes(1);
   expect(findMany).toHaveBeenCalledTimes(1);
 });
 

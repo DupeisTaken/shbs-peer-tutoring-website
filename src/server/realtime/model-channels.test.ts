@@ -227,4 +227,35 @@ describe("WORKER_ROUTES scheduling_source_dirty parity (#1071)", () => {
       expect(workerPayloads, `${model} worker routes`).toEqual(expectedWorkers);
     }
   });
+
+  it("tracks all 7 home CMS models and emits shbs_i18n:home on writes only", () => {
+    const homeModels = [
+      "homeContent",
+      "newsPost",
+      "newsTranslation",
+      "landingSection",
+      "landingSectionTranslation",
+      "customPage",
+      "pageLayout",
+    ] as const;
+    for (const model of homeModels) {
+      expect(isNotifyTrackedModel(model)).toBe(true);
+      for (const writeMethod of [
+        "create",
+        "update",
+        "upsert",
+        "delete",
+        "deleteMany",
+      ]) {
+        expect(notificationsForModelMutation(model, writeMethod, [{}])).toEqual([
+          { channel: "shbs_i18n", payload: "home" },
+        ]);
+      }
+      for (const readMethod of ["findMany", "findUnique", "count"]) {
+        expect(notificationsForModelMutation(model, readMethod, [{}])).toEqual(
+          [],
+        );
+      }
+    }
+  });
 });

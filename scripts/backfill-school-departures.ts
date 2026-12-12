@@ -5,9 +5,28 @@ export type BackfillAccount = {
   id: string;
   studentId: string | null;
   suspendedAt: Date | null;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
   tutorAccessRevoked: boolean;
   role: string;
 };
+
+export const BACKFILL_PAGE_SIZE = 100;
+
+export function buildGraduatedWithoutDepartureQuery(cursor?: string) {
+  return {
+    where: {
+      tutor: { status: "GRADUATED" as const },
+      schoolDeparture: { is: null },
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      ...(cursor ? { id: { gt: cursor } } : {}),
+    },
+    include: { tutor: true as const },
+    orderBy: { id: "asc" as const },
+    take: BACKFILL_PAGE_SIZE,
+  };
+}
 
 export type BackfillDepartureInput = {
   userId: string;
@@ -44,10 +63,19 @@ export function parseBackfillArgs(argv: readonly string[]): { apply: boolean } {
 }
 
 export function shouldSkipBackfillAccount(
-  account: Pick<BackfillAccount, "suspendedAt" | "tutorAccessRevoked" | "role">,
+  account: Pick<
+    BackfillAccount,
+    | "suspendedAt"
+    | "mergedIntoId"
+    | "recoveryVoidedAt"
+    | "tutorAccessRevoked"
+    | "role"
+  >,
   activeStudentCount: number,
 ): boolean {
   return (
+    account.mergedIntoId !== null ||
+    account.recoveryVoidedAt !== null ||
     account.suspendedAt !== null ||
     account.tutorAccessRevoked ||
     account.role === "VIEWER" ||
@@ -84,7 +112,7 @@ export async function runBackfillSchoolDepartures(
             userId: account.id,
             result: "manual-review",
             reason:
-              "revoked, suspended, exclusive Viewer or active learning participation",
+              "merged, recovery-voided, revoked, suspended, exclusive Viewer or active learning participation",
           }),
         );
         continue;
@@ -132,16 +160,7 @@ if (isMain) {
     await runBackfillSchoolDepartures(
       {
         findGraduatedWithoutDeparture: (cursor) =>
-          db.user.findMany({
-            where: {
-              tutor: { status: "GRADUATED" },
-              schoolDeparture: { is: null },
-            },
-            include: { tutor: true },
-            orderBy: { id: "asc" },
-            take: 100,
-            ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-          }),
+          db.user.findMany(buildGraduatedWithoutDepartureQuery(cursor)),
         findOwnedStudentIds: async (userId) =>
           (
             await db.studentProfileOwnership.findMany({

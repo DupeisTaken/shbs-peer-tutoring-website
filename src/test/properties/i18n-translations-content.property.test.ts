@@ -26,10 +26,16 @@ import { mergeLanguages, type StoredLanguage } from "~/server/i18n/languages";
 import {
   getCachedMessageOverrides,
   invalidateMessageOverridesCache,
+  readCachedMessageOverrides,
   setCachedMessageOverrides,
   setMessageOverridesCacheEnabledForTest,
   type MessageOverrideRow,
 } from "~/server/i18n/message-overrides-cache";
+import {
+  invalidateHomeCache,
+  readCachedHomeData,
+  setHomeCacheEnabledForTest,
+} from "~/server/home/cache";
 import {
   databaseScope,
   isTranslationPublication,
@@ -3662,6 +3668,184 @@ describe("help center access, capture route, image budget, screenshot copy/annot
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("generation counters prevent stale in-flight cache fills across arbitrary read/invalidation interleavings (#1114)", async () => {
+    type Op =
+      | { kind: "start"; target: "en" | "zh" | "fr" }
+      | { kind: "resolve"; idx: number }
+      | { kind: "invalidate"; target: "en" | "zh" | "fr" | "ALL" }
+      | { kind: "fresh"; target: "en" | "zh" | "fr" };
+
+    const targetArb = fc.constantFrom<"en" | "zh" | "fr">("en", "zh", "fr");
+    const opArb: fc.Arbitrary<Op> = fc.oneof(
+      targetArb.map((target) => ({ kind: "start" as const, target })),
+      fc.integer({ min: 0, max: 6 }).map((idx) => ({ kind: "resolve" as const, idx })),
+      fc
+        .constantFrom<"en" | "zh" | "fr" | "ALL">("en", "zh", "fr", "ALL")
+        .map((target) => ({ kind: "invalidate" as const, target })),
+      targetArb.map((target) => ({ kind: "fresh" as const, target })),
+    );
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(opArb, { minLength: 4, maxLength: 24 }),
+        async (ops) => {
+          setHomeCacheEnabledForTest(true);
+          setMessageOverridesCacheEnabledForTest(true);
+          const rootDb = { $connect: () => undefined };
+
+          try {
+            let homeVersion = 0;
+            let lastHomeInvalidationVersion = 0;
+            const pendingHome: Array<{
+              promise: Promise<number>;
+              resolve: () => void;
+            }> = [];
+
+            const localeVersion: Record<"en" | "zh" | "fr", number> = {
+              en: 0,
+              zh: 0,
+              fr: 0,
+            };
+            const lastLocaleInvVersion: Record<"en" | "zh" | "fr", number> = {
+              en: 0,
+              zh: 0,
+              fr: 0,
+            };
+            const pendingOverrides: Array<{
+              promise: Promise<readonly MessageOverrideRow[]>;
+              resolve: () => void;
+            }> = [];
+
+            for (const op of ops) {
+              if (op.kind === "start") {
+                const snapHomeV = homeVersion;
+                let resHome: ((v: number) => void) | undefined;
+                const pHome = readCachedHomeData(
+                  rootDb,
+                  `page:${op.target}`,
+                  () => new Promise<number>((r) => { resHome = r; }),
+                  30_000,
+                );
+                if (typeof resHome === "function") {
+                  const finish = resHome;
+                  pendingHome.push({
+                    promise: pHome,
+                    resolve: () => finish(snapHomeV),
+                  });
+                } else {
+                  const hit = await pHome;
+                  expect(hit).toBeGreaterThanOrEqual(lastHomeInvalidationVersion);
+                }
+
+                const snapLocV = localeVersion[op.target];
+                let resLoc: ((rows: MessageOverrideRow[]) => void) | undefined;
+                const pLoc = readCachedMessageOverrides(
+                  op.target,
+                  () =>
+                    new Promise<MessageOverrideRow[]>((r) => {
+                      resLoc = r;
+                    }),
+                );
+                if (typeof resLoc === "function") {
+                  const finishLoc = resLoc;
+                  pendingOverrides.push({
+                    promise: pLoc,
+                    resolve: () => finishLoc([{ key: "v", value: String(snapLocV) }]),
+                  });
+                } else {
+                  const hit = await pLoc;
+                  expect(Number(hit[0]?.value ?? "0")).toBeGreaterThanOrEqual(
+                    lastLocaleInvVersion[op.target],
+                  );
+                }
+              } else if (op.kind === "resolve") {
+                if (pendingHome.length > 0) {
+                  const item = pendingHome.splice(op.idx % pendingHome.length, 1)[0]!;
+                  item.resolve();
+                  await item.promise;
+                }
+                if (pendingOverrides.length > 0) {
+                  const item = pendingOverrides.splice(
+                    op.idx % pendingOverrides.length,
+                    1,
+                  )[0]!;
+                  item.resolve();
+                  await item.promise;
+                }
+              } else if (op.kind === "invalidate") {
+                homeVersion += 1;
+                invalidateHomeCache();
+                lastHomeInvalidationVersion = homeVersion;
+
+                if (op.target === "ALL") {
+                  for (const loc of ["en", "zh", "fr"] as const) {
+                    localeVersion[loc] += 1;
+                    lastLocaleInvVersion[loc] = localeVersion[loc];
+                  }
+                  invalidateMessageOverridesCache();
+                } else {
+                  localeVersion[op.target] += 1;
+                  lastLocaleInvVersion[op.target] = localeVersion[op.target];
+                  invalidateMessageOverridesCache(op.target);
+                }
+              } else {
+                const observedHome = await readCachedHomeData(
+                  rootDb,
+                  `page:${op.target}`,
+                  async () => homeVersion,
+                  30_000,
+                );
+                expect(observedHome).toBeGreaterThanOrEqual(
+                  lastHomeInvalidationVersion,
+                );
+
+                const observedLoc = await readCachedMessageOverrides(
+                  op.target,
+                  async () => [
+                    { key: "v", value: String(localeVersion[op.target]) },
+                  ],
+                );
+                expect(Number(observedLoc[0]?.value ?? "0")).toBeGreaterThanOrEqual(
+                  lastLocaleInvVersion[op.target],
+                );
+              }
+            }
+
+            for (const item of pendingHome) {
+              item.resolve();
+              await item.promise;
+            }
+            for (const item of pendingOverrides) {
+              item.resolve();
+              await item.promise;
+            }
+
+            for (const loc of ["en", "zh", "fr"] as const) {
+              expect(
+                await readCachedHomeData(
+                  rootDb,
+                  `page:${loc}`,
+                  async () => homeVersion,
+                  30_000,
+                ),
+              ).toBeGreaterThanOrEqual(lastHomeInvalidationVersion);
+              const rows = await readCachedMessageOverrides(loc, async () => [
+                { key: "v", value: String(localeVersion[loc]) },
+              ]);
+              expect(Number(rows[0]?.value ?? "0")).toBeGreaterThanOrEqual(
+                lastLocaleInvVersion[loc],
+              );
+            }
+          } finally {
+            setHomeCacheEnabledForTest(false);
+            setMessageOverridesCacheEnabledForTest(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

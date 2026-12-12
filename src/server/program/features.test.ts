@@ -1,9 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  afterCommitScope,
+  databaseScope,
+  flushCommittedEffects,
+} from "~/server/db-scope";
+import {
+  applyPendingFeatures,
   assertFeatureEnabled,
   DEFAULT_FEATURES,
   getFeatures,
+  invalidateFeaturesCache,
+  setFeaturesCacheEnabledForTest,
   type FeatureKey,
 } from "./features";
 
@@ -73,5 +81,85 @@ describe("program feature defaults", () => {
       { key: "EMAIL_2FA", enabled: false, pendingEnabled: true },
     ]);
     expect((await getFeatures(db)).EMAIL_2FA).toBe(false);
+  });
+});
+
+describe("program features TTL cache coherency", () => {
+  afterEach(() => {
+    setFeaturesCacheEnabledForTest(false);
+    vi.useRealTimers();
+  });
+
+  it("blocks stale in-flight getFeatures fills across invalidation and shares state via globalThis", async () => {
+    setFeaturesCacheEnabledForTest(true);
+    let resolveFirst!: (rows: { key: FeatureKey; enabled: boolean }[]) => void;
+    const findMany = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<{ key: FeatureKey; enabled: boolean }[]>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([{ key: "CREW", enabled: false }]);
+    const rootDb = {
+      $connect: vi.fn(),
+      programFeature: { findMany },
+    } as unknown as Parameters<typeof getFeatures>[0];
+
+    const slow = getFeatures(rootDb);
+    invalidateFeaturesCache();
+    resolveFirst([{ key: "CREW", enabled: true }]);
+    expect((await slow).CREW).toBe(true);
+
+    // Must fetch fresh state because invalidation bumped generation mid-flight.
+    expect((await getFeatures(rootDb)).CREW).toBe(false);
+    expect(findMany).toHaveBeenCalledTimes(2);
+
+    // Cross-module globalThis sharing.
+    vi.resetModules();
+    const otherMod = await import("./features");
+    expect((await otherMod.getFeatures(rootDb)).CREW).toBe(false);
+    expect(findMany).toHaveBeenCalledTimes(2);
+    otherMod.invalidateFeaturesCache();
+    findMany.mockResolvedValueOnce([{ key: "CREW", enabled: true }]);
+    expect((await getFeatures(rootDb)).CREW).toBe(true);
+    expect(findMany).toHaveBeenCalledTimes(3);
+  });
+
+  it("defers applyPendingFeatures cache invalidation until commit inside afterCommitScope", async () => {
+    setFeaturesCacheEnabledForTest(true);
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([{ key: "CREW", enabled: true }])
+      .mockResolvedValueOnce([{ key: "CREW", pendingEnabled: false }])
+      .mockResolvedValueOnce([{ key: "CREW", enabled: false }]);
+    const update = vi.fn().mockResolvedValue(undefined);
+    const rootDb = {
+      $connect: vi.fn(),
+      programFeature: { findMany, update },
+    } as unknown as Parameters<typeof getFeatures>[0];
+
+    // Warm cache outside tx.
+    expect((await getFeatures(rootDb)).CREW).toBe(true);
+    expect(findMany).toHaveBeenCalledTimes(1);
+
+    const queue = {
+      effects: [] as Array<() => Promise<void>>,
+      committed: false,
+      onFailure: vi.fn(async () => undefined),
+    };
+    await afterCommitScope.run(queue, async () => {
+      await databaseScope.run({} as never, () => applyPendingFeatures(rootDb));
+      // Cache must STILL be warm pre-commit!
+      expect((await getFeatures(rootDb)).CREW).toBe(true);
+      expect(findMany).toHaveBeenCalledTimes(2);
+      expect(queue.effects).toHaveLength(1);
+      await flushCommittedEffects();
+    });
+
+    // Post-commit flush invalidated cache, so next read fetches updated value.
+    expect((await getFeatures(rootDb)).CREW).toBe(false);
+    expect(findMany).toHaveBeenCalledTimes(3);
   });
 });
