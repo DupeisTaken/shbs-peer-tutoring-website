@@ -99,6 +99,15 @@ export function TranslationReview({
   useLayoutEffect(() => {
     synchronizationAllowed.current = !concealed && !denied && access.enter;
   });
+  const liveState = useRef({
+    readError: false,
+    refreshError: false,
+    decidePending: false,
+    refreshing: false,
+    publish: false,
+    page,
+    state,
+  });
   const revokeReview = review.revoke;
   useEffect(() => {
     if (concealed || denied || !access.enter || !access.publish) revokeReview();
@@ -137,10 +146,10 @@ export function TranslationReview({
       ]);
       setRefreshError(null);
     } catch (error) {
+      if (throwOnError) throw error;
       setRefreshError(
         error instanceof Error ? error : new Error(String(error)),
       );
-      if (throwOnError) throw error;
     } finally {
       setRefreshing(false);
     }
@@ -172,6 +181,17 @@ export function TranslationReview({
   );
   const readError =
     me.error ?? rows.error ?? (missingRead ? new Error(t("readFailed")) : null);
+  useLayoutEffect(() => {
+    liveState.current = {
+      readError: !!readError,
+      refreshError: !!refreshError,
+      decidePending: decide.isPending,
+      refreshing,
+      publish: access.publish,
+      page,
+      state,
+    };
+  });
   const blocked =
     concealed ||
     decide.isPending ||
@@ -253,19 +273,24 @@ export function TranslationReview({
         </p>
       ) : undefined,
       commit: async () => {
+        const current = liveState.current;
         if (
           !ownerActive.current ||
           !synchronizationAllowed.current ||
+          !current.publish ||
           admission.current ||
           acceptedIds.current.has(draft.id) ||
-          decide.isPending ||
-          refreshing ||
-          !!readError ||
-          !!refreshError
+          current.decidePending ||
+          current.refreshing ||
+          current.readError ||
+          current.refreshError
         )
           throw new Error(t("readFailed"));
         admission.current = true;
-        const scope = { page, state: state === "ALL" ? undefined : state };
+        const scope = {
+          page: current.page,
+          state: current.state === "ALL" ? undefined : current.state,
+        };
         submittedRead.current = async () => {
           const data = await utils.translationReview.list.fetch(scope, {
             staleTime: 0,

@@ -45,12 +45,18 @@ export function RecordTransfer() {
     fileError ??
     preview.error?.message ??
     importer.error?.message ??
-    exporter.error?.message;
+    (exportReview.alertActive ? undefined : exporter.error?.message);
   const dismissError = () => {
-    if (fileError) setFileError(null);
-    else if (preview.error) preview.reset?.();
-    else if (importer.error) importer.reset?.();
-    else if (exporter.error) exporter.reset?.();
+    if (fileError) {
+      setFileError(null);
+      if (exporter.error && !exportReview.alertActive) exporter.reset?.();
+    } else if (preview.error) {
+      preview.reset?.();
+    } else if (importer.error) {
+      importer.reset?.();
+    } else if (exporter.error && !exportReview.alertActive) {
+      exporter.reset?.();
+    }
   };
 
   async function download(templates: boolean, reason?: string) {
@@ -226,27 +232,29 @@ export function RecordTransfer() {
             label={importer.data ? t("complete") : t("previewTitle")}
             hint={ui("scrollTable")}
           >
-            <table className="data-table rounded-lg border border-slate-200">
-              <caption className="px-4 py-3 text-left text-sm font-semibold">
-                {importer.data ? t("complete") : t("previewTitle")}
-              </caption>
-              <thead>
-                <tr>
-                  <th>{t("recordType")}</th>
-                  <th>{t("new")}</th>
-                  <th>{t("skipped")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {summary.map((row) => (
-                  <tr key={row.table}>
-                    <td>{row.table}</td>
-                    <td>{row.created}</td>
-                    <td>{row.skipped}</td>
+            <div className="rounded-lg border border-slate-200">
+              <table className="data-table">
+                <caption className="px-4 py-3 text-left text-sm font-semibold">
+                  {importer.data ? t("complete") : t("previewTitle")}
+                </caption>
+                <thead>
+                  <tr>
+                    <th scope="col">{t("recordType")}</th>
+                    <th scope="col">{t("new")}</th>
+                    <th scope="col">{t("skipped")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {summary.map((row) => (
+                    <tr key={row.table}>
+                      <td>{row.table}</td>
+                      <td>{row.created}</td>
+                      <td>{row.skipped}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </ScrollTable>
         )}
         {preview.data && !importer.data && (

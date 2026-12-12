@@ -156,6 +156,7 @@ export function StudentPortal({
     canSubmitCardAppeal(selectedCard);
   const closeAppeal = () => {
     if (!appeal.isPending && !submittingAppeal.current) {
+      appeal.reset?.();
       resetAppealValidation();
       setAppealingCard(null);
     }
@@ -165,7 +166,11 @@ export function StudentPortal({
     <div className="space-y-6">
       {feedback}
       {appeal.error && (
-        <StatusToast tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => appeal.reset?.()}
+        >
           {localizeAccountError(appeal.error.message, locale)}
         </StatusToast>
       )}
@@ -547,12 +552,20 @@ function FeedbackForm({
           </button>
         </fieldset>
         {save.isSuccess && (
-          <StatusToast tone="success" announcement="status">
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => save.reset?.()}
+          >
             {t("saved")}
           </StatusToast>
         )}
         {save.error && (
-          <StatusToast tone="error" announcement="alert">
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => save.reset?.()}
+          >
             {localizeAccountError(save.error.message, locale)}
           </StatusToast>
         )}

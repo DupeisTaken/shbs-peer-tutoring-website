@@ -279,13 +279,21 @@ function PolicyVersionEditor({
                   {t("admin.policies.editor.unsaved")}
                 </span>
               )}
-              {upsert.isSuccess && !dirty && (
-                <StatusToast tone="success" announcement="status">
+              {upsert.isSuccess && !dirty && !refreshing && !refreshFailed && (
+                <StatusToast
+                  tone="success"
+                  announcement="status"
+                  onDismiss={() => upsert.reset?.()}
+                >
                   {t("admin.policies.editor.saved")}
                 </StatusToast>
               )}
               {upsert.error && !queuedId && (
-                <StatusToast tone="error" announcement="alert">
+                <StatusToast
+                  tone="error"
+                  announcement="alert"
+                  onDismiss={() => upsert.reset?.()}
+                >
                   {upsert.error.message}
                 </StatusToast>
               )}

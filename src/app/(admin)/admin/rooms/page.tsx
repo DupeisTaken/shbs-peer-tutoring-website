@@ -1477,7 +1477,7 @@ function RoomCard({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className={`btn-secondary text-red-700 ${control}`}
+                    className={`btn-danger ${control}`}
                     disabled={busy}
                     onClick={() => {
                       setFeedback(null);

@@ -491,21 +491,27 @@ export default function AnnouncementsPage() {
               />
             )}
             {!candidatesHidden && candidates.data !== undefined && (
-              <div
-                className={
-                  createRecipientsInvalid ? "field-group-invalid" : undefined
-                }
-                data-invalid={createRecipientsInvalid ? "true" : undefined}
-                aria-describedby={
-                  createRecipientsInvalid ? createRecipientsErrorId : undefined
-                }
-              >
-                <RecipientPicker
-                  candidates={candidates.data ?? []}
-                  audience={audience}
-                  onChange={setAudience}
-                  loading={candidates.isLoading}
-                />
+              <div>
+                <div
+                  role="group"
+                  aria-label={t("admin.announcements.recipients.button")}
+                  className={
+                    createRecipientsInvalid ? "field-group-invalid" : undefined
+                  }
+                  data-invalid={createRecipientsInvalid ? "true" : undefined}
+                  aria-describedby={
+                    createRecipientsInvalid
+                      ? createRecipientsErrorId
+                      : undefined
+                  }
+                >
+                  <RecipientPicker
+                    candidates={candidates.data ?? []}
+                    audience={audience}
+                    onChange={setAudience}
+                    loading={candidates.isLoading}
+                  />
+                </div>
                 <FieldError id={createRecipientsErrorId}>
                   {createRecipientsInvalid
                     ? t("formValidation.selectRecipient")

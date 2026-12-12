@@ -138,10 +138,13 @@ function Supervision() {
   const moderate = api.messaging.moderate.useMutation();
   const moderateReview = useActionReview();
   const supervisionApprovalId =
-    review.error?.data?.approvalId ?? moderate.error?.data?.approvalId;
+    review.error?.data?.approvalId ??
+    (!moderateReview.alertActive ? moderate.error?.data?.approvalId : undefined);
   const mutationError =
     (review.error?.data?.approvalId ? null : review.error) ??
-    (moderate.error?.data?.approvalId ? null : moderate.error);
+    (moderateReview.alertActive || moderate.error?.data?.approvalId
+      ? null
+      : moderate.error);
   if (denied)
     return <p role="alert">{rows.error?.message ?? ui("loadFailed")}</p>;
   return (
@@ -217,8 +220,10 @@ function Supervision() {
           tone="error"
           announcement="alert"
           onDismiss={() => {
-            if (review.error) review.reset?.();
-            if (moderate.error) moderate.reset?.();
+            if (review.error && !review.error.data?.approvalId)
+              review.reset?.();
+            if (moderate.error && !moderate.error.data?.approvalId)
+              moderate.reset?.();
           }}
         >
           {mutationError.message}
@@ -568,19 +573,21 @@ function UserPermission({
         >
           {t(permission.data.restricted ? "allowAccess" : "restrictAccess")}
         </button>
-        {queuedApprovalId(restrict.error) && (
+        {!restrictReview.alertActive && queuedApprovalId(restrict.error) && (
           <QueuedApprovalNotice approvalId={queuedApprovalId(restrict.error)} />
         )}
-        {restrict.error && !queuedApprovalId(restrict.error) && (
-          <StatusToast
-            tone="error"
-            announcement="alert"
-            onDismiss={() => restrict.reset?.()}
-          >
-            {localizeAccountError(restrict.error.message, locale)}
-          </StatusToast>
-        )}
-        {restrict.isSuccess && (
+        {!restrictReview.alertActive &&
+          restrict.error &&
+          !queuedApprovalId(restrict.error) && (
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              onDismiss={() => restrict.reset?.()}
+            >
+              {localizeAccountError(restrict.error.message, locale)}
+            </StatusToast>
+          )}
+        {!restrictReview.alertActive && restrict.isSuccess && (
           <StatusToast
             tone="success"
             announcement="status"

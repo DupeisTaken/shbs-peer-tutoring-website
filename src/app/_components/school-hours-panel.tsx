@@ -177,6 +177,7 @@ function SchoolHoursController() {
   const update = (patch: Partial<Draft>) => {
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
     setRequested("");
+    resetIssueValidation();
   };
   async function reloadBaseline() {
     const result = await baseline.refetch();
@@ -460,25 +461,29 @@ function SchoolHoursController() {
                       {t("activationHelp")}
                     </p>
                   )}
-                  <div
-                    data-invalid={recipientsInvalid ? "true" : undefined}
-                    aria-describedby={
-                      recipientsInvalid
-                        ? `${fieldId}-recipients-error`
-                        : undefined
-                    }
-                    className={
-                      recipientsInvalid
-                        ? "field-group-invalid rounded-lg"
-                        : undefined
-                    }
-                  >
-                    <SchoolHoursRecipients
-                      key={draft.version}
-                      value={draft.recipients}
-                      onChange={(recipients) => update({ recipients })}
-                      onEditingChange={setEditingRecipient}
-                    />
+                  <div>
+                    <div
+                      role="group"
+                      aria-label={t("recipients")}
+                      data-invalid={recipientsInvalid ? "true" : undefined}
+                      aria-describedby={
+                        recipientsInvalid
+                          ? `${fieldId}-recipients-error`
+                          : undefined
+                      }
+                      className={
+                        recipientsInvalid
+                          ? "field-group-invalid rounded-lg"
+                          : undefined
+                      }
+                    >
+                      <SchoolHoursRecipients
+                        key={draft.version}
+                        value={draft.recipients}
+                        onChange={(recipients) => update({ recipients })}
+                        onEditingChange={setEditingRecipient}
+                      />
+                    </div>
                     <FieldError id={`${fieldId}-recipients-error`}>
                       {recipientsInvalid ? validation("selectRecipient") : null}
                     </FieldError>
@@ -687,6 +692,7 @@ function SchoolHoursController() {
                       !data.serviceHoursEnabled
                     }
                     onClick={() => {
+                      resetIssueValidation();
                       setRequested(month);
                       if (requested === month) void preview.refetch();
                     }}

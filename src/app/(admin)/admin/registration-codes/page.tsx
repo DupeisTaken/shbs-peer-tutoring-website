@@ -380,7 +380,7 @@ export default function RegistrationCodesPage() {
           </form>
         </section>
       )}
-      {queuedApprovalId(issue.error) && (
+      {!review.alertActive && queuedApprovalId(issue.error) && (
         <StatusToast
           tone="warning"
           announcement="status"
@@ -398,7 +398,7 @@ export default function RegistrationCodesPage() {
           {t("approvals.queuedBody")}
         </StatusToast>
       )}
-      {issue.error && !queuedApprovalId(issue.error) && (
+      {!review.alertActive && issue.error && !queuedApprovalId(issue.error) && (
         <StatusToast
           tone="error"
           announcement="alert"

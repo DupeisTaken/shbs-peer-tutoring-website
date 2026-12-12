@@ -270,28 +270,43 @@ export function SubjectAvailability() {
         </InlineNotice>
       )}
       {(() => {
-        const mutationError = qualify.error ?? willingness.error;
-        const mutationApprovalId = queuedApprovalId(mutationError);
-        const dismissMutationError = () => {
-          if (qualify.error) qualify.reset?.();
-          if (willingness.error) willingness.reset?.();
+        const visibleQualifyError = review.alertActive ? null : qualify.error;
+        const queuedErrorApprovalId =
+          queuedApprovalId(visibleQualifyError) ??
+          queuedApprovalId(willingness.error);
+        const plainError =
+          (queuedApprovalId(visibleQualifyError) ? null : visibleQualifyError) ??
+          (queuedApprovalId(willingness.error) ? null : willingness.error);
+        const dismissQueuedError = () => {
+          if (queuedApprovalId(qualify.error)) qualify.reset?.();
+          if (queuedApprovalId(willingness.error)) willingness.reset?.();
+        };
+        const dismissPlainError = () => {
+          if (qualify.error && !queuedApprovalId(qualify.error))
+            qualify.reset?.();
+          if (willingness.error && !queuedApprovalId(willingness.error))
+            willingness.reset?.();
         };
         const dismissMutationSuccess = () => {
           if (qualify.isSuccess) qualify.reset?.();
           if (willingness.isSuccess) willingness.reset?.();
         };
+        const showSaved =
+          !refreshFailed &&
+          !refreshing &&
+          ((!review.alertActive && qualify.isSuccess) || willingness.isSuccess);
         return (
           <>
-            {mutationApprovalId ? (
+            {queuedErrorApprovalId && (
               <StatusToast
                 tone="warning"
                 announcement="status"
-                onDismiss={dismissMutationError}
+                onDismiss={dismissQueuedError}
                 action={
                   <Link
                     className="link text-xs font-semibold"
-                    href={`/admin/approvals?request=${encodeURIComponent(mutationApprovalId)}`}
-                    onClick={dismissMutationError}
+                    href={`/admin/approvals?request=${encodeURIComponent(queuedErrorApprovalId)}`}
+                    onClick={dismissQueuedError}
                   >
                     {approvals("viewRequest")}
                   </Link>
@@ -299,18 +314,17 @@ export function SubjectAvailability() {
               >
                 {approvals("queuedBody")}
               </StatusToast>
-            ) : (
-              mutationError && (
-                <StatusToast
-                  tone="error"
-                  announcement="alert"
-                  onDismiss={dismissMutationError}
-                >
-                  {mutationError.message}
-                </StatusToast>
-              )
             )}
-            {(qualify.isSuccess || willingness.isSuccess) && (
+            {plainError && (
+              <StatusToast
+                tone="error"
+                announcement="alert"
+                onDismiss={dismissPlainError}
+              >
+                {plainError.message}
+              </StatusToast>
+            )}
+            {showSaved && (
               <StatusToast
                 tone="success"
                 announcement="status"

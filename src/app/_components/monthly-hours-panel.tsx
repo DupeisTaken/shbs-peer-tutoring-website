@@ -158,6 +158,7 @@ function MonthlyHoursSettings() {
   const update = (patch: Partial<Draft>) => {
     setDraft((before) => (before ? { ...before, ...patch } : before));
     setRequestedMonth("");
+    resetGenerateValidation();
   };
   const refresh = async () => {
     const started = readGeneration.current;
@@ -175,7 +176,7 @@ function MonthlyHoursSettings() {
       draft.dayOfMonth < 1 ||
       draft.dayOfMonth > 28);
   const timeBad =
-    !!draft && !/^\d{2}:\d{2}$/.test(draft.localTime.trim());
+    !!draft && !/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.localTime.trim());
   const zoneBad =
     !!draft &&
     (!draft.timeZone.trim() || !isProgramTimeZone(draft.timeZone.trim()));
@@ -195,8 +196,14 @@ function MonthlyHoursSettings() {
     }
     resetSettingsValidation();
     const { version, ...fields } = draft;
+    const trimmedTime = fields.localTime.trim();
     const trimmedZone = fields.timeZone.trim();
-    const input = { ...fields, timeZone: trimmedZone, expectedVersion: version };
+    const input = {
+      ...fields,
+      localTime: trimmedTime,
+      timeZone: trimmedZone,
+      expectedVersion: version,
+    };
     const key = `monthly-settings:${draft.version}`;
     review.open({
       key,
@@ -209,7 +216,7 @@ function MonthlyHoursSettings() {
         <p className="text-sm">
           {t("scheduleSummary", {
             day: draft.dayOfMonth,
-            time: draft.localTime,
+            time: trimmedTime,
             zone: trimmedZone,
             count: draft.recipientUserIds.length,
           })}
@@ -491,7 +498,6 @@ function MonthlyHoursSettings() {
                   <div>
                     <fieldset
                       data-invalid={recipientsInvalid ? "true" : undefined}
-                      aria-invalid={recipientsInvalid || undefined}
                       aria-describedby={
                         recipientsInvalid
                           ? `${fieldId}-recipients-error`
@@ -623,6 +629,7 @@ function MonthlyHoursSettings() {
                       preview.isFetching
                     }
                     onClick={() => {
+                      resetGenerateValidation();
                       setRequestedMonth(month);
                       if (requestedMonth === month) void preview.refetch();
                     }}
