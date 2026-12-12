@@ -971,7 +971,9 @@ it("restores a new participant and its preserved original together even after ro
 it("rechecks reserved baselines at import and atomically rolls back earlier archive rows", async () => {
   const { original } = await historicalAcademicSnapshot(db, key("a"));
   const files = [
-    file("SubjectLevel", [{ id: "atomic-level", name: "Earlier archive row" }]),
+    file("SubjectLevel", [
+      { id: "atomic-level", name: "Earlier archive row", active: false },
+    ]),
     file("HistoricalAcademicRecord", [
       { id: key("a"), tuteeId: "a", ...original },
     ]),
@@ -1189,7 +1191,7 @@ it("shows a restored reserved original separately from newer enrollment mirrors"
         gradeLevel: "12",
         academicallyGraduated: true,
         status: "INACTIVE",
-        intakeTermId: "current",
+        intakeTermId: "old",
         updatedAt: new Date("2026-09-01T00:00:00Z"),
       },
     ]),
