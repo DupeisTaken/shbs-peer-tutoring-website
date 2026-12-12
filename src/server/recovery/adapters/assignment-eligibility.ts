@@ -441,7 +441,16 @@ export async function inspectRecoveryAssignmentEligibility(
     const excludePairingIds = sameGroup
       ? [...new Set([pairing.id, ...group.map((row) => row.id)])]
       : [pairing.id];
-    const tuteeSourceIds = await executionSourceIds(tx, "TUTEE", tutee.id);
+    const tuteeExecutionTargetId = await executionParticipantId(
+      tx,
+      "TUTEE",
+      tutee.id,
+    );
+    const tuteeSourceIds = await executionSourceIds(
+      tx,
+      "TUTEE",
+      tuteeExecutionTargetId,
+    );
     const overlappingTuteePairings = await tx.pairing.findMany({
       where: {
         termId: pairing.termId,

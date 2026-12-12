@@ -365,6 +365,44 @@ describe("inspectRecoveryAssignmentEligibility (#1140)", () => {
       "Student already has a scheduled dated session at this time.",
     );
   });
+
+  it("resolves canonical execution target before querying tutee overlap sources", async () => {
+    mockExecutionParticipantId.mockImplementation(async () => "tutee-canonical");
+    mockExecutionSourceIds.mockImplementation(async () => [
+      "tutee-canonical",
+      "tutee-1",
+    ]);
+    const { tx, pairingFindMany } = makeEligibilityTx({
+      overlappingPairings: [{ id: "pairing-sibling-conflict" }],
+    });
+
+    const result = await inspectRecoveryAssignmentEligibility(tx, {
+      pairingId: "pairing-1",
+      tuteeId: "tutee-1",
+    });
+
+    expect(mockExecutionSourceIds).toHaveBeenCalledWith(
+      tx,
+      "TUTEE",
+      "tutee-canonical",
+    );
+    expect(pairingFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tutees: { some: { tuteeId: { in: ["tutee-canonical", "tutee-1"] } } },
+        }) as unknown,
+      }),
+    );
+    expect(result.blockers).toContain(
+      "Learner already has a conflicting confirmed weekly schedule.",
+    );
+    mockExecutionParticipantId.mockImplementation(
+      async (_tx: unknown, _kind: unknown, id: string) => id,
+    );
+    mockExecutionSourceIds.mockImplementation(
+      async (_tx: unknown, _kind: unknown, id: string) => [id],
+    );
+  });
 });
 
 describe("consumeRecoveryWorkflowDraft (#1143)", () => {

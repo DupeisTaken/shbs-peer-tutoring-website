@@ -78,8 +78,9 @@ export async function runWithAfterCommitScope<T>(
   db: DomainDb,
   work: () => Promise<T>,
 ): Promise<T> {
+  const existing = afterCommitScope.getStore();
   if (
-    afterCommitScope.getStore() ||
+    (existing && !existing.committed) ||
     databaseScope.getStore() ||
     !("$transaction" in db)
   ) {

@@ -259,4 +259,40 @@ describe("runtime config & i18n caches", () => {
     expect(await getProgramTimeZone()).toBe("America/New_York");
     expect(mocks.programSettingsFindUnique).toHaveBeenCalledTimes(2);
   });
+
+  it("opens a fresh afterCommitScope when invoked inside an already-committed outer afterCommitScope (#1094)", async () => {
+    setFeaturesCacheEnabledForTest(true);
+    const findMany = vi
+      .fn()
+      .mockResolvedValueOnce([{ key: "CREW", enabled: false }])
+      .mockResolvedValueOnce([{ key: "CREW", pendingEnabled: true }])
+      .mockResolvedValueOnce([{ key: "CREW", enabled: true }]);
+    const update = vi.fn().mockResolvedValue({});
+    const rootClient = {
+      $connect: vi.fn(),
+      $transaction: vi.fn(),
+      programFeature: { findMany, update },
+    } as unknown as DomainDb & Parameters<typeof getFeatures>[0];
+    const txClient = {
+      programFeature: { findMany, update },
+    } as unknown as Parameters<typeof getFeatures>[0];
+
+    expect((await getFeatures(rootClient)).CREW).toBe(false);
+
+    const committedOuterQueue = {
+      effects: [] as Array<() => Promise<void>>,
+      committed: true,
+      onFailure: async () => undefined,
+    };
+    await afterCommitScope.run(committedOuterQueue, async () => {
+      await runWithAfterCommitScope(rootClient, async () => {
+        await applyPendingFeatures(txClient);
+        // Pre-commit inside the fresh scope: still cached
+        expect((await getFeatures(rootClient)).CREW).toBe(false);
+      });
+    });
+
+    // Flushed after the fresh scope committed
+    expect((await getFeatures(rootClient)).CREW).toBe(true);
+  });
 });
