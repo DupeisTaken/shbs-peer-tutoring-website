@@ -184,4 +184,56 @@ describe("session recovery at the HTTP boundary", () => {
       recoverInvalidSession(request(`${cookieName}=invalid`), []),
     ).rejects.toThrow("stable AUTH_SECRET");
   });
+
+  it("sets and clears shbs-session-recovery with Secure when behind HTTPS reverse proxy (X-Forwarded-Proto: https)", async () => {
+    const proxiedProtected = new NextRequest("http://app:3000/messages", {
+      headers: {
+        cookie: `${cookieName}=invalid`,
+        "x-forwarded-proto": "https",
+      },
+    });
+    const setRes = await recoverInvalidSession(proxiedProtected, secret);
+    expect(setRes?.cookies.get("shbs-session-recovery")).toMatchObject({
+      value: "1",
+      maxAge: 60,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+    });
+
+    const proxiedSignIn = new NextRequest("http://app:3000/signin", {
+      headers: {
+        cookie: `${cookieName}=invalid; shbs-session-recovery=1`,
+        "x-forwarded-proto": "https, http",
+      },
+    });
+    const clearRes = await recoverInvalidSession(proxiedSignIn, secret);
+    expect(clearRes?.cookies.get("shbs-session-recovery")).toMatchObject({
+      value: "",
+      maxAge: 0,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+    });
+
+    // Direct HTTPS without X-Forwarded-Proto also sets Secure.
+    const directHttps = new NextRequest("https://tutoring.example.edu/messages", {
+      headers: { cookie: `${cookieName}=invalid` },
+    });
+    const directRes = await recoverInvalidSession(directHttps, secret);
+    expect(directRes?.cookies.get("shbs-session-recovery")).toMatchObject({
+      value: "1",
+      secure: true,
+    });
+
+    // Plain HTTP without forwarded HTTPS still omits Secure for local loopback development.
+    const plainProtected = new NextRequest("http://localhost:3000/messages", {
+      headers: { cookie: `${cookieName}=invalid` },
+    });
+    const plainRes = await recoverInvalidSession(plainProtected, secret);
+    expect(plainRes?.cookies.get("shbs-session-recovery")).toMatchObject({
+      value: "1",
+      secure: false,
+    });
+  });
 });

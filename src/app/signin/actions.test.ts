@@ -6,7 +6,11 @@ import {
   parsePendingTwoFactorCookie,
   serializePendingTwoFactorCookie,
 } from "~/server/auth/pending-two-factor";
-import { rateLimit, resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  rateLimit,
+  rateLimitEntryCountForTest,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
 
 const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
@@ -41,6 +45,7 @@ vi.mock("~/server/program/features", () => ({
   getFeatures: async () => ({ EMAIL_2FA: true }),
 }));
 vi.mock("~/server/auth/credentials", () => ({
+  SIGNIN_IDENTIFIER_MAX_LENGTH: 320,
   SIGNIN_WINDOW_MS: 15 * 60_000,
   SIGNIN_MAX_PER_IP: 1000,
   SIGNIN_MAX_PER_IDENTIFIER: 10,
@@ -283,4 +288,20 @@ it("short-circuits already-throttled identifiers before querying findSigninTwoFa
   expect(mocks.candidate).not.toHaveBeenCalled();
   expect(mocks.verify).not.toHaveBeenCalled();
   expect(mocks.signIn).not.toHaveBeenCalled();
+});
+
+it("rejects oversized identifiers immediately before rate-limiting or querying Auth.js", async () => {
+  for (const oversized of ["a".repeat(321), " ".repeat(10_000)]) {
+    const form = new FormData();
+    form.set("step", "password");
+    form.set("identifier", oversized);
+    form.set("password", "anything");
+
+    const state = await signInAction({ step: "password" }, form);
+    expect(state).toEqual({ step: "password", error: "invalidCredentials" });
+  }
+  expect(mocks.candidate).not.toHaveBeenCalled();
+  expect(mocks.verify).not.toHaveBeenCalled();
+  expect(mocks.signIn).not.toHaveBeenCalled();
+  expect(rateLimitEntryCountForTest("signin")).toBe(0);
 });

@@ -4,7 +4,10 @@ import {
   hasSessionCookie,
   readRequestSessionToken,
 } from "~/server/auth/request-token";
-import { isSessionCurrent } from "~/server/auth/session-version";
+import {
+  checkScheduleEventsSession,
+  type ScheduleEventsAccessStatus,
+} from "~/server/auth/session-version";
 import { db } from "~/server/db";
 import { rateLimit } from "~/server/rate-limit";
 import { isPgListenerConnected } from "~/server/realtime/notify-bus";
@@ -66,34 +69,72 @@ export async function GET(request: Request) {
   });
   if (!globalLimit.ok) return rateLimitedSseResponse(globalLimit.retryAfterMs);
 
-  const authResult = await withInFlightRequest(async () => {
+  type SseAuthOutcome =
+    | {
+        status: "ok";
+        userId: string;
+        sessionVersion: number | undefined;
+        historyAccessRevision: number | undefined;
+        requireSessionVersion: boolean;
+      }
+    | { status: Exclude<ScheduleEventsAccessStatus, "ok"> };
+
+  const authResult: SseAuthOutcome = await withInFlightRequest(async () => {
     if (hasSessionCookie(request)) {
       const token = await readRequestSessionToken(request);
-      if (
-        !token?.sub ||
-        !Number.isSafeInteger(token.sessionVersion) ||
-        !(await isSessionCurrent(db, token))
-      ) {
-        return null;
+      if (!token?.sub || !Number.isSafeInteger(token.sessionVersion)) {
+        return { status: "unauthorized" as const };
       }
-      return { userId: token.sub, sessionVersion: token.sessionVersion };
+      const status = await checkScheduleEventsSession(db, token, {
+        requireSessionVersion: true,
+      });
+      if (status !== "ok") return { status };
+      return {
+        status: "ok" as const,
+        userId: token.sub,
+        sessionVersion: Number(token.sessionVersion),
+        historyAccessRevision:
+          typeof token.historyAccessRevision === "number"
+            ? token.historyAccessRevision
+            : undefined,
+        requireSessionVersion: true,
+      };
     }
     const session = await auth();
     if (!session?.user?.id) {
-      return null;
+      return { status: "unauthorized" as const };
     }
+    const requireSessionVersion = session.sessionVersion !== undefined;
+    const status = await checkScheduleEventsSession(
+      db,
+      {
+        sub: session.user.id,
+        sessionVersion: session.sessionVersion,
+        historyAccessRevision: session.historyAccessRevision,
+      },
+      { requireSessionVersion },
+    );
+    if (status !== "ok") return { status };
     return {
+      status: "ok" as const,
       userId: session.user.id,
       sessionVersion: session.sessionVersion,
+      historyAccessRevision: session.historyAccessRevision,
+      requireSessionVersion,
     };
   });
-  if (!authResult) {
+  if (authResult.status !== "ok") {
     return new Response(null, {
-      status: 401,
+      status: authResult.status === "forbidden" ? 403 : 401,
       headers: { "Cache-Control": "private, no-store" },
     });
   }
-  const { userId, sessionVersion } = authResult;
+  const {
+    userId,
+    sessionVersion,
+    historyAccessRevision,
+    requireSessionVersion,
+  } = authResult;
 
   // Prevent rapid connect/disconnect churn by an authenticated client.
   const userLimit = rateLimit(`live-poll:sse:user:${userId}`, {
@@ -166,23 +207,31 @@ export async function GET(request: Request) {
       }, HEARTBEAT_INTERVAL_MS);
       heartbeatTimer.unref?.();
 
-      if (Number.isSafeInteger(sessionVersion)) {
-        const uid = userId;
-        const ver = sessionVersion;
-        authRecheckTimer = setInterval(() => {
-          void isSessionCurrent(db, { sub: uid, sessionVersion: ver })
-            .then((ok) => {
-              if (!ok) {
-                sendChunk("event: auth-revoked\ndata: 1\n\n");
-                closeStream();
-              }
-            })
-            .catch(() => {
-              // Transient DB error; next tick or client reconnect rechecks.
-            });
-        }, SAFETY_AUTH_RECHECK_MS);
-        authRecheckTimer.unref?.();
-      }
+      const uid = userId;
+      const ver = sessionVersion;
+      const histRev = historyAccessRevision;
+      const requireVer = requireSessionVersion;
+      authRecheckTimer = setInterval(() => {
+        void checkScheduleEventsSession(
+          db,
+          {
+            sub: uid,
+            sessionVersion: ver,
+            historyAccessRevision: histRev,
+          },
+          { requireSessionVersion: requireVer },
+        )
+          .then((status) => {
+            if (status !== "ok") {
+              sendChunk("event: auth-revoked\ndata: 1\n\n");
+              closeStream();
+            }
+          })
+          .catch(() => {
+            // Transient DB error; next tick or client reconnect rechecks.
+          });
+      }, SAFETY_AUTH_RECHECK_MS);
+      authRecheckTimer.unref?.();
     },
     cancel() {
       closeStream();

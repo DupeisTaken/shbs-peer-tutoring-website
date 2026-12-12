@@ -1,14 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import * as nextIntl from "next-intl";
 import type { AbstractIntlMessages } from "next-intl";
 import {
   applyClientMessageOverrides,
-  getI18nBundleRegistry,
   type ClientMessageOverrideRow,
 } from "~/i18n/apply-overrides";
-import { subscribeClientI18nBundle } from "~/i18n/load-client-bundle";
+import { useI18nBundle } from "~/i18n/use-i18n-bundle";
 
 const EMPTY_MESSAGES: AbstractIntlMessages = {};
 
@@ -104,39 +103,17 @@ export function MergedIntlProvider({
     timeZone = undefined;
   }
 
-  const registryMessages = bundleId
-    ? getI18nBundleRegistry()[bundleId]
-    : undefined;
-  const [cachedBundle, setCachedBundle] = useState<{
-    id: string;
-    messages: AbstractIntlMessages;
-  } | null>(() =>
-    bundleId && registryMessages
-      ? { id: bundleId, messages: registryMessages }
-      : null,
+  const bundle = useI18nBundle(
+    messages ? undefined : bundleId,
+    messages ? undefined : scriptUrl,
   );
-
-  useEffect(() => {
-    if (!bundleId || !scriptUrl || typeof document === "undefined") return;
-    return subscribeClientI18nBundle(bundleId, scriptUrl, (loaded) => {
-      setCachedBundle((prev) =>
-        prev?.id === bundleId && prev.messages === loaded
-          ? prev
-          : { id: bundleId, messages: loaded },
-      );
-    });
-  }, [bundleId, scriptUrl]);
 
   const deltaMessages = useMemo(() => {
     if (messages) return messages;
-    const matchedCached =
-      bundleId && cachedBundle?.id === bundleId
-        ? cachedBundle.messages
-        : undefined;
-    const base = registryMessages ?? matchedCached ?? EMPTY_MESSAGES;
-    if (!overrides?.length) return base;
+    const base = bundle.messages ?? EMPTY_MESSAGES;
+    if (!bundle.isCurrent || !overrides?.length) return base;
     return applyClientMessageOverrides(base, overrides);
-  }, [messages, bundleId, registryMessages, cachedBundle, overrides]);
+  }, [messages, bundle.messages, bundle.isCurrent, overrides]);
 
   const merged = useMemo(
     () => mergeMessageMaps(parentMessages, deltaMessages),

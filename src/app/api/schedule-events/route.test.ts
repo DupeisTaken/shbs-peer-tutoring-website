@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   hasSessionCookie: vi.fn(),
   readRequestSessionToken: vi.fn(),
-  isSessionCurrent: vi.fn(),
+  findUniqueUser: vi.fn(),
 }));
 
 vi.mock("~/server/auth", () => ({ auth: mocks.auth }));
@@ -26,12 +26,26 @@ vi.mock("~/server/auth/request-token", () => ({
   hasSessionCookie: mocks.hasSessionCookie,
   readRequestSessionToken: mocks.readRequestSessionToken,
 }));
-vi.mock("~/server/auth/session-version", () => ({
-  isSessionCurrent: mocks.isSessionCurrent,
+vi.mock("~/server/db", () => ({
+  db: { user: { findUnique: mocks.findUniqueUser } },
 }));
-vi.mock("~/server/db", () => ({ db: {} }));
 
 import { GET } from "./route";
+
+function eligibleUser(overrides: Record<string, unknown> = {}) {
+  return {
+    sessionVersion: 3,
+    historyAccessRevision: 0,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    suspendedAt: null,
+    mustChangePassword: false,
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    role: "TUTOR",
+    schoolDeparture: null,
+    ...overrides,
+  };
+}
 
 describe("GET /api/schedule-events (SSE push)", () => {
   beforeEach(() => {
@@ -42,10 +56,11 @@ describe("GET /api/schedule-events (SSE push)", () => {
     resetShutdownStateForTest();
     setPgListenerConnectedForTest(true);
     mocks.hasSessionCookie.mockReturnValue(false);
-    mocks.isSessionCurrent.mockResolvedValue(true);
+    mocks.findUniqueUser.mockResolvedValue(eligibleUser());
     mocks.auth.mockResolvedValue({
       user: { id: "user-sse-1" },
       sessionVersion: 3,
+      historyAccessRevision: 0,
     });
   });
 
@@ -126,13 +141,102 @@ describe("GET /api/schedule-events (SSE push)", () => {
     mocks.readRequestSessionToken.mockResolvedValueOnce({
       sub: "user-sse-1",
       sessionVersion: 2,
+      historyAccessRevision: 0,
     });
-    mocks.isSessionCurrent.mockResolvedValueOnce(false);
+    mocks.findUniqueUser.mockResolvedValueOnce(eligibleUser({ sessionVersion: 3 }));
     const stale = await GET(new Request("http://localhost/api/schedule-events"));
     expect(stale.status).toBe(401);
     expect(stale.headers.get("cache-control")).toBe("private, no-store");
     expect(getActiveSseStreamCount()).toBe(0);
   });
+
+  it.each([
+    ["mergedIntoId set", { mergedIntoId: "user-primary" }, 401],
+    ["recoveryVoidedAt set", { recoveryVoidedAt: new Date("2026-02-01T00:00:00Z") }, 401],
+    ["stale historyAccessRevision", { historyAccessRevision: 2 }, 401],
+    ["suspended account", { suspendedAt: new Date("2026-02-01T00:00:00Z") }, 403],
+    ["mustChangePassword true", { mustChangePassword: true }, 403],
+    ["unverified email", { emailVerifiedAt: null }, 403],
+    ["VIEWER role", { role: "VIEWER" }, 403],
+    ["confirmed school departure", { schoolDeparture: { reason: "GRADUATED" } }, 403],
+  ] as const)(
+    "rejects %s on cookie connect with %i and private, no-store",
+    async (_label, overrides, expectedStatus) => {
+      mocks.hasSessionCookie.mockReturnValueOnce(true);
+      mocks.readRequestSessionToken.mockResolvedValueOnce({
+        sub: "user-sse-1",
+        sessionVersion: 3,
+        historyAccessRevision: 0,
+      });
+      mocks.findUniqueUser.mockResolvedValueOnce(eligibleUser(overrides));
+
+      const res = await GET(new Request("http://localhost/api/schedule-events"));
+      expect(res.status).toBe(expectedStatus);
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(getActiveSseStreamCount()).toBe(0);
+    },
+  );
+
+  it("allows a returned schoolDeparture (reason: null) on connect", async () => {
+    mocks.hasSessionCookie.mockReturnValueOnce(true);
+    mocks.readRequestSessionToken.mockResolvedValueOnce({
+      sub: "user-sse-1",
+      sessionVersion: 3,
+      historyAccessRevision: 0,
+    });
+    mocks.findUniqueUser.mockResolvedValueOnce(
+      eligibleUser({ schoolDeparture: { reason: null } }),
+    );
+    const res = await GET(new Request("http://localhost/api/schedule-events"));
+    expect(res.status).toBe(200);
+    expect(getActiveSseStreamCount()).toBe(1);
+  });
+
+  it.each([
+    ["suspended mid-connection", { suspendedAt: new Date("2026-02-02T00:00:00Z") }],
+    ["mustChangePassword set mid-connection", { mustChangePassword: true }],
+    ["emailVerifiedAt cleared mid-connection", { emailVerifiedAt: null }],
+    ["demoted to VIEWER mid-connection", { role: "VIEWER" }],
+    ["departed mid-connection", { schoolDeparture: { reason: "TRANSFERRED" } }],
+    ["historyAccessRevision bumped mid-connection", { historyAccessRevision: 1 }],
+  ] as const)(
+    "closes open stream with auth-revoked on periodic recheck when %s",
+    async (_label, nextOverrides) => {
+      vi.useFakeTimers();
+      mocks.hasSessionCookie.mockReturnValueOnce(true);
+      mocks.readRequestSessionToken.mockResolvedValueOnce({
+        sub: "user-sse-1",
+        sessionVersion: 3,
+        historyAccessRevision: 0,
+      });
+      mocks.findUniqueUser
+        .mockResolvedValueOnce(eligibleUser())
+        .mockResolvedValueOnce(eligibleUser(nextOverrides));
+
+      const res = await GET(new Request("http://localhost/api/schedule-events"));
+      expect(res.status).toBe(200);
+      expect(getActiveSseStreamCount()).toBe(1);
+
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      const ready = await reader.read();
+      expect(decoder.decode(ready.value)).toBe("event: ready\ndata: 1\n\n");
+
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+
+      let sawRevoked = false;
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        const text = decoder.decode(next.value);
+        if (text.includes("event: auth-revoked\ndata: 1\n\n")) {
+          sawRevoked = true;
+        }
+      }
+      expect(sawRevoked).toBe(true);
+      expect(getActiveSseStreamCount()).toBe(0);
+    },
+  );
 
   it("returns 503 with Retry-After when a single user exceeds the per-user SSE stream cap", async () => {
     const opened: Response[] = [];

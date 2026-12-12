@@ -13,6 +13,8 @@ export interface PublicNewsItem {
   title: string;
   /** Markdown — rendered via <Markdown>; may embed images as ![alt](/api/images/<id>). */
   body: string;
+  /** Resolved translation locale (may fall back to "en" when the active UI locale is untranslated). */
+  locale: string;
   /** ISO date the post is stamped with (publishedAt), or null. */
   date: string | null;
   pinned: boolean;
@@ -61,6 +63,7 @@ export async function getLandingNews(
         id: post.id,
         title: tr.title,
         body: tr.body,
+        locale: tr.locale,
         date: post.publishedAt ? post.publishedAt.toISOString() : null,
         pinned: post.pinned,
         published: post.status === "PUBLISHED",

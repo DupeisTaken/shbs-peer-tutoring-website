@@ -75,7 +75,9 @@ import { hashPassword, verifyPassword } from "~/server/auth/password";
 import {
   PASSWORD_CONFIRMATION_MAX_ATTEMPTS,
   verifyPasswordConfirmation,
+  verifyPasswordConfirmationAsync,
 } from "~/server/auth/password-confirmation";
+import { evaluateScheduleEventsAccess } from "~/server/auth/session-version";
 
 import {
   accountUsernameSchema,
@@ -1054,6 +1056,147 @@ describe("Cluster 3: Password contract, timing-safe equality, scrypt & confirmat
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("verifyPasswordConfirmationAsync enforces BAD_REQUEST without spending budget and strict 10-attempt per-user isolation (#1061)", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        safeIdArb(1, 20),
+        safeIdArb(1, 20),
+        fc.integer({ min: 1, max: 4 }),
+        async (userA, rawUserB, invalidCount) => {
+          const userB = rawUserB === userA ? `${rawUserB}_other` : rawUserB;
+          resetRateLimitsForTest("authenticated");
+
+          for (let i = 0; i < invalidCount; i++) {
+            await expect(
+              verifyPasswordConfirmationAsync(userA, "", null),
+            ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+            await expect(
+              verifyPasswordConfirmationAsync(
+                userA,
+                "x".repeat(PASSWORD_MAX_LENGTH + 1),
+                null,
+              ),
+            ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+          }
+
+          for (let i = 0; i < PASSWORD_CONFIRMATION_MAX_ATTEMPTS; i++) {
+            expect(
+              await verifyPasswordConfirmationAsync(userA, "attempt", null),
+            ).toBe(false);
+          }
+
+          await expect(
+            verifyPasswordConfirmationAsync(userA, "attempt", null),
+          ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+
+          expect(
+            await verifyPasswordConfirmationAsync(userB, "attempt", null),
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("evaluateScheduleEventsAccess matches live-account 401/403/ok gates across all restricted states (#1050)", () => {
+    fc.assert(
+      fc.property(
+        fc.record({
+          userPresent: fc.boolean(),
+          sessionVersion: fc.integer({ min: 0, max: 5 }),
+          tokenSessionVersion: fc.oneof(
+            fc.integer({ min: 0, max: 5 }),
+            fc.constant(undefined),
+            fc.constant(-1),
+            fc.constant("bad"),
+          ),
+          requireSessionVersion: fc.boolean(),
+          historyAccessRevision: fc.integer({ min: 0, max: 4 }),
+          tokenHistoryRevision: fc.oneof(
+            fc.integer({ min: 0, max: 4 }),
+            fc.constant(undefined),
+            fc.constant(-1),
+          ),
+          merged: fc.boolean(),
+          voided: fc.boolean(),
+          suspended: fc.boolean(),
+          mustChangePassword: fc.boolean(),
+          emailVerified: fc.boolean(),
+          role: fc.constantFrom(
+            "HEAD",
+            "ADMIN",
+            "COORDINATOR",
+            "TUTOR",
+            "CREW",
+            "STUDENT",
+            "VIEWER",
+          ),
+          departureReason: fc.constantFrom(
+            null,
+            "GRADUATED",
+            "TRANSFERRED",
+          ),
+        }),
+        (s) => {
+          const user = s.userPresent
+            ? {
+                sessionVersion: s.sessionVersion,
+                historyAccessRevision: s.historyAccessRevision,
+                mergedIntoId: s.merged ? "survivor" : null,
+                recoveryVoidedAt: s.voided ? new Date("2026-01-01T00:00:00Z") : null,
+                suspendedAt: s.suspended ? new Date("2026-01-01T00:00:00Z") : null,
+                mustChangePassword: s.mustChangePassword,
+                emailVerifiedAt: s.emailVerified
+                  ? new Date("2026-01-01T00:00:00Z")
+                  : null,
+                role: s.role,
+                schoolDeparture:
+                  s.departureReason === null
+                    ? null
+                    : { reason: s.departureReason },
+              }
+            : null;
+          const token = {
+            sub: "user-1",
+            sessionVersion: s.tokenSessionVersion,
+            historyAccessRevision: s.tokenHistoryRevision,
+          };
+
+          const actual = evaluateScheduleEventsAccess(user, token, {
+            requireSessionVersion: s.requireSessionVersion,
+          });
+
+          const tokenVerValid = s.requireSessionVersion
+            ? Number.isSafeInteger(s.tokenSessionVersion)
+            : s.tokenSessionVersion === undefined ||
+              Number.isSafeInteger(s.tokenSessionVersion);
+          const expectedHist = s.tokenHistoryRevision ?? 0;
+          const histValid =
+            Number.isSafeInteger(expectedHist) && expectedHist >= 0;
+          const alive =
+            tokenVerValid &&
+            histValid &&
+            user !== null &&
+            !s.merged &&
+            !s.voided &&
+            (s.tokenSessionVersion === undefined ||
+              s.sessionVersion === s.tokenSessionVersion) &&
+            s.historyAccessRevision === expectedHist;
+          const eligible =
+            !s.suspended &&
+            !s.mustChangePassword &&
+            s.emailVerified &&
+            s.role !== "VIEWER" &&
+            s.departureReason === null;
+
+          const expected = !alive ? "unauthorized" : eligible ? "ok" : "forbidden";
+          expect(actual).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

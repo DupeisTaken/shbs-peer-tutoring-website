@@ -217,6 +217,8 @@ export async function LandingView({
                 sections={sections.map((s) => ({
                   id: s.id,
                   title: s.title,
+                  lang:
+                    s.locale && s.locale !== locale ? s.locale : undefined,
                   bodyNode:
                     s.mode === "INLINE" ? (
                       <ServerMarkdown signedInLinks={activeSignedInLinks}>
@@ -239,36 +241,48 @@ export async function LandingView({
           <section className="mx-auto max-w-5xl px-4 py-8">
             <h2 className="section-title mb-5">{t("news.title")}</h2>
             <ol className="space-y-4">
-              {news.map((item) => (
-                <li key={item.id} className="card p-5 sm:p-6">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-lg font-semibold text-slate-900">
-                        {item.title}
-                      </h3>
-                      {preview && !item.published && (
-                        <span className="badge-amber">{draftLabel}</span>
+              {news.map((item) => {
+                const itemLang =
+                  item.locale && item.locale !== locale
+                    ? item.locale
+                    : undefined;
+                return (
+                  <li key={item.id} className="card p-5 sm:p-6">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <div className="flex items-center gap-2">
+                        <h3
+                          lang={itemLang}
+                          className="text-lg font-semibold text-slate-900"
+                        >
+                          {item.title}
+                        </h3>
+                        {preview && !item.published && (
+                          <span className="badge-amber">{draftLabel}</span>
+                        )}
+                      </div>
+                      {item.date && (
+                        <time
+                          dateTime={item.date}
+                          className="text-xs font-medium tracking-wide text-slate-500 uppercase"
+                        >
+                          {new Intl.DateTimeFormat(locale, {
+                            dateStyle: "medium",
+                            timeZone,
+                          }).format(new Date(item.date))}
+                        </time>
                       )}
                     </div>
-                    {item.date && (
-                      <time
-                        dateTime={item.date}
-                        className="text-xs font-medium tracking-wide text-slate-500 uppercase"
-                      >
-                        {new Intl.DateTimeFormat(locale, {
-                          dateStyle: "medium",
-                          timeZone,
-                        }).format(new Date(item.date))}
-                      </time>
-                    )}
-                  </div>
-                  <div className="mt-2 text-sm text-slate-600">
-                    <ServerMarkdown signedInLinks={activeSignedInLinks}>
-                      {item.body}
-                    </ServerMarkdown>
-                  </div>
-                </li>
-              ))}
+                    <div
+                      lang={itemLang}
+                      className="mt-2 text-sm text-slate-600"
+                    >
+                      <ServerMarkdown signedInLinks={activeSignedInLinks}>
+                        {item.body}
+                      </ServerMarkdown>
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
           </section>
         );

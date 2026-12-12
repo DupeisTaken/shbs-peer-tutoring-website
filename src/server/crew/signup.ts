@@ -631,6 +631,45 @@ export async function submitSignedInCrewApplication(
       });
     }
 
+    // Match claimSignedInCrewInvitation's latest ACCEPTED application lookup so we
+    // block reapplication if and only if an active claimable CREW invitation exists.
+    const latestAccepted = await tx.crewApplication.findFirst({
+      where: {
+        OR: verifiedEmails.map((address) => ({
+          email: { equals: address, mode: "insensitive" as const },
+        })),
+        status: "ACCEPTED",
+      },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    });
+    if (latestAccepted) {
+      const now = new Date();
+      const activeInvitation = await tx.registrationCode.findFirst({
+        where: {
+          crewApplicationId: latestAccepted.id,
+          kind: "CREW",
+          usedAt: null,
+          expiresAt: { gt: now },
+          attempts: { lt: MAX_CODE_ATTEMPTS },
+          OR: [
+            { email: null },
+            ...verifiedEmails.map((address) => ({
+              email: { equals: address, mode: "insensitive" as const },
+            })),
+          ],
+        },
+        select: { id: true },
+      });
+      if (activeInvitation) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Your Crew application is already approved. Refresh to activate your Crew access.",
+        });
+      }
+    }
+
     await assertOfferedGrade(tx, input.gradeLevel);
 
     const existing = await tx.crewApplication.findFirst({

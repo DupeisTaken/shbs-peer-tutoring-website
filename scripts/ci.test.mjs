@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
@@ -844,7 +844,7 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
   assert.match(warmCacheStep.run, /:buildcache,mode=max/);
 });
 
-test("checks caches ESLint/TS metadata, lints SQL migrations, and dependabot covers CI ecosystems", () => {
+test("checks caches ESLint/TS metadata, lints SQL migrations, and monthly dependency review replaces Dependabot PRs", () => {
   const cacheStep = checks.steps.find(
     (step) =>
       step.uses ===
@@ -878,22 +878,37 @@ test("checks caches ESLint/TS metadata, lints SQL migrations, and dependabot cov
   assert.equal(migrationStep.if, undefined);
   assert.equal(migrationStep["continue-on-error"], undefined);
 
-  const dependabot = yaml.load(
-    readFileSync(path.join(root, ".github/dependabot.yml"), "utf8"),
+  assert.equal(
+    existsSync(path.join(root, ".github/dependabot.yml")),
+    false,
+    ".github/dependabot.yml must stay removed so Dependabot does not open automated version-update PRs",
   );
-  assert.equal(dependabot.version, 2);
-  assert.deepEqual(
-    dependabot.updates.map((entry) => entry["package-ecosystem"]).sort(),
-    ["docker", "github-actions", "npm"],
+  const depWorkflow = yaml.load(
+    readFileSync(
+      path.join(root, ".github/workflows/dependency-review-issue.yml"),
+      "utf8",
+    ),
   );
-  for (const entry of dependabot.updates) {
-    assert.equal(entry.schedule?.interval, "weekly");
-    assert.equal(entry["open-pull-requests-limit"], 5);
-    assert.ok(
-      entry.groups && Object.keys(entry.groups).length > 0,
-      `${entry["package-ecosystem"]} updates must be grouped`,
-    );
-  }
+  assert.deepEqual(Object.keys(depWorkflow.on), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual(depWorkflow.on.schedule, [{ cron: "0 6 1 * *" }]);
+  assert.deepEqual(depWorkflow.permissions, { contents: "read" });
+  assert.equal(
+    depWorkflow.jobs.collect.permissions,
+    undefined,
+    "collect job must stay read-only",
+  );
+  assert.equal(depWorkflow.jobs.report.needs, "collect");
+  assert.deepEqual(depWorkflow.jobs.report.permissions, {
+    contents: "read",
+    issues: "write",
+  });
+  const downloadStep = depWorkflow.jobs.report.steps.find((step) =>
+    step.uses?.startsWith("actions/download-artifact@"),
+  );
+  assert.equal(
+    downloadStep?.with?.["artifact-ids"],
+    "${{ needs.collect.outputs.artifact-id }}",
+  );
 });
 
 test("publish runs on main when transitive recovery-rehearsal is skipped and fails closed otherwise", () => {
