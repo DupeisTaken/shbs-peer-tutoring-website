@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -91,6 +92,7 @@ function fixture(t, options = {}) {
     ...(options.statusUrl !== undefined ? [`OPS_STATUS_URL='${options.statusUrl}'`] : []),
     ...(options.metricsToken !== undefined ? [`OPS_METRICS_TOKEN='${options.metricsToken}'`] : []),
     ...(options.webhookUrl !== undefined ? [`OPS_ALERT_WEBHOOK_URL='${options.webhookUrl}'`] : []),
+    ...(options.extraEnvLines ?? []),
     "",
   ];
   writeFileSync(path.join(directory, ".env"), envLines.join("\n"));
@@ -180,6 +182,17 @@ fi
 printf '%s\\n%s' "\${STUB_STATUS_BODY:-{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[]}}" "\${STUB_STATUS_CODE:-200}"
 `;
 
+  if (options.withTimeoutStub) {
+    stubs.timeout = `#!/bin/bash
+printf 'timeout %s\\n' "$*" >> timeout_calls.log
+if [[ "\${STUB_TIMEOUT_EXPIRE:-0}" = 1 ]]; then
+  exit 124
+fi
+shift
+exec "$@"
+`;
+  }
+
   for (const [command, source] of Object.entries(stubs)) {
     const file = path.join(directory, "bin", command);
     writeFileSync(file, source);
@@ -247,6 +260,13 @@ printf '%s\\n%s' "\${STUB_STATUS_BODY:-{"ok":true,"degraded":false,"shuttingDown
     dockerCalls: () =>
       existsSync(path.join(directory, "docker_calls.log"))
         ? readFileSync(path.join(directory, "docker_calls.log"), "utf8")
+            .trim()
+            .split(/\r?\n/)
+            .filter(Boolean)
+        : [],
+    timeoutCalls: () =>
+      existsSync(path.join(directory, "timeout_calls.log"))
+        ? readFileSync(path.join(directory, "timeout_calls.log"), "utf8")
             .trim()
             .split(/\r?\n/)
             .filter(Boolean)
@@ -437,4 +457,134 @@ test("probes active blue/green Compose service from .caddy-state/upstream.caddy 
   assert.equal(calls.length, 1);
   assert.ok(calls[0].includes("docker-compose.bluegreen.yml"));
   assert.ok(calls[0].includes("exec -T app-green"));
+  assert.ok(calls[0].includes("signal: AbortSignal.timeout(10000)"));
+});
+
+test("bounds Compose-exec status probe with AbortSignal.timeout and host timeout, reporting app_unreachable on stall", async (t) => {
+  const f = fixture(t, {
+    webhookUrl: "https://alerts.invalid/hook",
+    withTimeoutStub: true,
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+
+  // 1) Normal run wraps `docker compose ... exec` with host `timeout 15` and passes AbortSignal.timeout(10000)
+  const okRes = f.run({ STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()) });
+  assert.equal(okRes.status, 0, okRes.stderr);
+  const timeoutCalls = f.timeoutCalls();
+  assert.equal(timeoutCalls.length, 1);
+  assert.match(timeoutCalls[0], /^timeout 15 docker compose /);
+  assert.ok(timeoutCalls[0].includes("signal: AbortSignal.timeout(10000)"));
+
+  // 2) Simulated host timeout expiry (exit 124) reports app_unreachable cleanly
+  const stalledRes = f.run({ STUB_TIMEOUT_EXPIRE: "1" });
+  assert.notEqual(stalledRes.status, 0);
+  const hooks = f.webhooks();
+  assert.equal(hooks.length, 1);
+  assert.deepEqual(hooks[0].alerts, ["app_unreachable"]);
+
+  // 3) Prove the actual inline Node probe aborts against a hung HTTP server
+  const scriptSrc = readFileSync(path.join(root, "scripts/ops-watchdog.sh"), "utf8");
+  const nodeMatch = /node -e "([^"]+)"/.exec(scriptSrc);
+  assert.ok(nodeMatch, "Expected inline node -e probe in ops-watchdog.sh");
+  const server = http.createServer(() => {
+    // Intentionally never respond to simulate a stalled app server.
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const probeCode = nodeMatch[1]
+    .replace("127.0.0.1:3000", `127.0.0.1:${port}`)
+    .replace("${fetch_timeout_ms}", "150");
+  const probeRes = spawnSync(process.execPath, ["-e", probeCode], {
+    encoding: "utf8",
+    timeout: 5_000,
+  });
+  assert.equal(probeRes.status, 1, "Hung fetch must abort via AbortSignal.timeout and exit 1");
+});
+
+test("validates numeric env vars strictly before arithmetic evaluation and supports base-10 leading zeros", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  const marker = path.join(f.directory, "arithmetic-pwned");
+
+  const badNumericCases = [
+    ["OPS_BACKUP_MAX_AGE_SECONDS", `a[$(touch "${marker}")]`],
+    ["OPS_BACKUP_MAX_AGE_SECONDS", `1+$(touch "${marker}")`],
+    ["OPS_BACKUP_MAX_AGE_SECONDS", "-10"],
+    ["OPS_BACKUP_MAX_AGE_SECONDS", "abc"],
+    ["OPS_ALERT_COOLDOWN_SECONDS", `a[$(touch "${marker}")]`],
+    ["OPS_ALERT_COOLDOWN_SECONDS", "10 20"],
+    ["OPS_STATUS_TIMEOUT_SECONDS", "0"],
+    ["OPS_STATUS_TIMEOUT_SECONDS", `$(touch "${marker}")`],
+    ["OPS_COMPOSE_EXEC_TIMEOUT_SECONDS", "0"],
+  ];
+
+  for (const [key, value] of badNumericCases) {
+    const res = f.run({
+      [key]: value,
+      STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+    });
+    assert.notEqual(res.status, 0, `Expected rejection for ${key}=${value}`);
+    assert.match(res.stderr, new RegExp(`\\[ops-watchdog\\] ${key} must be`));
+    assert.equal(existsSync(marker), false, `Arithmetic injection executed for ${key}=${value}`);
+  }
+  assert.deepEqual(f.statusCalls(), []);
+
+  // Leading-zero decimal values (e.g. 08 / 09) must not fail as invalid Bash octal literals.
+  const octalSafe = f.run({
+    OPS_BACKUP_MAX_AGE_SECONDS: "093600",
+    OPS_ALERT_COOLDOWN_SECONDS: "08",
+    STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+  });
+  assert.equal(octalSafe.status, 0, octalSafe.stderr);
+});
+
+test("rejects CR, LF, and control characters in OPS_METRICS_TOKEN before invoking curl -K -", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+
+  for (const [label, badToken] of [
+    ["LF curl config injection", 'tok"\nurl = "https://evil.invalid'],
+    ["CR header injection", "tok\rX-Evil: 1"],
+    ["CRLF injection", "tok\r\nX-Evil: 1"],
+    ["TAB control char", "tok\ten"],
+    ["US control char", "tok\x1fen"],
+    ["DEL control char", "tok\x7fen"],
+  ]) {
+    const res = f.run({
+      OPS_METRICS_TOKEN: badToken,
+      STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+    });
+    assert.notEqual(res.status, 0, `Expected rejection for ${label}`);
+    assert.match(res.stderr, /OPS_METRICS_TOKEN must not contain CR, LF, or other control characters/);
+  }
+  assert.deepEqual(f.statusCalls(), []);
+
+  // Also reject CR/LF injected via ANSI-C $'...' quoting inside .env.
+  const fDotEnv = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    extraEnvLines: [`OPS_METRICS_TOKEN=$'tok\\nurl = "https://evil.invalid"'`],
+  });
+  fDotEnv.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  const dotEnvRes = fDotEnv.run({
+    STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+  });
+  assert.notEqual(dotEnvRes.status, 0);
+  assert.match(dotEnvRes.stderr, /OPS_METRICS_TOKEN must not contain CR, LF, or other control characters/);
+  assert.deepEqual(fDotEnv.statusCalls(), []);
+
+  // Printable tokens with quotes and backslashes remain accepted and properly escaped for curl -K -.
+  const printableRes = f.run({
+    OPS_METRICS_TOKEN: 'tok"en\\123',
+    STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()),
+  });
+  assert.equal(printableRes.status, 0, printableRes.stderr);
+  assert.deepEqual(f.statusCalls(), [
+    'http://127.0.0.1:3000/api/internal/status|header = "Authorization: Bearer tok\\"en\\\\123"',
+  ]);
 });

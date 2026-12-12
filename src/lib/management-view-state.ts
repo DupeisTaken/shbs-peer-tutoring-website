@@ -108,6 +108,7 @@ export const USER_VIEW_STATUSES = [
   "GRADUATED",
   "OPTED_OUT",
   "ARCHIVED",
+  "TRANSFERRED",
   "__none__",
 ] as const;
 export const USER_VIEW_ACCOUNTS = [

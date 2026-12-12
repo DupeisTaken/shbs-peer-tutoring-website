@@ -5,7 +5,7 @@ export function returnDestination(value: unknown, origin?: string): string {
   if (
     typeof value !== "string" ||
     !value ||
-    /[\\\s\u0000-\u001f]/.test(value) ||
+    /[\\\s\u0000-\u001f\u007f]/.test(value) ||
     /%(?:0[0-9a-f]|1[0-9a-f]|2f|5c|7f)/i.test(value)
   )
     return "/";
@@ -18,7 +18,15 @@ export function returnDestination(value: unknown, origin?: string): string {
     // Dot-segment normalization can turn a local path into //host. Returning that
     // string would let the redirect consumer reinterpret it as an external URL.
     if (url.pathname.startsWith("//")) return "/";
-    if (/^\/(?:api|signin|signout)(?:\/|$)/.test(url.pathname)) return "/";
+    // Decode before checking blocked prefixes so percent-encoded variants like
+    // `/%61pi/auth/signout` and malformed encodings fail closed to `/`.
+    const decodedPathname = decodeURIComponent(url.pathname);
+    if (
+      decodedPathname.startsWith("//") ||
+      /[\\\u0000-\u001f\u007f]/.test(decodedPathname) ||
+      /^\/(?:api|signin|signout)(?:\/|$)/i.test(decodedPathname)
+    )
+      return "/";
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return "/";

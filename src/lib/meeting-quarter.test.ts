@@ -154,6 +154,155 @@ describe("resolveTermForMeetingDate", () => {
         ?.id,
     ).toBe("current");
   });
+
+  it("compares UTC-midnight term bounds without shifting backward in negative-offset time zones", () => {
+    const terms: MeetingTermWindow[] = [
+      {
+        id: "q1",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        name: "26-27 Q1",
+        active: false,
+        startDate: new Date("2026-09-01T00:00:00Z"),
+        endDate: new Date("2026-10-31T00:00:00Z"),
+        createdAt: new Date("2026-08-15T00:00:00Z"),
+      },
+      {
+        id: "q2",
+        schoolYear: "26-27",
+        quarter: "Q2",
+        name: "26-27 Q2",
+        active: true,
+        startDate: new Date("2026-11-01T00:00:00Z"),
+        endDate: new Date("2027-01-15T00:00:00Z"),
+        createdAt: new Date("2026-10-15T00:00:00Z"),
+      },
+    ];
+
+    // 2026-10-31 23:30 EDT (2026-11-01T03:30:00Z) is still Oct 31 in America/New_York -> Q1.
+    expect(
+      resolveTermForMeetingDate(new Date("2026-11-01T03:30:00Z"), terms, {
+        timeZone: "America/New_York",
+      })?.id,
+    ).toBe("q1");
+    // 2026-11-01 00:30 EDT (2026-11-01T04:30:00Z, right before fall-back DST) is Nov 1 -> Q2.
+    expect(
+      resolveTermForMeetingDate(new Date("2026-11-01T04:30:00Z"), terms, {
+        timeZone: "America/New_York",
+      })?.id,
+    ).toBe("q2");
+    // 2026-09-01 00:30 EDT (2026-09-01T04:30:00Z) is Sep 1 -> Q1.
+    expect(
+      resolveTermForMeetingDate(new Date("2026-09-01T04:30:00Z"), terms, {
+        timeZone: "America/New_York",
+      })?.id,
+    ).toBe("q1");
+    // 2027-01-15 23:30 EST (2027-01-16T04:30:00Z) is still Jan 15 in America/New_York -> Q2.
+    expect(
+      resolveTermForMeetingDate(new Date("2027-01-16T04:30:00Z"), terms, {
+        timeZone: "America/New_York",
+      })?.id,
+    ).toBe("q2");
+  });
+
+  it("matches positive-offset early mornings on an open-ended term startDate", () => {
+    const terms: MeetingTermWindow[] = [
+      {
+        id: "q1",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        name: "26-27 Q1",
+        active: false,
+        startDate: new Date("2026-09-01T00:00:00Z"),
+        endDate: new Date("2026-10-31T00:00:00Z"),
+        createdAt: new Date("2026-08-20T00:00:00Z"),
+      },
+      {
+        id: "q2",
+        schoolYear: "26-27",
+        quarter: "Q2",
+        name: "26-27 Q2",
+        active: true,
+        startDate: new Date("2026-11-01T00:00:00Z"),
+        endDate: null,
+        createdAt: new Date("2026-10-20T00:00:00Z"),
+      },
+    ];
+
+    // 2026-11-01 00:05 and 07:30 Asia/Shanghai are 2026-10-31T16:05Z and 23:30Z in UTC,
+    // but both are calendar day 2026-11-01 in Shanghai and must land in open-ended Q2.
+    expect(
+      resolveTermForMeetingDate(new Date("2026-10-31T16:05:00Z"), terms, {
+        timeZone: "Asia/Shanghai",
+      })?.id,
+    ).toBe("q2");
+    expect(
+      resolveTermForMeetingDate(new Date("2026-10-31T23:30:00Z"), terms, {
+        timeZone: "Asia/Shanghai",
+      })?.id,
+    ).toBe("q2");
+    // 2026-10-31 23:55 Asia/Shanghai (2026-10-31T15:55:00Z) is still Q1.
+    expect(
+      resolveTermForMeetingDate(new Date("2026-10-31T15:55:00Z"), terms, {
+        timeZone: "Asia/Shanghai",
+      })?.id,
+    ).toBe("q1");
+  });
+
+  it("never routes inter-term gap meetings back into an ended earlier term", () => {
+    const gapTermsActiveNext: MeetingTermWindow[] = [
+      {
+        id: "q1",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        name: "26-27 Q1",
+        active: false,
+        startDate: new Date("2026-09-01T00:00:00Z"),
+        endDate: new Date("2026-10-31T00:00:00Z"),
+        createdAt: new Date("2026-08-20T00:00:00Z"),
+      },
+      {
+        id: "q2",
+        schoolYear: "26-27",
+        quarter: "Q2",
+        name: "26-27 Q2",
+        active: true,
+        startDate: new Date("2026-11-10T00:00:00Z"),
+        endDate: new Date("2027-01-15T00:00:00Z"),
+        createdAt: new Date("2026-10-20T00:00:00Z"),
+      },
+    ];
+
+    // Meeting on 2026-11-05 is in the gap after Q1 ended (Oct 31) and before Q2 starts (Nov 10).
+    expect(
+      resolveTermForMeetingDate(
+        new Date("2026-11-05T04:00:00Z"),
+        gapTermsActiveNext,
+        { timeZone: "Asia/Shanghai" },
+      )?.id,
+    ).toBe("q2");
+    expect(
+      resolveTermForMeetingDate(
+        new Date("2026-11-05T04:00:00Z"),
+        [...gapTermsActiveNext].reverse(),
+        { timeZone: "Asia/Shanghai" },
+      )?.id,
+    ).toBe("q2");
+
+    // Even if the ended earlier term is still flagged active while a future term exists,
+    // a gap meeting strictly after Q1's endDate must not be routed back into ended Q1.
+    const gapTermsActiveEnded: MeetingTermWindow[] = [
+      { ...gapTermsActiveNext[0]!, active: true },
+      { ...gapTermsActiveNext[1]!, active: false },
+    ];
+    expect(
+      resolveTermForMeetingDate(
+        new Date("2026-11-05T04:00:00Z"),
+        gapTermsActiveEnded,
+        { timeZone: "Asia/Shanghai" },
+      )?.id,
+    ).toBe("q2");
+  });
 });
 
 describe("getMeetingAutoExemption & resolveEffectiveMeetingStatus", () => {

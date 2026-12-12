@@ -2443,36 +2443,46 @@ describe("CMS page blocks, home content/slugs/defaults/images & landing links (7
       enterTranslations: "Enter Translations",
     };
 
-    const accountArb: fc.Arbitrary<SignedInLandingAccount | null> = fc.option(
-      fc.record({
-        role: roleArb,
-        suspendedAt: fc.option(boundedDateArb, { nil: null }),
-        mergedIntoId: fc.option(safeIdArb(1, 10), { nil: null }),
-        studentId: fc.option(safeIdArb(1, 10), { nil: null }),
-        tuteeMember: fc.boolean(),
-        crewStatus: fc.option(fc.constantFrom("ACTIVE", "INACTIVE", "PENDING"), {
-          nil: null,
-        }),
-        tutorId: fc.option(safeIdArb(1, 10), { nil: null }),
-        tutorAccessRevoked: fc.boolean(),
-        canTranslate: fc.boolean(),
-        schoolDeparture: fc.option(
-          fc.record({
-            reason: fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), {
-              nil: null,
-            }),
-            observerRevoked: fc.boolean(),
-            tutorDerived: fc.boolean(),
-          }),
-          { nil: null },
-        ),
-        tutor: fc.option(
-          fc.record({
-            status: fc.constantFrom("ACTIVE", "ARCHIVED", "PAUSED"),
-          }),
-          { nil: null },
-        ),
+    const nullableDateArb = fc.oneof(
+      { weight: 4, arbitrary: fc.constant<Date | null>(null) },
+      { weight: 1, arbitrary: boundedDateArb },
+    );
+    const nullableMergedIdArb = fc.oneof(
+      { weight: 4, arbitrary: fc.constant<string | null>(null) },
+      { weight: 1, arbitrary: safeIdArb(1, 10) },
+    );
+    const nonNullAccountArb: fc.Arbitrary<SignedInLandingAccount> = fc.record({
+      role: roleArb,
+      suspendedAt: nullableDateArb,
+      mergedIntoId: nullableMergedIdArb,
+      recoveryVoidedAt: nullableDateArb,
+      studentId: fc.option(safeIdArb(1, 10), { nil: null }),
+      tuteeMember: fc.boolean(),
+      crewStatus: fc.option(fc.constantFrom("ACTIVE", "INACTIVE", "PENDING"), {
+        nil: null,
       }),
+      tutorId: fc.option(safeIdArb(1, 10), { nil: null }),
+      tutorAccessRevoked: fc.boolean(),
+      canTranslate: fc.boolean(),
+      schoolDeparture: fc.option(
+        fc.record({
+          reason: fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), {
+            nil: null,
+          }),
+          observerRevoked: fc.boolean(),
+          tutorDerived: fc.boolean(),
+        }),
+        { nil: null },
+      ),
+      tutor: fc.option(
+        fc.record({
+          status: fc.constantFrom("ACTIVE", "ARCHIVED", "PAUSED"),
+        }),
+        { nil: null },
+      ),
+    });
+    const accountArb: fc.Arbitrary<SignedInLandingAccount | null> = fc.option(
+      nonNullAccountArb,
       { nil: null },
     );
 
@@ -2498,7 +2508,12 @@ describe("CMS page blocks, home content/slugs/defaults/images & landing links (7
             labels,
           });
 
-          if (!account || account.suspendedAt || account.mergedIntoId) {
+          if (
+            !account ||
+            account.suspendedAt ||
+            account.mergedIntoId ||
+            account.recoveryVoidedAt != null
+          ) {
             expect(map.byPath).toEqual({});
           } else {
             // Least-privilege checks
@@ -2524,6 +2539,13 @@ describe("CMS page blocks, home content/slugs/defaults/images & landing links (7
             }
           }
 
+          // Least-privilege primary CTA invariant (issue #1187 / #1190):
+          // `/signin` -> `/admin` always requires `portalAccess(account).canReadManagement === true`.
+          if (map.byPath["/signin"]?.href === "/admin") {
+            expect(account).not.toBeNull();
+            expect(portalAccess(account!).canReadManagement).toBe(true);
+          }
+
           // Invitation redemption is never rewritten
           expect(resolveSignedInLink("/register", map)).toBeNull();
           expect(resolveSignedInLink("/register-account", map)).toBeNull();
@@ -2539,6 +2561,31 @@ describe("CMS page blocks, home content/slugs/defaults/images & landing links (7
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+
+    // Explicit recovery-voided isolation: even an otherwise-active staff/elevated account
+    // with `recoveryVoidedAt != null` must yield `{ byPath: {} }` (issue #1187 / #1190).
+    fc.assert(
+      fc.property(
+        nonNullAccountArb,
+        boundedDateArb,
+        fc.boolean(),
+        (baseAccount, voidedAt, crewEnabled) => {
+          const voidedAccount: SignedInLandingAccount = {
+            ...baseAccount,
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: voidedAt,
+          };
+          const map = resolveSignedInLandingLinks({
+            account: voidedAccount,
+            crewEnabled,
+            labels,
+          });
+          expect(map).toEqual({ byPath: {} });
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

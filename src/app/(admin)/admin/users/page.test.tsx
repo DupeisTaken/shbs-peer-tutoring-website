@@ -1699,6 +1699,22 @@ it("shows status for Tutor-only, then clears it on mixed selection and Tutor exc
   expect(storedFilters().status).toEqual({ include: [], exclude: [] });
 });
 
+it("offers Transferred in the Tutor status filter and persists it", () => {
+  mount();
+  openRole();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Include Tutor" }));
+  fireEvent.click(statusControl()!);
+  fireEvent.click(
+    screen.getByRole("checkbox", {
+      name: `Include ${messages.admin.tutorStatus.TRANSFERRED}`,
+    }),
+  );
+  expect(storedFilters().status).toEqual({
+    include: ["TRANSFERRED"],
+    exclude: [],
+  });
+});
+
 it("repairs stale saved status before it can remove unrestricted results", () => {
   const saved = emptyUserFilters();
   saved.status.include = ["PENDING"];

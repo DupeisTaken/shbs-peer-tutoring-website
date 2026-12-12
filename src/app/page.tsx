@@ -15,8 +15,10 @@ import { renderSignedInWorkspaceHeader } from "~/app/_components/signed-in-works
 
 /**
  * Root route (`/`): always lands on Program Home.
- * Suspended accounts still route directly to `/suspended` for appeal; active signed-in
- * accounts receive the unified workspace header and role-aware link replacements.
+ * Active suspended accounts still route directly to `/suspended` for appeal;
+ * merged or recovery-voided sessions fall back to the public view; active
+ * signed-in accounts receive the unified workspace header and role-aware link
+ * replacements.
  */
 export default async function Home() {
   const session = await auth();
@@ -28,9 +30,10 @@ export default async function Home() {
       getTranslations(),
       getFeatures(db),
     ]);
-    if (account?.suspendedAt) redirect("/suspended");
 
-    if (account && !account.mergedIntoId) {
+    if (account && !account.mergedIntoId && !account.recoveryVoidedAt) {
+      if (account.suspendedAt) redirect("/suspended");
+
       const signedInLinks = resolveSignedInLandingLinks({
         account,
         crewEnabled: features.CREW,

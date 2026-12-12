@@ -121,4 +121,15 @@ describe("management presentation allowlists", () => {
       userDirectoryViewParser({ ...restored, roleExclude: [42] }),
     ).toBeUndefined();
   });
+  it("round-trips TRANSFERRED in user directory status filters", () => {
+    const filters = emptyUserFilters();
+    filters.role.include = ["TUTOR"];
+    filters.status.include = ["TRANSFERRED"];
+    filters.status.exclude = ["ARCHIVED"];
+    const saved = userDirectoryView(filters);
+    const restored = userDirectoryViewParser(saved)!;
+    expect(restored.statusInclude).toEqual(["TRANSFERRED"]);
+    expect(restored.statusExclude).toEqual(["ARCHIVED"]);
+    expect(userDirectoryFilters(restored)).toEqual(filters);
+  });
 });

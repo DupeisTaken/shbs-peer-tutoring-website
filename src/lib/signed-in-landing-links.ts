@@ -6,6 +6,7 @@ export type SignedInLandingAccount = {
   role: string;
   suspendedAt?: Date | null;
   mergedIntoId?: string | null;
+  recoveryVoidedAt?: Date | null;
   studentId?: string | null;
   tuteeMember?: boolean;
   crewStatus?: string | null;
@@ -64,13 +65,19 @@ export function resolveSignedInLandingLinks({
   crewEnabled: boolean;
   labels: SignedInLandingLinkLabels;
 }): SignedInLinkMap {
-  if (!account || account.suspendedAt || account.mergedIntoId) {
+  if (
+    !account ||
+    account.suspendedAt ||
+    account.mergedIntoId ||
+    account.recoveryVoidedAt
+  ) {
     return { byPath: {} };
   }
 
   const access = portalAccess(account);
-  const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(account.role);
-  const elevatedOrViewer = staff || account.role === "VIEWER";
+  const elevatedOrViewer = ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(
+    account.role,
+  );
   const canTutor =
     !account.tutorAccessRevoked &&
     !!(account.tutor ?? account.tutorId) &&
@@ -104,19 +111,22 @@ export function resolveSignedInLandingLinks({
   }
 
   // Replace generic `/signin` CTAs with the signed-in user's primary workspace.
-  const primary: SignedInLinkTarget | null = staff
-    ? { href: "/admin", label: labels.enterAdmin }
-    : access.canReadManagement
-      ? { href: "/admin", label: labels.enterOverview }
-      : canTutor
-        ? { href: "/dashboard", label: labels.enterTutor }
-        : hasTutee
-          ? { href: "/student", label: labels.enterTutee }
-          : canCrew
-            ? { href: "/patrol", label: labels.enterCrew }
-            : canTranslate
-              ? { href: "/localization", label: labels.enterTranslations }
-              : null;
+  const primary: SignedInLinkTarget | null = access.canReadManagement
+    ? {
+        href: "/admin",
+        label: access.managementReadOnly
+          ? labels.enterOverview
+          : labels.enterAdmin,
+      }
+    : canTutor
+      ? { href: "/dashboard", label: labels.enterTutor }
+      : hasTutee
+        ? { href: "/student", label: labels.enterTutee }
+        : canCrew
+          ? { href: "/patrol", label: labels.enterCrew }
+          : canTranslate
+            ? { href: "/localization", label: labels.enterTranslations }
+            : null;
   if (primary) {
     byPath["/signin"] = primary;
   }

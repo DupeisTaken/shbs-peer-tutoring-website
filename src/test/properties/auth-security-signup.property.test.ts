@@ -366,18 +366,27 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
         "/signin",
         "/signin?callbackUrl=/admin",
         "/signout/confirm",
+        "/%61pi/auth/signout",
+        "/%73ignin",
+        "/%73ignout",
         "/messages\r\nSet-Cookie: a=1",
+        "/messages\u007fevil",
         "/messages%2f..%2fevil",
         "/messages%5cevil",
         "/messages%00evil",
         "/messages%7fevil",
+        "/%E0%A4%A",
+        "/%ZZ",
+        "/%",
         "/.//evil.example",
         "/a/..//evil.example",
       ),
       fc.constant(null),
       fc.constant(undefined),
       fc.integer(),
-      fc.dictionary(fc.string({ maxLength: 6 }), fc.string({ maxLength: 6 })),
+      fc.dictionary(fc.string({ maxLength: 6 }), fc.string({ maxLength: 6 }), {
+        noNullPrototype: true,
+      }),
     );
 
     fc.assert(
@@ -385,15 +394,56 @@ describe("Cluster 1: Open-redirect prevention, email origin & safe links (fd2986
         const out = returnDestination(input, "https://app.example");
         expect(out.startsWith("/")).toBe(true);
         expect(out.startsWith("//")).toBe(false);
-        expect(/[\\\s\u0000-\u001f]/.test(out)).toBe(false);
+        expect(/[\\\s\u0000-\u001f\u007f]/.test(out)).toBe(false);
         const parsed = new URL(out, "https://internal.invalid");
-        expect(/^\/(?:api|signin|signout)(?:\/|$)/.test(parsed.pathname)).toBe(
+        const decodedPathname = decodeURIComponent(parsed.pathname);
+        expect(/^\/(?:api|signin|signout)(?:\/|$)/i.test(parsed.pathname)).toBe(
           false,
         );
+        expect(
+          /^\/(?:api|signin|signout)(?:\/|$)/i.test(decodedPathname),
+        ).toBe(false);
         expect(returnDestination(out, "https://app.example")).toBe(out);
         expect(returnDestination(out)).toBe(out);
       }),
       { numRuns: PROP_RUNS.standard },
+    );
+
+    // Percent-encoded blocked routes, literal DEL (\u007f), and malformed % encodings
+    // must all fall back to "/" (issue #1164 / #1190).
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "/%61pi",
+          "/%61pi/auth/signout",
+          "/%61%70%69/trpc",
+          "/%41pi/health",
+          "/%73ignin",
+          "/%73%69%67%6e%69%6e",
+          "/%73ignout",
+          "/%73ignout/confirm",
+        ),
+        safeSegmentArb,
+        fc.constantFrom("%", "%2", "%ZZ", "%E0%A4%A", "%G0"),
+        (encodedBlocked, tail, badPercent) => {
+          expect(returnDestination(encodedBlocked)).toBe("/");
+          expect(returnDestination(encodedBlocked, "https://app.example")).toBe(
+            "/",
+          );
+          expect(returnDestination(`${encodedBlocked}/${tail}?next=/admin`)).toBe(
+            "/",
+          );
+          expect(returnDestination(`/${tail}\u007f/page`)).toBe("/");
+          expect(
+            returnDestination(`/${tail}?k=v\u007f`, "https://app.example"),
+          ).toBe("/");
+          expect(returnDestination(`/${badPercent}`)).toBe("/");
+          expect(
+            returnDestination(`/${tail}/${badPercent}`, "https://app.example"),
+          ).toBe("/");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 
@@ -1766,6 +1816,22 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
         // Configured instant retention for valid target-bound next
         expect(view.opensAt).toBe(next.opensAt);
 
+        // FAILED refresh always classifies as needsReview regardless of valid flag (issue #1188 / #1190)
+        if (next.refresh?.state === "FAILED") {
+          expect(view.state).toBe("needsReview");
+        }
+
+        // SCHEDULED refresh with executeAt > opensAt must never claim pendingActivation while now < executeAt
+        if (
+          next.refresh?.state === "SCHEDULED" &&
+          next.opensAt !== null &&
+          new Date(next.refresh.executeAt).getTime() >
+            new Date(next.opensAt).getTime() &&
+          baseMs < new Date(next.refresh.executeAt).getTime()
+        ) {
+          expect(view.state).not.toBe("pendingActivation");
+        }
+
         // No false "scheduled" claim
         if (view.state === "scheduled") {
           expect(next.enabled).toBe(true);
@@ -1784,9 +1850,90 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
       }),
       { numRuns: PROP_RUNS.standard },
     );
+
+    // Targeted invariants for FAILED refresh (valid true/false) and SCHEDULED executeAt > opensAt
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.option(offsetDateStrArb, { nil: null }),
+        fc.option(offsetDateStrArb, { nil: null }),
+        offsetDateStrArb,
+        (valid, enabled, preparationValid, opensAt, closesAt, executeAt) => {
+          const view = publicSignupView(
+            {
+              serverNow: new Date(baseMs).toISOString(),
+              timeZone: "UTC",
+              current: null,
+              next: {
+                label: "2026–27 Q2",
+                opensAt,
+                closesAt,
+                enabled,
+                previewUrl: null,
+                preparationValid,
+                refresh: { executeAt, state: "FAILED", valid },
+              },
+            },
+            baseMs,
+          );
+          expect(view.state).toBe("needsReview");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc
+          .integer({ min: 1_000, max: 86_400_000 })
+          .chain((gapMs) =>
+            fc.tuple(
+              fc.constant(gapMs),
+              fc.integer({ min: -gapMs, max: gapMs - 1 }),
+              fc.integer({ min: 1_000, max: 86_400_000 }),
+            ),
+          ),
+        ([gapMs, nowOffsetFromOpening, closeAfterExecMs]) => {
+          const openingMs = baseMs;
+          const executeAtMs = openingMs + gapMs;
+          const closesAtMs = executeAtMs + closeAfterExecMs;
+          const baseTransition: PublicSignupTransition = {
+            serverNow: new Date(openingMs).toISOString(),
+            timeZone: "UTC",
+            current: null,
+            next: {
+              label: "2026–27 Q2",
+              opensAt: new Date(openingMs).toISOString(),
+              closesAt: new Date(closesAtMs).toISOString(),
+              enabled: true,
+              previewUrl: null,
+              preparationValid: true,
+              refresh: {
+                executeAt: new Date(executeAtMs).toISOString(),
+                state: "SCHEDULED",
+                valid: true,
+              },
+            },
+          };
+
+          // Both arbitrary now < executeAt (including opensAt <= now < executeAt) and exact now === opensAt
+          for (const nowMs of [openingMs + nowOffsetFromOpening, openingMs]) {
+            const view = publicSignupView(
+              { ...baseTransition, serverNow: new Date(nowMs).toISOString() },
+              nowMs,
+            );
+            expect(view.state).not.toBe("pendingActivation");
+            expect(view.state).toBe("needsReview");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
   });
 
-  it("signupSettings locks essential fields, normalizeTuteeFields & normalizeTutorSubject are idempotent, and surveyInput lowercases email", () => {
+  it("signupSettings locks essential fields and preserves valid settings across partial-invalid input; normalizeTuteeFields & normalizeTutorSubject are idempotent; surveyInput lowercases email", () => {
     fc.assert(
       fc.property(
         fc.oneof(
@@ -1814,6 +1961,123 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
                 expect(resolved[form][field.key]).toBe("required");
               }
             }
+          }
+          expect(signupSettings(resolved)).toEqual(resolved);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Partial-invalid signupSettings preservation (issue #1189 / #1190):
+    // invalid field values, unknown/legacy keys, prototype keys, or one invalid form
+    // must never reset unrelated valid unlocked fields to defaults.
+    const invalidFieldValueArb = fc.oneof(
+      fc.constant("invalid-state"),
+      fc.constant(""),
+      fc.integer(),
+      fc.boolean(),
+      fc.constant(null),
+      fc.constant([]),
+      fc.constant({}),
+    );
+    const unlockedTuteeKeys = SIGNUP_FIELDS.tutee
+      .filter((f) => !f.locked)
+      .map((f) => f.key);
+    const unlockedTutorKeys = SIGNUP_FIELDS.tutor
+      .filter((f) => !f.locked)
+      .map((f) => f.key);
+
+    fc.assert(
+      fc.property(
+        fc.record(
+          Object.fromEntries(
+            unlockedTuteeKeys.map((k) => [k, fieldStateArb]),
+          ) as Record<string, fc.Arbitrary<FieldState>>,
+        ),
+        fc.record(
+          Object.fromEntries(
+            unlockedTutorKeys.map((k) => [k, fieldStateArb]),
+          ) as Record<string, fc.Arbitrary<FieldState>>,
+        ),
+        fc.integer({ min: 0, max: unlockedTuteeKeys.length - 1 }),
+        fc.integer({ min: 0, max: unlockedTutorKeys.length - 1 }),
+        invalidFieldValueArb,
+        safeIdArb(3, 10),
+        (
+          tuteeValid,
+          tutorValid,
+          corruptTuteeIdx,
+          corruptTutorIdx,
+          badVal,
+          unknownKey,
+        ) => {
+          const corruptTuteeKey = unlockedTuteeKeys[corruptTuteeIdx]!;
+          const corruptTutorKey = unlockedTutorKeys[corruptTutorIdx]!;
+
+          const rawTutee: Record<string, unknown> = {
+            ...tuteeValid,
+            name: "hidden",
+            [corruptTuteeKey]: badVal,
+            [`legacy_${unknownKey}`]: badVal,
+          };
+          Object.defineProperty(rawTutee, "__proto__", {
+            value: "hidden",
+            enumerable: true,
+            configurable: true,
+          });
+          const rawTutor: Record<string, unknown> = {
+            ...tutorValid,
+            policy: "optional",
+            [corruptTutorKey]: badVal,
+            [`legacy_${unknownKey}`]: "required",
+            constructor: "hidden",
+          };
+
+          const resolved = signupSettings({
+            tutee: rawTutee,
+            tutor: rawTutor,
+            legacyForm: badVal,
+          });
+
+          for (const field of SIGNUP_FIELDS.tutee) {
+            if (field.locked) {
+              expect(resolved.tutee[field.key]).toBe("required");
+            } else if (field.key === corruptTuteeKey) {
+              expect(resolved.tutee[field.key]).toBe(field.initial);
+            } else {
+              expect(resolved.tutee[field.key]).toBe(tuteeValid[field.key]);
+            }
+          }
+          for (const field of SIGNUP_FIELDS.tutor) {
+            if (field.locked) {
+              expect(resolved.tutor[field.key]).toBe("required");
+            } else if (field.key === corruptTutorKey) {
+              expect(resolved.tutor[field.key]).toBe(field.initial);
+            } else {
+              expect(resolved.tutor[field.key]).toBe(tutorValid[field.key]);
+            }
+          }
+          expect(Object.keys(resolved.tutee)).toEqual(
+            SIGNUP_FIELDS.tutee.map((f) => f.key),
+          );
+          expect(Object.keys(resolved.tutor)).toEqual(
+            SIGNUP_FIELDS.tutor.map((f) => f.key),
+          );
+
+          // Invalid sibling form (e.g. tutee is non-object) still preserves valid tutor form
+          const oneFormBroken = signupSettings({
+            tutee: badVal,
+            tutor: tutorValid,
+          });
+          for (const field of SIGNUP_FIELDS.tutor) {
+            expect(oneFormBroken.tutor[field.key]).toBe(
+              field.locked ? "required" : tutorValid[field.key],
+            );
+          }
+          for (const field of SIGNUP_FIELDS.tutee) {
+            expect(oneFormBroken.tutee[field.key]).toBe(
+              field.locked ? "required" : field.initial,
+            );
           }
         },
       ),

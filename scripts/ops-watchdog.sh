@@ -49,12 +49,15 @@ OPS_METRICS_TOKEN="${OPS_METRICS_TOKEN:-}"
 OPS_ALERT_WEBHOOK_URL="${OPS_ALERT_WEBHOOK_URL:-}"
 OPS_BACKUP_MAX_AGE_SECONDS="${OPS_BACKUP_MAX_AGE_SECONDS:-93600}" # 26 hours
 OPS_ALERT_COOLDOWN_SECONDS="${OPS_ALERT_COOLDOWN_SECONDS:-1800}"  # 30 minutes
+OPS_STATUS_TIMEOUT_SECONDS="${OPS_STATUS_TIMEOUT_SECONDS:-10}"
+OPS_COMPOSE_EXEC_TIMEOUT_SECONDS="${OPS_COMPOSE_EXEC_TIMEOUT_SECONDS:-15}"
 OPS_CHECK_BACKUP="${OPS_CHECK_BACKUP:-1}"
 OPS_WATCHDOG_STATE_FILE="${OPS_WATCHDOG_STATE_FILE:-$BACKUP_DIR/.ops-watchdog-state}"
 UPSTREAM_CADDY="$PROJECT_DIR/.caddy-state/upstream.caddy"
 LEGACY_UPSTREAM_CONF="$PROJECT_DIR/.caddy-upstream.conf"
 
 validate_http_url() {
+  local LC_ALL=C
   local name="$1" url="$2"
   if [[ -n "$url" && ! "$url" =~ ^https?://[^[:space:][:cntrl:]]+$ ]]; then
     echo "[ops-watchdog] ${name} must start with http:// or https:// and contain no whitespace or control characters." >&2
@@ -62,8 +65,38 @@ validate_http_url() {
   fi
 }
 
+validate_header_token() {
+  local LC_ALL=C
+  local name="$1" value="$2"
+  if [[ -n "$value" ]] && { [[ "$value" == *$'\r'* || "$value" == *$'\n'* || "$value" =~ [[:cntrl:]] ]]; }; then
+    echo "[ops-watchdog] ${name} must not contain CR, LF, or other control characters." >&2
+    exit 1
+  fi
+}
+
+validate_non_negative_int() {
+  local name="$1" value="$2"
+  if [[ ! "$value" =~ ^[0-9]+$ ]]; then
+    echo "[ops-watchdog] ${name} must be a non-negative integer." >&2
+    exit 1
+  fi
+}
+
+validate_positive_int() {
+  local name="$1" value="$2"
+  if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
+    echo "[ops-watchdog] ${name} must be a positive integer." >&2
+    exit 1
+  fi
+}
+
 validate_http_url "OPS_STATUS_URL" "$OPS_STATUS_URL"
 validate_http_url "OPS_ALERT_WEBHOOK_URL" "$OPS_ALERT_WEBHOOK_URL"
+validate_header_token "OPS_METRICS_TOKEN" "$OPS_METRICS_TOKEN"
+validate_non_negative_int "OPS_BACKUP_MAX_AGE_SECONDS" "$OPS_BACKUP_MAX_AGE_SECONDS"
+validate_non_negative_int "OPS_ALERT_COOLDOWN_SECONDS" "$OPS_ALERT_COOLDOWN_SECONDS"
+validate_positive_int "OPS_STATUS_TIMEOUT_SECONDS" "$OPS_STATUS_TIMEOUT_SECONDS"
+validate_positive_int "OPS_COMPOSE_EXEC_TIMEOUT_SECONDS" "$OPS_COMPOSE_EXEC_TIMEOUT_SECONDS"
 
 NOW_EPOCH="$(date +%s)"
 if [[ ! "$NOW_EPOCH" =~ ^[0-9]+$ ]]; then
@@ -117,10 +150,10 @@ fetch_internal_status() {
       escaped_token="${escaped_token//\"/\\\"}"
       raw="$(
         printf 'header = "Authorization: Bearer %s"\n' "$escaped_token" |
-          curl -sS --max-time 10 -w $'\n%{http_code}' -K - -- "$OPS_STATUS_URL" 2>/dev/null
+          curl -sS --max-time "$OPS_STATUS_TIMEOUT_SECONDS" -w $'\n%{http_code}' -K - -- "$OPS_STATUS_URL" 2>/dev/null
       )" || rc=$?
     else
-      raw="$(curl -sS --max-time 10 -w $'\n%{http_code}' -- "$OPS_STATUS_URL" 2>/dev/null)" || rc=$?
+      raw="$(curl -sS --max-time "$OPS_STATUS_TIMEOUT_SECONDS" -w $'\n%{http_code}' -- "$OPS_STATUS_URL" 2>/dev/null)" || rc=$?
     fi
   else
     local service
@@ -129,12 +162,18 @@ fetch_internal_status() {
     if [[ "$service" == "app-blue" || "$service" == "app-green" ]]; then
       compose_args+=(-f "$PROJECT_DIR/docker-compose.bluegreen.yml")
     fi
+    local fetch_timeout_ms=$(( 10#$OPS_STATUS_TIMEOUT_SECONDS * 1000 ))
     # Read OPS_METRICS_TOKEN from inside the container environment (loaded via env_file)
-    # rather than passing secrets on host docker CLI argv.
-    raw="$(
-      docker compose "${compose_args[@]}" exec -T "$service" \
-        node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h }).then(async (r) => { const body = await r.text(); process.stdout.write(body + '\n' + r.status); }).catch(() => process.exit(1));" 2>/dev/null
-    )" || rc=$?
+    # rather than passing secrets on host docker CLI argv. Bound both in-container fetch
+    # (AbortSignal.timeout) and host docker compose exec (timeout when available).
+    local -a exec_cmd=(
+      docker compose "${compose_args[@]}" exec -T "$service"
+      node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(${fetch_timeout_ms}) }).then(async (r) => { const body = await r.text(); process.stdout.write(body + '\n' + r.status); }).catch(() => process.exit(1));"
+    )
+    if command -v timeout >/dev/null 2>&1; then
+      exec_cmd=(timeout "$OPS_COMPOSE_EXEC_TIMEOUT_SECONDS" "${exec_cmd[@]}")
+    fi
+    raw="$("${exec_cmd[@]}" 2>/dev/null)" || rc=$?
   fi
 
   if (( rc != 0 )) || [[ -z "$raw" ]]; then
@@ -243,21 +282,21 @@ if [[ "$OPS_CHECK_BACKUP" != "0" ]]; then
       fi
     done < "$STATUS_PROM"
 
-    if (( BACKUP_LOCK_BLOCKED == 1 )); then
+    if (( 10#$BACKUP_LOCK_BLOCKED == 1 )); then
       add_alert "backup_lock_blocked"
     fi
-    if (( found_exit == 1 && BACKUP_EXIT_CODE != 0 )); then
+    if (( found_exit == 1 && 10#$BACKUP_EXIT_CODE != 0 )); then
       add_alert "backup_last_run_failed"
     fi
-    if (( last_success <= 0 )); then
+    if (( 10#$last_success <= 0 )); then
       BACKUP_AGE_SECONDS=-1
       add_alert "backup_stale"
     else
-      BACKUP_AGE_SECONDS=$(( NOW_EPOCH - last_success ))
+      BACKUP_AGE_SECONDS=$(( 10#$NOW_EPOCH - 10#$last_success ))
       if (( BACKUP_AGE_SECONDS < 0 )); then
         BACKUP_AGE_SECONDS=0
       fi
-      if (( BACKUP_AGE_SECONDS > OPS_BACKUP_MAX_AGE_SECONDS )); then
+      if (( BACKUP_AGE_SECONDS > 10#$OPS_BACKUP_MAX_AGE_SECONDS )); then
         add_alert "backup_stale"
       fi
     fi
@@ -336,7 +375,7 @@ if (( n > 0 )); then
   should_notify=0
   if [[ "$SIGNATURE" != "$PREV_SIGNATURE" ]]; then
     should_notify=1
-  elif (( NOW_EPOCH - PREV_SENT_EPOCH >= OPS_ALERT_COOLDOWN_SECONDS )); then
+  elif (( 10#$NOW_EPOCH - 10#$PREV_SENT_EPOCH >= 10#$OPS_ALERT_COOLDOWN_SECONDS )); then
     should_notify=1
   fi
 

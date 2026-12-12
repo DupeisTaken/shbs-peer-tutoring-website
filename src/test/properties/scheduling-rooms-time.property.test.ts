@@ -1392,7 +1392,7 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
     );
   });
 
-  it("programDayStart and programDayEnd partition consecutive calendar days contiguously across DST", () => {
+  it("programDayStart and programDayEnd partition consecutive calendar days contiguously across DST and reject invalid calendar dates", () => {
     fc.assert(
       fc.property(isoDateKeyArb, ianaTimeZoneArb, (dateKey, timeZone) => {
         const start = programDayStart(dateKey, timeZone);
@@ -1409,6 +1409,51 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
         const dayMs = nextStart.getTime() - start.getTime();
         expect(dayMs).toBeGreaterThanOrEqual(22 * 3_600_000);
         expect(dayMs).toBeLessThanOrEqual(26 * 3_600_000);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Invalid calendar dates must throw instead of rolling over (issue #1164 / #1190)
+    const nonLeapYearArb = fc
+      .integer({ min: 2020, max: 2035 })
+      .filter((y) => y % 4 !== 0 || (y % 100 === 0 && y % 400 !== 0));
+    const invalidDateKeyArb = fc.oneof(
+      nonLeapYearArb.map((y) => `${y}-02-29`),
+      fc
+        .tuple(fc.integer({ min: 2020, max: 2035 }), fc.constantFrom(30, 31))
+        .map(([y, d]) => `${y}-02-${String(d).padStart(2, "0")}`),
+      fc
+        .tuple(
+          fc.integer({ min: 2020, max: 2035 }),
+          fc.constantFrom("04", "06", "09", "11"),
+        )
+        .map(([y, m]) => `${y}-${m}-31`),
+      fc
+        .tuple(
+          fc.integer({ min: 2020, max: 2035 }),
+          fc.constantFrom("00", "13", "99"),
+          fc.integer({ min: 1, max: 28 }),
+        )
+        .map(([y, m, d]) => `${y}-${m}-${String(d).padStart(2, "0")}`),
+      fc
+        .tuple(
+          fc.integer({ min: 2020, max: 2035 }),
+          fc.integer({ min: 1, max: 12 }),
+          fc.constantFrom("00", "32"),
+        )
+        .map(([y, m, d]) => `${y}-${String(m).padStart(2, "0")}-${d}`),
+      fc.constantFrom(
+        "2026-2-01",
+        "2026-02-1",
+        "not-a-date",
+        "",
+        "2026-02-31T00:00",
+      ),
+    );
+
+    fc.assert(
+      fc.property(invalidDateKeyArb, ianaTimeZoneArb, (badDateKey, timeZone) => {
+        expect(() => programDayEnd(badDateKey, timeZone)).toThrow();
       }),
       { numRuns: PROP_RUNS.standard },
     );
@@ -2650,11 +2695,40 @@ describe("9. Meeting quarter resolution, auto-exemption, excuse cutoff & period 
           ),
       );
 
+    const negativeOffsetZoneArb = fc.constantFrom(
+      "America/New_York",
+      "America/Los_Angeles",
+      "America/Chicago",
+      "America/Santiago",
+    );
+    const positiveOffsetZoneArb = fc.constantFrom(
+      "Asia/Shanghai",
+      "Asia/Tokyo",
+      "Asia/Kolkata",
+      "Pacific/Auckland",
+    );
+    const allOffsetZoneArb = fc.oneof(
+      negativeOffsetZoneArb,
+      positiveOffsetZoneArb,
+      fc.constant("UTC"),
+    );
+    const dstOrCalendarDayArb = fc.oneof(
+      isoDateKeyArb,
+      fc.constantFrom(
+        "2026-03-08",
+        "2026-11-01",
+        "2026-04-05",
+        "2026-09-27",
+        "2025-03-09",
+        "2025-11-02",
+      ),
+    );
+
     fc.assert(
       fc.property(
         uniqueTermsArb,
         boundedDateArb,
-        nonDstZoneArb,
+        allOffsetZoneArb,
         fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 5, maxLength: 5 }),
         (terms, meetingDate, timeZone, permKeys) => {
           const res = resolveTermForMeetingDate(meetingDate, terms, { timeZone });
@@ -2693,6 +2767,207 @@ describe("9. Meeting quarter resolution, auto-exemption, excuse cutoff & period 
               { timeZone: "UTC" },
             )?.id,
           ).toBe("explicit-target");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Calendar-day containment across negative- and positive-offset zones including DST dates
+    // and UTC-midnight Term bounds (issue #1162 / #1190).
+    fc.assert(
+      fc.property(
+        dstOrCalendarDayArb,
+        fc.integer({ min: 0, max: 45 }),
+        allOffsetZoneArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 3, maxLength: 3 }),
+        (startDay, spanDays, timeZone, permKeys) => {
+          const endDay = addPlanningDays(startDay, spanDays);
+          const prevEndDay = addPlanningDays(startDay, -1);
+          const prevStartDay = addPlanningDays(prevEndDay, -30);
+          const nextStartDay = addPlanningDays(endDay, 1);
+
+          const prevTerm: MeetingTermWindow = {
+            id: "prev-term",
+            schoolYear: "24-25",
+            quarter: "Q1",
+            name: "24-25 Q1",
+            active: false,
+            startDate: new Date(`${prevStartDay}T00:00:00.000Z`),
+            endDate: new Date(`${prevEndDay}T00:00:00.000Z`),
+            createdAt: new Date(`${prevStartDay}T00:00:00.000Z`),
+          };
+          const targetTerm: MeetingTermWindow = {
+            id: "target-term",
+            schoolYear: "24-25",
+            quarter: "Q2",
+            name: "24-25 Q2",
+            active: false,
+            startDate: new Date(`${startDay}T00:00:00.000Z`),
+            endDate: new Date(`${endDay}T00:00:00.000Z`),
+            createdAt: new Date(`${startDay}T00:00:00.000Z`),
+          };
+          const fallbackActiveTerm: MeetingTermWindow = {
+            id: "later-active",
+            schoolYear: "24-25",
+            quarter: "Q3",
+            name: "24-25 Q3",
+            active: true,
+            startDate: new Date(`${nextStartDay}T00:00:00.000Z`),
+            endDate: null,
+            createdAt: new Date(`${nextStartDay}T00:00:00.000Z`),
+          };
+          const terms = permuteWithKeys(
+            [prevTerm, targetTerm, fallbackActiveTerm],
+            permKeys,
+          );
+
+          // Start boundary (00:00 local) and end boundary (23:59:59.999 local, which is already
+          // the next UTC calendar day in negative-offset zones) must both match targetTerm.
+          const firstLocalInstant = programDayStart(startDay, timeZone);
+          const lastLocalInstant = programDayEnd(endDay, timeZone);
+          expect(
+            resolveTermForMeetingDate(firstLocalInstant, terms, { timeZone })?.id,
+          ).toBe("target-term");
+          expect(
+            resolveTermForMeetingDate(lastLocalInstant, terms, { timeZone })?.id,
+          ).toBe("target-term");
+
+          // Late evening on prevEndDay (23:59:59.999 local, which is already startDay in UTC
+          // for negative-offset zones) must remain in prevTerm, never shifting into targetTerm.
+          const prevDayEndInstant = programDayEnd(prevEndDay, timeZone);
+          expect(
+            resolveTermForMeetingDate(prevDayEndInstant, terms, { timeZone })?.id,
+          ).toBe("prev-term");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Positive-offset early mornings (00:00–07:59 local time) on open-ended Term start dates
+    // must match the open-ended term even when UTC timestamp is still on the previous UTC day.
+    fc.assert(
+      fc.property(
+        dstOrCalendarDayArb,
+        fc.integer({ min: 0, max: 479 }),
+        positiveOffsetZoneArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 3, maxLength: 3 }),
+        (openStartDay, earlyMinute, timeZone, permKeys) => {
+          const prevEndDay = addPlanningDays(openStartDay, -1);
+          const prevStartDay = addPlanningDays(prevEndDay, -30);
+          const laterStartDay = addPlanningDays(openStartDay, 60);
+
+          const endedEarlierTerm: MeetingTermWindow = {
+            id: "ended-q1",
+            schoolYear: "25-26",
+            quarter: "Q1",
+            name: "25-26 Q1",
+            active: false,
+            startDate: new Date(`${prevStartDay}T00:00:00.000Z`),
+            endDate: new Date(`${prevEndDay}T00:00:00.000Z`),
+            createdAt: new Date(`${prevStartDay}T00:00:00.000Z`),
+          };
+          const openEndedTerm: MeetingTermWindow = {
+            id: "open-q2",
+            schoolYear: "25-26",
+            quarter: "Q2",
+            name: "25-26 Q2",
+            active: false,
+            startDate: new Date(`${openStartDay}T00:00:00.000Z`),
+            endDate: null,
+            createdAt: new Date(`${openStartDay}T00:00:00.000Z`),
+          };
+          const futureActiveTerm: MeetingTermWindow = {
+            id: "future-q3",
+            schoolYear: "25-26",
+            quarter: "Q3",
+            name: "25-26 Q3",
+            active: true,
+            startDate: new Date(`${laterStartDay}T00:00:00.000Z`),
+            endDate: null,
+            createdAt: new Date(`${laterStartDay}T00:00:00.000Z`),
+          };
+
+          const earlyMorningInstant = new Date(
+            programDayStart(openStartDay, timeZone).getTime() +
+              earlyMinute * 60_000,
+          );
+          expect(programDateKey(earlyMorningInstant, timeZone)).toBe(
+            openStartDay,
+          );
+
+          const terms = permuteWithKeys(
+            [endedEarlierTerm, openEndedTerm, futureActiveTerm],
+            permKeys,
+          );
+          expect(
+            resolveTermForMeetingDate(earlyMorningInstant, terms, { timeZone })
+              ?.id,
+          ).toBe("open-q2");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Inter-term gap rejection: meetings strictly after an ended term's explicit endDate
+    // must NEVER resolve back to that ended term even when later terms exist (issue #1162 / #1190).
+    fc.assert(
+      fc.property(
+        dstOrCalendarDayArb,
+        fc.integer({ min: 1, max: 30 }),
+        fc.integer({ min: 2, max: 20 }),
+        allOffsetZoneArb,
+        fc.boolean(),
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 3, maxLength: 3 }),
+        (endedStartDay, endedSpanDays, gapDays, timeZone, useDayEnd, permKeys) => {
+          const endedEndDay = addPlanningDays(endedStartDay, endedSpanDays);
+          const laterStartDay = addPlanningDays(endedEndDay, gapDays);
+          const laterEndDay = addPlanningDays(laterStartDay, 45);
+          const thirdStartDay = addPlanningDays(laterEndDay, 5);
+          // Pick a calendar day strictly inside (endedEndDay, laterStartDay)
+          const gapDay = addPlanningDays(endedEndDay, 1);
+
+          const endedTerm: MeetingTermWindow = {
+            id: "ended-term",
+            schoolYear: "25-26",
+            quarter: "Q1",
+            name: "25-26 Q1",
+            active: false,
+            startDate: new Date(`${endedStartDay}T00:00:00.000Z`),
+            endDate: new Date(`${endedEndDay}T00:00:00.000Z`),
+            createdAt: new Date(`${endedStartDay}T00:00:00.000Z`),
+          };
+          const laterTerm: MeetingTermWindow = {
+            id: "later-term",
+            schoolYear: "25-26",
+            quarter: "Q2",
+            name: "25-26 Q2",
+            active: true,
+            startDate: new Date(`${laterStartDay}T00:00:00.000Z`),
+            endDate: new Date(`${laterEndDay}T00:00:00.000Z`),
+            createdAt: new Date(`${laterStartDay}T00:00:00.000Z`),
+          };
+          const thirdTerm: MeetingTermWindow = {
+            id: "third-term",
+            schoolYear: "25-26",
+            quarter: "Q3",
+            name: "25-26 Q3",
+            active: false,
+            startDate: new Date(`${thirdStartDay}T00:00:00.000Z`),
+            endDate: null,
+            createdAt: new Date(`${thirdStartDay}T00:00:00.000Z`),
+          };
+
+          const gapInstant = useDayEnd
+            ? programDayEnd(gapDay, timeZone)
+            : programDayStart(gapDay, timeZone);
+          const terms = permuteWithKeys(
+            [endedTerm, laterTerm, thirdTerm],
+            permKeys,
+          );
+          const resolved = resolveTermForMeetingDate(gapInstant, terms, {
+            timeZone,
+          });
+          expect(resolved?.id).not.toBe("ended-term");
         },
       ),
       { numRuns: PROP_RUNS.standard },
