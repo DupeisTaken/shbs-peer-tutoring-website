@@ -35,6 +35,11 @@ import {
 } from "~/server/program/time-zone";
 import { isProgramTimeZone } from "~/lib/program-time";
 import { programTimeZoneOptions } from "~/lib/program-time-zone-options";
+import {
+  databaseScope,
+  deferUntilCommit,
+  runWithAfterCommitScope,
+} from "~/server/db-scope";
 import { inTransaction, lockEntity } from "~/server/transactions";
 import { prepareNextRecruitmentSchema } from "~/lib/next-recruitment";
 import {
@@ -541,48 +546,58 @@ export const programRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const result = await inTransaction(ctx.db, async (tx) => {
-        // Period first matches preparation/refresh; changing the display zone never
-        // rewrites saved instants, but an older entered-time review must be reloaded.
-        await lockNextRecruitment(tx);
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
-        const previous = await getProgramTimeZone(tx);
-        if (previous !== input.expectedTimeZone)
-          throw new TRPCError({
-            code: "CONFLICT",
-            message:
-              "The program time zone changed. Reload and review the latest setting.",
+      return runWithAfterCommitScope(ctx.db, async () => {
+        let changed = false;
+        let deferred = false;
+        const result = await inTransaction(ctx.db, async (tx) => {
+          // Period first matches preparation/refresh; changing the display zone never
+          // rewrites saved instants, but an older entered-time review must be reloaded.
+          await lockNextRecruitment(tx);
+          await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+            "ADMIN",
+            "HEAD",
+          ]);
+          const previous = await getProgramTimeZone(tx);
+          if (previous !== input.expectedTimeZone)
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "The program time zone changed. Reload and review the latest setting.",
+            });
+          if (previous === input.timeZone) return { timeZone: previous };
+          await tx.programSettings.upsert({
+            where: { id: "program" },
+            create: { id: "program", timeZone: input.timeZone },
+            update: { timeZone: input.timeZone },
           });
-        if (previous === input.timeZone) return { timeZone: previous };
-        await tx.programSettings.upsert({
-          where: { id: "program" },
-          create: { id: "program", timeZone: input.timeZone },
-          update: { timeZone: input.timeZone },
-        });
-        await advanceNextRecruitmentFence(tx);
-        await tx.auditLog.create({
-          data: {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
-            entity: "ProgramSettings",
-            entityId: "program",
-            operation: "program.setTimeZone",
-            action: "Changed program time zone",
-            details: {
-              before: previous,
-              after: input.timeZone,
-              weeklyClockTimesPreserved: true,
-              storedTimestampsPreserved: true,
+          await advanceNextRecruitmentFence(tx);
+          await tx.auditLog.create({
+            data: {
+              userId: ctx.session.user.id,
+              userName: ctx.session.user.name,
+              entity: "ProgramSettings",
+              entityId: "program",
+              operation: "program.setTimeZone",
+              action: "Changed program time zone",
+              details: {
+                before: previous,
+                after: input.timeZone,
+                weeklyClockTimesPreserved: true,
+                storedTimestampsPreserved: true,
+              },
             },
-          },
+          });
+          changed = true;
+          deferred = deferUntilCommit(async () => {
+            invalidateProgramTimeZoneCache();
+          });
+          return { timeZone: input.timeZone };
         });
-        return { timeZone: input.timeZone };
+        if (changed && !deferred && "$connect" in ctx.db && !databaseScope.getStore()) {
+          invalidateProgramTimeZoneCache();
+        }
+        return result;
       });
-      invalidateProgramTimeZoneCache();
-      return result;
     }),
   /** Effective on/off for every optional module (missing row = on). Public so the landing page and
    *  public signup forms can hide a disabled module. */

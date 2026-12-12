@@ -167,7 +167,7 @@ export async function readRecoveryReceipt(
   id: string,
   actorId?: string,
 ) {
-  const receipt = await db.recoveryReceipt.findUniqueOrThrow({
+  const receipt = await db.recoveryReceipt.findUnique({
     where: { id: reference.parse(id) },
     select: {
       id: true,
@@ -180,6 +180,7 @@ export async function readRecoveryReceipt(
       evidence: true,
     },
   });
+  if (!receipt) return null;
   const checkpoint = await db.recoveryCheckpoint.findUnique({
     where: { actionId: receipt.actionId },
     select: {

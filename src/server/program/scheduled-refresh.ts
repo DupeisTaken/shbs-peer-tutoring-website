@@ -12,6 +12,7 @@ import { recordAudit } from "~/server/audit/log";
 import { recordDomainAudit } from "~/server/audit/evidence";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
+import { runWithAfterCommitScope } from "~/server/db-scope";
 import { notifyAdmins } from "~/server/notifications/create";
 import {
   inTransaction,
@@ -129,6 +130,7 @@ async function validateAuthorizationReadOnly(
 async function validateAuthorization(
   tx: TransactionDb,
   row: ScheduledProgramRefresh,
+  options?: { skipActorLock?: boolean },
 ) {
   const expected = evidence(row);
   // Row identity is duplicated for bounded public reads; never trust it independently
@@ -140,7 +142,12 @@ async function validateAuthorization(
   )
     changed();
   await validateNextRecruitmentRefresh(tx, expected, { prelocked: true });
-  const head = await assertNextRecruitmentActor(tx, row.authorizedById);
+  const head = await assertNextRecruitmentActor(
+    tx,
+    row.authorizedById,
+    ["HEAD"],
+    options,
+  );
   if (head.refreshAuthorityRevision !== row.authorityRevision)
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -416,78 +423,103 @@ export async function processScheduledRefresh(
       // transaction below so blocking, audit, and notices stay atomic.
     }
   }
-  return inTransaction(db, async (tx) => {
-    await lockNextRecruitment(tx);
-    const row = await tx.scheduledProgramRefresh.findUnique({ where: { id } });
-    if (row?.state !== "SCHEDULED") return null;
-    // Preserve period -> namespace -> actor ordering before any authority row lock.
-    await lockUsernameNamespace(tx);
-    let expected;
-    try {
-      expected = await validateAuthorization(tx, row);
-    } catch (error) {
-      const reason = blockingReason(error);
-      if (!reason) throw error;
-      const blocked = await tx.scheduledProgramRefresh.update({
+  return runWithAfterCommitScope(db, () =>
+    inTransaction(db, async (tx) => {
+      await lockNextRecruitment(tx);
+      const row = await tx.scheduledProgramRefresh.findUnique({
+        where: { id },
+      });
+      if (row?.state !== "SCHEDULED") return null;
+      // Preserve period -> namespace -> sorted account-profile -> User ordering before
+      // any authority row lock so due execution never upgrades User FOR SHARE -> FOR UPDATE.
+      await lockUsernameNamespace(tx);
+      const due = !reviewOnly && row.executeAt <= (await databaseNow(tx));
+      if (due) {
+        const {
+          lockCheckpointActorAndProfiles,
+          resolveCheckpointProfileLockIds,
+        } = await import("~/server/recovery/checkpoint");
+        const targetOwnerIds = await resolveCheckpointProfileLockIds(
+          tx,
+          "PROGRAM_REFRESH",
+          row.sourceTermId,
+          undefined,
+          row.authorizedById,
+        );
+        await lockCheckpointActorAndProfiles(
+          tx,
+          row.authorizedById,
+          targetOwnerIds,
+        );
+      }
+      let expected;
+      try {
+        expected = await validateAuthorization(tx, row, { skipActorLock: due });
+      } catch (error) {
+        const reason = blockingReason(error);
+        if (!reason) throw error;
+        const blocked = await tx.scheduledProgramRefresh.update({
+          where: { id },
+          data: {
+            state: "BLOCKED",
+            blockedReason: reason,
+            version: { increment: 1 },
+          },
+        });
+        await recordDomainAudit(tx, {
+          system: true,
+          operation: "program.scheduledRefreshBlocked",
+          entity: "ScheduledProgramRefresh",
+          entityId: id,
+          action: "Scheduled program refresh requires renewed Head review",
+          effects: {
+            reason,
+            authorizedById: row.authorizedById,
+            version: row.version,
+          },
+        });
+        await terminalNotice(tx, blocked);
+        return publicRow(blocked);
+      }
+      if (!due) return null;
+      const result = await applyProgramRefresh(
+        tx,
+        {
+          confirm: "REFRESH",
+          expectedTermId: row.sourceTermId,
+          expectedPreparation: expected,
+        },
+        { id: row.authorizedById, name: row.authorizedByName },
+        { prelockedProfiles: true },
+      );
+      const completed = await tx.scheduledProgramRefresh.update({
         where: { id },
         data: {
-          state: "BLOCKED",
-          blockedReason: reason,
+          state: "COMPLETED",
+          completedAt: await databaseNow(tx),
+          blockedReason: null,
           version: { increment: 1 },
         },
       });
       await recordDomainAudit(tx, {
         system: true,
-        operation: "program.scheduledRefreshBlocked",
+        operation: "program.scheduledRefreshCompleted",
         entity: "ScheduledProgramRefresh",
         entityId: id,
-        action: "Scheduled program refresh requires renewed Head review",
-        effects: {
-          reason,
-          authorizedById: row.authorizedById,
-          version: row.version,
-        },
+        action: "Executed approved scheduled program refresh",
+        effects: JSON.parse(
+          JSON.stringify({
+            authorizedById: row.authorizedById,
+            scheduledAt: row.executeAt,
+            authorizationVersion: row.version,
+            result,
+          }),
+        ) as Prisma.InputJsonValue,
       });
-      await terminalNotice(tx, blocked);
-      return publicRow(blocked);
-    }
-    if (reviewOnly || row.executeAt > (await databaseNow(tx))) return null;
-    const result = await applyProgramRefresh(
-      tx,
-      {
-        confirm: "REFRESH",
-        expectedTermId: row.sourceTermId,
-        expectedPreparation: expected,
-      },
-      { id: row.authorizedById, name: row.authorizedByName },
-    );
-    const completed = await tx.scheduledProgramRefresh.update({
-      where: { id },
-      data: {
-        state: "COMPLETED",
-        completedAt: await databaseNow(tx),
-        blockedReason: null,
-        version: { increment: 1 },
-      },
-    });
-    await recordDomainAudit(tx, {
-      system: true,
-      operation: "program.scheduledRefreshCompleted",
-      entity: "ScheduledProgramRefresh",
-      entityId: id,
-      action: "Executed approved scheduled program refresh",
-      effects: JSON.parse(
-        JSON.stringify({
-          authorizedById: row.authorizedById,
-          scheduledAt: row.executeAt,
-          authorizationVersion: row.version,
-          result,
-        }),
-      ) as Prisma.InputJsonValue,
-    });
-    await terminalNotice(tx, completed);
-    return publicRow(completed);
-  });
+      await terminalNotice(tx, completed);
+      return publicRow(completed);
+    }),
+  );
 }
 
 export async function sweepScheduledRefreshes(db: DomainDb) {

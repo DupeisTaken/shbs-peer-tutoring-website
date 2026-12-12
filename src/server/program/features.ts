@@ -11,7 +11,7 @@
 import { TRPCError } from "@trpc/server";
 
 import type { PrismaClient } from "../../../generated/prisma";
-import { databaseScope } from "../db-scope";
+import { databaseScope, deferUntilCommit } from "../db-scope";
 
 type Db = Pick<PrismaClient, "programFeature">;
 
@@ -130,6 +130,13 @@ export async function applyPendingFeatures(
     });
     changed.push(row.key);
   }
-  if (changed.length > 0) invalidateFeaturesCache();
+  if (changed.length > 0) {
+    const deferred = deferUntilCommit(async () => {
+      invalidateFeaturesCache();
+    });
+    if (!deferred && "$connect" in db && !databaseScope.getStore()) {
+      invalidateFeaturesCache();
+    }
+  }
   return changed;
 }

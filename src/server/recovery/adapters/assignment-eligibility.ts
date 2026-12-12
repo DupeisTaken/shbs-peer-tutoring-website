@@ -9,6 +9,7 @@ import { requireAcademicConfirmation } from "~/server/academics";
 import {
   executionParticipantId,
   executionSourceIds,
+  supersededPairingIds,
 } from "~/server/participant-execution";
 import {
   findAccountPolicy,
@@ -17,6 +18,7 @@ import {
 } from "~/server/policy-acceptance";
 import { assertPlannedRoomAvailable } from "~/server/room-bookings";
 import { requireSchoolParticipation } from "~/server/school-departure";
+import { assertSessionPlanningWeeklyAvailable } from "~/server/session-planning";
 import { assertTutorScheduleAvailable } from "~/server/tutor-scheduling";
 import { recoveryHash, recoveryJson } from "../capture";
 import {
@@ -220,6 +222,7 @@ export async function recoveryAssignmentSnapshot(
     where: { id: tuteeId },
     select: {
       id: true,
+      email: true,
       status: true,
       signedRulebook: true,
       signedAt: true,
@@ -330,13 +333,41 @@ export async function inspectRecoveryAssignmentEligibility(
     },
     select: { id: true },
   });
+  const [ownerUsers, ownerAliases] = tuteeIdentity.ownerIds.length
+    ? await Promise.all([
+        tx.user.findMany({
+          where: { id: { in: tuteeIdentity.ownerIds } },
+          select: { email: true },
+        }),
+        tx.accountEmail.findMany({
+          where: { userId: { in: tuteeIdentity.ownerIds } },
+          select: { email: true },
+        }),
+      ])
+    : [[], []];
+  const blockEmails = [
+    ...new Set(
+      [
+        survey?.email,
+        tutee.email,
+        ...ownerUsers.map((row) => row.email),
+        ...ownerAliases.map((row) => row.email),
+      ]
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => value.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ].sort();
   const block = await tx.studentQuarterBlock.findFirst({
     where: {
       intakeTermId: pairing.termId,
       OR: [
         { legacyTuteeId: tutee.id },
         ...(survey ? [{ surveyId: survey.id }] : []),
-        { userId: { in: tuteeIdentity.ownerIds } },
+        ...(tuteeIdentity.ownerIds.length
+          ? [{ userId: { in: tuteeIdentity.ownerIds } }]
+          : []),
+        ...(blockEmails.length ? [{ email: { in: blockEmails } }] : []),
       ],
     },
     select: { id: true },
@@ -405,25 +436,82 @@ export async function inspectRecoveryAssignmentEligibility(
   );
   if (!sameGroup)
     blockers.push("Captured teaching group has conflicting current schedules.");
+  let tuteeScheduleConflictIds: string[] = [];
   if (pairing.scheduleConfirmed) {
-    try {
-      await assertTutorScheduleAvailable(tx, {
-        ...pairing,
-        id: pairing.id,
-        excludePairingIds: sameGroup ? group.map((row) => row.id) : [],
-      });
-      await assertPlannedRoomAvailable(tx, {
-        ...pairing,
-        excludePairingId: pairing.id,
-        excludePairingIds: sameGroup ? group.map((row) => row.id) : [],
-      });
-    } catch (error) {
-      if (
-        !(error instanceof TRPCError) ||
-        !["CONFLICT", "BAD_REQUEST", "PRECONDITION_FAILED"].includes(error.code)
-      )
-        throw error;
-      blockers.push(error.message);
+    const excludePairingIds = sameGroup
+      ? [...new Set([pairing.id, ...group.map((row) => row.id)])]
+      : [pairing.id];
+    const tuteeExecutionTargetId = await executionParticipantId(
+      tx,
+      "TUTEE",
+      tutee.id,
+    );
+    const tuteeSourceIds = await executionSourceIds(
+      tx,
+      "TUTEE",
+      tuteeExecutionTargetId,
+    );
+    const overlappingTuteePairings = await tx.pairing.findMany({
+      where: {
+        termId: pairing.termId,
+        scheduleConfirmed: true,
+        dayOfWeek: pairing.dayOfWeek,
+        startMin: { lt: pairing.endMin },
+        endMin: { gt: pairing.startMin },
+        id: { notIn: excludePairingIds },
+        tutees: { some: { tuteeId: { in: tuteeSourceIds } } },
+      },
+      select: { id: true },
+      orderBy: { id: "asc" },
+    });
+    if (overlappingTuteePairings.length > 0) {
+      const superseded = new Set(
+        await supersededPairingIds(
+          tx,
+          overlappingTuteePairings.map((row) => row.id),
+        ),
+      );
+      tuteeScheduleConflictIds = overlappingTuteePairings
+        .map((row) => row.id)
+        .filter((id) => !superseded.has(id));
+      if (tuteeScheduleConflictIds.length > 0)
+        blockers.push(
+          "Learner already has a conflicting confirmed weekly schedule.",
+        );
+    }
+    const scheduleChecks = [
+      () =>
+        assertTutorScheduleAvailable(tx, {
+          ...pairing,
+          id: pairing.id,
+          excludePairingIds: sameGroup ? group.map((row) => row.id) : [],
+        }),
+      () =>
+        assertPlannedRoomAvailable(tx, {
+          ...pairing,
+          excludePairingId: pairing.id,
+          excludePairingIds: sameGroup ? group.map((row) => row.id) : [],
+        }),
+      () =>
+        assertSessionPlanningWeeklyAvailable(tx, {
+          ...pairing,
+          excludePairingIds,
+          tuteeIds: tuteeSourceIds,
+        }),
+    ];
+    for (const check of scheduleChecks) {
+      try {
+        await check();
+      } catch (error) {
+        if (
+          !(error instanceof TRPCError) ||
+          !["CONFLICT", "BAD_REQUEST", "PRECONDITION_FAILED"].includes(
+            error.code,
+          )
+        )
+          throw error;
+        blockers.push(error.message);
+      }
     }
   }
   return {
@@ -448,6 +536,7 @@ export async function inspectRecoveryAssignmentEligibility(
       block,
       legacyInvalidity,
       group,
+      tuteeScheduleConflictIds,
       survey: survey
         ? {
             id: survey.id,

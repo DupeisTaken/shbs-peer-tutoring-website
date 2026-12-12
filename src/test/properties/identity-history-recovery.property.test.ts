@@ -97,6 +97,16 @@ import {
   acceptanceAccountAllowed,
   assertIsolatedRehearsalIdentity,
 } from "~/server/recovery/operator-cutover";
+import { lockAccountProfiles } from "~/server/account-profile-lock";
+import {
+  afterCommitScope,
+  deferUntilCommit,
+  flushCommittedEffects,
+  runWithAfterCommitScope,
+} from "~/server/db-scope";
+import { lockCheckpointActorAndProfiles } from "~/server/recovery/checkpoint";
+import { readRecoveryReceipt } from "~/server/recovery/receipt";
+import type { DomainDb, TransactionDb } from "~/server/transactions";
 import {
   boundedDateArb,
   hexStringArb,
@@ -3357,6 +3367,217 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
           );
         },
       ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 11: Recovery lock order, post-commit deferral & missing receipts (#1093, #1094, #1125, #1141)", () => {
+  it("lockCheckpointActorAndProfiles enforces two-phase sorted locking with zero User FOR SHARE -> FOR UPDATE upgrade", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.option(safeIdArb(1, 16), { nil: null }),
+        fc.array(safeIdArb(1, 16), { minLength: 0, maxLength: 10 }),
+        async (actorId, targetOwnerIds) => {
+          const ops: Array<{ kind: "advisory" | "update" | "share"; id: string }> =
+            [];
+          const tx = {
+            $executeRaw: async (
+              _strings: TemplateStringsArray,
+              ...values: unknown[]
+            ) => {
+              ops.push({ kind: "advisory", id: String(values[0]) });
+              return 0;
+            },
+            $queryRaw: async (
+              strings: TemplateStringsArray,
+              ...values: unknown[]
+            ) => {
+              const sql = strings.join("?");
+              ops.push({
+                kind: sql.includes("FOR UPDATE") ? "update" : "share",
+                id: String(values[0]),
+              });
+              return [];
+            },
+          } as unknown as TransactionDb;
+
+          await lockCheckpointActorAndProfiles(tx, actorId, targetOwnerIds);
+
+          const expectedTargets = [...new Set(targetOwnerIds)].sort();
+          const targetSet = new Set(expectedTargets);
+          const expectedUsers = [
+            ...new Set([
+              ...(actorId ? [actorId] : []),
+              ...expectedTargets,
+            ]),
+          ].sort();
+
+          const advisoryOps = ops.filter((o) => o.kind === "advisory");
+          const rowOps = ops.filter((o) => o.kind !== "advisory");
+
+          // All account-profile:* advisory locks strictly precede all User row locks
+          expect(ops.slice(0, advisoryOps.length)).toEqual(advisoryOps);
+          expect(advisoryOps.map((o) => o.id)).toEqual(
+            expectedTargets.map((id) => `account-profile:${id}`),
+          );
+
+          // User row locks are strictly sorted, deduplicated, and never upgraded
+          expect(rowOps.map((o) => o.id)).toEqual(expectedUsers);
+          for (const op of rowOps) {
+            expect(op.kind).toBe(targetSet.has(op.id) ? "update" : "share");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("lockAccountProfiles is permutation-invariant and always acquires namespace -> sorted advisory -> sorted FOR UPDATE", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(safeIdArb(1, 16), { minLength: 0, maxLength: 8 }),
+        async (ids) => {
+          const runFor = async (input: string[]) => {
+            const ops: string[] = [];
+            const tx = {
+              $executeRaw: async (
+                strings: TemplateStringsArray,
+                ...values: unknown[]
+              ) => {
+                const sql = strings.join("?");
+                const arg0 = typeof values[0] === "string" ? values[0] : "";
+                if (
+                  arg0.includes("username") ||
+                  sql.includes("UsernameNamespaceGuard")
+                ) {
+                  ops.push("namespace");
+                } else {
+                  ops.push(`advisory:${arg0}`);
+                }
+                return 0;
+              },
+              $queryRaw: async (
+                strings: TemplateStringsArray,
+                ...values: unknown[]
+              ) => {
+                const sql = strings.join("?");
+                if (sql.includes("UsernameNamespaceGuard")) {
+                  ops.push("namespace");
+                } else if (sql.includes('FROM "User"')) {
+                  ops.push(`user:FOR_UPDATE:${String(values[0])}`);
+                }
+                return [];
+              },
+            } as unknown as TransactionDb;
+            await lockAccountProfiles(tx, input);
+            return ops;
+          };
+
+          const forward = await runFor(ids);
+          const reversed = await runFor([...ids].reverse());
+          expect(forward).toEqual(reversed);
+
+          const sorted = [...new Set(ids)].sort();
+          const firstAdvisory = forward.findIndex((o) => o.startsWith("advisory:"));
+          const firstUser = forward.findIndex((o) => o.startsWith("user:FOR_UPDATE:"));
+          if (sorted.length > 0) {
+            expect(firstAdvisory).toBeGreaterThan(0);
+            expect(firstUser).toBeGreaterThan(firstAdvisory);
+            expect(
+              forward.filter((o) => o.startsWith("advisory:")),
+            ).toEqual(sorted.map((id) => `advisory:account-profile:${id}`));
+            expect(
+              forward.filter((o) => o.startsWith("user:FOR_UPDATE:")),
+            ).toEqual(sorted.map((id) => `user:FOR_UPDATE:${id}`));
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("runWithAfterCommitScope executes deferred effects strictly post-commit in FIFO order and never pre-commit or on rollback", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(safeIdArb(1, 10), { minLength: 1, maxLength: 8 }),
+        fc.boolean(),
+        fc.boolean(),
+        async (labels, shouldThrow, hasOuterScope) => {
+          const ran: string[] = [];
+          const fakeDb = { $transaction: async () => undefined } as unknown as DomainDb;
+
+          const runWork = () =>
+            runWithAfterCommitScope(fakeDb, async () => {
+              for (const label of labels) {
+                expect(
+                  deferUntilCommit(async () => {
+                    ran.push(label);
+                  }),
+                ).toBe(true);
+              }
+              // Never flushed pre-commit
+              expect(ran).toEqual([]);
+              if (shouldThrow) throw new Error("abort");
+              return "ok";
+            });
+
+          if (hasOuterScope) {
+            const outerQueue = {
+              effects: [] as Array<() => Promise<void>>,
+              committed: false,
+              onFailure: async () => undefined,
+            };
+            if (shouldThrow) {
+              await expect(
+                afterCommitScope.run(outerQueue, runWork),
+              ).rejects.toThrow("abort");
+              expect(ran).toEqual([]);
+            } else {
+              await afterCommitScope.run(outerQueue, runWork);
+              // Still deferred until outer scope flushes
+              expect(ran).toEqual([]);
+              await afterCommitScope.run(outerQueue, flushCommittedEffects);
+              expect(ran).toEqual(labels);
+            }
+          } else if (shouldThrow) {
+            await expect(runWork()).rejects.toThrow("abort");
+            expect(ran).toEqual([]);
+          } else {
+            expect(await runWork()).toBe("ok");
+            expect(ran).toEqual(labels);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("readRecoveryReceipt returns null for any unknown receipt ID without querying downstream tables", async () => {
+    await fc.assert(
+      fc.asyncProperty(safeIdArb(1, 64), async (receiptId) => {
+        let downstreamQueries = 0;
+        const db = {
+          recoveryReceipt: {
+            findUnique: async () => null,
+          },
+          recoveryCheckpoint: {
+            findUnique: async () => {
+              downstreamQueries++;
+              return null;
+            },
+          },
+          recoveryWorkflowDraft: {
+            findMany: async () => {
+              downstreamQueries++;
+              return [];
+            },
+          },
+        } as unknown as DomainDb;
+
+        expect(await readRecoveryReceipt(db, receiptId)).toBeNull();
+        expect(downstreamQueries).toBe(0);
+      }),
       { numRuns: PROP_RUNS.fast },
     );
   });

@@ -1,10 +1,17 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { nextPeriod } from "~/lib/period";
-import { lockAccountProfile } from "~/server/account-profile-lock";
+import { accountHistoryReaderId } from "~/server/account-history";
+import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { requireAcademicConfirmation } from "~/server/academics";
+import { databaseScope, deferUntilCommit } from "~/server/db-scope";
+import { preserveHistoricalAcademics } from "~/server/historical-academic-snapshot";
 import { requirePolicy } from "~/server/policy-acceptance";
-import { FEATURE_KEYS, getFeatures } from "~/server/program/features";
+import {
+  FEATURE_KEYS,
+  getFeatures,
+  invalidateFeaturesCache,
+} from "~/server/program/features";
 import { updateContinuationOpening } from "~/server/program/continuation-opening";
 import { lockCatalogue } from "~/server/qualifications";
 import { lockStudentRequestReview } from "~/server/request-review";
@@ -19,6 +26,7 @@ import {
 } from "~/server/student-signup-answers";
 import { studentSignupAnswersInput } from "~/server/student-signup-state";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
+import { assertPairingGroupsRemainEligible } from "~/server/tutor-scheduling";
 import { recoveryHash, recoveryJson } from "../capture";
 import type {
   CheckpointAdapter,
@@ -342,18 +350,104 @@ function laterPreserved(
     ])
   );
 }
+const programRefreshOwnerSnapshotSchema = z.object({
+  tutors: z.array(z.object({ id: z.string() })).default([]),
+  tutees: z.array(z.object({ id: z.string() })).default([]),
+  departures: z.array(z.object({ userId: z.string() })).default([]),
+});
+
+/** Resolve all participant owner IDs and their history-reader account IDs for a
+ * program refresh or checkpoint restore, safely skipping deleted participant rows. */
+export async function programRefreshOwnerIds(
+  tx: TransactionDb,
+  sourceId: string,
+  raw?: unknown,
+): Promise<string[]> {
+  const [tutors, links] = await Promise.all([
+    tx.tutor.findMany({
+      where: { status: { in: ["ACTIVE", "PENDING"] } },
+      select: { id: true },
+      orderBy: { id: "asc" },
+      take: 1001,
+    }),
+    tx.pairingTutee.findMany({
+      where: { pairing: { termId: sourceId } },
+      select: { tuteeId: true },
+      orderBy: [{ pairingId: "asc" }, { tuteeId: "asc" }],
+      take: 401,
+    }),
+  ]);
+  const tutees = await tx.tutee.findMany({
+    where: {
+      OR: [
+        { status: { in: ["ACTIVE", "PENDING"] } },
+        { id: { in: links.map((link) => link.tuteeId) } },
+      ],
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+    take: 1001,
+  });
+  const parsed =
+    raw !== undefined ? programRefreshOwnerSnapshotSchema.safeParse(raw) : null;
+  const saved = parsed?.success ? parsed.data : null;
+  const tutorIds = [
+    ...new Set([
+      ...tutors.map((row) => row.id),
+      ...(saved?.tutors.map((row) => row.id) ?? []),
+    ]),
+  ].sort();
+  const tuteeIds = [
+    ...new Set([
+      ...tutees.map((row) => row.id),
+      ...(saved?.tutees.map((row) => row.id) ?? []),
+    ]),
+  ].sort();
+  const ownerIds = new Set<string>(
+    saved?.departures.map((row) => row.userId) ?? [],
+  );
+  for (const tutorId of tutorIds) {
+    const exists = await tx.tutor.findUnique({
+      where: { id: tutorId },
+      select: { id: true },
+    });
+    if (!exists) continue;
+    for (const ownerId of (await participantIdentity(tx, "TUTOR", tutorId))
+      .ownerIds)
+      ownerIds.add(ownerId);
+  }
+  for (const tuteeId of tuteeIds) {
+    const exists = await tx.tutee.findUnique({
+      where: { id: tuteeId },
+      select: { id: true },
+    });
+    if (!exists) continue;
+    for (const ownerId of (await participantIdentity(tx, "TUTEE", tuteeId))
+      .ownerIds)
+      ownerIds.add(ownerId);
+  }
+  for (const ownerId of [...ownerIds].sort()) {
+    const readerId = await accountHistoryReaderId(tx, ownerId);
+    if (readerId) ownerIds.add(readerId);
+  }
+  return [...ownerIds].sort();
+}
+
 export const programRefreshCheckpointAdapter: CheckpointAdapter = {
   id: "PROGRAM_REFRESH",
   version: 1,
   sourceEntity: "Term",
   directRoles: ["HEAD"],
   async lock(tx, sourceId, raw) {
+    // Acquire sorted account-profile:* and User FOR UPDATE locks BEFORE
+    // catalogue / planned-room-schedule / session-planning to maintain canonical order.
+    const ownerIds = await programRefreshOwnerIds(tx, sourceId, raw);
+    await lockAccountProfiles(tx, ownerIds);
     await lockCatalogue(tx);
     await lockPlannedRoomSchedule(tx);
     await lockEntity(tx, "session-planning");
     const current = await sourceState(tx, sourceId);
     const saved = raw ? savedSchema.parse(raw) : null;
-    const ownerIds = new Set<string>();
     const tutors = [
       ...new Set([
         ...current.tutors.map((row) => row.id),
@@ -366,16 +460,6 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
         ...(saved?.tutees.map((row) => row.id) ?? []),
       ]),
     ].sort();
-    for (const id of tutors)
-      for (const ownerId of (await participantIdentity(tx, "TUTOR", id))
-        .ownerIds)
-        ownerIds.add(ownerId);
-    for (const id of tutees)
-      for (const ownerId of (await participantIdentity(tx, "TUTEE", id))
-        .ownerIds)
-        ownerIds.add(ownerId);
-    for (const ownerId of [...ownerIds].sort())
-      await lockAccountProfile(tx, ownerId);
     for (const survey of current.surveys)
       await lockStudentRequestReview(tx, survey);
     for (const id of tutors) {
@@ -750,18 +834,32 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
       where: { id: sourceId },
       data: { nextRecruitmentRevision: { increment: 1 } },
     });
+    let featuresChanged = false;
     for (const feature of saved.features)
       if (feature.key !== "EMAIL_2FA") {
         const current = await tx.programFeature.findUnique({
           where: { key: feature.key },
         });
-        if (current && current.enabled !== feature.enabled)
+        if (current && current.enabled !== feature.enabled) {
           await tx.programFeature.update({
             where: { key: feature.key },
             data: { enabled: feature.enabled, revision: { increment: 1 } },
           });
+          featuresChanged = true;
+        }
       }
-    for (const before of saved.departures) {
+    if (featuresChanged) {
+      const deferred = deferUntilCommit(async () => {
+        invalidateFeaturesCache();
+      });
+      if (!deferred && "$connect" in tx && !databaseScope.getStore()) {
+        invalidateFeaturesCache();
+      }
+    }
+    const sortedDepartures = [...saved.departures].sort((a, b) =>
+      a.userId.localeCompare(b.userId),
+    );
+    for (const before of sortedDepartures) {
       const current = await tx.schoolDeparture.findUnique({
         where: { userId: before.userId },
       });
@@ -776,6 +874,7 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
           },
           actor.id,
           "PROGRAM_REFRESH_RECOVERY",
+          { skipLock: true },
         );
     }
     const drafts = [],
@@ -829,20 +928,21 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
           await requirePolicy(tx, owner.id, "tutor-policy");
         }
       }
+      const nextStatus = z
+        .enum([
+          "ACTIVE",
+          "PENDING",
+          "ARCHIVED",
+          "OPTED_OUT",
+          "GRADUATED",
+          "TRANSFERRED",
+        ])
+        .parse(row.status);
+      if (nextStatus === "ACTIVE" || nextStatus === "PENDING")
+        await preserveHistoricalAcademics(tx, "TUTOR", row.id);
       await tx.tutor.update({
         where: { id: row.id },
-        data: {
-          status: z
-            .enum([
-              "ACTIVE",
-              "PENDING",
-              "ARCHIVED",
-              "OPTED_OUT",
-              "GRADUATED",
-              "TRANSFERRED",
-            ])
-            .parse(row.status),
-        },
+        data: { status: nextStatus },
       });
     }
     for (const row of saved.tutees)
@@ -852,7 +952,10 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
           select: { status: true },
         });
         if (current.status === row.status) continue;
-        if (["ACTIVE", "PENDING"].includes(row.status)) {
+        const nextStatus = z
+          .enum(["ACTIVE", "PENDING", "INACTIVE"])
+          .parse(row.status);
+        if (nextStatus === "ACTIVE" || nextStatus === "PENDING") {
           const access = await inspectRecoveryParticipantEligibility(tx, {
             kind: "TUTEE",
             sourceId: row.id,
@@ -862,12 +965,11 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
               code: "PRECONDITION_FAILED",
               message: access.blockers.join(" "),
             });
+          await preserveHistoricalAcademics(tx, "TUTEE", row.id);
         }
         await tx.tutee.update({
           where: { id: row.id },
-          data: {
-            status: z.enum(["ACTIVE", "PENDING", "INACTIVE"]).parse(row.status),
-          },
+          data: { status: nextStatus },
         });
       }
     for (const link of saved.memberships)
@@ -882,6 +984,13 @@ export const programRefreshCheckpointAdapter: CheckpointAdapter = {
           skipDuplicates: true,
         });
       }
+    if (saved.memberships.length > 0) {
+      await assertPairingGroupsRemainEligible(tx, {
+        pairingIds: [
+          ...new Set(saved.memberships.map((link) => link.pairingId)),
+        ],
+      });
+    }
     return recoveryJson({
       outcome: drafts.length ? "AWAITING_OWNER_ACTION" : "APPLIED",
       sourceTermId: sourceId,
