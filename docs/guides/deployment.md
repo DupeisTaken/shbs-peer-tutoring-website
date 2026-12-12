@@ -302,9 +302,12 @@ GHCR.
   `type=gha`) with **no `cache-to` export** on the required build path; after
   `publish` promotes the image on `main`, a best-effort post-publish step warms
   `ghcr.io/<owner>/<repo>:buildcache` (`--target runtime-files`, `mode=max`).
-- [`.github/dependabot.yml`](../../.github/dependabot.yml) opens weekly grouped
-  update PRs for GitHub Actions, Docker base images, and npm minor/patch
-  updates.
+- Automated Dependabot version-update PRs are disabled; instead,
+  [`.github/workflows/dependency-review-issue.yml`](../../.github/workflows/dependency-review-issue.yml)
+  runs monthly (and on manual `workflow_dispatch`) to open or refresh a single
+  `enhancement` GitHub Issue summarizing outdated npm packages, `npm audit`
+  advisories, LTS Docker base images, and pinned GitHub Actions so maintainers
+  or agents can resolve and file PRs deliberately.
 - Local/source Docker builds (`docker compose up --build`) fall back cleanly to
   text-only Help unless you first run `npm run help:unpack` or
   `npm run help:capture`.
