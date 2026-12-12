@@ -10,7 +10,7 @@ cd "$PROJECT_DIR"
 
 # Safely load only POSTGRES_* and BACKUP_* assignments from .env without shell execution.
 parse_env_file() {
-  local file="$1" line key raw value
+  local file="$1" line key raw value loaded_keys=" "
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
@@ -30,8 +30,14 @@ parse_env_file() {
       else
         value="$raw"
       fi
-      printf -v "$key" '%s' "$value"
-      export "$key"
+      # Preserve explicit caller overrides while retaining last-line-wins within .env.
+      if [[ -z "${!key+x}" || "$loaded_keys" == *" ${key} "* ]]; then
+        printf -v "$key" '%s' "$value"
+        export "$key"
+        if [[ "$loaded_keys" != *" ${key} "* ]]; then
+          loaded_keys="${loaded_keys}${key} "
+        fi
+      fi
     fi
   done < "$file"
 }
