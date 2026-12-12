@@ -1005,10 +1005,16 @@ export const adminRouter = createTRPCRouter({
       inTransaction(ctx.db, (tx) => saveCourseGroup(tx, input)),
     ),
   reorderCatalogue: adminProcedure
-    .input(z.object({ kind: z.enum(["levels", "groups"]), ids: z.array(cuid) }))
+    .input(
+      z.object({
+        kind: z.enum(["levels", "groups"]),
+        ids: z.array(cuid),
+        expectedIds: z.array(cuid).optional(),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, (tx) =>
-        reorderCatalogue(tx, input.kind, input.ids),
+        reorderCatalogue(tx, input.kind, input.ids, input.expectedIds),
       ),
     ),
   subjectLevels: viewerProcedure.query(({ ctx }) =>
@@ -1047,12 +1053,45 @@ export const adminRouter = createTRPCRouter({
         rank: z.number().int().optional(),
         apScored: z.boolean().optional(),
         active: z.boolean().optional(),
+        expectedLevel: z
+          .object({
+            name: z.string(),
+            prefix: z.string(),
+            rank: z.number().int(),
+            apScored: z.boolean(),
+            active: z.boolean(),
+          })
+          .optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockCatalogue(tx);
-        const { id, ...data } = input;
+        const { id, expectedLevel, ...data } = input;
+        if (expectedLevel) {
+          const current = await tx.subjectLevel.findUnique({
+            where: { id },
+            select: {
+              name: true,
+              prefix: true,
+              rank: true,
+              apScored: true,
+              active: true,
+            },
+          });
+          if (!current) {
+            staleConflict();
+          }
+          if (
+            current.name !== expectedLevel.name ||
+            current.prefix !== expectedLevel.prefix ||
+            current.rank !== expectedLevel.rank ||
+            current.apScored !== expectedLevel.apScored ||
+            current.active !== expectedLevel.active
+          ) {
+            staleConflict();
+          }
+        }
         const level = await tx.subjectLevel.update({ where: { id }, data });
         if (input.prefix !== undefined) {
           const variants = await tx.subject.findMany({
@@ -3282,26 +3321,30 @@ export const adminRouter = createTRPCRouter({
         tutorId: cuid,
         termId: cuid,
         subject: z.string().trim().min(1).optional(),
+        expectedUpdatedAt: expectedUpdatedAt.optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const tutee = await ctx.db.tutee.findUnique({
-        where: { id: input.tuteeId },
-        select: { id: true, firstChoice: { select: { name: true } } },
-      });
-      if (!tutee) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Tutee not found." });
-      }
-      const subject = input.subject ?? tutee.firstChoice?.name;
-      if (!subject) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "No subject: pick a subject for this tutee or pass a subject.",
-        });
-      }
-
       return inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await lockCatalogue(tx);
+        const initialTutee = await tx.tutee.findUnique({
+          where: { id: input.tuteeId },
+          select: { id: true, firstChoice: { select: { name: true } } },
+        });
+        if (!initialTutee) {
+          if (input.expectedUpdatedAt !== undefined) staleConflict();
+          throw new TRPCError({ code: "NOT_FOUND", message: "Tutee not found." });
+        }
+        const subject = input.subject ?? initialTutee.firstChoice?.name;
+        if (!subject) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "No subject: pick a subject for this tutee or pass a subject.",
+          });
+        }
         await enforceAssignmentQualification(
           tx,
           ctx.session.user.id,
@@ -3310,6 +3353,18 @@ export const adminRouter = createTRPCRouter({
         );
         await assertStudentRequestAssignable(tx, input.tuteeId);
         await preserveHistoricalAcademics(tx, "TUTEE", input.tuteeId);
+        if (input.expectedUpdatedAt !== undefined) {
+          const currentTutee = await tx.tutee.findUnique({
+            where: { id: input.tuteeId },
+            select: { updatedAt: true },
+          });
+          if (
+            currentTutee?.updatedAt.getTime() !==
+            input.expectedUpdatedAt.getTime()
+          ) {
+            staleConflict();
+          }
+        }
 
         const pairing = await tx.pairing.create({
           data: {
@@ -3666,18 +3721,38 @@ export const adminRouter = createTRPCRouter({
         name: z.string().trim().min(1),
         levelId: cuid.nullable().optional(),
         active: z.boolean(),
+        expectedSubject: z
+          .object({
+            name: z.string(),
+            levelId: z.string().nullable(),
+            active: z.boolean(),
+          })
+          .optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockCatalogue(tx);
-        const before = await tx.subject.findUniqueOrThrow({
-          where: { id: input.id },
-        });
+        const before = input.expectedSubject
+          ? await tx.subject.findUnique({ where: { id: input.id } })
+          : await tx.subject.findUniqueOrThrow({ where: { id: input.id } });
+        if (input.expectedSubject) {
+          if (!before) {
+            staleConflict();
+          }
+          if (
+            before.name !== input.expectedSubject.name ||
+            before.levelId !== input.expectedSubject.levelId ||
+            before.active !== input.expectedSubject.active
+          ) {
+            staleConflict();
+          }
+        }
         return writeVariant(tx, {
           id: input.id,
           baseName: input.name,
-          levelId: input.levelId === undefined ? before.levelId : input.levelId,
+          levelId:
+            input.levelId === undefined ? before!.levelId : input.levelId,
           active: input.active,
         });
       }),
@@ -3700,14 +3775,49 @@ export const adminRouter = createTRPCRouter({
         ids: z.array(cuid).min(1),
         levelId: cuid.nullable().optional(),
         active: z.boolean().optional(),
+        expectedSubjects: z
+          .array(
+            z.object({
+              id: z.string().min(1),
+              levelId: z.string().nullable(),
+              active: z.boolean(),
+            }),
+          )
+          .optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockCatalogue(tx);
+        const uniqueIds = [...new Set(input.ids)];
         const variants = await tx.subject.findMany({
-          where: { id: { in: input.ids } },
+          where: { id: { in: uniqueIds } },
         });
+        if (input.expectedSubjects) {
+          const expectedById = new Map(
+            input.expectedSubjects.map((row) => [row.id, row]),
+          );
+          if (
+            expectedById.size !== input.expectedSubjects.length ||
+            expectedById.size !== uniqueIds.length ||
+            uniqueIds.some((id) => !expectedById.has(id)) ||
+            variants.length !== uniqueIds.length
+          ) {
+            staleConflict();
+          }
+          for (const variant of variants) {
+            const expected = expectedById.get(variant.id);
+            if (!expected) {
+              staleConflict();
+            }
+            if (
+              variant.levelId !== expected.levelId ||
+              variant.active !== expected.active
+            ) {
+              staleConflict();
+            }
+          }
+        }
         for (const variant of variants)
           await writeVariant(tx, {
             id: variant.id,
@@ -3798,6 +3908,15 @@ export const adminRouter = createTRPCRouter({
         endMin: z.number().int().min(1).max(1440),
         active: z.boolean(),
         preserveHistory: z.boolean().optional(),
+        expectedSlot: z
+          .object({
+            label: z.string(),
+            dayOfWeek: z.number().int().min(1).max(7),
+            startMin: z.number().int().min(0).max(1439),
+            endMin: z.number().int().min(1).max(1440),
+            active: z.boolean(),
+          })
+          .optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -3807,7 +3926,7 @@ export const adminRouter = createTRPCRouter({
           message: "End must be after start.",
         });
       }
-      const { id, preserveHistory = false, ...data } = input;
+      const { id, preserveHistory = false, expectedSlot, ...data } = input;
 
       // One transaction keeps the catalog, copied pairing schedule, attendance history, and
       // derived service-hour totals from ever exposing a partially updated timetable.
@@ -3817,15 +3936,40 @@ export const adminRouter = createTRPCRouter({
         await lockUsernameNamespace(tx);
         await lockCatalogue(tx);
         await lockSessionPlanning(tx);
-        const current = await tx.timeSlot.findUniqueOrThrow({
-          where: { id },
-          select: {
-            dayOfWeek: true,
-            startMin: true,
-            endMin: true,
-            active: true,
-          },
-        });
+        const current = expectedSlot
+          ? await tx.timeSlot.findUnique({
+              where: { id },
+              select: {
+                label: true,
+                dayOfWeek: true,
+                startMin: true,
+                endMin: true,
+                active: true,
+              },
+            })
+          : await tx.timeSlot.findUniqueOrThrow({
+              where: { id },
+              select: {
+                label: true,
+                dayOfWeek: true,
+                startMin: true,
+                endMin: true,
+                active: true,
+              },
+            });
+        if (!current) {
+          throw new TRPCError({ code: "NOT_FOUND" });
+        }
+        if (
+          expectedSlot &&
+          (current.label !== expectedSlot.label ||
+            current.dayOfWeek !== expectedSlot.dayOfWeek ||
+            current.startMin !== expectedSlot.startMin ||
+            current.endMin !== expectedSlot.endMin ||
+            current.active !== expectedSlot.active)
+        ) {
+          staleConflict();
+        }
         const scheduleChanged =
           current.dayOfWeek !== data.dayOfWeek ||
           current.startMin !== data.startMin ||
@@ -4006,11 +4150,27 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) => reorderProgramRooms(ctx.db, input)),
 
   updateRoom: adminProcedure
-    .input(z.object({ id: cuid, name: z.string().min(1) }))
+    .input(
+      z.object({
+        id: cuid,
+        name: z.string().min(1),
+        expectedName: z.string().optional(),
+      }),
+    )
     .mutation(({ ctx, input }) =>
-      ctx.db.room.update({
-        where: { id: input.id },
-        data: { name: input.name },
+      inTransaction(ctx.db, async (tx) => {
+        await lockProgramRooms(tx);
+        if (input.expectedName !== undefined) {
+          const room = await tx.room.findUnique({
+            where: { id: input.id },
+            select: { name: true },
+          });
+          if (room?.name !== input.expectedName) staleConflict();
+        }
+        return tx.room.update({
+          where: { id: input.id },
+          data: { name: input.name },
+        });
       }),
     ),
 
@@ -4117,6 +4277,29 @@ export const adminRouter = createTRPCRouter({
     .input(updateRoomBlockSchema)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        if (input.expectedBlock) {
+          await lockPlannedRoomSchedule(tx);
+          const current = await tx.roomUnavailability.findUnique({
+            where: { id: input.id },
+            select: {
+              dayOfWeek: true,
+              startMin: true,
+              endMin: true,
+              reason: true,
+            },
+          });
+          if (!current) {
+            staleConflict();
+          }
+          if (
+            current.dayOfWeek !== input.expectedBlock.dayOfWeek ||
+            current.startMin !== input.expectedBlock.startMin ||
+            current.endMin !== input.expectedBlock.endMin ||
+            (current.reason ?? null) !== (input.expectedBlock.reason ?? null)
+          ) {
+            staleConflict();
+          }
+        }
         // Resolve the room from the persisted block; an edit cannot move it to an
         // unrelated room. Approval replay reuses this transaction and validation.
         const block = await roomBlockForWrite(tx, input.id);
@@ -5515,6 +5698,11 @@ export const adminRouter = createTRPCRouter({
       z.object({
         userId: cuid,
         status: z.enum(["ACTIVE", "INACTIVE", "OPTED_OUT"]),
+        expectedProfileVersion: z.number().int().nonnegative().optional(),
+        expectedStatus: z
+          .enum(["ACTIVE", "INACTIVE", "OPTED_OUT"])
+          .nullable()
+          .optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -5522,6 +5710,29 @@ export const adminRouter = createTRPCRouter({
         await lockUsernameNamespace(tx);
         const actor = await activeManagementActor(tx, ctx.session.user.id);
         await lockAccountProfile(tx, input.userId);
+        const currentUser = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: {
+            crewStatus: true,
+            profileVersion: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (currentUser?.mergedIntoId || currentUser?.recoveryVoidedAt) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Retired or voided accounts cannot be modified.",
+          });
+        }
+        if (
+          (input.expectedProfileVersion !== undefined &&
+            currentUser?.profileVersion !== input.expectedProfileVersion) ||
+          (input.expectedStatus !== undefined &&
+            currentUser?.crewStatus !== input.expectedStatus)
+        ) {
+          staleConflict();
+        }
         if (input.status === "ACTIVE") {
           await assertFeatureEnabled(tx, "CREW");
           await requireSchoolParticipation(tx, input.userId);
@@ -5784,15 +5995,52 @@ export const adminRouter = createTRPCRouter({
 
   /** Save the crew's room patrol order (roomIds in the order they should be visited). */
   setPatrolOrder: adminProcedure
-    .input(z.object({ roomIds: z.array(cuid).min(1) }))
-    .mutation(async ({ ctx, input }) => {
-      await ctx.db.$transaction(
-        input.roomIds.map((id, i) =>
-          ctx.db.room.update({ where: { id }, data: { patrolOrder: i } }),
-        ),
-      );
-      return { ok: true };
-    }),
+    .input(
+      z.object({
+        roomIds: z.array(cuid).min(1),
+        expectedRoomIds: z.array(cuid).optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockProgramRooms(tx);
+        if (input.expectedRoomIds !== undefined) {
+          const rooms = await tx.room.findMany({
+            orderBy: [{ patrolOrder: "asc" }, { name: "asc" }],
+            select: { id: true },
+          });
+          const currentIds = rooms.map((room) => room.id);
+          if (
+            JSON.stringify(currentIds) !== JSON.stringify(input.expectedRoomIds)
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "The room patrol order changed. Reload the current rooms before saving.",
+            });
+          }
+          const uniqueIds = new Set(input.roomIds);
+          if (
+            uniqueIds.size !== input.roomIds.length ||
+            uniqueIds.size !== rooms.length ||
+            rooms.some((room) => !uniqueIds.has(room.id))
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "Room catalog changed. Reload the current rooms before saving patrol order.",
+            });
+          }
+        }
+        for (let i = 0; i < input.roomIds.length; i++) {
+          await tx.room.update({
+            where: { id: input.roomIds[i]! },
+            data: { patrolOrder: i },
+          });
+        }
+        return { ok: true };
+      }),
+    ),
 
   /** Headline current-semester crew totals for the dashboard + activity: patrols, crew hours,
    *  open discrepancy flags, active members, and pending application / opt-out request counts. */
@@ -7044,6 +7292,7 @@ export const adminRouter = createTRPCRouter({
         membership: membershipSchema,
         confirmPassword: z.string().min(1).max(1024).optional(),
         reason: optionalReason,
+        expectedProfileVersion: z.number().int().nonnegative().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -7056,10 +7305,25 @@ export const adminRouter = createTRPCRouter({
           if (!approvalScope.getStore())
             await requireManagementPassword(actor, input.confirmPassword ?? "");
           await lockAccountProfile(tx, input.userId);
-          const target = await tx.user.findUniqueOrThrow({
-            where: { id: input.userId },
-            include: { tutor: true },
-          });
+          const target =
+            input.expectedProfileVersion !== undefined
+              ? await tx.user.findUnique({
+                  where: { id: input.userId },
+                  include: { tutor: true },
+                })
+              : await tx.user.findUniqueOrThrow({
+                  where: { id: input.userId },
+                  include: { tutor: true },
+                });
+          if (
+            input.expectedProfileVersion !== undefined &&
+            target?.profileVersion !== input.expectedProfileVersion
+          ) {
+            staleConflict();
+          }
+          if (!target) {
+            throw new TRPCError({ code: "NOT_FOUND" });
+          }
           const value = input.membership;
           if ((target.role === "HEAD") !== (value.rank === "HEAD"))
             throw new TRPCError({
@@ -7227,7 +7491,13 @@ export const adminRouter = createTRPCRouter({
     ),
   /** Assign (or unassign) a user as a translator — grants access to the /localization editor. */
   setUserCanTranslate: adminOnlyProcedure
-    .input(z.object({ userId: cuid, canTranslate: z.boolean() }))
+    .input(
+      z.object({
+        userId: cuid,
+        canTranslate: z.boolean(),
+        expectedProfileVersion: z.number().int().nonnegative().optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
         // Canonical two-phase lock order matching setUserRole/approval.decide so neither
@@ -7250,15 +7520,37 @@ export const adminRouter = createTRPCRouter({
           false,
           true,
         );
-        const target = await tx.user.findUniqueOrThrow({
-          where: { id: input.userId },
-          select: {
-            id: true,
-            role: true,
-            mergedIntoId: true,
-            recoveryVoidedAt: true,
-          },
-        });
+        const target =
+          input.expectedProfileVersion !== undefined
+            ? await tx.user.findUnique({
+                where: { id: input.userId },
+                select: {
+                  id: true,
+                  role: true,
+                  profileVersion: true,
+                  mergedIntoId: true,
+                  recoveryVoidedAt: true,
+                },
+              })
+            : await tx.user.findUniqueOrThrow({
+                where: { id: input.userId },
+                select: {
+                  id: true,
+                  role: true,
+                  profileVersion: true,
+                  mergedIntoId: true,
+                  recoveryVoidedAt: true,
+                },
+              });
+        if (
+          input.expectedProfileVersion !== undefined &&
+          target?.profileVersion !== input.expectedProfileVersion
+        ) {
+          staleConflict();
+        }
+        if (!target) {
+          throw new TRPCError({ code: "NOT_FOUND" });
+        }
         if (target.role === "HEAD" && actor.role !== "HEAD")
           throw new TRPCError({
             code: "FORBIDDEN",
@@ -7289,106 +7581,190 @@ export const adminRouter = createTRPCRouter({
       z.object({
         userId: cuid,
         reason: z.string().trim().max(1000).optional(),
+        expectedProfileVersion: z.number().int().nonnegative().optional(),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      await lockUsernameNamespace(ctx.db);
-      await lockEntity(ctx.db, "program:leadership");
-      await activeManagementActor(ctx.db, ctx.session.user.id);
-      await lockAccountProfile(ctx.db, input.userId);
-      const target = await ctx.db.user.findUniqueOrThrow({
-        where: { id: input.userId },
-        select: { id: true, role: true, name: true },
-      });
-      if (target.role !== "VIEWER") {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Only Viewer accounts can be suspended.",
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "program:leadership");
+        await lockEntity(tx, `account-profile:${input.userId}`);
+        for (const id of [
+          ...new Set([ctx.session.user.id, input.userId]),
+        ].sort()) {
+          if (id === input.userId) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+          } else {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+          }
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, true);
+        const target =
+          input.expectedProfileVersion !== undefined
+            ? await tx.user.findUnique({
+                where: { id: input.userId },
+                select: {
+                  id: true,
+                  role: true,
+                  name: true,
+                  profileVersion: true,
+                  mergedIntoId: true,
+                  recoveryVoidedAt: true,
+                },
+              })
+            : await tx.user.findUniqueOrThrow({
+                where: { id: input.userId },
+                select: {
+                  id: true,
+                  role: true,
+                  name: true,
+                  profileVersion: true,
+                  mergedIntoId: true,
+                  recoveryVoidedAt: true,
+                },
+              });
+        if (target?.mergedIntoId || target?.recoveryVoidedAt) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Cannot suspend a retired or recovery-voided account.",
+          });
+        }
+        if (
+          input.expectedProfileVersion !== undefined &&
+          target?.profileVersion !== input.expectedProfileVersion
+        ) {
+          staleConflict();
+        }
+        if (!target) {
+          throw new TRPCError({ code: "NOT_FOUND" });
+        }
+        if (target.role !== "VIEWER") {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Only Viewer accounts can be suspended.",
+          });
+        }
+        await tx.user.update({
+          where: { id: target.id },
+          data: {
+            suspendedAt: new Date(),
+            suspendedReason: input.reason?.trim() ? input.reason.trim() : null,
+            // The DB trigger assigns OLD + 1 when the timestamp changes; the
+            // explicit increment also fences a same-millisecond reason edit.
+            refreshAuthorityRevision: { increment: 1 },
+          },
         });
-      }
-      await ctx.db.user.update({
-        where: { id: target.id },
-        data: {
-          suspendedAt: new Date(),
-          suspendedReason: input.reason?.trim() ? input.reason.trim() : null,
-          // The DB trigger assigns OLD + 1 when the timestamp changes; the
-          // explicit increment also fences a same-millisecond reason edit.
-          refreshAuthorityRevision: { increment: 1 },
-        },
-      });
-      await notifyUsers(
-        [target.id],
-        {
-          ...notificationInAppEvent("account_suspended", undefined, {
-            en: "Your viewer access is suspended. You can submit an appeal.",
-            zh: "你的观察员权限已暂停，你可以提交申诉。",
-          }),
-          title: "Account suspended",
-          body: "Your account access was suspended pending review. You can submit an appeal.",
-          link: "/suspended",
-        },
-        ctx.db,
-      );
-      await recordAudit(
-        {
-          userId: ctx.session.user.id,
-          userName: ctx.session.user.name,
-          action: `Suspended viewer ${target.name ?? target.id}`,
-          entity: "User",
-          entityId: target.id,
-          reason: input.reason?.trim() ? input.reason.trim() : undefined,
-        },
-        ctx.db,
-      );
-      return { ok: true };
-    }),
+        await notifyUsers(
+          [target.id],
+          {
+            ...notificationInAppEvent("account_suspended", undefined, {
+              en: "Your viewer access is suspended. You can submit an appeal.",
+              zh: "你的观察员权限已暂停，你可以提交申诉。",
+            }),
+            title: "Account suspended",
+            body: "Your account access was suspended pending review. You can submit an appeal.",
+            link: "/suspended",
+          },
+          tx,
+        );
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            action: `Suspended viewer ${target.name ?? target.id}`,
+            entity: "User",
+            entityId: target.id,
+            reason: input.reason?.trim() ? input.reason.trim() : undefined,
+          },
+          tx,
+        );
+        return { ok: true };
+      }),
+    ),
 
   /** Reinstate a suspended account (clears suspension, approves any pending appeal). */
   reinstateUser: adminProcedure
-    .input(z.object({ userId: cuid, reason: optionalReason }))
-    .mutation(async ({ ctx, input }) => {
-      await lockUsernameNamespace(ctx.db);
-      await lockEntity(ctx.db, "program:leadership");
-      await activeManagementActor(ctx.db, ctx.session.user.id);
-      await lockAccountProfile(ctx.db, input.userId);
-      await ctx.db.user.update({
-        where: { id: input.userId },
-        data: { suspendedAt: null, suspendedReason: null },
-      });
-      await ctx.db.accountAppeal.updateMany({
-        where: { userId: input.userId, state: "PENDING" },
-        data: {
-          state: "APPROVED",
-          decidedByName: ctx.session.user.name,
-          decidedAt: new Date(),
-        },
-      });
-      await notifyUsers(
-        [input.userId],
-        {
-          ...notificationInAppEvent("account_reinstated", undefined, {
-            en: "Your account is active again.",
-            zh: "你的账号已恢复使用。",
-          }),
-          title: "Account reinstated",
-          body: "Your account access has been restored.",
-          link: "/",
-        },
-        ctx.db,
-      );
-      await recordAudit(
-        {
-          userId: ctx.session.user.id,
-          userName: ctx.session.user.name,
-          action: "Reinstated a suspended account",
-          entity: "User",
-          entityId: input.userId,
-          reason: input.reason,
-        },
-        ctx.db,
-      );
-      return { ok: true };
-    }),
+    .input(
+      z.object({
+        userId: cuid,
+        reason: optionalReason,
+        expectedProfileVersion: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "program:leadership");
+        await lockEntity(tx, `account-profile:${input.userId}`);
+        for (const id of [
+          ...new Set([ctx.session.user.id, input.userId]),
+        ].sort()) {
+          if (id === input.userId) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+          } else {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+          }
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, true);
+        const target = await tx.user.findUnique({
+          where: { id: input.userId },
+          select: {
+            profileVersion: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (target?.mergedIntoId || target?.recoveryVoidedAt) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Cannot reinstate a retired or recovery-voided account.",
+          });
+        }
+        if (
+          input.expectedProfileVersion !== undefined &&
+          target?.profileVersion !== input.expectedProfileVersion
+        ) {
+          staleConflict();
+        }
+        await tx.user.update({
+          where: { id: input.userId },
+          data: { suspendedAt: null, suspendedReason: null },
+        });
+        await tx.accountAppeal.updateMany({
+          where: { userId: input.userId, state: "PENDING" },
+          data: {
+            state: "APPROVED",
+            decidedByName: ctx.session.user.name,
+            decidedAt: new Date(),
+          },
+        });
+        await notifyUsers(
+          [input.userId],
+          {
+            ...notificationInAppEvent("account_reinstated", undefined, {
+              en: "Your account is active again.",
+              zh: "你的账号已恢复使用。",
+            }),
+            title: "Account reinstated",
+            body: "Your account access has been restored.",
+            link: "/",
+          },
+          tx,
+        );
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            action: "Reinstated a suspended account",
+            entity: "User",
+            entityId: input.userId,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return { ok: true };
+      }),
+    ),
 
   /** Pending reinstatement appeals from suspended users. */
   appeals: adminProcedure.query(({ ctx }) =>
@@ -7548,26 +7924,59 @@ export const adminRouter = createTRPCRouter({
    * and history. Re-enabling reactivates the same linked record.
    */
   setUserCanTutor: adminOnlyProcedure
-    .input(z.object({ userId: cuid, canTutor: z.boolean() }))
+    .input(
+      z.object({
+        userId: cuid,
+        canTutor: z.boolean(),
+        expectedProfileVersion: z.number().int().nonnegative().optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
         await lockAccountProfile(tx, input.userId);
-        const user = await tx.user.findUniqueOrThrow({
-          where: { id: input.userId },
-          select: {
-            id: true,
-            name: true,
-            firstName: true,
-            lastName: true,
-            legacyName: true,
-            email: true,
-            tutorId: true,
-            role: true,
-            username: true,
-          },
-        });
+        const user =
+          input.expectedProfileVersion !== undefined
+            ? await tx.user.findUnique({
+                where: { id: input.userId },
+                select: {
+                  id: true,
+                  name: true,
+                  firstName: true,
+                  lastName: true,
+                  legacyName: true,
+                  email: true,
+                  tutorId: true,
+                  role: true,
+                  username: true,
+                  profileVersion: true,
+                },
+              })
+            : await tx.user.findUniqueOrThrow({
+                where: { id: input.userId },
+                select: {
+                  id: true,
+                  name: true,
+                  firstName: true,
+                  lastName: true,
+                  legacyName: true,
+                  email: true,
+                  tutorId: true,
+                  role: true,
+                  username: true,
+                  profileVersion: true,
+                },
+              });
+        if (
+          input.expectedProfileVersion !== undefined &&
+          user?.profileVersion !== input.expectedProfileVersion
+        ) {
+          staleConflict();
+        }
+        if (!user) {
+          throw new TRPCError({ code: "NOT_FOUND" });
+        }
 
         if (input.canTutor) await requireSchoolParticipation(tx, user.id);
         if (user.role === "VIEWER" && input.canTutor)
@@ -7688,6 +8097,7 @@ export const adminRouter = createTRPCRouter({
         title: z.string().trim().min(1).max(200),
         version: z.string().trim().max(40).nullable().optional(),
         body: z.string().min(1),
+        expectedUpdatedAt: expectedUpdatedAt.nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -7698,8 +8108,15 @@ export const adminRouter = createTRPCRouter({
         // actually changes), so admins can review earlier copies.
         const existing = await tx.policyDocument.findUnique({
           where: { slug_locale: { slug: input.slug, locale: input.locale } },
-          select: { title: true, body: true, version: true },
+          select: { title: true, body: true, version: true, updatedAt: true },
         });
+        if (input.expectedUpdatedAt !== undefined) {
+          const liveTime = existing ? existing.updatedAt.getTime() : null;
+          const expectedTime = input.expectedUpdatedAt
+            ? input.expectedUpdatedAt.getTime()
+            : null;
+          if (liveTime !== expectedTime) staleConflict();
+        }
         if (
           existing &&
           (existing.body !== input.body ||
@@ -7747,6 +8164,7 @@ export const adminRouter = createTRPCRouter({
       z.object({
         slug: z.string().trim().min(1),
         locale: z.string().trim().min(1).max(10),
+        expectedUpdatedAt: expectedUpdatedAt.nullable().optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -7761,8 +8179,15 @@ export const adminRouter = createTRPCRouter({
         }
         const existing = await tx.policyDocument.findUnique({
           where: { slug_locale: { slug: input.slug, locale: input.locale } },
-          select: { title: true, body: true, version: true },
+          select: { title: true, body: true, version: true, updatedAt: true },
         });
+        if (input.expectedUpdatedAt !== undefined) {
+          const liveTime = existing ? existing.updatedAt.getTime() : null;
+          const expectedTime = input.expectedUpdatedAt
+            ? input.expectedUpdatedAt.getTime()
+            : null;
+          if (liveTime !== expectedTime) staleConflict();
+        }
         if (!existing) return { ok: true };
         await tx.policyArchive.create({
           data: {
@@ -7958,12 +8383,44 @@ export const adminRouter = createTRPCRouter({
         body: z.string().trim().min(1).max(5000).optional(),
         pinned: z.boolean().optional(),
         active: z.boolean().optional(),
+        expectedAnnouncement: z
+          .object({
+            title: z.string(),
+            body: z.string(),
+            pinned: z.boolean(),
+            active: z.boolean(),
+          })
+          .optional(),
       }),
     )
-    .mutation(({ ctx, input }) => {
-      const { id, ...rest } = input;
-      return ctx.db.announcement.update({ where: { id }, data: rest });
-    }),
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "announcements");
+        const { id, expectedAnnouncement, ...rest } = input;
+        if (expectedAnnouncement) {
+          const existing = await tx.announcement.findUnique({
+            where: { id },
+            select: { title: true, body: true, pinned: true, active: true },
+          });
+          if (!existing) {
+            throw new TRPCError({ code: "NOT_FOUND" });
+          }
+          if (
+            existing.title !== expectedAnnouncement.title ||
+            existing.body !== expectedAnnouncement.body ||
+            existing.pinned !== expectedAnnouncement.pinned ||
+            existing.active !== expectedAnnouncement.active
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "This announcement changed. Reload before saving.",
+            });
+          }
+        }
+        return tx.announcement.update({ where: { id }, data: rest });
+      }),
+    ),
 
   deleteAnnouncement: adminProcedure
     .input(z.object({ id: cuid }))

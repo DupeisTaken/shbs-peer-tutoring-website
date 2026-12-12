@@ -1,6 +1,7 @@
 import * as fc from "fast-check";
 import { TRPCError } from "@trpc/server";
-import { describe, expect, it } from "vitest";
+import superjson from "superjson";
+import { describe, expect, it, vi } from "vitest";
 import {
   APPROVAL_OPERATIONS,
   COORDINATOR_DIRECT_OPERATIONS,
@@ -10,7 +11,13 @@ import {
   type ApprovalAuthority,
 } from "~/lib/approval-policy";
 import { queuedApprovalId } from "~/lib/approval-outcome";
-import { canRequestProposal, fingerprint } from "~/server/approvals";
+import {
+  CATALOGUE_AUTHORITY_OPERATIONS,
+  canRequestProposal,
+  fingerprint,
+  proposalAuthority,
+  proposalTargets,
+} from "~/server/approvals";
 import { approvalReview, reviewTechnicalFields } from "~/lib/approval-review";
 import {
   reviewCollection,
@@ -660,6 +667,268 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
         expect(queuedApprovalId({ data: null })).toBeUndefined();
         expect(queuedApprovalId(null)).toBeUndefined();
       }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("classifies admin.updateTutor unconditionally as ACCOUNT_ACCESS without querying tutor status (#1195)", async () => {
+    const statusArb = fc.constantFrom(
+      "ACTIVE",
+      "PENDING",
+      "OPTED_OUT",
+      "ARCHIVED",
+      "GRADUATED",
+      undefined,
+    );
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        statusArb,
+        statusArb,
+        safeJsonObjectArb,
+        (id, nextStatus, currentTutorStatus, extra) => {
+          const input =
+            nextStatus === undefined
+              ? { ...extra, id }
+              : { ...extra, id, status: nextStatus };
+          expect(
+            classifyApproval("admin.updateTutor", input, {
+              currentTutorStatus,
+            }),
+          ).toEqual({
+            category: "ACCOUNT_ACCESS",
+            directRoles: ["ADMIN", "HEAD"],
+            requesterRoles: ["COORDINATOR", "ADMIN", "HEAD"],
+            reviewerRoles: ["ADMIN", "HEAD"],
+          });
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const tutorFindUnique = vi.fn(() => {
+      throw new Error("proposalAuthority must not query tutor.findUnique for admin.updateTutor");
+    });
+    const mockDb = {
+      tutor: { findUnique: tutorFindUnique },
+    } as unknown as TransactionDb;
+
+    await fc.assert(
+      fc.asyncProperty(safeIdArb(1, 16), statusArb, async (id, status) => {
+        const auth = await proposalAuthority(mockDb, "admin.updateTutor", {
+          id,
+          ...(status ? { status } : {}),
+        });
+        expect(auth).toEqual({
+          category: "ACCOUNT_ACCESS",
+          directRoles: ["ADMIN", "HEAD"],
+          requesterRoles: ["COORDINATOR", "ADMIN", "HEAD"],
+          reviewerRoles: ["ADMIN", "HEAD"],
+        });
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+    expect(tutorFindUnique).not.toHaveBeenCalled();
+  });
+
+  it("never executes locks or UsernameNamespaceGuard writes during pre-classification or on root clients for CATALOGUE_AUTHORITY_OPERATIONS (#1186)", async () => {
+    const catalogueOpArb = fc.constantFrom(...CATALOGUE_AUTHORITY_OPERATIONS);
+    await fc.assert(
+      fc.asyncProperty(
+        catalogueOpArb,
+        safeIdArb(1, 16),
+        fc.boolean(),
+        async (op, id, isArchived) => {
+          const executeRawCalls: string[] = [];
+          const baseMock = {
+            $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+              executeRawCalls.push(
+                strings.reduce((acc, s, i) => {
+                  const v = values[i];
+                  const rendered =
+                    typeof v === "string" || typeof v === "number" || typeof v === "boolean"
+                      ? String(v)
+                      : "";
+                  return acc + s + rendered;
+                }, ""),
+              );
+              return 1;
+            }),
+            subject: {
+              findUnique: vi.fn(async () => ({ active: !isArchived })),
+              count: vi.fn(async () => (isArchived ? 1 : 0)),
+              findMany: vi.fn(async () => [{ id, levelId: null }]),
+            },
+            subjectLevel: {
+              findUnique: vi.fn(async () => ({ active: !isArchived })),
+            },
+          };
+          const input =
+            op === "admin.batchUpdateSubjects"
+              ? { ids: [id], active: true }
+              : op === "admin.saveCourseGroup"
+                ? { id, offerings: [{ subjectId: id, levelId: null }] }
+                : { id, active: true };
+
+          // Explicit lock: false (pre-classification) never executes raw lock/guard SQL.
+          const preAuth = await proposalAuthority(
+            baseMock as unknown as TransactionDb,
+            op,
+            input,
+            { lock: false },
+          );
+          expect(executeRawCalls).toHaveLength(0);
+          expect(preAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
+
+          // Root PrismaClient (has $transaction, outside databaseScope) never executes autocommit locks/writes.
+          const rootClientMock = { ...baseMock, $transaction: vi.fn() };
+          const rootAuth = await proposalAuthority(
+            rootClientMock as unknown as TransactionDb,
+            op,
+            input,
+          );
+          expect(executeRawCalls).toHaveLength(0);
+          expect(rootAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
+
+          // Inside a transaction with prelockedNamespace: true, acquires course-catalogue without touching UsernameNamespaceGuard.
+          const prelockedAuth = await proposalAuthority(
+            baseMock as unknown as TransactionDb,
+            op,
+            input,
+            { prelockedNamespace: true },
+          );
+          expect(prelockedAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
+          expect(
+            executeRawCalls.some((sql) => sql.includes("UsernameNamespaceGuard")),
+          ).toBe(false);
+          expect(
+            executeRawCalls.some((sql) => sql.includes("course-catalogue")),
+          ).toBe(true);
+
+          // Inside a transaction with default options, acquires username-namespace before course-catalogue.
+          executeRawCalls.length = 0;
+          await proposalAuthority(baseMock as unknown as TransactionDb, op, input);
+          const nsIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("UsernameNamespaceGuard"),
+          );
+          const catIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("course-catalogue"),
+          );
+          expect(nsIdx).toBeGreaterThanOrEqual(0);
+          expect(catIdx).toBeGreaterThan(nsIdx);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("maps admin.decideCrewApplication to CrewApplication and captures PageLayout/catalogue targets with sensitive fingerprints (#1185, #1194)", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        safeIdArb(1, 16),
+        safePlainTextArb(1, 16),
+        safePlainTextArb(1, 16),
+        async (id, valueA, valueB) => {
+          const distinctB = valueB === valueA ? `${valueB}_changed` : valueB;
+          const makeMock = (
+            crewName: string,
+            layoutBlock: string,
+            subjectName: string,
+            pageSlug = "custom",
+            aboutUseCustom = "true",
+          ) => {
+            const queriedTables: string[] = [];
+            const mock = {
+              $queryRaw: vi.fn(async (sql: { sql?: string; strings?: readonly string[]; values?: readonly unknown[] }) => {
+                const text =
+                  typeof sql.sql === "string"
+                    ? sql.sql
+                    : (sql.strings ?? []).join("");
+                const match = /FROM "([^"]+)"/.exec(text);
+                if (match?.[1]) queriedTables.push(match[1]);
+                if (match?.[1] === "CrewApplication") {
+                  return [{ record: { id, name: crewName, status: "PENDING" } }];
+                }
+                if (match?.[1] === "CustomPage") {
+                  return [{ record: { id, slug: pageSlug, title: { en: "Title" } } }];
+                }
+                return [];
+              }),
+              customPage: {
+                findUnique: vi.fn(async () => ({ slug: pageSlug })),
+              },
+              homeContent: {
+                findMany: vi.fn(async () => [
+                  { key: "about.useCustom", locale: "en", value: aboutUseCustom },
+                ]),
+              },
+              pageLayout: {
+                findMany: vi.fn(async (args: { where: { ownerKey: string } }) => [
+                  { ownerKey: args.where.ownerKey, blocks: [{ type: "text", body: layoutBlock }] },
+                ]),
+              },
+              subject: {
+                findMany: vi.fn(async () => [{ id: "subj-1", name: subjectName }]),
+              },
+              subjectLevel: {
+                findMany: vi.fn(async () => [{ id: "lvl-1", name: "Standard" }]),
+              },
+              courseGroup: {
+                findMany: vi.fn(async () => [{ id: "grp-1", name: "Math" }]),
+              },
+              term: {
+                findFirst: vi.fn(async () => ({ id: "term-1", schoolYear: "25-26", quarter: "Q1" })),
+              },
+            };
+            return { mock: mock as unknown as TransactionDb, queriedTables };
+          };
+
+          // #1185: CrewApplication collected instead of TutorApplication; changes invalidate fingerprint.
+          const crew1 = makeMock(valueA, valueA, valueA);
+          const crew2 = makeMock(distinctB, valueA, valueA);
+          const crewPayload = superjson.serialize({ applicationId: id, action: "ACCEPT" });
+          const crewTargets1 = await proposalTargets(crew1.mock, "admin.decideCrewApplication", crewPayload);
+          const crewTargets2 = await proposalTargets(crew2.mock, "admin.decideCrewApplication", crewPayload);
+          expect(crew1.queriedTables).toContain("CrewApplication");
+          expect(crew1.queriedTables).not.toContain("TutorApplication");
+          expect(crewTargets1).toHaveProperty("CrewApplication");
+          expect(crewTargets1).not.toHaveProperty("TutorApplication");
+          expect(fingerprint(crewTargets1)).not.toBe(fingerprint(crewTargets2));
+
+          // #1194 (home.deletePage): snapshots PageLayout with ownerKey "page:<id>" and omits about content for ordinary pages.
+          const page1 = makeMock(valueA, valueA, valueA);
+          const page2 = makeMock(valueA, distinctB, valueA);
+          const pagePayload = superjson.serialize({ id });
+          const pageTargets1 = await proposalTargets(page1.mock, "home.deletePage", pagePayload);
+          const pageTargets2 = await proposalTargets(page2.mock, "home.deletePage", pagePayload);
+          expect(pageTargets1.layout).toEqual([
+            { ownerKey: `page:${id}`, blocks: [{ type: "text", body: valueA }] },
+          ]);
+          expect(pageTargets1).not.toHaveProperty("content");
+          expect(fingerprint(pageTargets1)).not.toBe(fingerprint(pageTargets2));
+
+          // #1194 (home.deletePage on /about): also snapshots HomeContent(about.useCustom).
+          const about1 = makeMock(valueA, valueA, valueA, "about", "true");
+          const about2 = makeMock(valueA, valueA, valueA, "about", "false");
+          const aboutTargets1 = await proposalTargets(about1.mock, "home.deletePage", pagePayload);
+          const aboutTargets2 = await proposalTargets(about2.mock, "home.deletePage", pagePayload);
+          expect(aboutTargets1.content).toEqual([
+            { key: "about.useCustom", locale: "en", value: "true" },
+          ]);
+          expect(fingerprint(aboutTargets1)).not.toBe(fingerprint(aboutTargets2));
+
+          // #1194 (admin.importSubjects): snapshots catalogue, levels, groups.
+          const imp1 = makeMock(valueA, valueA, valueA);
+          const imp2 = makeMock(valueA, valueA, distinctB);
+          const impPayload = superjson.serialize({ subjects: [{ name: "Calculus" }] });
+          const impTargets1 = await proposalTargets(imp1.mock, "admin.importSubjects", impPayload);
+          const impTargets2 = await proposalTargets(imp2.mock, "admin.importSubjects", impPayload);
+          expect(impTargets1).toHaveProperty("catalogue");
+          expect(impTargets1).toHaveProperty("levels");
+          expect(impTargets1).toHaveProperty("groups");
+          expect(fingerprint(impTargets1)).not.toBe(fingerprint(impTargets2));
+        },
+      ),
       { numRuns: PROP_RUNS.fast },
     );
   });

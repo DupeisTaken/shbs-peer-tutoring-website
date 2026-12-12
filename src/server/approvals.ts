@@ -34,8 +34,16 @@ import {
   verifyHistoricalPreview,
 } from "./historical-academics";
 import { db } from "./db";
+import { databaseScope } from "./db-scope";
+import { ABOUT_CUSTOM_MODE_KEY, ABOUT_PAGE_SLUG } from "~/lib/about-content";
+import { pageOwnerKey } from "./home/pages";
 import { managementReviewers } from "./notifications/create";
-import { inTransaction, lockEntity, type TransactionDb } from "./transactions";
+import {
+  inTransaction,
+  lockEntity,
+  type DomainDb,
+  type TransactionDb,
+} from "./transactions";
 import { announcementCandidates } from "./announcement-recipients";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import { DEFAULT_FEATURES } from "./program/features";
@@ -134,7 +142,7 @@ async function slotAttendance(client: TransactionDb, slotId: string) {
     : [];
 }
 
-/** The live tutor lifecycle is part of authority, not a claim supplied by the requester. */
+/** Catalogue mutations whose approval authority depends on whether archived records are restored. */
 export const CATALOGUE_AUTHORITY_OPERATIONS = new Set([
   "admin.updateSubject",
   "admin.batchUpdateSubjects",
@@ -143,9 +151,10 @@ export const CATALOGUE_AUTHORITY_OPERATIONS = new Set([
 ]);
 
 export async function proposalAuthority(
-  client: TransactionDb,
+  client: DomainDb,
   operation: string,
   value: unknown,
+  options?: { lock?: boolean; prelockedNamespace?: boolean },
 ) {
   const input =
     value && typeof value === "object" && !Array.isArray(value)
@@ -202,9 +211,18 @@ export async function proposalAuthority(
       reviewerRoles: ["ADMIN", "HEAD"],
     } satisfies ApprovalAuthority;
   // Catalogue restoration includes implicit archived offerings retained by group/level.
-  // Lock username-namespace before course-catalogue to maintain the canonical lock DAG.
-  if (CATALOGUE_AUTHORITY_OPERATIONS.has(operation)) {
-    await lockUsernameNamespace(client);
+  // Acquire locks only inside an active transaction (never in autocommit pre-classification),
+  // locking username-namespace before course-catalogue to maintain the canonical lock DAG.
+  const inActiveTransaction =
+    Boolean(databaseScope.getStore()) || !("$transaction" in client);
+  if (
+    CATALOGUE_AUTHORITY_OPERATIONS.has(operation) &&
+    options?.lock !== false &&
+    inActiveTransaction
+  ) {
+    if (!options?.prelockedNamespace) {
+      await lockUsernameNamespace(client);
+    }
     const { lockCatalogue } = await import("./qualifications");
     await lockCatalogue(client);
   }
@@ -290,13 +308,6 @@ export async function proposalAuthority(
         })) > 0;
     }
   }
-  const tutor =
-    operation === "admin.updateTutor" && typeof input.id === "string"
-      ? await client.tutor.findUnique({
-          where: { id: input.id },
-          select: { status: true },
-        })
-      : null;
   const card =
     operation === "admin.reviewCard" && typeof input.id === "string"
       ? await client.disciplinaryCard.findUnique({
@@ -398,7 +409,6 @@ export async function proposalAuthority(
             })
           )?.role
         : undefined,
-    currentTutorStatus: tutor?.status,
     currentCardReviewStatus: card?.reviewStatus,
     currentTuteeStatus: tutee?.status,
     currentNewsStatus: news?.status,
@@ -2226,10 +2236,14 @@ export async function proposalTargets(
       ? "SubjectLevel"
       : APPROVAL_OPERATIONS[operation]!;
   const collect = (value: unknown, key = "") => {
+    const singular = key.replace(/Ids$/, "Id");
     const table =
       key === "id" || key === "ids" || key === "requestId"
         ? primary
-        : idTables[key.replace(/Ids$/, "Id")];
+        : operation === "admin.decideCrewApplication" &&
+            singular === "applicationId"
+          ? "CrewApplication"
+          : idTables[singular];
     if (typeof value === "string" && table) {
       const set = ids.get(table) ?? new Set<string>();
       set.add(value);
@@ -2402,6 +2416,91 @@ export async function proposalTargets(
     const tutors = ids.get("Tutor") ?? new Set<string>();
     for (const row of participants) tutors.add(row.tutorId);
     if (tutors.size) ids.set("Tutor", tutors);
+  }
+  if (
+    operation === "admin.requeueTutorTutees" &&
+    typeof fields.tutorId === "string"
+  ) {
+    const pairings = await client.pairing.findMany({
+      where: { tutorId: fields.tutorId },
+      select: { id: true, tutees: { select: { tuteeId: true } } },
+    });
+    if (pairings.length) {
+      const pairingIds = ids.get("Pairing") ?? new Set<string>();
+      const tuteeIds = ids.get("Tutee") ?? new Set<string>();
+      for (const pairing of pairings) {
+        pairingIds.add(pairing.id);
+        for (const link of pairing.tutees) tuteeIds.add(link.tuteeId);
+      }
+      ids.set("Pairing", pairingIds);
+      if (tuteeIds.size) ids.set("Tutee", tuteeIds);
+    }
+  }
+  if (primary === "TutorStatusRequest") {
+    const statusRequest = await client.tutorStatusRequest.findUnique({
+      where: { id: z.string().parse(fields.requestId) },
+    });
+    if (statusRequest) {
+      const tutors = ids.get("Tutor") ?? new Set<string>();
+      tutors.add(statusRequest.tutorId);
+      ids.set("Tutor", tutors);
+      const owner =
+        typeof client.user?.findUnique === "function"
+          ? await client.user.findUnique({
+              where: { tutorId: statusRequest.tutorId },
+              select: { id: true },
+            })
+          : null;
+      if (owner) {
+        const users = ids.get("User") ?? new Set<string>();
+        users.add(owner.id);
+        ids.set("User", users);
+      }
+    }
+  }
+  if (primary === "CrewStatusRequest") {
+    const statusRequest = await client.crewStatusRequest.findUnique({
+      where: { id: z.string().parse(fields.requestId) },
+    });
+    if (statusRequest) {
+      const users = ids.get("User") ?? new Set<string>();
+      users.add(statusRequest.userId);
+      ids.set("User", users);
+    }
+  }
+  if (primary === "SessionFlag") {
+    const flag = await client.sessionFlag.findUnique({
+      where: { id: z.string().parse(fields.flagId) },
+      select: {
+        sessionId: true,
+        tutorId: true,
+        session: { select: { id: true, mergeGroupId: true } },
+      },
+    });
+    if (flag) {
+      const primarySessionId = flag.session?.mergeGroupId ?? flag.sessionId;
+      const blockSessions =
+        typeof client.session?.findMany === "function"
+          ? await client.session.findMany({
+              where: {
+                OR: [
+                  { id: primarySessionId },
+                  { mergeGroupId: primarySessionId },
+                ],
+              },
+              select: { id: true },
+            })
+          : [];
+      const sessions = ids.get("Session") ?? new Set<string>();
+      sessions.add(flag.sessionId);
+      for (const session of blockSessions) sessions.add(session.id);
+      ids.set("Session", sessions);
+      if (flag.tutorId) {
+        const tutors = ids.get("Tutor") ?? new Set<string>();
+        tutors.add(flag.tutorId);
+        ids.set("Tutor", tutors);
+      }
+    }
   }
   if (primary === "TuteeRemovalRequest") {
     const removal = await client.tuteeRemovalRequest.findUnique({
@@ -2787,6 +2886,7 @@ export async function proposalTargets(
     operation === "interviewManagement.qualify" ||
     operation === "admin.saveCourseGroup" ||
     operation === "admin.importCourseGroups" ||
+    operation === "admin.importSubjects" ||
     operation === "admin.reorderCatalogue"
   ) {
     targets.catalogue = await client.subject.findMany({
@@ -2995,6 +3095,24 @@ export async function proposalTargets(
       }
     }
     targets.layout = layoutRows;
+  }
+  if (operation === "home.deletePage" && typeof fields.id === "string") {
+    targets.layout = await client.pageLayout.findMany({
+      where: { ownerKey: pageOwnerKey(fields.id) },
+    });
+    const page =
+      typeof client.customPage?.findUnique === "function"
+        ? await client.customPage.findUnique({
+            where: { id: fields.id },
+            select: { slug: true },
+          })
+        : null;
+    if (page?.slug === ABOUT_PAGE_SLUG) {
+      targets.content = await client.homeContent.findMany({
+        where: { key: ABOUT_CUSTOM_MODE_KEY },
+        orderBy: { locale: "asc" },
+      });
+    }
   }
   for (const [table, values] of [...ids.entries()].sort()) {
     // User secrets and audit undo payloads are never proposal evidence.
@@ -3492,7 +3610,14 @@ export async function queueProposal(
         recoveryVoidedAt: true,
       },
     });
-    const authority = await proposalAuthority(tx, operation, value);
+    const authority = await proposalAuthority(
+      tx,
+      operation,
+      value,
+      CATALOGUE_AUTHORITY_OPERATIONS.has(operation)
+        ? { prelockedNamespace: true }
+        : undefined,
+    );
     if (
       !authority ||
       actor.suspendedAt ||

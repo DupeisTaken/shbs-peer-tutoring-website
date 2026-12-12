@@ -1608,7 +1608,7 @@ it("captures a session flag's exact nested tutor, schedule and participants with
   expect(JSON.stringify(saved)).not.toContain("Exact combined-session comment");
 });
 
-it("uses the Crew application namespace for a requested applicationId without changing old target evidence", async () => {
+it("uses the Crew application namespace for both review references and target evidence", async () => {
   const application = await db.crewApplication.create({
     data: {
       name: "Captured crew applicant",
@@ -1628,7 +1628,18 @@ it("uses the Crew application namespace for a requested applicationId without ch
   expect(JSON.stringify(references(request))).not.toContain(
     "PRIVATE_CREW_CONTACT",
   );
-  expect(request.targets).toMatchObject({ TutorApplication: [] });
+  expect(request.targets).toMatchObject({
+    CrewApplication: [
+      {
+        record: expect.objectContaining({
+          id: application.id,
+          name: "Captured crew applicant",
+          status: "PENDING",
+        }) as unknown,
+      },
+    ],
+  });
+  expect(request.targets).not.toHaveProperty("TutorApplication");
   expect(await db.registrationCode.count()).toBe(0);
 });
 
