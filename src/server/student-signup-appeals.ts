@@ -305,7 +305,8 @@ export async function deliverSignupNotice(db: DomainDb, noticeId: string) {
   } catch {
     await db.studentSignupNotice.updateMany({
       where: { id: notice.id, attempts: notice.attempts },
-      data: { state: "FAILED" },
+      // Keep StudentSignupNotice PENDING while retries remain (< 6); mark FAILED only on terminal exhaustion.
+      data: { state: notice.attempts >= 6 ? "FAILED" : "PENDING" },
     });
     return false;
   }
@@ -366,6 +367,19 @@ export async function deliverSignupNotices(
   shouldStop?: () => boolean,
 ) {
   if (shouldStop?.()) return false;
+  const staleClaimCutoff = new Date(Date.now() - 5 * 60_000);
+  // Settle any final-attempt claims abandoned by a crash/restart so exhausted
+  // rows cannot stay permanently PENDING and poison queue backlog health.
+  await db.studentSignupNotice.updateMany({
+    where: {
+      ...(surveyId ? { surveyId } : {}),
+      kind: { not: "INVALID_FLAGGED" },
+      state: "PENDING",
+      attempts: { gte: 6 },
+      lastAttemptAt: { lte: staleClaimCutoff },
+    },
+    data: { state: "FAILED" },
+  });
   const rows = await db.studentSignupNotice.findMany({
     where: {
       ...(surveyId ? { surveyId } : {}),
@@ -374,7 +388,7 @@ export async function deliverSignupNotices(
       attempts: { lt: 6 },
       OR: [
         { lastAttemptAt: null },
-        { lastAttemptAt: { lte: new Date(Date.now() - 5 * 60_000) } },
+        { lastAttemptAt: { lte: staleClaimCutoff } },
       ],
     },
     orderBy: { createdAt: "asc" },
@@ -487,7 +501,18 @@ export async function retrySignupNotices(db: DomainDb, surveyId: string) {
     });
     // Refused admission must preserve a currently captured URL. Rotate only
     // after this transaction owns a corresponding queued transport attempt.
-    if (updated.count) await admitCapability();
+    if (updated.count) {
+      await admitCapability();
+      await tx.studentSignupNotice.updateMany({
+        where: {
+          surveyId: row.id,
+          invalidityVersion: row.invalidityVersion,
+          kind: "INVALID_FLAGGED",
+          state: { not: "SENT" },
+        },
+        data: { state: "PENDING", attempts: 0, sentAt: null },
+      });
+    }
     return { queued: updated.count === 1, emailSent: false };
   });
   if (result.queued) {

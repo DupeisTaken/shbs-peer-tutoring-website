@@ -1,6 +1,51 @@
+import { encode } from "next-auth/jwt";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DEFAULT_BODY_READ_TIMEOUT_MS } from "./bounded-request-body";
-import { signupIngress, signupLane } from "./signup-ingress";
+import {
+  DEFAULT_TRPC_MAX_BODY_BYTES,
+  EXTENDED_AUTH_BODY_PATHS,
+  MEDIUM_TRPC_MAX_BODY_BYTES,
+  RECORD_TRANSFER_BODY_PATHS,
+  RECORD_TRANSFER_MAX_BODY_BYTES,
+  getIngressStats,
+  hasVerifiedSessionCookie,
+  ingressMaxBodyBytes,
+  signupIngress,
+  signupLane,
+} from "./signup-ingress";
+
+async function signedSessionCookie(
+  cookieName = "authjs.session-token",
+  opts: {
+    secret?: string;
+    maxAge?: number;
+    sub?: string | null;
+    chunks?: number;
+  } = {},
+): Promise<string> {
+  const secret = opts.secret ?? process.env.AUTH_SECRET ?? "test-secret";
+  const tokenPayload: Parameters<typeof encode>[0]["token"] = {
+    role: "ADMIN",
+    tutorId: null,
+    sessionVersion: 1,
+    ...(opts.sub !== null ? { sub: opts.sub ?? "staff-user-1" } : {}),
+  };
+  const value = await encode({
+    token: tokenPayload,
+    secret,
+    salt: cookieName,
+    maxAge: opts.maxAge,
+  });
+  if (opts.chunks && opts.chunks > 1) {
+    const size = Math.ceil(value.length / opts.chunks);
+    const parts: string[] = [];
+    for (let i = 0; i < opts.chunks; i++) {
+      parts.push(`${cookieName}.${i}=${value.slice(i * size, (i + 1) * size)}`);
+    }
+    return parts.join("; ");
+  }
+  return `${cookieName}=${value}`;
+}
 import {
   resetSignupBurstsForTest,
   signupNetwork,
@@ -264,10 +309,10 @@ it("exempts /api/trpc/health and isolates authenticated requests from public sig
     );
     expect(health.status).toBe(200);
 
-    // Authenticated requests (with Auth.js session cookie) use their own pool.
+    // Authenticated requests (with verified Auth.js session cookie) use their own pool.
     for (const cookie of [
-      "authjs.session-token=test-session",
-      "theme=dark; __Secure-authjs.session-token=test-session",
+      await signedSessionCookie("authjs.session-token"),
+      `theme=dark; ${await signedSessionCookie("__Secure-authjs.session-token")}`,
     ]) {
       const auth = await signupIngress(
         new Request("http://localhost/api/trpc/admin.users", {
@@ -329,7 +374,7 @@ it("routes unauthenticated requests on arbitrary or omitted paths to publicInFli
     // Authenticated traffic still has the full authInFlight pool available.
     const auth = await signupIngress(
       new Request("http://localhost/api/trpc/admin.users", {
-        headers: { cookie: "authjs.session-token=staff-session" },
+        headers: { cookie: await signedSessionCookie("authjs.session-token") },
       }),
       async () => new Response("auth-ok"),
     );
@@ -344,7 +389,7 @@ it("routes unauthenticated requests on arbitrary or omitted paths to publicInFli
   }
 });
 
-it("recognizes chunked Auth.js session cookies for authInFlight isolation and the 32 MiB body cap", async () => {
+it("recognizes verified chunked Auth.js session cookies for authInFlight isolation and procedure-scoped body caps", async () => {
   const releases: Array<() => void> = [];
   const hold = () =>
     new Promise<Response>((resolve) => {
@@ -361,19 +406,32 @@ it("recognizes chunked Auth.js session cookies for authInFlight isolation and th
   }
   try {
     expect(releases).toHaveLength(32);
-    for (const cookie of [
-      "authjs.session-token.0=chunk-zero; authjs.session-token.1=chunk-one",
-      "NEXT_LOCALE=en; __Secure-authjs.session-token.0=chunk-zero",
-    ]) {
-      const response = await signupIngress(
-        new Request("http://localhost/api/trpc/admin.users", {
+    const chunkedCookies = [
+      await signedSessionCookie("authjs.session-token", { chunks: 2 }),
+      `NEXT_LOCALE=en; ${await signedSessionCookie("__Secure-authjs.session-token", { chunks: 2 })}`,
+    ];
+    for (const cookie of chunkedCookies) {
+      // Scoped recordTransfer procedure accepts >32 KiB bodies under a verified chunked session.
+      const transferRes = await signupIngress(
+        new Request("http://localhost/api/trpc/recordTransfer.import", {
           method: "POST",
           headers: { cookie },
           body: "x".repeat(40_000),
         }),
         async () => new Response("chunked-auth-ok"),
       );
-      expect(response.status).toBe(200);
+      expect(transferRes.status).toBe(200);
+
+      // Ordinary authenticated procedure stays capped at 32 KiB even with a valid session.
+      const ordinaryRes = await signupIngress(
+        new Request("http://localhost/api/trpc/admin.users", {
+          method: "POST",
+          headers: { cookie },
+          body: "x".repeat(40_000),
+        }),
+        async () => new Response("should-not-run"),
+      );
+      expect(ordinaryRes.status).toBe(413);
     }
   } finally {
     for (const release of releases) release();
@@ -687,6 +745,10 @@ it("does not bypass publicInFlight, authInFlight, or shutdown tracking for GET /
   expect(getInFlightRequestCount()).toBe(0);
 
   // Cookie-bearing GET /api/trpc/health with body-bearing headers is throttled when authInFlight is saturated.
+  const staffCookie = await signedSessionCookie("authjs.session-token");
+  const secureStaffCookie = await signedSessionCookie(
+    "__Secure-authjs.session-token",
+  );
   const authReleases: Array<() => void> = [];
   const holdAuth = () =>
     new Promise<Response>((resolve) => {
@@ -697,22 +759,22 @@ it("does not bypass publicInFlight, authInFlight, or shutdown tracking for GET /
     pendingAuth.push(
       signupIngress(
         new Request("http://localhost/api/trpc/admin.users", {
-          headers: { cookie: "authjs.session-token=staff-session" },
+          headers: { cookie: staffCookie },
         }),
         holdAuth,
       ),
     );
   }
   try {
-    expect(authReleases).toHaveLength(32);
+    await vi.waitFor(() => expect(authReleases).toHaveLength(32));
 
     const authBodyBearingHeaders: HeadersInit[] = [
       {
-        cookie: "authjs.session-token=staff-session",
+        cookie: staffCookie,
         "content-length": "12",
       },
       {
-        cookie: "__Secure-authjs.session-token=staff-session",
+        cookie: secureStaffCookie,
         "transfer-encoding": "chunked",
       },
     ];
@@ -729,7 +791,7 @@ it("does not bypass publicInFlight, authInFlight, or shutdown tracking for GET /
     // Bodyless cookie-bearing GET /api/trpc/health still bypasses authInFlight.
     const exemptAuthHealth = await signupIngress(
       new Request("http://localhost/api/trpc/health", {
-        headers: { cookie: "authjs.session-token=staff-session" },
+        headers: { cookie: staffCookie },
       }),
       async () => new Response("healthy"),
     );
@@ -784,11 +846,283 @@ it("rate-limits unauthenticated non-signup tRPC bursts without affecting signed-
     new Request("http://localhost/api/trpc/admin.users", {
       headers: {
         "x-signup-client-ip": "192.0.2.120",
-        cookie: "authjs.session-token=staff-session",
+        cookie: await signedSessionCookie("authjs.session-token"),
       },
     }),
     handle,
   );
   expect(signedIn.status).toBe(200);
   expect(handle).toHaveBeenCalledTimes(1);
+});
+
+it("rejects forged, expired, wrong-secret, salt-mismatched, and missing-sub cookies before buffering >32 KiB", async () => {
+  const wrongSecret = await signedSessionCookie("authjs.session-token", {
+    secret: "different-secret-value-not-configured",
+  });
+  const expired = await signedSessionCookie("authjs.session-token", {
+    maxAge: -60,
+  });
+  const missingSub = await signedSessionCookie("authjs.session-token", {
+    sub: null,
+  });
+  const rawStandard = await signedSessionCookie("authjs.session-token");
+  const saltMismatched = rawStandard.replace(
+    "authjs.session-token=",
+    "__Secure-authjs.session-token=",
+  );
+  const forgedCookies = [
+    "authjs.session-token=anything",
+    "__Secure-authjs.session-token=dummy",
+    "authjs.session-token=aaa.bbb.ccc.ddd.eee",
+    "authjs.session-token.0=aaa.bbb; authjs.session-token.1=.ccc.ddd.eee",
+    wrongSecret,
+    expired,
+    missingSub,
+    saltMismatched,
+  ];
+
+  for (const cookie of forgedCookies) {
+    expect(await hasVerifiedSessionCookie(cookie)).toBe(false);
+    for (const path of [
+      "admin.users",
+      "home.setLayout",
+      "admin.importCourseGroups",
+      "recordTransfer.import",
+      "recordTransfer.preview",
+    ]) {
+      const handle = vi.fn(async () => new Response("ok"));
+      const res = await signupIngress(
+        new Request(`http://localhost/api/trpc/${path}`, {
+          method: "POST",
+          headers: { cookie },
+          body: "x".repeat(32_769),
+        }),
+        handle,
+      );
+      expect(res.status).toBe(413);
+      expect(handle).not.toHaveBeenCalled();
+    }
+  }
+
+  // Streamed body with spoofed content-length: 1 and forged cookie still aborts at 32 KiB.
+  const handle = vi.fn(async () => new Response("ok"));
+  const oversizedStream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(32_769));
+      controller.close();
+    },
+  });
+  const streamedRes = await signupIngress(
+    new Request("http://localhost/api/trpc/recordTransfer.import", {
+      method: "POST",
+      headers: {
+        cookie: wrongSecret,
+        "content-length": "1",
+      },
+      body: oversizedStream,
+      duplex: "half",
+    } as RequestInit),
+    handle,
+  );
+  expect(streamedRes.status).toBe(413);
+  expect(handle).not.toHaveBeenCalled();
+});
+
+it("prevents forged cookies from starving authInFlight or bypassing trpc-unauth rate limits", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const fakeJwe = "authjs.session-token=aaa.bbb.ccc.ddd.eee";
+  const validStaff = await signedSessionCookie("authjs.session-token");
+
+  // 32 concurrent forged-cookie requests fill publicInFlight, never authInFlight.
+  const forgedReleases: Array<() => void> = [];
+  const holdForged = () =>
+    new Promise<Response>((resolve) => {
+      forgedReleases.push(() => resolve(new Response("ok")));
+    });
+  const pendingForged: Array<Promise<Response>> = [];
+  for (let i = 0; i < 32; i++) {
+    pendingForged.push(
+      signupIngress(
+        new Request("http://localhost/api/trpc/admin.users", {
+          headers: {
+            cookie: fakeJwe,
+            "x-signup-client-ip": "192.0.2.201",
+          },
+        }),
+        holdForged,
+      ),
+    );
+  }
+  try {
+    await vi.waitFor(() => expect(forgedReleases).toHaveLength(32));
+    expect(getIngressStats().publicInFlight).toBe(32);
+    expect(getIngressStats().authInFlight).toBe(0);
+
+    // 33rd forged request is rejected with 429 in the public pool.
+    const overflowForged = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: {
+          cookie: fakeJwe,
+          "x-signup-client-ip": "192.0.2.201",
+        },
+      }),
+      async () => new Response("should-not-run"),
+    );
+    expect(overflowForged.status).toBe(429);
+
+    // Verified staff session still succeeds immediately in the isolated authInFlight pool.
+    const verifiedRes = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: {
+          cookie: validStaff,
+          "x-signup-client-ip": "192.0.2.201",
+        },
+      }),
+      async () => new Response("staff-ok"),
+    );
+    expect(verifiedRes.status).toBe(200);
+  } finally {
+    for (const release of forgedReleases) release();
+    await Promise.all(pendingForged);
+  }
+
+  // Forged cookies count against trpc-unauth:ip (240/min).
+  resetRateLimitsForTest();
+  const handle = vi.fn(async () => new Response("ok"));
+  for (let i = 0; i < 240; i++) {
+    const res = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: {
+          cookie: i % 2 === 0 ? "authjs.session-token=dummy" : fakeJwe,
+          "x-signup-client-ip": "192.0.2.202",
+        },
+      }),
+      handle,
+    );
+    expect(res.status).toBe(200);
+  }
+  handle.mockClear();
+  const blockedForged = await signupIngress(
+    new Request("http://localhost/api/trpc/admin.users", {
+      headers: {
+        cookie: fakeJwe,
+        "x-signup-client-ip": "192.0.2.202",
+      },
+    }),
+    handle,
+  );
+  expect(blockedForged.status).toBe(429);
+  expect(handle).not.toHaveBeenCalled();
+
+  // Verified staff session from the same IP still succeeds.
+  const staffAfterFlood = await signupIngress(
+    new Request("http://localhost/api/trpc/admin.users", {
+      headers: {
+        cookie: validStaff,
+        "x-signup-client-ip": "192.0.2.202",
+      },
+    }),
+    handle,
+  );
+  expect(staffAfterFlood.status).toBe(200);
+  expect(handle).toHaveBeenCalledTimes(1);
+});
+
+it("enforces procedure-scoped body limits for verified sessions and supports secret rotation and fail-closed missing secrets", async () => {
+  const validStaff = await signedSessionCookie("authjs.session-token");
+
+  // recordTransfer.{preview,import} get 32 MiB only as single operations with verified auth.
+  for (const path of RECORD_TRANSFER_BODY_PATHS) {
+    expect(ingressMaxBodyBytes([path], true)).toBe(RECORD_TRANSFER_MAX_BODY_BYTES);
+    expect(ingressMaxBodyBytes([path], false)).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);
+    const okRes = await signupIngress(
+      new Request(`http://localhost/api/trpc/${path}`, {
+        method: "POST",
+        headers: { cookie: validStaff, "content-length": String(10_000_000) },
+      }),
+      async () => new Response("ok"),
+    );
+    expect(okRes.status).toBe(200);
+
+    const tooBig = await signupIngress(
+      new Request(`http://localhost/api/trpc/${path}`, {
+        method: "POST",
+        headers: {
+          cookie: validStaff,
+          "content-length": String(RECORD_TRANSFER_MAX_BODY_BYTES + 1),
+        },
+      }),
+      async () => new Response("should-not-run"),
+    );
+    expect(tooBig.status).toBe(413);
+  }
+
+  // Extended CMS/import/policy procedures get 2 MiB with verified auth.
+  for (const path of EXTENDED_AUTH_BODY_PATHS) {
+    expect(ingressMaxBodyBytes([path], true)).toBe(MEDIUM_TRPC_MAX_BODY_BYTES);
+    expect(ingressMaxBodyBytes([path], false)).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);
+    const okRes = await signupIngress(
+      new Request(`http://localhost/api/trpc/${path}`, {
+        method: "POST",
+        headers: { cookie: validStaff },
+        body: "x".repeat(65_536),
+      }),
+      async () => new Response("ok"),
+    );
+    expect(okRes.status).toBe(200);
+
+    const tooBig = await signupIngress(
+      new Request(`http://localhost/api/trpc/${path}`, {
+        method: "POST",
+        headers: {
+          cookie: validStaff,
+          "content-length": String(MEDIUM_TRPC_MAX_BODY_BYTES + 1),
+        },
+      }),
+      async () => new Response("should-not-run"),
+    );
+    expect(tooBig.status).toBe(413);
+  }
+
+  // Ordinary procedures and mixed batches stay capped at 32 KiB.
+  for (const path of [
+    "admin.users",
+    "account.me",
+    "recordTransfer.import,admin.users",
+    "recordTransfer.import,tutee.signupOptions",
+    "home.setLayout,admin.users",
+  ]) {
+    const okAtLimit = await signupIngress(
+      new Request(`http://localhost/api/trpc/${path}`, {
+        method: "POST",
+        headers: { cookie: validStaff },
+        body: "x".repeat(DEFAULT_TRPC_MAX_BODY_BYTES),
+      }),
+      async () => new Response("ok"),
+    );
+    expect(okAtLimit.status).toBe(200);
+
+    const overLimit = await signupIngress(
+      new Request(`http://localhost/api/trpc/${path}`, {
+        method: "POST",
+        headers: { cookie: validStaff },
+        body: "x".repeat(DEFAULT_TRPC_MAX_BODY_BYTES + 1),
+      }),
+      async () => new Response("should-not-run"),
+    );
+    expect(overLimit.status).toBe(413);
+  }
+
+  // Rotated AUTH_SECRET_1 tokens are accepted.
+  vi.stubEnv("AUTH_SECRET_1", "rotated-secret-value-for-ingress-test");
+  const rotatedCookie = await signedSessionCookie("authjs.session-token", {
+    secret: "rotated-secret-value-for-ingress-test",
+  });
+  expect(await hasVerifiedSessionCookie(rotatedCookie)).toBe(true);
+
+  // Missing secrets fail closed.
+  vi.stubEnv("AUTH_SECRET", "");
+  vi.stubEnv("AUTH_SECRET_1", "");
+  vi.stubEnv("NEXTAUTH_SECRET", "");
+  expect(await hasVerifiedSessionCookie(validStaff)).toBe(false);
 });
