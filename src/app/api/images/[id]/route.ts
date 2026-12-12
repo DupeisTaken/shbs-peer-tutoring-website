@@ -18,6 +18,20 @@ const errorHeaders = {
   "Cache-Control": "no-store",
 };
 
+function notFoundResponse() {
+  return new Response("Not found", {
+    status: 404,
+    headers: errorHeaders,
+  });
+}
+
+function serviceUnavailableResponse() {
+  return new Response("Service unavailable", {
+    status: 503,
+    headers: errorHeaders,
+  });
+}
+
 function throttledResponse(retryAfterMs: number) {
   return new Response("Too many requests", {
     status: 429,
@@ -57,10 +71,7 @@ export async function GET(
 
     const { id } = await params;
     if (!isSafeImageId(id)) {
-      return new Response("Not found", {
-        status: 404,
-        headers: securityHeaders,
-      });
+      return notFoundResponse();
     }
 
     const globalLimit = rateLimit("images:global", {
@@ -79,16 +90,10 @@ export async function GET(
           select: { id: true },
         });
       } catch {
-        return new Response("Service unavailable", {
-          status: 503,
-          headers: errorHeaders,
-        });
+        return serviceUnavailableResponse();
       }
       if (!exists) {
-        return new Response("Not found", {
-          status: 404,
-          headers: securityHeaders,
-        });
+        return notFoundResponse();
       }
       return new Response(null, {
         status: 304,
@@ -100,30 +105,25 @@ export async function GET(
       });
     }
 
-    let image: { data: Uint8Array; mimeType: string; byteSize: number } | null;
+    let image: { data: Uint8Array; mimeType: string } | null;
     try {
       image = await db.homeImage.findUnique({
         where: { id },
-        select: { data: true, mimeType: true, byteSize: true },
+        select: { data: true, mimeType: true },
       });
     } catch {
-      return new Response("Service unavailable", {
-        status: 503,
-        headers: errorHeaders,
-      });
+      return serviceUnavailableResponse();
     }
     if (!image) {
-      return new Response("Not found", {
-        status: 404,
-        headers: securityHeaders,
-      });
+      return notFoundResponse();
     }
     const body = new Uint8Array(image.data);
     return new Response(body, {
       status: 200,
       headers: {
         "Content-Type": image.mimeType,
-        "Content-Length": String(image.byteSize),
+        // Measure the actual payload rather than trusting stored byteSize metadata.
+        "Content-Length": String(body.byteLength),
         // Immutable: a HomeImage row's bytes never change after upload.
         "Cache-Control": "public, max-age=31536000, immutable",
         ...securityHeaders,

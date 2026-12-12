@@ -41,7 +41,8 @@ function loadPackagedFonts(): Promise<[ArrayBuffer, ArrayBuffer]> {
   // instead of relying on whichever system fonts happen to be installed.
   // Keep each readFile path a direct static literal so Turbopack/NFT traces only
   // these two font files rather than broadening join(process.cwd(), param) to **.
-  return (packagedFonts ??= Promise.all([
+  if (packagedFonts) return packagedFonts;
+  const pending = Promise.all([
     readFile(
       join(
         process.cwd(),
@@ -51,7 +52,16 @@ function loadPackagedFonts(): Promise<[ArrayBuffer, ArrayBuffer]> {
     readFile(
       join(process.cwd(), "public/fonts/public-qr/shbs-public-qr.otf"),
     ).then(toArrayBuffer),
-  ]));
+  ]);
+  packagedFonts = pending;
+  // Evict rejected font reads so a transient filesystem error (e.g., EMFILE)
+  // does not permanently wedge /api/public-qr with 503 until process restart.
+  void pending.catch(() => {
+    if (packagedFonts === pending) {
+      packagedFonts = undefined;
+    }
+  });
+  return pending;
 }
 
 /** Compose a locally rendered label and complete URL around one unscaled QR. */

@@ -77,6 +77,8 @@ beforeEach(() => {
     name: "New Name",
     email: "new@example.test",
     username: "admin1",
+    emailVerifiedAt: new Date("2026-09-01T00:00:00Z"),
+    mustChangePassword: false,
     crewStatus: null,
     tutorAccessRevoked: false,
     suspendedAt: null,
@@ -105,4 +107,67 @@ it("passes live database primary email and name to UserAvatar even when session 
   }>;
   expect(header.props.account.props.email).toBe("new@example.test");
   expect(header.props.account.props.name).toBe("New Name");
+});
+
+it("redirects unverified management accounts to /onboarding/email before rendering the admin shell", async () => {
+  mocks.findUser.mockResolvedValue({
+    role: "HEAD",
+    name: "Unverified Head",
+    email: "head@example.test",
+    username: "head1",
+    emailVerifiedAt: null,
+    mustChangePassword: false,
+    crewStatus: null,
+    tutorAccessRevoked: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    schoolDeparture: null,
+    tutor: null,
+  });
+  await expect(AdminLayout({ children: null })).rejects.toThrow(
+    "REDIRECT:/onboarding/email",
+  );
+});
+
+it("redirects mustChangePassword management accounts to /onboarding/email before rendering the admin shell", async () => {
+  mocks.findUser.mockResolvedValue({
+    role: "ADMIN",
+    name: "Temporary Password Admin",
+    email: "admin@example.test",
+    username: "admin1",
+    emailVerifiedAt: new Date("2026-09-01T00:00:00Z"),
+    mustChangePassword: true,
+    crewStatus: null,
+    tutorAccessRevoked: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    schoolDeparture: null,
+    tutor: null,
+  });
+  await expect(AdminLayout({ children: null })).rejects.toThrow(
+    "REDIRECT:/onboarding/email",
+  );
+});
+
+it("routes suspended unverified accounts to /suspended before /onboarding/email", async () => {
+  mocks.findUser.mockResolvedValue({
+    role: "HEAD",
+    name: "Suspended Unverified Head",
+    email: "head@example.test",
+    username: "head1",
+    emailVerifiedAt: null,
+    mustChangePassword: true,
+    crewStatus: null,
+    tutorAccessRevoked: false,
+    suspendedAt: new Date("2026-09-02T00:00:00Z"),
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    schoolDeparture: null,
+    tutor: null,
+  });
+  await expect(AdminLayout({ children: null })).rejects.toThrow(
+    "REDIRECT:/suspended",
+  );
 });

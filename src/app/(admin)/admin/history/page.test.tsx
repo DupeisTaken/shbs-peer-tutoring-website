@@ -178,6 +178,7 @@ afterEach(() => {
   cleanup();
   client.clear();
   sessionStorage.clear();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -690,4 +691,113 @@ it("localizes enum columns and CSV exports across detailed and full report table
       en.auditEventDetails.presentation.enums.TutorRequestState.APPROVED,
     ],
   ]);
+});
+
+it("defers CSV Blob URL revocation asynchronously and exports consolidated crewStats cleanly", async () => {
+  const createObjectURL = vi.fn(() => "blob:crew-report");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    },
+  );
+  const click = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => undefined);
+
+  remote.report.mockResolvedValue({
+    ...report,
+    crewStats: [
+      {
+        userId: "crew-survivor",
+        member: "Canonical Crew",
+        patrols: 5,
+        hours: 2.5,
+      },
+    ],
+  });
+
+  mount("en");
+  await screen.findByRole("table", { name: en.admin.reports.sections.perTutor });
+  fireEvent.change(
+    screen.getByRole("combobox", { name: en.admin.reports.depth }),
+    { target: { value: "detailed" } },
+  );
+  const crewTable = await screen.findByRole("table", {
+    name: en.admin.reports.sections.crewStats,
+  });
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  fireEvent.click(
+    within(crewTable.closest("section")!).getByRole("button", {
+      name: en.admin.reports.csv,
+    }),
+  );
+
+  expect(toCsv).toHaveBeenLastCalledWith([
+    ["Member", "Patrols", "Hours"],
+    ["Canonical Crew", 5, 2.5],
+  ]);
+  expect(createObjectURL).toHaveBeenCalledTimes(1);
+  expect(click).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("a[download]")).toBeNull();
+  // Must NOT revoke synchronously so Safari/WebKit and Firefox can read the Blob.
+  expect(revokeObjectURL).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(999);
+  expect(revokeObjectURL).not.toHaveBeenCalled();
+
+  vi.advanceTimersByTime(1);
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:crew-report");
+});
+
+it("still removes the temporary anchor and schedules Blob URL revocation if anchor click throws", async () => {
+  const createObjectURL = vi.fn(() => "blob:failed-click");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    },
+  );
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
+    throw new Error("download blocked");
+  });
+
+  remote.report.mockResolvedValue(preciseReport);
+  mount("en");
+  const tutors = await screen.findByRole("table", {
+    name: en.admin.reports.sections.perTutor,
+  });
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const csvButton = within(tutors.closest("section")!).getByRole("button", {
+    name: en.admin.reports.csv,
+  });
+  // React dispatches synchronous DOM event handler errors to window.error in jsdom.
+  // Intercept the expected error cleanly so Vitest does not treat it as unhandled.
+  const uncaught: unknown[] = [];
+  const onWindowError = (event: ErrorEvent) => {
+    event.preventDefault();
+    uncaught.push(event.error);
+  };
+  window.addEventListener("error", onWindowError);
+  try {
+    fireEvent.click(csvButton);
+  } catch (err) {
+    uncaught.push(err);
+  } finally {
+    window.removeEventListener("error", onWindowError);
+  }
+
+  expect(uncaught).toHaveLength(1);
+  expect(uncaught[0]).toBeInstanceOf(Error);
+  expect((uncaught[0] as Error).message).toBe("download blocked");
+  expect(document.querySelector("a[download]")).toBeNull();
+  expect(revokeObjectURL).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1000);
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:failed-click");
 });

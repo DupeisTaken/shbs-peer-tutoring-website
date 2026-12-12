@@ -40,15 +40,22 @@ type Scope = "year" | "S1" | "S2" | "Q1" | "Q2" | "Q3" | "Q4";
 type Depth = "summary" | "detailed" | "full";
 /** Trigger a client-side CSV download (UTF-8 BOM so Excel reads accents correctly). */
 function downloadCsv(filename: string, rows: Cell[][]) {
-  const blob = new Blob(["﻿" + toCsv(rows)], {
+  const blob = new Blob(["\uFEFF" + toCsv(rows)], {
     type: "text/csv;charset=utf-8",
   });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  a.style.display = "none";
+  document.body.append(a);
+  try {
+    a.click();
+  } finally {
+    a.remove();
+    // Defer revocation so Safari/WebKit and Firefox can start reading the Blob URL.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export default function ReportsPage() {

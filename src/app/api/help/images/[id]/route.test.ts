@@ -109,7 +109,9 @@ beforeEach(() => {
   mock.auth.mockResolvedValue(null);
   mock.access.mockResolvedValue({
     audiences: ["public"] as HelpAudience[],
+    downloadableAudiences: ["public"] as HelpAudience[],
     canDownload: false,
+    authenticated: false,
   });
   mock.read.mockResolvedValue(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
 });
@@ -169,13 +171,17 @@ it("returns the same missing response for restricted and unknown IDs without rea
 it("does not infer Head image access from staff or Admin audiences", async () => {
   mock.access.mockResolvedValue({
     audiences: ["public", "account", "staff", "admin"],
+    downloadableAudiences: ["public", "account", "staff", "admin"],
     canDownload: true,
+    authenticated: true,
   });
   expect((await request("head-screen")).status).toBe(404);
   expect(mock.read).not.toHaveBeenCalled();
   mock.access.mockResolvedValue({
     audiences: ["public", "account", "staff", "admin", "head"],
+    downloadableAudiences: ["public", "account", "staff", "admin", "head"],
     canDownload: true,
+    authenticated: true,
   });
   expect((await request("head-screen")).status).toBe(200);
   expect(mock.read).toHaveBeenCalledTimes(1);
@@ -185,14 +191,21 @@ it("protects supplemental images through the same live article allowlist and rej
   expect((await request("head-detail")).status).toBe(404);
   mock.access.mockResolvedValue({
     audiences: ["public", "head"],
+    downloadableAudiences: ["public", "head"],
     canDownload: true,
+    authenticated: true,
   });
   const allowed = await request("head-detail");
   expect(allowed.status).toBe(200);
   const headEtag = allowed.headers.get("ETag")!;
   expect((await request("unbound-detail")).status).toBe(404);
   // Revocation still returns 404 even when the client sends a previously valid ETag.
-  mock.access.mockResolvedValue({ audiences: ["public"], canDownload: false });
+  mock.access.mockResolvedValue({
+    audiences: ["public"],
+    downloadableAudiences: ["public"],
+    canDownload: false,
+    authenticated: false,
+  });
   const revoked = await request("head-detail", "", {
     "if-none-match": headEtag,
   });
@@ -332,21 +345,21 @@ it("isolates authenticated users into per-user authenticated buckets when public
   mock.auth.mockResolvedValue({ user: { id: "staff-user-1" } });
   mock.access.mockResolvedValue({
     audiences: ["public", "head"],
+    downloadableAudiences: ["public", "head"],
     canDownload: true,
+    authenticated: true,
   });
   for (let i = 0; i < 120; i++) {
     const ip = `198.51.100.${(i % 100) + 1}`;
     const res = await request("head-screen", "", { "x-signup-client-ip": ip });
     expect(res.status).toBe(200);
   }
-  mock.access.mockClear();
   mock.read.mockClear();
   const userBlocked = await request("head-screen", "", {
     "x-signup-client-ip": "203.0.113.61",
   });
   expect(userBlocked.status).toBe(429);
   expectPrivate(userBlocked);
-  expect(mock.access).not.toHaveBeenCalled();
   expect(mock.read).not.toHaveBeenCalled();
 
   // Another authenticated user still succeeds.
@@ -355,4 +368,53 @@ it("isolates authenticated users into per-user authenticated buckets when public
     "x-signup-client-ip": "203.0.113.62",
   });
   expect(otherUser.status).toBe(200);
+});
+
+it("routes downgraded sessions to the public global image bucket instead of isolated per-user quota", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  // Exhaust the 600-request global public cap across downgraded sessions with raw session.user.id.
+  mock.auth.mockResolvedValue({ user: { id: "suspended-user-1" } });
+  mock.access.mockResolvedValue({
+    audiences: ["public", "account"],
+    downloadableAudiences: ["public", "account"],
+    canDownload: false,
+    authenticated: false,
+  });
+  for (let i = 0; i < 600; i++) {
+    const ip = `192.0.2.${(i % 200) + 1}`;
+    expect(
+      (await request("public-screen", "", { "x-signup-client-ip": ip })).status,
+    ).toBe(200);
+  }
+
+  // Another downgraded session (e.g. unverified / mustChangePassword / stale revision) is blocked
+  // by help-images:public:global instead of getting a fresh per-user bucket.
+  mock.read.mockClear();
+  mock.auth.mockResolvedValue({ user: { id: "unverified-user-2" } });
+  mock.access.mockResolvedValue({
+    audiences: ["public"],
+    downloadableAudiences: ["public"],
+    canDownload: false,
+    authenticated: false,
+  });
+  const blockedDowngraded = await request("public-screen", "", {
+    "x-signup-client-ip": "203.0.113.80",
+  });
+  expect(blockedDowngraded.status).toBe(429);
+  expectPrivate(blockedDowngraded);
+  expect(mock.read).not.toHaveBeenCalled();
+
+  // A verified live non-suspended account remains isolated in help-images:user:<id>.
+  mock.auth.mockResolvedValue({ user: { id: "verified-staff-1" } });
+  mock.access.mockResolvedValue({
+    audiences: ["public", "head"],
+    downloadableAudiences: ["public", "head"],
+    canDownload: true,
+    authenticated: true,
+  });
+  const verified = await request("head-screen", "", {
+    "x-signup-client-ip": "203.0.113.81",
+  });
+  expect(verified.status).toBe(200);
+  expect(mock.read).toHaveBeenCalledTimes(1);
 });
