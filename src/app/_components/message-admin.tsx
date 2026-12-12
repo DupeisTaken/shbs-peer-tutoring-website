@@ -1,5 +1,5 @@
 "use client";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -82,7 +82,7 @@ function Supervision() {
   const format = useFormatter();
   const [search, setSearch] = useState("");
   const [accessDenied, setAccessDenied] = useState(false);
-  // Message text searches and conversation selections are private and never stored.
+  // Supervision searches and conversation selections are private and never stored.
   const [rememberedPage, setRememberedPage] = useSessionViewState({
     id: "message-supervision.page.v1",
     initialState: 0,
@@ -396,6 +396,7 @@ export function MessagePermissions() {
               label={roles(s.role)}
               target={{ type: "ROLE", role: s.role }}
               groups={s.groups}
+              updatedAt={s.updatedAt ?? null}
               showAuthorityHelp={false}
               readFailed={!!settings.error}
               onSaved={() => settings.refetch()}
@@ -444,20 +445,47 @@ export function MessagePermissions() {
           more={!!people.data?.more}
           setPage={setPage}
         />
-        {user && <UserPermission key={user.id} user={user} />}
+        {user && (
+          <UserPermission
+            key={user.id}
+            user={user}
+            onRefreshPeople={() => people.refetch()}
+          />
+        )}
       </section>
     </div>
   );
 }
+function timestampMs(value: Date | null | undefined): number | null {
+  return value ? new Date(value).getTime() : null;
+}
+
+function isUnavailableErrorCode(code: string | undefined): boolean {
+  return code === "CONFLICT" || code === "NOT_FOUND";
+}
+
 function UserPermission({
   user,
+  onRefreshPeople,
 }: {
   user: { id: string; name: string | null; username?: string | null };
+  onRefreshPeople?: () => Promise<unknown>;
 }) {
   const t = useTranslations("messaging");
+  const ui = useTranslations("uiPatterns");
   const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
   const [reason, setReason] = useState("");
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const reloadingRef = useRef(false);
+  const reloadErrorRef = useRef<string | null>(null);
+  const restrictConflictRef = useRef(false);
+  const reloadUserPermissionRef = useRef<(() => Promise<void>) | null>(null);
+  const [restrictSnapshot, setRestrictSnapshot] = useState<{
+    restricted: boolean;
+    restrictionUpdatedAt: Date | null;
+  } | null>(null);
   const {
     formRef: restrictContainerRef,
     attempted: restrictAttempted,
@@ -465,23 +493,166 @@ function UserPermission({
     resetValidation: resetRestrictValidation,
   } = useFormValidation<HTMLDivElement>();
   const permission = api.messaging.userPermission.useQuery({ userId: user.id });
-  const admission = useProgramWriteAdmission(!!permission.data && !permission.error);
+  const targetUnavailable = isUnavailableErrorCode(
+    permission.error?.data?.code,
+  );
+  const admission = useProgramWriteAdmission(
+    !!permission.data && !permission.error && !reloading,
+  );
   const restrict = api.messaging.restrict.useMutation();
   const restrictReview = useActionReview();
-  if (!permission.data)
-    return (
-      <p role={permission.error ? "alert" : "status"}>
-        {permission.error
-          ? localizeAccountError(permission.error.message, locale)
-          : t("loading")}
-      </p>
-    );
+  const revokeRestrictReview = restrictReview.revoke;
+  useEffect(() => {
+    if (targetUnavailable) revokeRestrictReview();
+  }, [targetUnavailable, revokeRestrictReview]);
+
+  if (permission.data && !restrictSnapshot) {
+    setRestrictSnapshot({
+      restricted: permission.data.restricted,
+      restrictionUpdatedAt: permission.data.restrictionUpdatedAt ?? null,
+    });
+  }
+  const restrictClean =
+    reason === "" &&
+    !restrict.isPending &&
+    !restrict.error &&
+    !restrictReview.busy &&
+    !reloading &&
+    !permission.error;
+  if (
+    permission.data &&
+    restrictSnapshot &&
+    restrictClean &&
+    (permission.data.restricted !== restrictSnapshot.restricted ||
+      timestampMs(permission.data.restrictionUpdatedAt) !==
+        timestampMs(restrictSnapshot.restrictionUpdatedAt))
+  ) {
+    setRestrictSnapshot({
+      restricted: permission.data.restricted,
+      restrictionUpdatedAt: permission.data.restrictionUpdatedAt ?? null,
+    });
+  }
+
+  const reloadUserPermission = async () => {
+    if (reloadingRef.current) return;
+    reloadingRef.current = true;
+    reloadErrorRef.current = null;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      const [result] = await Promise.all([
+        permission.refetch(),
+        onRefreshPeople?.(),
+      ]);
+      if (
+        result &&
+        typeof result === "object" &&
+        "error" in result &&
+        result.error
+      ) {
+        const err = result.error as {
+          message?: string;
+          data?: { code?: string };
+        };
+        if (isUnavailableErrorCode(err.data?.code)) {
+          restrictConflictRef.current = false;
+          reloadErrorRef.current = null;
+          restrictReview.revoke();
+          restrict.reset();
+          return;
+        }
+        const message = err.message ?? ui("loadFailed");
+        reloadErrorRef.current = message;
+        setReloadError(message);
+        return;
+      }
+      const fresh =
+        result && typeof result === "object" && "data" in result
+          ? result.data
+          : permission.data;
+      if (fresh) {
+        setRestrictSnapshot({
+          restricted: fresh.restricted,
+          restrictionUpdatedAt: fresh.restrictionUpdatedAt ?? null,
+        });
+      }
+      setReason("");
+      resetRestrictValidation();
+      restrictConflictRef.current = false;
+      reloadErrorRef.current = null;
+      restrict.reset();
+      restrictReview.revoke();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : ui("loadFailed");
+      reloadErrorRef.current = message;
+      setReloadError(message);
+    } finally {
+      reloadingRef.current = false;
+      setReloading(false);
+    }
+  };
+  useEffect(() => {
+    reloadUserPermissionRef.current = reloadUserPermission;
+  });
+
+  if (!permission.data || targetUnavailable) {
+    if (permission.error) {
+      return (
+        <div className="space-y-2">
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              <Button
+                size="compact"
+                disabled={reloading}
+                onClick={() => void reloadUserPermission()}
+              >
+                {approvals("refresh")}
+              </Button>
+            }
+          >
+            {localizeAccountError(permission.error.message, locale)}
+          </InlineNotice>
+          {reloadError && (
+            <p role="alert">{localizeAccountError(reloadError, locale)}</p>
+          )}
+        </div>
+      );
+    }
+    return <p role="status">{t("loading")}</p>;
+  }
+
+  const activeRestriction = restrictSnapshot ?? {
+    restricted: permission.data.restricted,
+    restrictionUpdatedAt: permission.data.restrictionUpdatedAt ?? null,
+  };
+  const restrictKey = `restrict:${user.id}:${activeRestriction.restrictionUpdatedAt ? new Date(activeRestriction.restrictionUpdatedAt).toISOString() : "none"}:${!activeRestriction.restricted}`;
+  const restrictConflict = restrict.error?.data?.code === "CONFLICT";
+
   return (
     <div className="warning-surface space-y-4 rounded-lg border p-4">
       {restrictReview.dialog}
       <p className="font-semibold">
         <ParticipantName name={user.name} username={user.username} />
       </p>
+      {permission.error && (
+        <InlineNotice
+          tone="error"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={reloading}
+              onClick={() => void reloadUserPermission()}
+            >
+              {approvals("refresh")}
+            </Button>
+          }
+        >
+          {localizeAccountError(permission.error.message, locale)}
+        </InlineNotice>
+      )}
       {permission.data.suspended && (
         <p role="alert" className="text-sm">
           {t("accountSuspended")}
@@ -497,12 +668,20 @@ function UserPermission({
         label={t("effectivePermission")}
         target={{ type: "USER", userId: user.id }}
         groups={permission.data.groups}
+        updatedAt={permission.data.updatedAt ?? null}
         readFailed={!!permission.error}
         onSaved={() => permission.refetch()}
+        onRefreshConflict={async () => {
+          const [result] = await Promise.all([
+            permission.refetch(),
+            onRefreshPeople?.(),
+          ]);
+          return result;
+        }}
       />
       <div ref={restrictContainerRef} className="space-y-3">
         <p className="text-sm">
-          {t(permission.data.restricted ? "restricted" : "unrestricted")}
+          {t(activeRestriction.restricted ? "restricted" : "unrestricted")}
         </p>
         <Reason
           value={reason}
@@ -515,24 +694,29 @@ function UserPermission({
           disabled={
             !admission.allowed ||
             restrict.isPending ||
-            restrictReview.blocked(
-              `restrict:${user.id}:${!permission.data.restricted}`,
-            )
+            reloading ||
+            restrictReview.blocked(restrictKey)
           }
           onClick={() => {
-            if (!admission.isAllowed() || restrict.isPending) return;
+            if (!admission.isAllowed() || restrict.isPending || reloading)
+              return;
             if (reason.trim().length < 5) {
               markRestrictAttempted();
               return;
             }
             resetRestrictValidation();
-            const nextRestricted = !permission.data.restricted;
+            reloadErrorRef.current = null;
+            setReloadError(null);
+            const capturedExpectedRestricted = activeRestriction.restricted;
+            const capturedExpectedUpdatedAt =
+              activeRestriction.restrictionUpdatedAt;
+            const nextRestricted = !capturedExpectedRestricted;
             const capturedReason = reason.trim();
             restrictReview.open({
-              key: `restrict:${user.id}:${nextRestricted}`,
+              key: restrictKey,
               title: t(nextRestricted ? "restrictAccess" : "allowAccess"),
               description: t(
-                permission.data.restricted ? "restricted" : "unrestricted",
+                capturedExpectedRestricted ? "restricted" : "unrestricted",
               ),
               confirmLabel: t(
                 nextRestricted ? "restrictAccess" : "allowAccess",
@@ -542,20 +726,76 @@ function UserPermission({
               confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
               approvalId: queuedApprovalId,
               repeatAfterRefresh: true,
-              commit: () =>
-                restrict.mutateAsync({
-                  userId: user.id,
-                  restricted: nextRestricted,
-                  reason: capturedReason,
-                }),
+              renderError: (message) => (
+                <div className="space-y-2">
+                  <p>{localizeAccountError(message, locale)}</p>
+                  {reloadErrorRef.current && (
+                    <p>{localizeAccountError(reloadErrorRef.current, locale)}</p>
+                  )}
+                  {restrictConflictRef.current && (
+                    <Button
+                      size="compact"
+                      disabled={reloadingRef.current}
+                      onClick={() => void reloadUserPermissionRef.current?.()}
+                    >
+                      {approvals("refresh")}
+                    </Button>
+                  )}
+                </div>
+              ),
+              commit: async () => {
+                restrictConflictRef.current = false;
+                try {
+                  return await restrict.mutateAsync({
+                    userId: user.id,
+                    restricted: nextRestricted,
+                    reason: capturedReason,
+                    expectedUpdatedAt: capturedExpectedUpdatedAt,
+                    expectedRestricted: capturedExpectedRestricted,
+                  });
+                } catch (err) {
+                  const code =
+                    err &&
+                    typeof err === "object" &&
+                    "data" in err &&
+                    err.data &&
+                    typeof err.data === "object" &&
+                    "code" in err.data
+                      ? (err.data as { code?: string }).code
+                      : undefined;
+                  restrictConflictRef.current = code === "CONFLICT";
+                  throw err;
+                }
+              },
               refresh: async () => {
                 setReason("");
-                await permission.refetch();
+                restrict.reset();
+                const result = await permission.refetch();
+                if (
+                  result &&
+                  typeof result === "object" &&
+                  "error" in result &&
+                  result.error
+                ) {
+                  throw result.error instanceof Error
+                    ? result.error
+                    : new Error(ui("loadFailed"));
+                }
+                const fresh =
+                  result && typeof result === "object" && "data" in result
+                    ? result.data
+                    : undefined;
+                if (fresh) {
+                  setRestrictSnapshot({
+                    restricted: fresh.restricted,
+                    restrictionUpdatedAt: fresh.restrictionUpdatedAt ?? null,
+                  });
+                }
               },
             });
           }}
         >
-          {t(permission.data.restricted ? "allowAccess" : "restrictAccess")}
+          {t(activeRestriction.restricted ? "allowAccess" : "restrictAccess")}
         </button>
         {restrict.error?.data?.approvalId && (
           <InlineNotice tone="warning" announcement="status">
@@ -563,9 +803,26 @@ function UserPermission({
           </InlineNotice>
         )}
         {restrict.error && !restrict.error.data?.approvalId && (
-          <p role="alert">
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              restrictConflict ? (
+                <Button
+                  size="compact"
+                  disabled={reloading}
+                  onClick={() => void reloadUserPermission()}
+                >
+                  {approvals("refresh")}
+                </Button>
+              ) : undefined
+            }
+          >
             {localizeAccountError(restrict.error.message, locale)}
-          </p>
+          </InlineNotice>
+        )}
+        {reloadError && !restrictReview.alertActive && (
+          <p role="alert">{localizeAccountError(reloadError, locale)}</p>
         )}
         {restrict.isSuccess && <p role="status">{t("saved")}</p>}
       </div>
@@ -576,48 +833,178 @@ function PermissionEditor({
   label,
   target,
   groups,
+  updatedAt = null,
   onSaved,
+  onRefreshConflict,
   showAuthorityHelp = true,
   readFailed = false,
 }: {
   label: string;
   target: RouterInputs["messaging"]["setPermission"]["target"];
   groups: string[];
+  updatedAt?: Date | null;
   onSaved: () => Promise<unknown>;
+  onRefreshConflict?: () => Promise<unknown>;
   showAuthorityHelp?: boolean;
   readFailed?: boolean;
 }) {
   const t = useTranslations("messaging");
+  const ui = useTranslations("uiPatterns");
   const locale = useSafeLocale();
   const identity = api.account.me.useQuery();
   const canEdit =
     !identity.error && ["HEAD", "ADMIN"].includes(identity.data?.role ?? "");
-  const admission = useProgramWriteAdmission(canEdit && !readFailed);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const [postSaveRefreshFailed, setPostSaveRefreshFailed] = useState(false);
+  const reloadingRef = useRef(false);
+  const admission = useProgramWriteAdmission(
+    canEdit && !readFailed && !reloading && !postSaveRefreshFailed,
+  );
   const approvals = useTranslations("approvals");
   const groupKey = (items: readonly string[]) => [...items].sort().join(",");
   const [baseline, setBaseline] = useState(groups);
   const [value, setValue] = useState(groups);
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<Date | null>(
+    updatedAt,
+  );
   const [reason, setReason] = useState("");
   const { formRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
+  const adoptFresh = (result: unknown) => {
+    if (
+      result &&
+      typeof result === "object" &&
+      "error" in result &&
+      result.error
+    ) {
+      return;
+    }
+    const freshData =
+      result && typeof result === "object" && "data" in result
+        ? result.data
+        : undefined;
+    if (
+      target.type === "USER" &&
+      freshData &&
+      typeof freshData === "object" &&
+      "groups" in freshData
+    ) {
+      const fresh = freshData as {
+        groups: string[];
+        updatedAt?: Date | null;
+      };
+      setBaseline(fresh.groups);
+      setValue(fresh.groups);
+      setExpectedUpdatedAt(fresh.updatedAt ?? null);
+    } else if (target.type === "ROLE" && Array.isArray(freshData)) {
+      const match = (
+        freshData as Array<{
+          role: string;
+          groups: string[];
+          updatedAt?: Date | null;
+        }>
+      ).find((item) => item.role === target.role);
+      if (match) {
+        setBaseline(match.groups);
+        setValue(match.groups);
+        setExpectedUpdatedAt(match.updatedAt ?? null);
+      }
+    }
+  };
   const save = api.messaging.setPermission.useMutation({
     onSuccess: async (_data, variables) => {
       setReason("");
+      setReloadError(null);
+      setPostSaveRefreshFailed(false);
       if (variables.groups !== null) {
         setBaseline(variables.groups);
         setValue(variables.groups);
       } else {
         setValue(baseline);
       }
-      await onSaved();
+      reloadingRef.current = true;
+      setReloading(true);
+      try {
+        const result = await onSaved();
+        if (
+          result &&
+          typeof result === "object" &&
+          "error" in result &&
+          result.error
+        ) {
+          const err = result.error as { message?: string };
+          setPostSaveRefreshFailed(true);
+          setReloadError(err.message ?? ui("loadFailed"));
+          return;
+        }
+        adoptFresh(result);
+      } catch (err) {
+        setPostSaveRefreshFailed(true);
+        setReloadError(err instanceof Error ? err.message : ui("loadFailed"));
+      } finally {
+        reloadingRef.current = false;
+        setReloading(false);
+      }
     },
   });
   const isClean =
-    groupKey(value) === groupKey(baseline) && reason === "" && !save.isPending;
-  if (groupKey(groups) !== groupKey(baseline) && isClean) {
+    groupKey(value) === groupKey(baseline) &&
+    reason === "" &&
+    !save.isPending &&
+    !save.error &&
+    !reloading &&
+    !postSaveRefreshFailed &&
+    !readFailed;
+  if (
+    isClean &&
+    (groupKey(groups) !== groupKey(baseline) ||
+      timestampMs(updatedAt) !== timestampMs(expectedUpdatedAt))
+  ) {
     setBaseline(groups);
     setValue(groups);
+    setExpectedUpdatedAt(updatedAt);
   }
+  const reloadConflict = async () => {
+    if (reloadingRef.current) return;
+    reloadingRef.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      const result = await (onRefreshConflict
+        ? onRefreshConflict()
+        : onSaved());
+      if (
+        result &&
+        typeof result === "object" &&
+        "error" in result &&
+        result.error
+      ) {
+        const err = result.error as {
+          message?: string;
+          data?: { code?: string };
+        };
+        if (isUnavailableErrorCode(err.data?.code)) {
+          setPostSaveRefreshFailed(false);
+          save.reset();
+          return;
+        }
+        setReloadError(err.message ?? ui("loadFailed"));
+        return;
+      }
+      adoptFresh(result);
+      setPostSaveRefreshFailed(false);
+      setReason("");
+      resetValidation();
+      save.reset();
+    } catch (err) {
+      setReloadError(err instanceof Error ? err.message : ui("loadFailed"));
+    } finally {
+      reloadingRef.current = false;
+      setReloading(false);
+    }
+  };
+  const saveConflict = save.error?.data?.code === "CONFLICT";
   return (
     <form
       ref={formRef}
@@ -625,7 +1012,7 @@ function PermissionEditor({
       className="card space-y-4 p-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (!admission.isAllowed() || save.isPending) return;
+        if (!admission.isAllowed() || save.isPending || reloading) return;
         if (reason.trim().length < 5) {
           markAttempted();
           return;
@@ -635,6 +1022,7 @@ function PermissionEditor({
           target,
           groups: value as RouterInputs["messaging"]["setPermission"]["groups"],
           reason,
+          expectedUpdatedAt,
         });
       }}
     >
@@ -643,13 +1031,13 @@ function PermissionEditor({
         <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
       )}
       <fieldset
-        disabled={!admission.allowed || save.isPending}
+        disabled={!admission.allowed || save.isPending || reloading}
         className="min-w-0 space-y-4"
       >
         <MessageGroupChoices
           value={value}
           onChange={setValue}
-          disabled={save.isPending}
+          disabled={save.isPending || reloading}
         />
         <Reason
           value={reason}
@@ -660,20 +1048,25 @@ function PermissionEditor({
           <Button
             type="submit"
             variant="primary"
-            disabled={save.isPending}
+            disabled={save.isPending || reloading}
           >
             {t("save")}
           </Button>
           <Button
-            disabled={save.isPending}
+            disabled={save.isPending || reloading}
             onClick={() => {
-              if (!admission.isAllowed() || save.isPending) return;
+              if (!admission.isAllowed() || save.isPending || reloading) return;
               if (reason.trim().length < 5) {
                 markAttempted();
                 return;
               }
               resetValidation();
-              save.mutate({ target, groups: null, reason });
+              save.mutate({
+                target,
+                groups: null,
+                reason,
+                expectedUpdatedAt,
+              });
             }}
           >
             {t(target.type === "USER" ? "inherit" : "resetDefault")}
@@ -686,7 +1079,42 @@ function PermissionEditor({
         </InlineNotice>
       )}
       {save.error && !save.error.data?.approvalId && (
-        <p role="alert">{localizeAccountError(save.error.message, locale)}</p>
+        <InlineNotice
+          tone="error"
+          announcement="alert"
+          action={
+            saveConflict ? (
+              <Button
+                size="compact"
+                disabled={reloading}
+                onClick={() => void reloadConflict()}
+              >
+                {approvals("refresh")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {localizeAccountError(save.error.message, locale)}
+        </InlineNotice>
+      )}
+      {reloadError && (
+        <InlineNotice
+          tone={postSaveRefreshFailed ? "warning" : "error"}
+          announcement="alert"
+          action={
+            postSaveRefreshFailed ? (
+              <Button
+                size="compact"
+                disabled={reloading}
+                onClick={() => void reloadConflict()}
+              >
+                {approvals("refresh")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {localizeAccountError(reloadError, locale)}
+        </InlineNotice>
       )}
       {save.isSuccess && <p role="status">{t("saved")}</p>}
     </form>

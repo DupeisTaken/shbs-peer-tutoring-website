@@ -33,6 +33,9 @@ type InboxProps = {
 const state = vi.hoisted(() => ({
   client: null as QueryClient | null,
   recipients: vi.fn<(input: { sessionCohortId: string }) => Promise<{ people: Contact[] }>>(),
+  inboxPage: vi.fn<
+    (input: { page: number; sessionCohortId: string }) => Promise<{ rows: unknown[]; more: boolean }>
+  >(),
   send: vi.fn<(payload: { cohortId?: string; body: string }) => Promise<void>>(),
   lastInboxProps: null as InboxProps | null,
 }));
@@ -47,6 +50,17 @@ vi.mock("~/trpc/react", async () => {
             useQuery({
               queryKey: [["messaging", "recipients"], input],
               queryFn: () => state.recipients(input),
+            }),
+        },
+        inboxPage: {
+          useQuery: (
+            input: { page: number; sessionCohortId: string },
+            options?: { enabled?: boolean },
+          ) =>
+            useQuery({
+              queryKey: [["messaging", "inboxPage"], input],
+              queryFn: () => state.inboxPage(input),
+              enabled: options?.enabled ?? true,
             }),
         },
       },
@@ -147,6 +161,7 @@ beforeEach(() => {
       { id: "u-1", name: "Sam Tutor", username: "sam", role: "TUTOR" },
     ],
   });
+  state.inboxPage.mockReset().mockResolvedValue({ rows: [], more: false });
   state.send.mockReset().mockResolvedValue(undefined);
 });
 
@@ -286,8 +301,9 @@ it("shows error recovery with retry, access-denied notice, and empty-recipient s
   ).toBeTruthy();
   second.unmount();
 
-  // Empty recipient list renders unavailable empty state without retry button.
+  // Empty recipient list with no historical cohort messages renders unavailable empty state without retry button.
   state.recipients.mockResolvedValueOnce({ people: [] });
+  state.inboxPage.mockResolvedValueOnce({ rows: [], more: false });
   mount("cohort-empty");
   fireEvent.click(
     screen.getByRole("button", { name: en.sessionPlanning.message }),
@@ -298,4 +314,63 @@ it("shows error recovery with retry, access-denied notice, and empty-recipient s
   expect(
     screen.queryByRole("button", { name: en.sessionPlanning.retry }),
   ).toBeNull();
+});
+
+it("opens the scoped inbox for historical cohort threads when no live recipients remain", async () => {
+  state.recipients.mockResolvedValueOnce({ people: [] });
+  state.inboxPage.mockResolvedValueOnce({
+    rows: [{ id: "m-hist", body: "Earlier coordination message" }],
+    more: false,
+  });
+  mount("cohort-ended");
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.message }),
+  );
+
+  expect(await screen.findByLabelText("Message body")).toBeTruthy();
+  const dialog = screen.getByRole("dialog", {
+    name: en.sessionPlanning.message,
+  });
+  expect(dialog).toBeTruthy();
+  expect(state.inboxPage).toHaveBeenCalledWith({
+    page: 0,
+    sessionCohortId: "cohort-ended",
+  });
+  expect(state.lastInboxProps?.sessionCohortId).toBe("cohort-ended");
+  expect(state.lastInboxProps?.initialRecipients).toEqual([]);
+});
+
+it("handles transient error and forbidden responses on cohort history fallback", async () => {
+  state.recipients.mockResolvedValueOnce({ people: [] });
+  state.inboxPage.mockRejectedValueOnce(new Error("Temporary outage"));
+  const first = mount("cohort-hist-err");
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.message }),
+  );
+  expect(await screen.findByText(en.sessionPlanning.loadFailed)).toBeTruthy();
+
+  state.inboxPage.mockResolvedValueOnce({
+    rows: [{ id: "m-hist", body: "Recovered history" }],
+    more: false,
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.retry }),
+  );
+  expect(await screen.findByLabelText("Message body")).toBeTruthy();
+  expect(
+    screen.getByRole("dialog", { name: en.sessionPlanning.message }),
+  ).toBeTruthy();
+  first.unmount();
+
+  state.recipients.mockResolvedValueOnce({ people: [] });
+  state.inboxPage.mockRejectedValueOnce(
+    Object.assign(new Error("Forbidden"), { data: { code: "FORBIDDEN" } }),
+  );
+  mount("cohort-hist-denied");
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.message }),
+  );
+  expect(
+    await screen.findByText(en.sessionPlanning.messageUnavailable),
+  ).toBeTruthy();
 });

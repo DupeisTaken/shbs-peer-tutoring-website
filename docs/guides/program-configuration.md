@@ -470,10 +470,11 @@ defaults to all accounts; others default to Management) as a union of groups:
 
 A per-user override replaces role groups (empty blocks new sends; removing
 restores inheritance). Messages deliver immediately. In **Reports & Data → Message
-Supervision**, Admin/Head can search disclosed messages, view conversations
-(requiring a reason, logged without marking read), hide/restore messages with a
-reason, or restrict messaging. Participant-only legacy messages stay outside
-supervision; Coordinators have no supervision access.
+Supervision**, Admin/Head can search disclosed messages by participant, view
+conversations, open message content for audited review (requiring a reason,
+logged without marking read), hide/restore messages with a reason, or restrict
+messaging. Participant-only legacy messages stay outside supervision;
+Coordinators have no supervision access.
 
 ## Publish pages and translations
 

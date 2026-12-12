@@ -114,3 +114,124 @@ it("rejects a frozen pre-correction session for private reads and writes until r
   expect((await freshReader.messaging.inbox({})).map((row) => row.id)).toEqual(["from-a"]);
   expect((await freshRecipient.messaging.inbox({})).map((row) => row.id).sort()).toEqual(["from-b", "to-b"]);
 });
+
+it("#1175: expands merged account history in supervision filters and blocks body search", async () => {
+  await db.directMessage.createMany({
+    data: [
+      {
+        id: "from-d",
+        senderId: "D",
+        recipientId: "head",
+        body: "Post-merge unique secret QQQ-7744",
+        clientKey: randomUUID(),
+        supervisable: true,
+      },
+      {
+        id: "from-unrelated",
+        senderId: "unrelated",
+        recipientId: "head",
+        body: "Unrelated message",
+        clientKey: randomUUID(),
+        supervisable: true,
+      },
+    ],
+  });
+  const head = await caller("head", "HEAD");
+
+  // Unaudited body search never matches message content.
+  expect(
+    (await head.messaging.supervision({ search: "QQQ-7744" })).rows,
+  ).toEqual([]);
+  expect(
+    (await head.messaging.supervision({ search: "original B conversation" }))
+      .rows,
+  ).toEqual([]);
+
+  // Filtering by surviving account D includes its assigned merged predecessors A and B.
+  expect(
+    (await head.messaging.supervision({ participantId: "D" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-a", "from-b", "from-d", "to-b"]);
+  expect(
+    (
+      await head.messaging.supervision({
+        conversation: { first: "D", second: "head" },
+      })
+    ).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-a", "from-b", "from-d", "to-b"]);
+
+  // Clicking View conversation from a retired predecessor row (B) expands to D's assigned family.
+  expect(
+    (
+      await head.messaging.supervision({
+        conversation: { first: "B", second: "head" },
+      })
+    ).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-a", "from-b", "from-d", "to-b"]);
+
+  // Searching by surviving live reader name/username finds assigned predecessor messages too.
+  expect(
+    (await head.messaging.supervision({ search: "Synthetic D" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-a", "from-b", "from-d", "to-b"]);
+
+  // Reassigning B to C updates both participantId/conversation filters and reader search cleanly.
+  await assign("B", "C");
+  expect(
+    (await head.messaging.supervision({ participantId: "D" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-a", "from-d"]);
+  expect(
+    (await head.messaging.supervision({ participantId: "C" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-b", "to-b"]);
+  expect(
+    (
+      await head.messaging.supervision({
+        conversation: { first: "B", second: "head" },
+      })
+    ).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-b", "to-b"]);
+  expect(
+    (await head.messaging.supervision({ search: "Synthetic C" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-b", "to-b"]);
+
+  // Quarantining B excludes B from D's history while exact retired ID filters still fall back to [B].
+  await assign("B", null);
+  expect(
+    (await head.messaging.supervision({ participantId: "D" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-a", "from-d"]);
+  expect(
+    (await head.messaging.supervision({ participantId: "B" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-b", "to-b"]);
+  expect(
+    (
+      await head.messaging.supervision({
+        conversation: { first: "B", second: "head" },
+      })
+    ).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-b", "to-b"]);
+  expect(
+    (await head.messaging.supervision({ search: "Synthetic D" })).rows
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual(["from-a", "from-d"]);
+});
