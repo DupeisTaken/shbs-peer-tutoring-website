@@ -57,28 +57,30 @@ export function ForgotPasswordForm({
       }}
       className="flex w-full flex-col gap-4"
     >
-      <label className="space-y-1">
-        <span className="label">{t("auth.forgot.fields.identifier")}</span>
-        <input
-          name="identifier"
-          type="text"
-          required
-          autoComplete="username"
-          onInput={(event) => {
-            if (identifierMissing && event.currentTarget.value.trim()) {
-              setIdentifierMissing(false);
+      <div>
+        <label className="block space-y-1">
+          <span className="label">{t("auth.forgot.fields.identifier")}</span>
+          <input
+            name="identifier"
+            type="text"
+            required
+            autoComplete="username"
+            onInput={(event) => {
+              if (identifierMissing && event.currentTarget.value.trim()) {
+                setIdentifierMissing(false);
+              }
+            }}
+            aria-invalid={identifierInvalid ? true : undefined}
+            aria-describedby={
+              identifierInvalid ? "forgot-identifier-error" : undefined
             }
-          }}
-          aria-invalid={identifierInvalid ? true : undefined}
-          aria-describedby={
-            identifierInvalid ? "forgot-identifier-error" : undefined
-          }
-          className="input"
-        />
+            className="input"
+          />
+        </label>
         <FieldError id="forgot-identifier-error">
           {identifierInvalid ? validationText("requiredField") : null}
         </FieldError>
-      </label>
+      </div>
 
       <button type="submit" disabled={pending} className="btn-primary mt-1 w-full">
         {pending ? t("auth.forgot.sending") : t("auth.forgot.submit")}

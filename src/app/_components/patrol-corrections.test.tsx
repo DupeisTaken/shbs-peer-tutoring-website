@@ -169,6 +169,9 @@ it("labels a stored repeated-hour instant correctly and updates the offset when 
   details.open = true;
   fireEvent(details, new Event("toggle"));
   acknowledgePatrolRisk();
+  const form = container.querySelector("form");
+  expect(form?.classList.contains("warning-surface")).toBe(true);
+  expect(form?.classList.contains("border")).toBe(true);
   const input = screen.getByLabelText<HTMLInputElement>(/EST \(GMT-05:00\)/);
   expect(input.value).toBe("2026-11-01T01:30");
   finishReviewDelay();

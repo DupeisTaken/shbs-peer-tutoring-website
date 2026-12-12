@@ -108,8 +108,8 @@ export function resolveMergedSurvivorId(
 
 /** A change to actual attendance or patrol evidence invalidates its reviewed flag and linked deduction.
  * Callers preserve the previous state in their audit snapshot before invoking this helper.
- * Patrol-originated reconsideration (`source: "patrol"`) never deletes or resets `expected < 0`
- * submission-warning flags or their service-hour adjustments. */
+ * Patrol-originated reconsideration (`source: "patrol"`) never deletes or resets
+ * `expected < 0 || observed < 0` submission-warning flags or their service-hour adjustments. */
 export async function reconsiderSessionFlag(
   tx: TransactionDb,
   sessionId: string,
@@ -126,7 +126,9 @@ export async function reconsiderSessionFlag(
   ]);
   if (session && (await frozenFlagEvidence(tx, session, flag))) return;
   if (flag) {
-    if ((flag.expected ?? 0) < 0) {
+    const isSubmissionWarning =
+      (flag.expected ?? 0) < 0 || (flag.observed ?? 0) < 0;
+    if (isSubmissionWarning) {
       if (source === "patrol") {
         // Never delete or reset submission-warning flags (or their penalties) on a patrol edit.
         // Approved/DISMISSED submission warnings can still be evaluated for crew discrepancies.
@@ -196,21 +198,22 @@ async function reconcileFlag(
 
   const existing = await db.sessionFlag.findUnique({
     where: { sessionId },
-    select: { id: true, state: true, expected: true },
+    select: { id: true, state: true, expected: true, observed: true },
   });
   if (await frozenFlagEvidence(db, session, existing))
     return { flagged: false };
   // An admin already acted on a crew flag or an unapproved submission warning
-  // (expected < 0, state !== DISMISSED) — leave it intact. A DISMISSED (approved)
-  // submission-warning sentinel row remains eligible for crew patrol evaluation.
-  const isDismissedSubmissionWarning =
+  // (expected < 0 or observed < 0, state !== DISMISSED) — leave it intact. A DISMISSED
+  // (approved) submission-warning sentinel row remains eligible for crew patrol evaluation.
+  const isSubmissionWarning =
     existing !== null &&
-    (existing.expected ?? 0) < 0 &&
-    existing.state === "DISMISSED";
+    ((existing.expected ?? 0) < 0 || (existing.observed ?? 0) < 0);
+  const isDismissedSubmissionWarning =
+    isSubmissionWarning && existing.state === "DISMISSED";
   if (
     existing &&
     !isDismissedSubmissionWarning &&
-    (existing.state !== "PENDING" || (existing.expected ?? 0) < 0)
+    (existing.state !== "PENDING" || isSubmissionWarning)
   )
     return { flagged: existing.state === "PENDING" };
 

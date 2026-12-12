@@ -313,7 +313,9 @@ export const correctionsRouter = createTRPCRouter({
                         s.flags
                           .filter(
                             (f) =>
-                              (f.expected ?? 0) >= 0 || f.state === "DISMISSED",
+                              ((f.expected ?? 0) >= 0 &&
+                                (f.observed ?? 0) >= 0) ||
+                              f.state === "DISMISSED",
                           )
                           .map((f) => f.id),
                       ),

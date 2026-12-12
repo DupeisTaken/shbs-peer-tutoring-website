@@ -78,7 +78,12 @@ const conflict = () =>
   });
 const invalid = (message: string) =>
   new TRPCError({ code: "BAD_REQUEST", message });
-type Blocker = { code: string; beneficiaryId?: string; message: string };
+export type SchoolHoursBlocker = {
+  code: string;
+  beneficiaryId?: string;
+  message: string;
+};
+type Blocker = SchoolHoursBlocker;
 const sourceSchema = z.object({
   key: z.string(),
   beneficiaryId: z.string(),
@@ -101,8 +106,75 @@ const baselineSchema = z.object({
   consumedOpeningIds: z.array(z.string()).optional(),
 });
 type Baseline = z.infer<typeof baselineSchema>;
+export type SchoolHoursBaselineSource = z.infer<typeof sourceSchema>;
 type Person = z.infer<typeof personSchema>;
 const emptyBaseline = (): Baseline => ({ people: [], sources: [] });
+
+/** Validate committed sources and unconsumed opening sources against current
+ * live sources in O(N + M) time using an indexed Map lookup. Deduplicates by
+ * source key (committed takes precedence) so no source is double-checked. */
+export function validateSchoolHoursBaselineSources(params: {
+  committedSources: readonly SchoolHoursBaselineSource[];
+  openingSources: readonly SchoolHoursBaselineSource[];
+  consumedOpeningIds: ReadonlySet<string>;
+  currentSources: readonly SchoolHoursBaselineSource[];
+  resolveBeneficiary: (id: string) => string | null;
+  hasOwner: (ownerKind: "user" | "tutor", ownerId: string) => boolean;
+}): SchoolHoursBlocker[] {
+  const currentSourcesByKey = new Map(
+    params.currentSources.map((row) => [row.key, row]),
+  );
+  const seenKeys = new Set<string>();
+  const sourcesToCheck: SchoolHoursBaselineSource[] = [];
+  for (const source of params.committedSources) {
+    if (seenKeys.has(source.key)) continue;
+    seenKeys.add(source.key);
+    sourcesToCheck.push(source);
+  }
+  for (const source of params.openingSources) {
+    if (
+      params.consumedOpeningIds.has(source.beneficiaryId) ||
+      seenKeys.has(source.key)
+    )
+      continue;
+    seenKeys.add(source.key);
+    sourcesToCheck.push(source);
+  }
+  const blockers: SchoolHoursBlocker[] = [];
+  for (const source of sourcesToCheck) {
+    const next = currentSourcesByKey.get(source.key);
+    const oldOwner = params.resolveBeneficiary(source.beneficiaryId);
+    if (next && oldOwner !== next.beneficiaryId)
+      blockers.push({
+        code: "SOURCE_OWNER_CHANGED",
+        beneficiaryId: next.beneficiaryId,
+        message:
+          "A previously reported source moved to another owner. Reconcile ownership first.",
+      });
+    if (!next && !params.hasOwner(source.ownerKind, source.ownerId))
+      blockers.push({
+        code: "OWNER_MISSING",
+        beneficiaryId: source.beneficiaryId,
+        message:
+          "A source owner disappeared together with reported evidence. Restore or reconcile the account first.",
+      });
+  }
+  return blockers;
+}
+
+/** Combine previous-month totals across all head-snapshot rows that now resolve
+ * to one merged beneficiary on a same-month revision. Returns null only when no
+ * matched row carried a non-null previousMonthAmount. */
+export function sumSchoolHoursPreviousMonthAmount(
+  rows: readonly { previousMonthAmount: number | null }[] | undefined,
+): number | null {
+  if (!rows?.length) return null;
+  const values: number[] = [];
+  for (const row of rows) {
+    if (row.previousMonthAmount !== null) values.push(row.previousMonthAmount);
+  }
+  return values.length ? sum(...values) : null;
+}
 const parseBaseline = (value: unknown) =>
   value == null ? emptyBaseline() : baselineSchema.parse(value);
 const nameSelect = {
@@ -501,29 +573,19 @@ async function accounting(db: DomainDb) {
         components: { ...person.components },
       });
   }
-  for (const source of head ? committed.sources : opening.sources) {
-    const next = current.sources.find((row) => row.key === source.key);
-    const oldOwner = current.resolve(source.beneficiaryId);
-    if (next && oldOwner !== next.beneficiaryId)
-      blockers.push({
-        code: "SOURCE_OWNER_CHANGED",
-        beneficiaryId: next.beneficiaryId,
-        message:
-          "A previously reported source moved to another owner. Reconcile ownership first.",
-      });
-    if (
-      !next &&
-      !(source.ownerKind === "user"
-        ? current.userMap.has(source.ownerId)
-        : current.tutorMap.has(source.ownerId))
-    )
-      blockers.push({
-        code: "OWNER_MISSING",
-        beneficiaryId: source.beneficiaryId,
-        message:
-          "A source owner disappeared together with reported evidence. Restore or reconcile the account first.",
-      });
-  }
+  blockers.push(
+    ...validateSchoolHoursBaselineSources({
+      committedSources: committed.sources,
+      openingSources: opening.sources,
+      consumedOpeningIds,
+      currentSources: current.sources,
+      resolveBeneficiary: current.resolve,
+      hasOwner: (ownerKind, ownerId) =>
+        ownerKind === "user"
+          ? current.userMap.has(ownerId)
+          : current.tutorMap.has(ownerId),
+    }),
+  );
   const accounts = new Map<string, string>();
   for (const person of previous.values()) {
     const other = accounts.get(person.schoolAccountKey);
@@ -548,9 +610,9 @@ async function accounting(db: DomainDb) {
         message:
           "Review this participant's school identifier and opening already-reported balances.",
       });
-    const priorRow = priorRows.find(
-      (row) => current.resolve(row.beneficiaryId) === id,
-    );
+    const priorRow =
+      priorRows.find((row) => row.beneficiaryId === id) ??
+      priorRows.find((row) => current.resolve(row.beneficiaryId) === id);
     return {
       beneficiaryId: id,
       exportName:
@@ -866,9 +928,15 @@ async function preview(db: DomainDb, month: string) {
     });
   const rows = state.participants.map((participant) => {
     const live = state.current.people.get(participant.beneficiaryId);
-    const frozenName = headSnapshot?.rows.find(
-      (row) =>
-        state.current.resolve(row.beneficiaryId) === participant.beneficiaryId,
+    const frozenName = (
+      headSnapshot?.rows.find(
+        (row) => row.beneficiaryId === participant.beneficiaryId,
+      ) ??
+      headSnapshot?.rows.find(
+        (row) =>
+          state.current.resolve(row.beneficiaryId) ===
+          participant.beneficiaryId,
+      )
     )?.nameParts;
     const previous = participant.alreadyReported ?? zero(),
       current = participant.current;
@@ -899,7 +967,7 @@ async function preview(db: DomainDb, month: string) {
       ? sum(...oldRow.map((row) => row.monthAmount))
       : null;
     const previousMonthAmount = sameMonth
-      ? (oldRow?.[0]?.previousMonthAmount ?? null)
+      ? sumSchoolHoursPreviousMonthAmount(oldRow)
       : state.head?.month === shiftMonth(month, -1)
         ? oldMonth
         : null;
