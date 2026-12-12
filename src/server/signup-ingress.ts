@@ -1,3 +1,4 @@
+import { getToken } from "next-auth/jwt";
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { isHealthProbeRequest } from "~/server/health-probe";
@@ -18,6 +19,52 @@ import {
 const TRPC_UNAUTH_BURST_WINDOW_MS = 60_000;
 const TRPC_UNAUTH_BURST_MAX_PER_IP = 240;
 const TRPC_UNAUTH_BURST_MAX_GLOBAL = 1_200;
+
+export const DEFAULT_TRPC_MAX_BODY_BYTES = 32_768;
+export const MEDIUM_TRPC_MAX_BODY_BYTES = 2 * 1_048_576;
+export const RECORD_TRANSFER_MAX_BODY_BYTES = 32 * 1_048_576;
+
+/** Single-procedure verified-auth paths that accept 5 MiB transfer archives + JSON/SuperJSON overhead. */
+export const RECORD_TRANSFER_BODY_PATHS: ReadonlySet<string> = new Set([
+  "recordTransfer.preview",
+  "recordTransfer.import",
+]);
+
+/** Verified-auth CMS, bulk-import, and editable-policy procedures that legitimately exceed 32 KiB. */
+export const EXTENDED_AUTH_BODY_PATHS: ReadonlySet<string> = new Set([
+  "admin.importCourseGroups",
+  "admin.importSubjects",
+  "admin.upsertPolicy",
+  "historicalAcademics.preview",
+  "historicalAcademics.correctBatch",
+  "home.setLayout",
+  "home.createNews",
+  "home.setNewsTranslation",
+  "home.createSection",
+  "home.setSectionTranslation",
+  "home.setContent",
+  "localization.setString",
+]);
+
+export function ingressMaxBodyBytes(
+  paths: readonly string[],
+  hasVerifiedSession: boolean,
+): number {
+  if (!hasVerifiedSession || paths.length === 0) {
+    return DEFAULT_TRPC_MAX_BODY_BYTES;
+  }
+  if (paths.some((p) => !p || signupLane(p) !== null)) {
+    return DEFAULT_TRPC_MAX_BODY_BYTES;
+  }
+  const singlePath = paths.length === 1 ? paths[0] : undefined;
+  if (singlePath !== undefined && RECORD_TRANSFER_BODY_PATHS.has(singlePath)) {
+    return RECORD_TRANSFER_MAX_BODY_BYTES;
+  }
+  if (paths.every((p) => EXTENDED_AUTH_BODY_PATHS.has(p))) {
+    return MEDIUM_TRPC_MAX_BODY_BYTES;
+  }
+  return DEFAULT_TRPC_MAX_BODY_BYTES;
+}
 
 export function signupLane(path: string): SignupLane | null {
   if (
@@ -84,12 +131,184 @@ export function signupLane(path: string): SignupLane | null {
 
 // Kept ahead of tRPC parsing and auth(). Separate concurrency pools keep public signup
 // and unauthenticated traffic spikes from starving authenticated staff traffic, and
-// /api/trpc/health stays exempt.
-const SESSION_COOKIE_RE =
-  /(?:^|;\s*)(?:__Secure-)?authjs\.session-token(?:\.\d+)?=/;
+// /api/trpc/health stays exempt. Session cookies are cryptographically verified via
+// Auth.js JWT decryption before entering the auth pool, bypassing unauthenticated
+// rate limits, or unlocking larger procedure-scoped body caps.
+const SESSION_COOKIE_PAIR_RE =
+  /^((?:__Secure-)?authjs\.session-token)(?:\.(0|[1-9]\d*))?$/;
+const COMPACT_JWE_RE =
+  /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const MAX_SESSION_COOKIE_CHUNKS = 16;
+const MAX_SESSION_COOKIE_VALUE_BYTES = 16_384;
 const AUTH_IN_FLIGHT_MAX = 32;
 const PUBLIC_IN_FLIGHT_MAX = 32;
 const SATURATION_WARN_INTERVAL_MS = 10_000;
+
+interface SessionCookieCandidate {
+  cookieName: string;
+  cookieHeader: string;
+}
+
+function configuredAuthSecrets(): string[] {
+  const secrets: string[] = [];
+  if (process.env.AUTH_SECRET) secrets.push(process.env.AUTH_SECRET);
+  const rotated = Object.keys(process.env)
+    .map((key) => {
+      const match = /^AUTH_SECRET_(\d+)$/.exec(key);
+      return match ? { index: Number(match[1]), value: process.env[key] } : null;
+    })
+    .filter(
+      (entry): entry is { index: number; value: string } =>
+        entry !== null && Boolean(entry.value),
+    )
+    .sort((a, b) => a.index - b.index);
+  for (const entry of rotated) secrets.push(entry.value);
+  if (secrets.length === 0 && process.env.NEXTAUTH_SECRET) {
+    secrets.push(process.env.NEXTAUTH_SECRET);
+  }
+  return secrets;
+}
+
+function decodeCookieValue(raw: string): string | null {
+  const trimmed =
+    raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')
+      ? raw.slice(1, -1)
+      : raw;
+  if (!trimmed.includes("%")) return trimmed;
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Synchronous fast-path extractor for Auth.js session cookies.
+ * Returns null immediately when no syntactically valid compact JWE cookie is
+ * present, avoiding async crypto work on anonymous and dummy-cookie traffic.
+ */
+function extractSessionCookieCandidates(
+  cookieHeader: string | null,
+): SessionCookieCandidate[] | null {
+  if (!cookieHeader?.includes("authjs.session-token")) {
+    return null;
+  }
+  type Group = {
+    single?: { raw: string; decoded: string };
+    chunks: Map<number, { rawName: string; raw: string; decoded: string }>;
+    oversized: boolean;
+  };
+  const groups = new Map<string, Group>();
+  const seenNames = new Set<string>();
+
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const rawName = part.slice(0, eq).trim();
+    if (!rawName || seenNames.has(rawName)) continue;
+    const match = SESSION_COOKIE_PAIR_RE.exec(rawName);
+    if (!match) continue;
+    seenNames.add(rawName);
+    const baseName = match[1]!;
+    const chunkIndexStr = match[2];
+    const rawValue = part.slice(eq + 1).trim();
+    const decoded = decodeCookieValue(rawValue);
+    let group = groups.get(baseName);
+    if (!group) {
+      group = { chunks: new Map(), oversized: false };
+      groups.set(baseName, group);
+    }
+    if (decoded === null || decoded.length > MAX_SESSION_COOKIE_VALUE_BYTES) {
+      group.oversized = true;
+      continue;
+    }
+    if (chunkIndexStr === undefined) {
+      group.single = { raw: rawValue, decoded };
+    } else {
+      const idx = Number(chunkIndexStr);
+      if (!Number.isSafeInteger(idx) || idx >= MAX_SESSION_COOKIE_CHUNKS) {
+        group.oversized = true;
+        continue;
+      }
+      group.chunks.set(idx, { rawName, raw: rawValue, decoded });
+    }
+  }
+
+  const candidates: SessionCookieCandidate[] = [];
+  for (const [cookieName, group] of groups) {
+    if (group.oversized) continue;
+    if (group.single && group.chunks.size === 0) {
+      if (COMPACT_JWE_RE.test(group.single.decoded)) {
+        candidates.push({
+          cookieName,
+          cookieHeader: `${cookieName}=${group.single.raw}`,
+        });
+      }
+      continue;
+    }
+    if (group.chunks.size > 0 && !group.single) {
+      let combined = "";
+      const pairs: string[] = [];
+      let contiguous = true;
+      for (let i = 0; i < group.chunks.size; i++) {
+        const chunk = group.chunks.get(i);
+        if (!chunk) {
+          contiguous = false;
+          break;
+        }
+        combined += chunk.decoded;
+        if (combined.length > MAX_SESSION_COOKIE_VALUE_BYTES) {
+          contiguous = false;
+          break;
+        }
+        pairs.push(`${chunk.rawName}=${chunk.raw}`);
+      }
+      if (contiguous && COMPACT_JWE_RE.test(combined)) {
+        candidates.push({
+          cookieName,
+          cookieHeader: pairs.join("; "),
+        });
+      }
+    }
+  }
+  return candidates.length > 0 ? candidates : null;
+}
+
+async function verifySessionCookieCandidates(
+  candidates: readonly SessionCookieCandidate[],
+): Promise<boolean> {
+  const secrets = configuredAuthSecrets();
+  if (secrets.length === 0) return false;
+  const secret = secrets.length === 1 ? secrets[0]! : secrets;
+  for (const candidate of candidates) {
+    try {
+      const token = await getToken({
+        req: { headers: new Headers({ cookie: candidate.cookieHeader }) },
+        cookieName: candidate.cookieName,
+        secret,
+      });
+      if (token && typeof token.sub === "string" && token.sub.length > 0) {
+        return true;
+      }
+    } catch {
+      // Fail closed on decryption/format errors and check any remaining namespace.
+    }
+  }
+  return false;
+}
+
+/**
+ * Cryptographically verifies whether a `Cookie` header carries a valid,
+ * non-expired Auth.js session JWT (single or chunked) with a non-empty subject.
+ * Fails closed when no signing secret is configured or decryption fails.
+ */
+export async function hasVerifiedSessionCookie(
+  cookieHeader: string | null,
+): Promise<boolean> {
+  const candidates = extractSessionCookieCandidates(cookieHeader);
+  if (!candidates) return false;
+  return verifySessionCookieCandidates(candidates);
+}
 
 export interface IngressStats {
   authInFlight: number;
@@ -195,10 +414,14 @@ export async function signupIngress(
     if (paths.length > TRPC_BATCH_OPTIONS.maxItems)
       return reject(413, "Too many batched operations");
     const lanes = paths.map(signupLane);
-    const hasSessionCookie = SESSION_COOKIE_RE.test(
-      req.headers.get("cookie") ?? "",
-    );
-    const publicRequest = lanes.some(Boolean) || !hasSessionCookie;
+    const isSignupPath = lanes.some(Boolean);
+    const sessionCandidates = isSignupPath
+      ? null
+      : extractSessionCookieCandidates(req.headers.get("cookie"));
+    const hasVerifiedSession = sessionCandidates
+      ? await verifySessionCookieCandidates(sessionCandidates)
+      : false;
+    const publicRequest = isSignupPath || !hasVerifiedSession;
     const pool = publicRequest ? "public" : "auth";
     if (publicRequest) {
       if ((s.shbsIngressPublicInFlight ?? 0) >= PUBLIC_IN_FLIGHT_MAX)
@@ -223,7 +446,7 @@ export async function signupIngress(
       }
       // Also bound unauthenticated traffic hitting non-signup tRPC paths (e.g.
       // probing protected/unknown procedures) before JSON parsing or auth().
-      if (!hasSessionCookie && !countedSignupLane) {
+      if (!hasVerifiedSession && !countedSignupLane) {
         const ipLimit = rateLimit(`trpc-unauth:ip:${network}`, {
           max: TRPC_UNAUTH_BURST_MAX_PER_IP,
           windowMs: TRPC_UNAUTH_BURST_WINDOW_MS,
@@ -249,8 +472,10 @@ export async function signupIngress(
           );
         }
       }
-      // Record-transfer accepts 5 MiB plus JSON escaping/base64 overhead.
-      const maxBytes = publicRequest ? 32_768 : 32 * 1_048_576;
+      // Body caps are scoped by procedure and verified session: 32 MiB is restricted
+      // to single-operation recordTransfer preview/import, 2 MiB to allowlisted
+      // CMS/import/policy procedures, and 32 KiB everywhere else.
+      const maxBytes = ingressMaxBodyBytes(paths, hasVerifiedSession);
       if (Number(req.headers.get("content-length")) > maxBytes)
         return reject(413, "Request too large", 60, pool);
       let guarded = req;
