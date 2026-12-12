@@ -17,6 +17,7 @@ import {
   isValidIntlLocale,
   LOCALE_LABELS,
 } from "~/i18n/config";
+import { deferUntilCommit } from "~/server/db-scope";
 import {
   invalidateLanguagesCache,
   listLanguages,
@@ -24,6 +25,16 @@ import {
 } from "~/server/i18n/languages";
 import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
 import { translationAccess } from "~/lib/translation-access";
+
+function schedulePostCommit(effect: () => void): void {
+  if (
+    !deferUntilCommit(async () => {
+      effect();
+    })
+  ) {
+    effect();
+  }
+}
 
 /** Catalog reads serve both translators and administrators; text editing stays separately gated. */
 const languageCatalogProcedure = protectedProcedure.use(
@@ -107,7 +118,7 @@ export const i18nRouter = createTRPCRouter({
           enabled: false,
         },
       });
-      invalidateLanguagesCache();
+      schedulePostCommit(invalidateLanguagesCache);
       return { ok: true };
     }),
 
@@ -150,7 +161,7 @@ export const i18nRouter = createTRPCRouter({
           enabled: input.enabled,
         },
       });
-      invalidateLanguagesCache();
+      schedulePostCommit(invalidateLanguagesCache);
       return { ok: true };
     }),
 
@@ -201,7 +212,7 @@ export const i18nRouter = createTRPCRouter({
           }
         }
       });
-      invalidateLanguagesCache();
+      schedulePostCommit(invalidateLanguagesCache);
       return { ok: true };
     }),
 
@@ -223,8 +234,10 @@ export const i18nRouter = createTRPCRouter({
         });
         return { ok: true };
       });
-      invalidateLanguagesCache();
-      invalidateMessageOverridesCache(input.code);
+      schedulePostCommit(() => {
+        invalidateLanguagesCache();
+        invalidateMessageOverridesCache(input.code);
+      });
       return result;
     }),
 });
