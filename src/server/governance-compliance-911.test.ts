@@ -236,9 +236,21 @@ describe("Issue #911 governance & compliance guards", () => {
   it("enforces CREW feature and school participation in admin.setCrewStatus when activating", async () => {
     const actor = activeActor("ADMIN");
     const targetId = "c000000000000000000000913";
+    const crewTarget = {
+      id: targetId,
+      role: "CREW",
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      suspendedAt: null,
+    };
+    const findUniqueUser = vi
+      .fn()
+      .mockImplementation(({ where }: { where: { id: string } }) =>
+        Promise.resolve(where.id === targetId ? crewTarget : actor),
+      );
     const dbDisabled = {
       user: {
-        findUnique: vi.fn().mockResolvedValue(actor),
+        findUnique: findUniqueUser,
         update: vi.fn(),
       },
       programFeature: {
@@ -306,99 +318,224 @@ describe("Issue #911 governance & compliance guards", () => {
   });
 
   it("enforces delete-account invariants and lock ordering in admin.deleteCrewMember", async () => {
-    const actor = activeActor("ADMIN");
+    const { hashPasswordForTest } = await import("~/test/password-fixture");
+    const { previewDeleteAccount } = await import("./delete-account");
+    const confirmPassword = "SyntheticCrewPassword123!";
+    const actor = {
+      ...activeActor("ADMIN"),
+      passwordHash: hashPasswordForTest(confirmPassword),
+    };
     const targetId = "c000000000000000000000915";
+    const targetUser = {
+      id: targetId,
+      role: "CREW",
+      name: "Crew Member",
+      username: "crewmember",
+      email: "crew@example.test",
+      tutorId: null,
+      studentId: null,
+      personId: "person-1",
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      emails: [{ email: "crew@example.test" }],
+    };
     const studentActionDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
     const personUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
     const userDelete = vi.fn().mockResolvedValue({ id: targetId });
+    const zeroCount = () => ({ count: vi.fn().mockResolvedValue(0) });
     const baseDb = (overrides?: {
       studentOwnership?: number;
       unconfirmedIntake?: number;
       personReceipts?: number;
-    }) => ({
-      user: {
-        findUnique: vi.fn().mockResolvedValue(actor),
-        findUniqueOrThrow: vi.fn().mockResolvedValue({
-          id: targetId,
-          role: "CREW",
-          name: "Crew Member",
-          email: "crew@example.test",
-          tutorId: null,
-          studentId: null,
-          personId: "person-1",
-          mergedIntoId: null,
-          emails: [{ email: "crew@example.test" }],
+      recoveryVoidedAt?: Date | null;
+    }) => {
+      const currentTarget = {
+        ...targetUser,
+        recoveryVoidedAt: overrides?.recoveryVoidedAt ?? null,
+      };
+      return {
+        user: {
+          findUnique: vi
+            .fn()
+            .mockImplementation(({ where }: { where: { id: string } }) =>
+              Promise.resolve(where.id === targetId ? currentTarget : actor),
+            ),
+          count: vi.fn().mockResolvedValue(0),
+          update: vi.fn(),
+          delete: userDelete,
+        },
+        person: {
+          findUnique: vi.fn().mockResolvedValue({
+            resolutionState: "RESOLVED",
+            _count: {
+              users: 1,
+              tutors: 0,
+              tutees: 0,
+              receipts: overrides?.personReceipts ?? 0,
+            },
+          }),
+          updateMany: personUpdateMany,
+        },
+        tutorProfileOwnership: { findMany: vi.fn().mockResolvedValue([]) },
+        studentProfileOwnership: {
+          findMany: vi
+            .fn()
+            .mockResolvedValue(
+              overrides?.studentOwnership
+                ? [{ tuteeId: "tutee-1" }]
+                : [],
+            ),
+        },
+        notification: zeroCount(),
+        accountEmail: zeroCount(),
+        passwordResetToken: zeroCount(),
+        emailVerificationCode: zeroCount(),
+        studentActionConfirmation: {
+          count: vi.fn().mockResolvedValue(0),
+          deleteMany: studentActionDeleteMany,
+        },
+        sessionCalendarToken: zeroCount(),
+        emailDelivery: zeroCount(),
+        crewStatusRequest: zeroCount(),
+        accountAppeal: zeroCount(),
+        announcementAck: zeroCount(),
+        academicProfile: zeroCount(),
+        academicConfirmation: zeroCount(),
+        schoolDeparture: zeroCount(),
+        schoolDepartureEvent: zeroCount(),
+        patrol: zeroCount(),
+        patrolObservation: zeroCount(),
+        patrolCreditWindow: zeroCount(),
+        directMessage: zeroCount(),
+        policyAcceptance: zeroCount(),
+        auditLog: {
+          count: vi.fn().mockResolvedValue(0),
+          create: vi.fn().mockResolvedValue({ id: "a1" }),
+        },
+        approvalRequest: zeroCount(),
+        studentRequestReview: zeroCount(),
+        studentQuarterBlock: zeroCount(),
+        studentSurvey: {
+          count: vi.fn().mockResolvedValue(overrides?.unconfirmedIntake ?? 0),
+        },
+        sessionNotice: zeroCount(),
+        $executeRaw: vi.fn().mockImplementation(async () => {
+          lockOrder.push("table-fence");
+          return 0;
         }),
-        count: vi.fn().mockResolvedValue(0),
-        update: vi.fn(),
-        delete: userDelete,
-      },
-      person: {
-        findUnique: vi.fn().mockResolvedValue({
-          resolutionState: "RESOLVED",
-          _count: {
-            users: 1,
-            tutors: 0,
-            tutees: 0,
-            receipts: overrides?.personReceipts ?? 0,
-          },
-        }),
-        updateMany: personUpdateMany,
-      },
-      tutorProfileOwnership: { count: vi.fn().mockResolvedValue(0) },
-      studentProfileOwnership: {
-        count: vi.fn().mockResolvedValue(overrides?.studentOwnership ?? 0),
-      },
-      studentSurvey: {
-        count: vi.fn().mockResolvedValue(overrides?.unconfirmedIntake ?? 0),
-      },
-      sessionNotice: { count: vi.fn().mockResolvedValue(0) },
-      studentActionConfirmation: { deleteMany: studentActionDeleteMany },
-      auditLog: { create: vi.fn().mockResolvedValue({ id: "a1" }) },
-      $executeRaw: vi.fn().mockImplementation(async () => {
-        lockOrder.push("table-fence");
-        return 0;
-      }),
-      $queryRaw: vi.fn().mockResolvedValue([]),
-    });
+        $queryRaw: vi.fn().mockResolvedValue([]),
+      };
+    };
 
-    // Blocks when retained student ownership exists
+    const previewFor = async (dbInstance: ReturnType<typeof baseDb>) =>
+      previewDeleteAccount(
+        dbInstance as unknown as DomainDb,
+        actor.id,
+        targetId,
+      );
+
+    // Rejects wrong password
+    const wrongPwDb = baseDb();
+    const cleanPreview = await previewFor(wrongPwDb);
     await expect(
       createCaller({
-        db: baseDb({ studentOwnership: 1 }) as unknown as typeof database,
+        db: wrongPwDb as unknown as typeof database,
         headers: new Headers(),
         session: makeSession("ADMIN"),
-      }).admin.deleteCrewMember({ userId: targetId }),
+      }).admin.deleteCrewMember({
+        userId: targetId,
+        confirmPassword: "WrongPassword123!",
+        fingerprint: cleanPreview.fingerprint,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(userDelete).not.toHaveBeenCalled();
+
+    // Rejects stale fingerprint
+    await expect(
+      createCaller({
+        db: baseDb() as unknown as typeof database,
+        headers: new Headers(),
+        session: makeSession("ADMIN"),
+      }).admin.deleteCrewMember({
+        userId: targetId,
+        confirmPassword,
+        fingerprint: "f".repeat(64),
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(userDelete).not.toHaveBeenCalled();
+
+    // Blocks recovery-voided tombstones
+    const voidedDb = baseDb({ recoveryVoidedAt: new Date() });
+    await expect(
+      createCaller({
+        db: voidedDb as unknown as typeof database,
+        headers: new Headers(),
+        session: makeSession("ADMIN"),
+      }).admin.deleteCrewMember({
+        userId: targetId,
+        confirmPassword,
+        fingerprint: (await previewFor(voidedDb)).fingerprint,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(userDelete).not.toHaveBeenCalled();
+
+    // Blocks when retained student ownership exists
+    const studentDb = baseDb({ studentOwnership: 1 });
+    await expect(
+      createCaller({
+        db: studentDb as unknown as typeof database,
+        headers: new Headers(),
+        session: makeSession("ADMIN"),
+      }).admin.deleteCrewMember({
+        userId: targetId,
+        confirmPassword,
+        fingerprint: (await previewFor(studentDb)).fingerprint,
+      }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(userDelete).not.toHaveBeenCalled();
 
     // Blocks when unconfirmed intake exists
+    const intakeDb = baseDb({ unconfirmedIntake: 1 });
     await expect(
       createCaller({
-        db: baseDb({ unconfirmedIntake: 1 }) as unknown as typeof database,
+        db: intakeDb as unknown as typeof database,
         headers: new Headers(),
         session: makeSession("ADMIN"),
-      }).admin.deleteCrewMember({ userId: targetId }),
+      }).admin.deleteCrewMember({
+        userId: targetId,
+        confirmPassword,
+        fingerprint: (await previewFor(intakeDb)).fingerprint,
+      }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(userDelete).not.toHaveBeenCalled();
 
     // Blocks when Person has combined receipts
+    const combinedDb = baseDb({ personReceipts: 1 });
     await expect(
       createCaller({
-        db: baseDb({ personReceipts: 1 }) as unknown as typeof database,
+        db: combinedDb as unknown as typeof database,
         headers: new Headers(),
         session: makeSession("ADMIN"),
-      }).admin.deleteCrewMember({ userId: targetId }),
+      }).admin.deleteCrewMember({
+        userId: targetId,
+        confirmPassword,
+        fingerprint: (await previewFor(combinedDb)).fingerprint,
+      }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(userDelete).not.toHaveBeenCalled();
 
     // Clean delete clears person.primaryUserId, deletes studentActionConfirmation, and holds leadership + table fence
     lockOrder.length = 0;
+    const okDb = baseDb();
     await createCaller({
-      db: baseDb() as unknown as typeof database,
+      db: okDb as unknown as typeof database,
       headers: new Headers(),
       session: makeSession("ADMIN"),
-    }).admin.deleteCrewMember({ userId: targetId });
+    }).admin.deleteCrewMember({
+      userId: targetId,
+      confirmPassword,
+      fingerprint: (await previewFor(okDb)).fingerprint,
+    });
     expect(lockOrder).toContain("entity:program:period");
     expect(lockOrder).toContain("username-namespace");
     expect(lockOrder).toContain("entity:program:leadership");

@@ -160,7 +160,9 @@ export const programRouter = createTRPCRouter({
         })
         .strict(),
     )
-    .mutation(({ ctx, input }) => saveNameFieldPolicy(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      saveNameFieldPolicy(ctx.db, input, ctx.session.user),
+    ),
   // Schedule context grants no write or attendance authority; pauses affect planning server-side.
   calendar: protectedProcedure.query(({ ctx }) =>
     ctx.db.programCalendarDay.findMany({
@@ -217,10 +219,30 @@ export const programRouter = createTRPCRouter({
     }),
   setCalendarDay: adminOnlyProcedure
     .input(programCalendarWrite)
-    .mutation(({ ctx, input }) => saveProgramCalendar(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
+        return saveProgramCalendar(tx, input);
+      }),
+    ),
   removeCalendarDay: adminOnlyProcedure
     .input(programCalendarRemove)
-    .mutation(({ ctx, input }) => removeProgramCalendar(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
+        return removeProgramCalendar(tx, input);
+      }),
+    ),
   captchaPublic: publicProcedure.query(({ ctx }) =>
     withSignupAdmission(ctx.db, ctx.headers, "read", undefined, () =>
       publicCaptcha(ctx.db),
@@ -254,7 +276,12 @@ export const programRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:captcha");
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
         const before = await captchaStatus(tx);
         if (before.version !== input.expectedVersion)
           throw new TRPCError({ code: "CONFLICT", message: "CAPTCHA_CHANGED" });
@@ -316,6 +343,13 @@ export const programRouter = createTRPCRouter({
         // program:profile-policy -> EXCLUSIVE table locks before any User/Tutor/Tutee access.
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:profile-policy");
+        // EXCLUSIVE also fences SELECT FOR UPDATE profile locks. Take it before checking
+        // the live actor's User row to avoid a ROW SHARE -> EXCLUSIVE lock upgrade.
+        await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
         const before = await getProfilePolicy(tx);
         if (JSON.stringify(before) !== JSON.stringify(input.expectedPolicy))
           throw new TRPCError({
@@ -329,9 +363,6 @@ export const programRouter = createTRPCRouter({
           showAlternateNames: input.showAlternateNames,
           offeredGrades: input.offeredGrades,
         };
-        // EXCLUSIVE also fences SELECT FOR UPDATE profile locks. Registration holds the
-        // namespace lock before touching Tutor/User, matching this order.
-        await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;
         await allocateNameFallbacks(
           tx,
           (await getNameFieldPolicy(tx)).policies,
@@ -386,7 +417,12 @@ export const programRouter = createTRPCRouter({
             code: "BAD_REQUEST",
             message: "This field is locked or does not exist.",
           });
+        await lockUsernameNamespace(tx);
         await lockEntity(tx, "signup-fields");
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
         const fields = await getSignupSettings(tx);
         const before = fields[input.form][input.field];
         if (before !== input.expectedState)
@@ -419,7 +455,15 @@ export const programRouter = createTRPCRouter({
     getEmailDeliveryStatus(ctx.db),
   ),
   resendStuckEmails: adminOnlyProcedure.mutation(({ ctx }) =>
-    resendStuckEmails(ctx.db, ctx.session.user),
+    inTransaction(ctx.db, async (tx) => {
+      await lockUsernameNamespace(tx);
+      await lockEntity(tx, "email-notifications-setting");
+      await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+        "ADMIN",
+        "HEAD",
+      ]);
+      return resendStuckEmails(tx, ctx.session.user);
+    }),
   ),
   emailNotificationSettings: adminProcedure.query(async ({ ctx }) => {
     const settings = await ctx.db.programSettings.findUnique({
@@ -450,7 +494,12 @@ export const programRouter = createTRPCRouter({
     .input(z.object({ enabled: z.boolean(), expectedEnabled: z.boolean() }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         await lockEntity(tx, "email-notifications-setting");
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
         const settings = await tx.programSettings.findUnique({
           where: { id: "program" },
         });
@@ -496,7 +545,12 @@ export const programRouter = createTRPCRouter({
     .input(z.object({ enabled: z.boolean(), expectedEnabled: z.boolean() }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         await lockEntity(tx, "secondary-email-binding-setting");
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
         const settings = await tx.programSettings.findUnique({
           where: { id: "program" },
         });

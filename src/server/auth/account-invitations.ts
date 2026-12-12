@@ -40,11 +40,13 @@ import { resolveSignedInSignupAccount } from "./signed-in-signup";
 import { lockUsernameNamespace } from "./username";
 import { hashPasswordAsync } from "./password";
 import { normalizeRegCode, REG_CODE_ALPHABET, REG_CODE_LENGTH } from "./code";
+import { isManagementCode } from "~/lib/registration-kind";
 import {
   hashCode,
   freshEmailCode,
   registrationCompletionProof,
   completeRegistration,
+  lockManagementRegistrationTables,
   codePrefill,
   MAX_CODE_ATTEMPTS,
   assertCrewRegistrationSource,
@@ -1473,6 +1475,16 @@ export async function redeemAccountInvitation(
     if (row.expiresAt <= new Date() || row.attempts >= MAX_ATTEMPTS)
       throw invalid();
     const state = await sourceState(tx, row);
+    const managementStaff = Boolean(
+      state.staff && isManagementCode(state.staff.kind),
+    );
+    if (managementStaff) {
+      // Acquire account-profile advisory lock and SHARE ROW EXCLUSIVE table fence
+      // before lockedInvitationOwner takes User FOR UPDATE, avoiding a lock-upgrade deadlock.
+      const candidate = await invitationEmailOwner(tx, row.email);
+      if (candidate) await lockEntity(tx, `account-profile:${candidate.id}`);
+      await lockManagementRegistrationTables(tx);
+    }
     const owner = await lockedInvitationOwner(tx, row);
     // Server sign-in may finish only an established account's Viewer request. Every
     // invitation that adds participation retains the explicit user review boundary.
@@ -1546,6 +1558,7 @@ export async function redeemAccountInvitation(
           ),
         },
         tx,
+        { skipLock: Boolean(owner), skipTableLock: managementStaff },
       );
       if (!result.ok) throw conflict();
       academicConfirmationRequired = Boolean(
