@@ -53,24 +53,33 @@ export const SIGNUP_FIELDS: Record<SignupFormKind, readonly Field[]> = {
 export type FieldSettings = Record<string, FieldState>;
 export type SignupSettings = Record<SignupFormKind, FieldSettings>;
 
-/** Only known fields can be configured; essentials also survive invalid legacy JSON. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Only known fields can be configured; essentials and valid siblings survive invalid or legacy JSON. */
 export function signupSettings(value: unknown): SignupSettings {
-  const stored = z
-    .record(z.string(), z.record(z.string(), fieldStateSchema))
-    .safeParse(value);
+  const root = isPlainRecord(value) ? value : null;
   return Object.fromEntries(
-    (["tutee", "tutor"] as const).map((form) => [
-      form,
-      Object.fromEntries(
-        SIGNUP_FIELDS[form].map((field) => [
-          field.key,
-          field.locked
-            ? "required"
-            : ((stored.success ? stored.data[form]?.[field.key] : undefined) ??
-              field.initial),
-        ]),
-      ),
-    ]),
+    (["tutee", "tutor"] as const).map((form) => {
+      const formValue =
+        root && Object.hasOwn(root, form) ? root[form] : undefined;
+      const storedForm = isPlainRecord(formValue) ? formValue : null;
+      return [
+        form,
+        Object.fromEntries(
+          SIGNUP_FIELDS[form].map((field) => {
+            if (field.locked) return [field.key, "required"];
+            const rawField =
+              storedForm && Object.hasOwn(storedForm, field.key)
+                ? storedForm[field.key]
+                : undefined;
+            const parsed = fieldStateSchema.safeParse(rawField);
+            return [field.key, parsed.success ? parsed.data : field.initial];
+          }),
+        ),
+      ];
+    }),
   ) as SignupSettings;
 }
 export function fieldMissing(

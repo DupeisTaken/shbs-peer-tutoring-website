@@ -110,18 +110,26 @@ it("keeps a verified sibling discoverable while setup and search remain member-s
     ),
   ).toBe(true);
 });
-it.each(["ACTIVE", "PENDING", "OPTED_OUT", "ARCHIVED", "GRADUATED", null])(
-  "applies default past-tutor visibility to %s",
-  (tutorStatus) => {
-    const row = { ...admin, role: "TUTOR", tutorStatus };
-    const past = tutorStatus === "ARCHIVED" || tutorStatus === "GRADUATED";
-    expect(matchesUserFilters(row, emptyUserFilters())).toBe(!past);
-    expect(
-      matchesUserFilters(row, { ...emptyUserFilters(), showPastTutors: true }),
-    ).toBe(true);
-  },
-);
-it.each(["ARCHIVED", "GRADUATED"])(
+it.each([
+  "ACTIVE",
+  "PENDING",
+  "OPTED_OUT",
+  "ARCHIVED",
+  "GRADUATED",
+  "TRANSFERRED",
+  null,
+])("applies default past-tutor visibility to %s", (tutorStatus) => {
+  const row = { ...admin, role: "TUTOR", tutorStatus };
+  const past =
+    tutorStatus === "ARCHIVED" ||
+    tutorStatus === "GRADUATED" ||
+    tutorStatus === "TRANSFERRED";
+  expect(matchesUserFilters(row, emptyUserFilters())).toBe(!past);
+  expect(
+    matchesUserFilters(row, { ...emptyUserFilters(), showPastTutors: true }),
+  ).toBe(true);
+});
+it.each(["ARCHIVED", "GRADUATED", "TRANSFERRED"])(
   "finds explicit %s records despite historical membership",
   (tutorStatus) => {
     const filters = emptyUserFilters();
@@ -135,6 +143,12 @@ it.each(["ARCHIVED", "GRADUATED"])(
       account: "none",
     };
     expect(matchesUserFilters(row, filters)).toBe(true);
+    expect(
+      matchesUserFilters(
+        { ...row, hasTutorHistory: true, tutorAccessRevoked: true },
+        filters,
+      ),
+    ).toBe(true);
     filters.status.exclude = [tutorStatus];
     expect(matchesUserFilters(row, filters)).toBe(false);
     filters.status.exclude = [];

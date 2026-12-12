@@ -56,7 +56,11 @@ vi.mock("./user-avatar", () => ({
   ),
 }));
 
-import { getSignedInWorkspaceHeader } from "./signed-in-workspace-header";
+import {
+  SIGNED_IN_HEADER_ACCOUNT_SELECT,
+  getSignedInLandingLinks,
+  getSignedInWorkspaceHeader,
+} from "./signed-in-workspace-header";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -64,7 +68,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it("returns null for signed-out, suspended, and merged accounts", async () => {
+it("includes recoveryVoidedAt in SIGNED_IN_HEADER_ACCOUNT_SELECT", () => {
+  expect(SIGNED_IN_HEADER_ACCOUNT_SELECT.recoveryVoidedAt).toBe(true);
+});
+
+it("returns null for signed-out, suspended, merged, and recovery-voided accounts", async () => {
   mocks.auth.mockResolvedValue(null);
   expect(
     await getSignedInWorkspaceHeader({ href: "/register", title: "Invite" }),
@@ -77,6 +85,7 @@ it("returns null for signed-out, suspended, and merged accounts", async () => {
     role: "VIEWER",
     suspendedAt: new Date(),
     mergedIntoId: null,
+    recoveryVoidedAt: null,
   });
   expect(
     await getSignedInWorkspaceHeader({
@@ -92,6 +101,7 @@ it("returns null for signed-out, suspended, and merged accounts", async () => {
     role: "STUDENT",
     suspendedAt: null,
     mergedIntoId: "other",
+    recoveryVoidedAt: null,
   });
   expect(
     await getSignedInWorkspaceHeader({
@@ -100,6 +110,70 @@ it("returns null for signed-out, suspended, and merged accounts", async () => {
       session,
     }),
   ).toBeNull();
+
+  mocks.user.mockResolvedValue({
+    name: "Voided Admin",
+    email: "voided@example.test",
+    role: "ADMIN",
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: new Date("2026-06-01T00:00:00Z"),
+  });
+  expect(
+    await getSignedInWorkspaceHeader({
+      href: "/register",
+      title: "Invite",
+      session,
+    }),
+  ).toBeNull();
+});
+
+it("getSignedInLandingLinks returns undefined for signed-out, suspended, merged, and recovery-voided accounts", async () => {
+  mocks.auth.mockResolvedValue(null);
+  expect(await getSignedInLandingLinks()).toBeUndefined();
+
+  const session = { user: { id: "u1" } } as Session;
+  const activeAdmin = {
+    name: "Alex Admin",
+    email: "alex@example.test",
+    username: "alex",
+    role: "ADMIN",
+    crewStatus: null,
+    tuteeMember: false,
+    studentId: null,
+    tutorAccessRevoked: false,
+    canTranslate: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    schoolDeparture: null,
+    tutor: null,
+  };
+
+  mocks.user.mockResolvedValue({
+    ...activeAdmin,
+    suspendedAt: new Date("2026-06-01T00:00:00Z"),
+  });
+  expect(await getSignedInLandingLinks({ session })).toBeUndefined();
+
+  mocks.user.mockResolvedValue({
+    ...activeAdmin,
+    mergedIntoId: "survivor-1",
+  });
+  expect(await getSignedInLandingLinks({ session })).toBeUndefined();
+
+  mocks.user.mockResolvedValue({
+    ...activeAdmin,
+    recoveryVoidedAt: new Date("2026-06-01T00:00:00Z"),
+  });
+  expect(await getSignedInLandingLinks({ session })).toBeUndefined();
+
+  mocks.user.mockResolvedValue(activeAdmin);
+  const links = await getSignedInLandingLinks({ session });
+  expect(links?.byPath["/signin"]).toEqual({
+    href: "/admin",
+    label: "components.userMenu.enterAdmin",
+  });
 });
 
 it("renders WorkspaceHeader with direct staff destinations and Program Overview for viewers", async () => {
@@ -116,6 +190,7 @@ it("renders WorkspaceHeader with direct staff destinations and Program Overview 
     canTranslate: false,
     suspendedAt: null,
     mergedIntoId: null,
+    recoveryVoidedAt: null,
     schoolDeparture: null,
     tutor: null,
   });
@@ -153,6 +228,7 @@ it("renders WorkspaceHeader with direct staff destinations and Program Overview 
     canTranslate: false,
     suspendedAt: null,
     mergedIntoId: null,
+    recoveryVoidedAt: null,
     schoolDeparture: null,
     tutor: null,
   });

@@ -1390,18 +1390,38 @@ describe("Cluster 4: Person search, historical academics, tutee history, school 
     );
   });
 
-  it("visibleTutors preserves retainedIds when showPast is false; tutorDirectoryAnchor / tutorIdFromDirectoryHash round-trips and rejects malformed/oversize inputs", () => {
+  it("isPastTutor and visibleTutors classify ARCHIVED/GRADUATED/TRANSFERRED as past and preserve retainedIds when showPast is false; tutorDirectoryAnchor / tutorIdFromDirectoryHash round-trips and rejects malformed/oversize inputs", () => {
+    // Independent specification oracle (never defer to isPastTutor itself; issue #1163 / #1190).
+    const PAST_TUTOR_STATUSES = new Set([
+      "ARCHIVED",
+      "GRADUATED",
+      "TRANSFERRED",
+    ]);
+    const tutorStatusArb = fc.constantFrom(
+      "ACTIVE",
+      "PENDING",
+      "OPTED_OUT",
+      "TRANSFERRED",
+      "ARCHIVED",
+      "GRADUATED",
+    );
     const tutorArb = fc.record({
       id: safeIdArb(1, 12),
-      status: fc.constantFrom(
-        "ACTIVE",
-        "PENDING",
-        "OPTED_OUT",
-        "TRANSFERRED",
-        "ARCHIVED",
-        "GRADUATED",
-      ),
+      status: tutorStatusArb,
     });
+
+    fc.assert(
+      fc.property(
+        fc.option(tutorStatusArb, { nil: null }),
+        (status) => {
+          expect(isPastTutor(status)).toBe(
+            status !== null && PAST_TUTOR_STATUSES.has(status),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+    expect(isPastTutor(undefined)).toBe(false);
 
     fc.assert(
       fc.property(
@@ -1412,6 +1432,11 @@ describe("Cluster 4: Person search, historical academics, tutee history, school 
         }),
         fc.boolean(),
         (tutors, showPast) => {
+          for (const tutor of tutors) {
+            expect(isPastTutor(tutor.status)).toBe(
+              PAST_TUTOR_STATUSES.has(tutor.status),
+            );
+          }
           const retainedIds = tutors
             .filter((_, idx) => idx % 2 === 0)
             .map((t) => t.id);
@@ -1421,7 +1446,8 @@ describe("Cluster 4: Person search, historical academics, tutee history, school 
           } else {
             const retainedSet = new Set(retainedIds);
             const expected = tutors.filter(
-              (t) => !isPastTutor(t.status) || retainedSet.has(t.id),
+              (t) =>
+                !PAST_TUTOR_STATUSES.has(t.status) || retainedSet.has(t.id),
             );
             expect(visible).toEqual(expected);
             for (const retainedId of retainedIds) {

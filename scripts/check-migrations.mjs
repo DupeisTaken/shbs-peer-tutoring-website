@@ -6,9 +6,11 @@
  *   node scripts/check-migrations.mjs --base-ref <git-sha>
  *   node scripts/check-migrations.mjs --files <path1> [path2 ...]
  *
- * Escape hatch (file-top or line immediately above a statement):
+ * Escape hatch (line immediately above a statement, or explicit file-top directive):
  *   -- shbs-migration-allow: <reason>
  *   -- shbs-migration-allow[RULE_NAME]: <reason>
+ *   -- shbs-migration-allow-file: <reason>
+ *   -- shbs-migration-allow-file[RULE_NAME]: <reason>
  */
 
 import { execFileSync } from "node:child_process";
@@ -17,13 +19,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ALLOW_COMMENT_RE =
-  /^--\s*shbs-migration-allow(?:\s*[\[(]([A-Za-z0-9_,\s]+)[\])])?\s*:\s*(\S.*)$/i;
+  /^--\s*shbs-migration-allow(-file)?(?:\s*[\[(]([A-Za-z0-9_,\s]+)[\])])?\s*:\s*(\S.*)$/i;
 
-const IDENT_PART = `(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)`;
+const IDENT_PART = `(?:"(?:""|[^"])+"|[A-Za-z_][A-Za-z0-9_$]*)`;
 const TABLE_IDENT = `(?:${IDENT_PART}\\s*\\.\\s*)?${IDENT_PART}`;
 
 /**
- * Normalize a PostgreSQL table identifier (strip optional public schema & quotes).
+ * Normalize a PostgreSQL table identifier (strip optional public schema & quotes,
+ * unescaping doubled double-quotes inside quoted identifiers).
  * @param {string} raw
  * @returns {string}
  */
@@ -33,13 +36,21 @@ function normalizeTableName(raw) {
   let i = 0;
   while (i < cleaned.length) {
     if (cleaned[i] === '"') {
-      const end = cleaned.indexOf('"', i + 1);
-      if (end === -1) {
-        parts.push(cleaned.slice(i + 1));
-        break;
+      let ident = "";
+      i += 1;
+      while (i < cleaned.length) {
+        if (cleaned[i] === '"' && cleaned[i + 1] === '"') {
+          ident += '"';
+          i += 2;
+        } else if (cleaned[i] === '"') {
+          i += 1;
+          break;
+        } else {
+          ident += cleaned[i];
+          i += 1;
+        }
       }
-      parts.push(cleaned.slice(i + 1, end));
-      i = end + 1;
+      parts.push(ident);
       if (cleaned[i] === ".") i += 1;
     } else {
       const dot = cleaned.indexOf(".", i);
@@ -57,14 +68,16 @@ function normalizeTableName(raw) {
 }
 
 /**
- * Parse an allow comment into null (not an allow comment) or { rules: Set<string> | null, reason: string }.
+ * Parse an allow comment into null (not an allow comment) or
+ * { scope: "file" | "statement", rules: Set<string> | null, reason: string }.
  * @param {string} commentText
  */
 function parseAllowComment(commentText) {
   const match = ALLOW_COMMENT_RE.exec(commentText.trim());
   if (!match) return null;
-  const rulesRaw = match[1];
-  const reason = match[2].trim();
+  const scope = match[1] ? "file" : "statement";
+  const rulesRaw = match[2];
+  const reason = match[3].trim();
   if (!reason) return null;
   const rules = rulesRaw
     ? new Set(
@@ -74,7 +87,7 @@ function parseAllowComment(commentText) {
           .filter(Boolean),
       )
     : null;
-  return { rules, reason };
+  return { scope, rules, reason };
 }
 
 /**
@@ -135,8 +148,10 @@ function parseStatements(sql) {
       const comment = sql.slice(start, i).replace(/\r$/, "");
       const allow = parseAllowComment(comment);
       if (allow) {
-        if (!seenAnySqlToken && !currentText.trim()) {
-          fileAllows.push(allow);
+        if (allow.scope === "file") {
+          if (!seenAnySqlToken && !currentText.trim()) {
+            fileAllows.push(allow);
+          }
         } else if (!currentText.trim()) {
           pendingAllows.push(allow);
         }
@@ -172,7 +187,45 @@ function parseStatements(sql) {
       continue;
     }
 
-    // Single-quoted string literal: '...'
+    // PostgreSQL escape string literal: E'...' or e'...'
+    // Must not be preceded by an identifier character (e.g. `where'x'`, `table'x'`).
+    if (
+      (ch === "E" || ch === "e") &&
+      next === "'" &&
+      (i === 0 || !/[A-Za-z0-9_$]/.test(sql[i - 1]))
+    ) {
+      if (!currentStartLine) currentStartLine = line;
+      seenAnySqlToken = true;
+      currentText += "''";
+      i += 2;
+      while (i < len) {
+        if (sql[i] === "\\") {
+          if (i + 1 < len) {
+            if (sql[i + 1] === "\n") {
+              currentText += "\n";
+              line += 1;
+            }
+            i += 2;
+          } else {
+            i += 1;
+          }
+        } else if (sql[i] === "'" && sql[i + 1] === "'") {
+          i += 2;
+        } else if (sql[i] === "'") {
+          i += 1;
+          break;
+        } else {
+          if (sql[i] === "\n") {
+            currentText += "\n";
+            line += 1;
+          }
+          i += 1;
+        }
+      }
+      continue;
+    }
+
+    // Single-quoted string literal: '...' (standard_conforming_strings)
     if (ch === "'") {
       if (!currentStartLine) currentStartLine = line;
       seenAnySqlToken = true;
@@ -196,7 +249,8 @@ function parseStatements(sql) {
     }
 
     // Dollar-quoted string literal: $$...$$ or $tag$...$tag$
-    if (ch === "$") {
+    // Must not be preceded by an identifier character (e.g. `a$$b`, `foo$bar$baz`).
+    if (ch === "$" && (i === 0 || !/[A-Za-z0-9_$]/.test(sql[i - 1]))) {
       const tagMatch = /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
       if (tagMatch) {
         const tag = tagMatch[0];
@@ -320,8 +374,33 @@ const ALTER_TABLE_RE = new RegExp(
 const DROP_TABLE_RE =
   /^DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?([\s\S]+)$/i;
 
+/**
+ * Replace double-quoted identifiers with `"_"` so keyword regexes never match
+ * quoted column/constraint names such as `"check"`, `"references"`, or `"not valid"`.
+ * @param {string} text
+ * @returns {string}
+ */
+function maskQuotedIdentifiers(text) {
+  return text.replace(/"(?:""|[^"])*"/g, '"_"');
+}
+
 const ADD_CONSTRAINT_RE = new RegExp(
   `^ADD\\s+(?:CONSTRAINT\\s+${IDENT_PART}\\s+)?(?:FOREIGN\\s+KEY|CHECK)\\b`,
+  "i",
+);
+
+const ADD_INLINE_COLUMN_CONSTRAINT_RE = new RegExp(
+  `^ADD\\s+(?:COLUMN\\s+)?(?:IF\\s+NOT\\s+EXISTS\\s+)?${IDENT_PART}\\s+[\\s\\S]*\\b(?:REFERENCES\\b|CHECK\\s*\\()`,
+  "i",
+);
+
+const DROP_COLUMN_RE = new RegExp(
+  `^DROP\\s+(?:COLUMN\\b|(?:IF\\s+EXISTS\\s+)?${IDENT_PART}(?:\\s|$))`,
+  "i",
+);
+
+const RENAME_COLUMN_OMITTED_KEYWORD_RE = new RegExp(
+  `^RENAME\\s+${IDENT_PART}\\s+TO\\b`,
   "i",
 );
 
@@ -418,36 +497,52 @@ export function lintMigrationSql(sql, filename = "<memory>") {
       const clauses = splitTopLevelCommas(alterMatch[2]).map((c) => c.trim());
 
       for (const clause of clauses) {
+        const maskedClause = maskQuotedIdentifiers(clause);
         if (
           !isNewTable &&
-          ADD_CONSTRAINT_RE.test(clause) &&
-          !/\bNOT\s+VALID\b/i.test(clause) &&
+          (ADD_CONSTRAINT_RE.test(maskedClause) ||
+            ADD_INLINE_COLUMN_CONSTRAINT_RE.test(maskedClause)) &&
+          !/\bNOT\s+VALID\b/i.test(maskedClause) &&
           !isRuleAllowed(allows, "UNVALIDATED_CONSTRAINT")
         ) {
           violations.push({
             rule: "UNVALIDATED_CONSTRAINT",
             line: stmt.startLine,
             filename,
-            message: `ALTER TABLE "${targetTable}" adds a FOREIGN KEY or CHECK constraint without NOT VALID (validate separately to avoid full-table lock).`,
+            message: `ALTER TABLE "${targetTable}" adds a FOREIGN KEY/REFERENCES or CHECK constraint without NOT VALID (validate separately to avoid full-table lock).`,
           });
         }
 
         if (!isNewTable && !isRuleAllowed(allows, "DESTRUCTIVE_DDL")) {
-          if (/^DROP\s+COLUMN\b/i.test(clause)) {
+          if (
+            DROP_COLUMN_RE.test(maskedClause) &&
+            !/^DROP\s+CONSTRAINT\b/i.test(maskedClause)
+          ) {
             violations.push({
               rule: "DESTRUCTIVE_DDL",
               line: stmt.startLine,
               filename,
               message: `ALTER TABLE "${targetTable}" uses DROP COLUMN; follow expand-and-contract or add an explicit allow comment.`,
             });
-          } else if (/^RENAME\s+COLUMN\b/i.test(clause)) {
+          } else if (/^RENAME\s+TO\b/i.test(maskedClause)) {
+            violations.push({
+              rule: "DESTRUCTIVE_DDL",
+              line: stmt.startLine,
+              filename,
+              message: `ALTER TABLE "${targetTable}" uses RENAME TO; follow expand-and-contract or add an explicit allow comment.`,
+            });
+          } else if (
+            /^RENAME\s+COLUMN\b/i.test(maskedClause) ||
+            (RENAME_COLUMN_OMITTED_KEYWORD_RE.test(maskedClause) &&
+              !/^RENAME\s+CONSTRAINT\b/i.test(maskedClause))
+          ) {
             violations.push({
               rule: "DESTRUCTIVE_DDL",
               line: stmt.startLine,
               filename,
               message: `ALTER TABLE "${targetTable}" uses RENAME COLUMN; follow expand-and-contract or add an explicit allow comment.`,
             });
-          } else if (ALTER_COLUMN_TYPE_RE.test(clause)) {
+          } else if (ALTER_COLUMN_TYPE_RE.test(maskedClause)) {
             violations.push({
               rule: "DESTRUCTIVE_DDL",
               line: stmt.startLine,
@@ -526,19 +621,20 @@ function main() {
   const targetFiles = [...files];
 
   if (hasBaseRefFlag) {
-    if (!baseRef || !baseRef.trim()) {
-      console.log("[check-migrations] Empty --base-ref; skipping diff inspection.");
-      process.exit(0);
-    }
-    const diffOut = execFileSync(
-      "git",
-      ["diff", "--name-only", "--diff-filter=A", baseRef, "HEAD", "--", "prisma/migrations/"],
-      { encoding: "utf8" },
-    );
-    for (const rel of diffOut.split(/\r?\n/)) {
-      const trimmed = rel.trim();
-      if (trimmed && trimmed.endsWith(".sql") && existsSync(trimmed)) {
-        targetFiles.push(trimmed);
+    const trimmedBaseRef = baseRef?.trim() ?? "";
+    if (!trimmedBaseRef || /^0+$/.test(trimmedBaseRef)) {
+      console.log("[check-migrations] Empty or null --base-ref; skipping diff inspection.");
+    } else {
+      const diffOut = execFileSync(
+        "git",
+        ["diff", "--name-only", "--diff-filter=AMR", trimmedBaseRef, "HEAD", "--", "prisma/migrations/"],
+        { encoding: "utf8" },
+      );
+      for (const rel of diffOut.split(/\r?\n/)) {
+        const trimmed = rel.trim();
+        if (trimmed && trimmed.endsWith(".sql") && existsSync(trimmed)) {
+          targetFiles.push(trimmed);
+        }
       }
     }
   }
@@ -561,7 +657,7 @@ function main() {
 
   if (totalViolations > 0) {
     console.error(
-      `[check-migrations] Found ${totalViolations} migration safety violation(s). Use \`-- shbs-migration-allow: <reason>\` above a statement or at the top of the file only after reviewing lock/downtime impact.`,
+      `[check-migrations] Found ${totalViolations} migration safety violation(s). Use \`-- shbs-migration-allow: <reason>\` above a statement (or \`-- shbs-migration-allow-file: <reason>\` at the top of the file) only after reviewing lock/downtime impact.`,
     );
     process.exit(1);
   }

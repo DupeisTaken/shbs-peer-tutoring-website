@@ -46,6 +46,7 @@ const baseAccount = {
   role: "STUDENT",
   suspendedAt: null,
   mergedIntoId: null,
+  recoveryVoidedAt: null,
   studentId: null,
   tuteeMember: false,
   crewStatus: null,
@@ -128,6 +129,40 @@ it.each([
     }
   },
 );
+
+it("falls back to public Program Home for recovery-voided and merged accounts without signed-in chrome or suspension redirects", async () => {
+  mocks.auth.mockResolvedValue({ user: { id: "voided-admin" }, role: "ADMIN" });
+  mocks.account.mockResolvedValue({
+    ...baseAccount,
+    role: "ADMIN",
+    recoveryVoidedAt: new Date("2026-06-01T00:00:00Z"),
+  });
+  const voidedEl = (await Home()) as ReactElement<LandingViewProps>;
+  expect(voidedEl.props).toEqual({});
+  expect(mocks.renderHeader).not.toHaveBeenCalled();
+
+  // Recovery-voided + suspended must also fall back to public view rather than redirecting to /suspended.
+  mocks.account.mockResolvedValue({
+    ...baseAccount,
+    role: "ADMIN",
+    suspendedAt: new Date("2026-05-01T00:00:00Z"),
+    recoveryVoidedAt: new Date("2026-06-01T00:00:00Z"),
+  });
+  const voidedSuspendedEl = (await Home()) as ReactElement<LandingViewProps>;
+  expect(voidedSuspendedEl.props).toEqual({});
+  expect(mocks.renderHeader).not.toHaveBeenCalled();
+
+  // Merged + suspended must also fall back to public view rather than redirecting to /suspended.
+  mocks.account.mockResolvedValue({
+    ...baseAccount,
+    role: "TUTOR",
+    suspendedAt: new Date("2026-05-01T00:00:00Z"),
+    mergedIntoId: "survivor-1",
+  });
+  const mergedSuspendedEl = (await Home()) as ReactElement<LandingViewProps>;
+  expect(mergedSuspendedEl.props).toEqual({});
+  expect(mocks.renderHeader).not.toHaveBeenCalled();
+});
 
 it("still routes suspended accounts directly to /suspended", async () => {
   mocks.auth.mockResolvedValue({
