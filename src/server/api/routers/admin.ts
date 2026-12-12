@@ -258,7 +258,7 @@ import {
   syncPunishmentRemoval,
 } from "~/server/discipline/removal";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
-import { lockCheckpointActorAndProfiles } from "~/server/recovery/checkpoint";
+import { lockCheckpointActorAndProfiles } from "~/server/recovery/checkpoint-locks";
 import {
   QUARTERS,
   type Quarter,
