@@ -133,6 +133,12 @@ import {
   policySnapshotDocuments,
 } from "~/lib/policy-evidence";
 import {
+  MAX_POLICY_BODY_LENGTH,
+  POLICY_SLUGS,
+  policyBodySchema,
+  policySlugSchema,
+} from "~/server/policy-acceptance";
+import {
   PROP_RUNS,
   boundedDateArb,
   hexStringArb,
@@ -3077,6 +3083,79 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
           expect(localizedSnapshot([], requestedLocale)).toBeUndefined();
         },
       ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("enforces policySlugSchema allowlist and policyBodySchema bounds without mutating Markdown whitespace", () => {
+    const allowedSlugs = new Set<string>(POLICY_SLUGS);
+
+    fc.assert(
+      fc.property(fc.constantFrom(...POLICY_SLUGS), (slug) => {
+        expect(policySlugSchema.parse(slug)).toBe(slug);
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.string({ maxLength: 40 }),
+          fc.constantFrom(...POLICY_SLUGS).map((slug) => ` ${slug}`),
+          fc.constantFrom(...POLICY_SLUGS).map((slug) => `${slug} `),
+          fc.constantFrom(...POLICY_SLUGS).map((slug) => slug.toUpperCase()),
+          fc
+            .constantFrom(...POLICY_SLUGS)
+            .map((slug) => slug.replace("-", "_")),
+        ),
+        (candidate) => {
+          const parsed = policySlugSchema.safeParse(candidate);
+          expect(parsed.success).toBe(allowedSlugs.has(candidate));
+          if (parsed.success) {
+            expect(parsed.data).toBe(candidate);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const whitespaceArb = fc
+      .array(fc.constantFrom(" ", "\t", "\n", "\r", "\u00A0"), {
+        minLength: 0,
+        maxLength: 32,
+      })
+      .map((chars) => chars.join(""));
+
+    fc.assert(
+      fc.property(whitespaceArb, (blank) => {
+        expect(policyBodySchema.safeParse(blank).success).toBe(false);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        whitespaceArb,
+        fc.string({ minLength: 1, maxLength: 200 }).filter((s) => s.trim().length > 0),
+        whitespaceArb,
+        (prefix, core, suffix) => {
+          const body = `${prefix}${core}${suffix}`;
+          const parsed = policyBodySchema.safeParse(body);
+          expect(parsed.success).toBe(true);
+          if (parsed.success) {
+            // Preserve intentional Markdown leading/trailing indentation and newlines verbatim.
+            expect(parsed.data).toBe(body);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 512 }), (excess) => {
+        const oversized = "x".repeat(MAX_POLICY_BODY_LENGTH + excess);
+        expect(policyBodySchema.safeParse(oversized).success).toBe(false);
+      }),
       { numRuns: PROP_RUNS.fast },
     );
   });

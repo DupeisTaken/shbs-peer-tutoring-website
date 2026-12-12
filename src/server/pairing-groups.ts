@@ -14,6 +14,8 @@ import {
   type TransactionDb,
 } from "./transactions";
 import { lockPlannedRoomSchedule } from "./room-bookings";
+import { lockUsernameNamespace } from "./auth/username-namespace";
+import { lockPolicy, requirePolicy } from "./policy-acceptance";
 import { allocateRoom, persistRoomUnit, roomUnitInclude, roomUnitSchedule, notifyRoomShortage } from "./room-allocation";
 
 export const pairingGroupsInput = z.object({
@@ -117,15 +119,61 @@ export async function readPairingGroups(db: DomainDb, tutorId: string) {
   };
 }
 
-/** Share lock order with self-service schedules and management room writers. The
- * fingerprint fences group, roster, period and schedule changes made after preview. */
+/** Share canonical lock order with self-service schedules, policy consent, and management
+ * room writers. The fingerprint fences group, roster, period and schedule changes made after preview. */
 export async function savePairingGroups(
   db: DomainDb,
   tutorId: string,
   input: z.infer<typeof pairingGroupsInput>,
+  actorUserId?: string,
 ) {
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    const policyUserId =
+      actorUserId ??
+      (
+        await tx.user.findUnique({
+          where: { tutorId },
+          select: { id: true },
+        })
+      )?.id ??
+      null;
+    if (policyUserId) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${policyUserId} FOR SHARE`;
+      const account = await tx.user.findUnique({
+        where: { id: policyUserId },
+        select: {
+          role: true,
+          tutorId: true,
+          tutorAccessRevoked: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          schoolDeparture: { select: { reason: true } },
+        },
+      });
+      if (
+        !account ||
+        account.role === "VIEWER" ||
+        account.tutorId !== tutorId ||
+        account.tutorAccessRevoked ||
+        account.suspendedAt ||
+        account.mergedIntoId ||
+        account.recoveryVoidedAt ||
+        account.schoolDeparture?.reason
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "An active tutor account is required.",
+        });
+      }
+    }
+    await lockPolicy(tx, "tutor-policy");
+    if (policyUserId) {
+      await requirePolicy(tx, policyUserId, "tutor-policy");
+    }
+    await lockPlannedRoomSchedule(tx);
     await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${tutorId} FOR UPDATE`;
     const tutor = await tx.tutor.findUnique({
       where: { id: tutorId },
@@ -136,7 +184,6 @@ export async function savePairingGroups(
         code: "FORBIDDEN",
         message: "An active tutor account is required.",
       });
-    await lockPlannedRoomSchedule(tx);
     await tx.$queryRaw`SELECT p.id FROM "Pairing" p JOIN "Term" t ON t.id=p."termId" WHERE p."tutorId"=${tutorId} AND t.active ORDER BY p.id FOR UPDATE OF p`;
     const before = await readPairingGroups(tx, tutorId);
     if (!before.termId || before.snapshot !== input.snapshot)

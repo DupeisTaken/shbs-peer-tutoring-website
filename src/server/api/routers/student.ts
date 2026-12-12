@@ -1,7 +1,14 @@
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { notificationCard } from "~/lib/notification-facts";
 import { accountHistoryIds } from "~/server/account-history";
-import { findAccountPolicy } from "~/server/policy-acceptance";
+import { lockAccountProfile } from "~/server/account-profile-lock";
+import {
+  currentPolicy,
+  findAccountPolicy,
+  lockPolicy,
+  publishedPolicy,
+  requirePolicy,
+} from "~/server/policy-acceptance";
 import { Prisma } from "../../../../generated/prisma";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -12,7 +19,6 @@ import {
 } from "~/server/api/trpc";
 import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { currentPolicy } from "~/server/policy-acceptance";
 import {
   applicablePolicySlugs,
   policyActionTarget,
@@ -198,17 +204,14 @@ export const studentRouter = createTRPCRouter({
                   : [],
               )
               .map(async (slug) => {
-                const documents = await tx.policyDocument.count({
-                  where: { slug, locale: "en" },
-                });
-                if (!documents)
+                const policy = await publishedPolicy(tx, slug);
+                if (!policy)
                   return {
                     slug,
                     documents: [],
                     acceptedAt: null,
                     published: false,
                   };
-                const policy = await currentPolicy(tx, slug);
                 const acceptance = await findAccountPolicy(
                   tx,
                   input.userId,
@@ -297,9 +300,9 @@ export const studentRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, `policy:${input.slug}`);
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR UPDATE`;
+        // Canonical order: username-namespace -> account-profile:<userId> -> User FOR UPDATE -> policy:<slug>.
+        await lockAccountProfile(tx, ctx.session.user.id);
+        await lockPolicy(tx, input.slug);
         const user = await tx.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
         });
@@ -682,6 +685,7 @@ export const studentRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         const actor = await tx.user.findUnique({
           where: { id: ctx.session.user.id },
@@ -691,7 +695,6 @@ export const studentRouter = createTRPCRouter({
             mergedIntoId: true,
             recoveryVoidedAt: true,
             tuteeMember: true,
-            tutorId: true,
             schoolDeparture: { select: { reason: true } },
           },
         });
@@ -704,15 +707,6 @@ export const studentRouter = createTRPCRouter({
           (!actor.tuteeMember && !actor.schoolDeparture?.reason)
         )
           throw new TRPCError({ code: "FORBIDDEN" });
-        if (
-          actor.tutorId &&
-          !actor.schoolDeparture?.reason &&
-          !(await findAccountPolicy(tx, ctx.session.user.id, "tutee-policy"))
-        )
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "Accept the tutee policy before participating.",
-          });
         const owned = await ownedStudentIds(tx, ctx.session.user.id);
         const attendance = await tx.sessionTutee.findFirst({
           where: { sessionId: input.sessionId, tuteeId: { in: owned } },
@@ -728,6 +722,10 @@ export const studentRouter = createTRPCRouter({
           },
         });
         if (!attendance) throw new TRPCError({ code: "FORBIDDEN" });
+        if (!actor.schoolDeparture?.reason) {
+          await lockPolicy(tx, "tutee-policy");
+          await requirePolicy(tx, ctx.session.user.id, "tutee-policy");
+        }
         await lockEntity(
           tx,
           `student-feedback:${attendance.tuteeId}:${input.sessionId}`,
@@ -790,14 +788,6 @@ export const studentRouter = createTRPCRouter({
         await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await assertFeatureEnabled(tx, "DISCIPLINE");
-        const initialOwned = await ownedStudentIds(tx, ctx.session.user.id);
-        const initialCard = await tx.disciplinaryCard.findUnique({
-          where: { id: input.cardId },
-          select: { id: true, tuteeId: true },
-        });
-        if (!initialCard || !initialOwned.includes(initialCard.tuteeId))
-          throw new TRPCError({ code: "FORBIDDEN" });
-        await lockEntity(tx, `tutee:${initialCard.tuteeId}`);
         const actor = await tx.user.findUnique({
           where: { id: ctx.session.user.id },
           select: {
@@ -806,7 +796,6 @@ export const studentRouter = createTRPCRouter({
             mergedIntoId: true,
             recoveryVoidedAt: true,
             tuteeMember: true,
-            tutorId: true,
             schoolDeparture: { select: { reason: true } },
           },
         });
@@ -819,15 +808,18 @@ export const studentRouter = createTRPCRouter({
           (!actor.tuteeMember && !actor.schoolDeparture?.reason)
         )
           throw new TRPCError({ code: "FORBIDDEN" });
-        if (
-          actor.tutorId &&
-          !actor.schoolDeparture?.reason &&
-          !(await findAccountPolicy(tx, ctx.session.user.id, "tutee-policy"))
-        )
-          throw new TRPCError({
-            code: "PRECONDITION_FAILED",
-            message: "Accept the tutee policy before participating.",
-          });
+        const initialOwned = await ownedStudentIds(tx, ctx.session.user.id);
+        const initialCard = await tx.disciplinaryCard.findUnique({
+          where: { id: input.cardId },
+          select: { id: true, tuteeId: true },
+        });
+        if (!initialCard || !initialOwned.includes(initialCard.tuteeId))
+          throw new TRPCError({ code: "FORBIDDEN" });
+        if (!actor.schoolDeparture?.reason) {
+          await lockPolicy(tx, "tutee-policy");
+          await requirePolicy(tx, ctx.session.user.id, "tutee-policy");
+        }
+        await lockEntity(tx, `tutee:${initialCard.tuteeId}`);
         const owned = await ownedStudentIds(tx, ctx.session.user.id);
         const card = await tx.disciplinaryCard.findUnique({
           where: { id: input.cardId },

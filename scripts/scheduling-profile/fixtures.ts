@@ -123,8 +123,16 @@ export async function seedFixture(db: PrismaClient, anchor: Date) {
     { date: addDays(monday, 5), isSchoolDay: true, timetableWeekday: 3, note: "Synthetic Saturday makeup" },
     { date: addDays(monday, 10), isSchoolDay: false, note: "Synthetic closure" },
   ] });
-  await db.policyDocument.create({ data: { slug: "tutor-policy", locale: "en", title: "Synthetic policy", body: "Synthetic profiling policy", version: "1" } });
-  const policy = await currentPolicy(db, "tutor-policy");
+  await db.policyDocument.createMany({
+    data: [
+      { slug: "tutor-policy", locale: "en", title: "Synthetic policy", body: "Synthetic profiling policy", version: "1" },
+      { slug: "tutee-policy", locale: "en", title: "Synthetic tutee policy", body: "Synthetic profiling tutee policy", version: "1" },
+    ],
+  });
+  const [policy, tuteePolicy] = await Promise.all([
+    currentPolicy(db, "tutor-policy"),
+    currentPolicy(db, "tutee-policy"),
+  ]);
   const pairs: { id: string; tutorId: string; tutorUserId: string; tuteeIds: string[]; studentUserIds: string[]; roomId: string; dayOfWeek: number }[] = [];
   for (let index = 0; index < 100; index++) {
     const ownerIndex = index === 1 ? 0 : index;
@@ -142,7 +150,18 @@ export async function seedFixture(db: PrismaClient, anchor: Date) {
           ...(index === 3 ? {} : { studentId: tuteeIds[person] }), emailVerifiedAt: anchor } });
         await db.studentProfileOwnership.create({ data: { userId, tuteeId: tuteeIds[person]! } });
       }
-      await db.policyAcceptance.create({ data: { userId: tutorUserId, slug: "tutor-policy", revision: policy.revision, snapshot: policy.documents, signature: `Synthetic tutor ${index}` } });
+      await db.policyAcceptance.createMany({
+        data: [
+          { userId: tutorUserId, slug: "tutor-policy", revision: policy.revision, snapshot: policy.documents, signature: `Synthetic tutor ${index}` },
+          ...studentUserIds.map((userId, person) => ({
+            userId,
+            slug: "tutee-policy",
+            revision: tuteePolicy.revision,
+            snapshot: tuteePolicy.documents,
+            signature: `Synthetic learner ${index}-${person}`,
+          })),
+        ],
+      });
       // Approval provenance is domain evidence: both revisions receive the same
       // synthetic instant instead of unrelated database insertion times.
       await db.tutorQualification.create({ data: { tutorId, subjectId, status: "APPROVED", approvedById: adminId, createdAt: anchor, grants: { create: { subjectId, grantedAt: anchor } } } });

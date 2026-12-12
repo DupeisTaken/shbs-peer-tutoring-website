@@ -111,24 +111,52 @@ beforeEach(async () => {
       },
     },
   });
-  await db.policyDocument.create({
-    data: {
-      slug: "tutor-policy",
-      locale: "en",
-      title: "Synthetic",
-      body: "Synthetic policy",
-      version: "1",
-    },
+  await db.policyDocument.createMany({
+    data: [
+      {
+        slug: "tutor-policy",
+        locale: "en",
+        title: "Synthetic",
+        body: "Synthetic policy",
+        version: "1",
+      },
+      {
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Synthetic Tutee",
+        body: "Synthetic tutee policy",
+        version: "1",
+      },
+    ],
   });
-  const policy = await currentPolicy(db, "tutor-policy");
-  await db.policyAcceptance.create({
-    data: {
-      userId: "bridge-tutor",
-      slug: "tutor-policy",
-      revision: policy.revision,
-      snapshot: policy.documents,
-      signature: "Synthetic Tutor",
-    },
+  const [policy, tuteePolicy] = await Promise.all([
+    currentPolicy(db, "tutor-policy"),
+    currentPolicy(db, "tutee-policy"),
+  ]);
+  await db.policyAcceptance.createMany({
+    data: [
+      {
+        userId: "bridge-tutor",
+        slug: "tutor-policy",
+        revision: policy.revision,
+        snapshot: policy.documents,
+        signature: "Synthetic Tutor",
+      },
+      {
+        userId: "bridge-one-user",
+        slug: "tutee-policy",
+        revision: tuteePolicy.revision,
+        snapshot: tuteePolicy.documents,
+        signature: "Bridge One",
+      },
+      {
+        userId: "bridge-two-user",
+        slug: "tutee-policy",
+        revision: tuteePolicy.revision,
+        snapshot: tuteePolicy.documents,
+        signature: "Bridge Two",
+      },
+    ],
   });
   await ensureSessionPlanningWindow(db);
   // Simulate one separately moved commitment: the recurring roster still contains both.

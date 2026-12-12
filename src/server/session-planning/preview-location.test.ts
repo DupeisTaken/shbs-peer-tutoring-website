@@ -42,6 +42,7 @@ vi.mock("~/server/participant-source-restrictions", () => ({
 }));
 vi.mock("~/server/policy-acceptance", () => ({
   findAccountPolicy: vi.fn(),
+  lockPolicy: vi.fn().mockResolvedValue(undefined),
   requirePolicy: mocks.requirePolicy,
 }));
 vi.mock("~/server/participant-execution", () => ({

@@ -33,6 +33,11 @@ import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import type { PolicySlug } from "~/lib/policy-evidence";
+
+function isPolicySlug(slug: string): slug is PolicySlug {
+  return slug === "tutee-policy" || slug === "tutor-policy";
+}
 
 type PolicyDoc = {
   id: string;
@@ -62,34 +67,47 @@ function PolicyVersionEditor({
   slug,
   locale,
   doc,
+  initialDoc,
   readOnly,
   onSaved,
+  onReload,
   onBusyChange,
 }: {
   slug: string;
   locale: string;
   doc: PolicyDoc | undefined;
+  initialDoc?: PolicyDoc | undefined;
   readOnly: boolean;
   onSaved: () => Promise<unknown>;
+  onReload: () => Promise<PolicyDoc[]>;
   onBusyChange: (locale: string, pending: boolean) => void;
 }) {
   const programFormat = useFormatter();
   const t = useTranslations();
-  const [title, setTitle] = useState(doc?.title ?? "");
-  const [version, setVersion] = useState(doc?.version ?? "");
-  const [body, setBody] = useState(doc?.body ?? "");
-  // The original baseline belongs to this locale. Unrelated refetches cannot
-  // change what its unsaved draft is compared against.
+  const editableSlug = isPolicySlug(slug) ? slug : null;
+  const effectiveReadOnly = readOnly || !editableSlug;
+  const seedDoc = initialDoc ?? doc;
+  const [title, setTitle] = useState(seedDoc?.title ?? "");
+  const [version, setVersion] = useState(seedDoc?.version ?? "");
+  const [body, setBody] = useState(seedDoc?.body ?? "");
+  // The original baseline and expected version belong to this locale. Unrelated
+  // refetches cannot silently overwrite what this draft is saved against.
   const [baseline, setBaseline] = useState(() => ({
-    title: doc?.title ?? "",
-    version: doc?.version ?? "",
-    body: doc?.body ?? "",
+    title: seedDoc?.title ?? "",
+    version: seedDoc?.version ?? "",
+    body: seedDoc?.body ?? "",
   }));
+  const [expectedUpdatedAt, setExpectedUpdatedAt] = useState<Date | null>(() =>
+    seedDoc ? new Date(seedDoc.updatedAt) : null,
+  );
   const fieldId = useId();
   const admitted = useRef(false);
   const refreshInFlight = useRef(false);
+  const reloadInFlight = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
   const identity = api.account.me.useQuery();
   const refreshSaved = async () => {
     if (refreshInFlight.current) return;
@@ -109,7 +127,7 @@ function PolicyVersionEditor({
     }
   };
   const upsert = api.admin.upsertPolicy.useMutation({
-    onSuccess: async (_result, input) => {
+    onSuccess: async (result, input) => {
       const saved = {
         title: input.title,
         version: input.version ?? "",
@@ -119,27 +137,64 @@ function PolicyVersionEditor({
       setVersion(saved.version);
       setBody(saved.body);
       setBaseline(saved);
+      if (result?.updatedAt) {
+        setExpectedUpdatedAt(new Date(result.updatedAt));
+      }
+      setReloadError(null);
       await refreshSaved();
     },
     onError: () => {
       admitted.current = false;
     },
   });
-  const pending = upsert.isPending || refreshing;
+  const pending = upsert.isPending || refreshing || reloading;
   useEffect(() => {
-    onBusyChange(locale, pending);
+    onBusyChange(locale, pending || refreshFailed);
     return () => onBusyChange(locale, false);
-  }, [locale, pending, onBusyChange]);
+  }, [locale, pending, refreshFailed, onBusyChange]);
+
+  const reloadCurrent = async () => {
+    if (pending || admitted.current || reloadInFlight.current) return;
+    reloadInFlight.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      const latestDocs = await onReload();
+      const latest = latestDocs.find(
+        (entry) => entry.slug === slug && entry.locale === locale,
+      );
+      const next = {
+        title: latest?.title ?? "",
+        version: latest?.version ?? "",
+        body: latest?.body ?? "",
+      };
+      setTitle(next.title);
+      setVersion(next.version);
+      setBody(next.body);
+      setBaseline(next);
+      setExpectedUpdatedAt(latest ? new Date(latest.updatedAt) : null);
+      upsert.reset();
+    } catch (error) {
+      setReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reloadInFlight.current = false;
+      setReloading(false);
+    }
+  };
 
   const dirty =
     title !== baseline.title ||
     version !== baseline.version ||
     body !== baseline.body;
+  const saveConflict =
+    upsert.error?.data?.code === "CONFLICT" && !upsert.error.data.approvalId;
 
   return (
     <div className="space-y-3">
       <fieldset
-        disabled={readOnly || pending || refreshFailed}
+        disabled={effectiveReadOnly || pending || refreshFailed}
         aria-busy={pending}
         className="min-w-0 space-y-3"
       >
@@ -155,7 +210,7 @@ function PolicyVersionEditor({
               id={`${fieldId}-title`}
               className="input w-full text-lg font-semibold"
               value={title}
-              readOnly={readOnly}
+              readOnly={effectiveReadOnly}
               onChange={(e) => setTitle(e.target.value)}
               placeholder={t("admin.policies.editor.titlePlaceholder")}
             />
@@ -168,7 +223,7 @@ function PolicyVersionEditor({
               id={`${fieldId}-version`}
               className="input field-auto-bounded [--field-min-width:10rem]"
               value={version}
-              readOnly={readOnly}
+              readOnly={effectiveReadOnly}
               onChange={(e) => setVersion(e.target.value)}
               placeholder={t("admin.policies.editor.versionPlaceholder")}
             />
@@ -204,12 +259,12 @@ function PolicyVersionEditor({
             className="textarea w-full font-mono text-xs"
             rows={18}
             value={body}
-            readOnly={readOnly}
+            readOnly={effectiveReadOnly}
             onChange={(e) => setBody(e.target.value)}
             placeholder={t("admin.policies.editor.bodyPlaceholder")}
           />
         </label>
-        {!readOnly && (
+        {!effectiveReadOnly && (
           <FormActions>
             <button
               className="btn-primary btn-sm"
@@ -223,7 +278,8 @@ function PolicyVersionEditor({
               onClick={() => {
                 if (
                   admitted.current ||
-                  readOnly ||
+                  effectiveReadOnly ||
+                  !editableSlug ||
                   !dirty ||
                   !title.trim() ||
                   !body.trim()
@@ -231,11 +287,12 @@ function PolicyVersionEditor({
                   return;
                 admitted.current = true;
                 upsert.mutate({
-                  slug,
+                  slug: editableSlug,
                   locale,
                   title: title.trim(),
                   version: version.trim() || null,
                   body,
+                  expectedUpdatedAt,
                 });
               }}
             >
@@ -260,14 +317,34 @@ function PolicyVersionEditor({
                 {t("approvals.queuedBody")}
               </InlineNotice>
             )}
-            {upsert.error && !upsert.error.data?.approvalId && (
-              <span className="text-sm text-red-600">
-                {upsert.error.message}
-              </span>
-            )}
+            {upsert.error &&
+              !upsert.error.data?.approvalId &&
+              !saveConflict && (
+                <span role="alert" className="text-sm text-red-600">
+                  {upsert.error.message}
+                </span>
+              )}
           </FormActions>
         )}
       </fieldset>
+      {!effectiveReadOnly && saveConflict && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button disabled={pending} onClick={() => void reloadCurrent()}>
+              {t("academics.reload")}
+            </Button>
+          }
+        >
+          {t("errorRecovery.conflict")}
+        </InlineNotice>
+      )}
+      {!effectiveReadOnly && reloadError && (
+        <p role="alert" className="text-sm text-red-600">
+          {reloadError}
+        </p>
+      )}
       {refreshFailed && (
         <InlineNotice
           tone="warning"
@@ -386,6 +463,7 @@ function PolicyCard({
   languages,
   readOnly,
   onSaved,
+  onReload,
   archivesReady,
   rememberedLocale,
   onRememberLocale,
@@ -396,14 +474,26 @@ function PolicyCard({
   languages: LangInfo[];
   readOnly: boolean;
   onSaved: () => Promise<unknown>;
+  onReload: () => Promise<PolicyDoc[]>;
   archivesReady: boolean;
   rememberedLocale?: string;
   onRememberLocale: (locale: string) => void;
 }) {
   const t = useTranslations();
+  const editableSlug = isPolicySlug(slug) ? slug : null;
   const review = useActionReview();
   const [deleteRefreshFailed, setDeleteRefreshFailed] = useState(false);
   const [deleteRefreshing, setDeleteRefreshing] = useState(false);
+  const [deleteReloading, setDeleteReloading] = useState(false);
+  const [deleteReloadError, setDeleteReloadError] = useState<string | null>(
+    null,
+  );
+  const [deleteConflictLocale, setDeleteConflictLocale] = useState<
+    string | null
+  >(null);
+  const [syncedDocs, setSyncedDocs] = useState<
+    Record<string, { revision: number; doc: PolicyDoc | undefined }>
+  >({});
   const refreshDeleted = async () => {
     setDeleteRefreshing(true);
     try {
@@ -417,6 +507,64 @@ function PolicyCard({
     }
   };
   const del = api.admin.deletePolicyLocale.useMutation();
+  const currentDocFor = (locale: string): PolicyDoc | undefined => {
+    const fromQuery = byLocale.get(locale);
+    const synced = syncedDocs[locale];
+    if (!synced) return fromQuery;
+    if (!synced.doc) return fromQuery;
+    if (!fromQuery) return synced.doc;
+    return new Date(fromQuery.updatedAt).getTime() >=
+      new Date(synced.doc.updatedAt).getTime()
+      ? fromQuery
+      : synced.doc;
+  };
+  const clearSyncedLocale = (locale: string) => {
+    setSyncedDocs((previous) => {
+      if (!Object.hasOwn(previous, locale)) return previous;
+      const next = { ...previous };
+      delete next[locale];
+      return next;
+    });
+  };
+  const reloadAfterDeleteConflict = async () => {
+    if (deleteReloading || deleteRefreshing || del.isPending) return;
+    const targetLocale = deleteConflictLocale ?? effectiveActive;
+    setDeleteReloading(true);
+    setDeleteReloadError(null);
+    try {
+      const latestDocs = await onReload();
+      const latest = latestDocs.find(
+        (entry) => entry.slug === slug && entry.locale === targetLocale,
+      );
+      if (latest) {
+        // Remount only the conflicted locale editor with the freshly fetched snapshot
+        // so sibling locale drafts stay untouched while stale expectedUpdatedAt clears.
+        setSyncedDocs((previous) => ({
+          ...previous,
+          [targetLocale]: {
+            revision: (previous[targetLocale]?.revision ?? 0) + 1,
+            doc: latest,
+          },
+        }));
+      } else {
+        clearSyncedLocale(targetLocale);
+        setVisited((previous) =>
+          previous.filter((entry) => entry !== targetLocale),
+        );
+        setActive((current) =>
+          current === targetLocale ? DEFAULT_LOCALE : current,
+        );
+      }
+      setDeleteConflictLocale(null);
+      del.reset();
+    } catch (error) {
+      setDeleteReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      setDeleteReloading(false);
+    }
+  };
 
   const codes = languages.map((l) => l.code);
   const labelFor = (code: string) =>
@@ -473,6 +621,11 @@ function PolicyCard({
     });
   }, []);
   const changeLocale = (locale: string) => {
+    if (locale !== active && deleteConflictLocale !== null) {
+      setDeleteConflictLocale(null);
+      setDeleteReloadError(null);
+      del.reset();
+    }
     setVisited((previous) => [...new Set([...previous, active, locale])]);
     setActive(locale);
     // A newly added language owns an unsaved form; do not reopen it on return.
@@ -488,7 +641,12 @@ function PolicyCard({
         ? t("admin.policies.tutorTitle")
         : slug);
 
-  const isDraft = !byLocale.has(active);
+  const effectiveActive = available.includes(active) ? active : DEFAULT_LOCALE;
+  const isDraft = !byLocale.has(effectiveActive);
+  const deleteConflict =
+    deleteConflictLocale === effectiveActive &&
+    del.error?.data?.code === "CONFLICT" &&
+    !del.error.data.approvalId;
 
   return (
     <section className="card space-y-3 p-5">
@@ -498,7 +656,7 @@ function PolicyCard({
           <label className="flex items-center gap-2 text-sm">
             <span className="muted">{t("admin.policies.languageLabel")}</span>
             <select
-              value={active}
+              value={effectiveActive}
               onChange={(e) => changeLocale(e.target.value)}
               className="select field-auto min-w-32"
             >
@@ -537,34 +695,44 @@ function PolicyCard({
       {/* Keep opened locale owners mounted, including mutation callbacks. Hidden
           drafts remain independent; an explicit discard/removal releases them. */}
       {available
-        .filter((locale) => locale === active || visited.includes(locale))
-        .map((locale) => (
-          <div key={locale} hidden={locale !== active}>
-            <PolicyVersionEditor
-              slug={slug}
-              locale={locale}
-              doc={byLocale.get(locale)}
-              readOnly={
-                readOnly ||
-                deleteRefreshFailed ||
-                deleteRefreshing ||
-                del.isPending
-              }
-              onSaved={onSaved}
-              onBusyChange={onBusyChange}
-            />
-          </div>
-        ))}
-      {!readOnly && active !== DEFAULT_LOCALE && (
+        .filter(
+          (locale) => locale === effectiveActive || visited.includes(locale),
+        )
+        .map((locale) => {
+          const synced = syncedDocs[locale];
+          const displayDoc = currentDocFor(locale);
+          return (
+            <div key={locale} hidden={locale !== effectiveActive}>
+              <PolicyVersionEditor
+                key={`${locale}:${synced?.revision ?? 0}`}
+                slug={slug}
+                locale={locale}
+                doc={displayDoc}
+                initialDoc={synced ? synced.doc : displayDoc}
+                readOnly={
+                  readOnly ||
+                  deleteRefreshFailed ||
+                  deleteRefreshing ||
+                  deleteReloading ||
+                  del.isPending
+                }
+                onSaved={onSaved}
+                onReload={onReload}
+                onBusyChange={onBusyChange}
+              />
+            </div>
+          );
+        })}
+      {!readOnly && editableSlug && effectiveActive !== DEFAULT_LOCALE && (
         <div>
           {isDraft ? (
             <button
               className="link text-xs"
-              disabled={busyLocales.has(active)}
+              disabled={busyLocales.has(effectiveActive)}
               onClick={() => {
-                setDrafts((d) => d.filter((x) => x !== active));
+                setDrafts((d) => d.filter((x) => x !== effectiveActive));
                 setVisited((previous) =>
-                  previous.filter((locale) => locale !== active),
+                  previous.filter((locale) => locale !== effectiveActive),
                 );
                 setActive(DEFAULT_LOCALE);
               }}
@@ -577,39 +745,63 @@ function PolicyCard({
               disabled={
                 del.isPending ||
                 review.busy ||
-                review.blocked(`${slug}:${active}`) ||
+                review.blocked(`${slug}:${effectiveActive}`) ||
                 deleteRefreshing ||
                 deleteRefreshFailed ||
-                busyLocales.has(active)
+                deleteReloading ||
+                busyLocales.has(effectiveActive)
               }
               onClick={() => {
-                const locale = active;
+                const locale = effectiveActive;
+                const targetDoc = currentDocFor(locale);
                 if (
+                  !targetDoc ||
                   busyLocales.has(locale) ||
                   del.isPending ||
                   review.busy ||
                   review.blocked(`${slug}:${locale}`) ||
                   deleteRefreshing ||
-                  deleteRefreshFailed
+                  deleteRefreshFailed ||
+                  deleteReloading
                 )
                   return;
+                const capturedUpdatedAt = new Date(targetDoc.updatedAt);
                 review.open({
                   key: `${slug}:${locale}`,
                   title: t("admin.policies.confirmRemoveLanguage", {
-                    lang: labelFor(active),
+                    lang: labelFor(locale),
                   }),
                   description: t("admin.policies.confirmRemoveLanguage", {
-                    lang: labelFor(active),
+                    lang: labelFor(locale),
                   }),
                   confirmLabel: t("common.delete"),
                   confirmVariant: "danger",
                   commit: async () => {
-                    const result = await del.mutateAsync({ slug, locale });
-                    setVisited((previous) =>
-                      previous.filter((entry) => entry !== locale),
-                    );
-                    setActive(DEFAULT_LOCALE);
-                    return result;
+                    try {
+                      const result = await del.mutateAsync({
+                        slug: editableSlug,
+                        locale,
+                        expectedUpdatedAt: capturedUpdatedAt,
+                      });
+                      clearSyncedLocale(locale);
+                      setDeleteConflictLocale(null);
+                      setDeleteReloadError(null);
+                      setVisited((previous) =>
+                        previous.filter((entry) => entry !== locale),
+                      );
+                      setActive(DEFAULT_LOCALE);
+                      return result;
+                    } catch (error) {
+                      const data = (
+                        error as {
+                          data?: { code?: string; approvalId?: string };
+                        } | null
+                      )?.data;
+                      if (data?.code === "CONFLICT" && !data.approvalId) {
+                        setDeleteConflictLocale(locale);
+                      }
+                      throw error;
+                    }
                   },
                   refresh: refreshDeleted,
                   approvalId: queuedApprovalId,
@@ -623,7 +815,30 @@ function PolicyCard({
         </div>
       )}
       {archivesReady && (
-        <VersionHistory archives={archivesByLocale.get(active) ?? []} />
+        <VersionHistory
+          archives={archivesByLocale.get(effectiveActive) ?? []}
+        />
+      )}
+      {deleteConflict && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              disabled={deleteReloading || deleteRefreshing || del.isPending}
+              onClick={() => void reloadAfterDeleteConflict()}
+            >
+              {t("admin.policies.editor.retryRefresh")}
+            </Button>
+          }
+        >
+          {t("errorRecovery.conflict")}
+        </InlineNotice>
+      )}
+      {deleteReloadError && (
+        <p role="alert" className="text-sm text-red-600">
+          {deleteReloadError}
+        </p>
       )}
       {deleteRefreshFailed && (
         <InlineNotice
@@ -755,6 +970,13 @@ export default function PoliciesPage() {
         setRecovery((current) => ({ ...current, pending: false }));
       }
     }
+  };
+  const reloadPolicies = async (): Promise<PolicyDoc[]> => {
+    const latest = await utils.admin.policies.fetch(undefined, {
+      staleTime: 0,
+    });
+    void utils.admin.policyArchives.invalidate();
+    return latest;
   };
   const accessState = (query: {
     error: unknown;
@@ -1001,6 +1223,7 @@ export default function PoliciesPage() {
           languages={languages.data ?? []}
           readOnly={readOnly || recovery.orphaned}
           onSaved={invalidate}
+          onReload={reloadPolicies}
           archivesReady={archives.data !== undefined && !archiveDenied}
           rememberedLocale={rememberedLocales[slug]}
           onRememberLocale={(locale) =>

@@ -191,7 +191,12 @@ export const studentWorkflowRouter = createTRPCRouter({
     .input(z.object({ tuteeEntry: z.boolean().default(false) }).optional())
     .query(({ ctx, input }) =>
       ctx.session?.user
-        ? studentPolicyStatus(ctx.db, ctx.session.user.id, input?.tuteeEntry)
+        ? studentPolicyStatus(
+            ctx.db,
+            ctx.session.user.id,
+            input?.tuteeEntry,
+            ctx.session.historyAccessRevision ?? 0,
+          )
         : null,
     ),
   acceptPolicy: protectedProcedure

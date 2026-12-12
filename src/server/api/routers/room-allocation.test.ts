@@ -7,6 +7,7 @@ import { afterAll, beforeEach, expect, it, vi } from "vitest";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { db } from "~/server/db";
 import { databaseScope } from "~/server/db-scope";
 import { ApprovalQueued } from "~/server/approvals";
@@ -213,6 +214,25 @@ async function resetFixture(statementTimeoutMs = 6_000) {
             role,
             tutorId: role === "TUTOR" ? tutorId : null,
           })),
+        });
+        await tx.policyDocument.create({
+          data: {
+            slug: "tutor-policy",
+            locale: "en",
+            title: "Allocation tutor policy",
+            body: "Allocation tutor policy body",
+            version: "1",
+          },
+        });
+        const tutorPolicy = await currentPolicy(tx, "tutor-policy");
+        await tx.policyAcceptance.create({
+          data: {
+            userId: "allocation-TUTOR",
+            slug: "tutor-policy",
+            revision: tutorPolicy.revision,
+            snapshot: tutorPolicy.documents,
+            signature: "Allocation TUTOR",
+          },
         });
         await tx.subject.create({ data: { id: subjectId, name: subject } });
         await tx.tutorQualification.createMany({

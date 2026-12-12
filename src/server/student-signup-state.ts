@@ -34,7 +34,7 @@ import {
 import { fullPersonName } from "~/lib/person-name";
 import { normalizeGrade } from "~/lib/academics";
 import { requireSchoolParticipation } from "./school-departure";
-import { requirePolicy } from "./policy-acceptance";
+import { lockPolicy, requirePolicy } from "./policy-acceptance";
 import { recordDomainAudit } from "./audit/evidence";
 import { staleConflict } from "./concurrency";
 import { lockCatalogue } from "./qualifications";
@@ -68,23 +68,34 @@ export async function lockedOwnedSignup(
   id: string,
   management = false,
 ) {
+  // Canonical order: program:period -> username-namespace -> account-profile + User FOR UPDATE
+  // -> actor guards (before touching studentSurvey, avoiding survey-ID existence leakage)
+  // -> policy:tutee-policy (when !management) -> course-catalogue -> student-survey.
   await lockEntity(tx, "program:period");
-  await lockUsernameNamespace(tx);
-  // Assignment takes the catalogue before the source row; edits must share that order.
+  await lockAccountProfile(tx, userId);
+  const user = await tx.user.findUniqueOrThrow({
+    where: { id: userId },
+    include: { schoolDeparture: { select: { reason: true } } },
+  });
+  if (
+    user.suspendedAt ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt ||
+    user.schoolDeparture?.reason ||
+    (management
+      ? !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role)
+      : user.role === "VIEWER" || !user.tuteeMember)
+  )
+    throw new TRPCError({ code: "FORBIDDEN" });
+  if (!management) await lockPolicy(tx, "tutee-policy");
   await lockCatalogue(tx);
   const initial = await tx.studentSurvey.findUnique({ where: { id } });
   if (!initial) throw new TRPCError({ code: "NOT_FOUND" });
   await lockStudentRequestReview(tx, initial);
-  await lockAccountProfile(tx, userId);
-  const user = await tx.user.findUniqueOrThrow({ where: { id: userId } });
   const row = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
   if (
-    user.suspendedAt ||
-    user.mergedIntoId ||
-    (management
-      ? !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role)
-      : !row.tuteeId ||
-        !(await ownedStudentIds(tx, userId)).includes(row.tuteeId))
+    !management &&
+    (!row.tuteeId || !(await ownedStudentIds(tx, userId)).includes(row.tuteeId))
   )
     throw new TRPCError({ code: "FORBIDDEN" });
   return { row, user };
@@ -377,7 +388,26 @@ export async function editStudentSignupAnswers(
   if (management && !management.recoveryActionId)
     requireSignupActionConsumer(consumeManagementAction);
   return inTransaction(db, async (tx) => {
-    const { withAutomaticRecoveryCheckpoint } = await import("~/server/recovery/checkpoint");
+    const {
+      withAutomaticRecoveryCheckpoint,
+      resolveCheckpointProfileLockIds,
+      lockCheckpointActorAndProfiles,
+    } = await import("~/server/recovery/checkpoint");
+    if (!management) {
+      // Pre-lock through Tier 5 (policy:tutee-policy) before checkpoint capture acquires
+      // Tier 6-8 locks (catalogue, session-planning, student-survey, signup-fields).
+      await lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
+      const targetOwnerIds = await resolveCheckpointProfileLockIds(
+        tx,
+        "STUDENT_WORKFLOW",
+        input.id,
+        undefined,
+        userId,
+      );
+      await lockCheckpointActorAndProfiles(tx, userId, targetOwnerIds);
+      await lockPolicy(tx, "tutee-policy");
+    }
     return withAutomaticRecoveryCheckpoint(tx, { adapter: "STUDENT_WORKFLOW", sourceId: input.id }, { id: userId }, async () => {
     const { row, user } = await lockedOwnedSignup(
       tx,
@@ -614,7 +644,7 @@ export async function editStudentSignupAnswers(
       },
     });
     return { ok: true, version };
-    });
+    }, !management ? { prelockedProfiles: true } : undefined);
   });
 }
 

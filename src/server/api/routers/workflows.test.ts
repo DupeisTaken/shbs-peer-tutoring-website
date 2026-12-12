@@ -797,12 +797,16 @@ it("prompts for both participant capabilities and rejects cross-policy tickets e
 });
 
 it("unchanged publication and pending policy proposals do not invalidate accepted revisions", async () => {
-  await caller().admin.upsertPolicy({
+  const existingPolicy = await db.policyDocument.findUniqueOrThrow({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+  });
+  const savedPolicy = await caller().admin.upsertPolicy({
     slug: "tutor-policy",
     locale: "en",
     title: "Test policy",
     body: "Test consent",
     version: "1",
+    expectedUpdatedAt: existingPolicy.updatedAt,
   });
   expect(await studentPolicyStatus(db, "review-user")).toBeNull();
   await db.user.update({
@@ -816,6 +820,7 @@ it("unchanged publication and pending policy proposals do not invalidate accepte
       title: "Draft title",
       body: "Unpublished proposed text",
       version: "2",
+      expectedUpdatedAt: savedPolicy.updatedAt,
     }),
   ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   expect(await db.approvalRequest.count({ where: { state: "PENDING" } })).toBe(
@@ -832,6 +837,7 @@ it("unchanged publication and pending policy proposals do not invalidate accepte
       title: "Forbidden draft",
       body: "Forbidden unpublished policy",
       version: "3",
+      expectedUpdatedAt: savedPolicy.updatedAt,
     }),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
   expect(await db.approvalRequest.count()).toBe(1);
@@ -1736,6 +1742,16 @@ it("records one combined attendance submission after unchanged-clock pause resto
       id: "restoration-learner", email: "restoration-learner@example.test", role: "STUDENT",
       studentId: "review-tutee", tuteeMember: true, emailVerifiedAt: new Date(),
     } });
+    const tuteePolicy = await currentPolicy(db, "tutee-policy");
+    await db.policyAcceptance.create({
+      data: {
+        userId: "restoration-learner",
+        slug: "tutee-policy",
+        revision: tuteePolicy.revision,
+        snapshot: tuteePolicy.documents,
+        signature: "Restoration Learner",
+      },
+    });
     await ensureSessionPlanningWindow(db, new Date());
     const original = await db.sessionPlanCohort.findFirstOrThrow({ where: { plan: { tutorId: "review-tutor" }, date: "2026-11-02" } });
     const policy = await db.programCalendarDay.create({ data: {
@@ -1857,6 +1873,16 @@ it.each(["EXPLICIT", "TIMEOUT", null])("requires exact affirmative dated evidenc
   await db.sessionPlanParticipant.create({ data: { planId: plan.id, tuteeId: "review-tutee", cohortId: cohort.id, scheduleOverride: true } });
   const request = await db.sessionPlanningRequest.create({ data: { planId: plan.id, cohortId: cohort.id, kind: "RESCHEDULE", scope: "ONE", participantIds: ["review-tutee"], status: "ACCEPTED" } });
   const owner = await db.user.create({ data: { id: "synthetic-paused-tutee", email: "paused-tutee@example.test", role: "STUDENT", tuteeMember: true, studentId: "review-tutee", emailVerifiedAt: new Date() } });
+  const pausedTuteePolicy = await currentPolicy(db, "tutee-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: owner.id,
+      slug: "tutee-policy",
+      revision: pausedTuteePolicy.revision,
+      snapshot: pausedTuteePolicy.documents,
+      signature: "Synthetic Paused Tutee",
+    },
+  });
   const offer = await db.sessionPlanningOffer.create({ data: {
     requestId: request.id, sequence: 1, authorKey: "tutor:review-tutor", ...clocks, cutoffAt: clocks.startsAt,
     responses: { create: [
@@ -2735,6 +2761,16 @@ async function studentAccount(
       passwordHash: hashPasswordForTest(password),
     },
   });
+  const policy = await currentPolicy(db, "tutee-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: id,
+      slug: "tutee-policy",
+      revision: policy.revision,
+      snapshot: policy.documents,
+      signature: id,
+    },
+  });
   return caller("STUDENT", id);
 }
 it("students see only their own attendance and cannot edit management records", async () => {
@@ -2750,12 +2786,16 @@ it("students see only their own attendance and cannot edit management records", 
 });
 it("policy updates require renewed consent while preserving the accepted snapshot", async () => {
   const before = await tutor().student.policy({ slug: "tutor-policy" });
+  const existingPolicy = await db.policyDocument.findUniqueOrThrow({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+  });
   await caller().admin.upsertPolicy({
     slug: "tutor-policy",
     locale: "en",
     title: "Changed",
     body: "New policy",
     version: "2",
+    expectedUpdatedAt: existingPolicy.updatedAt,
   });
   expect(
     (await tutor().student.policy({ slug: "tutor-policy" })).accepted,
@@ -3137,6 +3177,7 @@ it("meeting excuses close 45 minutes before the meeting", async () => {
 });
 async function interviewFixture() {
   const panel = [];
+  const panelPolicy = await currentPolicy(db, "tutor-policy");
   for (let i = 0; i < 3; i++) {
     const person = await db.tutor.create({
       data: { englishName: `Panel ${i}`, status: "ACTIVE" },
@@ -3149,6 +3190,15 @@ async function interviewFixture() {
         emailVerifiedAt: new Date(),
         role: i === 0 ? "ADMIN" : "TUTOR",
         tutorId: person.id,
+      },
+    });
+    await db.policyAcceptance.create({
+      data: {
+        userId: `panel-user-${i}`,
+        slug: "tutor-policy",
+        revision: panelPolicy.revision,
+        snapshot: panelPolicy.documents,
+        signature: `Panel ${i}`,
       },
     });
   }
@@ -5043,6 +5093,16 @@ it("the selected Admin chair can break a tie while a Head panelist cannot take o
       emailVerifiedAt: new Date(),
       role: "TUTOR",
       tutorId: fourth.id,
+    },
+  });
+  const fourthPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: "panel-user-3",
+      slug: "tutor-policy",
+      revision: fourthPolicy.revision,
+      snapshot: fourthPolicy.documents,
+      signature: "Fourth",
     },
   });
   let current = await db.tutorApplication.findUniqueOrThrow({

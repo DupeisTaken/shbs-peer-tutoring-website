@@ -9,6 +9,7 @@ import {
 } from "~/server/api/trpc";
 import { inTransaction, lockEntity } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 import { lockCatalogue, eligibleSubjectIds } from "~/server/qualifications";
 import {
   qualificationOptions,
@@ -90,7 +91,7 @@ export const qualificationApplicationRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         const tutorId = ctx.session.tutorId;
         // Canonical lock order: username-namespace -> User FOR SHARE -> live actor check
-        // -> catalogue -> qualification-request.
+        // -> policy:tutor-policy -> catalogue -> qualification-request.
         await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         const user = await tx.user.findUniqueOrThrow({
@@ -111,6 +112,8 @@ export const qualificationApplicationRouter = createTRPCRouter({
             code: "FORBIDDEN",
             message: "An active tutor account is required.",
           });
+        await lockPolicy(tx, "tutor-policy");
+        await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
         // Match catalogue/approval locking; one tutor cannot race two open requests for a variant.
         await lockCatalogue(tx);
         await lockEntity(tx, `qualification-request:${tutorId}`);

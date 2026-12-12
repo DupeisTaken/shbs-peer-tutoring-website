@@ -32,11 +32,22 @@ const state = vi.hoisted(() => ({
       }>,
   readOnly: false,
   save: vi.fn(),
+  resetSave: vi.fn(),
+  saveResultUpdatedAt: undefined as Date | undefined,
   refetch: vi.fn(),
+  fetchPolicies: vi.fn(),
   refresh: vi.fn<() => Promise<void>>(),
   error: null as null | { message: string; data?: { code?: string } },
   identityError: null as null | { message: string; data?: { code?: string } },
-  saveError: null as null | { message: string; data?: { approvalId?: string } },
+  saveError: null as null | {
+    message: string;
+    data?: { approvalId?: string; code?: string };
+  },
+  deleteError: null as null | {
+    message: string;
+    data?: { approvalId?: string; code?: string };
+  },
+  resetDelete: vi.fn(),
   pending: false,
   languages: [] as { code: string; label: string }[],
   archives: [] as {
@@ -50,6 +61,7 @@ const state = vi.hoisted(() => ({
     archivedByName: null;
   }[],
   completion: undefined as undefined | (() => Promise<void>),
+  failSave: undefined as undefined | (() => void),
   remove: vi.fn(),
   confirm: vi.fn<() => Promise<boolean>>(),
   deleteCompletion: undefined as undefined | (() => Promise<void>),
@@ -74,7 +86,7 @@ vi.mock("~/trpc/react", () => ({
     },
     useUtils: () => ({
       admin: {
-        policies: { invalidate: state.refresh },
+        policies: { invalidate: state.refresh, fetch: state.fetchPolicies },
         policyArchives: { invalidate: state.refresh },
       },
     }),
@@ -95,18 +107,33 @@ vi.mock("~/trpc/react", () => ({
       upsertPolicy: {
         useMutation: (options: {
           onSuccess: (
-            result: unknown,
-            input: { title: string; body: string; version: string | null },
+            result: { updatedAt?: Date },
+            input: {
+              title: string;
+              body: string;
+              version: string | null;
+              expectedUpdatedAt: Date | null;
+            },
           ) => Promise<void>;
+          onError?: () => void;
         }) => ({
           mutate: (input: {
             title: string;
             body: string;
             version: string | null;
+            expectedUpdatedAt: Date | null;
           }) => {
             state.save(input);
-            state.completion = () => options.onSuccess({}, input);
+            state.completion = () =>
+              options.onSuccess(
+                state.saveResultUpdatedAt
+                  ? { updatedAt: state.saveResultUpdatedAt }
+                  : {},
+                input,
+              );
+            state.failSave = () => options.onError?.();
           },
+          reset: state.resetSave,
           isPending: state.pending,
           error: state.saveError,
         }),
@@ -118,12 +145,22 @@ vi.mock("~/trpc/react", () => ({
           },
           mutateAsync: (input: unknown) => {
             state.remove(input);
+            if (state.deleteError) {
+              return Promise.reject(
+                Object.assign(
+                  new Error(state.deleteError.message),
+                  state.deleteError,
+                ),
+              );
+            }
             return new Promise<void>((resolve) => {
               state.deleteCompletion = async () => {
                 resolve();
               };
             });
           },
+          reset: state.resetDelete,
+          error: state.deleteError,
         }),
       },
     },
@@ -160,16 +197,24 @@ beforeEach(() => {
   state.data = [];
   state.readOnly = false;
   state.save.mockClear();
+  state.resetSave.mockReset();
+  state.saveResultUpdatedAt = undefined;
   state.refetch
     .mockReset()
     .mockImplementation(async () => ({ data: state.data, error: state.error }));
+  state.fetchPolicies
+    .mockReset()
+    .mockImplementation(async () => state.data ?? []);
   state.refresh.mockReset().mockResolvedValue(undefined);
   state.error = null;
   state.saveError = null;
+  state.deleteError = null;
+  state.resetDelete.mockReset();
   state.pending = false;
   state.languages = [];
   state.archives = [];
   state.completion = undefined;
+  state.failSave = undefined;
   state.remove.mockReset();
   state.confirm.mockReset().mockResolvedValue(true);
   state.deleteCompletion = undefined;
@@ -221,6 +266,7 @@ it("creates both first policies through the existing save mutation without demo 
       title: `${slug} reviewed`,
       version: null,
       body: "# Reviewed school content",
+      expectedUpdatedAt: null,
     });
   }
 });
@@ -307,14 +353,18 @@ it("offers Coordinator policy proposals while retaining unapplied drafts", () =>
   expect(state.refresh).not.toHaveBeenCalled();
 });
 
-const policy = (locale: string, title: string) => ({
+const policy = (
+  locale: string,
+  title: string,
+  updatedAt = new Date("2026-10-01T12:00:00.000Z"),
+) => ({
   id: locale,
   slug: "tutee-policy",
   locale,
   title,
   body: `Saved ${locale} body`,
   version: "1",
-  updatedAt: new Date(),
+  updatedAt,
   updatedBy: null,
 });
 
@@ -449,6 +499,7 @@ it("recovers an accepted locale removal without repeating Delete", async () => {
   expect(state.remove).toHaveBeenCalledExactlyOnceWith({
     slug: "tutee-policy",
     locale: "zh",
+    expectedUpdatedAt: new Date("2026-10-01T12:00:00.000Z"),
   });
   await act(async () => {
     await state.deleteCompletion?.();
@@ -628,4 +679,206 @@ it("does not carry an existing policy draft into a changed account identity", ()
   expect(screen.queryByDisplayValue("First account draft")).toBeNull();
   expect(screen.getByDisplayValue("English policy")).toBeTruthy();
   expect(state.save).not.toHaveBeenCalled();
+});
+
+it("advances expectedUpdatedAt after save and preserves drafts on CONFLICT until explicit Reload", async () => {
+  const initialVersion = new Date("2026-10-01T12:00:00.000Z");
+  const savedVersion = new Date("2026-10-01T13:00:00.000Z");
+  const competingVersion = new Date("2026-10-01T14:00:00.000Z");
+  state.data = [policy("en", "English policy", initialVersion)];
+  state.saveResultUpdatedAt = savedVersion;
+
+  const page = render(<PoliciesPage />, { wrapper });
+  const titleInput = screen.getAllByRole<HTMLInputElement>("textbox", {
+    name: "Document title",
+  })[0]!;
+  fireEvent.change(titleInput, { target: { value: "First saved title" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]!);
+  expect(state.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      slug: "tutee-policy",
+      locale: "en",
+      title: "First saved title",
+      expectedUpdatedAt: initialVersion,
+    }),
+  );
+  await act(async () => {
+    await state.completion?.();
+  });
+
+  // A background refetch cannot silently overwrite expectedUpdatedAt for the next edit.
+  state.data = [policy("en", "Competing remote title", competingVersion)];
+  page.rerender(<PoliciesPage />);
+  fireEvent.change(titleInput, { target: { value: "Local unsaved draft" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]!);
+  expect(state.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      title: "Local unsaved draft",
+      expectedUpdatedAt: savedVersion,
+    }),
+  );
+
+  // On CONFLICT, retain the local draft and require explicit Reload before adopting remote content.
+  state.saveError = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  act(() => {
+    state.failSave?.();
+  });
+  page.rerender(<PoliciesPage />);
+  expect(titleInput.value).toBe("Local unsaved draft");
+  expect(screen.getAllByRole("alert")[0]?.textContent).toContain(
+    messages.errorRecovery.conflict,
+  );
+
+  // A failed reload keeps the draft untouched and surfaces an error.
+  state.fetchPolicies.mockRejectedValueOnce(new Error("Offline during reload"));
+  await act(async () => {
+    fireEvent.click(
+      screen.getAllByRole("button", { name: messages.academics.reload })[0]!,
+    );
+  });
+  expect(titleInput.value).toBe("Local unsaved draft");
+  expect(screen.getByText("Offline during reload")).toBeTruthy();
+  expect(state.resetSave).not.toHaveBeenCalled();
+
+  // A successful reload adopts the fresh server policy + updatedAt and clears the conflict.
+  state.fetchPolicies.mockResolvedValueOnce([
+    {
+      ...policy("en", "Competing remote title", competingVersion),
+      body: "Remote body",
+    },
+  ]);
+  await act(async () => {
+    fireEvent.click(
+      screen.getAllByRole("button", { name: messages.academics.reload })[0]!,
+    );
+  });
+  expect(state.fetchPolicies).toHaveBeenLastCalledWith(undefined, {
+    staleTime: 0,
+  });
+  expect(state.resetSave).toHaveBeenCalledOnce();
+  expect(titleInput.value).toBe("Competing remote title");
+  expect(screen.getByDisplayValue("Remote body")).toBeTruthy();
+
+  // Next edit submits against the explicitly reloaded version.
+  state.saveError = null;
+  page.rerender(<PoliciesPage />);
+  fireEvent.change(titleInput, { target: { value: "Merged follow-up title" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]!);
+  expect(state.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      title: "Merged follow-up title",
+      expectedUpdatedAt: competingVersion,
+    }),
+  );
+});
+
+it("passes expectedUpdatedAt on deletePolicyLocale, syncs the mounted editor on CONFLICT reload, and clears conflict state when switching locales", async () => {
+  const zhVersion = new Date("2026-10-01T15:00:00.000Z");
+  const zhUpdatedVersion = new Date("2026-10-01T16:00:00.000Z");
+  state.data = [
+    policy("en", "English policy"),
+    policy("zh", "中文政策", zhVersion),
+  ];
+  state.deleteError = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  const page = render(<PoliciesPage />, { wrapper });
+  const select = screen.getAllByRole("combobox", { name: "Language" })[0]!;
+  // Keep an unsaved English draft to verify delete-conflict reload only resets the conflicted locale.
+  fireEvent.change(
+    screen.getAllByRole<HTMLInputElement>("textbox", {
+      name: "Document title",
+    })[0]!,
+    { target: { value: "Unsaved English draft" } },
+  );
+  fireEvent.change(select, { target: { value: "zh" } });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.policies.removeLanguage,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.common.delete }),
+    );
+  });
+  expect(state.remove).toHaveBeenCalledExactlyOnceWith({
+    slug: "tutee-policy",
+    locale: "zh",
+    expectedUpdatedAt: zhVersion,
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  page.rerender(<PoliciesPage />);
+  // Delete conflict banner is scoped strictly to the conflicted card and locale.
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain(
+    messages.errorRecovery.conflict,
+  );
+
+  // Reloading after a delete CONFLICT syncs the mounted zh editor's content and expectedUpdatedAt.
+  const freshZh = {
+    ...policy("zh", "最新中文政策", zhUpdatedVersion),
+    body: "更新后的中文正文",
+  };
+  state.fetchPolicies.mockResolvedValueOnce([
+    policy("en", "English policy"),
+    freshZh,
+  ]);
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.admin.policies.editor.retryRefresh,
+      }),
+    );
+  });
+  expect(state.fetchPolicies).toHaveBeenCalledWith(undefined, { staleTime: 0 });
+  expect(state.resetDelete).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByDisplayValue("最新中文政策")).toBeTruthy();
+  expect(screen.getByDisplayValue("更新后的中文正文")).toBeTruthy();
+
+  // Subsequent edit + save on zh sends the newly reloaded expectedUpdatedAt.
+  const zhTitleInput = screen.getByDisplayValue<HTMLInputElement>("最新中文政策");
+  fireEvent.change(zhTitleInput, { target: { value: "再编辑中文政策" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]!);
+  expect(state.save).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      slug: "tutee-policy",
+      locale: "zh",
+      title: "再编辑中文政策",
+      expectedUpdatedAt: zhUpdatedVersion,
+    }),
+  );
+
+  // Trigger a second delete CONFLICT and confirm switching locales clears delete-conflict state
+  // while preserving the English draft untouched.
+  state.deleteError = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.policies.removeLanguage,
+    }),
+  );
+  const secondDialog = screen.getByRole("dialog");
+  await act(async () => {
+    fireEvent.click(
+      within(secondDialog).getByRole("button", { name: messages.common.delete }),
+    );
+  });
+  fireEvent.click(within(secondDialog).getByRole("button", { name: "Cancel" }));
+  page.rerender(<PoliciesPage />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    messages.errorRecovery.conflict,
+  );
+  fireEvent.change(select, { target: { value: "en" } });
+  expect(state.resetDelete).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByDisplayValue("Unsaved English draft")).toBeTruthy();
 });

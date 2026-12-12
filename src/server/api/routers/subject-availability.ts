@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import {
   createTRPCRouter,
   adminProcedure,
@@ -8,6 +9,9 @@ import {
 import { subjectOrderBy } from "~/lib/course-catalogue";
 import { recordSubjectWillingness } from "~/server/subject-willingness";
 import { tutorSubjectRows } from "~/lib/subject-availability";
+import { inTransaction } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 
 const willingnessInput = z.object({
   subjectId: z.string().min(1),
@@ -124,10 +128,47 @@ export const subjectAvailabilityRouter = createTRPCRouter({
   setMine: activeTutorProcedure
     .input(willingnessInput)
     .mutation(({ ctx, input }) =>
-      recordSubjectWillingness(
-        ctx.db,
-        { ...input, tutorId: ctx.session.tutorId },
-        ctx.session.user.id,
-      ),
+      inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: username-namespace -> User FOR SHARE -> policy:tutor-policy
+        // -> subject-willingness:* (inside recordSubjectWillingness).
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const account = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            role: true,
+            tutorId: true,
+            tutorAccessRevoked: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            schoolDeparture: { select: { reason: true } },
+            tutor: { select: { status: true } },
+          },
+        });
+        if (
+          !account ||
+          account.role === "VIEWER" ||
+          account.tutorId !== ctx.session.tutorId ||
+          account.tutorAccessRevoked ||
+          account.suspendedAt ||
+          account.mergedIntoId ||
+          account.recoveryVoidedAt ||
+          account.schoolDeparture?.reason ||
+          account.tutor?.status !== "ACTIVE"
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This action requires an active tutor account.",
+          });
+        }
+        await lockPolicy(tx, "tutor-policy");
+        await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
+        return recordSubjectWillingness(
+          tx,
+          { ...input, tutorId: ctx.session.tutorId },
+          ctx.session.user.id,
+        );
+      }),
     ),
 });

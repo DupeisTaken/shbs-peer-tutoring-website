@@ -2112,6 +2112,10 @@ export async function proposalTargets(
     typeof fields.applicationId === "string"
   ) {
     await lockUsernameNamespace(client);
+    if (operation === "tutor.decideInterview") {
+      const { lockPolicy } = await import("./policy-acceptance");
+      await lockPolicy(client, "tutor-policy");
+    }
     const { lockApplicationReview } = await import("./request-invalidity");
     await lockApplicationReview(client, fields.applicationId);
     if (fields.expectedUpdatedAt !== undefined) {
@@ -3354,10 +3358,12 @@ export async function queueProposal(
             "This interview service is already recorded. Retry against the current evidence to read its receipt.",
         });
     } else if (operation === "tutor.decideInterview") {
-      // Match tutor.decideInterview's namespace -> User FOR SHARE -> catalogue -> application
-      // lock order before taking the proposal lock so terminal decisions cannot be queued.
+      // Match tutor.decideInterview's namespace -> User FOR SHARE -> policy:tutor-policy
+      // -> catalogue -> application lock order before taking the proposal lock.
       await lockUsernameNamespace(tx);
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
+      const { lockPolicy } = await import("./policy-acceptance");
+      await lockPolicy(tx, "tutor-policy");
       const { lockCatalogue } = await import("./qualifications");
       await lockCatalogue(tx);
       const { lockApplicationReview } = await import("./request-invalidity");
@@ -3518,14 +3524,22 @@ export async function queueProposal(
     );
     let interviewChairTutorId: string | null = null;
     if (interviewDecision) {
-      // Verify assigned interview-chair membership before reading application
-      // existence/type/status so non-chair callers cannot probe application IDs.
+      // Verify assigned active interview-chair membership and current tutor policy
+      // before reading application existence/type/status so non-chair callers cannot probe IDs.
       const chairUser = await tx.user.findUniqueOrThrow({
         where: { id: session.user.id },
-        select: { tutorId: true, tutorAccessRevoked: true },
+        select: {
+          tutorId: true,
+          tutorAccessRevoked: true,
+          schoolDeparture: { select: { reason: true } },
+          tutor: { select: { status: true } },
+        },
       });
       const chair =
-        chairUser.tutorId && !chairUser.tutorAccessRevoked
+        chairUser.tutorId &&
+        !chairUser.tutorAccessRevoked &&
+        !chairUser.schoolDeparture?.reason &&
+        chairUser.tutor?.status === "ACTIVE"
           ? await tx.interviewAssignment.findUnique({
               where: {
                 applicationId_tutorId: {
@@ -3543,6 +3557,8 @@ export async function queueProposal(
             ? "Your current role cannot submit this change."
             : "Only the assigned interview chair can propose its final decision.",
         });
+      const { requirePolicy } = await import("./policy-acceptance");
+      await requirePolicy(tx, session.user.id, "tutor-policy");
       interviewChairTutorId = chairUser.tutorId;
     }
     if (identityCorrection) {

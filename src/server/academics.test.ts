@@ -818,6 +818,27 @@ it("activation checks the current reference year atomically and still permits op
     where: { id: "academic-person" },
     data: { tutorId: "academic-tutor" },
   });
+  await db.policyDocument.upsert({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    create: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Academic tutor policy",
+      body: "Academic tutor policy body",
+      version: "1",
+    },
+    update: {},
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: "academic-person",
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Academic Person",
+    },
+  });
   await caller("academic-person").account.updateAcademics(reported());
   await db.term.update({
     where: { id: "academic-term" },

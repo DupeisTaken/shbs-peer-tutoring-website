@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 import type * as FeaturesModule from "~/server/program/features";
 import type * as PatrolCreditModule from "~/server/crew/patrol-credit";
+import type * as PolicyAcceptanceModule from "~/server/policy-acceptance";
 import type * as RequestReviewModule from "~/server/request-review";
 
 const mocks = vi.hoisted(() => ({
@@ -54,6 +55,16 @@ vi.mock("~/server/program/timezone", () => ({
 vi.mock("~/server/notifications/create", () => ({
   notifyTutors: mocks.notifyTutors,
 }));
+vi.mock("~/server/policy-acceptance", async (importOriginal) => {
+  const actual = await importOriginal<typeof PolicyAcceptanceModule>();
+  return {
+    ...actual,
+    lockPolicy: vi.fn().mockResolvedValue(undefined),
+    requirePolicy: vi.fn().mockResolvedValue(undefined),
+    accountPolicyIds: vi.fn().mockResolvedValue(["user-1"]),
+    findAccountPolicy: vi.fn().mockResolvedValue({ id: "pa-1" }),
+  };
+});
 
 import { createCaller } from "../root";
 

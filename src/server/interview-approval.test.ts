@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 import type { Prisma } from "../../generated/prisma";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { db } from "~/server/db";
 import { databaseScope } from "~/server/db-scope";
 import { fingerprint, queueProposal } from "~/server/approvals";
@@ -75,6 +76,25 @@ beforeEach(async () => {
       email: `${id}@example.test`,
       tutorId: `${id}-tutor`,
       emailVerifiedAt: new Date(),
+    })),
+  });
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.createMany({
+    data: staff.map(([userId]) => ({
+      userId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: `Synthetic ${userId}`,
     })),
   });
   await db.tutorQualification.create({

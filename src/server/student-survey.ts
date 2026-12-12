@@ -50,7 +50,7 @@ import {
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
-import { currentPolicy } from "~/server/policy-acceptance";
+import { currentPolicy, lockPolicy } from "~/server/policy-acceptance";
 import { retainStudentOwnership, ownedStudentIds } from "./student-ownership";
 import { recruitmentStatus, recruitmentWindow } from "~/lib/recruitment";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
@@ -308,9 +308,9 @@ export async function submitSurvey(
   const result = await inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
+    await lockPolicy(tx, "tutee-policy");
     await lockCatalogue(tx);
     await lockEntity(tx, `student-survey:${input.email}`);
-    await lockEntity(tx, "policy:tutee-policy");
     const term = await activeIntake(tx);
     if (!term || recruitmentStatus(recruitmentWindow(term, "tutee")) !== "open")
       throw new TRPCError({
@@ -708,8 +708,27 @@ export async function confirmSurvey(
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
+    // Resolve and lock any existing account BEFORE catalogue and survey locks
+    // to follow canonical order: period -> username-namespace -> account-profile + User -> catalogue -> survey.
+    const preflightRow = await tx.studentSurvey.findUnique({
+      where: { tokenHash: identity?.tokenIsDigest ? token : digest(token) },
+      select: { email: true },
+    });
+    const lookupEmail = preflightRow?.email ?? initial.email;
+    let user = await tx.user.findFirst({
+      where: {
+        OR: [
+          { email: lookupEmail },
+          { emails: { some: { email: lookupEmail, verifiedAt: { not: null } } } },
+        ],
+      },
+    });
+    if (user) {
+      await lockAccountProfile(tx, user.id);
+      user = await tx.user.findUnique({ where: { id: user.id } });
+    }
     await lockCatalogue(tx);
-    await lockEntity(tx, `student-survey:${initial.email}`);
+    await lockEntity(tx, `student-survey:${lookupEmail}`);
     const row = await validSurvey(
       tx,
       token,
@@ -739,15 +758,6 @@ export async function confirmSurvey(
         message:
           "A selected subject or time slot is no longer available. Contact the team; your original submission time is saved.",
       });
-    await lockUsernameNamespace(tx);
-    let user = await tx.user.findFirst({
-      where: {
-        OR: [
-          { email: row.email },
-          { emails: { some: { email: row.email, verifiedAt: { not: null } } } },
-        ],
-      },
-    });
     if (identity && user && user.id !== identity.authenticatedUserId)
       throw new TRPCError({
         code: "UNAUTHORIZED",
@@ -762,7 +772,6 @@ export async function confirmSurvey(
     );
     await assertOfferedGrade(tx, normalizeGrade(input.gradeLevel).gradeLevel);
     if (user) {
-      await lockAccountProfile(tx, user.id);
       await requireSchoolParticipation(tx, user.id);
     }
     await assertIntakeEligibility(
@@ -774,7 +783,7 @@ export async function confirmSurvey(
     );
     // A retired login also has no password. Do not mistake it for an unfinished invitation.
     // The namespace lock above serializes this decision with account combination.
-    if (user?.mergedIntoId || user?.suspendedAt)
+    if (user?.mergedIntoId || user?.suspendedAt || user?.recoveryVoidedAt)
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Contact the team about your account.",
