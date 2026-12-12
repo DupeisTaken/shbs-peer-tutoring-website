@@ -505,9 +505,9 @@
     "supervision": "消息监督",
     "reviewMessages": "审阅消息",
     "permissions": "联系人权限",
-    "supervisionHelp": "仅限负责人与管理员。可搜索受监督消息、填写理由后审阅，并按需隐藏或恢复内容。仅双方可见的历史消息不在搜索范围内，审阅不会将消息标为已读。",
+    "supervisionHelp": "仅限负责人与管理员。可按参与者搜索受监督消息、填写理由后审阅正文，并按需隐藏或恢复内容。仅双方可见的历史消息不在搜索范围内，审阅不会将消息标为已读。",
     "reason": "审阅或变更理由（至少 5 个字符）",
-    "supervisionSearch": "搜索姓名、用户名或消息正文",
+    "supervisionSearch": "搜索参与者姓名或用户名",
     "visibility": "可见状态",
     "visibilityOptions": {
       "ALL": "所有已告知监督规则的消息",

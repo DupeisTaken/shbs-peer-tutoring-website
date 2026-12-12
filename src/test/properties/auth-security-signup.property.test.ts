@@ -166,6 +166,12 @@ import {
 } from "~/app/(admin)/admin/requests/request-queue-filter";
 
 import { portalAccess } from "~/lib/portal-access";
+import { MESSAGE_ROLES } from "~/lib/messaging";
+import {
+  availableMessageRecipientWhere,
+  canSendDirectMessage,
+  canUseActiveTuteeMessaging,
+} from "~/server/messaging-permissions";
 import {
   accountMembership,
   membershipSchema,
@@ -3565,6 +3571,93 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
           expect(resolveRateLimitNamespace(`${i18nPrefix}${suffix}`)).toBe(
             "i18n",
           );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  // Regression invariants for #1176: departed, VIEWER, and stale-policy messaging gates.
+  it("canSendDirectMessage fails closed on departed, restricted, suspended, merged, or voided senders", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(safeIdArb(1, 16), { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.boolean(),
+        (restricted, suspendedAt, mergedIntoId, recoveryVoidedAt, departed) => {
+          const allowed = canSendDirectMessage({
+            restricted,
+            suspendedAt,
+            mergedIntoId,
+            recoveryVoidedAt,
+            departed,
+          });
+          const expected =
+            !restricted &&
+            suspendedAt === null &&
+            mergedIntoId === null &&
+            recoveryVoidedAt === null &&
+            !departed;
+          expect(allowed).toBe(expected);
+          if (departed) expect(allowed).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("canUseActiveTuteeMessaging never lets departed accounts or VIEWERs pass and requires current tutee-policy for dual-role accounts", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...MESSAGE_ROLES),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (role, departed, hasTutorLink, hasCurrentTuteePolicy) => {
+          const allowed = canUseActiveTuteeMessaging({
+            role,
+            departed,
+            hasTutorLink,
+            hasCurrentTuteePolicy,
+          });
+          if (departed || role === "VIEWER") {
+            expect(allowed).toBe(false);
+          } else if (hasTutorLink) {
+            expect(allowed).toBe(hasCurrentTuteePolicy);
+          } else {
+            expect(allowed).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("availableMessageRecipientWhere always excludes self, restricted users, VIEWERs, and departed accounts with defensive copy", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        fc.array(safeIdArb(1, 16), { maxLength: 10 }),
+        (senderId, restrictedUserIds) => {
+          const snapshot = [...restrictedUserIds];
+          const where = availableMessageRecipientWhere(
+            senderId,
+            restrictedUserIds,
+          );
+          restrictedUserIds.push("mutated-after-call");
+          expect(where).toEqual({
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            suspendedAt: null,
+            role: { not: "VIEWER" },
+            id: { not: senderId, notIn: snapshot },
+            OR: [
+              { schoolDeparture: { is: null } },
+              { schoolDeparture: { is: { reason: null } } },
+            ],
+          });
         },
       ),
       { numRuns: PROP_RUNS.standard },

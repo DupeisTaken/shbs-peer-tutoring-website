@@ -4,6 +4,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
 import * as notifications from "~/server/notifications/create";
+import { lockEntity } from "~/server/transactions";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -419,8 +420,15 @@ it("audits inspection and reversible moderation without touching participant rea
   await caller("coordinator", "COORDINATOR").messaging.send(send(["alice"]));
   const message = await db.directMessage.findFirstOrThrow();
   const supervisor = caller("admin", "ADMIN");
+  // Unaudited supervision search matches participant identity only, never message body.
   expect(
     (await supervisor.messaging.supervision({ search: "Synthetic" })).rows,
+  ).toHaveLength(0);
+  expect(
+    (await supervisor.messaging.supervision({ search: "coordinator" })).rows,
+  ).toHaveLength(1);
+  expect(
+    (await supervisor.messaging.supervision({ search: "alice" })).rows,
   ).toHaveLength(1);
   expect(
     (await supervisor.messaging.supervision({})).rows[0],
@@ -540,4 +548,335 @@ it("uses retained explicit student ownership across intake pointers, never match
     data: { email: "other@example.test" },
   });
   expect(await contacts("other")).toEqual(["unrelated-tutor"]);
+});
+
+it("#1175: eliminates unaudited message body search oracle in supervision and requires audited review", async () => {
+  await caller("coordinator", "COORDINATOR").messaging.send(
+    send(["alice"], "Confidential token XYZZY-9911"),
+  );
+  const message = await db.directMessage.findFirstOrThrow();
+  const supervisor = caller("admin", "ADMIN");
+
+  expect(
+    (await supervisor.messaging.supervision({ search: "XYZZY-9911" })).rows,
+  ).toEqual([]);
+  expect(
+    (await supervisor.messaging.supervision({ search: "XYZZY" })).rows,
+  ).toEqual([]);
+  expect(
+    (await supervisor.messaging.supervision({ search: "Confidential" })).rows,
+  ).toEqual([]);
+  // Undisclosed email addresses are not searchable in supervision either.
+  expect(
+    (await supervisor.messaging.supervision({ search: "alice@example.test" }))
+      .rows,
+  ).toEqual([]);
+
+  const byName = await supervisor.messaging.supervision({ search: "Same Name" });
+  expect(byName.rows).toHaveLength(1);
+  expect(byName.rows[0]).not.toHaveProperty("body");
+  const byUsername = await supervisor.messaging.supervision({ search: "alice" });
+  expect(byUsername.rows).toHaveLength(1);
+  expect(byUsername.rows[0]).not.toHaveProperty("body");
+
+  expect(
+    await db.messageModeration.count({ where: { action: "REVIEW" } }),
+  ).toBe(0);
+  expect(
+    await db.auditLog.count({
+      where: { operation: "messaging.review", entity: "Message" },
+    }),
+  ).toBe(0);
+
+  const reviewed = await supervisor.messaging.review({
+    id: message.id,
+    reason: "Audited review of reported message",
+  });
+  expect(reviewed.body).toBe("Confidential token XYZZY-9911");
+  expect(
+    await db.messageModeration.count({ where: { action: "REVIEW" } }),
+  ).toBe(1);
+  expect(
+    await db.auditLog.count({
+      where: { operation: "messaging.review", entity: "Message" },
+    }),
+  ).toBe(1);
+});
+
+it.each([
+  ["retired (mergedIntoId)", { mergedIntoId: "bob" }],
+  ["recovery-voided", { recoveryVoidedAt: new Date("2026-02-01T00:00:00Z") }],
+] as const)(
+  "#1177: rejects %s target accounts in userPermission, setPermission and restrict",
+  async (_label, update) => {
+    await db.user.update({ where: { id: "alice" }, data: update });
+    await expect(
+      caller().messaging.userPermission({ userId: "alice" }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Retired or voided accounts cannot be modified.",
+    });
+    await expect(
+      caller().messaging.setPermission({
+        target: { type: "USER", userId: "alice" },
+        groups: ["MANAGEMENT"],
+        reason: "Attempt override on retired account",
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Retired or voided accounts cannot be modified.",
+    });
+    await expect(
+      caller().messaging.restrict({
+        userId: "alice",
+        restricted: true,
+        reason: "Attempt restrict on retired account",
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Retired or voided accounts cannot be modified.",
+    });
+    expect(
+      await db.messagePermission.count({ where: { scope: "USER:alice" } }),
+    ).toBe(0);
+    expect(
+      await db.messageRestriction.count({ where: { userId: "alice" } }),
+    ).toBe(0);
+    expect(await db.messageModeration.count()).toBe(0);
+    expect(
+      await db.auditLog.count({
+        where: {
+          entity: { in: ["MessagePermission", "MessageRestriction"] },
+        },
+      }),
+    ).toBe(0);
+    expect(
+      await db.auditLog.count({ where: { kind: { not: "ATTEMPT" } } }),
+    ).toBe(0);
+  },
+);
+
+it("#1177: enforces optimistic concurrency on messaging.restrict with independent restrictionUpdatedAt", async () => {
+  const initial = await caller().messaging.userPermission({ userId: "alice" });
+  expect(initial).toMatchObject({
+    restricted: false,
+    restrictionUpdatedAt: null,
+    updatedAt: null,
+  });
+
+  // Changing MessagePermission updates updatedAt without touching restrictionUpdatedAt.
+  await caller().messaging.setPermission({
+    target: { type: "USER", userId: "alice" },
+    groups: ["MANAGEMENT"],
+    reason: "Set user override",
+    expectedUpdatedAt: null,
+  });
+  const afterPerm = await caller().messaging.userPermission({
+    userId: "alice",
+  });
+  expect(afterPerm.updatedAt).toBeInstanceOf(Date);
+  expect(afterPerm.restrictionUpdatedAt).toBeNull();
+
+  // First-time restrict succeeds with expectedUpdatedAt: null and expectedRestricted: false.
+  await caller().messaging.restrict({
+    userId: "alice",
+    restricted: true,
+    reason: "Initial restriction",
+    expectedUpdatedAt: null,
+    expectedRestricted: false,
+  });
+  const afterRestrict = await caller().messaging.userPermission({
+    userId: "alice",
+  });
+  expect(afterRestrict.restricted).toBe(true);
+  expect(afterRestrict.restrictionUpdatedAt).toBeInstanceOf(Date);
+  expect(afterRestrict.updatedAt?.getTime()).toBe(
+    afterPerm.updatedAt?.getTime(),
+  );
+
+  // Stale concurrent supervisor trying the same target state still gets CONFLICT (never silent no-op).
+  await expect(
+    caller("admin", "ADMIN").messaging.restrict({
+      userId: "alice",
+      restricted: true,
+      reason: "Stale concurrent restrict",
+      expectedUpdatedAt: null,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(
+    caller("admin", "ADMIN").messaging.restrict({
+      userId: "alice",
+      restricted: false,
+      reason: "Stale expectedRestricted mismatch",
+      expectedRestricted: false,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // Unrestrict -> re-restrict advances restrictionUpdatedAt strictly so A->B->A stale callers fail.
+  await caller().messaging.restrict({
+    userId: "alice",
+    restricted: false,
+    reason: "Lift restriction",
+    expectedUpdatedAt: afterRestrict.restrictionUpdatedAt,
+    expectedRestricted: true,
+  });
+  const afterUnrestrict = await caller().messaging.userPermission({
+    userId: "alice",
+  });
+  expect(afterUnrestrict.restricted).toBe(false);
+  expect(afterUnrestrict.restrictionUpdatedAt!.getTime()).toBeGreaterThan(
+    afterRestrict.restrictionUpdatedAt!.getTime(),
+  );
+
+  await caller().messaging.restrict({
+    userId: "alice",
+    restricted: true,
+    reason: "Re-apply restriction",
+    expectedUpdatedAt: afterUnrestrict.restrictionUpdatedAt,
+  });
+  const afterReRestrict = await caller().messaging.userPermission({
+    userId: "alice",
+  });
+  expect(afterReRestrict.restrictionUpdatedAt!.getTime()).toBeGreaterThan(
+    afterUnrestrict.restrictionUpdatedAt!.getTime(),
+  );
+
+  // Stale token from the earlier restricted state rejects even though restricted is true again.
+  await expect(
+    caller("admin", "ADMIN").messaging.restrict({
+      userId: "alice",
+      restricted: false,
+      reason: "Stale A-B-A unrestrict",
+      expectedUpdatedAt: afterRestrict.restrictionUpdatedAt,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(
+    caller("admin", "ADMIN").messaging.restrict({
+      userId: "alice",
+      restricted: true,
+      reason: "Stale A-B-A same-state restrict",
+      expectedUpdatedAt: afterRestrict.restrictionUpdatedAt,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+});
+
+it("#1177: acquires sorted actor+target User locks in setPermission/restrict and lockUsernameNamespace in non-cohort send", async () => {
+  // Opposing actor/target order concurrently must not deadlock.
+  await expect(
+    Promise.all([
+      caller("head", "HEAD").messaging.restrict({
+        userId: "admin",
+        restricted: true,
+        reason: "Concurrent opposing restrict",
+      }),
+      caller("admin", "ADMIN").messaging.setPermission({
+        target: { type: "USER", userId: "head" },
+        groups: ["ALL_USERS"],
+        reason: "Concurrent opposing permission",
+      }),
+    ]),
+  ).resolves.toEqual([{ ok: true }, { ok: true }]);
+
+  // Hold a FOR UPDATE lock on alice while retiring her; concurrent restrict and
+  // setPermission must wait on the User row lock and then reject the retired state.
+  let releaseRowLock!: () => void;
+  let rowLockAcquired!: () => void;
+  const rowLockReady = new Promise<void>((resolve) => {
+    rowLockAcquired = resolve;
+  });
+  const holdRetirement = db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = 'alice' FOR UPDATE`;
+    rowLockAcquired();
+    await new Promise<void>((resolve) => {
+      releaseRowLock = resolve;
+    });
+    await tx.user.update({
+      where: { id: "alice" },
+      data: { mergedIntoId: "bob" },
+    });
+  });
+  await rowLockReady;
+
+  let restrictSettled = false;
+  let permSettled = false;
+  const racingRestrict = caller()
+    .messaging.restrict({
+      userId: "alice",
+      restricted: true,
+      reason: "Racing with retirement",
+    })
+    .then(
+      () => {
+        restrictSettled = true;
+        return null;
+      },
+      (err: unknown) => {
+        restrictSettled = true;
+        return err;
+      },
+    );
+  const racingPerm = caller()
+    .messaging.setPermission({
+      target: { type: "USER", userId: "alice" },
+      groups: ["MANAGEMENT"],
+      reason: "Racing with retirement",
+    })
+    .then(
+      () => {
+        permSettled = true;
+        return null;
+      },
+      (err: unknown) => {
+        permSettled = true;
+        return err;
+      },
+    );
+
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(restrictSettled).toBe(false);
+  expect(permSettled).toBe(false);
+
+  releaseRowLock();
+  await holdRetirement;
+  expect(await racingRestrict).toMatchObject({
+    code: "CONFLICT",
+    message: "Retired or voided accounts cannot be modified.",
+  });
+  expect(await racingPerm).toMatchObject({
+    code: "CONFLICT",
+    message: "Retired or voided accounts cannot be modified.",
+  });
+  expect(
+    await db.messageRestriction.count({ where: { userId: "alice" } }),
+  ).toBe(0);
+  expect(
+    await db.messagePermission.count({ where: { scope: "USER:alice" } }),
+  ).toBe(0);
+
+  // Non-cohort messaging.send must acquire lockUsernameNamespace(tx) before proceeding.
+  let releaseNamespace!: () => void;
+  let namespaceAcquired!: () => void;
+  const namespaceReady = new Promise<void>((resolve) => {
+    namespaceAcquired = resolve;
+  });
+  const holdNamespace = db.$transaction(async (tx) => {
+    await lockEntity(tx, "identity:username-namespace");
+    namespaceAcquired();
+    await new Promise<void>((resolve) => {
+      releaseNamespace = resolve;
+    });
+  });
+  await namespaceReady;
+
+  let sendSettled = false;
+  const racingSend = caller("head", "HEAD")
+    .messaging.send(send(["bob"]))
+    .finally(() => {
+      sendSettled = true;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(sendSettled).toBe(false);
+  releaseNamespace();
+  await holdNamespace;
+  await expect(racingSend).resolves.toMatchObject({ ok: true, count: 1 });
 });

@@ -47,6 +47,7 @@ export const reviewTechnicalFields = new Set([
   "expectedPolicy",
   "expectedState",
   "expectedEnabled",
+  "expectedRestricted",
   "expectedCategories",
   "expectedTimeZone",
   "expectedTermId",

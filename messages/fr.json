@@ -505,9 +505,9 @@
     "supervision": "Supervision des messages",
     "reviewMessages": "Examiner les messages",
     "permissions": "Permissions de contact",
-    "supervisionHelp": "Le Responsable et les administrateurs peuvent rechercher les messages modérés, indiquer un motif d'examen et masquer ou restaurer des entrées. Les anciens messages réservés aux participants sont exclus.",
+    "supervisionHelp": "Le Responsable et les administrateurs peuvent rechercher les messages modérés par participant, indiquer un motif pour consulter le contenu et masquer ou restaurer des entrées. Les anciens messages réservés aux participants sont exclus.",
     "reason": "Motif de l'examen ou du changement (au moins 5 caractères)",
-    "supervisionSearch": "Rechercher des noms, identifiants ou textes de messages",
+    "supervisionSearch": "Rechercher les noms ou identifiants des participants",
     "visibility": "Visibilité",
     "visibilityOptions": {
       "ALL": "Tous les messages divulgués",

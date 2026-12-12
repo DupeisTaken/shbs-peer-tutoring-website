@@ -505,9 +505,9 @@
     "supervision": "메시지 감독",
     "reviewMessages": "메시지 검토",
     "permissions": "연락처 권한",
-    "supervisionHelp": "대표와 관리자는 관리 대상 메시지를 검색하고 검토 사유를 입력해 항목을 숨기거나 복원할 수 있습니다. 이전 참여자 전용 메시지는 제외됩니다.",
+    "supervisionHelp": "대표와 관리자는 참여자별로 관리 대상 메시지를 검색하고 사유를 입력해 내용을 검토하거나 항목을 숨기거나 복원할 수 있습니다. 이전 참여자 전용 메시지는 제외됩니다.",
     "reason": "검토 또는 변경 사유(최소 5자)",
-    "supervisionSearch": "이름, 사용자명 또는 메시지 내용 검색",
+    "supervisionSearch": "참여자 이름 또는 사용자명 검색",
     "visibility": "표시 여부",
     "visibilityOptions": {
       "ALL": "공개된 모든 메시지",
