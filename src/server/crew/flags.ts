@@ -46,14 +46,76 @@ export function headcountMin(h: Headcount): number {
 }
 
 /** A small grace (minutes) around a session window so a patrol just inside the door still matches. */
-const MATCH_GRACE_MIN = 15;
+export const MATCH_GRACE_MIN = 15;
 
-/** A change to actual attendance evidence invalidates its reviewed flag and linked deduction.
- * Callers preserve the previous state in their audit snapshot before invoking this helper. */
+export type FlagReconsiderationSource = "attendance" | "patrol";
+
+/**
+ * Pure check for whether a patrol observation matches an in-person session's
+ * room, program-timezone calendar date, and `[startMin - MATCH_GRACE_MIN, endMin + MATCH_GRACE_MIN]`
+ * window. Uses UTC YYYY-MM-DD prefix of `session.date` so non-midnight timestamps
+ * on the same UTC date still match cleanly.
+ */
+export function patrolOverlapsSessionWindow(
+  session: {
+    actualRoomId: string | null;
+    online?: boolean;
+    date: Date;
+    startMin: number;
+    endMin: number;
+  },
+  observation: { roomId: string; observedAt: Date },
+  timeZone: string,
+): boolean {
+  if (
+    session.online ||
+    !session.actualRoomId ||
+    session.actualRoomId !== observation.roomId
+  ) {
+    return false;
+  }
+  if (
+    programDateKey(observation.observedAt, timeZone) !==
+    session.date.toISOString().slice(0, 10)
+  ) {
+    return false;
+  }
+  const minute = programMinuteOfDay(observation.observedAt, timeZone);
+  return (
+    minute >= session.startMin - MATCH_GRACE_MIN &&
+    minute <= session.endMin + MATCH_GRACE_MIN
+  );
+}
+
+/**
+ * Resolve a user ID transitively through a `mergedIntoId` map to its terminal
+ * non-merged survivor. Guards against cycles by returning `null` if a cycle is detected.
+ */
+export function resolveMergedSurvivorId(
+  userId: string,
+  mergedIntoById: ReadonlyMap<string, string>,
+): string | null {
+  const seen = new Set<string>();
+  let current = userId;
+  while (true) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const next = mergedIntoById.get(current);
+    if (!next) return current;
+    current = next;
+  }
+}
+
+/** A change to actual attendance or patrol evidence invalidates its reviewed flag and linked deduction.
+ * Callers preserve the previous state in their audit snapshot before invoking this helper.
+ * Patrol-originated reconsideration (`source: "patrol"`) never deletes or resets `expected < 0`
+ * submission-warning flags or their service-hour adjustments. */
 export async function reconsiderSessionFlag(
   tx: TransactionDb,
   sessionId: string,
+  options?: { source?: FlagReconsiderationSource },
 ) {
+  const source = options?.source ?? "attendance";
   await lockEntity(tx, `session-flag:${sessionId}`);
   const [flag, session] = await Promise.all([
     tx.sessionFlag.findUnique({ where: { sessionId } }),
@@ -64,14 +126,25 @@ export async function reconsiderSessionFlag(
   ]);
   if (session && (await frozenFlagEvidence(tx, session, flag))) return;
   if (flag) {
-    await tx.serviceHourAdjustment.deleteMany({
-      where: { id: `flag:${flag.id}` },
-    });
     if ((flag.expected ?? 0) < 0) {
+      if (source === "patrol") {
+        // Never delete or reset submission-warning flags (or their penalties) on a patrol edit.
+        // Approved/DISMISSED submission warnings can still be evaluated for crew discrepancies.
+        if (flag.state === "DISMISSED") {
+          await syncSessionFlag(tx, sessionId);
+        }
+        return;
+      }
+      await tx.serviceHourAdjustment.deleteMany({
+        where: { id: `flag:${flag.id}` },
+      });
       // An explicit attendance correction reviewed this submission-warning flag;
       // clear it before checking crew patrol evidence against the corrected record.
       await tx.sessionFlag.delete({ where: { id: flag.id } });
     } else {
+      await tx.serviceHourAdjustment.deleteMany({
+        where: { id: `flag:${flag.id}` },
+      });
       await tx.sessionFlag.update({
         where: { id: flag.id },
         data: {
@@ -127,13 +200,23 @@ async function reconcileFlag(
   });
   if (await frozenFlagEvidence(db, session, existing))
     return { flagged: false };
-  // An admin already acted, or this flag was raised by an attendance submission warning
-  // (expected < 0) — leave it intact rather than letting crew sync clear or overwrite it.
-  if (existing && (existing.state !== "PENDING" || (existing.expected ?? 0) < 0))
+  // An admin already acted on a crew flag or an unapproved submission warning
+  // (expected < 0, state !== DISMISSED) — leave it intact. A DISMISSED (approved)
+  // submission-warning sentinel row remains eligible for crew patrol evaluation.
+  const isDismissedSubmissionWarning =
+    existing !== null &&
+    (existing.expected ?? 0) < 0 &&
+    existing.state === "DISMISSED";
+  if (
+    existing &&
+    !isDismissedSubmissionWarning &&
+    (existing.state !== "PENDING" || (existing.expected ?? 0) < 0)
+  )
     return { flagged: existing.state === "PENDING" };
 
   const clearFlag = async () => {
-    if (existing) await db.sessionFlag.delete({ where: { id: existing.id } });
+    if (existing && !isDismissedSubmissionWarning)
+      await db.sessionFlag.delete({ where: { id: existing.id } });
     return { flagged: false };
   };
 
@@ -192,16 +275,15 @@ async function reconcileFlag(
   const archived = new Set(
     importedObservations.map((row) => `${row.entity}:${row.recordId}`),
   );
-  const lowStart = session.startMin - MATCH_GRACE_MIN;
-  const highEnd = session.endMin + MATCH_GRACE_MIN;
   const matching = obs.filter(
     (o) =>
       !archived.has(`PatrolObservation:${o.id}`) &&
       !archived.has(`Patrol:${o.patrolId}`) &&
-      programDateKey(o.observedAt, timeZone) ===
-        session.date.toISOString().slice(0, 10) &&
-      programMinuteOfDay(o.observedAt, timeZone) >= lowStart &&
-      programMinuteOfDay(o.observedAt, timeZone) <= highEnd,
+      patrolOverlapsSessionWindow(
+        session,
+        { roomId: session.actualRoomId!, observedAt: o.observedAt },
+        timeZone,
+      ),
   );
   if (matching.length === 0) return clearFlag();
 
@@ -212,8 +294,16 @@ async function reconcileFlag(
   const observed = Math.min(...exact.map((o) => headcountMin(o.headcount)));
   if (observed >= expected) return clearFlag();
 
-  // Discrepancy: raise or refresh the PENDING flag.
-  if (existing) {
+  // Discrepancy: raise or refresh the PENDING flag. When a DISMISSED submission-warning
+  // sentinel row transitions into a crew patrol discrepancy flag, replace it with a
+  // fresh row (new id) so a retried/double-clicked DISMISS on the old flagId can never
+  // silently dismiss the newly raised crew patrol flag.
+  if (existing && isDismissedSubmissionWarning) {
+    await db.sessionFlag.delete({ where: { id: existing.id } });
+    await db.sessionFlag.create({
+      data: { sessionId, tutorId: session.tutorId, expected, observed },
+    });
+  } else if (existing) {
     await db.sessionFlag.update({
       where: { id: existing.id },
       data: { expected, observed },

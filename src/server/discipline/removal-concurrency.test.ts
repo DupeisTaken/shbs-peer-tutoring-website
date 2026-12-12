@@ -396,6 +396,19 @@ describe("#620 punishment-removal reinstatement vs harmless edits and real statu
   });
 
   it("falls back to PENDING instead of creating a schedule collision when the original pairing conflicts", async () => {
+    // Keep a second active tutee on pairing-1 so removing tutee-1 does not disband
+    // the pairing's confirmed schedule before testing reinstatement conflict fallback.
+    await db.tutee.create({
+      data: {
+        id: "tutee-2",
+        englishName: "Peer Learner",
+        status: "ACTIVE",
+        intakeTermId: "term-1",
+      },
+    });
+    await db.pairingTutee.create({
+      data: { pairingId: "pairing-1", tuteeId: "tutee-2" },
+    });
     const { card1 } = await applyPunishmentRemoval();
     // Create a conflicting confirmed pairing for the tutor at the exact same slot.
     await db.pairing.create({

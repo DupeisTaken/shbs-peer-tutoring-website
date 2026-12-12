@@ -191,6 +191,44 @@ export async function resolveCheckpointProfileLockIds(
     }
     return [...ownerIds].sort();
   }
+  if (adapterId === "CARD" || adapterId === "ATTENDANCE") {
+    // Card/attendance corrections may remove or reinstate tutees through
+    // syncPunishmentRemoval(..., { prelockedProfiles: true }). Pre-lock the same
+    // raw + consolidated owner set correctCardReview/correctAttendance would lock,
+    // before adapter.lock takes catalogue -> planning -> tutee:* (#1105).
+    const rawTuteeIds: string[] = [];
+    if (adapterId === "CARD") {
+      if (typeof tx.disciplinaryCard?.findUnique !== "function") return [];
+      const card = await tx.disciplinaryCard.findUnique({
+        where: { id: sourceId },
+        select: { tuteeId: true },
+      });
+      if (card) rawTuteeIds.push(card.tuteeId);
+    } else {
+      if (
+        typeof tx.session?.findUnique !== "function" ||
+        typeof tx.session?.findMany !== "function"
+      )
+        return [];
+      const session = await tx.session.findUnique({
+        where: { id: sourceId },
+        select: { id: true, mergeGroupId: true },
+      });
+      if (session) {
+        const primaryId = session.mergeGroupId ?? session.id;
+        const block = await tx.session.findMany({
+          where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
+          select: { tutees: { select: { tuteeId: true } } },
+        });
+        for (const row of block)
+          for (const tt of row.tutees) rawTuteeIds.push(tt.tuteeId);
+      }
+    }
+    if (!rawTuteeIds.length) return [];
+    const { resolveTuteeLockPlan } = await import("~/server/corrections/card");
+    return (await resolveTuteeLockPlan(tx, actorId ?? "", rawTuteeIds))
+      .profileLockUserIds;
+  }
   return [];
 }
 

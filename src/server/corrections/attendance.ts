@@ -18,9 +18,14 @@ import {
 import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { lockPlannedRoomSchedule } from "~/server/room-bookings";
-import { lockSessionPlanning } from "~/server/session-planning";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
+import { executionParticipantId } from "~/server/participant-execution";
+import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
+import {
+  lockLegacySignupReview,
+  lockStudentRequestReview,
+} from "~/server/request-review";
+import { resolveAndLockTuteeProfiles } from "./card";
 import { getFeatures } from "~/server/program/features";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
 import { auditActorScope } from "~/server/db-scope";
@@ -89,6 +94,184 @@ export async function correctAttendance(
 ) {
   const input = attendanceCorrectionInput.parse(raw);
   return inTransaction(db, async (tx) => {
+    await lockAttendanceSchedule(tx);
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    const preflightRawTuteeIds = new Set(input.tutees.map((t) => t.tuteeId));
+    if (
+      typeof tx.session?.findUnique === "function" &&
+      typeof tx.session?.findMany === "function"
+    ) {
+      const preflightRequested = await tx.session.findUnique({
+        where: { id: input.id },
+        select: { id: true, mergeGroupId: true },
+      });
+      if (preflightRequested) {
+        const preflightPrimaryId =
+          preflightRequested.mergeGroupId ?? preflightRequested.id;
+        const preflightSessions = await tx.session.findMany({
+          where: {
+            OR: [
+              { id: preflightPrimaryId },
+              { mergeGroupId: preflightPrimaryId },
+            ],
+          },
+          select: { tutees: { select: { tuteeId: true } } },
+        });
+        for (const row of preflightSessions) {
+          for (const tt of row.tutees) preflightRawTuteeIds.add(tt.tuteeId);
+        }
+      }
+    }
+    const prelocked = await resolveAndLockTuteeProfiles(tx, actor.id, [
+      ...preflightRawTuteeIds,
+    ]);
+    const liveActor = await tx.user.findUnique({
+      where: { id: actor.id },
+      select: {
+        name: true,
+        username: true,
+        role: true,
+        suspendedAt: true,
+        mergedIntoId: true,
+        recoveryVoidedAt: true,
+      },
+    });
+    if (
+      !liveActor ||
+      !["ADMIN", "HEAD"].includes(liveActor.role) ||
+      liveActor.suspendedAt ||
+      liveActor.mergedIntoId ||
+      liveActor.recoveryVoidedAt
+    ) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Administrator access required.",
+      });
+    }
+    // Acquire course-catalogue -> planned-room-schedule -> session-planning before
+    // attendance-correction / attendance-day / tutee:* / session-flag:* so ordinary
+    // corrections, outer ATTENDANCE checkpoints, and nested syncPunishmentRemoval share
+    // one canonical lock DAG.
+    await lockCorrectionAssignments(tx);
+    const requested = await tx.session.findUniqueOrThrow({
+      where: { id: input.id },
+    });
+    const primaryId = requested.mergeGroupId ?? requested.id;
+    await lockEntity(tx, `attendance-correction:${primaryId}`);
+    const before = await tx.session.findMany({
+      where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
+      include: {
+        tutees: { include: { tutee: { select: { englishName: true } } } },
+        cards: true,
+        flags: true,
+      },
+    });
+    const primary = before.find((s) => s.id === primaryId)!;
+    // Corrections share the tutor/day locks used by attendance submission. Lock dates in
+    // order so two corrections moving between days cannot introduce duplicate credit.
+    const dateKeys = [
+      ...new Set(
+        [primary.date, input.date].map((date) =>
+          date.toISOString().slice(0, 10),
+        ),
+      ),
+    ].sort();
+    for (const dateKey of dateKeys)
+      await lockEntity(tx, `attendance-day:${primary.tutorId}:${dateKey}`);
+    if (primary.updatedAt.getTime() !== input.expectedUpdatedAt.getTime())
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Attendance changed. Reload before correcting it.",
+      });
+    const roster = new Set(
+      before.flatMap((s) => s.tutees.map((t) => t.tuteeId)),
+    );
+    if (
+      input.tutees.length !== roster.size ||
+      new Set(input.tutees.map((t) => t.tuteeId)).size !== roster.size ||
+      input.tutees.some((t) => !roster.has(t.tuteeId))
+    )
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "Include each recorded tutee exactly once.",
+      });
+    const {
+      id: _id,
+      expectedUpdatedAt: _version,
+      reason: explanation,
+      tutees,
+      ...raw
+    } = input;
+    void _id;
+    void _version;
+    const computed = computeSessionHours({
+      ...input,
+      tuteeStatuses: tutees.map((t) => t.status),
+    });
+    const evidenceChanged =
+      primary.date.getTime() !== input.date.getTime() ||
+      primary.startMin !== input.startMin ||
+      primary.endMin !== input.endMin ||
+      primary.online !== input.online ||
+      primary.actualRoomId !== (input.online ? null : input.actualRoomId) ||
+      tutees.some((t) =>
+        before.some((s) =>
+          s.tutees.some(
+            (old) => old.tuteeId === t.tuteeId && old.status !== t.status,
+          ),
+        ),
+      );
+    const timeChanged =
+      primary.date.getTime() !== input.date.getTime() ||
+      primary.startMin !== input.startMin ||
+      primary.endMin !== input.endMin;
+    // Preserve the ability to correct old overlapping data without moving its window;
+    // new overlaps need the existing block corrected rather than another credit.
+    if (timeChanged) {
+      const dayStart = new Date(
+        `${input.date.toISOString().slice(0, 10)}T00:00:00Z`,
+      );
+      const overlap = await tx.session.findFirst({
+        where: {
+          tutorId: primary.tutorId,
+          id: { notIn: before.map((session) => session.id) },
+          date: {
+            gte: dayStart,
+            lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000),
+          },
+          startMin: { lt: input.endMin },
+          endMin: { gt: input.startMin },
+        },
+        select: { id: true },
+      });
+      if (overlap)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "This correction overlaps another saved attendance block for the tutor.",
+        });
+    }
+    const lockTutees = new Set([...roster, ...prelocked.tuteeIds]);
+    if (typeof tx.participantConsolidation?.findUnique === "function") {
+      for (const tuteeId of roster) {
+        if (!prelocked.tuteeIds.includes(tuteeId)) {
+          lockTutees.add(await executionParticipantId(tx, "TUTEE", tuteeId));
+        }
+      }
+    }
+    for (const tuteeId of [...lockTutees].sort()) {
+      if (typeof tx.studentSurvey?.findUnique === "function") {
+        const survey = await tx.studentSurvey.findUnique({
+          where: { tuteeId },
+          select: { id: true, email: true },
+        });
+        if (survey) await lockStudentRequestReview(tx, survey);
+        else await lockLegacySignupReview(tx, tuteeId);
+      }
+      await lockEntity(tx, `tutee:${tuteeId}`);
+    }
+    await lockEntity(tx, `session-flag:${primaryId}`);
     const { withAutomaticRecoveryCheckpoint } =
       await import("~/server/recovery/checkpoint");
     return withAutomaticRecoveryCheckpoint(
@@ -96,139 +279,6 @@ export async function correctAttendance(
       { adapter: "ATTENDANCE", sourceId: input.id },
       actor,
       async () => {
-        await lockAttendanceSchedule(tx);
-        await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
-        const liveActor = await tx.user.findUnique({
-          where: { id: actor.id },
-          select: {
-            name: true,
-            username: true,
-            role: true,
-            suspendedAt: true,
-            mergedIntoId: true,
-            recoveryVoidedAt: true,
-          },
-        });
-        if (
-          !liveActor ||
-          !["ADMIN", "HEAD"].includes(liveActor.role) ||
-          liveActor.suspendedAt ||
-          liveActor.mergedIntoId ||
-          liveActor.recoveryVoidedAt
-        ) {
-          throw new TRPCError({
-            code: "FORBIDDEN",
-            message: "Administrator access required.",
-          });
-        }
-        const requested = await tx.session.findUniqueOrThrow({
-          where: { id: input.id },
-        });
-        const primaryId = requested.mergeGroupId ?? requested.id;
-        await lockEntity(tx, `attendance-correction:${primaryId}`);
-        const before = await tx.session.findMany({
-          where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
-          include: {
-            tutees: { include: { tutee: { select: { englishName: true } } } },
-            cards: true,
-            flags: true,
-          },
-        });
-        const primary = before.find((s) => s.id === primaryId)!;
-        // Corrections share the tutor/day locks used by attendance submission. Lock dates in
-        // order so two corrections moving between days cannot introduce duplicate credit.
-        const dateKeys = [
-          ...new Set(
-            [primary.date, input.date].map((date) =>
-              date.toISOString().slice(0, 10),
-            ),
-          ),
-        ].sort();
-        for (const dateKey of dateKeys)
-          await lockEntity(tx, `attendance-day:${primary.tutorId}:${dateKey}`);
-        if (primary.updatedAt.getTime() !== input.expectedUpdatedAt.getTime())
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "Attendance changed. Reload before correcting it.",
-          });
-        const roster = new Set(
-          before.flatMap((s) => s.tutees.map((t) => t.tuteeId)),
-        );
-        if (
-          input.tutees.length !== roster.size ||
-          new Set(input.tutees.map((t) => t.tuteeId)).size !== roster.size ||
-          input.tutees.some((t) => !roster.has(t.tuteeId))
-        )
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Include each recorded tutee exactly once.",
-          });
-        const {
-          id: _id,
-          expectedUpdatedAt: _version,
-          reason: explanation,
-          tutees,
-          ...raw
-        } = input;
-        void _id;
-        void _version;
-        const computed = computeSessionHours({
-          ...input,
-          tuteeStatuses: tutees.map((t) => t.status),
-        });
-        const evidenceChanged =
-          primary.date.getTime() !== input.date.getTime() ||
-          primary.startMin !== input.startMin ||
-          primary.endMin !== input.endMin ||
-          primary.online !== input.online ||
-          primary.actualRoomId !== (input.online ? null : input.actualRoomId) ||
-          tutees.some((t) =>
-            before.some((s) =>
-              s.tutees.some(
-                (old) => old.tuteeId === t.tuteeId && old.status !== t.status,
-              ),
-            ),
-          );
-        const timeChanged =
-          primary.date.getTime() !== input.date.getTime() ||
-          primary.startMin !== input.startMin ||
-          primary.endMin !== input.endMin;
-        // Preserve the ability to correct old overlapping data without moving its window;
-        // new overlaps need the existing block corrected rather than another credit.
-        if (timeChanged) {
-          const dayStart = new Date(
-            `${input.date.toISOString().slice(0, 10)}T00:00:00Z`,
-          );
-          const overlap = await tx.session.findFirst({
-            where: {
-              tutorId: primary.tutorId,
-              id: { notIn: before.map((session) => session.id) },
-              date: {
-                gte: dayStart,
-                lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000),
-              },
-              startMin: { lt: input.endMin },
-              endMin: { gt: input.startMin },
-            },
-            select: { id: true },
-          });
-          if (overlap)
-            throw new TRPCError({
-              code: "CONFLICT",
-              message:
-                "This correction overlaps another saved attendance block for the tutor.",
-            });
-        }
-        // Acquire every consequence lock before journaled attendance writes. This
-        // keeps ordinary corrections and checkpoint compensation in the same order
-        // (planned-room-schedule -> session-planning -> tutee:* before syncPunishmentRemoval).
-        await lockPlannedRoomSchedule(tx);
-        await lockSessionPlanning(tx);
-        for (const tuteeId of [...roster].sort())
-          await lockEntity(tx, `tutee:${tuteeId}`);
-        await lockEntity(tx, `session-flag:${primaryId}`);
         for (const s of before) {
           await tx.session.update({
             where: { id: s.id },
@@ -419,6 +469,7 @@ export async function correctAttendance(
         );
         return { ok: true };
       },
+      { allowedRoles: ["ADMIN", "HEAD"], prelockedProfiles: true },
     );
   });
 }

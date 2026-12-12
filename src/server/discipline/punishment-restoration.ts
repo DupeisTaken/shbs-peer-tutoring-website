@@ -249,27 +249,51 @@ async function hasUnchangedRemovalOrigin(
         [key, before, after].some(
           (row) =>
             typeof row.id === "string" && snapshot.pairingIds.includes(row.id),
-        ) &&
-        (change.operation !== "UPDATE" ||
-          !changed.success ||
-          changed.data.some((field) =>
+        )
+      ) {
+        const isSameEventDisbandedRelease =
+          change.eventId === approval.eventId &&
+          change.operation === "UPDATE" &&
+          changed.success &&
+          changed.data.length > 0 &&
+          changed.data.every((field) =>
             [
-              "id",
-              "tutorId",
-              "termId",
-              "subject",
-              "dayOfWeek",
-              "startMin",
-              "endMin",
               "groupId",
-              "timeSlotId",
-              "roomId",
-              "roomMode",
               "scheduleConfirmed",
+              "roomId",
+              "roomNeedsAssignment",
+              "roomShortageKey",
+              "roomVersion",
             ].includes(field),
-          ))
-      )
-        return false;
+          ) &&
+          after.groupId === null &&
+          after.scheduleConfirmed === false &&
+          after.roomId === null &&
+          after.roomNeedsAssignment === false &&
+          after.roomShortageKey === null;
+        if (
+          !isSameEventDisbandedRelease &&
+          (change.operation !== "UPDATE" ||
+            !changed.success ||
+            changed.data.some((field) =>
+              [
+                "id",
+                "tutorId",
+                "termId",
+                "subject",
+                "dayOfWeek",
+                "startMin",
+                "endMin",
+                "groupId",
+                "timeSlotId",
+                "roomId",
+                "roomMode",
+                "scheduleConfirmed",
+              ].includes(field),
+            ))
+        )
+          return false;
+      }
       if (
         change.entity === "Tutee" &&
         [key, before, after].some((row) => row.id === removal.tuteeId) &&

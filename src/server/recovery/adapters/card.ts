@@ -8,7 +8,11 @@ import type {
   CheckpointAdapter,
   CheckpointJournalChange,
 } from "../checkpoint-contract";
-import { fieldsOnly, preservedCheckpointChange } from "./shared";
+import {
+  disbandedReservationRelease,
+  fieldsOnly,
+  preservedCheckpointChange,
+} from "./shared";
 import {
   correctionParticipant,
   correctionParticipantState,
@@ -85,6 +89,13 @@ export function supportedCardConsequence(
     body && typeof body === "object" && !Array.isArray(body)
       ? body.tuteeId
       : null;
+  // Removal releases room/slot reservations on assignments it emptied (#1137).
+  if (
+    (change.entity === "PairingGroup" ||
+      (typeof record.id === "string" && pairingIds.has(record.id))) &&
+    disbandedReservationRelease(change, pairingIds)
+  )
+    return true;
   if (
     change.entity === "Pairing" &&
     typeof record.id === "string" &&

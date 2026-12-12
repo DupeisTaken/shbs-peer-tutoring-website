@@ -20,6 +20,51 @@ export function fieldsOnly(
     )
   );
 }
+
+const DISBANDED_RELEASE_FIELDS = [
+  "groupId",
+  "scheduleConfirmed",
+  "roomId",
+  "roomNeedsAssignment",
+  "roomShortageKey",
+  "roomVersion",
+] as const;
+
+/** `releaseDisbandedPairingReservations` journals Pairing UPDATEs that only clear
+ * the schedule/room/group of an emptied assignment, plus DELETEs of the empty
+ * PairingGroup. Callers still require the change to belong to the causal event.
+ * Restoring membership afterwards fails closed on the changed schedule hash, so
+ * accepting the release never silently re-reserves a room or slot. */
+export function disbandedReservationRelease(
+  change: CheckpointJournalChange,
+  capturedPairingIds?: ReadonlySet<string>,
+) {
+  if (change.entity === "PairingGroup") {
+    const before =
+      change.before && typeof change.before === "object" && !Array.isArray(change.before)
+        ? change.before
+        : null;
+    return (
+      change.operation === "DELETE" &&
+      (!capturedPairingIds ||
+        (typeof before?.primaryPairingId === "string" &&
+          capturedPairingIds.has(before.primaryPairingId)))
+    );
+  }
+  if (!fieldsOnly(change, "Pairing", DISBANDED_RELEASE_FIELDS)) return false;
+  const after =
+    change.after && typeof change.after === "object" && !Array.isArray(change.after)
+      ? change.after
+      : null;
+  return (
+    !!after &&
+    after.groupId === null &&
+    after.scheduleConfirmed === false &&
+    after.roomId === null &&
+    after.roomNeedsAssignment === false &&
+    after.roomShortageKey === null
+  );
+}
 /** These facts remain live. Preserving them never grants access or copies a
  * signature; current eligibility is separately checked before activation. */
 export function preservedCheckpointChange(change: CheckpointJournalChange) {

@@ -32,6 +32,8 @@ import {
   validateInterviewDecision,
   validatePanel,
 } from "~/server/interviews";
+import { planCardAppealDecision } from "~/lib/discipline";
+import { planParticipantUserLocks } from "~/server/corrections/card";
 import type { TransactionDb } from "~/server/transactions";
 import {
   assignmentIdentity,
@@ -3073,6 +3075,98 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
             expect(chosen?.locale).toBe(locales[0]);
           }
           expect(localizedSnapshot([], requestedLocale)).toBeUndefined();
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  // Regression invariants (#1105, #1107): canonical participant/User lock planning
+  // and already-INVALID disciplinary card appeal guards.
+  it("#1105 planParticipantUserLocks produces strictly sorted unique lock sets where UPDATE dominates SHARE", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(2, 10),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        (actorId, rawTuteeIds, executionTuteeIds, ownerIds) => {
+          const plan = planParticipantUserLocks({
+            actorId,
+            rawTuteeIds,
+            executionTuteeIds,
+            ownerIds,
+          });
+          // Reversed input order produces identical canonical lock plan
+          const reversedPlan = planParticipantUserLocks({
+            actorId,
+            rawTuteeIds: [...rawTuteeIds].reverse(),
+            executionTuteeIds: [...executionTuteeIds].reverse(),
+            ownerIds: [...ownerIds].reverse(),
+          });
+          expect(plan).toEqual(reversedPlan);
+
+          // Sorted & deduplicated
+          expect(plan.tuteeIds).toEqual([...new Set(plan.tuteeIds)].sort());
+          expect(plan.profileLockUserIds).toEqual(
+            [...new Set(plan.profileLockUserIds)].sort(),
+          );
+          const rowIds = plan.userRowLocks.map((r) => r.userId);
+          expect(rowIds).toEqual([...new Set(rowIds)].sort());
+
+          // Actor always locked exactly once; UPDATE dominates SHARE whenever actor is an owner
+          const ownerSet = new Set(ownerIds);
+          const actorLock = plan.userRowLocks.find((r) => r.userId === actorId);
+          expect(actorLock).toEqual({
+            userId: actorId,
+            mode: ownerSet.has(actorId) ? "UPDATE" : "SHARE",
+          });
+          for (const row of plan.userRowLocks) {
+            expect(row.mode).toBe(ownerSet.has(row.userId) ? "UPDATE" : "SHARE");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1107 planCardAppealDecision protects already-INVALID cards from overwrite and misleading 'stays active' notices", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom<"PENDING" | "VALID" | "INVALID">(
+          "PENDING",
+          "VALID",
+          "INVALID",
+        ),
+        fc.boolean(),
+        (reviewStatus, overturn) => {
+          const plan = planCardAppealDecision(reviewStatus, overturn);
+          if (reviewStatus === "INVALID") {
+            if (!overturn) {
+              expect(plan.allowed).toBe(false);
+              if (!plan.allowed) expect(plan.code).toBe("CONFLICT");
+            } else {
+              expect(plan.allowed).toBe(true);
+              if (plan.allowed) {
+                expect(plan.nextAppealState).toBe("UPHELD");
+                expect(plan.shouldInvalidateCard).toBe(false);
+                expect(plan.cardAlreadyInvalid).toBe(true);
+                expect(plan.noticeKind).toBe("already_invalid");
+              }
+            }
+          } else {
+            expect(plan.allowed).toBe(true);
+            if (plan.allowed) {
+              expect(plan.cardAlreadyInvalid).toBe(false);
+              expect(plan.shouldInvalidateCard).toBe(overturn);
+              expect(plan.nextAppealState).toBe(
+                overturn ? "UPHELD" : "REJECTED",
+              );
+              expect(plan.noticeKind).toBe(
+                overturn ? "upheld_invalidated" : "rejected_active",
+              );
+            }
+          }
         },
       ),
       { numRuns: PROP_RUNS.fast },

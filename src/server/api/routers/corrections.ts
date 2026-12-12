@@ -19,7 +19,10 @@ import {
   viewerProcedure,
 } from "~/server/api/trpc";
 import { inTransaction, lockEntity } from "~/server/transactions";
-import { reconsiderSessionFlag } from "~/server/crew/flags";
+import {
+  patrolOverlapsSessionWindow,
+  reconsiderSessionFlag,
+} from "~/server/crew/flags";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { accountRetirementChain } from "~/server/account-history";
@@ -230,20 +233,44 @@ export const correctionsRouter = createTRPCRouter({
         if (before.hours > 0)
           await reservePatrolEvidence(tx, before, input.observations, true);
         // Query both old and new evidence windows so moved observations clear old discrepancies.
+        // Scope strictly to non-online sessions on the matching UTC calendar day whose time
+        // window (plus MATCH_GRACE_MIN) overlaps an old or new patrol observation.
         const evidence = [...before.observations, ...input.observations];
         const timeZone = await getProgramTimeZone(tx);
-        const sessions = await tx.session.findMany({
-          where: {
-            OR: evidence.map((o) => ({
-              actualRoomId: o.roomId,
-              date: new Date(
-                `${programDateKey(o.observedAt, timeZone)}T00:00:00Z`,
-              ),
-            })),
-          },
-          include: { flags: true },
-          orderBy: { id: "asc" },
-        });
+        const roomDayWindows = new Map<
+          string,
+          { roomId: string; dayStart: Date; nextDayStart: Date }
+        >();
+        for (const o of evidence) {
+          const dateKey = programDateKey(o.observedAt, timeZone);
+          const key = `${o.roomId}:${dateKey}`;
+          if (!roomDayWindows.has(key)) {
+            const dayStart = new Date(`${dateKey}T00:00:00Z`);
+            roomDayWindows.set(key, {
+              roomId: o.roomId,
+              dayStart,
+              nextDayStart: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000),
+            });
+          }
+        }
+        const candidateSessions = roomDayWindows.size
+          ? await tx.session.findMany({
+              where: {
+                online: false,
+                OR: [...roomDayWindows.values()].map(
+                  ({ roomId, dayStart, nextDayStart }) => ({
+                    actualRoomId: roomId,
+                    date: { gte: dayStart, lt: nextDayStart },
+                  }),
+                ),
+              },
+              include: { flags: true },
+              orderBy: { id: "asc" },
+            })
+          : [];
+        const sessions = candidateSessions.filter((s) =>
+          evidence.some((o) => patrolOverlapsSessionWindow(s, o, timeZone)),
+        );
         const changedEvidence = input.observations.some((o) => {
           const old = before.observations.find((b) => b.id === o.id)!;
           return (
@@ -253,10 +280,12 @@ export const correctionsRouter = createTRPCRouter({
           );
         });
         if (changedEvidence) {
-          const orderedSessions = [...sessions].sort((a, b) =>
-            a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-          );
-          for (const s of orderedSessions) await reconsiderSessionFlag(tx, s.id);
+          const orderedPrimaryIds = [
+            ...new Set(sessions.map((s) => s.mergeGroupId ?? s.id)),
+          ].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+          for (const sessionId of orderedPrimaryIds) {
+            await reconsiderSessionFlag(tx, sessionId, { source: "patrol" });
+          }
         }
         const actorName =
           liveActor.name !== undefined || liveActor.username !== undefined
@@ -277,7 +306,20 @@ export const correctionsRouter = createTRPCRouter({
                   safeAuditSnapshot(o, "PatrolObservation"),
                 ),
               },
-              flagIds: sessions.flatMap((s) => s.flags.map((f) => f.id)),
+              flagIds: changedEvidence
+                ? [
+                    ...new Set(
+                      sessions.flatMap((s) =>
+                        s.flags
+                          .filter(
+                            (f) =>
+                              (f.expected ?? 0) >= 0 || f.state === "DISMISSED",
+                          )
+                          .map((f) => f.id),
+                      ),
+                    ),
+                  ]
+                : [],
               after: {
                 ...safeAuditSnapshot(input, "Patrol"),
                 observations: input.observations.map((o) =>

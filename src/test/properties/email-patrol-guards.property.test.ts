@@ -26,6 +26,12 @@ import {
 } from "~/server/auth/username-snapshot";
 import { assertObservedTimes } from "~/server/crew/observation-time";
 import {
+  MATCH_GRACE_MIN,
+  patrolOverlapsSessionWindow,
+  resolveMergedSurvivorId,
+} from "~/server/crew/flags";
+import { programDateKey, programMinuteOfDay } from "~/lib/program-time";
+import {
   PATROL_CREDIT_INTERVAL_MS,
   isRecentPatrol,
   patrolEvidenceWindows,
@@ -2110,6 +2116,93 @@ describe("Cluster 10: Bounded outbox storage retention safety invariants", () =>
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 11: Patrol window matching & transitive merged survivor resolution (#1102, #1106)", () => {
+  it("#1102 patrolOverlapsSessionWindow enforces exact MATCH_GRACE_MIN bounds, room/online guards, and non-midnight Session.date invariance", () => {
+    const tzArb = fc.constantFrom("Asia/Shanghai", "UTC", "America/New_York");
+    fc.assert(
+      fc.property(
+        tzArb,
+        fc.integer({ min: 60, max: 1200 }),
+        fc.integer({ min: 30, max: 120 }),
+        fc.integer({ min: 0, max: 86_399_999 }),
+        fc.integer({ min: -60, max: 60 }),
+        fc.boolean(),
+        fc.boolean(),
+        (timeZone, startMin, duration, utcMsOfDay, minuteDelta, online, sameRoom) => {
+          const endMin = Math.min(1439, startMin + duration);
+          // Pick a base UTC day 2026-09-15 with arbitrary non-midnight UTC time-of-day
+          const sessionDate = new Date(
+            Date.UTC(2026, 8, 15, 0, 0, 0, 0) + utcMsOfDay,
+          );
+          const probeTime = new Date(
+            Date.UTC(2026, 8, 15, 0, 0, 0, 0) +
+              (startMin + minuteDelta) * 60_000,
+          );
+          const session = {
+            actualRoomId: "room-A",
+            online,
+            date: sessionDate,
+            startMin,
+            endMin,
+          };
+          const obs = {
+            roomId: sameRoom ? "room-A" : "room-B",
+            observedAt: probeTime,
+          };
+          const matched = patrolOverlapsSessionWindow(session, obs, timeZone);
+
+          const expectedSameDay =
+            programDateKey(probeTime, timeZone) === "2026-09-15";
+          const obsMin = programMinuteOfDay(probeTime, timeZone);
+          const expectedInWindow =
+            obsMin >= startMin - MATCH_GRACE_MIN &&
+            obsMin <= endMin + MATCH_GRACE_MIN;
+
+          expect(matched).toBe(
+            !online && sameRoom && expectedSameDay && expectedInWindow,
+          );
+          // Invariance to Session.date's UTC time-of-day component
+          const midnightSession = {
+            ...session,
+            date: new Date("2026-09-15T00:00:00.000Z"),
+          };
+          expect(matched).toBe(
+            patrolOverlapsSessionWindow(midnightSession, obs, timeZone),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1106 resolveMergedSurvivorId converges to terminal root across multi-hop chains, is idempotent, and returns null on cycles", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(safeIdArb(2, 8), { minLength: 1, maxLength: 8 }),
+        (chain) => {
+          const map = new Map<string, string>();
+          for (let i = 0; i < chain.length - 1; i++) {
+            map.set(chain[i]!, chain[i + 1]!);
+          }
+          const terminal = chain[chain.length - 1]!;
+          for (const node of chain) {
+            const resolved = resolveMergedSurvivorId(node, map);
+            expect(resolved).toBe(terminal);
+            expect(resolveMergedSurvivorId(resolved!, map)).toBe(terminal);
+          }
+          // Inserting a back-edge creates a cycle/lasso -> every node on/leading into cycle returns null
+          const cyclic = new Map(map);
+          cyclic.set(terminal, chain[0]!);
+          for (const node of chain) {
+            expect(resolveMergedSurvivorId(node, cyclic)).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

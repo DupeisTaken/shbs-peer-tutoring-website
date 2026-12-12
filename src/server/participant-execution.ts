@@ -148,10 +148,11 @@ export function activePairingRosterWhere(
  *
  * The Pairing rows stay in the database for attendance, audit and reinstatement
  * history, while freeing their room and tutor slot for future assignments.
- * Reversible disciplinary/voluntary removals (`finalizeRemoval`) intentionally
- * skip this helper so card-correction and checkpoint reinstatement preserve the
- * original schedule, room and group identity; disbanded rows remain hidden from
- * active rosters via `activePairingRosterWhere`.
+ * Disciplinary and voluntary removals (`finalizeRemoval`) also call this helper
+ * so disbanded pairings do not strand room reservations; `hasUnchangedRemovalOrigin`
+ * exempts the same-event disbanded release so card-correction reinstatement still
+ * restores membership on the unscheduled row, while disbanded rows stay hidden
+ * from active rosters via `activePairingRosterWhere`.
  */
 export async function releaseDisbandedPairingReservations(
   tx: TransactionDb,

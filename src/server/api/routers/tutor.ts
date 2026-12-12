@@ -1,5 +1,6 @@
 import {
   activePairingRosterWhere,
+  assertOperationalPairing,
   executionAssignments,
   executionSourceIdsBatch,
   supersededPairingIds,
@@ -970,6 +971,14 @@ export const tutorRouter = createTRPCRouter({
           await lockPlannedRoomSchedule(tx);
           await lockSessionPlanning(tx);
           if (!input.cohortId) {
+            const superseded = await supersededPairingIds(tx, allPairingIds);
+            if (superseded.length > 0) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This assignment was transferred. Open its current execution assignment before changing it.",
+              });
+            }
             const startsAt = parseProgramDateTime(
               `${dateKey}T${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}`,
               await getProgramTimeZone(tx),
@@ -1448,12 +1457,14 @@ export const tutorRouter = createTRPCRouter({
       return inTransaction(ctx.db, async (tx) => {
         // Continuation admission and release share these fences. Availability
         // cannot change between the tutee's final check and assignment commit.
+        // Follow canonical lock order: program:period -> username-namespace ->
+        // account-profile -> catalogue -> session-planning -> continuation.
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
+        await lockAccountProfile(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         await lockTutorContinuationRequests(tx, ctx.session.tutorId);
-        await lockAccountProfile(tx, ctx.session.user.id);
         const account = await tx.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
         });
@@ -1464,6 +1475,7 @@ export const tutorRouter = createTRPCRouter({
           account.tutorId !== ctx.session.tutorId ||
           account.suspendedAt ||
           account.mergedIntoId ||
+          account.recoveryVoidedAt ||
           account.tutorAccessRevoked ||
           account.role === "VIEWER" ||
           tutor?.status !== "ACTIVE"
@@ -1845,6 +1857,7 @@ export const tutorRouter = createTRPCRouter({
             code: "NOT_FOUND",
             message: "Current pairing not found for this tutor.",
           });
+        await assertOperationalPairing(tx, pairing.id);
         assertRoomVersion(pairing, input.expectedRoomVersion);
         if (input.slotId === null) {
           const members = await roomUnitMembers(tx, pairing);
@@ -2000,6 +2013,7 @@ export const tutorRouter = createTRPCRouter({
   /** Applications the signed-in tutor is assigned to interview, with candidate details,
    *  the panel's votes, and the head's final decision. */
   myInterviews: tutorProcedure.query(async ({ ctx }) => {
+    await assertFeatureEnabled(ctx.db, "INTERVIEWS");
     const myTutorId = ctx.session.tutorId;
     const assignments = await ctx.db.interviewAssignment.findMany({
       where: { tutorId: myTutorId },
@@ -2665,6 +2679,7 @@ export const tutorRouter = createTRPCRouter({
             message: "That tutee isn't on one of your pairings.",
           });
         }
+        await assertOperationalPairing(tx, input.pairingId);
         if (
           await tx.studentSurvey.findUnique({
             where: { tuteeId: input.tuteeId },
@@ -2829,15 +2844,17 @@ export const tutorRouter = createTRPCRouter({
   // --------------------------------------------------------------------------
   // Tutor meetings — self-excuse an upcoming absence (up to 45 min before the meeting).
   // --------------------------------------------------------------------------
-  meetingPeriods: tutorProcedure.query(({ ctx }) =>
-    meetingPeriods(ctx.db, ctx.session.tutorId),
-  ),
+  meetingPeriods: tutorProcedure.query(async ({ ctx }) => {
+    await assertFeatureEnabled(ctx.db, "MEETINGS");
+    return meetingPeriods(ctx.db, ctx.session.tutorId);
+  }),
 
   /** The current linked tutor's evidence only. Retained historical identities keep
    * their existing owned personal-history route; this read accepts no tutor ID. */
   meetingRecords: tutorProcedure
     .input(meetingPeriodInput)
     .query(async ({ ctx, input }) => {
+      await assertFeatureEnabled(ctx.db, "MEETINGS");
       const now = new Date();
       const { current } = await meetingPeriodContext(ctx.db);
       const historical =
@@ -2895,6 +2912,7 @@ export const tutorRouter = createTRPCRouter({
 
   /** Upcoming task count deliberately stays independent of period/history browsing. */
   myMeetings: tutorProcedure.query(async ({ ctx }) => {
+    await assertFeatureEnabled(ctx.db, "MEETINGS");
     const now = new Date();
     const meetings = await ctx.db.tutorMeeting.findMany({
       where: { date: { gte: now } },

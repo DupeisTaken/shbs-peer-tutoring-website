@@ -353,6 +353,9 @@ a lower bound).
   **Penalize** (default 0.5 h deduction for that period) or **Escalate**
   (Admin/Head direct; Coordinator proposes).
 - Attendance or patrol corrections reopen review and remove linked deductions.
+  Patrol corrections affect only overlapping in-person sessions and never clear
+  attendance-submission warnings; approving a warning re-checks Crew headcounts
+  and issues any withheld automatic absence cards.
   Failed reads never render as an empty queue; denied access conceals flags until
   a fresh successful read.
 
