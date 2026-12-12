@@ -152,6 +152,7 @@ it.each(["en", "zh"] as const)(
 afterAll(async () => {
   try {
     assertIsolatedTestDatabase(process.env.DATABASE_URL);
+    await db.emailDelivery.deleteMany();
     await db.user.deleteMany({ where: { id: uid } });
   } finally {
     await db.$disconnect();

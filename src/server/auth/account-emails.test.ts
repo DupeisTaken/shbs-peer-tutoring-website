@@ -122,6 +122,9 @@ afterAll(async () => {
         where: { id: { in: personIds } },
         data: { primaryUserId: null },
       });
+      await tx.emailDelivery.deleteMany({
+        where: { userId: { startsWith: "email54-" } },
+      });
       await tx.user.deleteMany({ where: fixtureUsers });
       // Delete only exclusive fixture metadata after its accounts are gone. Any
       // surviving participant, receipt or grouped identity keeps its Person row.
@@ -326,6 +329,7 @@ it.each([false, true])(
           where: { primaryUserId: owner.id },
           data: { primaryUserId: null },
         });
+        await tx.emailDelivery.deleteMany({ where: { userId: owner.id } });
         await tx.user.delete({ where: { id: owner.id } });
         if (owner.personId)
           await tx.person.deleteMany({

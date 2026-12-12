@@ -14,6 +14,7 @@ const primary = "unsubscribe-primary@example.test";
 const secondary = "unsubscribe-secondary@example.test";
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
+  await db.emailDelivery.deleteMany({ where: { userId } });
   await db.user.deleteMany({ where: { id: userId } });
   await db.user.create({
     data: {
@@ -34,6 +35,7 @@ beforeEach(async () => {
 afterAll(async () => {
   try {
     assertIsolatedTestDatabase(process.env.DATABASE_URL);
+    await db.emailDelivery.deleteMany({ where: { userId } });
     await db.user.deleteMany({ where: { id: userId } });
   } finally {
     await db.$disconnect();

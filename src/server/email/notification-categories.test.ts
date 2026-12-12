@@ -50,6 +50,7 @@ beforeEach(async () => {
 afterAll(async () => {
   try {
     assertIsolatedTestDatabase(process.env.DATABASE_URL);
+    await db.emailDelivery.deleteMany({ where: { userId: { in: ids } } });
     await db.user.deleteMany({ where: { id: { in: ids } } });
   } finally {
     await db.$disconnect();
