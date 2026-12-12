@@ -173,7 +173,7 @@ Open: `/admin/users`
 
 1. **Inspect the current handle** Open Users & Roles and verify the exact login and linked tutor. For a verified eligible account without a handle, Admin/Head can use Assign Username and confirm in the dialog; reading the directory alone does not allocate one.
 
-   Look for: Find Assign Username or the Username section inside Edit profile.
+   Look for: Find Assign Username or the Username section inside Edit Profile.
 
 2. **Edit explicitly** In Edit Profile → Username, enter 1–64 ASCII letters or digits and the required Reason for Intervention. Surrounding whitespace is trimmed and letters become lowercase. Review the old/new handles and the stated authority path.
 

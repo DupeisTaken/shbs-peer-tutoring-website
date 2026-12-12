@@ -1,3 +1,8 @@
+import {
+  parse as parseIcu,
+  TYPE as ICU_TYPE,
+  type MessageFormatElement,
+} from "@formatjs/icu-messageformat-parser";
 import { createTranslator } from "next-intl";
 import { describe, expect, it } from "vitest";
 
@@ -954,7 +959,11 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
         "schoolHours.emailHtml",
       ]),
       es: new Set(["schoolHours.rawChangeDuration"]),
-      fr: new Set(["admin.applications.na", "schoolHours.rawChangeDuration"]),
+      fr: new Set([
+        "admin.activity.panels.tutorApplications.votes",
+        "admin.applications.na",
+        "schoolHours.rawChangeDuration",
+      ]),
       de: new Set(["admin.landing.layout.blockTypes.RICH_TEXT"]),
     };
 
@@ -1006,13 +1015,44 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
       ]),
     };
 
-    const stripPlaceholders = (text: string) =>
-      text.replace(/\{[^}]+\}/g, " ").replace(/[^A-Za-z0-9]+/g, " ").trim();
+    // Extract rendered literal prose from the ICU AST (including nested plural/select
+    // branches and rich-text tags) so placeholders and ICU keywords never mask or
+    // distort untranslated English detection.
+    const ICU_SYNTAX_RE = /[{<>'#]/;
+    const collectLiterals = (
+      nodes: MessageFormatElement[],
+      parts: string[],
+    ): void => {
+      for (const node of nodes) {
+        if (node.type === ICU_TYPE.literal) {
+          parts.push(node.value);
+        } else if (node.type === ICU_TYPE.tag) {
+          collectLiterals(node.children, parts);
+        } else if (
+          node.type === ICU_TYPE.plural ||
+          node.type === ICU_TYPE.select
+        ) {
+          for (const option of Object.values(node.options)) {
+            collectLiterals(option.value, parts);
+          }
+        }
+      }
+    };
+    const extractLiteralWords = (text: string) => {
+      const raw = ICU_SYNTAX_RE.test(text)
+        ? (() => {
+            const parts: string[] = [];
+            collectLiterals(parseIcu(text), parts);
+            return parts.join(" ");
+          })()
+        : text;
+      return raw.replace(/[^A-Za-z0-9]+/g, " ").trim();
+    };
 
     // 1. No key with Latin text may stay verbatim-English across all 6 additional locales.
     const identicalInAllSix: string[] = [];
     for (const [key, enVal] of Object.entries(enFlat)) {
-      const stripped = stripPlaceholders(enVal);
+      const stripped = extractLiteralWords(enVal);
       if (!/[A-Za-z]/.test(stripped)) continue;
       if (globalTokenAllowlist.has(key)) continue;
       if (extraLocales.every((locale) => flatByLocale[locale][key] === enVal)) {
@@ -1028,7 +1068,7 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
       for (const [key, enVal] of Object.entries(enFlat)) {
         if (flatByLocale[locale][key] !== enVal) continue;
         if (globalTokenAllowlist.has(key) || allowed?.has(key)) continue;
-        const stripped = stripPlaceholders(enVal);
+        const stripped = extractLiteralWords(enVal);
         const latinWords = stripped
           .split(/\s+/)
           .filter((token) => /[A-Za-z]/.test(token));
@@ -1045,7 +1085,7 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
       const allowed = nonLatinExactAllowlist[locale as "zh" | "ja" | "ko" | "el"];
       for (const [key, enVal] of Object.entries(enFlat)) {
         if (flatByLocale[locale][key] !== enVal) continue;
-        const stripped = stripPlaceholders(enVal);
+        const stripped = extractLiteralWords(enVal);
         if (!/[A-Za-z]/.test(stripped)) continue;
         if (allowed.has(key)) continue;
         untranslatedNonLatin.push(`${locale}:${key} = ${JSON.stringify(enVal)}`);

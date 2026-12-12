@@ -2966,8 +2966,8 @@ export const managementArticles: HelpArticle[] = [
     route: "/admin/users",
     screenshot: "admin-users",
     focus: t(
-      "Find Assign Username or the Username section inside Edit profile.",
-      "找到分配用户名，或编辑资料中的用户名区块。",
+      "Find Assign Username or the Username section inside Edit Profile.",
+      "找到分配用户名，或“编辑个人资料”中的用户名区块。",
     ),
     prerequisites: [
       t(
