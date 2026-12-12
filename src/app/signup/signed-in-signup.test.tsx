@@ -727,6 +727,85 @@ describe("Signed-in tutor signup", () => {
         .getAttribute("href"),
     ).toBe("/dashboard");
   });
+
+  it("allows neutral historical-claim accounts (tutorId: null, tutorAccessRevoked: true) to view and submit tutor signup (#1045)", () => {
+    mocks.tutorOptions.mockReturnValue({
+      data: {
+        subjects: [{ id: "math", name: "Math", level: null }],
+        fields: signupSettings({
+          tutor: {
+            preferredContact: "optional",
+            secondSubject: "hidden",
+            thirdSubject: "hidden",
+            takenClass: "hidden",
+            classGrade: "hidden",
+            hasApScore: "hidden",
+            apScore: "hidden",
+            selfStudied: "hidden",
+            selfStudyNote: "hidden",
+          },
+        }).tutor,
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Claimed History",
+          firstName: "Claimed",
+          lastName: "History",
+          preferredName: null,
+          alternativeNames: null,
+          legacyName: null,
+          email: "claimed@example.test",
+          role: "STUDENT",
+          preferredContact: null,
+          tutorId: null,
+          tutorStatus: null,
+          tutorAccessRevoked: true,
+          hasPendingApplication: false,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    render(wrap(<TutorSignupForm />));
+    expect(screen.queryByText(en.public.signedInSignup.tutorRevoked)).toBeNull();
+
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "math" },
+    });
+    fireEvent.click(screen.getByLabelText("Accept policy"));
+    fireEvent.click(
+      screen.getByRole("button", { name: en.public.tutorSignup.submit }),
+    );
+    expect(mocks.tutorSubmitSignedIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("still blocks accounts with a revoked tutor profile (tutorId !== null, tutorAccessRevoked: true) (#1045)", () => {
+    mocks.tutorOptions.mockReturnValue({
+      data: {
+        subjects: [{ id: "math", name: "Math", level: null }],
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Revoked Tutor",
+          email: "revoked@example.test",
+          role: "STUDENT",
+          tutorId: "tutor-1",
+          tutorStatus: "ARCHIVED",
+          tutorAccessRevoked: true,
+          hasPendingApplication: false,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    render(wrap(<TutorSignupForm />));
+    expect(
+      screen.getByText(en.public.signedInSignup.tutorRevoked),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: en.public.tutorSignup.submit }),
+    ).toBeNull();
+  });
 });
 
 describe("Signed-in viewer signup", () => {

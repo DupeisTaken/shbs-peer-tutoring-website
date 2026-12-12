@@ -10,9 +10,13 @@ import {
   translatorProcedure as baseTranslatorProcedure,
   adminProcedure as baseAdminProcedure,
 } from "~/server/api/trpc";
+import {
+  deferUntilCommit,
+  translationPublicationScope,
+} from "~/server/db-scope";
 import { invalidateHomeCache } from "~/server/home/cache";
 
-const invalidateOnHomeMutation = async <T>({
+const invalidateOnHomeMutation = async <T extends { ok: boolean }>({
   next,
   type,
 }: {
@@ -20,7 +24,19 @@ const invalidateOnHomeMutation = async <T>({
   type: string;
 }) => {
   const result = await next();
-  if (type === "mutation") invalidateHomeCache();
+  if (
+    type === "mutation" &&
+    result.ok &&
+    !translationPublicationScope.getStore()
+  ) {
+    if (
+      !deferUntilCommit(async () => {
+        invalidateHomeCache();
+      })
+    ) {
+      invalidateHomeCache();
+    }
+  }
   return result;
 };
 

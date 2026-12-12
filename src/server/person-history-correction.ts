@@ -4,7 +4,7 @@ import { z } from "zod";
 import { isHistoricalTutor } from "~/lib/historical-academics";
 import { isHistoricalTutee } from "~/lib/tutee-history";
 import { accountHistoryReaderId, accountRetirementChain } from "./account-history";
-import { verifyPasswordConfirmation } from "./auth/password-confirmation";
+import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import { assignParticipantPerson } from "./person-identity";
 import { supersededPairingIds } from "./participant-execution";
@@ -156,7 +156,7 @@ export async function correctPersonHistory(db: DomainDb, actorId: string, raw: z
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "AcademicProfile", "AccountEmail", "SchoolDeparture", "StudentProfileOwnership", "TutorProfileOwnership", "RetiredHistoryOwnership", "HistoryRowOwnership", "Notification", "StudentQuarterBlock", "EmailDelivery" IN SHARE ROW EXCLUSIVE MODE`;
     const actor = await reviewer(tx, actorId);
     // A failed confirmation rejects this input; it does not revoke reviewer access.
-    if (!verifyPasswordConfirmation(actorId, password, actor.passwordHash)) throw new TRPCError({ code: "BAD_REQUEST", message: "Password is incorrect." });
+    if (!(await verifyPasswordConfirmationAsync(actorId, password, actor.passwordHash))) throw new TRPCError({ code: "BAD_REQUEST", message: "Password is incorrect." });
     const planned = await plan(tx, input);
     if (planned.preview.fingerprint !== input.fingerprint) throw new TRPCError({ code: "CONFLICT", message: "History or ownership changed. Reload and review the correction again." });
     const choices = new Map(input.decisions.map((row) => [rowKey(row), row]));

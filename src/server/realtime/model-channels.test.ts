@@ -70,6 +70,8 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
       { recoveryVoidedAt: new Date("2026-10-26T08:00:00Z") },
       { historyAccessRevision: { increment: 1 } },
       { mustChangePassword: true },
+      { emailVerifiedAt: null },
+      { emailVerifiedAt: new Date("2026-10-26T08:00:00Z") },
     ];
     for (const data of authDatas) {
       expect(

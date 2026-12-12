@@ -263,7 +263,7 @@ export function TwoFactorSettings({
                   ref={containerRef}
                   noValidate
                   aria-busy={update.isPending || refreshing}
-                  className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-end"
+                  className="border-t border-slate-100 pt-4"
                   onSubmit={(event) => {
                     event.preventDefault();
                     // The ref also closes the same-turn gap before mutation state renders.
@@ -279,55 +279,57 @@ export function TwoFactorSettings({
                     update.mutate({ enabled: !enabled, currentPassword });
                   }}
                 >
-                  <label className="block min-w-0 flex-1 space-y-1 sm:max-w-sm">
-                    <span className="label">{t("currentPassword")}</span>
-                    <input
-                      value={currentPassword}
-                      onChange={(event) => {
-                        if (blocked || admitted.current || reading.current)
-                          return;
-                        setCurrentPassword(event.target.value);
-                        setSaved(false);
-                        if (update.error) update.reset?.();
-                      }}
-                      disabled={blocked}
-                      type="password"
-                      autoComplete="current-password"
-                      maxLength={PASSWORD_MAX_LENGTH}
-                      aria-invalid={
-                        Boolean(update.error) ||
-                        (attempted && passwordMissing)
-                      }
-                      aria-describedby={
-                        [
-                          update.error ? "two-factor-error" : null,
-                          attempted && passwordMissing
-                            ? "two-factor-password-error"
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(" ") || undefined
-                      }
-                      className="input min-h-11 lg:min-h-10"
-                    />
-                    <FieldError id="two-factor-password-error">
-                      {attempted && passwordMissing
-                        ? validationText("enterPassword")
-                        : null}
-                    </FieldError>
-                  </label>
-                  <Button
-                    type="submit"
-                    variant={enabled ? "secondary" : "primary"}
-                    className="shrink-0"
-                    disabled={!canSubmit}
-                  >
-                    {update.isPending
-                      ? t("saving")
-                      : enabled
-                        ? t("disable")
-                        : t("enable")}
-                  </Button>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                    <label className="block min-w-0 flex-1 space-y-1 sm:max-w-sm">
+                      <span className="label">{t("currentPassword")}</span>
+                      <input
+                        value={currentPassword}
+                        onChange={(event) => {
+                          if (blocked || admitted.current || reading.current)
+                            return;
+                          setCurrentPassword(event.target.value);
+                          setSaved(false);
+                          if (update.error) update.reset?.();
+                        }}
+                        disabled={blocked}
+                        type="password"
+                        autoComplete="current-password"
+                        maxLength={PASSWORD_MAX_LENGTH}
+                        aria-invalid={
+                          Boolean(update.error) ||
+                          (attempted && passwordMissing)
+                        }
+                        aria-describedby={
+                          [
+                            update.error ? "two-factor-error" : null,
+                            attempted && passwordMissing
+                              ? "two-factor-password-error"
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || undefined
+                        }
+                        className="input min-h-11 lg:min-h-10"
+                      />
+                    </label>
+                    <Button
+                      type="submit"
+                      variant={enabled ? "secondary" : "primary"}
+                      className="shrink-0"
+                      disabled={!canSubmit}
+                    >
+                      {update.isPending
+                        ? t("saving")
+                        : enabled
+                          ? t("disable")
+                          : t("enable")}
+                    </Button>
+                  </div>
+                  <FieldError id="two-factor-password-error">
+                    {attempted && passwordMissing
+                      ? validationText("enterPassword")
+                      : null}
+                  </FieldError>
                 </form>
               )}
               {update.error && (

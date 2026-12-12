@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as password from "./password";
 import {
   verifyPasswordConfirmation as confirm,
+  verifyPasswordConfirmationAsync as confirmAsync,
   PASSWORD_CONFIRMATION_MAX_ATTEMPTS as LIMIT,
   PASSWORD_CONFIRMATION_WINDOW_MS as WINDOW,
 } from "./password-confirmation";
@@ -52,4 +53,49 @@ it("recovers one slot at a time in a sliding window rather than resetting the wh
   expect(verify).toHaveBeenCalledTimes(LIMIT + 1);
   vi.advanceTimersByTime(60_000);
   expect(confirm(id, "valid", hash)).toBe(true);
+});
+
+it("verifyPasswordConfirmationAsync reserves synchronously before awaiting async scrypt and enforces bounds/isolation", async () => {
+  const id = randomUUID();
+  const syncSpy = vi.spyOn(password, "verifyPassword");
+  const asyncSpy = vi.spyOn(password, "verifyPasswordAsync");
+
+  for (const bad of ["", "x".repeat(1025)]) {
+    await expect(confirmAsync(id, bad, hash)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+  }
+  expect(asyncSpy).not.toHaveBeenCalled();
+
+  // Passwordless accounts consume a slot without invoking scrypt.
+  expect(await confirmAsync(id, "anything", null)).toBe(false);
+  expect(asyncSpy).not.toHaveBeenCalled();
+
+  // Remaining LIMIT - 1 slots run through async scrypt concurrently; excess calls fail closed synchronously.
+  const burst = await Promise.allSettled(
+    Array.from({ length: 20 }, (_, idx) =>
+      confirmAsync(id, idx === 0 ? "  valid password  " : "wrong", hash),
+    ),
+  );
+  const fulfilled = burst.filter((r) => r.status === "fulfilled");
+  const rejected = burst.filter((r) => r.status === "rejected");
+  expect(fulfilled).toHaveLength(LIMIT - 1);
+  expect(fulfilled[0]).toEqual({ status: "fulfilled", value: true });
+  expect(rejected).toHaveLength(20 - (LIMIT - 1));
+  for (const r of rejected) {
+    expect(r.reason).toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  }
+  expect(asyncSpy).toHaveBeenCalledTimes(LIMIT - 1);
+  expect(syncSpy).not.toHaveBeenCalled();
+
+  // Independent account budget is unaffected; expiry recovers without sliding forward on denials.
+  expect(await confirmAsync(randomUUID(), "  valid password  ", hash)).toBe(
+    true,
+  );
+  vi.advanceTimersByTime(WINDOW - 1);
+  await expect(
+    confirmAsync(id, "  valid password  ", hash),
+  ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  vi.advanceTimersByTime(1);
+  expect(await confirmAsync(id, "  valid password  ", hash)).toBe(true);
 });
