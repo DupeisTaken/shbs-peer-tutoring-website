@@ -6738,6 +6738,7 @@ export const adminRouter = createTRPCRouter({
           actorId: ctx.session.user.id,
           source: "STAFF",
           skipLock: true,
+          skipProgramPeriodLock: true,
         });
       }),
     ),
