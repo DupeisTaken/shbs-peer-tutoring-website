@@ -149,7 +149,7 @@ const element = () => (
 it("collects explicit hours and attendance for approval, and only writes after the consequence review", async () => {
   render(element());
   fireEvent.change(
-    screen.getByLabelText(messages.tutor.interviews.decisionCommentPlaceholder),
+    screen.getByPlaceholderText(messages.tutor.interviews.decisionCommentPlaceholder),
     { target: { value: "Panel decision draft" } },
   );
   fireEvent.click(
@@ -210,7 +210,7 @@ it.each(["hours", "notifications", "unread"])(
     read.mockRejectedValueOnce(new Error("Read offline"));
     render(element());
     fireEvent.change(
-      screen.getByLabelText(
+      screen.getByPlaceholderText(
         messages.tutor.interviews.decisionCommentPlaceholder,
       ),
       {
@@ -260,14 +260,14 @@ it.each(["hours", "notifications", "unread"])(
 it("retains failed decision drafts and distinguishes queued approval from applied success", () => {
   const view = render(element());
   fireEvent.change(
-    screen.getByLabelText(messages.tutor.interviews.decisionCommentPlaceholder),
+    screen.getByPlaceholderText(messages.tutor.interviews.decisionCommentPlaceholder),
     { target: { value: "Keep this evidence" } },
   );
   state.error = "Record changed. Review the current evidence.";
   view.rerender(element());
   expect(screen.getByRole("alert").textContent).toContain(state.error);
   expect(
-    screen.getByLabelText<HTMLInputElement>(
+    screen.getByPlaceholderText<HTMLInputElement>(
       messages.tutor.interviews.decisionCommentPlaceholder,
     ).value,
   ).toBe("Keep this evidence");
@@ -288,7 +288,7 @@ it("only the chair gets final decision controls", () => {
   state.isHead = false;
   render(element());
   expect(
-    screen.queryByLabelText(
+    screen.queryByPlaceholderText(
       messages.tutor.interviews.decisionCommentPlaceholder,
     ),
   ).toBeNull();
@@ -310,7 +310,7 @@ it.each([
     state.rejects = rejects;
     render(element());
     fireEvent.change(
-      screen.getByLabelText(
+      screen.getByPlaceholderText(
         messages.tutor.interviews.decisionCommentPlaceholder,
       ),
       { target: { value: "Reviewed" } },
@@ -327,7 +327,7 @@ it.each([
 
 it("does not silently adopt a refreshed application version and preserves drafts when explicit reload fails", async () => {
   const view = render(element());
-  const input = screen.getByLabelText<HTMLInputElement>(
+  const input = screen.getByPlaceholderText<HTMLInputElement>(
     messages.tutor.interviews.decisionCommentPlaceholder,
   );
   fireEvent.change(input, { target: { value: "Old reviewed evidence" } });
@@ -395,7 +395,7 @@ it("cancels vote and final-decision drafts without writing", () => {
   const vote = screen.getByLabelText<HTMLInputElement>(
     messages.tutor.interviews.voteCommentPlaceholder,
   );
-  const decision = screen.getByLabelText<HTMLInputElement>(
+  const decision = screen.getByPlaceholderText<HTMLInputElement>(
     messages.tutor.interviews.decisionCommentPlaceholder,
   );
   fireEvent.change(vote, { target: { value: "Unsaved vote evidence" } });

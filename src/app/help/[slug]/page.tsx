@@ -184,13 +184,13 @@ export default async function HelpArticlePage({
 
           <section
             id="expected"
-            className="scroll-mt-28 rounded-lg border border-emerald-200 bg-emerald-50 p-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 sm:p-5 lg:scroll-mt-20"
+            className="scroll-mt-28 rounded-lg border border-green-200 bg-green-50 p-4 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 sm:p-5 lg:scroll-mt-20"
             aria-labelledby="expected-title"
           >
-            <h2 id="expected-title" className="section-title text-emerald-950">
+            <h2 id="expected-title" className="section-title text-green-950">
               {copy.expected}
             </h2>
-            <p className="mt-2 text-sm leading-7 text-emerald-950">
+            <p className="mt-2 text-sm leading-7 text-green-950">
               {article.expected[locale]}
             </p>
           </section>

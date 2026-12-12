@@ -177,6 +177,12 @@ afterEach(cleanup);
 it("requires a password to promote/remove/add while leaving code entry available", () => {
   view(<AccountEmails />);
   expect(
+    screen.getByRole("button", { name: "Remove" }).className,
+  ).toContain("btn-danger");
+  expect(
+    screen.getByRole("button", { name: "Cancel pending" }).className,
+  ).toContain("btn-danger");
+  expect(
     screen
       .getByRole("button", { name: "Make primary" })
       .hasAttribute("disabled"),
