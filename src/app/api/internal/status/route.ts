@@ -4,7 +4,11 @@ import {
   getDbPoolMetrics,
   getEventLoopLagSnapshot,
 } from "~/server/observability/metrics";
-import { getQueueBacklogSnapshot } from "~/server/observability/queue-backlog";
+import {
+  QUEUE_STALE_THRESHOLD_SECONDS,
+  evaluateOperationalStatus,
+  getQueueBacklogSnapshot,
+} from "~/server/observability/queue-backlog";
 import { getWorkersSnapshot } from "~/server/observability/worker-monitor";
 import { getPgListenerStatus } from "~/server/realtime/notify-bus";
 import { getSseStats } from "~/server/realtime/sse-hub";
@@ -13,7 +17,6 @@ import { isShuttingDown, withInFlightRequest } from "~/server/shutdown";
 
 export const dynamic = "force-dynamic";
 
-const QUEUE_STALE_THRESHOLD_SECONDS = 300;
 const PROXY_FORWARDING_HEADERS = [
   "x-signup-client-ip",
   "x-forwarded-for",
@@ -101,70 +104,27 @@ export async function GET(request: Request): Promise<Response> {
       eventLoopLagMs: getEventLoopLagSnapshot(),
     };
 
-    const reasons: string[] = [];
-    if (shuttingDown) {
-      reasons.push("shutting_down");
-    }
-    if (dbPool?.configured) {
-      if (dbPool.waiting > 0) {
-        reasons.push("db_pool_waiting");
-      }
-      if (dbPool.max > 0 && dbPool.active / dbPool.max >= 0.9) {
-        reasons.push("db_pool_saturated");
-      }
-    }
-    if (pgListener.started && !pgListener.connected) {
-      reasons.push("pg_listener_disconnected");
-    }
-    if (workers.degraded) {
-      for (const workerName of workers.degradedWorkers) {
-        reasons.push(`worker_degraded:${workerName}`);
-      }
-    }
-    if (!queues.available) {
-      reasons.push("queues_unavailable");
-    } else {
-      if (
-        queues.emailDelivery.oldestPendingSeconds >
-          QUEUE_STALE_THRESHOLD_SECONDS ||
-        queues.emailDelivery.failed > 0 ||
-        queues.emailDelivery.uncertain > 0
-      ) {
-        reasons.push("queue_backlog:email_delivery");
-      }
-      if (
-        queues.sessionNotice.oldestPendingSeconds >
-          QUEUE_STALE_THRESHOLD_SECONDS ||
-        queues.sessionNotice.failed > 0 ||
-        queues.sessionNotice.blocked > 0
-      ) {
-        reasons.push("queue_backlog:session_notice");
-      }
-      if (
-        queues.studentSignupNotice.oldestPendingSeconds >
-          QUEUE_STALE_THRESHOLD_SECONDS ||
-        queues.studentSignupNotice.failed > 0
-      ) {
-        reasons.push("queue_backlog:student_signup_notice");
-      }
-      if (
-        queues.scheduledProgramRefresh.blocked > 0 ||
-        queues.scheduledProgramRefresh.failed > 0 ||
-        queues.scheduledProgramRefresh.due > 0
-      ) {
-        reasons.push("queue_backlog:scheduled_program_refresh");
-      }
-    }
-
-    const degraded = reasons.length > 0;
-    const ok = !shuttingDown && !degraded;
+    const { ok, ready, degraded, reasons, readinessReasons, queueReasons } =
+      evaluateOperationalStatus(
+        {
+          shuttingDown,
+          dbPool,
+          pgListener,
+          workers,
+          queues,
+        },
+        QUEUE_STALE_THRESHOLD_SECONDS,
+      );
 
     return Response.json(
       {
         ok,
+        ready,
         degraded,
         shuttingDown,
         reasons,
+        readinessReasons,
+        queueReasons,
         ts: new Date().toISOString(),
         uptimeSeconds: Math.round(process.uptime() * 1000) / 1000,
         dbPool,
