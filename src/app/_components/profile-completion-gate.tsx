@@ -523,7 +523,7 @@ export function ProfileCompletionDialog({
     const sectionInvalid = attempted && !ready;
     const cardClass = `rounded-xl border p-4 shadow-2xs transition-colors sm:p-5 ${
       ready
-        ? "border-emerald-200/90 bg-emerald-50/25"
+        ? "border-green-200/90 bg-green-50/25"
         : "border-slate-200 bg-white"
     }`;
     const badge = (

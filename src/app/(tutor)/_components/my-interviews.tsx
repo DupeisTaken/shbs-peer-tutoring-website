@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useState,
   type ReactNode,
@@ -15,7 +16,12 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { DisclosureIcon } from "~/app/_components/icons";
+import { FieldRequirement } from "~/app/_components/field-requirement";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
 import { InlineNotice } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
@@ -450,6 +456,10 @@ function HeadDecision({
   const t = useTranslations();
   const utils = api.useUtils();
   const [comment, setComment] = useState("");
+  const commentId = useId();
+  const commentErrorId = `${commentId}-error`;
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLDivElement>();
   const { confirm, dialog } = useDialog();
   const [version, setVersion] = useState(expectedUpdatedAt);
   const [reloading, setReloading] = useState(false);
@@ -528,8 +538,13 @@ function HeadDecision({
     );
   }
 
+  const commentInvalid = attempted && !comment.trim();
+
   return (
-    <div className="mt-2 space-y-2 border-t border-slate-100 pt-2">
+    <div
+      ref={containerRef}
+      className="mt-2 space-y-2 border-t border-slate-100 pt-2"
+    >
       {dialog}
       <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
         {t("tutor.interviews.headDecision")}
@@ -541,19 +556,30 @@ function HeadDecision({
           majority,
         })}
       </p>
-      <input
-        className="input w-full"
-        placeholder={t("tutor.interviews.decisionCommentPlaceholder")}
-        value={comment}
-        aria-label={t("tutor.interviews.decisionCommentPlaceholder")}
-        disabled={decide.isPending || queued || reloading || approvalBlocked}
-        onChange={(e) => setComment(e.target.value)}
-      />
+      <div>
+        <label className="label" htmlFor={commentId}>
+          {t("tutor.interviews.decisionCommentLabel")}
+          <FieldRequirement state="required" />
+        </label>
+        <input
+          id={commentId}
+          className="input w-full"
+          placeholder={t("tutor.interviews.decisionCommentPlaceholder")}
+          value={comment}
+          aria-invalid={commentInvalid || undefined}
+          aria-describedby={commentInvalid ? commentErrorId : undefined}
+          disabled={decide.isPending || queued || reloading || approvalBlocked}
+          onChange={(e) => setComment(e.target.value)}
+        />
+        <FieldError id={commentErrorId}>
+          {commentInvalid ? t("formValidation.enterComment") : null}
+        </FieldError>
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
+          type="button"
           className="btn-primary btn-sm"
           disabled={
-            !comment.trim() ||
             approvalBlocked ||
             decide.isPending ||
             queued ||
@@ -562,14 +588,21 @@ function HeadDecision({
             tally.accepts + tally.rejects < panelSize ||
             tally.accepts < tally.rejects
           }
-          onClick={() => onApprove(comment.trim(), version)}
+          onClick={() => {
+            if (!comment.trim()) {
+              markAttempted();
+              return;
+            }
+            resetValidation();
+            onApprove(comment.trim(), version);
+          }}
         >
           {t("tutor.interviews.approve")}
         </button>
         <button
-          className="btn-secondary btn-sm"
+          type="button"
+          className="btn-danger btn-sm"
           disabled={
-            !comment.trim() ||
             decide.isPending ||
             approvalBlocked ||
             queued ||
@@ -578,7 +611,14 @@ function HeadDecision({
             tally.accepts + tally.rejects < panelSize ||
             tally.rejects < tally.accepts
           }
-          onClick={() => void recordDecision(false)}
+          onClick={() => {
+            if (!comment.trim()) {
+              markAttempted();
+              return;
+            }
+            resetValidation();
+            void recordDecision(false);
+          }}
         >
           {t("tutor.interviews.reject")}
         </button>
@@ -595,6 +635,7 @@ function HeadDecision({
             setComment("");
             setVersion(expectedUpdatedAt);
             setReloadError("");
+            resetValidation();
             decide.reset();
           }}
         >
@@ -602,6 +643,7 @@ function HeadDecision({
         </button>
         {decide.error && !queued && (
           <button
+            type="button"
             className="btn-secondary btn-sm"
             disabled={reloading || decide.isPending}
             onClick={async () => {
@@ -617,6 +659,7 @@ function HeadDecision({
                 if (!current) throw new Error(t("tutor.tasks.loadError"));
                 setVersion(current.updatedAt);
                 setComment("");
+                resetValidation();
                 decide.reset();
               } catch (error) {
                 setReloadError(

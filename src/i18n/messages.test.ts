@@ -925,3 +925,104 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     }
   });
 });
+
+describe("UI copy regressions (#1056)", () => {
+  const flattenMessages = (
+    node: unknown,
+    prefix = "",
+  ): Array<[string, string]> => {
+    if (typeof node === "string") return [[prefix, node]];
+    if (!node || typeof node !== "object") return [];
+    const entries: Array<[string, string]> = [];
+    for (const [k, v] of Object.entries(node)) {
+      const next = prefix ? `${prefix}.${k}` : k;
+      entries.push(...flattenMessages(v, next));
+    }
+    return entries;
+  };
+
+  it("omits embedded (required) markers across all bundled locales on labelled fields", () => {
+    const markerPattern =
+      /\((?:required|obligatori[oa]|requise?|obligatoire|erforderlich|필수|απαιτείται|υποχρεωτική)\)|（(?:必填|必須)）/i;
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      for (const [key, value] of [
+        ["approvals.review.noteRequired", m.approvals.review.noteRequired],
+        ["tutor.attendance.reasonRequired", m.tutor.attendance.reasonRequired],
+        [
+          "tutor.interviews.decisionCommentPlaceholder",
+          m.tutor.interviews.decisionCommentPlaceholder,
+        ],
+      ] as const) {
+        expect(value.trim(), `${locale}.${key}`).not.toBe("");
+        expect(value, `${locale}.${key}`).not.toMatch(markerPattern);
+      }
+    }
+    for (const [key, value] of flattenMessages(en)) {
+      expect(value, `en.${key}`).not.toMatch(/\(required\)/i);
+    }
+    for (const [key, value] of flattenMessages(zh)) {
+      expect(value, `zh.${key}`).not.toMatch(/（必填）|\(必填\)/);
+    }
+  });
+
+  it("omits internal snapshot jargon from user-facing UI copy across all bundled locales", () => {
+    const jargonPattern =
+      /\bsnapshot\b|快照|instantánea|instantané|Momentaufnahme|スナップショット|스냅샷|στιγμιότυπο/i;
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      for (const [key, value] of [
+        [
+          "translationEditor.pageTarget.currentHelp",
+          m.translationEditor.pageTarget.currentHelp,
+        ],
+        ["approvals.review.updateHelp", m.approvals.review.updateHelp],
+        ["approvals.review.noFieldChanges", m.approvals.review.noFieldChanges],
+        ["schoolCalendar.currentCalendar", m.schoolCalendar.currentCalendar],
+        ["monthlyHours.snapshot", m.monthlyHours.snapshot],
+        ["monthlyHours.immutableHelp", m.monthlyHours.immutableHelp],
+        [
+          "legacySignupDecline.snapshotHelp",
+          m.legacySignupDecline.snapshotHelp,
+        ],
+      ] as const) {
+        expect(value.trim(), `${locale}.${key}`).not.toBe("");
+        expect(value, `${locale}.${key}`).not.toMatch(jargonPattern);
+      }
+    }
+    for (const [key, value] of flattenMessages(en)) {
+      if (key.startsWith("auditEventDetails.presentation.")) continue;
+      expect(value, `en.${key}`).not.toMatch(/\bsnapshot\b/i);
+    }
+    for (const [key, value] of flattenMessages(zh)) {
+      if (key.startsWith("auditEventDetails.presentation.")) continue;
+      expect(value, `zh.${key}`).not.toMatch(/快照/);
+    }
+  });
+
+  it("provides localized copy across all bundled locales for new validation and review keys", () => {
+    expect(en.translationEditor.rejectConfirmTitle).toBe(
+      "Reject Translation Draft?",
+    );
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      for (const [key, value] of [
+        [
+          "translationEditor.rejectConfirmTitle",
+          m.translationEditor.rejectConfirmTitle,
+        ],
+        [
+          "translationEditor.rejectConfirmHelp",
+          m.translationEditor.rejectConfirmHelp,
+        ],
+        [
+          "tutor.interviews.decisionCommentLabel",
+          m.tutor.interviews.decisionCommentLabel,
+        ],
+        ["monthlyHours.invalidDay", m.monthlyHours.invalidDay],
+      ] as const) {
+        expect(value.trim(), `${locale}.${key}`).not.toBe("");
+      }
+    }
+  });
+});
