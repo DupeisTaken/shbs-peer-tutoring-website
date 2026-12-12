@@ -72,14 +72,34 @@ export function SubjectAvailability() {
   useEffect(() => {
     if (denied || authorizationDenied) revokeReview();
   }, [denied, authorizationDenied, revokeReview]);
+  const invalidateAvailabilityViews = () =>
+    settleRefreshes([
+      () => invalidateAndReport(utils.subjectAvailability.options),
+      ...(utils.subjectAvailability.mySubjects
+        ? [() => invalidateAndReport(utils.subjectAvailability.mySubjects)]
+        : []),
+      ...(utils.subjectAvailability.mine
+        ? [() => invalidateAndReport(utils.subjectAvailability.mine)]
+        : []),
+      () => invalidateAndReport(utils.admin.subjectEligibility),
+      ...(utils.admin.tutors
+        ? [() => invalidateAndReport(utils.admin.tutors)]
+        : []),
+      ...(utils.qualificationApplication?.mine
+        ? [() => invalidateAndReport(utils.qualificationApplication.mine)]
+        : []),
+      ...(utils.interviewManagement?.options
+        ? [() => invalidateAndReport(utils.interviewManagement.options)]
+        : []),
+      ...(utils.tutorDetails
+        ? [() => invalidateAndReport(utils.tutorDetails)]
+        : []),
+    ]);
   // Accepted writes recover only through reads; a failed synchronization cannot replay them.
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await settleRefreshes([
-        () => invalidateAndReport(utils.subjectAvailability.options),
-        () => invalidateAndReport(utils.admin.subjectEligibility),
-      ]);
+      await invalidateAvailabilityViews();
       setRefreshFailed(false);
       admitted.current = false;
     } catch {
@@ -547,12 +567,7 @@ export function SubjectAvailability() {
                   qualified,
                   reason,
                 }),
-              refresh: async () => {
-                await settleRefreshes([
-                  () => invalidateAndReport(utils.subjectAvailability.options),
-                  () => invalidateAndReport(utils.admin.subjectEligibility),
-                ]);
-              },
+              refresh: invalidateAvailabilityViews,
               approvalId: queuedApprovalId,
               repeatAfterRefresh: true,
             });

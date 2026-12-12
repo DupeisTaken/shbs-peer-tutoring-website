@@ -567,7 +567,15 @@ function ApplicationCard({
                   <ul className="mt-1 space-y-0.5">
                     {app.votes.map((v, i) => (
                       <li key={i} className="text-xs text-slate-600">
-                        {v.accept ? "👍" : "👎"} {v.tutor.englishName}
+                        <span aria-hidden="true">
+                          {v.accept ? "👍" : "👎"}
+                        </span>
+                        <span className="sr-only">
+                          {v.accept
+                            ? t("admin.applications.accept")
+                            : t("admin.applications.reject")}
+                        </span>{" "}
+                        {v.tutor.englishName}
                         {v.comment ? ` — ${v.comment}` : ""}
                       </li>
                     ))}

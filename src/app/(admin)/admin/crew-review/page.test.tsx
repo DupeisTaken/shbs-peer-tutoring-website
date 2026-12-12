@@ -1,20 +1,33 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../../../messages/en.json";
+import { ReadOnlyProvider } from "~/app/_components/read-only";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { createTestQueryClient } from "~/test/query-client";
 
-const mocks = vi.hoisted(() => ({
+const state = vi.hoisted(() => ({
   decideApp: vi.fn(),
   decideReq: vi.fn(),
+  invalidateCrewRoster: vi.fn(),
+  invalidateCrewApplications: vi.fn(),
+  invalidateCrewRequests: vi.fn(),
+  invalidateCrewIssuedCodes: vi.fn(),
+  invalidateCrewSummary: vi.fn(),
+  invalidateAccounts: vi.fn(),
+  invalidateRegistrationCodes: vi.fn(),
+  invalidateNavQueueCounts: vi.fn(),
+  invalidateActivitySummary: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -22,19 +35,19 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/admin/crew-review",
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("~/app/_components/read-only", () => ({
-  useReadOnly: () => false,
-}));
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
       admin: {
-        crewApplications: { invalidate: vi.fn() },
-        crewRequests: { invalidate: vi.fn() },
-        crewIssuedCodes: { invalidate: vi.fn() },
-        crewMembers: { invalidate: vi.fn() },
-        registrationCodes: { invalidate: vi.fn() },
-        navCounts: { invalidate: vi.fn() },
+        crewRoster: { invalidate: state.invalidateCrewRoster },
+        crewApplications: { invalidate: state.invalidateCrewApplications },
+        crewRequests: { invalidate: state.invalidateCrewRequests },
+        crewIssuedCodes: { invalidate: state.invalidateCrewIssuedCodes },
+        crewSummary: { invalidate: state.invalidateCrewSummary },
+        accounts: { invalidate: state.invalidateAccounts },
+        registrationCodes: { invalidate: state.invalidateRegistrationCodes },
+        navQueueCounts: { invalidate: state.invalidateNavQueueCounts },
+        activitySummary: { invalidate: state.invalidateActivitySummary },
       },
     }),
     admin: {
@@ -90,13 +103,13 @@ vi.mock("~/trpc/react", () => ({
       },
       decideCrewApplication: {
         useMutation: () => ({
-          mutateAsync: mocks.decideApp,
+          mutateAsync: state.decideApp,
           isPending: false,
         }),
       },
       decideCrewRequest: {
         useMutation: () => ({
-          mutateAsync: mocks.decideReq,
+          mutateAsync: state.decideReq,
           isPending: false,
         }),
       },
@@ -106,7 +119,18 @@ vi.mock("~/trpc/react", () => ({
 
 import CrewReviewPage from "./page";
 
+let perfNow = 1_000;
+const advanceDelay = () => {
+  perfNow += INTERVENTION_REVIEW_DELAY_MS;
+  act(() => {
+    fireEvent(window, new Event("focus"));
+  });
+};
+
 beforeEach(() => {
+  vi.clearAllMocks();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: {
       configurable: true,
@@ -121,22 +145,68 @@ beforeEach(() => {
       },
     },
   });
+  state.decideApp.mockResolvedValue({ ok: true, code: "CREW5" });
+  state.decideReq.mockResolvedValue({ ok: true });
+  for (const spy of [
+    state.invalidateCrewRoster,
+    state.invalidateCrewApplications,
+    state.invalidateCrewRequests,
+    state.invalidateCrewIssuedCodes,
+    state.invalidateCrewSummary,
+    state.invalidateAccounts,
+    state.invalidateRegistrationCodes,
+    state.invalidateNavQueueCounts,
+    state.invalidateActivitySummary,
+  ]) {
+    spy.mockResolvedValue(undefined);
+  }
 });
 
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
 function mount() {
   return render(
     <QueryClientProvider client={createTestQueryClient()}>
-      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
-        <CrewReviewPage />
+      <NextIntlClientProvider
+        locale="en"
+        timeZone="Asia/Shanghai"
+        messages={en}
+      >
+        <ReadOnlyProvider value={false}>
+          <CrewReviewPage />
+        </ReadOnlyProvider>
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
 }
+
+it("invalidates registrationCodes, accounts, and activitySummary along with crew caches after deciding a crew application (#1117)", async () => {
+  mount();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.crew.accept }),
+  );
+  const dialog = screen.getByRole("dialog");
+  advanceDelay();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.admin.crew.accept }),
+  );
+
+  await waitFor(() =>
+    expect(state.invalidateCrewApplications).toHaveBeenCalledTimes(1),
+  );
+  expect(state.invalidateCrewRoster).toHaveBeenCalledTimes(1);
+  expect(state.invalidateCrewRequests).toHaveBeenCalledTimes(1);
+  expect(state.invalidateCrewIssuedCodes).toHaveBeenCalledTimes(1);
+  expect(state.invalidateCrewSummary).toHaveBeenCalledTimes(1);
+  expect(state.invalidateAccounts).toHaveBeenCalledTimes(1);
+  expect(state.invalidateRegistrationCodes).toHaveBeenCalledTimes(1);
+  expect(state.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(state.invalidateActivitySummary).toHaveBeenCalledTimes(1);
+});
 
 it("styles Reject/Deny with btn-danger and uses neutral primary modals for Accept/Approve (#1055)", () => {
   mount();

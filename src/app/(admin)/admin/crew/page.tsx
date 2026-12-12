@@ -113,6 +113,18 @@ export default function CrewPage() {
     settleRefreshes([
       () => invalidateAndReport(utils.admin.crewRoster),
       () => invalidateAndReport(utils.admin.crewSummary),
+      ...(utils.admin.accounts
+        ? [() => invalidateAndReport(utils.admin.accounts)]
+        : []),
+      ...(utils.admin.crewRequests
+        ? [() => invalidateAndReport(utils.admin.crewRequests)]
+        : []),
+      ...(utils.admin.navQueueCounts
+        ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
+        : []),
     ]);
 
   const busy = review.busy || setStatus.isPending || removeCrew.isPending;

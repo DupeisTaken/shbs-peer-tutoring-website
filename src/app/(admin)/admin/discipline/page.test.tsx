@@ -35,6 +35,11 @@ const state = vi.hoisted(() => {
       | undefined
       | ((input: unknown) => Promise<unknown>),
     invalidate: vi.fn(),
+    invalidateTutees: vi.fn(),
+    invalidateTuteeStats: vi.fn(),
+    invalidateTuteeRemovalRequests: vi.fn(),
+    invalidateNavQueueCounts: vi.fn(),
+    invalidateActivitySummary: vi.fn(),
     reset: vi.fn(),
     fetch: vi.fn(),
     options,
@@ -45,6 +50,11 @@ vi.mock("~/trpc/react", () => ({
     useUtils: () => ({
       admin: {
         disciplinaryCards: { invalidate: state.invalidate, fetch: state.fetch },
+        tutees: { invalidate: state.invalidateTutees },
+        tuteeStats: { invalidate: state.invalidateTuteeStats },
+        tuteeRemovalRequests: { invalidate: state.invalidateTuteeRemovalRequests },
+        navQueueCounts: { invalidate: state.invalidateNavQueueCounts },
+        activitySummary: { invalidate: state.invalidateActivitySummary },
       },
     }),
     admin: {
@@ -483,6 +493,26 @@ it("retains the actual table-detail discipline draft and original version after 
       expectedUpdatedAt: originalVersion,
     }),
   );
+});
+
+it("invalidates tutee, removal-request, nav-badge, and activity caches after reviewCard (#1117)", async () => {
+  state.invalidateTutees.mockResolvedValue(undefined);
+  state.invalidateTuteeStats.mockResolvedValue(undefined);
+  state.invalidateTuteeRemovalRequests.mockResolvedValue(undefined);
+  state.invalidateNavQueueCounts.mockResolvedValue(undefined);
+  state.invalidateActivitySummary.mockResolvedValue(undefined);
+  render(page());
+  fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Valid" }),
+  );
+  await confirmCardAction(en, "Valid", { closeAfter: true });
+  expect(state.invalidate).toHaveBeenCalledTimes(1);
+  expect(state.invalidateTutees).toHaveBeenCalledTimes(1);
+  expect(state.invalidateTuteeStats).toHaveBeenCalledTimes(1);
+  expect(state.invalidateTuteeRemovalRequests).toHaveBeenCalledTimes(1);
+  expect(state.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(state.invalidateActivitySummary).toHaveBeenCalledTimes(1);
 });
 
 it.each(["en", "zh"] as const)(

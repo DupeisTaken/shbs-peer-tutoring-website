@@ -36,9 +36,16 @@ import {
   useReviewDelay,
 } from "~/app/_components/use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { formatSchoolHours } from "~/lib/school-hours-format";
+
+const invalidateIfPresent = (target?: InvalidationTarget) =>
+  target ? invalidateAndReport(target) : Promise.resolve();
 
 export default function AdjustmentsPage() {
   const t = useTranslations();
@@ -59,12 +66,20 @@ export default function AdjustmentsPage() {
   const [receipt, setReceipt] = useState<{ approvalId?: string } | null>(null);
   const [synchronizing, setSynchronizing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshAdjustments = () =>
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.adjustments),
+      () => invalidateIfPresent(utils.admin?.periodSummary),
+      () => invalidateIfPresent(utils.tutor?.myMonthlyTotal),
+      () => invalidateIfPresent(utils.schoolHours),
+      () => invalidateIfPresent(utils.monthlyHours),
+    ]);
   // Accepted writes retire the draft immediately. Recovery only refreshes reads,
   // including when an approval proposal was queued instead of applied.
   const recover = async () => {
     setSynchronizing(true);
     try {
-      await invalidateAndReport(utils.admin.adjustments);
+      await refreshAdjustments();
       setRefreshFailed(false);
     } catch {
       setRefreshFailed(true);
@@ -422,8 +437,7 @@ export default function AdjustmentsPage() {
                           ),
                           commit: (deleteReason) =>
                             del.mutateAsync({ id: a.id, reason: deleteReason }),
-                          refresh: () =>
-                            invalidateAndReport(utils.admin.adjustments),
+                          refresh: refreshAdjustments,
                           approvalId: queuedApprovalId,
                         })
                       }

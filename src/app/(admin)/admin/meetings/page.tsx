@@ -37,8 +37,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
 import { useFormatter, useTranslations, useTimeZone } from "next-intl";
+
+const invalidateIfPresent = (target?: InvalidationTarget) =>
+  target ? invalidateAndReport(target) : Promise.resolve();
 
 import { parseProgramDateTime, programDateKey } from "~/lib/program-time";
 import {
@@ -203,9 +209,27 @@ function CreateMeetingCard({
   } | null>(null);
 
   const invalidate = () =>
-    Promise.all([
-      utils.admin.meetings.invalidate(),
-      utils.admin.meetingPeriods.invalidate(),
+    settleRefreshes([
+      () => utils.admin.meetings.invalidate(),
+      () => utils.admin.meetingPeriods.invalidate(),
+      ...(utils.admin?.periodSummary
+        ? [() => utils.admin.periodSummary.invalidate()]
+        : []),
+      ...(utils.tutor?.myMeetings
+        ? [() => utils.tutor.myMeetings.invalidate()]
+        : []),
+      ...(utils.tutor?.meetingRecords
+        ? [() => utils.tutor.meetingRecords.invalidate()]
+        : []),
+      ...(utils.tutor?.meetingPeriods
+        ? [() => utils.tutor.meetingPeriods.invalidate()]
+        : []),
+      ...(utils.personalSchedule?.meetings
+        ? [() => utils.personalSchedule.meetings.invalidate()]
+        : []),
+      ...(utils.personalSchedule?.meetingDetail
+        ? [() => utils.personalSchedule.meetingDetail.invalidate()]
+        : []),
     ]);
 
   const create = api.admin.createMeeting.useMutation({
@@ -433,6 +457,12 @@ function MeetingPeriodPanel({
     settleRefreshes([
       () => invalidateAndReport(utils.admin.meetings),
       () => invalidateAndReport(utils.admin.meetingPeriods),
+      () => invalidateIfPresent(utils.admin?.periodSummary),
+      () => invalidateIfPresent(utils.tutor?.myMeetings),
+      () => invalidateIfPresent(utils.tutor?.meetingRecords),
+      () => invalidateIfPresent(utils.tutor?.meetingPeriods),
+      () => invalidateIfPresent(utils.personalSchedule?.meetings),
+      () => invalidateIfPresent(utils.personalSchedule?.meetingDetail),
     ]);
   const del = api.admin.deleteMeeting.useMutation();
   useMeetingPeriodBusy(del.isPending || review.busy);
@@ -1229,22 +1259,57 @@ function AttendanceEditor({
   const interventions = useTranslations("admin.interventions");
   const utils = api.useUtils();
   const overrideReview = useActionReview();
-  const [draft, setDraft] = useState<Record<string, MeetingStatus>>(
-    () => current as Record<string, MeetingStatus>,
-  );
+  // Store only unsaved local edits so incoming server updates (especially
+  // live self-excused EXCUSED_ABSENT rows) reconcile without clobbering
+  // unrelated dirty selections.
+  const [edits, setEdits] = useState<
+    Record<string, { status: MeetingStatus; base: string | undefined }>
+  >({});
+  const reconciledEdits = useMemo(() => {
+    const next: Record<string, MeetingStatus> = {};
+    for (const [id, entry] of Object.entries(edits)) {
+      if (
+        current[id] === "EXCUSED_ABSENT" ||
+        current[id] !== entry.base ||
+        current[id] === entry.status
+      ) {
+        continue;
+      }
+      next[id] = entry.status;
+    }
+    return next;
+  }, [edits, current]);
+  const effectiveStatus = (id: string): MeetingStatus | undefined =>
+    current[id] === "EXCUSED_ABSENT"
+      ? "EXCUSED_ABSENT"
+      : (reconciledEdits[id] ?? (current[id] as MeetingStatus | undefined));
   const correctsRecordedAttendance = Object.entries(current).some(
-    ([id, status]) => draft[id] && draft[id] !== status,
+    ([id, status]) => {
+      if (status === "EXCUSED_ABSENT") return false;
+      const next = effectiveStatus(id);
+      return !!next && next !== status;
+    },
   );
   const admitted = useRef(false);
   const refreshInFlight = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshAttendance = () =>
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.meetings),
+      () => invalidateIfPresent(utils.admin?.periodSummary),
+      () => invalidateIfPresent(utils.tutor?.myMeetings),
+      () => invalidateIfPresent(utils.tutor?.meetingRecords),
+      () => invalidateIfPresent(utils.personalSchedule?.meetings),
+      () => invalidateIfPresent(utils.personalSchedule?.meetingDetail),
+    ]);
   const refreshSaved = async () => {
     if (refreshInFlight.current) return;
     refreshInFlight.current = true;
     setRefreshing(true);
     try {
-      await invalidateAndReport(utils.admin.meetings);
+      await refreshAttendance();
+      setEdits({});
       setRefreshFailed(false);
       admitted.current = false;
     } catch {
@@ -1284,8 +1349,8 @@ function AttendanceEditor({
       (tu) =>
         tu.active &&
         !autoExemptNoAccountIds.has(tu.id) &&
-        draft[tu.id] !== "EXCUSED_ABSENT" &&
-        !draft[tu.id],
+        current[tu.id] !== "EXCUSED_ABSENT" &&
+        !effectiveStatus(tu.id),
     )
     .map((tu) => tu.id);
 
@@ -1316,10 +1381,11 @@ function AttendanceEditor({
             size="compact"
             disabled={pending || refreshFailed}
             onClick={() => {
-              setDraft((previous) => {
+              setEdits((previous) => {
                 const next = { ...previous };
                 for (const id of editableUnmarkedIds) {
-                  next[id] = "PRESENT";
+                  if (current[id] === "EXCUSED_ABSENT") continue;
+                  next[id] = { status: "PRESENT", base: current[id] };
                 }
                 return next;
               });
@@ -1388,9 +1454,9 @@ function AttendanceEditor({
             );
           }
 
-          const value = draft[tu.id];
+          const value = effectiveStatus(tu.id);
           // A self-excused tutor (EXCUSED_ABSENT) is shown as a read-only badge, not editable here.
-          if (value === "EXCUSED_ABSENT") {
+          if (current[tu.id] === "EXCUSED_ABSENT") {
             return (
               <div
                 key={tu.id}
@@ -1437,7 +1503,18 @@ function AttendanceEditor({
                     className="max-w-full [overflow-wrap:anywhere]"
                     disabled={readOnly || pending || refreshFailed}
                     onClick={() => {
-                      setDraft((d) => ({ ...d, [tu.id]: opt.value }));
+                      if (current[tu.id] === "EXCUSED_ABSENT") return;
+                      setEdits((previous) => {
+                        if (current[tu.id] === opt.value) {
+                          const rest = { ...previous };
+                          delete rest[tu.id];
+                          return rest;
+                        }
+                        return {
+                          ...previous,
+                          [tu.id]: { status: opt.value, base: current[tu.id] },
+                        };
+                      });
                       save.reset();
                     }}
                   >
@@ -1469,19 +1546,14 @@ function AttendanceEditor({
               const entries: { tutorId: string; status: MeetingStatus }[] = [];
               for (const tu of tutors) {
                 if (!tu.active) continue;
+                if (current[tu.id] === "EXCUSED_ABSENT") continue;
                 if (autoExemptNoAccountIds.has(tu.id)) {
                   // Persist the automatic exemption so tutor history and reports reflect it.
                   entries.push({ tutorId: tu.id, status: "EXEMPT" });
                   continue;
                 }
-                const status = draft[tu.id];
-                if (
-                  status &&
-                  !(
-                    status === "EXCUSED_ABSENT" &&
-                    current[tu.id] === "EXCUSED_ABSENT"
-                  )
-                ) {
+                const status = effectiveStatus(tu.id);
+                if (status && status !== "EXCUSED_ABSENT") {
                   entries.push({ tutorId: tu.id, status });
                 }
               }
@@ -1503,7 +1575,10 @@ function AttendanceEditor({
                   },
                   commit: (reason) =>
                     saveCorrection.mutateAsync({ meetingId, entries, reason }),
-                  refresh: () => invalidateAndReport(utils.admin.meetings),
+                  refresh: async () => {
+                    await refreshAttendance();
+                    setEdits({});
+                  },
                   approvalId: queuedApprovalId,
                   repeatAfterRefresh: true,
                 });
@@ -1530,7 +1605,7 @@ function AttendanceEditor({
           <Button
             disabled={pending || refreshFailed}
             onClick={() => {
-              setDraft(current as Record<string, MeetingStatus>);
+              setEdits({});
               save.reset();
             }}
           >

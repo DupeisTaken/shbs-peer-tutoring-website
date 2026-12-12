@@ -22,10 +22,14 @@ const state = vi.hoisted(() => ({
   entity: "TutorApplication",
   action: "Management action",
   undo: vi.fn(),
+  searchParams: "",
+  entriesOverride: null as Array<Record<string, unknown>> | null,
+  hasMore: false,
+  logSpy: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(state.searchParams),
 }));
 vi.mock("~/app/_components/audit-filters", () => ({
   AuditFilters: () => null,
@@ -52,32 +56,49 @@ vi.mock("~/app/_components/audit-event-details", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ admin: { auditLog: { invalidate: vi.fn() } } }),
+    useUtils: () => ({
+      admin: {
+        auditLog: { invalidate: vi.fn() },
+        auditLogPage: { invalidate: vi.fn() },
+      },
+    }),
     admin: {
       auditFilterOptions: {
-        useQuery: () => ({ data: { users: [], operations: [], entities: [] } }),
+        useQuery: () => ({
+          data: { users: [], operations: [], entities: [] },
+          isSuccess: true,
+          isFetching: false,
+        }),
       },
       undoAudit: {
         useMutation: () => ({ mutate: state.undo, isPending: false }),
       },
-      auditLog: {
-        useQuery: () => ({
-          data: [
-            {
-              id: "event-1",
-              createdAt: new Date("2026-10-09T01:02:03Z"),
-              userName: "Recorded actor",
-              action: state.action,
-              entity: state.entity,
-              operation: state.operation,
-              kind: "ACTION",
-              undone: state.undone,
-              details: null,
-              undoData: state.undoData,
-              approvalId: state.approvalId,
+      auditLogPage: {
+        useQuery: (input: unknown) => {
+          state.logSpy(input);
+          return {
+            isSuccess: true,
+            isFetching: false,
+            data: {
+              entries: state.entriesOverride ?? [
+                {
+                  id: "event-1",
+                  createdAt: new Date("2026-10-09T01:02:03Z"),
+                  userName: "Recorded actor",
+                  action: state.action,
+                  entity: state.entity,
+                  operation: state.operation,
+                  kind: "ACTION",
+                  undone: state.undone,
+                  details: null,
+                  undoData: state.undoData,
+                  approvalId: state.approvalId,
+                },
+              ],
+              hasMore: state.hasMore,
             },
-          ],
-        }),
+          };
+        },
       },
     },
   },
@@ -91,6 +112,9 @@ afterEach(() => {
   state.operation = null;
   state.entity = "TutorApplication";
   state.action = "Management action";
+  state.searchParams = "";
+  state.entriesOverride = null;
+  state.hasMore = false;
   vi.clearAllMocks();
 });
 
@@ -233,4 +257,103 @@ it("keeps observer dialogs on the projected summary without mounting staff evide
   expect(screen.getByRole("dialog")).toBeTruthy();
   expect(screen.queryByText("Private evidence for event-1")).toBeNull();
   expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("disables Next on an exact 100-entry boundary when hasMore is false and enables it when hasMore is true (#1118)", () => {
+  state.entriesOverride = Array.from({ length: 100 }, (_, i) => ({
+    id: `event-${i + 1}`,
+    createdAt: new Date("2026-10-09T01:02:03Z"),
+    userName: "Recorded actor",
+    action: "Management action",
+    entity: "TutorApplication",
+    operation: null,
+    kind: "ACTION",
+    undone: false,
+    details: null,
+    undoData: null,
+    approvalId: null,
+  }));
+  state.hasMore = false;
+  const view = render(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <ReadOnlyProvider value={false}>
+        <AuditPage />
+      </ReadOnlyProvider>
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: messages.approvals.next })
+      .disabled,
+  ).toBe(true);
+
+  state.hasMore = true;
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <ReadOnlyProvider value={false}>
+        <AuditPage />
+      </ReadOnlyProvider>
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: messages.approvals.next })
+      .disabled,
+  ).toBe(false);
+});
+
+it("resets pagination cursors immediately when the approval URL query parameter changes (#1118)", () => {
+  state.searchParams = "approval=approval-1";
+  state.hasMore = true;
+  const view = render(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <ReadOnlyProvider value={false}>
+        <AuditPage />
+      </ReadOnlyProvider>
+    </NextIntlClientProvider>,
+  );
+  const next = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.approvals.next,
+  });
+  fireEvent.click(next);
+  expect(state.logSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({ approvalId: "approval-1", cursor: "event-1" }),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.approvals.previous,
+    }).disabled,
+  ).toBe(false);
+
+  // Navigate to unfiltered /admin/audit (approval param cleared)
+  state.searchParams = "";
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <ReadOnlyProvider value={false}>
+        <AuditPage />
+      </ReadOnlyProvider>
+    </NextIntlClientProvider>,
+  );
+  expect(state.logSpy).toHaveBeenLastCalledWith(
+    expect.objectContaining({ approvalId: undefined, cursor: undefined }),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.approvals.previous,
+    }).disabled,
+  ).toBe(true);
 });

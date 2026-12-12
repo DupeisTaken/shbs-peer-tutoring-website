@@ -3,12 +3,20 @@ import { FilterToolbar, InlineNotice, SettingRow } from "./ui/patterns";
 import { Button, ChoiceButton } from "./ui/button";
 import { SectionTabs } from "./ui/section-tabs";
 import Link from "next/link";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { api } from "~/trpc/react";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useDialog } from "./confirm-dialog";
 import { Pager } from "./student-portal";
 import {
@@ -20,8 +28,11 @@ import { viewEnum, viewPage } from "~/lib/session-view-state";
 
 export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const queryClient = useContext(QueryClientContext);
+  const utils = api.useUtils();
   const [feedbackViewDenied, setFeedbackViewDenied] = useState(false);
   const [appealsViewDenied, setAppealsViewDenied] = useState(false);
+  const [decideRefreshFailed, setDecideRefreshFailed] = useState(false);
+  const [retryingDecideRefresh, setRetryingDecideRefresh] = useState(false);
   const programFormat = useFormatter();
   const t = useTranslations("workflows");
   const interventions = useTranslations("admin.interventions");
@@ -71,7 +82,7 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   });
   const feedbackInput = { page: feedbackPage };
   const appealsInput = { page: appealPage, state: appealState };
-  const feedback = api.student.feedbackList.useQuery(feedbackInput, {
+  const feedback = api.student.feedbackListPage.useQuery(feedbackInput, {
     enabled: (!!staff || setting.data === true) && !feedbackViewDenied,
   });
   const appeals = api.student.appeals.useQuery(appealsInput, {
@@ -80,8 +91,8 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const nextFeedbackDenied = useSessionAccessDenied({
     ...feedback,
     queryKey: trpcQueryKey(
-      api.student.feedbackList,
-      ["student", "feedbackList"],
+      api.student.feedbackListPage,
+      ["student", "feedbackListPage"],
       feedbackInput,
     ),
     denialKey: "support-feedback",
@@ -104,9 +115,9 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   useEffect(() => {
     if (!nextFeedbackDenied || !queryClient) return;
     queryClient.removeQueries({
-      queryKey: trpcProcedureKey(api.student.feedbackList, [
+      queryKey: trpcProcedureKey(api.student.feedbackListPage, [
         "student",
-        "feedbackList",
+        "feedbackListPage",
       ]),
       exact: false,
     });
@@ -133,10 +144,33 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const save = api.student.setFeedbackSettings.useMutation({
     onSuccess: () => setting.refetch(),
   });
+  const decideRefreshInFlight = useRef(false);
+  const refreshAfterAppealDecision = async () => {
+    if (decideRefreshInFlight.current) return;
+    decideRefreshInFlight.current = true;
+    setRetryingDecideRefresh(true);
+    try {
+      await settleRefreshes([
+        () => invalidateAndReport(utils.student.appeals),
+        () => invalidateAndReport(utils.admin.disciplinaryCards),
+        () => invalidateAndReport(utils.admin.tutees),
+        () => invalidateAndReport(utils.admin.tuteeStats),
+        () => invalidateAndReport(utils.admin.tuteeRemovalRequests),
+        () => invalidateAndReport(utils.admin.navQueueCounts),
+        () => invalidateAndReport(utils.admin.activitySummary),
+      ]);
+      setDecideRefreshFailed(false);
+    } catch {
+      setDecideRefreshFailed(true);
+    } finally {
+      decideRefreshInFlight.current = false;
+      setRetryingDecideRefresh(false);
+    }
+  };
   const decide = api.student.decideAppeal.useMutation({
-    onSuccess: () => {
+    onSuccess: async () => {
       setAppealPage(0);
-      void appeals.refetch();
+      await refreshAfterAppealDecision();
     },
   });
   const { promptText, dialog } = useDialog();
@@ -272,11 +306,11 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
             ) : !staff && !setting.data ? (
               <p className="muted">{t("privateFeedback")}</p>
             ) : null}
-            {canReadFeedback && feedback.data?.length === 0 && (
+            {canReadFeedback && feedback.data?.rows.length === 0 && (
               <p className="muted">{t("empty")}</p>
             )}
             {canReadFeedback &&
-              feedback.data?.map((f) => (
+              feedback.data?.rows.map((f) => (
                 <article
                   className="rounded-lg border border-slate-200 p-4"
                   key={f.id}
@@ -297,7 +331,7 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
               label={t("feedback")}
               page={feedbackPage}
               setPage={setFeedbackPage}
-              more={canReadFeedback && feedback.data?.length === 20}
+              more={canReadFeedback && (feedback.data?.more ?? false)}
             />
           </section>
         </div>
@@ -351,8 +385,18 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                           <button
                             key={String(overturn)}
                             className="btn-secondary"
-                            disabled={decide.isPending}
+                            disabled={
+                              decide.isPending ||
+                              retryingDecideRefresh ||
+                              decideRefreshFailed
+                            }
                             onClick={async () => {
+                              if (
+                                decide.isPending ||
+                                retryingDecideRefresh ||
+                                decideRefreshFailed
+                              )
+                                return;
                               const reason = await promptText({
                                 title: interventions(
                                   overturn
@@ -373,13 +417,19 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                                   : undefined,
                                 required: true,
                               });
-                              if (reason)
-                                decide.mutate({
-                                  id: a.id,
-                                  overturn,
-                                  reason,
-                                  expectedUpdatedAt: a.updatedAt,
-                                });
+                              if (
+                                !reason ||
+                                decide.isPending ||
+                                retryingDecideRefresh ||
+                                decideRefreshFailed
+                              )
+                                return;
+                              decide.mutate({
+                                id: a.id,
+                                overturn,
+                                reason,
+                                expectedUpdatedAt: a.updatedAt,
+                              });
                             }}
                           >
                             {t(overturn ? "uphold" : "reject")}
@@ -417,16 +467,60 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
           {approvals("queuedBody")}
         </InlineNotice>
       )}
+      {decideRefreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={retryingDecideRefresh}
+              onClick={() => void refreshAfterAppealDecision()}
+            >
+              {recovery("retry")}
+            </Button>
+          }
+        >
+          {recovery("refreshFailed")}
+        </InlineNotice>
+      )}
+      {[
+        {
+          visible: !nextFeedbackDenied && !!feedback.error,
+          label: t("feedback"),
+          query: feedback,
+        },
+        {
+          visible: !!staff && !nextAppealsDenied && !!appeals.error,
+          label: t("staffAppeals"),
+          query: appeals,
+        },
+      ]
+        .filter((read) => read.visible && read.query.error)
+        .map(({ label, query }) => (
+          <InlineNotice
+            key={label}
+            tone="error"
+            announcement="alert"
+            action={
+              <Button
+                size="compact"
+                disabled={query.isFetching}
+                onClick={() => void query.refetch()}
+              >
+                {label} · {recovery("retry")}
+              </Button>
+            }
+          >
+            {query.error?.message}
+          </InlineNotice>
+        ))}
       {((save.error?.data?.approvalId ? null : save.error) ??
-        feedback.error ??
-        appeals.error ??
         (decide.error?.data?.approvalId ? null : decide.error)) && (
         <p role="alert" className="text-red-700">
           {
             (
               (save.error?.data?.approvalId ? null : save.error) ??
-              feedback.error ??
-              appeals.error ??
               (decide.error?.data?.approvalId ? null : decide.error)
             )?.message
           }

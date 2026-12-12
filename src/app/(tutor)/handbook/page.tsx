@@ -19,7 +19,7 @@ export default async function HandbookPage() {
   const policy = await localizedPolicy(db, "tutor-policy", locale);
 
   return (
-    <main id="main-content" className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:py-8 lg:px-6">
+    <main id="main-content" tabIndex={-1} className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:py-8 lg:px-6">
       <div className="space-y-1">
         <Link
           href="/dashboard"

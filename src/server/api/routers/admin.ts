@@ -8102,6 +8102,21 @@ export const adminRouter = createTRPCRouter({
       }),
     ),
 
+  auditLogPage: viewerProcedure
+    .input(auditFilters.optional())
+    .query(async ({ ctx, input }) => {
+      const rows = await ctx.db.auditLog.findMany({
+        where: auditWhere(input, ctx.portalAccess.maskManagementData),
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 101,
+        ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
+      });
+      return {
+        entries: rows.slice(0, 100),
+        hasMore: rows.length > 100,
+      };
+    }),
+
   auditLogDetail: adminProcedure
     .input(z.object({ id: cuid }))
     .query(async ({ ctx, input }) => {

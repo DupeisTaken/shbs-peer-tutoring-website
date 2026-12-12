@@ -89,6 +89,16 @@ function auditReadError(reason: unknown, message: string): Error {
     : error;
 }
 
+type AuditLogPageData = RouterOutputs["admin"]["auditLogPage"];
+function isAuditLogPage(value: unknown): value is AuditLogPageData {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Array.isArray((value as { entries?: unknown }).entries) &&
+    typeof (value as { hasMore?: unknown }).hasMore === "boolean"
+  );
+}
+
 /**
  * Audit evidence remains readable. Recovery requires a separate consequence preview;
  * legacy undo payloads cannot establish a complete dependency chain or identify
@@ -172,22 +182,28 @@ function AuditLog() {
       : undefined,
   };
   const [cursors, setCursors] = useState<string[]>([]);
+  const [cursorApprovalId, setCursorApprovalId] = useState(approvalId);
+  if (cursorApprovalId !== approvalId) {
+    setCursorApprovalId(approvalId);
+    if (cursors.length) setCursors([]);
+  }
+  const activeCursors = cursorApprovalId === approvalId ? cursors : [];
   const logInput = {
     ...filters,
     approvalId,
-    cursor: cursors.at(-1),
+    cursor: activeCursors.at(-1),
   };
-  const log = api.admin.auditLog.useQuery(logInput, {
+  const log = api.admin.auditLogPage.useQuery(logInput, {
     enabled: !accessDenied,
   });
   const denied = useSessionAccessDenied(
     {
       ...log,
-      isSuccess: log.isSuccess && Array.isArray(log.data),
+      isSuccess: log.isSuccess && isAuditLogPage(log.data),
       denialKey: "audit-log",
       queryKey: trpcQueryKey(
-        api.admin.auditLog,
-        ["admin", "auditLog"],
+        api.admin.auditLogPage,
+        ["admin", "auditLogPage"],
         logInput,
       ),
     },
@@ -207,7 +223,10 @@ function AuditLog() {
   useEffect(() => {
     if (!denied || !queryClient) return;
     queryClient.removeQueries({
-      queryKey: trpcProcedureKey(api.admin.auditLog, ["admin", "auditLog"]),
+      queryKey: trpcProcedureKey(api.admin.auditLogPage, [
+        "admin",
+        "auditLogPage",
+      ]),
       exact: false,
     });
     queryClient.removeQueries({
@@ -223,28 +242,31 @@ function AuditLog() {
     approvalId ?? "all",
     timeZone,
     view,
-    cursors.at(-1),
+    activeCursors.at(-1),
   ]);
-  const currentEntries = Array.isArray(log.data) ? log.data : undefined;
-  const [cachedEntries, setCachedEntries] = useState<{
+  const currentPage = isAuditLogPage(log.data) ? log.data : undefined;
+  const currentEntries = currentPage?.entries;
+  const [cachedPage, setCachedPage] = useState<{
     scope: string;
-    entries: RouterOutputs["admin"]["auditLog"];
+    page: AuditLogPageData;
   }>();
   // Reconcile before children commit so denial also clears the fallback. Normal
   // structurally shared query data takes the equality guard's reference fast path.
   if (denied) {
-    if (cachedEntries !== undefined) setCachedEntries(undefined);
+    if (cachedPage !== undefined) setCachedPage(undefined);
   } else if (
-    currentEntries &&
-    (cachedEntries?.scope !== scope ||
-      !sameAuditValue(cachedEntries.entries, currentEntries))
+    currentPage &&
+    (cachedPage?.scope !== scope ||
+      !sameAuditValue(cachedPage.page, currentPage))
   ) {
-    setCachedEntries({ scope, entries: currentEntries });
+    setCachedPage({ scope, page: currentPage });
   }
-  const entriesData = denied
+  const pageData = denied
     ? undefined
-    : (currentEntries ??
-      (cachedEntries?.scope === scope ? cachedEntries.entries : undefined));
+    : (currentPage ??
+      (cachedPage?.scope === scope ? cachedPage.page : undefined));
+  const entriesData = pageData?.entries;
+  const hasMore = pageData?.hasMore ?? false;
 
   const [retryingLog, setRetryingLog] = useState(false);
   const [retryingOptions, setRetryingOptions] = useState(false);
@@ -299,7 +321,7 @@ function AuditLog() {
       const result = await log.refetch({ throwOnError: true });
       if (result.error)
         throw auditReadError(result.error, t("auditFilters.loadFailed"));
-      if (!Array.isArray(result.data))
+      if (!isAuditLogPage(result.data))
         throw new Error(t("auditFilters.loadFailed"));
       setLogRefreshFailure(null);
     } catch (error) {
@@ -351,7 +373,7 @@ function AuditLog() {
         setLogRefreshFailure(
           auditReadError(listRead.value.error, t("auditFilters.loadFailed")),
         );
-      } else if (!Array.isArray(listRead.value.data)) {
+      } else if (!isAuditLogPage(listRead.value.data)) {
         setLogRefreshFailure(new Error(t("auditFilters.loadFailed")));
       } else {
         setLogRefreshFailure(null);
@@ -594,14 +616,14 @@ function AuditLog() {
       <div className="flex gap-2">
         <button
           className="btn-secondary"
-          disabled={!logReady || !cursors.length || log.isFetching}
+          disabled={!logReady || !activeCursors.length || log.isFetching}
           onClick={() => setCursors((old) => old.slice(0, -1))}
         >
           {t("approvals.previous")}
         </button>
         <button
           className="btn-secondary"
-          disabled={!logReady || entries.length !== 100 || log.isFetching}
+          disabled={!logReady || !hasMore || entries.length === 0 || log.isFetching}
           onClick={() => setCursors((old) => [...old, entries.at(-1)!.id])}
         >
           {t("approvals.next")}

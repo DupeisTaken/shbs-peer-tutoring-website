@@ -93,6 +93,12 @@ export default function TuteeRequestsPage() {
       async () => {
         await invalidateTuteeViews(utils, { reportErrors: true });
       },
+      ...(utils.admin.navQueueCounts
+        ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
+        : []),
     ]);
   const cancel = api.admin.cancelTuteeOptOut.useMutation();
   const reinstate = api.admin.reinstateTutee.useMutation();

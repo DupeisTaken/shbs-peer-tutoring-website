@@ -859,3 +859,40 @@ it("lets admins enable immediately with the current value for conflict checking"
     expectedEnabled: false,
   });
 });
+
+it("focuses the detached Current password input when add-email submits with a valid email and empty password (#1119)", () => {
+  view(<AccountEmails />);
+  const emailInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.addLabel,
+  );
+  const passwordInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.password,
+  );
+  fireEvent.change(emailInput, { target: { value: "new@example.test" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.add }),
+  );
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(passwordInput.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(messages.formValidation.enterPassword)).toBeTruthy();
+  expect(document.activeElement).toBe(passwordInput);
+});
+
+it("focuses the add-email input when password is provided and email is invalid (#1119)", () => {
+  view(<AccountEmails />);
+  const emailInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.addLabel,
+  );
+  const passwordInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.password,
+  );
+  fireEvent.change(passwordInput, { target: { value: "synthetic-password" } });
+  fireEvent.change(emailInput, { target: { value: "not-an-email" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.add }),
+  );
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(messages.formValidation.enterValidEmail)).toBeTruthy();
+  expect(document.activeElement).toBe(emailInput);
+});

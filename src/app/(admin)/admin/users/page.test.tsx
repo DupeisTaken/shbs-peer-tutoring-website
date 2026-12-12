@@ -21,6 +21,7 @@ import messages from "../../../../../messages/en.json";
 import zhMessages from "../../../../../messages/zh.json";
 import { emptyUserFilters, type UserFilters } from "~/lib/user-filters";
 import UsersPage from "./page";
+import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
 import {
@@ -154,6 +155,18 @@ const fixture = vi.hoisted(() => {
     },
     decision: vi.fn(),
     refresh: vi.fn<() => Promise<void>>(),
+    invalidateNavQueueCounts: vi.fn<() => Promise<void>>(),
+    invalidateActivitySummary: vi.fn<() => Promise<void>>(),
+    readOnly: false,
+    targetSuspended: false,
+    suspendError: null as null | {
+      message: string;
+      data?: { code?: string; approvalId?: string };
+    },
+    suspendUser: vi.fn(),
+    suspendOnSuccess: undefined as undefined | (() => Promise<void> | void),
+    reinstateUser: vi.fn(),
+    promptText: vi.fn(),
     refetch: vi.fn(),
     completion: undefined as undefined | (() => Promise<void>),
     combineRows: vi.fn(),
@@ -167,13 +180,6 @@ vi.mock("~/trpc/react", async () => {
   const { useMutation, useQuery } = await import("@tanstack/react-query");
   const { nameFieldPolicyQueries } =
     await import("~/test/name-field-policy-fixtures");
-  const mutation = {
-    useMutation: () => ({
-      mutate: vi.fn(),
-      mutateAsync: vi.fn().mockResolvedValue(undefined),
-      isPending: false,
-    }),
-  };
   return {
     api: {
       program: nameFieldPolicyQueries(),
@@ -190,6 +196,8 @@ vi.mock("~/trpc/react", async () => {
         admin: {
           accounts: { invalidate: fixture.refresh },
           appeals: { invalidate: fixture.refresh },
+          navQueueCounts: { invalidate: fixture.invalidateNavQueueCounts },
+          activitySummary: { invalidate: fixture.invalidateActivitySummary },
         },
       }),
       admin: {
@@ -327,6 +335,7 @@ vi.mock("~/trpc/react", async () => {
                         name: "Management account",
                         isSelf: fixture.targetSelf,
                         role: fixture.targetRole,
+                        suspended: fixture.targetSuspended,
                         tutorId: null,
                         tutorStatus: null,
                         tuteeMember: false,
@@ -440,8 +449,23 @@ vi.mock("~/trpc/react", async () => {
             return { mutate: fixture.delete, isPending: false };
           },
         },
-        suspendUser: mutation,
-        reinstateUser: mutation,
+        suspendUser: {
+          useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+            fixture.suspendOnSuccess = opts?.onSuccess;
+            return {
+              mutate: fixture.suspendUser,
+              isPending: false,
+              error: fixture.suspendError,
+            };
+          },
+        },
+        reinstateUser: {
+          useMutation: () => ({
+            mutateAsync: fixture.reinstateUser,
+            isPending: false,
+            error: null,
+          }),
+        },
         decideAppeal: {
           useMutation: (options: {
             onSuccess: (
@@ -558,7 +582,7 @@ vi.mock("~/app/_components/tutor-profile-editor", () => ({
 vi.mock("~/app/_components/confirm-dialog", () => ({
   useDialog: () => ({
     dialog: null,
-    promptText: vi.fn(),
+    promptText: fixture.promptText,
     confirm: fixture.confirm,
   }),
 }));
@@ -592,7 +616,9 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
         pathname="/admin/users"
         verified
       >
-        {children}
+        <ReadOnlyProvider value={fixture.readOnly}>
+          {children}
+        </ReadOnlyProvider>
       </SessionViewProvider>
     </NextIntlClientProvider>
   </QueryClientProvider>
@@ -642,6 +668,15 @@ beforeEach(() => {
   fixture.accountsRefetch.mockReset().mockResolvedValue(undefined);
   fixture.targetSelf = false;
   fixture.targetRole = "ADMIN";
+  fixture.readOnly = false;
+  fixture.targetSuspended = false;
+  fixture.suspendError = null;
+  fixture.suspendUser.mockClear();
+  fixture.suspendOnSuccess = undefined;
+  fixture.reinstateUser.mockReset().mockResolvedValue({ ok: true });
+  fixture.promptText.mockReset();
+  fixture.invalidateNavQueueCounts.mockReset().mockResolvedValue(undefined);
+  fixture.invalidateActivitySummary.mockReset().mockResolvedValue(undefined);
   fixture.delete.mockClear();
   fixture.deleteCallbacks = undefined;
   fixture.assign.mockClear();
@@ -2224,4 +2259,120 @@ it("clears remembered directory criteria on denial and waits for a successful re
   expect(screen.getByRole<HTMLInputElement>("searchbox").value).toBe("");
   expect(fixture.delete).not.toHaveBeenCalled();
   expect(fixture.decision).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "hides Suspend and Reinstate triggers for read-only accounts (suspended=%s) (#1116)",
+  (suspended) => {
+    fixture.readOnly = true;
+    fixture.role = "VIEWER";
+    fixture.targetRole = "VIEWER";
+    fixture.targetSuspended = suspended;
+    mount();
+    expect(
+      screen.queryByRole("button", { name: messages.admin.users.suspend }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: messages.admin.users.reinstate }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: messages.approvals.requestAdmin }),
+    ).toBeNull();
+  },
+);
+
+it("surfaces non-approval suspendUser errors with role=alert while keeping queued approvals as status (#1116)", () => {
+  fixture.suspendError = {
+    message: "Account already modified",
+    data: { code: "CONFLICT" },
+  };
+  const view = mount();
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Account already modified",
+  );
+
+  fixture.suspendError = {
+    message: "Approval required",
+    data: { approvalId: "apr-1" },
+  };
+  view.rerender(<UsersPage />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen
+      .getAllByRole("status")
+      .some((el) => el.textContent?.includes(messages.approvals.queuedBody)),
+  ).toBe(true);
+});
+
+it("invalidates navQueueCounts and activitySummary after suspendUser and reinstateUser (#1117)", async () => {
+  fixture.targetRole = "VIEWER";
+  fixture.targetSuspended = true;
+  mount();
+
+  // suspendUser onSuccess
+  await act(async () => {
+    await fixture.suspendOnSuccess?.();
+  });
+  expect(fixture.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(fixture.invalidateActivitySummary).toHaveBeenCalledTimes(1);
+
+  // reinstateUser via actionReview
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.users.reinstate }),
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(
+    within(dialog).getByLabelText(
+      new RegExp(`^${messages.actionReview.reasonLabel}`),
+    ),
+    { target: { value: "Appeal verified" } },
+  );
+  advanceDelay();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.admin.users.reinstate }),
+  );
+  await waitFor(() =>
+    expect(fixture.invalidateNavQueueCounts).toHaveBeenCalledTimes(2),
+  );
+  expect(fixture.invalidateActivitySummary).toHaveBeenCalledTimes(2);
+});
+
+it("recovers from a failed post-suspendUser cache refresh with a read-only Retry button", async () => {
+  fixture.targetRole = "VIEWER";
+  fixture.targetSuspended = false;
+  fixture.invalidateNavQueueCounts.mockRejectedValueOnce(
+    new Error("Transient badge failure"),
+  );
+  mount();
+
+  await act(async () => {
+    await fixture.suspendOnSuccess?.();
+  });
+  expect(screen.getByRole("alert").textContent).toContain(
+    messages.managementRecovery.refreshFailed.replace(
+      "{section}",
+      messages.admin.users.title,
+    ),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.admin.users.suspend,
+    }).disabled,
+  ).toBe(true);
+  const retryButton = screen.getByRole("button", {
+    name: messages.managementRecovery.retry.replace(
+      "{section}",
+      messages.admin.users.title,
+    ),
+  });
+  fireEvent.click(retryButton);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(fixture.suspendUser).not.toHaveBeenCalled();
+  expect(fixture.invalidateNavQueueCounts).toHaveBeenCalledTimes(2);
 });

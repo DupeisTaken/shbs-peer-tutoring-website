@@ -519,7 +519,15 @@ it("holds every refresh after accepted crew activation and retries only reads", 
       name: en.admin.crew.enable,
     }),
   );
-  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(state.refresh).toHaveBeenCalledTimes(6));
+  expect(state.refresh.mock.calls.map(([name]) => name)).toEqual([
+    "crewRoster",
+    "crewSummary",
+    "accounts",
+    "crewRequests",
+    "navQueueCounts",
+    "activitySummary",
+  ]);
   expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
   await act(async () => resolve());
   expect(screen.getByRole("alert").textContent).toContain(
