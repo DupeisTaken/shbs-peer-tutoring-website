@@ -983,7 +983,7 @@ export default function ReportsPage() {
                         {isSubmissionWarning ? "—" : x.observed}
                       </td>
                       <td className="text-slate-500">
-                        {t(`admin.sessionFlags.state.${x.state}`)}
+                        {flagStateLabel(x.state)}
                       </td>
                     </tr>
                   );

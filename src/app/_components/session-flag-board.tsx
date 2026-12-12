@@ -43,12 +43,14 @@ function formatFlagSummary(
   flag: Pick<Flag, "expected" | "observed" | "decisionNote">,
   t: ReturnType<typeof useTranslations<"admin.sessionFlags">>,
 ) {
-  return flag.expected < 0 || flag.observed < 0
-    ? (flag.decisionNote ?? t("submissionWarningFallback"))
-    : t("discrepancy", {
-        observed: flag.observed,
-        expected: flag.expected,
-      });
+  if (flag.expected < 0 || flag.observed < 0) {
+    const trimmed = flag.decisionNote?.trim() ?? "";
+    return trimmed.length > 0 ? trimmed : t("submissionWarningFallback");
+  }
+  return t("discrepancy", {
+    observed: flag.observed,
+    expected: flag.expected,
+  });
 }
 
 /** Filters change reads only. Drafts and accepted locks live above filtered rows;
@@ -268,11 +270,12 @@ export function SessionFlagBoard() {
                   {(() => {
                     const isSubmissionWarning =
                       flag.expected < 0 || flag.observed < 0;
+                    const hasDecisionNote = Boolean(flag.decisionNote?.trim());
                     return (
                       <>
                         <p
                           className={
-                            isSubmissionWarning && flag.decisionNote
+                            isSubmissionWarning && hasDecisionNote
                               ? "whitespace-pre-wrap"
                               : undefined
                           }
@@ -280,7 +283,7 @@ export function SessionFlagBoard() {
                           {formatFlagSummary(flag, t)}
                         </p>
                         <p>{t(`states.${flag.state}`)}</p>
-                        {!isSubmissionWarning && flag.decisionNote && (
+                        {!isSubmissionWarning && hasDecisionNote && (
                           <p className="whitespace-pre-wrap">
                             {flag.decisionNote}
                           </p>

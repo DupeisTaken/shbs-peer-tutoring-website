@@ -567,8 +567,9 @@ export default function ActivityPage() {
             <span className="font-medium text-slate-800">{f.tutor}</span>
             <span className="badge-red">
               {f.expected < 0 || f.observed < 0
-                ? (f.decisionNote ??
-                  t("admin.sessionFlags.submissionWarningFallback"))
+                ? f.decisionNote?.trim()
+                  ? f.decisionNote.trim()
+                  : t("admin.sessionFlags.submissionWarningFallback")
                 : t("admin.sessionFlags.discrepancy", {
                     observed: f.observed,
                     expected: f.expected,

@@ -513,6 +513,14 @@ it("renders attendance submission-warning flags with their warning summary inste
       observed: -1,
       decisionNote: null,
     },
+    {
+      ...flag,
+      id: "warn-flag-blank-note",
+      subject: "Biology",
+      expected: -1,
+      observed: -1,
+      decisionNote: "   ",
+    },
   ];
   show();
   expect(
@@ -521,8 +529,8 @@ it("renders attendance submission-warning flags with their warning summary inste
     ),
   ).toBeTruthy();
   expect(
-    screen.getByText(en.admin.sessionFlags.submissionWarningFallback),
-  ).toBeTruthy();
+    screen.getAllByText(en.admin.sessionFlags.submissionWarningFallback),
+  ).toHaveLength(2);
   expect(screen.queryByText(/Crew saw -1/)).toBeNull();
   expect(screen.queryByText(/-1/)).toBeNull();
 
