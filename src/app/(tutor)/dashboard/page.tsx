@@ -28,6 +28,7 @@ import { ProgramCalendarNotice } from "~/app/_components/program-calendar";
 import { SchoolCalendarNotice } from "~/app/_components/school-calendar-notice";
 import { PersonalTutorHistory } from "~/app/history/personal-tutor-history";
 import { isInterviewChairRole } from "~/lib/interview-chair";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import { pageMetadata } from "~/server/branding-metadata";
 
 export async function generateMetadata() {
@@ -107,26 +108,26 @@ export default async function TutorDashboard() {
                   )}
                 </div>
                 <p className="mt-1.5 text-4xl leading-none font-bold tracking-tight text-slate-900 tabular-nums">
-                  {total.total.toFixed(1)} <span>h</span>
+                  {formatSchoolHours(total.total)} <span>h</span>
                 </p>
                 {/* Separate terms wrap independently without changing the server's total. */}
                 <ul className="mt-2.5 flex flex-wrap justify-end gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-sm leading-5 text-slate-600 tabular-nums">
                   <li>
                     {t("tutor.dashboard.hours.earned", {
-                      earned: total.earned.toFixed(1),
+                      earned: formatSchoolHours(total.earned),
                     })}
                   </li>
                   {total.extras > 0 && (
                     <li>
                       {t("tutor.dashboard.hours.extra", {
-                        extra: total.extras.toFixed(1),
+                        extra: formatSchoolHours(total.extras),
                       })}
                     </li>
                   )}
                   {total.punishments > 0 && (
                     <li>
                       {t("tutor.dashboard.hours.penalty", {
-                        penalty: total.punishments.toFixed(1),
+                        penalty: formatSchoolHours(total.punishments),
                       })}
                     </li>
                   )}

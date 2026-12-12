@@ -24,6 +24,24 @@ const state = vi.hoisted((): {
   tuteesRefetch: ReturnType<typeof vi.fn>;
   meRefetch: ReturnType<typeof vi.fn>;
   featuresRefetch: ReturnType<typeof vi.fn>;
+  sessionFlags: {
+    id: string;
+    date: string;
+    tutor: string;
+    subject: string;
+    expected: number;
+    observed: number;
+    decisionNote: string | null;
+  }[];
+  sessionFlagsError: boolean;
+  sessions: {
+    id: string;
+    date: string;
+    tutor: { englishName: string };
+    pairing: { subject: string };
+    tutorStatus: string;
+    shCount: number;
+  }[];
 } => ({
   role: "ADMIN",
   summaryError: false,
@@ -42,6 +60,9 @@ const state = vi.hoisted((): {
   tuteesRefetch: vi.fn(),
   meRefetch: vi.fn(),
   featuresRefetch: vi.fn(),
+  sessionFlags: [],
+  sessionFlagsError: false,
+  sessions: [],
 }));
 
 vi.mock("next-intl", () => ({
@@ -53,7 +74,9 @@ vi.mock("next-intl", () => ({
         ...options,
       }).format(date),
   }),
-  useTranslations: () => (key: string) => key,
+  useTranslations:
+    () => (key: string, values?: Record<string, string | number>) =>
+      values ? `${key}:${JSON.stringify(values)}` : key,
 }));
 
 vi.mock("~/trpc/react", () => ({
@@ -187,7 +210,12 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       sessions: {
-        useQuery: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
+        useQuery: () => ({
+          data: state.sessions,
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        }),
       },
       tutorRequests: {
         useQuery: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
@@ -202,9 +230,9 @@ vi.mock("~/trpc/react", () => ({
       },
       sessionFlags: {
         useQuery: () => ({
-          data: [],
+          data: state.sessionFlags,
           isLoading: false,
-          error: state.disabledFeatureError ? new Error("disabled crew") : null,
+          error: state.sessionFlagsError ? new Error("flags failed") : null,
           refetch: vi.fn(),
         }),
       },
@@ -275,6 +303,9 @@ afterEach(() => {
   state.tuteesRefetch.mockClear();
   state.meRefetch.mockClear();
   state.featuresRefetch.mockClear();
+  state.sessionFlags = [];
+  state.sessionFlagsError = false;
+  state.sessions = [];
 });
 
 it.each(["PENDING", "INTERVIEW"])(
@@ -416,11 +447,98 @@ it("offers an accessible Retry button on partial operational queue failures and 
 
   const alert = screen.getByRole("alert");
   expect(alert.textContent).toContain("admin.activity.hero.incompleteData");
-  const retry = screen.getByRole("button", { name: "managementRecovery.retry" });
+  const retry = screen.getByRole("button", { name: /^managementRecovery\.retry/ });
   fireEvent.click(retry);
 
   expect(state.summaryRefetch).toHaveBeenCalledOnce();
   expect(state.tuteesRefetch).toHaveBeenCalledOnce();
   expect(state.meRefetch).not.toHaveBeenCalled();
   expect(state.featuresRefetch).not.toHaveBeenCalled();
+});
+
+it("shows submission-warning session flags when CREW is disabled without rendering -1 counts, and blocks all-clear on sessionFlags errors (#1030)", () => {
+  state.sessionFlags = [
+    {
+      id: "warn-1",
+      date: "2026-10-12T00:00:00.000Z",
+      tutor: "Alice Tutor",
+      subject: "Math",
+      expected: -1,
+      observed: -1,
+      decisionNote: "Attendance review warnings: overlaps Physics",
+    },
+    {
+      id: "warn-2",
+      date: "2026-10-13T00:00:00.000Z",
+      tutor: "Bob Tutor",
+      subject: "Chemistry",
+      expected: -1,
+      observed: -1,
+      decisionNote: null,
+    },
+  ];
+  const { rerender } = render(<ActivityPage />);
+  const hero = screen
+    .getByText("admin.activity.hero.title")
+    .closest("section")!;
+  expect(within(hero).getByText("2", { selector: "p" })).toBeTruthy();
+  expect(
+    within(hero)
+      .getByText("admin.activity.counters.sessionFlags")
+      .closest("a")
+      ?.getAttribute("href"),
+  ).toBe("/admin/session-flags");
+
+  expect(
+    screen.getByText("Attendance review warnings: overlaps Physics"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("admin.sessionFlags.submissionWarningFallback"),
+  ).toBeTruthy();
+  expect(document.body.textContent).not.toContain("-1");
+  expect(
+    screen.queryByText("admin.activity.panels.crewApplications.title"),
+  ).toBeNull();
+  expect(
+    screen.queryByText("admin.activity.panels.crewRequests.title"),
+  ).toBeNull();
+
+  // Failing sessionFlags query must block all-clear even when CREW is false.
+  state.sessionFlags = [];
+  state.sessionFlagsError = true;
+  rerender(<ActivityPage />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "admin.activity.hero.incompleteData",
+  );
+  expect(screen.queryByText("admin.activity.hero.allClear")).toBeNull();
+});
+
+it("preserves fractional quarter-hour credits in recent attendance surveys (#1059)", () => {
+  state.sessions = [
+    {
+      id: "sess-q1",
+      date: "2026-10-12T00:00:00.000Z",
+      tutor: { englishName: "Alice Tutor" },
+      pairing: { subject: "Math" },
+      tutorStatus: "PRESENT",
+      shCount: 0.25,
+    },
+    {
+      id: "sess-q2",
+      date: "2026-10-13T00:00:00.000Z",
+      tutor: { englishName: "Bob Tutor" },
+      pairing: { subject: "Physics" },
+      tutorStatus: "PRESENT",
+      shCount: 2.25,
+    },
+  ];
+  render(<ActivityPage />);
+  expect(
+    screen.getByText('admin.activity.panels.surveys.hours:{"hours":"0.25"}'),
+  ).toBeTruthy();
+  expect(
+    screen.getByText('admin.activity.panels.surveys.hours:{"hours":"2.25"}'),
+  ).toBeTruthy();
+  expect(document.body.textContent).not.toContain('"0.3"');
+  expect(document.body.textContent).not.toContain('"2.3"');
 });

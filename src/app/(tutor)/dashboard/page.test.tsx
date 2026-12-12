@@ -2,6 +2,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import TutorDashboard from "./page";
 import messages from "../../../../messages/en.json";
 
@@ -228,6 +229,8 @@ it.each([
 
 it.each([
   { total: 0, earned: 0, extras: 0, punishments: 0 },
+  { total: 0.25, earned: 0.25, extras: 0, punishments: 0 },
+  { total: 2.25, earned: 1.75, extras: 0.75, punishments: 0.25 },
   { total: 13.8, earned: 11, extras: 2.8, punishments: 0 },
   { total: 10.3, earned: 11, extras: 2.8, punishments: 3.5 },
   { total: -1.5, earned: 0, extras: 0.5, punishments: 2 },
@@ -245,24 +248,27 @@ it.each([
       screen.getByRole("region", { name: messages.dashboard.hours.title }),
     );
     expect(summary.getByText("Synthetic quarter")).toBeTruthy();
+    const expectedTotal = `${formatSchoolHours(hours.total)} h`;
     expect(
       summary.getByText(
         (_, element) =>
-          element?.textContent === `${hours.total.toFixed(1)} h` &&
+          element?.textContent === expectedTotal &&
           ![...element.children].some(
-            (child) => child.textContent === `${hours.total.toFixed(1)} h`,
+            (child) => child.textContent === expectedTotal,
           ),
       ),
     ).toBeTruthy();
     const breakdown = within(summary.getByRole("list"));
     expect(
-      breakdown.getByText(`${hours.earned.toFixed(1)} Earned`),
+      breakdown.getByText(`${formatSchoolHours(hours.earned)} Earned`),
     ).toBeTruthy();
-    expect(!!breakdown.queryByText(`+ ${hours.extras.toFixed(1)} Extras`)).toBe(
-      hours.extras > 0,
-    );
     expect(
-      !!breakdown.queryByText(`− ${hours.punishments.toFixed(1)} Penalties`),
+      !!breakdown.queryByText(`+ ${formatSchoolHours(hours.extras)} Extras`),
+    ).toBe(hours.extras > 0);
+    expect(
+      !!breakdown.queryByText(
+        `− ${formatSchoolHours(hours.punishments)} Penalties`,
+      ),
     ).toBe(hours.punishments > 0);
     expect(breakdown.getAllByRole("listitem")).toHaveLength(
       1 + Number(hours.extras > 0) + Number(hours.punishments > 0),
@@ -283,7 +289,7 @@ it("keeps zero hours visible without inventing a missing reporting period", asyn
   const summary = screen.getByRole("region", {
     name: messages.dashboard.hours.title,
   });
-  expect(within(summary).getByText("0.0 Earned")).toBeTruthy();
+  expect(within(summary).getByText("0 Earned")).toBeTruthy();
   expect(summary.textContent).not.toMatch(/Synthetic quarter|null|undefined|·/);
 });
 
