@@ -304,12 +304,6 @@ export async function saveNameFieldPolicy(
 ) {
   return inTransaction(db, async (tx) => {
     await lockUsernameNamespace(tx);
-    const before = await getNameFieldPolicy(tx);
-    if (before.version !== input.expectedVersion)
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "NAME_FIELD_POLICY_CHANGED",
-      });
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;
     if (actor) {
       const liveActor = await tx.user.findUnique({
@@ -334,6 +328,12 @@ export async function saveNameFieldPolicy(
         });
       }
     }
+    const before = await getNameFieldPolicy(tx);
+    if (before.version !== input.expectedVersion)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "NAME_FIELD_POLICY_CHANGED",
+      });
     // Bounded explicit backfill happens only in this reviewed policy write, never in a read.
     // Allocate before labels refresh; retained original fields are untouched.
     const display = await getProfilePolicy(tx);

@@ -8,6 +8,7 @@ import type { Session } from "next-auth";
 import superjson from "superjson";
 import { z } from "zod";
 import { Prisma, ProgramFeatureKey } from "../../generated/prisma";
+import { accountMembership } from "~/lib/account-membership";
 import {
   APPROVAL_OPERATIONS,
   APPROVAL_POLICY_VERSION,
@@ -1558,16 +1559,30 @@ export async function proposalTargets(
       const currentUser = await client.user.findUnique({
         where: { id: fields.userId },
         select: {
+          role: true,
           crewStatus: true,
           profileVersion: true,
           mergedIntoId: true,
           recoveryVoidedAt: true,
+          suspendedAt: true,
         },
       });
       if (currentUser?.mergedIntoId || currentUser?.recoveryVoidedAt) {
         throw new TRPCError({
           code: "CONFLICT",
           message: "Retired or voided accounts cannot be modified.",
+        });
+      }
+      if (currentUser?.suspendedAt) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Suspended accounts cannot change crew status.",
+        });
+      }
+      if (currentUser?.role === "VIEWER") {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Viewer cannot be a Crew member.",
         });
       }
       if (
@@ -1577,6 +1592,13 @@ export async function proposalTargets(
           currentUser?.crewStatus !== fields.expectedStatus)
       ) {
         staleConflict();
+      }
+      if (currentUser && fields.status === "ACTIVE") {
+        const { assertFeatureEnabled } = await import("./program/features");
+        await assertFeatureEnabled(client, "CREW");
+        const { requireSchoolParticipation } =
+          await import("./school-departure");
+        await requireSchoolParticipation(client, fields.userId);
       }
     } else if (
       operation === "admin.suspendUser" ||
@@ -1615,6 +1637,60 @@ export async function proposalTargets(
           code: "BAD_REQUEST",
           message: "Only Viewer accounts can be suspended.",
         });
+      }
+    } else if (operation === "admin.setMemberships") {
+      const currentUser = await client.user.findUnique({
+        where: { id: fields.userId },
+        select: {
+          role: true,
+          profileVersion: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          suspendedAt: true,
+          tuteeMember: true,
+          canTranslate: true,
+          crewStatus: true,
+          tutorId: true,
+          tutorAccessRevoked: true,
+          tutor: { select: { status: true } },
+        },
+      });
+      if (
+        currentUser?.mergedIntoId ||
+        currentUser?.recoveryVoidedAt ||
+        currentUser?.suspendedAt
+      ) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "Retired, recovery-voided, or suspended accounts cannot change memberships.",
+        });
+      }
+      if (
+        typeof fields.expectedProfileVersion === "number" &&
+        currentUser?.profileVersion !== fields.expectedProfileVersion
+      ) {
+        staleConflict();
+      }
+      const requestedMembership =
+        fields.membership && typeof fields.membership === "object"
+          ? (fields.membership as Record<string, unknown>)
+          : null;
+      const currentMembership = currentUser
+        ? accountMembership(currentUser)
+        : null;
+      if (
+        currentMembership &&
+        requestedMembership &&
+        ((requestedMembership.tutee === true && !currentMembership.tutee) ||
+          (requestedMembership.translator === true &&
+            !currentMembership.translator) ||
+          (requestedMembership.crew === true && !currentMembership.crew) ||
+          (requestedMembership.tutor === true && !currentMembership.tutor))
+      ) {
+        const { requireSchoolParticipation } =
+          await import("./school-departure");
+        await requireSchoolParticipation(client, fields.userId);
       }
     } else if (typeof fields.expectedProfileVersion === "number") {
       const currentUser = await client.user.findUnique({
@@ -3386,7 +3462,6 @@ export async function queueProposal(
         operation === "program.setEmailNotifications" ||
         operation === "program.setNotificationLocks"
       ) {
-        await lockUsernameNamespace(tx);
         await lockEntity(tx, "email-notifications-setting");
       }
       if (operation === "program.setSecondaryEmailBinding") {
@@ -3507,6 +3582,11 @@ export async function queueProposal(
         code: "FORBIDDEN",
         message: "Your current role cannot submit this change.",
       });
+    if (options.participantSelfService && operation === "admin.setMemberships") {
+      const { requireSchoolParticipation } =
+        await import("./school-departure");
+      await requireSchoolParticipation(tx, session.user.id);
+    }
     // Retry/double-click of the same unchanged proposal returns its existing request.
     await lockEntity(
       tx,
@@ -3633,6 +3713,23 @@ export async function queueProposal(
       },
     });
     if (existing) return existing;
+    if (options.participantSelfService && operation === "admin.setMemberships") {
+      const pendingMembership = await tx.approvalRequest.findFirst({
+        where: {
+          requesterId: session.user.id,
+          operation: "admin.setMemberships",
+          state: "PENDING",
+        },
+        select: { id: true },
+      });
+      if (pendingMembership) {
+        throw new TRPCError({
+          code: "CONFLICT",
+          message:
+            "You already have a pending membership request. Cancel or wait for it before submitting another.",
+        });
+      }
+    }
     // Allow at most one pending school-departure request per target account so varying
     // free-text explanations cannot flood management approval queues and notifications.
     if (

@@ -6984,6 +6984,7 @@
       "schedulingHistory": "Ces notifications doivent être conservées. Suspendez le compte, modifiez ses appartenances ou fusionnez les comptes en double.",
       "self": "Vous ne pouvez pas supprimer votre propre connexion.",
       "head": "Transférez la direction avant de supprimer la connexion du Responsable.",
+      "recoveryVoided": "Les dossiers de comptes annulés lors d’une récupération doivent être conservés pour préserver l’historique et les pistes d’audit.",
       "combined": "Les identités fusionnées et leur propriété doivent rester. Mettez plutôt à jour le compte conservé.",
       "tutorHistory": "Cette connexion possède un historique de tuteur conservé. Examinez la propriété historique avant de la supprimer.",
       "studentHistory": "Cette connexion possède des dossiers d'élève conservés. Examinez la propriété historique avant suppression, ou utilisez Fusionner des comptes pour retirer un doublon tout en conservant l'accès.",

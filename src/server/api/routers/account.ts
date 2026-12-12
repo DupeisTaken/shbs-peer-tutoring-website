@@ -17,6 +17,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
+import { rateLimit } from "~/server/rate-limit";
 import { verifyPasswordConfirmationAsync } from "~/server/auth/password-confirmation";
 import {
   changePasswordInput,
@@ -312,6 +313,17 @@ export const accountRouter = createTRPCRouter({
   requestMemberships: protectedProcedure
     .input(membershipSchema)
     .mutation(async ({ ctx, input }) => {
+      const limit = rateLimit(
+        `account:requestMemberships:${ctx.session.user.id}`,
+        { max: 5, windowMs: 15 * 60_000, namespace: "authenticated" },
+      );
+      if (!limit.ok) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message:
+            "Too many membership requests. Please wait before trying again.",
+        });
+      }
       const request = await queueProposal(
         ctx.session,
         "admin.setMemberships",

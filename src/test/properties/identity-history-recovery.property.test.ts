@@ -53,6 +53,7 @@ import {
   reconcilePersonSources,
   type PersonReconciliationSnapshot,
 } from "~/server/person-reconciliation";
+import { collectRetiredOwnershipChangedReaders } from "~/server/person-history-correction";
 import {
   assertIdentityAuthorityClosure,
   credentialRetirementOrder,
@@ -3358,6 +3359,73 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 8: RetiredHistoryOwnership reader invalidation (#1076)", () => {
+  it("always includes every changed old/new non-null reader, stays sorted/unique/permutation-invariant, and is empty when unchanged", () => {
+    const readerArb = fc.option(safeIdArb(2, 10), { nil: null });
+    const sourceArb = fc.record({
+      id: safeIdArb(2, 10),
+      readerUserId: readerArb,
+      storedReaderUserId: fc.option(readerArb, { nil: undefined }),
+    });
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(sourceArb, {
+          minLength: 0,
+          maxLength: 8,
+          selector: (s) => s.id,
+        }),
+        readerArb,
+        fc.array(fc.integer(), { minLength: 8, maxLength: 8 }),
+        (sources, nextReader, permKeys) => {
+          const result = collectRetiredOwnershipChangedReaders(
+            sources,
+            nextReader,
+          );
+          // Sorted & unique
+          expect(result).toEqual([...new Set(result)].sort());
+          // Permutation-invariant
+          const permuted = permuteWithKeys(
+            sources,
+            permKeys.slice(0, sources.length),
+          );
+          expect(
+            collectRetiredOwnershipChangedReaders(permuted, nextReader),
+          ).toEqual(result);
+
+          const expected = new Set<string>();
+          for (const source of sources) {
+            const prevEff = source.readerUserId ?? null;
+            const prevStored =
+              source.storedReaderUserId !== undefined
+                ? (source.storedReaderUserId ?? null)
+                : prevEff;
+            if (prevEff !== nextReader) {
+              if (prevEff) expected.add(prevEff);
+              if (nextReader) expected.add(nextReader);
+            }
+            if (prevStored !== nextReader) {
+              if (prevStored) expected.add(prevStored);
+              if (nextReader) expected.add(nextReader);
+            }
+          }
+          expect(result).toEqual([...expected].sort());
+
+          // Unchanged mapping always yields empty array
+          const unchangedSources = sources.map((s) => ({
+            id: s.id,
+            readerUserId: nextReader,
+            storedReaderUserId: nextReader,
+          }));
+          expect(
+            collectRetiredOwnershipChangedReaders(unchangedSources, nextReader),
+          ).toEqual([]);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });
