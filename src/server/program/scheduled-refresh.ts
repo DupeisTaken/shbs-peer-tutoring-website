@@ -23,6 +23,7 @@ import {
   lockNextRecruitment,
   validateNextRecruitmentRefresh,
 } from "./next-recruitment";
+import { invalidateFeaturesCache } from "./features";
 import { applyProgramRefresh, refreshProgramInput } from "./refresh";
 
 export const scheduleRefreshInput = refreshProgramInput.extend({
@@ -416,7 +417,8 @@ export async function processScheduledRefresh(
       // transaction below so blocking, audit, and notices stay atomic.
     }
   }
-  return inTransaction(db, async (tx) => {
+  let appliedRefresh = false;
+  const outcome = await inTransaction(db, async (tx) => {
     await lockNextRecruitment(tx);
     const row = await tx.scheduledProgramRefresh.findUnique({ where: { id } });
     if (row?.state !== "SCHEDULED") return null;
@@ -461,6 +463,7 @@ export async function processScheduledRefresh(
       },
       { id: row.authorizedById, name: row.authorizedByName },
     );
+    appliedRefresh = true;
     const completed = await tx.scheduledProgramRefresh.update({
       where: { id },
       data: {
@@ -488,6 +491,10 @@ export async function processScheduledRefresh(
     await terminalNotice(tx, completed);
     return publicRow(completed);
   });
+  if (appliedRefresh) {
+    invalidateFeaturesCache();
+  }
+  return outcome;
 }
 
 export async function sweepScheduledRefreshes(db: DomainDb) {

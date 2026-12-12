@@ -11,26 +11,44 @@
 import { TRPCError } from "@trpc/server";
 
 import type { PrismaClient } from "../../../generated/prisma";
-import { databaseScope } from "../db-scope";
+import { databaseScope, deferUntilCommit } from "../db-scope";
 
 type Db = Pick<PrismaClient, "programFeature">;
 
 const FEATURES_CACHE_TTL_MS = 30_000;
-let featuresCacheEnabled =
-  !process.env.VITEST && process.env.NODE_ENV !== "test";
-let featuresCache = new WeakMap<
-  object,
-  { value: Features; expiresAt: number }
->();
+const FEATURES_CACHE_STATE_KEY = Symbol.for("shbs.server.featuresCacheState");
+
+type FeaturesCacheState = {
+  enabled: boolean;
+  generation: number;
+  cacheByDb: WeakMap<object, { value: Features; expiresAt: number }>;
+};
+
+function getFeaturesCacheState(): FeaturesCacheState {
+  const g = globalThis as Record<symbol, FeaturesCacheState | undefined>;
+  let state = g[FEATURES_CACHE_STATE_KEY];
+  if (!state) {
+    state = {
+      enabled: !process.env.VITEST && process.env.NODE_ENV !== "test",
+      generation: 0,
+      cacheByDb: new WeakMap(),
+    };
+    g[FEATURES_CACHE_STATE_KEY] = state;
+  }
+  return state;
+}
 
 /** Clear cached effective features after a refresh applies staged changes. */
 export function invalidateFeaturesCache(): void {
-  featuresCache = new WeakMap();
+  const state = getFeaturesCacheState();
+  state.generation += 1;
+  state.cacheByDb = new WeakMap();
 }
 
 /** Test-only toggle so dedicated cache tests can exercise TTL and invalidation explicitly. */
 export function setFeaturesCacheEnabledForTest(enabled: boolean): void {
-  featuresCacheEnabled = enabled;
+  const state = getFeaturesCacheState();
+  state.enabled = enabled;
   invalidateFeaturesCache();
 }
 
@@ -66,15 +84,21 @@ export const DEFAULT_FEATURES: Features = {
 
 /** Effective on/off for every module (missing row = its safe default). */
 export async function getFeatures(db: Db): Promise<Features> {
+  const state = getFeaturesCacheState();
   // Only cache root PrismaClient reads outside an active transaction/scope.
   const cacheable =
-    featuresCacheEnabled && "$connect" in db && !databaseScope.getStore();
+    state.enabled && "$connect" in db && !databaseScope.getStore();
+  const startedAt = Date.now();
   if (cacheable) {
-    const cached = featuresCache.get(db);
-    if (cached && cached.expiresAt > Date.now()) {
-      return { ...cached.value };
+    const cached = state.cacheByDb.get(db);
+    if (cached) {
+      if (cached.expiresAt > startedAt) {
+        return { ...cached.value };
+      }
+      state.cacheByDb.delete(db);
     }
   }
+  const generation = state.generation;
   const rows = await db.programFeature.findMany({
     select: { key: true, enabled: true },
   });
@@ -82,10 +106,17 @@ export async function getFeatures(db: Db): Promise<Features> {
   const features = Object.fromEntries(
     FEATURE_KEYS.map((k) => [k, byKey.get(k) ?? DEFAULT_FEATURES[k]]),
   ) as Features;
-  if (cacheable) {
-    featuresCache.set(db, {
+  const expiresAt = startedAt + FEATURES_CACHE_TTL_MS;
+  if (
+    cacheable &&
+    state.enabled &&
+    state.generation === generation &&
+    !databaseScope.getStore() &&
+    expiresAt > Date.now()
+  ) {
+    state.cacheByDb.set(db, {
       value: features,
-      expiresAt: Date.now() + FEATURES_CACHE_TTL_MS,
+      expiresAt,
     });
     return { ...features };
   }
@@ -130,6 +161,16 @@ export async function applyPendingFeatures(
     });
     changed.push(row.key);
   }
-  if (changed.length > 0) invalidateFeaturesCache();
+  if (changed.length > 0) {
+    if (
+      !deferUntilCommit(async () => {
+        invalidateFeaturesCache();
+      }) &&
+      !databaseScope.getStore() &&
+      "$connect" in db
+    ) {
+      invalidateFeaturesCache();
+    }
+  }
   return changed;
 }
