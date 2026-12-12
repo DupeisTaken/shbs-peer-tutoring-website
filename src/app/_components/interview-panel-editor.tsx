@@ -456,7 +456,7 @@ function PanelEditorDraft({
           </span>
         )}
         {assign.isSuccess && !accepted && !recoveryError && (
-          <span role="status" className="text-sm text-green-600">
+          <span role="status" className="text-sm text-green-700">
             {t("saved")}
           </span>
         )}
