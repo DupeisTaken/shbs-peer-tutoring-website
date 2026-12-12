@@ -10,7 +10,7 @@ import {
 } from "./person-identity";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { lockUsernameNamespace } from "./auth/username";
-import { verifyPasswordConfirmation } from "./auth/password-confirmation";
+import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { previewCombine } from "./combine-accounts";
 import { accountSafetyReason, personReviewItem, type PersonReviewItem } from "./person-operational-review";
 import {
@@ -652,7 +652,7 @@ async function commitPersonReview(
         });
       if (
         !input.confirmPassword ||
-        !(verifyPasswordConfirmation(
+        !(await verifyPasswordConfirmationAsync(
           actorId,
           input.confirmPassword,
           actor.passwordHash,

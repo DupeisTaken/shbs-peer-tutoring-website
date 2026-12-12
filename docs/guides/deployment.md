@@ -643,9 +643,12 @@ Legacy monthly overviews are retired.
 - Automation starts disabled: review opening balances and configure school
   recipients under **Sessions → Service Hours → School reports** before enabling
   (requires Service Hours module, global program mail, and `PROGRAM` SMTP).
-- **Log redaction:** Configure reverse-proxy access logs to redact
-  `/reports/service-hours/*` paths (they carry the report capability token) and
-  protect `AUTH_SECRET`.
+- **Log redaction:** Configure reverse-proxy access logs (using the commented
+  redacted `log` template in [`Caddyfile`](../../Caddyfile) and
+  [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)) to redact
+  `/reports/service-hours/*` and `/api/session-calendar/*` capability paths,
+  strip `token`, `callbackUrl`, `code`, and `invitation` query parameters, drop
+  `Cookie`/`Authorization` headers, and protect `AUTH_SECRET`.
 - **No pre-carry downgrade:** Once a `TENTH_HOUR_CARRY_NONNEGATIVE` edition is
   generated, upgrade all instances together and never roll back to a pre-carry
   binary.

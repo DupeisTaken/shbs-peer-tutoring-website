@@ -216,7 +216,7 @@ import {
   ensureUserUsername,
   splitDisplayName,
 } from "~/server/auth/username";
-import { verifyPasswordConfirmation } from "~/server/auth/password-confirmation";
+import { verifyPasswordConfirmationAsync } from "~/server/auth/password-confirmation";
 import {
   issueAccountVerification,
   issueTutorSetupLink,
@@ -312,7 +312,7 @@ async function activeManagementActor(
 }
 
 /** Recheck the password against the locked current account, after any barrier wait. */
-function requireManagementPassword(
+async function requireManagementPassword(
   actor: { id: string; passwordHash: string | null },
   password: string,
 ) {
@@ -321,7 +321,13 @@ function requireManagementPassword(
       code: "BAD_REQUEST",
       message: "Set a password on your account before performing this action.",
     });
-  if (!verifyPasswordConfirmation(actor.id, password, actor.passwordHash))
+  if (
+    !(await verifyPasswordConfirmationAsync(
+      actor.id,
+      password,
+      actor.passwordHash,
+    ))
+  )
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Password is incorrect.",
@@ -6560,7 +6566,9 @@ export const adminRouter = createTRPCRouter({
 
   sendAccountVerification: adminProcedure
     .input(z.object({ userId: cuid }))
-    .mutation(({ input }) => issueAccountVerification(input.userId)),
+    .mutation(({ ctx, input }) =>
+      issueAccountVerification(input.userId, ctx.session.user.id, ctx.db),
+    ),
 
   accountDetails: adminProcedure
     .input(
@@ -6951,14 +6959,31 @@ export const adminRouter = createTRPCRouter({
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
         const actor = await activeManagementActor(tx, ctx.session.user.id);
-        requireManagementPassword(actor, input.confirmPassword);
+        await requireManagementPassword(actor, input.confirmPassword);
+        await lockAccountProfile(tx, input.userId);
         const target = await tx.user.findUniqueOrThrow({
           where: { id: input.userId },
+          select: {
+            id: true,
+            role: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            tutorId: true,
+            tutorAccessRevoked: true,
+            tuteeMember: true,
+            canTranslate: true,
+            crewStatus: true,
+          },
         });
         if (target.role === "HEAD")
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Use leadership transfer to change the Head.",
+          });
+        if (target.mergedIntoId || target.recoveryVoidedAt)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Cannot modify a retired or recovery-voided account.",
           });
         if (
           input.role === "VIEWER" &&
@@ -6977,10 +7002,13 @@ export const adminRouter = createTRPCRouter({
             code: "BAD_REQUEST",
             message: "Assign tutor membership in Edit Profile.",
           });
-        await ensureNameFallbackForRole(tx, target.id, input.role);
+        await ensureNameFallbackForRole(tx, target.id, input.role, {
+          skipLock: true,
+        });
         const updated = await tx.user.update({
           where: { id: input.userId },
           data: { role: input.role },
+          select: { id: true, role: true },
         });
         if (target.role !== input.role)
           await reconcileManagementReviewNotifications(tx);
@@ -7007,7 +7035,7 @@ export const adminRouter = createTRPCRouter({
           await lockEntity(tx, "program:leadership");
           const actor = await activeManagementActor(tx, ctx.session.user.id);
           if (!approvalScope.getStore())
-            requireManagementPassword(actor, input.confirmPassword ?? "");
+            await requireManagementPassword(actor, input.confirmPassword ?? "");
           await lockAccountProfile(tx, input.userId);
           const target = await tx.user.findUniqueOrThrow({
             where: { id: input.userId },
@@ -7121,7 +7149,7 @@ export const adminRouter = createTRPCRouter({
           ctx.session.user.id,
           true,
         );
-        requireManagementPassword(actor, input.confirmPassword);
+        await requireManagementPassword(actor, input.confirmPassword);
         const liveTarget = await tx.user.findUniqueOrThrow({
           where: { id: target.id },
         });
@@ -7182,21 +7210,42 @@ export const adminRouter = createTRPCRouter({
   setUserCanTranslate: adminOnlyProcedure
     .input(z.object({ userId: cuid, canTranslate: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
-      // protectedProcedure owns the audit transaction; identity locks survive to commit.
-      await lockUsernameNamespace(ctx.db);
-      await activeManagementActor(ctx.db, ctx.session.user.id);
-      await lockAccountProfile(ctx.db, input.userId);
-      const target = await ctx.db.user.findUniqueOrThrow({
-        where: { id: input.userId },
-      });
-      if (target.role === "VIEWER" && input.canTranslate)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Viewer cannot be a Translator.",
+      return inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order matching setUserRole/setMemberships/transferHead so a
+        // concurrent leadership transfer cannot race the HEAD guard below.
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "program:leadership");
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockAccountProfile(tx, input.userId);
+        const target = await tx.user.findUniqueOrThrow({
+          where: { id: input.userId },
+          select: {
+            id: true,
+            role: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
         });
-      return ctx.db.user.update({
-        where: { id: input.userId },
-        data: { canTranslate: input.canTranslate },
+        if (target.role === "HEAD" && actor.role !== "HEAD")
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Only Head can modify translator access for the Head account.",
+          });
+        if (target.mergedIntoId || target.recoveryVoidedAt)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Cannot modify a retired or recovery-voided account.",
+          });
+        if (target.role === "VIEWER" && input.canTranslate)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Viewer cannot be a Translator.",
+          });
+        return tx.user.update({
+          where: { id: input.userId },
+          data: { canTranslate: input.canTranslate },
+          select: { id: true, canTranslate: true },
+        });
       });
     }),
 

@@ -1,5 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { changeVerifiedPassword } from "./session-version";
+import {
+  changeVerifiedPassword,
+  evaluateScheduleEventsAccess,
+  isSessionCurrent,
+} from "./session-version";
 import { verifyPassword } from "./password";
 
 it("rejects out-of-range passwords before calling user.updateMany", async () => {
@@ -90,4 +94,55 @@ it("fails with CONFLICT without consuming codes when the conditional CAS matches
     }),
   );
   expect(codeUpdateMany).not.toHaveBeenCalled();
+});
+
+it("evaluateScheduleEventsAccess enforces live account eligibility while isSessionCurrent stays session-only for proxy recovery", async () => {
+  const baseAccount = {
+    sessionVersion: 4,
+    historyAccessRevision: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    suspendedAt: null,
+    mustChangePassword: false,
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    role: "STUDENT",
+    schoolDeparture: null,
+  };
+  const baseToken = {
+    sub: "user-1",
+    sessionVersion: 4,
+    historyAccessRevision: 2,
+  };
+  expect(evaluateScheduleEventsAccess(baseAccount, baseToken)).toBe("ok");
+  expect(
+    evaluateScheduleEventsAccess(
+      { ...baseAccount, suspendedAt: new Date("2026-01-02T00:00:00Z") },
+      baseToken,
+    ),
+  ).toBe("forbidden");
+  expect(
+    evaluateScheduleEventsAccess(
+      { ...baseAccount, historyAccessRevision: 3 },
+      baseToken,
+    ),
+  ).toBe("unauthorized");
+  expect(
+    evaluateScheduleEventsAccess(baseAccount, {
+      sub: "user-1",
+      sessionVersion: 4,
+      historyAccessRevision: -1,
+    }),
+  ).toBe("unauthorized");
+
+  const findUnique = vi.fn().mockResolvedValue({
+    sessionVersion: 4,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+  });
+  expect(
+    await isSessionCurrent(
+      { user: { findUnique } } as unknown as Parameters<typeof isSessionCurrent>[0],
+      { sub: "user-1", sessionVersion: 4 },
+    ),
+  ).toBe(true);
 });

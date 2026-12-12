@@ -10,6 +10,13 @@ export const SIGNIN_WINDOW_MS = 15 * 60_000;
 // A school shares one public IP; keep the tight per-account guard without locking out the class.
 export const SIGNIN_MAX_PER_IP = 1000;
 export const SIGNIN_MAX_PER_IDENTIFIER = 10;
+/** Matches `credentialsSchema` in `src/server/auth/index.ts`. */
+export const SIGNIN_IDENTIFIER_MAX_LENGTH = 320;
+/**
+ * Valid syntactically well-formed scrypt hash (16-byte salt, 64-byte key, N=16384/r=8/p=1)
+ * used to equalize scrypt work when an identifier resolves to no password-enabled account.
+ */
+export const DUMMY_SCRYPT_HASH = ["scrypt", "00".repeat(16), "00".repeat(64)].join("$");
 
 export type SigninPasswordResult =
   | {
@@ -60,6 +67,7 @@ const loadSigninUser = cache(async (identifier: string) => {
 export async function findSigninTwoFactorUser(
   identifierInput: string,
 ): Promise<{ id: string; twoFactorEnabled: boolean } | null> {
+  if (identifierInput.length > SIGNIN_IDENTIFIER_MAX_LENGTH) return null;
   const identifier = identifierInput.trim().toLowerCase();
   if (!identifier) return null;
 
@@ -76,6 +84,8 @@ export async function verifySigninPassword(
   password: string,
   ip: string,
 ): Promise<SigninPasswordResult> {
+  if (identifierInput.length > SIGNIN_IDENTIFIER_MAX_LENGTH)
+    return { ok: false, reason: "invalid" };
   const identifier = identifierInput.trim().toLowerCase();
   if (!identifier || !password || password.length > PASSWORD_MAX_LENGTH)
     return { ok: false, reason: "invalid" };
@@ -92,10 +102,25 @@ export async function verifySigninPassword(
   if (!withinLimit) return { ok: false, reason: "rate_limited" };
 
   const user = await loadSigninUser(identifier);
+  // Charge a canonical per-user bucket so aliases (primary email, username, tutor
+  // username, verified secondary emails) share one brute-force budget.
+  if (
+    user &&
+    !user.recoveryVoidedAt &&
+    !rateLimit(`signin:user:${user.id}`, {
+      max: SIGNIN_MAX_PER_IDENTIFIER,
+      windowMs: SIGNIN_WINDOW_MS,
+    }).ok
+  ) {
+    return { ok: false, reason: "rate_limited" };
+  }
   // Suspension removes participation permissions, not proof of identity. A verified login
   // is necessary to reach the restricted suspension/appeal page; API middleware gates access.
-  if (!user?.passwordHash || user.recoveryVoidedAt)
+  // Always run dummy scrypt work for missing/passwordless/voided accounts to equalize timing.
+  if (!user?.passwordHash || user.recoveryVoidedAt) {
+    await verifyPasswordAsync(password, DUMMY_SCRYPT_HASH);
     return { ok: false, reason: "invalid" };
+  }
   if (!(await verifyPasswordAsync(password, user.passwordHash)))
     return { ok: false, reason: "invalid" };
 

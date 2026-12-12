@@ -132,6 +132,7 @@ const USER_AUTH_REVOKE_FIELDS = new Set([
   "recoveryVoidedAt",
   "historyAccessRevision",
   "mustChangePassword",
+  "emailVerifiedAt",
 ]);
 
 const USER_CREATE_METHODS = new Set([

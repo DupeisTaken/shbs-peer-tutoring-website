@@ -17,18 +17,17 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
-import { verifyPasswordConfirmation } from "~/server/auth/password-confirmation";
-import { changeVerifiedPassword } from "~/server/auth/session-version";
-import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { databaseScope } from "~/server/db-scope";
-import { inTransaction, lockEntity } from "~/server/transactions";
-import { issueStepUpCode, verifyStepUpCode } from "~/server/auth/step-up";
-import { getFeatures } from "~/server/program/features";
-import { maskEmail } from "~/server/auth/mask";
+import { verifyPasswordConfirmationAsync } from "~/server/auth/password-confirmation";
 import {
-  NEW_PASSWORD_MIN_LENGTH,
-  PASSWORD_MAX_LENGTH,
-} from "~/lib/password-contract";
+  changePasswordInput,
+  changeSelfPassword,
+  requestPasswordChangeCodeInput,
+  requestSelfPasswordChangeCode,
+} from "~/server/auth/password-change";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { inTransaction, lockEntity } from "~/server/transactions";
+import { getFeatures } from "~/server/program/features";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { notifyAdmins } from "~/server/notifications/create";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { eligibleReviewRecipient } from "~/server/email/notification-policy";
@@ -881,7 +880,7 @@ export const accountRouter = createTRPCRouter({
           });
         }
         if (
-          !(verifyPasswordConfirmation(
+          !(await verifyPasswordConfirmationAsync(
             ctx.session.user.id,
             input.currentPassword,
             user.passwordHash,
@@ -947,189 +946,18 @@ export const accountRouter = createTRPCRouter({
    * `changePassword`. Fails closed for a passwordless account (finish setup first).
    */
   requestPasswordChangeCode: protectedProcedure
-    .input(
-      z.object({ currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH) }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const user = await ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-        select: {
-          passwordHash: true,
-          emailVerifiedAt: true,
-          mustChangePassword: true,
-        },
-      });
-      if (user.mustChangePassword === true || user.emailVerifiedAt === null) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Confirm your email address and password before making account changes.",
-        });
-      }
-      if (
-        !(verifyPasswordConfirmation(
-          ctx.session.user.id,
-          input.currentPassword,
-          user.passwordHash,
-        )) ||
-        !user.passwordHash
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Current password is incorrect.",
-        });
-      }
-      const { EMAIL_2FA } = await getFeatures(ctx.db);
-      if (!EMAIL_2FA) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Email two-factor authentication is disabled for this program.",
-        });
-      }
-      if (!isEmailDeliveryAvailable("SECURITY")) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Email delivery is unavailable. Contact the program team.",
-        });
-      }
-      const { email } = await issueStepUpCode(
-        ctx.session.user.id,
-        "PASSWORD_CHANGE",
-        ctx.db,
-        { expectedPasswordHash: user.passwordHash },
-      );
-      return { sent: true, email: maskEmail(email) };
-    }),
+    .input(requestPasswordChangeCodeInput)
+    .mutation(({ ctx, input }) =>
+      requestSelfPasswordChangeCode(ctx.db, ctx.session.user.id, input),
+    ),
 
   /**
    * Step 2: change the password. Requires the current password AND the emailed verification code
    * (issued by `requestPasswordChangeCode`). The code is single-use and expiring.
    */
   changePassword: protectedProcedure
-    .input(
-      z.object({
-        currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
-        newPassword: z
-          .string()
-          .min(NEW_PASSWORD_MIN_LENGTH, "Use at least 8 characters.")
-          .max(PASSWORD_MAX_LENGTH),
-        code: z.string().trim().max(30).optional(),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const user = await ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-        select: {
-          passwordHash: true,
-          emailVerifiedAt: true,
-          mustChangePassword: true,
-        },
-      });
-      if (user.mustChangePassword === true || user.emailVerifiedAt === null) {
-        throw new TRPCError({
-          code: "FORBIDDEN",
-          message:
-            "Confirm your email address and password before making account changes.",
-        });
-      }
-      if (
-        !(verifyPasswordConfirmation(
-          ctx.session.user.id,
-          input.currentPassword,
-          user.passwordHash,
-        )) ||
-        !user.passwordHash
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Current password is incorrect.",
-        });
-      }
-      const verifiedPasswordHash = user.passwordHash;
-      const result = await inTransaction(ctx.db, (tx) =>
-        databaseScope.run(databaseScope.getStore() ?? tx, async () => {
-          // Canonical lock order: program:period (feature toggles / refresh) ->
-          // username-namespace -> account-profile -> User FOR UPDATE.
-          await lockEntity(tx, "program:period");
-          await lockAccountProfile(tx, ctx.session.user.id);
-          const liveUser = await tx.user.findUniqueOrThrow({
-            where: { id: ctx.session.user.id },
-            select: {
-              emailVerifiedAt: true,
-              mustChangePassword: true,
-              suspendedAt: true,
-              mergedIntoId: true,
-              recoveryVoidedAt: true,
-            },
-          });
-          if (liveUser.mergedIntoId || liveUser.recoveryVoidedAt) {
-            throw new TRPCError({ code: "UNAUTHORIZED" });
-          }
-          if (liveUser.suspendedAt) {
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: "Your account is suspended.",
-            });
-          }
-          if (
-            liveUser.mustChangePassword === true ||
-            liveUser.emailVerifiedAt === null
-          ) {
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message:
-                "Confirm your email address and password before making account changes.",
-            });
-          }
-          // The program flag gates the emailed step-up code. With the feature off, a verified current
-          // password is sufficient; with it on, a delivery outage fails closed below.
-          const { EMAIL_2FA } = await getFeatures(tx);
-          if (EMAIL_2FA) {
-            if (!isEmailDeliveryAvailable("SECURITY")) {
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message:
-                  "Email delivery is unavailable. Contact the program team.",
-              });
-            }
-            if (!input.code) {
-              throw new TRPCError({
-                code: "BAD_REQUEST",
-                message: "Request a verification code first.",
-              });
-            }
-            const verified = await verifyStepUpCode(
-              ctx.session.user.id,
-              "PASSWORD_CHANGE",
-              input.code,
-              tx,
-            );
-            if (!verified.ok) {
-              // Return rather than throw so failed guess attempt increments commit.
-              return { ok: false as const, error: verified.error };
-            }
-          }
-          await changeVerifiedPassword(
-            tx,
-            ctx.session.user.id,
-            verifiedPasswordHash,
-            input.newPassword,
-          );
-          return { ok: true as const };
-        }),
-      );
-      if (!result.ok) {
-        const message =
-          result.error === "expired"
-            ? "That code has expired. Request a new one."
-            : result.error === "too-many-attempts"
-              ? "Too many attempts. Request a new code."
-              : result.error === "no-code"
-                ? "Request a verification code first."
-                : "That code is incorrect.";
-        throw new TRPCError({ code: "BAD_REQUEST", message });
-      }
-      return { ok: true };
-    }),
+    .input(changePasswordInput)
+    .mutation(({ ctx, input }) =>
+      changeSelfPassword(ctx.db, ctx.session.user.id, input),
+    ),
 });
