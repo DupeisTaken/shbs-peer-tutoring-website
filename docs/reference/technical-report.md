@@ -125,7 +125,7 @@ SHBS Peer Tutoring began in 2024 at Shanghai Hongrun Boyuan School (SHBS) as a 1
 [`src/app/about/page.tsx`](../../src/app/about/page.tsx) is a public, repository-owned localized overview (covering all bundled locales with English fallback for custom locales) reachable without signing in or accepting a policy (`src/server/auth/config.ts`, `src/app/_components/student-policy-gate.tsx`), linked from the homepage information menu and footer. Legacy `/p/about` links redirect to `/about`.
 
 - **Counting-only live statistics ([`src/server/home/about.ts`](../../src/server/home/about.ts)):** `getAboutLiveStats` aggregates only two program-wide totals—**total sessions held** and **total minutes tutored**—filtering `tutorStatus !== "TUTOR_ABSENT"` and `shFactor >= 2`. Because combined multi-subject blocks store shared clock time on their primary `Session` row (`shFactor = 1 + present >= 2`) and `0` on merged siblings, combined blocks count once and tutor-absent or zero-present-tutee rows are excluded. No individual data or breakdowns are exposed.
-- **Current Program Head contact:** `getCurrentHeadEmail` reads the active, non-merged, non-suspended `HEAD` user's login email so the Management Team contact automatically follows leadership transfers (falling back to `SUPPORT_EMAIL` or neutral contact guidance if none exists yet).
+- **Current Program Head contact:** `getCurrentHeadEmail` reads the active, non-merged, non-suspended, non-voided (`recoveryVoidedAt: null`) `HEAD` user's login email so the Management Team contact automatically follows leadership transfers (falling back to `SUPPORT_EMAIL` or neutral contact guidance if none exists yet).
 - **Editor-authored alternative toggle (`home.setAboutMode`):** Controlled in **Management → Program Setup → Landing Page → Pages** (Admin/Head apply directly; Coordinators propose; stored under reserved `HomeContent` key `about.useCustom` excluded from `HOME_FIELDS`). Enabling it atomically creates a starter multilingual `CustomPage` (`slug: "about"`) and `PageLayout` if none exists; disabling restores the built-in `/about` page while retaining the custom draft. Unpublished or deleted custom pages always fall back safely to the built-in page for visitors, while authorized editors can preview via `/about?preview=custom`.
 
 ## Universal account invitation contract
@@ -143,7 +143,7 @@ SHBS Peer Tutoring began in 2024 at Shanghai Hongrun Boyuan School (SHBS) as a 1
 
 **Core invariants:**
 
-- Envelopes capture account ID and `sessionVersion` at issue; password rotation, alias removal/transfer, or account combination invalidates stale evidence.
+- Envelopes capture account ID and `sessionVersion` at issue; password rotation, alias removal/transfer, account combination, or admission-recovery voiding (`recoveryVoidedAt`) invalidates stale evidence.
 - Verified-browser handoffs use `rememberInvitation` to set a 15-minute `HttpOnly`, `SameSite=Lax` (`Secure` in production) cookie scoped to `/register-account`—never putting proofs in URLs, history, or Web Storage. `accountInvitation.inspect` is ID-only; `accountInvitation.review` accepts proofs via POST.
 - Invitations expire in at most **15 minutes** (capped by source/application deadlines). First Viewer/history verification starts a fixed 15-minute window; resends never extend staff or tutee deadlines.
 - Primary and verified secondary emails resolve to the same account; primary proof confirms primary email, while secondary proof does not confirm a different primary. Existing passwords and 2FA remain enforced.

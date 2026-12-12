@@ -76,7 +76,12 @@ export async function getCurrentHeadEmail(
     "about:headEmail",
     async () => {
       const head = await db.user.findFirst({
-        where: { role: "HEAD", mergedIntoId: null, suspendedAt: null },
+        where: {
+          role: "HEAD",
+          mergedIntoId: null,
+          suspendedAt: null,
+          recoveryVoidedAt: null,
+        },
         orderBy: { createdAt: "asc" },
         select: { email: true },
       });

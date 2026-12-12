@@ -134,12 +134,18 @@ export async function assertHeadDiscretionarySignupChange(
   if (!(await discretionarySignupChange(tx, operation, input))) return;
   const actor = await tx.user.findUniqueOrThrow({
     where: { id: userId },
-    select: { role: true, suspendedAt: true, mergedIntoId: true },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
   });
   if (
     !["ADMIN", "HEAD"].includes(actor.role) ||
     actor.suspendedAt ||
-    actor.mergedIntoId
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt
   )
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -270,7 +276,8 @@ export async function unassignStudentSignup(
         if (
           !["ADMIN", "HEAD"].includes(actor.role) ||
           actor.suspendedAt ||
-          actor.mergedIntoId
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt
         )
           throw new TRPCError({ code: "FORBIDDEN" });
         const inputHash = studentSignupIntentDigest({

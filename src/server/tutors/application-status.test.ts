@@ -1,0 +1,166 @@
+import { describe, expect, it, vi } from "vitest";
+import type { DomainDb } from "~/server/transactions";
+import { reconcileApplicationPrelocked } from "./application-status";
+
+vi.mock("~/server/auth/username", () => ({
+  lockUsernameNamespace: vi.fn(async () => undefined),
+}));
+vi.mock("~/server/request-invalidity", () => ({
+  lockApplicationReview: vi.fn(async () => undefined),
+  assertRequestProcessable: vi.fn(() => undefined),
+}));
+vi.mock("~/server/imported-records", () => ({
+  assertMutableProgramRecords: vi.fn(async () => undefined),
+}));
+vi.mock("~/server/transactions", () => ({
+  inTransaction: async <T>(db: unknown, fn: (tx: unknown) => Promise<T>) =>
+    fn(db),
+  lockEntity: vi.fn(async () => undefined),
+}));
+
+describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
+  it("releases disbanded pairing reservations and applies the canonical surviving-active-pairing predicate", async () => {
+    const pairingUpdateMany = vi.fn(async () => ({ count: 1 }));
+    const pairingGroupDeleteMany = vi.fn(async () => ({ count: 0 }));
+    const tuteeUpdateMany = vi.fn(async () => ({ count: 1 }));
+    const tx = {
+      tutorApplication: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "app-1",
+          type: "INITIAL",
+          status: "REJECTED",
+          email: "tutor@example.test",
+          promotedTutorId: "tutor-1",
+          invalidatedAt: null,
+        })),
+        count: vi.fn(async () => 0),
+      },
+      registrationCode: {
+        findMany: vi.fn(async () => [{ tutorId: "tutor-1" }]),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+      importedRecordProvenance: {
+        findMany: vi.fn(async () => []),
+      },
+      tutor: {
+        update: vi.fn(async () => ({ id: "tutor-1", status: "ARCHIVED" })),
+      },
+      pairingTutee: {
+        findMany: vi.fn(async () => [
+          { pairingId: "pairing-1", tuteeId: "tutee-1" },
+          { pairingId: "pairing-1", tuteeId: "tutee-2" },
+        ]),
+        deleteMany: vi.fn(async () => ({ count: 2 })),
+      },
+      pairingExecutionSuccessor: {
+        findMany: vi.fn(async () => [{ sourcePairingId: "superseded-pairing" }]),
+      },
+      pairing: {
+        findMany: vi.fn(async () => [
+          {
+            id: "pairing-1",
+            groupId: null,
+            scheduleConfirmed: true,
+            roomId: "room-1",
+            roomNeedsAssignment: false,
+            roomShortageKey: null,
+            tutees: [],
+          },
+        ]),
+        updateMany: pairingUpdateMany,
+      },
+      pairingGroup: {
+        deleteMany: pairingGroupDeleteMany,
+      },
+      tutee: {
+        updateMany: tuteeUpdateMany,
+      },
+    } as unknown as DomainDb;
+
+    await reconcileApplicationPrelocked(tx, "app-1", []);
+
+    // Disbanded pairing reservations must be released.
+    expect(pairingUpdateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["pairing-1"] } },
+      data: {
+        groupId: null,
+        scheduleConfirmed: false,
+        roomId: null,
+        roomNeedsAssignment: false,
+        roomShortageKey: null,
+        roomVersion: { increment: 1 },
+      },
+    });
+
+    // Survivor predicate must exclude superseded pairings, VIEWER users, and departed tutors.
+    expect(tuteeUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["tutee-1", "tutee-2"] },
+        status: "ACTIVE",
+        pairings: {
+          none: {
+            pairing: {
+              id: { notIn: ["superseded-pairing"] },
+              term: { active: true },
+              tutor: {
+                status: "ACTIVE",
+                OR: [
+                  { user: null },
+                  {
+                    user: {
+                      role: { not: "VIEWER" },
+                      tutorAccessRevoked: false,
+                      suspendedAt: null,
+                      mergedIntoId: null,
+                      recoveryVoidedAt: null,
+                      OR: [
+                        { schoolDeparture: { is: null } },
+                        { schoolDeparture: { is: { reason: null } } },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      data: { status: "PENDING" },
+    });
+  });
+
+  it("short-circuits reservation release and tutee requeue when the tutor has no active-term links", async () => {
+    const pairingUpdateMany = vi.fn();
+    const tuteeUpdateMany = vi.fn();
+    const tx = {
+      tutorApplication: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "app-2",
+          type: "INITIAL",
+          status: "REJECTED",
+          email: "tutor@example.test",
+          promotedTutorId: "tutor-2",
+          invalidatedAt: null,
+        })),
+        count: vi.fn(async () => 0),
+      },
+      registrationCode: {
+        findMany: vi.fn(async () => []),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+      importedRecordProvenance: { findMany: vi.fn(async () => []) },
+      tutor: { update: vi.fn(async () => ({ id: "tutor-2" })) },
+      pairingTutee: {
+        findMany: vi.fn(async () => []),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+      },
+      pairing: { updateMany: pairingUpdateMany },
+      tutee: { updateMany: tuteeUpdateMany },
+    } as unknown as DomainDb;
+
+    await reconcileApplicationPrelocked(tx, "app-2", []);
+
+    expect(pairingUpdateMany).not.toHaveBeenCalled();
+    expect(tuteeUpdateMany).not.toHaveBeenCalled();
+  });
+});

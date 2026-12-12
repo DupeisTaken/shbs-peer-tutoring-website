@@ -44,7 +44,7 @@ describe("about server loaders", () => {
     });
   });
 
-  it("returns the active non-merged, non-suspended HEAD login email", async () => {
+  it("returns the active non-merged, non-suspended, non-voided HEAD login email", async () => {
     const findFirst = vi
       .fn()
       .mockResolvedValue({ email: "current-head@shbs.example" });
@@ -52,10 +52,60 @@ describe("about server loaders", () => {
 
     expect(await getCurrentHeadEmail(db)).toBe("current-head@shbs.example");
     expect(findFirst).toHaveBeenCalledWith({
-      where: { role: "HEAD", mergedIntoId: null, suspendedAt: null },
+      where: {
+        role: "HEAD",
+        mergedIntoId: null,
+        suspendedAt: null,
+        recoveryVoidedAt: null,
+      },
       orderBy: { createdAt: "asc" },
       select: { email: true },
     });
+  });
+
+  it("skips an older recovery-voided HEAD account and returns null when no active HEAD exists", async () => {
+    const accounts = [
+      {
+        email: "voided-head@shbs.example",
+        role: "HEAD",
+        mergedIntoId: null,
+        suspendedAt: null,
+        recoveryVoidedAt: new Date("2026-01-01T00:00:00Z"),
+        createdAt: new Date("2025-01-01T00:00:00Z"),
+      },
+      {
+        email: "active-head@shbs.example",
+        role: "HEAD",
+        mergedIntoId: null,
+        suspendedAt: null,
+        recoveryVoidedAt: null,
+        createdAt: new Date("2026-02-01T00:00:00Z"),
+      },
+    ];
+    const runQuery = (rows: typeof accounts) =>
+      vi.fn(async ({ where }: { where: Record<string, unknown> }) =>
+        rows
+          .filter(
+            (row) =>
+              row.role === where.role &&
+              row.mergedIntoId === where.mergedIntoId &&
+              row.suspendedAt === where.suspendedAt &&
+              row.recoveryVoidedAt === where.recoveryVoidedAt,
+          )
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0] ??
+        null,
+      );
+
+    expect(
+      await getCurrentHeadEmail({
+        user: { findFirst: runQuery(accounts) },
+      } as unknown as DbArg),
+    ).toBe("active-head@shbs.example");
+    expect(
+      await getCurrentHeadEmail({
+        user: { findFirst: runQuery([accounts[0]!]) },
+      } as unknown as DbArg),
+    ).toBeNull();
   });
 
   it("reports built-in mode unless both the reserved toggle and custom about page exist", async () => {

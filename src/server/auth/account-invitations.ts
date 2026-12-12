@@ -282,7 +282,8 @@ async function lockedInvitationOwner(
   if (
     (owner?.id ?? null) !== row.accountId ||
     (owner?.sessionVersion ?? null) !== row.sessionVersion ||
-    owner?.mergedIntoId
+    owner?.mergedIntoId ||
+    owner?.recoveryVoidedAt
   )
     throw conflict();
   return owner;
@@ -488,8 +489,8 @@ export async function deliverAccountInvitation(
       return invitationReceipt(prior);
     }
     const owner = await invitationEmailOwner(tx, email);
-    // Combined identities never acquire a fresh session or participation through a retired alias.
-    if (owner?.mergedIntoId) throw conflict();
+    // Combined or recovery-voided identities never acquire a fresh session or participation through a retired alias.
+    if (owner?.mergedIntoId || owner?.recoveryVoidedAt) throw conflict();
     // Staff and displayed invitations share the legacy five-character namespace.
     // Persist the winning nonce so retries recover the exact same code, including
     // when another invitation or the source email challenge occupied a candidate.
@@ -1394,6 +1395,7 @@ export async function consumeInvitationLogin(
     if (
       !owner ||
       owner.mergedIntoId ||
+      owner.recoveryVoidedAt ||
       !owner.passwordHash ||
       owner.id !== row.accountId ||
       owner.sessionVersion !== row.sessionVersion
@@ -1481,6 +1483,7 @@ export async function redeemAccountInvitation(
       await lockAccountProfile(tx, owner.id);
       if (
         owner.mergedIntoId ||
+        owner.recoveryVoidedAt ||
         owner.id !== row.accountId ||
         owner.sessionVersion !== row.sessionVersion
       )

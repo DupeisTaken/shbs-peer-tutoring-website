@@ -578,6 +578,27 @@ describe("upcoming event reminders", () => {
     expect(f.rows.size).toBe(101);
   });
 
+  it("excludes recovery-voided accounts in the audience query filter", async () => {
+    const f = fixture("meeting");
+    await queueEventReminders(f.db, hourBefore);
+    const calls = f.client.user.findMany.mock.calls as unknown[][];
+    const callArg = calls[0]?.[0] as
+      | {
+          where?: {
+            AND?: Array<{
+              suspendedAt?: unknown;
+              mergedIntoId?: unknown;
+              recoveryVoidedAt?: unknown;
+            }>;
+          };
+        }
+      | undefined;
+    const accountFilter = callArg?.where?.AND?.[0];
+    expect(accountFilter?.suspendedAt).toBeNull();
+    expect(accountFilter?.mergedIntoId).toBeNull();
+    expect(accountFilter?.recoveryVoidedAt).toBeNull();
+  });
+
   it("leaves an excuse window after the 1-hour meeting reminder delivery window", () => {
     const endOfReminderWindow = new Date(
       hourBefore.getTime() + REMINDER_LATE_MS,

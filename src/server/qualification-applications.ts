@@ -91,9 +91,10 @@ export async function decideQualificationApplication(
   },
 ) {
   assertQualificationReviewer(actor.role);
-  // Match role/account changes' namespace-before-application lock order, then
-  // re-read the chair account; a stale session cannot keep decision authority.
+  // Match role/account changes' namespace -> User FOR SHARE -> application-review lock order,
+  // then re-read the actor account; a stale session cannot keep decision authority.
   await lockUsernameNamespace(tx);
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
   await lockApplicationReview(tx, input.id);
   const app = await tx.tutorApplication.findUniqueOrThrow({
     where: { id: input.id },
@@ -124,10 +125,17 @@ export async function decideQualificationApplication(
       tutorId: true,
       suspendedAt: true,
       mergedIntoId: true,
+      recoveryVoidedAt: true,
       tutorAccessRevoked: true,
+      schoolDeparture: { select: { reason: true } },
     },
   });
-  if (!currentActor || currentActor.suspendedAt || currentActor.mergedIntoId)
+  if (
+    !currentActor ||
+    currentActor.suspendedAt ||
+    currentActor.mergedIntoId ||
+    currentActor.recoveryVoidedAt
+  )
     throw new TRPCError({ code: "FORBIDDEN" });
   assertQualificationReviewer(currentActor.role);
   // A revoked participation badge hides session.tutorId but must not enable self-review.
@@ -167,7 +175,8 @@ export async function decideQualificationApplication(
       !chairId ||
       chairId !== actor.tutorId ||
       currentActor.tutorId !== chairId ||
-      currentActor.tutorAccessRevoked
+      currentActor.tutorAccessRevoked ||
+      currentActor.schoolDeparture?.reason
     )
       throw new TRPCError({
         code: "FORBIDDEN",

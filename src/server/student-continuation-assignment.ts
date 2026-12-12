@@ -92,6 +92,7 @@ async function availabilityReason(
     !tutor.user ||
     tutor.user.suspendedAt ||
     tutor.user.mergedIntoId ||
+    tutor.user.recoveryVoidedAt ||
     tutor.user.tutorAccessRevoked ||
     tutor.user.role === "VIEWER" ||
     tutor.user.schoolDeparture?.reason
@@ -726,6 +727,7 @@ export async function reconcileTutorContinuations(
       where: {
         suspendedAt: null,
         mergedIntoId: null,
+        recoveryVoidedAt: null,
         OR: [
           { tutorId },
           { studentId: row.tuteeId },
@@ -927,6 +929,7 @@ export async function reconcileStudentContinuations(
           !tutor.user ||
           tutor.user.suspendedAt ||
           tutor.user.mergedIntoId ||
+          tutor.user.recoveryVoidedAt ||
           tutor.user.tutorAccessRevoked ||
           tutor.user.role === "VIEWER" ||
           tutor.user.schoolDeparture?.reason

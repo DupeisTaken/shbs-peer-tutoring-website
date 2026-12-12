@@ -58,6 +58,9 @@ import {
   credentialRetirementOrder,
 } from "~/server/recovery/operator-identity";
 import { OperatorError } from "~/server/recovery/operator-cli";
+import { planAccountProfileLocks } from "~/server/account-profile-lock";
+import { isSurvivingActiveTermPairing } from "~/server/participant-execution";
+import { tutorEmailClaimBlocker } from "~/server/auth/tutor-link";
 import {
   RECOVERY_EVIDENCE,
   recoveryCoveragePrefix,
@@ -3358,6 +3361,150 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("plans canonical account-profile and User row locks in strict sorted order without self-upgrades (#1058, #1073)", () => {
+    const idArb = fc.oneof(
+      lowerSlugArb(1, 10),
+      fc.constant(""),
+    );
+    fc.assert(
+      fc.property(
+        fc.array(idArb, { maxLength: 10 }),
+        fc.array(idArb, { maxLength: 6 }),
+        (updateIds, shareIds) => {
+          const plan = planAccountProfileLocks(updateIds, shareIds);
+          const expectedUpdate = new Set(updateIds.filter((id) => id.length > 0));
+          const expectedShare = new Set(shareIds.filter((id) => id.length > 0));
+          const expectedAll = new Set([...expectedUpdate, ...expectedShare]);
+
+          // Profile advisory locks: strictly sorted, deduplicated, non-empty, exact match with update set.
+          expect(plan.profileLockIds).toEqual([...expectedUpdate].sort());
+          expect(new Set(plan.profileLockIds).size).toBe(plan.profileLockIds.length);
+          for (let i = 1; i < plan.profileLockIds.length; i++) {
+            expect(plan.profileLockIds[i - 1]! < plan.profileLockIds[i]!).toBe(true);
+          }
+
+          // User row locks: strictly sorted, deduplicated, UPDATE dominates SHARE on overlap (zero self-upgrade).
+          const rowIds = plan.userRowLocks.map((r) => r.id);
+          expect(rowIds).toEqual([...expectedAll].sort());
+          expect(new Set(rowIds).size).toBe(rowIds.length);
+          for (let i = 1; i < rowIds.length; i++) {
+            expect(rowIds[i - 1]! < rowIds[i]!).toBe(true);
+          }
+          for (const row of plan.userRowLocks) {
+            expect(row.mode).toBe(expectedUpdate.has(row.id) ? "UPDATE" : "SHARE");
+          }
+
+          // Order independence: shuffling inputs yields the exact same lock plan.
+          const reversed = planAccountProfileLocks(
+            [...updateIds].reverse(),
+            [...shareIds].reverse(),
+          );
+          expect(reversed).toEqual(plan);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces the canonical surviving-active-term pairing eligibility predicate (#1036)", () => {
+    const roleArb = fc.constantFrom(
+      "VIEWER",
+      "STUDENT",
+      "CREW",
+      "TUTOR",
+      "COORDINATOR",
+      "ADMIN",
+      "HEAD",
+    );
+    const statusArb = fc.constantFrom("ACTIVE", "INACTIVE", "OPTED_OUT", "ARCHIVED", "GRADUATED", "TRANSFERRED");
+    const maybeDateArb = fc.option(fc.constant(new Date("2026-05-01T00:00:00Z")), { nil: null });
+    const maybeReasonArb = fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), { nil: null });
+
+    fc.assert(
+      fc.property(
+        lowerSlugArb(1, 8),
+        fc.array(lowerSlugArb(1, 8), { maxLength: 6 }),
+        fc.boolean(),
+        statusArb,
+        fc.option(
+          fc.record({
+            role: roleArb,
+            tutorAccessRevoked: fc.boolean(),
+            suspendedAt: maybeDateArb,
+            mergedIntoId: fc.option(lowerSlugArb(1, 6), { nil: null }),
+            recoveryVoidedAt: maybeDateArb,
+            schoolDepartureReason: maybeReasonArb,
+          }),
+          { nil: null },
+        ),
+        (pairingId, supersededList, termActive, tutorStatus, tutorUser) => {
+          const superseded = new Set(supersededList);
+          const result = isSurvivingActiveTermPairing(
+            { pairingId, termActive, tutorStatus, tutorUser },
+            superseded,
+          );
+          const expected =
+            termActive &&
+            !superseded.has(pairingId) &&
+            tutorStatus === "ACTIVE" &&
+            (tutorUser === null ||
+              (tutorUser.role !== "VIEWER" &&
+                !tutorUser.tutorAccessRevoked &&
+                tutorUser.suspendedAt === null &&
+                tutorUser.mergedIntoId === null &&
+                tutorUser.recoveryVoidedAt === null &&
+                tutorUser.schoolDepartureReason === null));
+          expect(result).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("refuses email-matched tutor claims on any foreign link, retained owner, foreign/quarantined history, or active consolidation (#1067)", () => {
+    const userIdArb = lowerSlugArb(1, 8);
+    fc.assert(
+      fc.property(
+        userIdArb,
+        fc.option(userIdArb, { nil: null }),
+        fc.option(userIdArb, { nil: null }),
+        fc.option(
+          fc.record({ readerUserId: fc.option(userIdArb, { nil: null }) }),
+          { nil: null },
+        ),
+        fc.boolean(),
+        (userId, linkedUserId, retainedOwnerUserId, historyOwnership, activeConsolidation) => {
+          const blocker = tutorEmailClaimBlocker(userId, {
+            linkedUserId,
+            retainedOwnerUserId,
+            historyOwnership,
+            activeConsolidation,
+          });
+          const foreignLink = linkedUserId !== null && linkedUserId !== userId;
+          const foreignRetained =
+            retainedOwnerUserId !== null && retainedOwnerUserId !== userId;
+          const foreignOrQuarantinedHistory =
+            historyOwnership !== null && historyOwnership.readerUserId !== userId;
+          const shouldBlock =
+            foreignLink ||
+            foreignRetained ||
+            foreignOrQuarantinedHistory ||
+            activeConsolidation;
+
+          expect(blocker !== null).toBe(shouldBlock);
+          if (foreignLink) expect(blocker).toBe("LINKED_TO_OTHER_USER");
+          else if (foreignRetained) expect(blocker).toBe("RETAINED_BY_OTHER_USER");
+          else if (foreignOrQuarantinedHistory)
+            expect(blocker).toBe("HISTORY_OWNED_BY_OTHER_USER");
+          else if (activeConsolidation)
+            expect(blocker).toBe("ACTIVE_CONSOLIDATION_SOURCE");
+          else expect(blocker).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

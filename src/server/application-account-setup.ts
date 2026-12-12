@@ -87,6 +87,7 @@ export async function applicationAccountSetup(
               tutorAccessRevoked: true,
               suspendedAt: true,
               mergedIntoId: true,
+              recoveryVoidedAt: true,
               schoolDeparture: { select: { reason: true } },
             },
           },
@@ -104,6 +105,7 @@ export async function applicationAccountSetup(
         user.tutorAccessRevoked ||
         user.suspendedAt ||
         user.mergedIntoId ||
+        user.recoveryVoidedAt ||
         user.schoolDeparture?.reason))
   )
     return { ...base, state: "accountRestricted" };
