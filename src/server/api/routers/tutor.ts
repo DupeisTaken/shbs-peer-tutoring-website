@@ -2261,7 +2261,9 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        // Canonical order: User FOR SHARE -> application-review.
+        // Canonical order: username-namespace -> User FOR SHARE -> application-review.
+        // Holding username-namespace serializes AuditLog writes with account deletion.
+        await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockApplicationReview(tx, input.applicationId);
         const currentActor = await tx.user.findUnique({

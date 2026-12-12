@@ -405,7 +405,8 @@ describe("tutor interview mutations: lock ordering (#1058) and post-lock actor a
           accept: true,
         }),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
-      expect(events.indexOf("user:user-chair:SHARE")).toBeGreaterThanOrEqual(0);
+      expect(events.indexOf("username-namespace")).toBe(0);
+      expect(events.indexOf("user:user-chair:SHARE")).toBeGreaterThan(0);
       expect(events.indexOf("user:user-chair:SHARE")).toBeLessThan(
         events.indexOf("application-review:app-1"),
       );
