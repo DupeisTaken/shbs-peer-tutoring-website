@@ -13,6 +13,8 @@ function fixture(
   tutorId: string | null = null,
 ) {
   const mock = {
+    $executeRaw: vi.fn().mockResolvedValue(1),
+    importedRecordProvenance: { findFirst: vi.fn().mockResolvedValue(null) },
     user: {
       findUnique: vi
         .fn()

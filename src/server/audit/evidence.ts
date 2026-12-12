@@ -487,6 +487,119 @@ export async function recordAuditAttempt(
   if (error && typeof error === "object") recordedAttempts.add(error);
 }
 
+function scalarPrimaryKeyValue(value: unknown): unknown {
+  if (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    value instanceof Date
+  ) {
+    return value;
+  }
+  if (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    "set" in value
+  ) {
+    return scalarPrimaryKeyValue((value as Row).set);
+  }
+  return undefined;
+}
+
+function resolvePrimaryKeyLookup(
+  identityFields: readonly string[],
+  row: unknown,
+  prior: unknown,
+  submitted: unknown,
+): Row | undefined {
+  const rowObj =
+    row && typeof row === "object" && !Array.isArray(row) ? (row as Row) : null;
+  const priorObj =
+    prior && typeof prior === "object" && !Array.isArray(prior)
+      ? (prior as Row)
+      : null;
+  const submittedObj =
+    submitted && typeof submitted === "object" && !Array.isArray(submitted)
+      ? (submitted as Row)
+      : null;
+  if (!identityFields.length) {
+    const id =
+      scalarPrimaryKeyValue(rowObj?.id) ??
+      scalarPrimaryKeyValue(submittedObj?.id) ??
+      scalarPrimaryKeyValue(priorObj?.id);
+    return id !== undefined ? { id } : undefined;
+  }
+  const resolved: Array<[string, unknown]> = [];
+  for (const field of identityFields) {
+    const value =
+      scalarPrimaryKeyValue(rowObj?.[field]) ??
+      scalarPrimaryKeyValue(submittedObj?.[field]) ??
+      scalarPrimaryKeyValue(priorObj?.[field]);
+    if (value === undefined) return undefined;
+    resolved.push([field, value]);
+  }
+  if (identityFields.length === 1) {
+    return { [resolved[0]![0]]: resolved[0]![1] };
+  }
+  return { [identityFields.join("_")]: Object.fromEntries(resolved) };
+}
+
+function rowIdentityToken(
+  row: unknown,
+  identityFields: readonly string[],
+): string | null {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const obj = row as Row;
+  if (!identityFields.length) {
+    const id = scalarPrimaryKeyValue(obj.id);
+    return id !== undefined
+      ? JSON.stringify([id instanceof Date ? id.toISOString() : id])
+      : null;
+  }
+  const values: unknown[] = [];
+  for (const field of identityFields) {
+    const val = scalarPrimaryKeyValue(obj[field]);
+    if (val === undefined) return null;
+    values.push(val instanceof Date ? val.toISOString() : val);
+  }
+  return JSON.stringify(values);
+}
+
+function identitySortValue(value: unknown): string {
+  if (value instanceof Date) return value.toISOString();
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return String(value);
+  }
+  return "";
+}
+
+function compareIdentityTokens(
+  left: unknown,
+  right: unknown,
+  identityFields: readonly string[],
+): number {
+  const l =
+    left && typeof left === "object" && !Array.isArray(left)
+      ? (left as Row)
+      : null;
+  const r =
+    right && typeof right === "object" && !Array.isArray(right)
+      ? (right as Row)
+      : null;
+  for (const field of identityFields) {
+    const ls = identitySortValue(l?.[field]);
+    const rs = identitySortValue(r?.[field]);
+    if (ls < rs) return -1;
+    if (ls > rs) return 1;
+  }
+  return 0;
+}
+
 const writes = new Set([
   "create",
   "createMany",
@@ -662,6 +775,11 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
                     ? { select: model.select }
                     : {};
                 const many = String(key).includes("Many");
+                const bulkOrderBy = model?.identityFields.length
+                  ? model.identityFields.map((field) => ({
+                      [field]: "asc" as const,
+                    }))
+                  : undefined;
                 // Compound unique selectors are valid for findUnique, never findMany.
                 const prior =
                   input.where && !many && unique
@@ -672,11 +790,14 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
                     : null;
                 // Bulk evidence is complete, not a sample: every affected safe record must
                 // remain reviewable even when catalogue/refresh writes exceed fifty rows.
+                // Order deterministically by primary key so MVCC tuple movement cannot
+                // misalign positional before/after pairs.
                 const before =
                   many && !String(key).startsWith("create") && finder
                     ? await finder.call(target, {
                         where: input.where ?? {},
                         ...selection,
+                        ...(bulkOrderBy ? { orderBy: bulkOrderBy } : {}),
                       })
                     : prior
                       ? [prior]
@@ -687,6 +808,26 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
                   : result && typeof result === "object" && !("count" in result)
                     ? [result]
                     : [];
+                const affectedCount =
+                  result &&
+                  typeof result === "object" &&
+                  "count" in result &&
+                  typeof result.count === "number"
+                    ? result.count
+                    : Array.isArray(result)
+                      ? result.length
+                      : rows.length || 1;
+                // Zero-row bulk writes did not mutate any database rows; do not record a
+                // spurious change entry that would turn NO_CHANGE into APPLIED.
+                if (many && affectedCount === 0) {
+                  return result;
+                }
+                const submittedPayload =
+                  String(key) === "upsert"
+                    ? prior
+                      ? input.update
+                      : input.create
+                    : input.data;
                 const ids = before.flatMap((row) =>
                   row &&
                   typeof row === "object" &&
@@ -709,30 +850,79 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
                     ? [Object.fromEntries(fields)]
                     : [];
                 });
-                const lookup =
-                  input.where ??
-                  (rows[0] && typeof rows[0] === "object" && "id" in rows[0]
-                    ? { id: rows[0].id }
-                    : undefined);
-                const post =
+                // Prefer re-querying single-row updates/creates/upserts by resolved primary
+                // key so optimistic-lock predicates (e.g. updatedAt) or mutated unique keys
+                // (e.g. email) in input.where never cause the post-write lookup to miss.
+                const pkLookup = !many
+                  ? resolvePrimaryKeyLookup(
+                      model?.identityFields ?? [],
+                      rows[0],
+                      prior,
+                      submittedPayload,
+                    )
+                  : undefined;
+                const lookup = pkLookup ?? input.where;
+                let post =
                   !many && !String(key).startsWith("delete") && unique && lookup
                     ? await unique.call(target, {
                         where: lookup,
                         ...selection,
                       })
                     : null;
+                if (
+                  !post &&
+                  !many &&
+                  !String(key).startsWith("delete") &&
+                  unique &&
+                  pkLookup &&
+                  input.where
+                ) {
+                  post = await unique.call(target, {
+                    where: input.where,
+                    ...selection,
+                  });
+                }
+                let orderedRows = rows;
+                if (many && rows.length > 1 && model?.identityFields.length) {
+                  if (before.length > 0) {
+                    const beforeRank = new Map<string, number>();
+                    before.forEach((row, index) => {
+                      const token = rowIdentityToken(row, model.identityFields);
+                      if (token !== null) beforeRank.set(token, index);
+                    });
+                    orderedRows = [...rows].sort((left, right) => {
+                      const lt = rowIdentityToken(left, model.identityFields);
+                      const rt = rowIdentityToken(right, model.identityFields);
+                      const lr = lt !== null ? beforeRank.get(lt) : undefined;
+                      const rr = rt !== null ? beforeRank.get(rt) : undefined;
+                      if (lr !== undefined && rr !== undefined) return lr - rr;
+                      if (lr !== undefined) return -1;
+                      if (rr !== undefined) return 1;
+                      return compareIdentityTokens(
+                        left,
+                        right,
+                        model.identityFields,
+                      );
+                    });
+                  } else {
+                    orderedRows = [...rows].sort((left, right) =>
+                      compareIdentityTokens(left, right, model.identityFields),
+                    );
+                  }
+                }
                 const after = String(key).startsWith("delete")
                   ? []
                   : post
                     ? [post]
-                    : rows.length
-                      ? rows
+                    : orderedRows.length
+                      ? orderedRows
                       : (ids.length || identities.length) && finder
                         ? await finder.call(target, {
                             where: ids.length
                               ? { id: { in: ids } }
                               : { OR: identities },
                             ...selection,
+                            ...(bulkOrderBy ? { orderBy: bulkOrderBy } : {}),
                           })
                         : [];
                 const snapshot = (row: unknown) =>
@@ -755,16 +945,10 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
                   write: String(key),
                   before: before.map(snapshot),
                   after: after.map(snapshot),
-                  affectedCount:
-                    result &&
-                    typeof result === "object" &&
-                    "count" in result &&
-                    typeof result.count === "number"
-                      ? result.count
-                      : rows.length || 1,
-                  submittedSafeFields: (Array.isArray(input.data)
-                    ? input.data
-                    : [input.data]
+                  affectedCount,
+                  submittedSafeFields: (Array.isArray(submittedPayload)
+                    ? submittedPayload
+                    : [submittedPayload]
                   ).map(snapshot),
                   ...(before.length === 0 && after.length === 0
                     ? {

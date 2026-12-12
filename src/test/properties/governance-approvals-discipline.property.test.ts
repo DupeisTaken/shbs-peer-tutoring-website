@@ -83,6 +83,17 @@ import {
 import { checkpointEvidenceText } from "~/lib/checkpoint-evidence";
 import { safeAuditSnapshot } from "~/server/audit/evidence";
 import { auditFilters, auditWhere } from "~/server/audit/filters";
+import {
+  AUDIT_LOG_SUMMARY_SELECT,
+  SUPERVISION_AUDIT_ENTITIES,
+  SUPERVISION_AUDIT_OPERATIONS,
+  canViewSupervisionAudit,
+  isSupervisionAuditEntry,
+  isUndoSerializationOrDeadlockError,
+  scopeAuditLogWhere,
+  undoSchema,
+} from "~/server/audit/record";
+import { UsernameSnapshotConflict } from "~/server/auth/username-snapshot";
 import { projectManagementRead } from "~/server/management-read-models";
 import {
   preservedRecoveryChange,
@@ -2326,6 +2337,175 @@ describe("Cluster 6: Audit evidence, diffing, observer privacy, management read 
           expect(
             auditChangeSummary({ evidenceVersion: 2, before, after }),
           ).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("matches unique-ID auditChangeSummary arrays identically under arbitrary MVCC permutations (#1168)", () => {
+    const rowArb = fc.record({
+      id: safeIdArb(1, 10),
+      active: fc.boolean(),
+      count: fc.integer({ min: 0, max: 50 }),
+    });
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(rowArb, {
+          minLength: 1,
+          maxLength: 12,
+          selector: (row) => row.id,
+        }),
+        fc.array(fc.boolean(), { minLength: 12, maxLength: 12 }),
+        fc.nat({ max: 1000 }),
+        (before, flipMask, seed) => {
+          const after = before.map((row, idx) =>
+            flipMask[idx] ? { ...row, active: !row.active } : { ...row },
+          );
+          const expectedChanged = flipMask
+            .slice(0, before.length)
+            .filter(Boolean).length;
+          // Deterministic permutation simulating MVCC heap tuple reordering
+          const shuffled = [...after].sort((a, b) => {
+            const ha = (a.id.charCodeAt(0) * 31 + seed) % 97;
+            const hb = (b.id.charCodeAt(0) * 31 + seed) % 97;
+            return ha !== hb ? ha - hb : b.id.localeCompare(a.id);
+          });
+
+          const canonical = auditChangeSummary({ before, after })!;
+          const reordered = auditChangeSummary({ before, after: shuffled })!;
+          expect(canonical.positional).toBe(false);
+          expect(reordered.positional).toBe(false);
+          expect(canonical.counts).toEqual({
+            added: 0,
+            removed: 0,
+            changed: expectedChanged,
+          });
+          expect(reordered.counts).toEqual(canonical.counts);
+          expect(
+            reordered.comparisons.map((c) => c.beforeId).sort(),
+          ).toEqual(canonical.comparisons.map((c) => c.beforeId).sort());
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("preserves subject.restore baseName/groupId, detects undo serialization/deadlock errors, and enforces supervision audit gating (#1166, #1167)", () => {
+    // #1166: subject.restore round-trips baseName and groupId cleanly.
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 12),
+        safePlainTextArb(1, 20),
+        fc.option(safePlainTextArb(1, 20), { nil: undefined }),
+        fc.option(safeIdArb(1, 12), { nil: null }),
+        fc.option(safeIdArb(1, 12), { nil: null }),
+        fc.boolean(),
+        (id, name, baseName, groupId, levelId, active) => {
+          const payload = {
+            kind: "subject.restore" as const,
+            payload: {
+              id,
+              name,
+              ...(baseName !== undefined ? { baseName } : {}),
+              groupId,
+              levelId,
+              active,
+            },
+          };
+          const parsed = undoSchema.parse(payload);
+          expect(parsed.kind).toBe("subject.restore");
+          if (parsed.kind === "subject.restore") {
+            expect(parsed.payload.baseName).toBe(baseName);
+            expect(parsed.payload.groupId).toBe(groupId);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // #1166: serialization / deadlock detection handles arbitrary bounded nesting and rejects non-retryable codes.
+    fc.assert(
+      fc.property(
+        fc.constantFrom("P2034", "40001", "40P01"),
+        fc.integer({ min: 0, max: 6 }),
+        fc.constantFrom("cause", "meta", "driverAdapterError"),
+        (retryCode, depth, wrapperKey) => {
+          let err: unknown = { code: retryCode };
+          for (let i = 0; i < depth; i++) {
+            err = { [wrapperKey]: err };
+          }
+          expect(isUndoSerializationOrDeadlockError(err)).toBe(true);
+          expect(
+            isUndoSerializationOrDeadlockError(
+              new UsernameSnapshotConflict(new Error("conflict")),
+            ),
+          ).toBe(true);
+          expect(
+            isUndoSerializationOrDeadlockError({ code: "P2002", cause: { code: "23505" } }),
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // #1167: auditLog summary select never includes undoData/details, and supervision entries are Admin/Head-only.
+    expect("undoData" in AUDIT_LOG_SUMMARY_SELECT).toBe(false);
+    expect("details" in AUDIT_LOG_SUMMARY_SELECT).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...SUPERVISION_AUDIT_OPERATIONS),
+        fc.constantFrom(...SUPERVISION_AUDIT_ENTITIES),
+        fc.constantFrom(
+          "HEAD",
+          "ADMIN",
+          "COORDINATOR",
+          "VIEWER",
+          "TUTOR",
+          "STUDENT",
+          "CREW",
+        ),
+        hexStringArb(8),
+        (supOp, supEntity, role, reasonSecret) => {
+          expect(isSupervisionAuditEntry({ operation: supOp, entity: "messaging" })).toBe(true);
+          expect(isSupervisionAuditEntry({ operation: null, entity: supEntity })).toBe(true);
+          expect(
+            isSupervisionAuditEntry({
+              operation: "approval.decide",
+              entity: "ApprovalRequest",
+              details: {
+                evidenceVersion: 1,
+                changes: [
+                  {
+                    entity: supEntity,
+                    after: [{ id: "m-1", reason: reasonSecret }],
+                  },
+                ],
+              },
+            }),
+          ).toBe(true);
+          expect(
+            isSupervisionAuditEntry({
+              operation: "admin.updateTutor",
+              entity: "Tutor",
+              details: { evidenceVersion: 1, before: { status: "ACTIVE" } },
+            }),
+          ).toBe(false);
+          expect(canViewSupervisionAudit(role)).toBe(
+            role === "HEAD" || role === "ADMIN",
+          );
+
+          const scoped = scopeAuditLogWhere(
+            auditWhere({ search: "test" }, role === "VIEWER"),
+            canViewSupervisionAudit(role),
+          );
+          if (role === "HEAD" || role === "ADMIN") {
+            expect(scoped.AND).toBeUndefined();
+          } else {
+            expect(Array.isArray(scoped.AND)).toBe(true);
+            expect(JSON.stringify(scoped.AND)).toContain('"operation":null');
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

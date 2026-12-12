@@ -11,8 +11,14 @@ import {
   type TransferFile,
 } from "~/lib/record-transfer";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
-import { canonicalUsername } from "~/server/auth/username";
-import { reservePatrolEvidence } from "~/server/crew/patrol-credit";
+import {
+  canonicalUsername,
+  lockUsernameNamespace,
+} from "~/server/auth/username";
+import {
+  lockPatrolCreditOwner,
+  reservePatrolEvidence,
+} from "~/server/crew/patrol-credit";
 import {
   historicalYear,
   legacyAcademicRecordId,
@@ -21,7 +27,12 @@ import { historicalAcademicSnapshot } from "~/server/historical-academics";
 import { legacySignupDeclineSnapshotSchema } from "~/lib/legacy-signup-decline";
 import { initializePersonSource } from "~/server/person-source-initialization";
 import type { PersonSource } from "~/server/person-identity";
-import { historicalImportError } from "~/server/record-transfer-boundary";
+import {
+  isCanonicalImportedUsername,
+  normalizeImportedEmail,
+  oldestLivePatrolBucketMs,
+  recordTransferImportError,
+} from "~/server/record-transfer-boundary";
 import { importedRecordKey } from "~/server/imported-records";
 import { lockApplicationReview } from "~/server/request-review";
 import { lockImportedSessionSources } from "~/server/record-transfer-session-lock";
@@ -263,14 +274,226 @@ export async function exportRecords(tx: TransactionDb, templates = false) {
   return { files, total };
 }
 
+const RECORD_TABLE_SET = new Set<string>(RECORD_TABLES);
+
+/** Every table in RECORD_TABLES whose rows reference a User ID (via FK, scalar ownership,
+ * or patrol credit ledger) that may acquire User row locks or account-profile:* locks during
+ * insertion, identity initialization, or patrol evidence reservation. */
+const USER_REFERENCE_COLUMNS: Partial<Record<Table, readonly string[]>> = {
+  User: ["id"],
+  CrewStatusRequest: ["userId"],
+  Patrol: ["crewUserId"],
+  PatrolCreditWindow: ["crewUserId"],
+  DisciplinaryCard: ["reviewedById"],
+  StudentProfileOwnership: ["userId"],
+  PolicyAcceptance: ["userId"],
+  AcademicProfile: ["userId"],
+  AcademicConfirmation: ["userId", "actorId"],
+  Announcement: ["createdById"],
+  AnnouncementAck: ["userId"],
+  StudentQuarterBlock: ["userId"],
+};
+
+const EMAIL_NORMALIZED_TABLES = new Set<Table>([
+  "Tutor",
+  "Tutee",
+  "TutorApplication",
+  "CrewApplication",
+  "StudentSurvey",
+  "StudentQuarterBlock",
+]);
+
+/** Collect all User IDs referenced or initialized by an archive batch (plus optional actor),
+ * expand through retirement chains and history readers, and acquire canonical two-phase locks:
+ * sorted `account-profile:*` advisory locks -> `lockPatrolCreditOwner` verification -> sorted
+ * `User FOR UPDATE` row locks. Caller MUST already hold `program:period` and
+ * `identity:username-namespace`, and MUST call this BEFORE `program-record-transfer` and
+ * before any domain locks. Malformed CSV rows are tolerated here so authorization checks and
+ * exact per-row diagnostics run in their normal order. */
+export async function lockRecordTransferUserProfiles(
+  tx: TransactionDb,
+  files: TransferFile[],
+  actorId?: string,
+): Promise<void> {
+  const userIds = new Set<string>();
+  const patrolAuthorIds = new Set<string>();
+  const referencedPatrolIds = new Set<string>();
+  const tutorIds = new Set<string>();
+  const tuteeIds = new Set<string>();
+  if (actorId) userIds.add(actorId);
+
+  for (const file of files) {
+    if (!file.name.endsWith(".csv")) continue;
+    const rawTable = file.name.slice(0, -4);
+    if (!RECORD_TABLE_SET.has(rawTable)) continue;
+    const table = rawTable as Table;
+    let parsed: string[][];
+    try {
+      parsed = parseRecordCsv(file.text);
+    } catch {
+      continue;
+    }
+    const [header, ...rows] = parsed;
+    if (!header?.length || !rows.length) continue;
+    const colIndex = (name: string) => header.indexOf(name);
+    const readCell = (cells: string[], index: number): string | null => {
+      if (index < 0 || index >= cells.length) return null;
+      const decoded = decodeRecordCell(cells[index] ?? "");
+      return decoded?.trim() ? decoded : null;
+    };
+
+    const userCols = (USER_REFERENCE_COLUMNS[table] ?? []).map((col) => ({
+      col,
+      index: colIndex(col),
+    }));
+    const idIdx = colIndex("id");
+    const tuteeIdIdx = colIndex("tuteeId");
+    const patrolIdIdx = colIndex("patrolId");
+
+    for (const cells of rows) {
+      for (const { col, index } of userCols) {
+        const value = readCell(cells, index);
+        if (!value) continue;
+        userIds.add(value);
+        if (
+          (table === "Patrol" || table === "PatrolCreditWindow") &&
+          col === "crewUserId"
+        ) {
+          patrolAuthorIds.add(value);
+        }
+      }
+      if (table === "Tutor") {
+        const id = readCell(cells, idIdx);
+        if (id) tutorIds.add(id);
+      } else if (table === "Tutee") {
+        const id = readCell(cells, idIdx);
+        if (id) tuteeIds.add(id);
+      } else if (table === "StudentProfileOwnership") {
+        const id = readCell(cells, tuteeIdIdx);
+        if (id) tuteeIds.add(id);
+      } else if (
+        table === "PatrolObservation" ||
+        table === "PatrolCreditWindow"
+      ) {
+        const id = readCell(cells, patrolIdIdx);
+        if (id) referencedPatrolIds.add(id);
+      }
+    }
+  }
+
+  if (referencedPatrolIds.size) {
+    const patrols = await tx.patrol.findMany({
+      where: { id: { in: [...referencedPatrolIds] } },
+      select: { crewUserId: true },
+    });
+    for (const patrol of patrols) {
+      patrolAuthorIds.add(patrol.crewUserId);
+      userIds.add(patrol.crewUserId);
+    }
+  }
+
+  if (tutorIds.size || tuteeIds.size) {
+    const [linkedUsers, retainedTutors, retainedStudents] = await Promise.all([
+      tx.user.findMany({
+        where: {
+          OR: [
+            ...(tutorIds.size ? [{ tutorId: { in: [...tutorIds] } }] : []),
+            ...(tuteeIds.size ? [{ studentId: { in: [...tuteeIds] } }] : []),
+          ],
+        },
+        select: { id: true },
+      }),
+      tutorIds.size
+        ? tx.tutorProfileOwnership.findMany({
+            where: { tutorId: { in: [...tutorIds] } },
+            select: { userId: true },
+          })
+        : Promise.resolve([]),
+      tuteeIds.size
+        ? tx.studentProfileOwnership.findMany({
+            where: { tuteeId: { in: [...tuteeIds] } },
+            select: { userId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    for (const row of linkedUsers) userIds.add(row.id);
+    for (const row of retainedTutors) userIds.add(row.userId);
+    for (const row of retainedStudents) userIds.add(row.userId);
+  }
+
+  if (!userIds.size) return;
+
+  // Expand through permanent credential retirement chains (needed by lockPatrolCreditOwner)
+  // and assigned history readers (needed by initializePersonSource).
+  const existingUsers = new Set<string>();
+  const expanded = new Set<string>(userIds);
+  let frontier = [...userIds];
+  while (frontier.length) {
+    const [users, ownerships] = await Promise.all([
+      tx.user.findMany({
+        where: { id: { in: frontier } },
+        select: { id: true, mergedIntoId: true },
+      }),
+      tx.retiredHistoryOwnership.findMany({
+        where: {
+          sourceUserId: { in: frontier },
+          state: "ASSIGNED",
+          readerUserId: { not: null },
+        },
+        select: { readerUserId: true },
+      }),
+    ]);
+    const next: string[] = [];
+    for (const user of users) {
+      existingUsers.add(user.id);
+      if (user.mergedIntoId && !expanded.has(user.mergedIntoId)) {
+        expanded.add(user.mergedIntoId);
+        next.push(user.mergedIntoId);
+      }
+    }
+    for (const row of ownerships) {
+      if (row.readerUserId && !expanded.has(row.readerUserId)) {
+        expanded.add(row.readerUserId);
+        next.push(row.readerUserId);
+      }
+    }
+    frontier = next;
+  }
+
+  const sortedUserIds = [...expanded].sort();
+  for (const id of sortedUserIds) {
+    await lockEntity(tx, `account-profile:${id}`);
+  }
+  // Verify patrol author retirement chains under the already-held account-profile:* locks
+  // before acquiring User row locks or any domain fences.
+  for (const authorId of [...patrolAuthorIds].sort()) {
+    if (existingUsers.has(authorId)) {
+      await lockPatrolCreditOwner(tx, authorId, true);
+    }
+  }
+  for (const id of sortedUserIds) {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+  }
+}
+
 /** Validate and insert in one rollback-capable transaction. A preview calls the same code and
  * deliberately rolls back: DB uniqueness/FKs are checked, with no partial imports or side effects. */
-export async function applyRecords(tx: TransactionDb, files: TransferFile[]) {
+export async function applyRecords(
+  tx: TransactionDb,
+  files: TransferFile[],
+  options?: { prelockedUsers?: boolean },
+) {
+  if (!options?.prelockedUsers) {
+    await lockUsernameNamespace(tx);
+    await lockRecordTransferUserProfiles(tx, files);
+  }
   const schema = await catalogue(tx);
   const summary: TransferSummary = [];
   let count = 0;
   const byTable = new Map<Table, { columns: Column[]; rows: string[][] }>();
   const inserted: { table: Table; row: Row; line: number }[] = [];
+  const insertedPatrolIds = new Set<string>();
+  const insertedSessionIds = new Set<string>();
   const identitySources = new Map<string, PersonSource>();
   for (const file of files) {
     const table = file.name.slice(0, -4) as Table;
@@ -479,7 +702,13 @@ export async function applyRecords(tx: TransactionDb, files: TransferFile[]) {
         if (legacyPatrolCredit && row.createdAt != null)
           row.creditAwardedAt = row.createdAt;
         // Compare typed JSON through PostgreSQL so equivalent dates/JSON key order are equal.
-        const existing = await tx.$queryRaw<{ matches: boolean }[]>(Prisma.sql`
+        const rawEmail = typeof row.email === "string" ? row.email : null;
+        const normalizedEmail =
+          EMAIL_NORMALIZED_TABLES.has(table) && rawEmail !== null
+            ? normalizeImportedEmail(rawEmail)
+            : null;
+        const queryExisting = (candidate: Row) =>
+          tx.$queryRaw<{ matches: boolean }[]>(Prisma.sql`
           SELECT ${Prisma.join(
             file.columns.map((c) =>
               legacyPatrolCredit && c.name === "creditAwardedAt"
@@ -490,16 +719,30 @@ export async function applyRecords(tx: TransactionDb, files: TransferFile[]) {
           )} AS matches
           FROM ${identifier(table)} current_row,
           LATERAL (SELECT ${Prisma.join(file.columns.map((c) => (jsonNulls.has(c.name) ? Prisma.sql`'null'::jsonb AS ${identifier(c.name)}` : Prisma.sql`r.${identifier(c.name)}`)))}
-            FROM jsonb_populate_record(NULL::${identifier(table)}, ${JSON.stringify(row)}::jsonb) r) incoming
+            FROM jsonb_populate_record(NULL::${identifier(table)}, ${JSON.stringify(candidate)}::jsonb) r) incoming
           WHERE ${Prisma.join(
             keys.map(
               (k) =>
-                Prisma.sql`current_row.${identifier(k)} = ${row[k] as string}`,
+                Prisma.sql`current_row.${identifier(k)} = ${candidate[k] as string}`,
             ),
             " AND ",
           )}`);
+        const existing = await queryExisting(row);
         if (existing.length) {
-          if (!existing[0]!.matches)
+          let matched = existing[0]!.matches;
+          // Retrying the same CSV after first-import email normalization stays idempotent.
+          if (
+            !matched &&
+            normalizedEmail !== null &&
+            normalizedEmail !== rawEmail
+          ) {
+            const normalizedExisting = await queryExisting({
+              ...row,
+              email: normalizedEmail,
+            });
+            matched = Boolean(normalizedExisting[0]?.matches);
+          }
+          if (!matched)
             fail(
               "This ID already exists with different values. Existing records are never overwritten.",
             );
@@ -510,8 +753,19 @@ export async function applyRecords(tx: TransactionDb, files: TransferFile[]) {
           fail(
             "Account reference not found. Create/link accounts through the normal account workflow first.",
           );
+        if (EMAIL_NORMALIZED_TABLES.has(table) && rawEmail !== null) {
+          if (normalizedEmail === null)
+            fail("email: enter a valid email address.");
+          row.email = normalizedEmail;
+        }
         validateDomainRow(table, row);
-        await validateHistoricalTargets(tx, table, row);
+        await validateHistoricalTargets(
+          tx,
+          table,
+          row,
+          insertedPatrolIds,
+          insertedSessionIds,
+        );
         if (table === "LegacySignupDecline") {
           const [source, term, surveyCount, activeLinks] = await Promise.all([
             tx.tutee.findUnique({ where: { id: String(row.tuteeId) } }),
@@ -579,22 +833,37 @@ export async function applyRecords(tx: TransactionDb, files: TransferFile[]) {
           }
         }
         if (table === "Tutor") {
-          if (typeof row.username === "string")
-            await canonicalUsername(tx, row.username, {
+          if (typeof row.username === "string") {
+            if (!isCanonicalImportedUsername(row.username))
+              fail(
+                "username must be 1 to 64 lowercase ASCII letters or digits with no spaces or punctuation.",
+              );
+            row.username = await canonicalUsername(tx, row.username, {
               tutorUsername: row.username,
             });
+          }
           if (typeof row.email === "string") {
-            const account = await tx.user.findFirst({
-              where: { email: { equals: row.email, mode: "insensitive" } },
-              select: { id: true },
-            });
-            const secondary = await tx.accountEmail.findFirst({
-              where: { email: { equals: row.email, mode: "insensitive" } },
-              select: { email: true },
-            });
+            const [account, secondary, existingTutor] = await Promise.all([
+              tx.user.findFirst({
+                where: { email: { equals: row.email, mode: "insensitive" } },
+                select: { id: true },
+              }),
+              tx.accountEmail.findFirst({
+                where: { email: { equals: row.email, mode: "insensitive" } },
+                select: { email: true },
+              }),
+              tx.tutor.findFirst({
+                where: { email: { equals: row.email, mode: "insensitive" } },
+                select: { id: true },
+              }),
+            ]);
             if (account || secondary)
               fail(
                 "This email belongs to an account. Reconcile its tutor profile through account management before importing.",
+              );
+            if (existingTutor)
+              fail(
+                "A unique value already belongs to another record; check IDs, names and email addresses.",
               );
           }
         }
@@ -644,6 +913,8 @@ export async function applyRecords(tx: TransactionDb, files: TransferFile[]) {
           SELECT ${Prisma.join(names.map((name) => (jsonNulls.has(name) ? Prisma.sql`'null'::jsonb` : identifier(name))))} FROM jsonb_populate_record(NULL::${identifier(table)}, ${JSON.stringify(row)}::jsonb)`);
         result.created++;
         inserted.push({ table, row, line: index + 2 });
+        if (table === "Patrol") insertedPatrolIds.add(String(row.id));
+        if (table === "Session") insertedSessionIds.add(String(row.id));
       } catch (error) {
         const detail =
           error instanceof TRPCError ? error.message : databaseError(error);
@@ -674,6 +945,7 @@ export async function applyRecords(tx: TransactionDb, files: TransferFile[]) {
     Tutee: { intakeTermId: "Term" },
     TuteeRequestInvalidity: { tuteeId: "Tutee" },
     StudentSurvey: { intakeTermId: "Term", tuteeId: "Tutee" },
+    StudentQuarterBlock: { intakeTermId: "Term" },
     StudentProfileOwnership: { tuteeId: "Tutee", userId: "User" },
     PolicyAcceptance: { userId: "User" },
     StudentFeedback: { studentId: "Tutee", sessionId: "Session" },
@@ -859,8 +1131,108 @@ function validateDomainRow(table: Table, row: Row) {
       (Number(value) < 1 || Number(value) > 5)
     )
       fail(`${field} must be between 1 and 5.`);
-  const historicalError = historicalImportError(table, row);
+  const historicalError = recordTransferImportError(table, row);
   if (historicalError) fail(historicalError);
+}
+
+async function assertHistoricalSurveyTarget(
+  tx: TransactionDb,
+  surveyId: string,
+) {
+  const survey = await tx.studentSurvey.findUnique({
+    where: { id: surveyId },
+    select: { state: true, intakeTermId: true, tuteeId: true },
+  });
+  if (!survey) return;
+  if (survey.state === "OPEN")
+    fail(
+      "Historical student signup records require a closed (terminal) StudentSurvey.",
+    );
+  const [term, tutee] = await Promise.all([
+    tx.term.findUnique({
+      where: { id: survey.intakeTermId },
+      select: { active: true },
+    }),
+    survey.tuteeId
+      ? tx.tutee.findUnique({
+          where: { id: survey.tuteeId },
+          select: { status: true },
+        })
+      : Promise.resolve(null),
+  ]);
+  if (term?.active)
+    fail(
+      "Historical student signup records require a survey in an inactive term.",
+    );
+  if (tutee && tutee.status !== "INACTIVE")
+    fail("Historical student signup records require an inactive tutee.");
+}
+
+async function assertHistoricalAcademicUserTarget(
+  tx: TransactionDb,
+  userId: string,
+  schoolYear: unknown,
+  checkExistingProfile: boolean,
+) {
+  const [activeTerm, user, existingProfile] = await Promise.all([
+    tx.term.findFirst({
+      where: { active: true },
+      select: { schoolYear: true },
+    }),
+    tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        mergedIntoId: true,
+        recoveryVoidedAt: true,
+        crewStatus: true,
+        schoolDeparture: { select: { reason: true } },
+        tutor: { select: { status: true } },
+        student: { select: { status: true } },
+      },
+    }),
+    checkExistingProfile
+      ? tx.academicProfile.findUnique({
+          where: { userId },
+          select: {
+            schoolYear: true,
+            status: true,
+            reconfirmRequired: true,
+          },
+        })
+      : Promise.resolve(null),
+  ]);
+  if (
+    activeTerm &&
+    typeof schoolYear === "string" &&
+    schoolYear === activeTerm.schoolYear
+  )
+    fail(
+      "Historical academic records cannot target the active school year. Use the academic workflow for current standing.",
+    );
+  if (
+    existingProfile &&
+    ((activeTerm?.schoolYear != null &&
+      existingProfile.schoolYear === activeTerm.schoolYear) ||
+      (!["GRADUATED", "NOT_APPLICABLE"].includes(existingProfile.status) &&
+        !existingProfile.reconfirmRequired))
+  )
+    fail(
+      "Historical academic confirmations require an inactive or reconfirmation-pending academic profile outside the active school year.",
+    );
+  const activeParticipant =
+    user &&
+    !user.mergedIntoId &&
+    !user.recoveryVoidedAt &&
+    !user.schoolDeparture?.reason &&
+    (Boolean(user.tutor && ["ACTIVE", "PENDING"].includes(user.tutor.status)) ||
+      Boolean(
+        user.student && ["ACTIVE", "PENDING"].includes(user.student.status),
+      ) ||
+      user.crewStatus === "ACTIVE");
+  if (activeParticipant)
+    fail(
+      "Historical academic records require an inactive, departed, or retired account. Use the academic workflow for current participants.",
+    );
 }
 
 /** Child-only archives must not bypass the lifecycle boundary of their parent.
@@ -869,7 +1241,174 @@ async function validateHistoricalTargets(
   tx: TransactionDb,
   table: Table,
   row: Row,
+  insertedPatrolIds: ReadonlySet<string>,
+  insertedSessionIds: ReadonlySet<string>,
 ) {
+  const now = new Date();
+  if (table === "Tutee" && typeof row.intakeTermId === "string") {
+    const term = await tx.term.findUnique({
+      where: { id: row.intakeTermId },
+      select: { active: true },
+    });
+    if (term?.active)
+      fail(
+        "Historical tutees require an inactive intake term. Use the signup or roster workflow for current participation.",
+      );
+  }
+  if (table === "PairingTutee") {
+    const [pairing, tutee] = await Promise.all([
+      typeof row.pairingId === "string"
+        ? tx.pairing.findUnique({
+            where: { id: row.pairingId },
+            select: { term: { select: { active: true } } },
+          })
+        : Promise.resolve(null),
+      typeof row.tuteeId === "string"
+        ? tx.tutee.findUnique({
+            where: { id: row.tuteeId },
+            select: { status: true },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (pairing?.term.active)
+      fail(
+        "Historical pairing memberships require a pairing in an inactive term. Use Pairings to manage current assignments.",
+      );
+    if (tutee && tutee.status !== "INACTIVE")
+      fail(
+        "Historical pairing memberships require an inactive tutee. Use Pairings to manage current assignments.",
+      );
+  }
+  if (table === "Session" && typeof row.mergeGroupId === "string") {
+    const mergeSiblings = await tx.session.findMany({
+      where: {
+        OR: [{ id: row.mergeGroupId }, { mergeGroupId: row.mergeGroupId }],
+      },
+      select: {
+        id: true,
+        pairing: { select: { term: { select: { active: true } } } },
+      },
+    });
+    for (const sibling of mergeSiblings) {
+      if (sibling.pairing.term.active)
+        fail(
+          "Historical sessions cannot share a mergeGroupId with a session in an active term.",
+        );
+      if (!insertedSessionIds.has(sibling.id)) {
+        const importedSibling = await tx.importedRecordProvenance.findUnique({
+          where: {
+            entity_recordId: { entity: "Session", recordId: sibling.id },
+          },
+          select: { recordId: true },
+        });
+        if (!importedSibling)
+          fail(
+            "Historical sessions cannot share a mergeGroupId with a native session record.",
+          );
+      }
+    }
+  }
+  if (table === "SessionTutee") {
+    const [session, tutee] = await Promise.all([
+      typeof row.sessionId === "string"
+        ? tx.session.findUnique({
+            where: { id: row.sessionId },
+            select: { pairing: { select: { term: { select: { active: true } } } } },
+          })
+        : Promise.resolve(null),
+      typeof row.tuteeId === "string"
+        ? tx.tutee.findUnique({
+            where: { id: row.tuteeId },
+            select: { status: true },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (session?.pairing.term.active)
+      fail(
+        "Historical session attendance requires a session in an inactive term. Use Attendance for current sessions.",
+      );
+    if (tutee && tutee.status !== "INACTIVE")
+      fail(
+        "Historical session attendance requires an inactive tutee. Use Attendance for current participation.",
+      );
+  }
+  if (table === "SessionFlag" && typeof row.sessionId === "string") {
+    const session = await tx.session.findUnique({
+      where: { id: row.sessionId },
+      select: {
+        tutorId: true,
+        pairing: { select: { term: { select: { active: true } } } },
+      },
+    });
+    if (session?.pairing.term.active)
+      fail(
+        "Historical session flags require a session in an inactive term. Use Session Flags for current discrepancies.",
+      );
+    if (
+      session &&
+      typeof row.tutorId === "string" &&
+      session.tutorId !== row.tutorId
+    )
+      fail("Session flag tutor must match its session.");
+  }
+  if (table === "ServiceHourAdjustment") {
+    const [activeTerm, tutor] = await Promise.all([
+      tx.term.findFirst({
+        where: { active: true },
+        select: { schoolYear: true, quarter: true },
+      }),
+      typeof row.tutorId === "string"
+        ? tx.tutor.findUnique({
+            where: { id: row.tutorId },
+            select: { status: true },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (
+      activeTerm &&
+      row.schoolYear === activeTerm.schoolYear &&
+      row.quarter === activeTerm.quarter
+    )
+      fail(
+        "Historical service-hour adjustments cannot target the active term. Use Service Hours to manage current adjustments.",
+      );
+    if (tutor && ["ACTIVE", "PENDING"].includes(tutor.status))
+      fail(
+        "Historical service-hour adjustments require an inactive tutor. Use Service Hours for current tutors.",
+      );
+    if (typeof row.id === "string" && row.id.startsWith("flag:")) {
+      const flag = await tx.sessionFlag.findUnique({
+        where: { id: row.id.slice(5) },
+        select: {
+          id: true,
+          tutorId: true,
+          session: {
+            select: {
+              pairing: { select: { term: { select: { active: true } } } },
+            },
+          },
+        },
+      });
+      if (flag) {
+        if (flag.session.pairing.term.active)
+          fail(
+            "Historical flag penalty adjustments cannot reference a session flag in an active term.",
+          );
+        if (typeof row.tutorId === "string" && flag.tutorId !== row.tutorId)
+          fail("Flag penalty adjustment tutor must match its session flag.");
+        const importedFlag = await tx.importedRecordProvenance.findUnique({
+          where: {
+            entity_recordId: { entity: "SessionFlag", recordId: flag.id },
+          },
+          select: { recordId: true },
+        });
+        if (!importedFlag)
+          fail(
+            "Historical flag penalty adjustments cannot attach to a live native session flag.",
+          );
+      }
+    }
+  }
   if (
     [
       "DisciplinaryCard",
@@ -896,6 +1435,43 @@ async function validateHistoricalTargets(
           "Historical signup screening requires an inactive intake term. Use the current signup review workflow for this term.",
         );
     }
+    if (table === "DisciplinaryCard" && typeof row.sessionId === "string") {
+      const session = await tx.session.findUnique({
+        where: { id: row.sessionId },
+        select: { pairing: { select: { term: { select: { active: true } } } } },
+      });
+      if (session?.pairing.term.active)
+        fail(
+          "Historical disciplinary cards cannot reference a session in an active term.",
+        );
+    }
+  }
+  if (table === "TuteeRemovalRequest") {
+    const [tutee, activeTerm] = await Promise.all([
+      typeof row.tuteeId === "string"
+        ? tx.tutee.findUnique({
+            where: { id: row.tuteeId },
+            select: { status: true },
+          })
+        : Promise.resolve(null),
+      tx.term.findFirst({
+        where: { active: true },
+        select: { schoolYear: true, quarter: true },
+      }),
+    ]);
+    if (tutee && tutee.status !== "INACTIVE")
+      fail(
+        "Historical tutee removal requests require an inactive tutee. Use the removal workflow for current participants.",
+      );
+    if (
+      activeTerm &&
+      typeof row.removedPeriodKey === "string" &&
+      row.removedPeriodKey.trim() ===
+        `${activeTerm.schoolYear} ${activeTerm.quarter}`
+    )
+      fail(
+        "Historical tutee removal requests cannot target the active term's period.",
+      );
   }
   if (
     [
@@ -932,15 +1508,79 @@ async function validateHistoricalTargets(
         "Historical interview records require a completed application. Use Interviews to change a current application or panel.",
       );
   }
+  if (table === "TutorMeeting" && typeof row.termId === "string") {
+    const term = await tx.term.findUnique({
+      where: { id: row.termId },
+      select: { active: true },
+    });
+    if (term?.active)
+      fail(
+        "Historical meetings cannot belong to the active term. Create current meetings in Meetings.",
+      );
+  }
   if (table === "MeetingAttendance" && typeof row.meetingId === "string") {
     const meeting = await tx.tutorMeeting.findUnique({
       where: { id: row.meetingId },
-      select: { date: true },
+      select: { date: true, term: { select: { active: true } } },
     });
-    if (meeting && meeting.date > new Date())
+    if (meeting && (meeting.date > now || meeting.term?.active))
       fail(
-        "Historical meeting attendance requires a past meeting. Use Meetings for upcoming attendance and excuses.",
+        "Historical meeting attendance requires a past meeting in an inactive term. Use Meetings for current and upcoming attendance and excuses.",
       );
+  }
+  if (table === "Patrol" && typeof row.termId === "string") {
+    const term = await tx.term.findUnique({
+      where: { id: row.termId },
+      select: { active: true },
+    });
+    if (term?.active)
+      fail(
+        "Historical patrols cannot belong to the active term. Submit current observations through Patrol.",
+      );
+  }
+  if (
+    (table === "PatrolObservation" || table === "PatrolCreditWindow") &&
+    typeof row.patrolId === "string"
+  ) {
+    const patrol = await tx.patrol.findUnique({
+      where: { id: row.patrolId },
+      select: {
+        id: true,
+        crewUserId: true,
+        createdAt: true,
+        creditAwardedAt: true,
+        term: { select: { active: true } },
+      },
+    });
+    if (patrol) {
+      if (table === "PatrolCreditWindow" && patrol.crewUserId !== row.crewUserId)
+        fail("credit owner must match the patrol author.");
+      if (patrol.term?.active)
+        fail(
+          "Historical patrol evidence requires a patrol in an inactive term. Submit current observations through Patrol.",
+        );
+      const patrolCutoff = oldestLivePatrolBucketMs(now);
+      if (
+        patrol.createdAt.getTime() >= patrolCutoff ||
+        (patrol.creditAwardedAt != null &&
+          patrol.creditAwardedAt.getTime() >= patrolCutoff)
+      )
+        fail(
+          "Historical patrol evidence cannot attach to a patrol inside the active 20-minute patrol credit cooldown window.",
+        );
+      if (!insertedPatrolIds.has(patrol.id)) {
+        const importedParent = await tx.importedRecordProvenance.findUnique({
+          where: {
+            entity_recordId: { entity: "Patrol", recordId: patrol.id },
+          },
+          select: { recordId: true },
+        });
+        if (!importedParent)
+          fail(
+            "Historical patrol evidence cannot attach to a live native patrol record. Use Patrol Corrections to adjust native sweeps.",
+          );
+      }
+    }
   }
   if (
     ["StudentSurvey", "StudentQuarterBlock"].includes(table) &&
@@ -954,54 +1594,182 @@ async function validateHistoricalTargets(
       fail(
         "Historical signup records and quarter restrictions require an inactive term. Use the current signup review workflow for this term.",
       );
+    if (table === "StudentSurvey" && typeof row.tuteeId === "string") {
+      const tutee = await tx.tutee.findUnique({
+        where: { id: row.tuteeId },
+        select: { status: true },
+      });
+      if (tutee && tutee.status !== "INACTIVE")
+        fail("Historical student surveys require an inactive tutee.");
+    }
+    if (table === "StudentQuarterBlock") {
+      if (typeof row.surveyId === "string")
+        await assertHistoricalSurveyTarget(tx, row.surveyId);
+      if (typeof row.legacyTuteeId === "string") {
+        const tutee = await tx.tutee.findUnique({
+          where: { id: row.legacyTuteeId },
+          select: { status: true },
+        });
+        if (tutee && tutee.status !== "INACTIVE")
+          fail("Historical quarter restrictions require an inactive tutee.");
+      }
+    }
+  }
+  if (
+    (table === "StudentSignupRevision" || table === "StudentSignupAppeal") &&
+    typeof row.surveyId === "string"
+  ) {
+    await assertHistoricalSurveyTarget(tx, row.surveyId);
+  }
+  if (table === "StudentRequestReview") {
+    if (typeof row.surveyId === "string")
+      await assertHistoricalSurveyTarget(tx, row.surveyId);
+    if (typeof row.legacyIntakeTermId === "string") {
+      const term = await tx.term.findUnique({
+        where: { id: row.legacyIntakeTermId },
+        select: { active: true },
+      });
+      if (!term || term.active)
+        fail(
+          "Historical student request reviews require an existing inactive legacyIntakeTermId.",
+        );
+    }
+    if (typeof row.legacyTuteeId === "string") {
+      const tutee = await tx.tutee.findUnique({
+        where: { id: row.legacyTuteeId },
+        select: { status: true },
+      });
+      if (tutee?.status !== "INACTIVE")
+        fail(
+          "Historical student request reviews require an existing inactive legacyTuteeId.",
+        );
+    }
+    if (typeof row.pairingId === "string") {
+      const pairing = await tx.pairing.findUnique({
+        where: { id: row.pairingId },
+        select: { term: { select: { active: true } } },
+      });
+      if (pairing?.term.active)
+        fail(
+          "Historical student request reviews cannot reference a pairing in an active term.",
+        );
+    }
+  }
+  if (table === "StudentFeedback") {
+    const [tutee, session] = await Promise.all([
+      typeof row.studentId === "string"
+        ? tx.tutee.findUnique({
+            where: { id: row.studentId },
+            select: { status: true },
+          })
+        : Promise.resolve(null),
+      typeof row.sessionId === "string"
+        ? tx.session.findUnique({
+            where: { id: row.sessionId },
+            select: {
+              pairing: { select: { term: { select: { active: true } } } },
+            },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (tutee && tutee.status !== "INACTIVE")
+      fail("Historical student feedback requires an inactive tutee.");
+    if (session?.pairing.term.active)
+      fail(
+        "Historical student feedback requires a session in an inactive term.",
+      );
+  }
+  if (table === "StudentAppeal") {
+    const [tutee, card] = await Promise.all([
+      typeof row.studentId === "string"
+        ? tx.tutee.findUnique({
+            where: { id: row.studentId },
+            select: { status: true },
+          })
+        : Promise.resolve(null),
+      typeof row.cardId === "string"
+        ? tx.disciplinaryCard.findUnique({
+            where: { id: row.cardId },
+            select: {
+              tuteeId: true,
+              reviewStatus: true,
+              tutee: { select: { status: true } },
+              session: {
+                select: {
+                  pairing: { select: { term: { select: { active: true } } } },
+                },
+              },
+            },
+          })
+        : Promise.resolve(null),
+    ]);
+    if (tutee && tutee.status !== "INACTIVE")
+      fail("Historical student appeals require an inactive tutee.");
+    if (card) {
+      if (card.tuteeId !== row.studentId)
+        fail(
+          "Historical student appeals must match the disciplinary card's tutee.",
+        );
+      if (card.reviewStatus === "PENDING")
+        fail(
+          "Historical student appeals require a reviewed disciplinary card.",
+        );
+      if (card.tutee.status !== "INACTIVE")
+        fail("Historical student appeals require an inactive tutee.");
+      if (card.session?.pairing.term.active)
+        fail(
+          "Historical student appeals cannot reference a disciplinary card from an active term.",
+        );
+    }
+  }
+  if (
+    table === "StudentProfileOwnership" &&
+    typeof row.tuteeId === "string"
+  ) {
+    const [linked, tutee] = await Promise.all([
+      tx.user.findUnique({
+        where: { studentId: row.tuteeId },
+        select: { id: true },
+      }),
+      tx.tutee.findUnique({
+        where: { id: row.tuteeId },
+        select: { status: true },
+      }),
+    ]);
+    if (linked && linked.id !== row.userId)
+      fail("this student profile belongs to another account.");
+    if (tutee && tutee.status !== "INACTIVE")
+      fail(
+        "Historical student profile ownership requires an inactive tutee.",
+      );
   }
   if (table === "SchoolCalendarDay" && typeof row.date === "string") {
     const timeZone = await getProgramTimeZone(tx);
-    const programToday = programDateKey(new Date(), timeZone);
+    const programToday = programDateKey(now, timeZone);
     if (row.date >= programToday)
       fail(
         "Historical school calendar days must be strictly before today in the program time zone. Manage current and upcoming overrides in School Calendar.",
       );
   }
-  if (table === "AcademicProfile" && typeof row.userId === "string") {
-    const [activeTerm, user] = await Promise.all([
-      tx.term.findFirst({
-        where: { active: true },
-        select: { schoolYear: true },
-      }),
-      tx.user.findUnique({
-        where: { id: row.userId },
-        select: {
-          mergedIntoId: true,
-          recoveryVoidedAt: true,
-          crewStatus: true,
-          schoolDeparture: { select: { reason: true } },
-          tutor: { select: { status: true } },
-          student: { select: { status: true } },
-        },
-      }),
-    ]);
-    if (
-      activeTerm &&
-      typeof row.schoolYear === "string" &&
-      row.schoolYear === activeTerm.schoolYear
-    )
+  if (
+    (table === "AcademicProfile" || table === "AcademicConfirmation") &&
+    typeof row.userId === "string"
+  ) {
+    await assertHistoricalAcademicUserTarget(
+      tx,
+      row.userId,
+      row.schoolYear,
+      table === "AcademicConfirmation",
+    );
+  }
+  if (table === "AnnouncementAck" && typeof row.announcementId === "string") {
+    const announcement = await tx.announcement.findUnique({
+      where: { id: row.announcementId },
+      select: { active: true },
+    });
+    if (announcement && announcement.active !== false)
       fail(
-        "Historical academic profiles cannot target the active school year. Use the academic workflow for current standing.",
-      );
-    const activeParticipant =
-      user &&
-      !user.mergedIntoId &&
-      !user.recoveryVoidedAt &&
-      !user.schoolDeparture?.reason &&
-      (Boolean(user.tutor && ["ACTIVE", "PENDING"].includes(user.tutor.status)) ||
-        Boolean(
-          user.student && ["ACTIVE", "PENDING"].includes(user.student.status),
-        ) ||
-        user.crewStatus === "ACTIVE");
-    if (activeParticipant)
-      fail(
-        "Historical academic profiles require an inactive, departed, or retired account. Use the academic workflow for current participants.",
+        "Historical announcement acknowledgements require an inactive announcement (active=false).",
       );
   }
   if (

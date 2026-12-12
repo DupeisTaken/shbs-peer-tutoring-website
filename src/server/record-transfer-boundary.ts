@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { PATROL_CREDIT_INTERVAL_MS } from "~/server/crew/patrol-credit";
+import { USERNAME_MAX_LENGTH } from "~/lib/username";
+
 const terminalStates: Record<
   string,
   { field: string; values: readonly string[] }
@@ -37,6 +41,35 @@ const terminalStates: Record<
   DisciplinaryCard: { field: "reviewStatus", values: ["VALID", "INVALID"] },
 };
 
+const importedEmailSchema = z.string().email().max(254);
+
+/** Strict canonical handle rule: 1–64 lowercase ASCII letters/digits, no whitespace or punctuation. */
+export function isCanonicalImportedUsername(value: string): boolean {
+  return (
+    value.length >= 1 &&
+    value.length <= USERNAME_MAX_LENGTH &&
+    /^[a-z0-9]+$/.test(value)
+  );
+}
+
+/** Trim, lowercase, and validate an imported email address; returns null when blank or malformed. */
+export function normalizeImportedEmail(value: string): string | null {
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed || !importedEmailSchema.safeParse(trimmed).success) return null;
+  return trimmed;
+}
+
+/** Earliest 20-minute UTC bucket reachable by a live recent patrol submission (`observedAt >= now - 20m`).
+ * Any imported patrol timestamp strictly before this boundary is outside both the rolling
+ * 20-minute cooldown (`eligiblePatrolCredit`) and every live credit-window bucket. */
+export function oldestLivePatrolBucketMs(now = new Date()): number {
+  return (
+    Math.floor(
+      (now.getTime() - PATROL_CREDIT_INTERVAL_MS) / PATROL_CREDIT_INTERVAL_MS,
+    ) * PATROL_CREDIT_INTERVAL_MS
+  );
+}
+
 function timestamp(value: unknown) {
   if (value instanceof Date) return value.getTime();
   return typeof value === "string" || typeof value === "number"
@@ -74,20 +107,45 @@ export function historicalImportError(
   if (table === "TutorMeeting" && timestamp(row.date) > now.getTime())
     return "Historical meetings must be in the past. Create upcoming meetings in Meetings so obligations and reminders are intentional.";
   if (
-    table === "Patrol" &&
-    ["createdAt", "creditAwardedAt"].some(
-      (field) => row[field] != null && timestamp(row[field]) > now.getTime(),
-    )
+    table === "MeetingAttendance" &&
+    row.excusedAt != null &&
+    (!Number.isFinite(timestamp(row.excusedAt)) ||
+      timestamp(row.excusedAt) > now.getTime())
   )
-    return "Historical patrol timestamps must be in the past. Submit current observations through Patrol.";
-  if (
-    table === "PatrolObservation" &&
-    row.observedAt != null &&
-    timestamp(row.observedAt) > now.getTime()
-  )
-    return "Historical patrol observations must be in the past. Submit current observations through Patrol.";
+    return "Historical meeting excuse timestamps must be in the past.";
+  const patrolCutoff = oldestLivePatrolBucketMs(now);
+  if (table === "Patrol") {
+    const createdMs =
+      row.createdAt == null ? Number.NaN : timestamp(row.createdAt);
+    if (!Number.isFinite(createdMs) || createdMs >= patrolCutoff)
+      return "Historical patrols require an explicit createdAt outside the active 20-minute patrol credit cooldown window. Submit current observations through Patrol.";
+    if (row.creditAwardedAt != null) {
+      const awardedMs = timestamp(row.creditAwardedAt);
+      if (!Number.isFinite(awardedMs) || awardedMs >= patrolCutoff)
+        return "Historical patrol creditAwardedAt timestamps must be outside the active 20-minute patrol credit cooldown window. Submit current observations through Patrol.";
+    }
+  }
+  if (table === "PatrolObservation") {
+    const observedMs =
+      row.observedAt == null ? Number.NaN : timestamp(row.observedAt);
+    if (!Number.isFinite(observedMs) || observedMs >= patrolCutoff)
+      return "Historical patrol observations require an explicit observedAt outside the active 20-minute patrol credit cooldown window. Submit current observations through Patrol.";
+  }
+  if (table === "PatrolCreditWindow") {
+    const windowMs =
+      row.windowStart == null ? Number.NaN : timestamp(row.windowStart);
+    if (!Number.isFinite(windowMs) || windowMs >= patrolCutoff)
+      return "Historical patrol credit windows must be strictly before the active 20-minute patrol credit cooldown window.";
+  }
   if (table === "Announcement" && row.active !== false)
     return "Historical announcements require active=false. Publish current announcements through Announcements.";
+  if (
+    table === "AnnouncementAck" &&
+    row.ackedAt != null &&
+    (!Number.isFinite(timestamp(row.ackedAt)) ||
+      timestamp(row.ackedAt) > now.getTime())
+  )
+    return "Historical announcement acknowledgement timestamps must be in the past.";
   if (table === "SchoolCalendarDay") {
     const todayUtc = now.toISOString().slice(0, 10);
     if (!isValidIsoDate(row.date) || row.date >= todayUtc)
@@ -112,6 +170,16 @@ export function historicalImportError(
     )
       return "Historical academic profiles require reconfirmRequired=true unless status is GRADUATED or NOT_APPLICABLE. Use the academic workflow for current standing.";
   }
+  if (
+    table === "AcademicConfirmation" &&
+    row.confirmedAt != null &&
+    (!Number.isFinite(timestamp(row.confirmedAt)) ||
+      timestamp(row.confirmedAt) > now.getTime())
+  )
+    return "Historical academic confirmations must have past confirmation timestamps. Use the academic workflow for current confirmation.";
+  if (table === "RoomAllowedSlot") {
+    return "Historical RoomAllowedSlot records must be managed in Rooms because allowed room slots govern live recurring scheduling.";
+  }
   if (table === "RoomUnavailability") {
     return "Historical RoomUnavailability records must be managed in Rooms because room blocks govern live recurring scheduling.";
   }
@@ -123,5 +191,33 @@ export function historicalImportError(
     )
       return "Historical PolicyAcceptance records require a past acceptedAt timestamp. Record current policy consent through the participation workflow.";
   }
+  if (
+    table === "StudentSignupRevision" &&
+    ["createdAt", "policyAcceptedAt"].some(
+      (field) =>
+        row[field] != null &&
+        (!Number.isFinite(timestamp(row[field])) ||
+          timestamp(row[field]) > now.getTime()),
+    )
+  )
+    return "Historical signup revision timestamps must be in the past.";
   return null;
+}
+
+/** Full CSV archive row boundary check, adding inactive-only guards on live reference
+ * catalogs (`Term`, `TimeSlot`, `Subject`, `SubjectLevel`) without altering operator
+ * provenance's `CURRENT_REFERENCE_CONFIGURATION` classification. */
+export function recordTransferImportError(
+  table: string,
+  row: Record<string, unknown>,
+  now = new Date(),
+): string | null {
+  if (table === "Term" && row.active === true)
+    return "Imported terms must be inactive (active=false).";
+  if (
+    (table === "TimeSlot" || table === "Subject" || table === "SubjectLevel") &&
+    row.active !== false
+  )
+    return `Historical ${table} records require active=false. Manage current catalog entries through program settings.`;
+  return historicalImportError(table, row, now);
 }

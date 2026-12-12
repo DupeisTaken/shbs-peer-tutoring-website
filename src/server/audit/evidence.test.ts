@@ -695,4 +695,326 @@ describe("transactional mutation evidence", () => {
       { details: { actorRole: "HEAD", outcome: "APPLIED" } },
     ]);
   });
+
+  it("orders bulk before/after reads deterministically by model identityFields and aligns updateManyAndReturn (#1168)", async () => {
+    const f = fixture();
+    const subjectFinder = vi.fn(async (_args?: Record<string, unknown>) => [
+      { id: "s-1", name: "Algebra", active: true },
+      { id: "s-2", name: "Biology", active: true },
+    ]);
+    const willingnessFinder = vi.fn(async (_args?: Record<string, unknown>) => [
+      { tutorId: "t-1", subjectId: "s-1", willing: true },
+      { tutorId: "t-2", subjectId: "s-2", willing: true },
+    ]);
+    (f.base as unknown as { $transaction: unknown }).$transaction = async (
+      work: (tx: unknown) => Promise<unknown>,
+    ) =>
+      work({
+        subject: {
+          findMany: subjectFinder,
+          updateMany: async () => ({ count: 2 }),
+        },
+        tutorSubjectWillingness: {
+          findMany: willingnessFinder,
+          updateManyAndReturn: async () => [
+            // Simulate PostgreSQL MVCC RETURNING rows in reversed heap order.
+            { tutorId: "t-2", subjectId: "s-2", willing: false },
+            { tutorId: "t-1", subjectId: "s-1", willing: false },
+          ],
+        },
+        auditLog: f.base.auditLog,
+      });
+
+    await runAuditedMutation(
+      f.shared,
+      actor,
+      "admin.updateSubjects",
+      async (tx) => {
+        await tx.subject.updateMany({
+          where: { active: true },
+          data: { active: false },
+        });
+        await tx.tutorSubjectWillingness.updateManyAndReturn({
+          where: { willing: true },
+          data: { willing: false },
+        });
+        return { ok: true };
+      },
+    );
+
+    expect(subjectFinder).toHaveBeenCalledTimes(2);
+    expect(subjectFinder.mock.calls[0]?.[0]).toMatchObject({
+      orderBy: [{ id: "asc" }],
+    });
+    expect(subjectFinder.mock.calls[1]?.[0]).toMatchObject({
+      orderBy: [{ id: "asc" }],
+    });
+    expect(willingnessFinder.mock.calls[0]?.[0]).toMatchObject({
+      orderBy: [{ tutorId: "asc" }, { subjectId: "asc" }],
+    });
+    expect(f.state.audits).toMatchObject([
+      {
+        details: {
+          outcome: "APPLIED",
+          changes: [
+            { entity: "Subject", affectedCount: 2 },
+            {
+              entity: "TutorSubjectWillingness",
+              before: [
+                { tutorId: "t-1", subjectId: "s-1", willing: true },
+                { tutorId: "t-2", subjectId: "s-2", willing: true },
+              ],
+              after: [
+                { tutorId: "t-1", subjectId: "s-1", willing: false },
+                { tutorId: "t-2", subjectId: "s-2", willing: false },
+              ],
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("re-reads single-row after snapshots by primary key across optimistic-lock updatedAt and mutated unique keys (#1168)", async () => {
+    const f = fixture();
+    const t0 = new Date("2026-10-09T00:00:00.000Z");
+    const t1 = new Date("2026-10-09T01:00:00.000Z");
+    const tuteeRow = { id: "st-1", status: "ACTIVE", updatedAt: t0 };
+    const userRow = {
+      id: "u-1",
+      email: "old@example.test",
+      name: "Tutor",
+      updatedAt: t0,
+    };
+    const tuteeFindUnique = vi.fn(
+      async ({ where }: { where: { id?: string; updatedAt?: Date } }) => {
+        if (where.id !== tuteeRow.id) return null;
+        if (
+          where.updatedAt &&
+          where.updatedAt.getTime() !== tuteeRow.updatedAt.getTime()
+        )
+          return null;
+        return { ...tuteeRow };
+      },
+    );
+    const userFindUnique = vi.fn(
+      async ({ where }: { where: { id?: string; email?: string } }) => {
+        if (where.id && where.id === userRow.id) return { ...userRow };
+        if (where.email && where.email === userRow.email) return { ...userRow };
+        return null;
+      },
+    );
+    (f.base as unknown as { $transaction: unknown }).$transaction = async (
+      work: (tx: unknown) => Promise<unknown>,
+    ) =>
+      work({
+        tutee: {
+          findUnique: tuteeFindUnique,
+          update: async ({
+            data,
+          }: {
+            data: { status: string };
+            select?: unknown;
+          }) => {
+            tuteeRow.status = data.status;
+            tuteeRow.updatedAt = t1;
+            return { id: tuteeRow.id }; // Partial projection!
+          },
+        },
+        user: {
+          findUnique: userFindUnique,
+          update: async ({
+            data,
+          }: {
+            data: { email: string };
+            select?: unknown;
+          }) => {
+            userRow.email = data.email;
+            userRow.updatedAt = t1;
+            return { id: userRow.id }; // Partial projection!
+          },
+        },
+        auditLog: f.base.auditLog,
+      });
+
+    await runAuditedMutation(
+      f.shared,
+      actor,
+      "admin.updateAccountProfile",
+      async (tx) => {
+        await tx.tutee.update({
+          where: { id: "st-1", updatedAt: t0 },
+          data: { status: "INACTIVE" },
+          select: { id: true },
+        });
+        await tx.user.update({
+          where: { email: "old@example.test" },
+          data: { email: "new@example.test" },
+          select: { id: true },
+        });
+        return { ok: true };
+      },
+    );
+
+    // Post-update reads queried by primary key `{ id }`, never stale `updatedAt` or old `email`.
+    expect(tuteeFindUnique).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ where: { id: "st-1" } }),
+    );
+    expect(userFindUnique).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ where: { id: "u-1" } }),
+    );
+    expect(f.state.audits).toMatchObject([
+      {
+        details: {
+          outcome: "APPLIED",
+          changes: [
+            {
+              entity: "Tutee",
+              before: [{ id: "st-1", status: "ACTIVE", updatedAt: t0.toISOString() }],
+              after: [{ id: "st-1", status: "INACTIVE", updatedAt: t1.toISOString() }],
+            },
+            {
+              entity: "User",
+              before: [{ id: "u-1", email: "old@example.test", name: "Tutor" }],
+              after: [{ id: "u-1", email: "new@example.test", name: "Tutor" }],
+            },
+          ],
+        },
+      },
+    ]);
+  });
+
+  it("extracts sanitized upsert submittedSafeFields from create or update branch without leaking secrets (#1168)", async () => {
+    const f = fixture();
+    let stored: { id: string; status: string; englishName: string } | null =
+      null;
+    (f.base as unknown as { $transaction: unknown }).$transaction = async (
+      work: (tx: unknown) => Promise<unknown>,
+    ) =>
+      work({
+        tutee: {
+          findUnique: async () => (stored ? { ...stored } : null),
+          upsert: async ({
+            create,
+            update,
+          }: {
+            create: { id: string; status: string; englishName: string };
+            update: { status: string };
+          }) => {
+            stored = stored ? { ...stored, ...update } : { ...create };
+            return { ...stored };
+          },
+        },
+        auditLog: f.base.auditLog,
+      });
+
+    await runAuditedMutation(
+      f.shared,
+      actor,
+      "admin.upsertTutee",
+      async (tx) => {
+        await tx.tutee.upsert({
+          where: { id: "st-up" },
+          create: {
+            id: "st-up",
+            status: "PENDING",
+            englishName: "Alice",
+            notes: "PRIVATE_CREATE_NOTE",
+          } as never,
+          update: {
+            status: "ACTIVE",
+            notes: "PRIVATE_UPDATE_NOTE",
+          } as never,
+        });
+        await tx.tutee.upsert({
+          where: { id: "st-up" },
+          create: {
+            id: "st-up",
+            status: "PENDING",
+            englishName: "Alice",
+            notes: "PRIVATE_CREATE_NOTE",
+          } as never,
+          update: {
+            status: "ACTIVE",
+            notes: "PRIVATE_UPDATE_NOTE",
+          } as never,
+        });
+        return { ok: true };
+      },
+    );
+
+    expect(f.state.audits).toMatchObject([
+      {
+        details: {
+          outcome: "APPLIED",
+          changes: [
+            {
+              write: "upsert",
+              before: [],
+              after: [{ id: "st-up", status: "PENDING", englishName: "Alice" }],
+              submittedSafeFields: [
+                { id: "st-up", status: "PENDING", englishName: "Alice" },
+              ],
+            },
+            {
+              write: "upsert",
+              before: [{ id: "st-up", status: "PENDING", englishName: "Alice" }],
+              after: [{ id: "st-up", status: "ACTIVE", englishName: "Alice" }],
+              submittedSafeFields: [{ status: "ACTIVE" }],
+            },
+          ],
+        },
+      },
+    ]);
+    expect(JSON.stringify(f.state.audits)).not.toContain("PRIVATE_");
+  });
+
+  it("marks zero-row bulk writes as NO_CHANGE without pushing spurious change entries (#1168)", async () => {
+    const f = fixture();
+    (f.base as unknown as { $transaction: unknown }).$transaction = async (
+      work: (tx: unknown) => Promise<unknown>,
+    ) =>
+      work({
+        subject: {
+          findMany: async () => [],
+          updateMany: async () => ({ count: 0 }),
+          deleteMany: async () => ({ count: 0 }),
+          createMany: async () => ({ count: 0 }),
+          createManyAndReturn: async () => [],
+          updateManyAndReturn: async () => [],
+        },
+        auditLog: f.base.auditLog,
+      });
+
+    await runAuditedMutation(
+      f.shared,
+      actor,
+      "admin.batchUpdateSubjects",
+      async (tx) => {
+        await tx.subject.updateMany({
+          where: { id: "missing" },
+          data: { active: false },
+        });
+        await tx.subject.deleteMany({ where: { id: "missing" } });
+        await tx.subject.createMany({ data: [] });
+        await tx.subject.createManyAndReturn({ data: [] });
+        await tx.subject.updateManyAndReturn({
+          where: { id: "missing" },
+          data: { active: false },
+        });
+        return { ok: true };
+      },
+    );
+
+    expect(f.state.audits).toMatchObject([
+      {
+        details: {
+          outcome: "NO_CHANGE",
+          changes: [],
+        },
+      },
+    ]);
+  });
 });

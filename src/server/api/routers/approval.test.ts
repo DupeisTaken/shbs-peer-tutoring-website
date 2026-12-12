@@ -1282,9 +1282,11 @@ it("logs participant actions without secrets and masks decision details from vie
     },
   });
   const rows = await actor("approval-viewer", "VIEWER").admin.auditLog({});
-  expect(rows.every((r) => r.details === null && r.undoData === null)).toBe(
-    true,
-  );
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row).toMatchObject({ details: null, undoData: null });
+  }
+  expect(JSON.stringify(rows)).not.toContain("Private review note");
 });
 
 // Promotion must use live authority; immutable requester evidence remains unchanged.

@@ -6,6 +6,7 @@ import { transferFilesSchema } from "~/lib/record-transfer";
 import {
   applyRecords,
   exportRecords,
+  lockRecordTransferUserProfiles,
   previewTicket,
   verifyPreviewTicket,
   type TransferSummary,
@@ -20,7 +21,13 @@ class PreviewRollback extends Error {
 }
 
 // Recheck rank inside the transaction and hold the account row against concurrent demotion.
-async function assertManagementActor(tx: TransactionDb, id: string) {
+// When prelocked=true, the caller already acquired sorted account-profile:* + User FOR UPDATE
+// locks including this actor, avoiding FOR SHARE -> FOR NO KEY UPDATE self-upgrades.
+async function assertManagementActor(
+  tx: TransactionDb,
+  id: string,
+  prelocked = false,
+) {
   const rows = await tx.$queryRaw<
     {
       role: string;
@@ -29,7 +36,9 @@ async function assertManagementActor(tx: TransactionDb, id: string) {
       recoveryVoidedAt: Date | null;
     }[]
   >(
-    Prisma.sql`SELECT role,"suspendedAt","mergedIntoId","recoveryVoidedAt" FROM "User" WHERE id=${id} FOR SHARE`,
+    prelocked
+      ? Prisma.sql`SELECT role,"suspendedAt","mergedIntoId","recoveryVoidedAt" FROM "User" WHERE id=${id}`
+      : Prisma.sql`SELECT role,"suspendedAt","mergedIntoId","recoveryVoidedAt" FROM "User" WHERE id=${id} FOR SHARE`,
   );
   if (
     !rows[0] ||
@@ -42,6 +51,21 @@ async function assertManagementActor(tx: TransactionDb, id: string) {
       code: "FORBIDDEN",
       message: "Administrator access required.",
     });
+}
+
+async function lockRecordTransferTransaction(
+  tx: TransactionDb,
+  files: z.infer<typeof transferFilesSchema>,
+  actorId: string,
+) {
+  // Canonical global lock order: program:period -> identity:username-namespace ->
+  // sorted account-profile:* (+ patrol owner verification) -> sorted User FOR UPDATE ->
+  // program-record-transfer -> domain fences inside applyRecords.
+  await lockEntity(tx, "program:period");
+  await lockUsernameNamespace(tx);
+  await lockRecordTransferUserProfiles(tx, files, actorId);
+  await assertManagementActor(tx, actorId, true);
+  await lockEntity(tx, "program-record-transfer");
 }
 
 export const recordTransferRouter = createTRPCRouter({
@@ -84,12 +108,14 @@ export const recordTransferRouter = createTRPCRouter({
       try {
         await ctx.db.$transaction(
           async (tx) => {
-            // Imports may initialize any User/Tutor/Tutee source identity. Take
-            // the shared namespace fence before the actor/source row locks.
-            await lockUsernameNamespace(tx);
-            await assertManagementActor(tx, ctx.session.user.id);
-            await lockEntity(tx, "program-record-transfer");
-            const summary = await applyRecords(tx, input.files);
+            await lockRecordTransferTransaction(
+              tx,
+              input.files,
+              ctx.session.user.id,
+            );
+            const summary = await applyRecords(tx, input.files, {
+              prelockedUsers: true,
+            });
             throw new PreviewRollback(summary);
           },
           { isolationLevel: "Serializable", timeout: 20_000 },
@@ -117,10 +143,14 @@ export const recordTransferRouter = createTRPCRouter({
       verifyPreviewTicket(input.files, ctx.session.user.id, input.ticket);
       return ctx.db.$transaction(
         async (tx) => {
-          await lockUsernameNamespace(tx);
-          await assertManagementActor(tx, ctx.session.user.id);
-          await lockEntity(tx, "program-record-transfer");
-          const summary = await applyRecords(tx, input.files);
+          await lockRecordTransferTransaction(
+            tx,
+            input.files,
+            ctx.session.user.id,
+          );
+          const summary = await applyRecords(tx, input.files, {
+            prelockedUsers: true,
+          });
           const created = summary.reduce((n, row) => n + row.created, 0);
           // Audit evidence commits with the records; CSV contents/PII are never copied into the log.
           await tx.auditLog.create({
