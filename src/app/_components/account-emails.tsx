@@ -179,23 +179,25 @@ export function AccountEmails() {
             <div ref={addValidationRef} className="space-y-4">
               {(data.secondaryEmailBindingEnabled ||
                 data.emails.some((address) => address.email !== data.email)) && (
-                <label className="block space-y-1 border-b border-slate-100 pb-4">
-                <span className="label">{t("password")}</span>
-                <input
-                  type="password"
-                  aria-label={t("password")}
-                  aria-invalid={addAttempted && !password ? true : undefined}
-                  aria-describedby={
-                    addAttempted && !password
-                      ? "associated-email-password-help associated-email-password-error"
-                      : "associated-email-password-help"
-                  }
-                  autoComplete="current-password"
-                  maxLength={PASSWORD_MAX_LENGTH}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="input min-h-11 sm:max-w-sm lg:min-h-10"
-                />
+                <div className="space-y-1 border-b border-slate-100 pb-4">
+                  <label className="block space-y-1">
+                    <span className="label">{t("password")}</span>
+                    <input
+                      type="password"
+                      aria-label={t("password")}
+                      aria-invalid={addAttempted && !password ? true : undefined}
+                      aria-describedby={
+                        addAttempted && !password
+                          ? "associated-email-password-help associated-email-password-error"
+                          : "associated-email-password-help"
+                      }
+                      autoComplete="current-password"
+                      maxLength={PASSWORD_MAX_LENGTH}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="input min-h-11 sm:max-w-sm lg:min-h-10"
+                    />
+                  </label>
                 <span
                   id="associated-email-password-help"
                   className="muted block text-xs"
@@ -207,7 +209,7 @@ export function AccountEmails() {
                     ? validationText("enterPassword")
                     : null}
                 </FieldError>
-              </label>
+              </div>
             )}
             <ul className="divide-y divide-slate-100">
               {data.emails.map((address) => (

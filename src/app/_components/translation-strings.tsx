@@ -132,7 +132,7 @@ const StringRow = memo(function StringRow({
           <span className="badge-slate">{t("localization.overridden")}</span>
         )}
         {draft?.success && (
-          <span className="text-xs text-green-600">
+          <span role="status" className="text-xs text-green-700">
             {t(
               (draft.published ?? canPublish)
                 ? "translationEditor.published"
