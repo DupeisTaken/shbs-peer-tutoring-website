@@ -308,7 +308,7 @@ function PolicyVersionEditor({
               </span>
             )}
             {upsert.isSuccess && !dirty && (
-              <span className="text-sm text-green-600">
+              <span role="status" className="text-sm text-green-700">
                 {t("admin.policies.editor.saved")}
               </span>
             )}

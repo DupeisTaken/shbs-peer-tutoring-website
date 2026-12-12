@@ -1,5 +1,13 @@
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { notificationCard } from "~/lib/notification-facts";
+import {
+  combineSessionSubjects,
+  consolidateStudentSessionBlocks,
+  isPrimaryBlockSession,
+  paginateStudentSessionBlocks,
+  selectBlockFeedback,
+  sessionBlockKey,
+} from "~/lib/session-blocks";
 import { accountHistoryIds } from "~/server/account-history";
 import { lockAccountProfile } from "~/server/account-profile-lock";
 import {
@@ -127,21 +135,90 @@ async function fetchFeedbackPage(
         rows.length
           ? tx.session.findMany({
               where: { id: { in: rows.map((r) => r.sessionId) } },
-              select: { id: true, pairing: { select: { subject: true } } },
+              select: {
+                id: true,
+                mergeGroupId: true,
+                pairing: { select: { subject: true } },
+              },
             })
           : Promise.resolve([]),
       ]);
       const studentById = new Map(students.map((s) => [s.id, s.englishName]));
-      const subjectBySessionId = new Map(
-        lessons.map((l) => [l.id, l.pairing.subject]),
-      );
+      const lessonById = new Map(lessons.map((l) => [l.id, l]));
+      const mergedBlockKeys = [
+        ...new Set(
+          lessons
+            .filter((l) => l.mergeGroupId !== null)
+            .map((l) => sessionBlockKey(l)),
+        ),
+      ];
+      const mergedSubjectByPair = new Map<string, string>();
+      if (mergedBlockKeys.length > 0) {
+        const studentIds = [...new Set(rows.map((r) => r.studentId))];
+        const blockRows = await tx.sessionTutee.findMany({
+          where: {
+            tuteeId: { in: studentIds },
+            session: {
+              OR: [
+                { id: { in: mergedBlockKeys } },
+                { mergeGroupId: { in: mergedBlockKeys } },
+              ],
+            },
+          },
+          select: {
+            tuteeId: true,
+            session: {
+              select: {
+                id: true,
+                mergeGroupId: true,
+                pairing: { select: { subject: true } },
+              },
+            },
+          },
+        });
+        const grouped = new Map<
+          string,
+          { id: string; mergeGroupId: string | null; subject: string }[]
+        >();
+        for (const item of blockRows) {
+          const pairKey = `${sessionBlockKey(item.session)}\0${item.tuteeId}`;
+          const list = grouped.get(pairKey);
+          const entry = {
+            id: item.session.id,
+            mergeGroupId: item.session.mergeGroupId,
+            subject: item.session.pairing.subject,
+          };
+          if (list) list.push(entry);
+          else grouped.set(pairKey, [entry]);
+        }
+        for (const [pairKey, entries] of grouped) {
+          entries.sort(
+            (a, b) =>
+              Number(isPrimaryBlockSession(b)) -
+                Number(isPrimaryBlockSession(a)) ||
+              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+          );
+          const combined = combineSessionSubjects(entries.map((e) => e.subject));
+          if (combined) mergedSubjectByPair.set(pairKey, combined);
+        }
+      }
       return {
         more,
-        rows: rows.map((r) => ({
-          ...r,
-          studentName: studentById.get(r.studentId) ?? "Deleted tutee",
-          subject: subjectBySessionId.get(r.sessionId) ?? "Archived session",
-        })),
+        rows: rows.map((r) => {
+          const lesson = lessonById.get(r.sessionId);
+          const combinedSubject =
+            lesson && lesson.mergeGroupId !== null
+              ? mergedSubjectByPair.get(
+                  `${sessionBlockKey(lesson)}\0${r.studentId}`,
+                )
+              : undefined;
+          return {
+            ...r,
+            studentName: studentById.get(r.studentId) ?? "Deleted tutee",
+            subject:
+              combinedSubject ?? lesson?.pairing.subject ?? "Archived session",
+          };
+        }),
       };
     },
     { isolationLevel: "RepeatableRead" },
@@ -462,27 +539,47 @@ export const studentRouter = createTRPCRouter({
               })
             : Promise.resolve([]),
           owned.length
-            ? tx.sessionTutee.findMany({
-                where: { tuteeId: { in: owned } },
-                orderBy: [
-                  { session: { date: "desc" } },
-                  { sessionId: "desc" },
-                  { tuteeId: "desc" },
-                ],
-                take: 21,
-                skip: input.page * 20,
-                select: {
-                  status: true,
-                  session: {
+            ? typeof tx.$queryRaw === "function"
+              ? tx
+                  .$queryRaw<{ blockKey: string }[]>`
+                    SELECT COALESCE(s."mergeGroupId", s.id) AS "blockKey"
+                    FROM "SessionTutee" st
+                    JOIN "Session" s ON s.id = st."sessionId"
+                    WHERE st."tuteeId" = ANY(${owned}::text[])
+                    GROUP BY COALESCE(s."mergeGroupId", s.id)
+                    ORDER BY MAX(s.date) DESC, COALESCE(s."mergeGroupId", s.id) DESC
+                    LIMIT 21 OFFSET ${input.page * 20}
+                  `
+                  .then((rows) => ({
+                    kind: "sql" as const,
+                    blockKeys: rows.slice(0, 20).map((r) => r.blockKey),
+                    sessionsMore: rows.length > 20,
+                  }))
+              : tx.sessionTutee
+                  .findMany({
+                    where: { tuteeId: { in: owned } },
                     select: {
-                      id: true,
-                      date: true,
-                      pairing: { select: { subject: true } },
+                      tuteeId: true,
+                      status: true,
+                      session: {
+                        select: {
+                          id: true,
+                          mergeGroupId: true,
+                          date: true,
+                          pairing: { select: { subject: true } },
+                        },
+                      },
                     },
-                  },
-                },
-              })
-            : Promise.resolve([]),
+                  })
+                  .then((rows) => ({
+                    kind: "memory" as const,
+                    ...paginateStudentSessionBlocks(rows, input.page, 20),
+                  }))
+            : Promise.resolve({
+                kind: "memory" as const,
+                sessions: [],
+                sessionsMore: false,
+              }),
           owned.length
             ? tx.disciplinaryCard.findMany({
                 where: { tuteeId: { in: owned } },
@@ -508,8 +605,7 @@ export const studentRouter = createTRPCRouter({
             : Promise.resolve([]),
           getProgramTimeZone(tx),
         ]);
-        const sessionsMore = sessionRows.length > 20;
-        const sessions = sessionRows.slice(0, 20);
+        const sessionsMore = sessionRows.sessionsMore;
         const cardsMore = cardRows.length > 20;
         const cards = cardRows.slice(0, 20);
         const appealsMore = appealRows.length > 20;
@@ -524,7 +620,7 @@ export const studentRouter = createTRPCRouter({
             ...(student?.pairings.map((row) => row.pairingId) ?? []),
           ]),
         ];
-        const [calendar, appealedCardIds, feedback, supersededList] =
+        const [calendar, appealedCardIds, consolidatedSessions, supersededList] =
           await Promise.all([
             cards.length
               ? tx.schoolCalendarDay.findMany({
@@ -547,18 +643,60 @@ export const studentRouter = createTRPCRouter({
                   select: { cardId: true, state: true },
                 })
               : Promise.resolve([]),
-            owned.length && sessions.length
-              ? tx.studentFeedback.findMany({
-                  where: {
-                    studentId: { in: owned },
-                    sessionId: { in: sessions.map((s) => s.session.id) },
-                  },
-                })
-              : Promise.resolve([]),
+            sessionRows.kind === "sql"
+              ? sessionRows.blockKeys.length
+                ? tx.sessionTutee
+                    .findMany({
+                      where: {
+                        tuteeId: { in: owned },
+                        session: {
+                          OR: [
+                            { id: { in: sessionRows.blockKeys } },
+                            { mergeGroupId: { in: sessionRows.blockKeys } },
+                          ],
+                        },
+                      },
+                      select: {
+                        tuteeId: true,
+                        status: true,
+                        session: {
+                          select: {
+                            id: true,
+                            mergeGroupId: true,
+                            date: true,
+                            pairing: { select: { subject: true } },
+                          },
+                        },
+                      },
+                    })
+                    .then((rawRows) => {
+                      const blockOrder = new Map(
+                        sessionRows.blockKeys.map((key, idx) => [key, idx]),
+                      );
+                      return consolidateStudentSessionBlocks(rawRows).sort(
+                        (a, b) =>
+                          (blockOrder.get(a.blockKey) ?? Number.MAX_SAFE_INTEGER) -
+                          (blockOrder.get(b.blockKey) ?? Number.MAX_SAFE_INTEGER),
+                      );
+                    })
+                : Promise.resolve([])
+              : Promise.resolve(sessionRows.sessions),
             // A transfer retains the original assignment for attendance. Both current
             // schedule views omit those originals, including independently owned profiles.
             supersededPairingIds(tx, candidates),
           ]);
+        const allBlockSessionIds = [
+          ...new Set(consolidatedSessions.flatMap((block) => block.sessionIds)),
+        ];
+        const feedback =
+          owned.length && allBlockSessionIds.length
+            ? await tx.studentFeedback.findMany({
+                where: {
+                  studentId: { in: owned },
+                  sessionId: { in: allBlockSessionIds },
+                },
+              })
+            : [];
         const appealedCards = new Set(appealedCardIds.map((row) => row.cardId));
         const appealedCardStates = new Map<
           string,
@@ -572,9 +710,6 @@ export const studentRouter = createTRPCRouter({
               : [],
           ),
         );
-        const feedbackBySessionId = new Map(
-          feedback.map((f) => [f.sessionId, f]),
-        );
         const superseded = new Set(supersededList);
         return {
           serverNow: new Date().toISOString(),
@@ -586,9 +721,14 @@ export const studentRouter = createTRPCRouter({
               .map(({ pairing }) => ({ pairing })),
           },
           schedule: schedule.filter((row) => !superseded.has(row.id)),
-          sessions: sessions.map((s) => ({
-            ...s,
-            feedback: feedbackBySessionId.get(s.session.id) ?? null,
+          sessions: consolidatedSessions.map((block) => ({
+            status: block.status,
+            session: block.session,
+            feedback: selectBlockFeedback(
+              block.session.id,
+              block.sessionIds,
+              feedback,
+            ),
           })),
           sessionsMore,
           cards: cards.map((c) => ({
@@ -714,6 +854,8 @@ export const studentRouter = createTRPCRouter({
             tutee: { select: { englishName: true } },
             session: {
               select: {
+                id: true,
+                mergeGroupId: true,
                 date: true,
                 pairing: { select: { subject: true } },
                 tutor: { select: { englishName: true } },
@@ -726,19 +868,117 @@ export const studentRouter = createTRPCRouter({
           await lockPolicy(tx, "tutee-policy");
           await requirePolicy(tx, ctx.session.user.id, "tutee-policy");
         }
-        await lockEntity(
-          tx,
-          `student-feedback:${attendance.tuteeId}:${input.sessionId}`,
-        );
-        const existing = await tx.studentFeedback.findUnique({
+        if (attendance.session.mergeGroupId === null) {
+          await lockEntity(
+            tx,
+            `student-feedback:${attendance.tuteeId}:${input.sessionId}`,
+          );
+          const existing = await tx.studentFeedback.findUnique({
+            where: {
+              studentId_sessionId: {
+                studentId: attendance.tuteeId,
+                sessionId: input.sessionId,
+              },
+            },
+            select: { rating: true, body: true },
+          });
+          const isUnchangedRetry =
+            existing !== null &&
+            existing.rating === input.rating &&
+            existing.body === input.body;
+          const row = await tx.studentFeedback.upsert({
+            where: {
+              studentId_sessionId: {
+                studentId: attendance.tuteeId,
+                sessionId: input.sessionId,
+              },
+            },
+            update: { rating: input.rating, body: input.body },
+            create: { studentId: attendance.tuteeId, ...input },
+          });
+          if (!isUnchangedRetry) {
+            await notifyAdmins(
+              {
+                ...notificationInAppEvent("tutee_feedback_received", undefined, {
+                  en: `Tutee ${attendance.tutee.englishName} submitted feedback for ${attendance.session.pairing.subject} with ${attendance.session.tutor.englishName} on ${attendance.session.date.toISOString().slice(0, 10)}.`,
+                  zh: `学习伙伴 ${attendance.tutee.englishName} 提交了 ${attendance.session.date.toISOString().slice(0, 10)} 与辅导伙伴 ${attendance.session.tutor.englishName} 的 ${attendance.session.pairing.subject} 辅导反馈。`,
+                }),
+                title: "Tutee feedback received",
+                link: "/admin/student-support",
+              },
+              undefined,
+              tx,
+            );
+          }
+          return row;
+        }
+
+        const blockKey = sessionBlockKey(attendance.session);
+        const blockAttendances = await tx.sessionTutee.findMany({
           where: {
-            studentId_sessionId: {
-              studentId: attendance.tuteeId,
-              sessionId: input.sessionId,
+            tuteeId: { in: owned },
+            session: {
+              OR: [{ id: blockKey }, { mergeGroupId: blockKey }],
             },
           },
-          select: { rating: true, body: true },
+          include: {
+            tutee: { select: { englishName: true } },
+            session: {
+              select: {
+                id: true,
+                mergeGroupId: true,
+                date: true,
+                pairing: { select: { subject: true } },
+                tutor: { select: { englishName: true } },
+              },
+            },
+          },
         });
+        const orderedBlock = (
+          blockAttendances.length ? blockAttendances : [attendance]
+        ).sort(
+          (a, b) =>
+            Number(isPrimaryBlockSession(b.session)) -
+              Number(isPrimaryBlockSession(a.session)) ||
+            (a.session.id < b.session.id
+              ? -1
+              : a.session.id > b.session.id
+                ? 1
+                : 0) ||
+            (a.tuteeId < b.tuteeId ? -1 : a.tuteeId > b.tuteeId ? 1 : 0),
+        );
+        const canonical = orderedBlock[0]!;
+        const blockSessionIds = [
+          ...new Set(orderedBlock.map((entry) => entry.session.id)),
+        ];
+        const combinedSubject =
+          combineSessionSubjects(
+            orderedBlock.map((entry) => entry.session.pairing.subject),
+          ) || canonical.session.pairing.subject;
+
+        await lockEntity(
+          tx,
+          `student-feedback:${canonical.tuteeId}:${blockKey}`,
+        );
+        const existingRows = await tx.studentFeedback.findMany({
+          where: {
+            studentId: { in: owned },
+            sessionId: { in: blockSessionIds },
+          },
+          select: {
+            id: true,
+            studentId: true,
+            sessionId: true,
+            rating: true,
+            body: true,
+            updatedAt: true,
+          },
+        });
+        const existing = selectBlockFeedback(
+          canonical.session.id,
+          blockSessionIds,
+          existingRows,
+        );
         const isUnchangedRetry =
           existing !== null &&
           existing.rating === input.rating &&
@@ -746,19 +986,36 @@ export const studentRouter = createTRPCRouter({
         const row = await tx.studentFeedback.upsert({
           where: {
             studentId_sessionId: {
-              studentId: attendance.tuteeId,
-              sessionId: input.sessionId,
+              studentId: canonical.tuteeId,
+              sessionId: canonical.session.id,
             },
           },
           update: { rating: input.rating, body: input.body },
-          create: { studentId: attendance.tuteeId, ...input },
+          create: {
+            studentId: canonical.tuteeId,
+            sessionId: canonical.session.id,
+            rating: input.rating,
+            body: input.body,
+          },
         });
+        const staleFeedbackIds = existingRows
+          .filter(
+            (item) =>
+              item.studentId !== canonical.tuteeId ||
+              item.sessionId !== canonical.session.id,
+          )
+          .map((item) => item.id);
+        if (staleFeedbackIds.length > 0) {
+          await tx.studentFeedback.deleteMany({
+            where: { id: { in: staleFeedbackIds } },
+          });
+        }
         if (!isUnchangedRetry) {
           await notifyAdmins(
             {
               ...notificationInAppEvent("tutee_feedback_received", undefined, {
-                en: `Tutee ${attendance.tutee.englishName} submitted feedback for ${attendance.session.pairing.subject} with ${attendance.session.tutor.englishName} on ${attendance.session.date.toISOString().slice(0, 10)}.`,
-                zh: `学习伙伴 ${attendance.tutee.englishName} 提交了 ${attendance.session.date.toISOString().slice(0, 10)} 与辅导伙伴 ${attendance.session.tutor.englishName} 的 ${attendance.session.pairing.subject} 辅导反馈。`,
+                en: `Tutee ${canonical.tutee.englishName} submitted feedback for ${combinedSubject} with ${canonical.session.tutor.englishName} on ${canonical.session.date.toISOString().slice(0, 10)}.`,
+                zh: `学习伙伴 ${canonical.tutee.englishName} 提交了 ${canonical.session.date.toISOString().slice(0, 10)} 与辅导伙伴 ${canonical.session.tutor.englishName} 的 ${combinedSubject} 辅导反馈。`,
               }),
               title: "Tutee feedback received",
               link: "/admin/student-support",

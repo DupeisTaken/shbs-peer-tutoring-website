@@ -32,6 +32,7 @@ import {
 } from "~/app/_components/ui/summary-table";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
 
@@ -212,7 +213,7 @@ export default function CrewPage() {
                   {/* A completed roster response has known totals, including zero. */}
                   <td className="text-right">{u.patrols}</td>
                   <td data-sort-value={u.hours} className="text-right">
-                    {u.hours.toFixed(1)} h
+                    {formatSchoolHours(u.hours)} h
                   </td>
                   <TableActions>
                     {/* Membership context and status changes share the trailing text-link entry point. */}
@@ -244,7 +245,7 @@ export default function CrewPage() {
                         </div>
                         <div>
                           <dt className="muted">{t("admin.crew.col.hours")}</dt>
-                          <dd>{u.hours.toFixed(1)} h</dd>
+                          <dd>{formatSchoolHours(u.hours)} h</dd>
                         </div>
                       </dl>
                     </TableDetails>
