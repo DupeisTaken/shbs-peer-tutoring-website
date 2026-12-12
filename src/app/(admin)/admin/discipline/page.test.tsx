@@ -484,3 +484,30 @@ it("retains the actual table-detail discipline draft and original version after 
     }),
   );
 });
+
+it.each(["en", "zh"] as const)(
+  "renders localized accessible card indicators and DisciplineSlots standing in %s (#1054)",
+  (locale) => {
+    const messages = locale === "en" ? en : zh;
+    state.reviewed = true;
+    const { container } = render(page(locale));
+
+    const expectedSummary =
+      locale === "en"
+        ? "Discipline standing: 0 red, 1 yellow (1 of 6 slots)"
+        : "纪律状态：0 张红牌，1 张黄牌（已满 1/6 格）";
+    expect(screen.getByRole("img", { name: expectedSummary })).toBeTruthy();
+    expect(
+      screen.getAllByText(messages.disciplineIndicators.yellowCard).length,
+    ).toBeGreaterThan(0);
+
+    // Every rendered emoji symbol is marked aria-hidden="true".
+    const emojiSpans = [
+      ...container.querySelectorAll<HTMLElement>("span"),
+    ].filter((el) => el.textContent === "🟨" || el.textContent === "🟥");
+    expect(emojiSpans.length).toBeGreaterThan(0);
+    for (const span of emojiSpans) {
+      expect(span.getAttribute("aria-hidden")).toBe("true");
+    }
+  },
+);

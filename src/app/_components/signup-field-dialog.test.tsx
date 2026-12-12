@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
+import { IdentityCurtainContext } from "./identity-curtain";
 import { FieldDialog } from "./signup-field-dialog";
+import * as topToast from "./ui/top-toast";
 
 const defaultProps = {
   label: "Phone",
@@ -111,5 +113,104 @@ describe("FieldDialog return-focus fallback", () => {
     } finally {
       adminMain.remove();
     }
+  });
+});
+
+describe("FieldDialog NativeDialog safeguards (#1026)", () => {
+  it("uses generated useId() associations, focuses the checked radio, and promotes top notifications", () => {
+    const promoteSpy = vi.spyOn(topToast, "promoteTopNotifications");
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <FieldDialog {...defaultProps} initial="optional" />
+      </NextIntlClientProvider>,
+    );
+
+    expect(promoteSpy).toHaveBeenCalledTimes(1);
+    const dialog = screen.getByRole("dialog", { name: "Phone" });
+    const titleId = dialog.getAttribute("aria-labelledby");
+    const helpId = dialog.getAttribute("aria-describedby");
+    expect(titleId).toBeTruthy();
+    expect(helpId).toBeTruthy();
+    expect(titleId).not.toBe("signup-field-title");
+    expect(helpId).not.toBe("signup-field-help");
+    expect(document.getElementById(titleId!)?.textContent).toBe("Phone");
+    expect(document.getElementById(helpId!)?.textContent).toBe(
+      en.signupFields.popupHelp,
+    );
+
+    const optionalRadio = screen.getByRole<HTMLInputElement>("radio", {
+      name: en.signupFields.optional,
+    });
+    expect(optionalRadio.checked).toBe(true);
+    expect(document.activeElement).toBe(optionalRadio);
+    promoteSpy.mockRestore();
+  });
+
+  it("blocks Escape/cancel and moves focus to dialog while pending, then restores radio focus when idle", () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <FieldDialog {...defaultProps} pending={false} onClose={onClose} />
+      </NextIntlClientProvider>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Phone" });
+    expect(dialog.getAttribute("closedby")).toBe("closerequest");
+
+    rerender(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <FieldDialog {...defaultProps} pending={true} onClose={onClose} />
+      </NextIntlClientProvider>,
+    );
+
+    expect(dialog.getAttribute("aria-busy")).toBe("true");
+    expect(dialog.getAttribute("closedby")).toBe("none");
+    expect(document.activeElement).toBe(dialog);
+
+    const escapeEvent = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    dialog.dispatchEvent(escapeEvent);
+    expect(escapeEvent.defaultPrevented).toBe(true);
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <FieldDialog {...defaultProps} pending={false} onClose={onClose} />
+      </NextIntlClientProvider>,
+    );
+
+    expect(dialog.getAttribute("closedby")).toBe("closerequest");
+    const optionalRadio = screen.getByRole<HTMLInputElement>("radio", {
+      name: en.signupFields.optional,
+    });
+    expect(document.activeElement).toBe(optionalRadio);
+
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("conceals the dialog behind the identity-checking privacy curtain", () => {
+    const onClose = vi.fn();
+    render(
+      <IdentityCurtainContext.Provider value={true}>
+        <NextIntlClientProvider locale="en" messages={en}>
+          <FieldDialog {...defaultProps} onClose={onClose} />
+        </NextIntlClientProvider>
+      </IdentityCurtainContext.Provider>,
+    );
+
+    const dialog = document.querySelector("dialog");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.hasAttribute("data-identity-checking")).toBe(true);
+    expect(dialog?.getAttribute("aria-hidden")).toBe("true");
+    expect(dialog?.getAttribute("closedby")).toBe("none");
+    expect(dialog?.style.visibility).toBe("hidden");
+
+    fireEvent(dialog!, new Event("cancel", { cancelable: true }));
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   invalidateTutorDetails: vi.fn(async () => undefined),
   invalidateDiscipline: vi.fn(async () => undefined),
   submitOnSuccess: undefined as undefined | (() => Promise<void>),
+  disciplineFeature: false,
 }));
 
 vi.mock("next/navigation", () => ({
@@ -127,7 +128,13 @@ vi.mock("~/trpc/react", () => ({
         },
       },
     },
-    program: { features: { useQuery: () => ({ data: {} }) } },
+    program: {
+      features: {
+        useQuery: () => ({
+          data: mocks.disciplineFeature ? { DISCIPLINE: true } : {},
+        }),
+      },
+    },
   },
 }));
 
@@ -164,6 +171,7 @@ afterEach(() => {
   mocks.invalidateTutorDetails.mockClear();
   mocks.invalidateDiscipline.mockClear();
   mocks.submitOnSuccess = undefined;
+  mocks.disciplineFeature = false;
   mocks.scheduleConfirmed = true;
   mocks.locale = "en";
   mocks.mergeScheduleConfirmed = false;
@@ -454,4 +462,49 @@ it("invalidates tutor history, schedule history, and discipline caches after sav
   expect(mocks.invalidateTutorRecords).toHaveBeenCalledOnce();
   expect(mocks.invalidateTutorDetails).toHaveBeenCalledOnce();
   expect(mocks.invalidateDiscipline).toHaveBeenCalledOnce();
+});
+
+it("gives excused-absence and disciplinary-card reasons persistent visible labels with FieldRequirement outside FieldError (#1025, #1041)", async () => {
+  mocks.disciplineFeature = true;
+  render(tree());
+
+  const tuteeSelect = screen.getByLabelText<HTMLSelectElement>(
+    "Remaining Learner tutor.attendance.tuteeAttendance",
+  );
+  fireEvent.change(tuteeSelect, { target: { value: "EXCUSED_ABSENT" } });
+
+  const cardSelect = screen.getByLabelText<HTMLSelectElement>(
+    "Remaining Learner tutor.attendance.cardsTitle",
+  );
+  fireEvent.change(cardSelect, { target: { value: "YELLOW" } });
+
+  const reasonInputs = screen.getAllByLabelText<HTMLInputElement>(
+    /tutor\.attendance\.reasonRequired/,
+  );
+  expect(reasonInputs).toHaveLength(2);
+  for (const input of reasonInputs) {
+    expect(input.getAttribute("placeholder")).toBeNull();
+    const label = document.querySelector<HTMLLabelElement>(
+      `label[for="${input.id}"]`,
+    );
+    expect(label).not.toBeNull();
+    expect(label?.textContent).toContain("required");
+  }
+
+  // Trigger validation errors and ensure no <FieldError> alert is inside a <label>.
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() => {
+    for (const input of reasonInputs) {
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+    }
+  });
+  for (const input of reasonInputs) {
+    const errId = input.getAttribute("aria-describedby");
+    expect(errId).toBeTruthy();
+    const errEl = document.getElementById(errId!);
+    expect(errEl?.getAttribute("role")).toBe("alert");
+    expect(errEl?.closest("label")).toBeNull();
+  }
 });

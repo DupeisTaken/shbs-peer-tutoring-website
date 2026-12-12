@@ -1,11 +1,13 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
 import { NavSidebarClient, type NavSection } from "./nav-sidebar-client";
+import { NativeDialog } from "./ui/modal";
 
-/** Native dialog keeps focus inside the drawer, supports Escape and restores the opener.
- * The scroll container is below its close bar, so even the last menu item stays reachable. */
+/** Native modal drawer built on NativeDialog: keeps focus contained, supports
+ * Escape and backdrop click-to-close, promotes top-layer notifications, honors
+ * the identity-check privacy curtain, and restores opener focus on close. */
 export function AdminMobileNavigation({
   sections,
   labels,
@@ -25,20 +27,20 @@ export function AdminMobileNavigation({
   counts?: NavQueueCounts;
   formatPendingCount?: (count: number) => string;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   return (
     <div className={embedded ? "lg:hidden" : "px-4 pb-2 lg:hidden"}>
       <button
+        ref={triggerRef}
+        type="button"
         className="btn-secondary h-11 w-11 p-0"
         aria-label={labels.open}
         title={labels.open}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => {
-          dialog.current?.showModal();
-          setOpen(true);
-        }}
+        onClick={() => setOpen(true)}
       >
         <svg
           aria-hidden="true"
@@ -52,41 +54,48 @@ export function AdminMobileNavigation({
           <path d="M4 6h16M4 12h16M4 18h16" />
         </svg>
       </button>
-      <dialog
-        ref={dialog}
-        aria-label={labels.title}
-        onClose={() => setOpen(false)}
-        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-dvh w-80 max-w-[calc(100vw-2rem)] border-0 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/40"
-      >
-        <div className="flex h-full min-h-0 flex-col">
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 p-4">
-            <h2 className="font-semibold">{labels.title}</h2>
-            <button
-              className="btn-secondary btn-sm"
-              onClick={() => dialog.current?.close()}
+      {open ? (
+        <NativeDialog
+          labelledBy={titleId}
+          closeOnBackdrop
+          onClose={() => setOpen(false)}
+          returnFocusFallback={() => triggerRef.current}
+          className="fixed inset-y-0 left-0 m-0 h-dvh max-h-dvh w-80 max-w-[calc(100vw-2rem)] border-0 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/40"
+        >
+          <div className="flex h-full min-h-0 flex-col">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 p-4">
+              <h2 id={titleId} className="font-semibold">
+                {labels.title}
+              </h2>
+              <button
+                type="button"
+                data-dialog-autofocus
+                className="btn-secondary btn-sm"
+                onClick={() => setOpen(false)}
+              >
+                {labels.close}
+              </button>
+            </div>
+            <div
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
+              onClick={(event) => {
+                if (event.target instanceof Element && event.target.closest("a"))
+                  setOpen(false);
+              }}
             >
-              {labels.close}
-            </button>
+              <NavSidebarClient
+                sections={sections}
+                navLabel={labels.title}
+                collapseAllLabel={labels.collapse}
+                expandAllLabel={labels.expand}
+                sticky={false}
+                counts={counts}
+                formatPendingCount={formatPendingCount}
+              />
+            </div>
           </div>
-          <div
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
-            onClick={(event) => {
-              if (event.target instanceof Element && event.target.closest("a"))
-                dialog.current?.close();
-            }}
-          >
-            <NavSidebarClient
-              sections={sections}
-              navLabel={labels.title}
-              collapseAllLabel={labels.collapse}
-              expandAllLabel={labels.expand}
-              sticky={false}
-              counts={counts}
-              formatPendingCount={formatPendingCount}
-            />
-          </div>
-        </div>
-      </dialog>
+        </NativeDialog>
+      ) : null}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 import { ParticipantName } from "~/app/_components/participant-name";
+import { DisciplineCardIndicator } from "~/app/_components/discipline-slots";
 
 import { Children } from "react";
 import Link from "next/link";
@@ -665,7 +666,7 @@ export default function ActivityPage() {
                     t("admin.activity.panels.cards.tutor"))
               }
             >
-              <span>{c.color === "RED" ? "🟥" : "🟨"}</span>
+              <DisciplineCardIndicator color={c.color} />
               <span className="font-medium text-slate-800">
                 <ParticipantName name={c.tutee.englishName} />
               </span>

@@ -16,7 +16,10 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { disciplineStanding } from "~/lib/discipline";
 import { NativeDisclosureIcon } from "~/app/_components/icons";
-import { DisciplineSlots } from "~/app/_components/discipline-slots";
+import {
+  DisciplineCardIndicator,
+  DisciplineSlots,
+} from "~/app/_components/discipline-slots";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { Button } from "~/app/_components/ui/button";
@@ -45,8 +48,6 @@ type Card = {
   issuedByTutor: { englishName: string } | null;
   session: { date: Date } | null;
 };
-
-const dot = (color: "YELLOW" | "RED") => (color === "RED" ? "🟥" : "🟨");
 
 function PendingCard({
   card,
@@ -107,7 +108,8 @@ function PendingCard({
       details: (
         <div className="space-y-3 text-sm">
           <p className="font-medium text-slate-900">
-            {dot(card.color)} <ParticipantName name={card.tutee.englishName} />
+            <DisciplineCardIndicator color={card.color} />{" "}
+            <ParticipantName name={card.tutee.englishName} />
           </p>
           <p className="muted">{card.reason ?? "—"}</p>
           {trimmedDraftNote && (
@@ -163,7 +165,8 @@ function PendingCard({
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="font-medium text-slate-900">
-            {dot(card.color)} <ParticipantName name={card.tutee.englishName} />
+            <DisciplineCardIndicator color={card.color} />{" "}
+            <ParticipantName name={card.tutee.englishName} />
             <span className="muted ml-2 text-xs">
               {card.source === "AUTO"
                 ? t("admin.cards.autoIssued")
@@ -427,7 +430,9 @@ export default function CardsPage() {
                     <td>
                       <ParticipantName name={c.tutee.englishName} />
                     </td>
-                    <td>{dot(c.color)}</td>
+                    <td>
+                      <DisciplineCardIndicator color={c.color} />
+                    </td>
                     <td>{t(`admin.cards.reviewStatus.${c.reviewStatus}`)}</td>
                     <TableActions>
                       <TableDetails
@@ -525,7 +530,7 @@ export default function CardsPage() {
                       <ul className="space-y-3">
                         {s.cards.map((c) => (
                           <li key={c.id} className="text-xs text-slate-600">
-                            {dot(c.color)}{" "}
+                            <DisciplineCardIndicator color={c.color} />{" "}
                             <span
                               className={
                                 c.reviewStatus === "INVALID"
@@ -601,7 +606,9 @@ export default function CardsPage() {
                         })}
                       </td>
                       <td className="text-slate-700">{c.tutee.englishName}</td>
-                      <td>{dot(c.color)}</td>
+                      <td>
+                        <DisciplineCardIndicator color={c.color} />
+                      </td>
                       <td className="text-slate-500">
                         {c.source === "AUTO"
                           ? t("admin.cards.auto")
