@@ -295,6 +295,45 @@ it("toggles between the built-in About page and a custom editor alternative in t
   expect(state.setAboutMode).toHaveBeenCalledWith({ useCustom: true });
 });
 
+it("keeps LocalizedBodyEditor Save enabled when title is cleared and validates inline (#1044)", () => {
+  state.news = [
+    {
+      id: "post-1",
+      status: "PUBLISHED",
+      pinned: false,
+      publishedAt: new Date("2026-11-22T07:30:00.000Z"),
+      createdByName: "Staff",
+      createdAt: new Date("2026-11-22T07:30:00.000Z"),
+      updatedAt: new Date("2026-11-22T07:30:00.000Z"),
+      translations: [{ locale: "en", title: "Fall Update", body: "Body." }],
+    },
+  ];
+  render(
+    <QueryClientProvider client={queryClient}>
+      <NextIntlClientProvider
+        locale="en"
+        timeZone="Asia/Shanghai"
+        messages={en}
+      >
+        <LandingAdminPage />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.admin.landing.tabs.news }),
+  );
+  const titleInput = screen.getByDisplayValue("Fall Update");
+  fireEvent.change(titleInput, { target: { value: "  " } });
+  const saveBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.common.save,
+  });
+  expect(saveBtn.disabled).toBe(false);
+  fireEvent.click(saveBtn);
+  expect(titleInput.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(titleInput);
+  expect(screen.getByText(en.formValidation.titleRequired)).toBeTruthy();
+});
+
 it("gives News, Layout, and Pages controls persistent visible labels and uses >=4.5:1 empty-image contrast (#1041, #1042)", () => {
   const { container } = render(
     <QueryClientProvider client={queryClient}>
