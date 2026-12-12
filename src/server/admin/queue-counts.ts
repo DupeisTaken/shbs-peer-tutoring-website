@@ -306,7 +306,7 @@ async function getStaffQueueBreakdown(db: DomainDb, role: string) {
   let translationDrafts: number;
   let studentSupport: number | undefined;
   let pendingCards: number | undefined;
-  let sessionFlags: number | undefined;
+  let sessionFlags: number;
   let crewApplications: number | undefined;
   let crewRequests: number | undefined;
   let approvals: number | undefined;
@@ -321,7 +321,7 @@ async function getStaffQueueBreakdown(db: DomainDb, role: string) {
         (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
         (CASE WHEN ${features.DISCIPLINE} THEN (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') ELSE 0 END) AS "studentSupport",
         (CASE WHEN ${features.DISCIPLINE} THEN (SELECT COUNT(*)::int FROM "DisciplinaryCard" WHERE "reviewStatus" = 'PENDING') ELSE 0 END) AS "pendingCards",
-        (CASE WHEN ${features.CREW} THEN (SELECT COUNT(*)::int FROM "SessionFlag" WHERE state = 'PENDING') ELSE 0 END) AS "sessionFlags",
+        (SELECT COUNT(*)::int FROM "SessionFlag" WHERE state = 'PENDING') AS "sessionFlags",
         (CASE WHEN ${features.CREW} THEN (SELECT COUNT(*)::int FROM "CrewApplication" WHERE status = 'PENDING') ELSE 0 END) AS "crewApplications",
         (CASE WHEN ${features.CREW} THEN (SELECT COUNT(*)::int FROM "CrewStatusRequest" WHERE state = 'PENDING') ELSE 0 END) AS "crewRequests",
         (CASE WHEN ${isAdminTier} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvals"
@@ -333,7 +333,7 @@ async function getStaffQueueBreakdown(db: DomainDb, role: string) {
     translationDrafts = counts?.translationDrafts ?? 0;
     studentSupport = features.DISCIPLINE ? (counts?.studentSupport ?? 0) : undefined;
     pendingCards = features.DISCIPLINE ? (counts?.pendingCards ?? 0) : undefined;
-    sessionFlags = features.CREW ? (counts?.sessionFlags ?? 0) : undefined;
+    sessionFlags = counts?.sessionFlags ?? 0;
     crewApplications = features.CREW ? (counts?.crewApplications ?? 0) : undefined;
     crewRequests = features.CREW ? (counts?.crewRequests ?? 0) : undefined;
     approvals = isAdminTier ? (counts?.approvals ?? 0) : undefined;
@@ -369,9 +369,7 @@ async function getStaffQueueBreakdown(db: DomainDb, role: string) {
       features.DISCIPLINE
         ? db.disciplinaryCard.count({ where: { reviewStatus: "PENDING" } })
         : Promise.resolve(undefined),
-      features.CREW
-        ? db.sessionFlag.count({ where: { state: "PENDING" } })
-        : Promise.resolve(undefined),
+      db.sessionFlag.count({ where: { state: "PENDING" } }),
       features.CREW
         ? db.crewApplication.count({ where: { status: "PENDING" } })
         : Promise.resolve(undefined),
@@ -398,7 +396,7 @@ async function getStaffQueueBreakdown(db: DomainDb, role: string) {
     translationDrafts +
     (studentSupport ?? 0) +
     (pendingCards ?? 0) +
-    (sessionFlags ?? 0) +
+    sessionFlags +
     (crewApplications ?? 0) +
     (crewRequests ?? 0) +
     (approvals ?? 0);
@@ -440,11 +438,10 @@ export async function getNavQueueCounts(
     tutorApplications: breakdown.tutorApplications,
     tutorRequests: breakdown.tutorRequests,
     tuteeRequests: breakdown.tuteeRequests,
+    sessionFlags: breakdown.sessionFlags,
   };
   if (breakdown.studentSupport !== undefined)
     counts.studentSupport = breakdown.studentSupport;
-  if (breakdown.sessionFlags !== undefined)
-    counts.sessionFlags = breakdown.sessionFlags;
   if (
     breakdown.crewApplications !== undefined ||
     breakdown.crewRequests !== undefined
@@ -550,17 +547,13 @@ export async function getDashboardTriage(
       href: "/admin/tutee-requests",
       tone: "amber",
     },
-    ...(breakdown.sessionFlags !== undefined
-      ? [
-          {
-            key: "flags",
-            labelKey: "admin.activity.counters.sessionFlags",
-            count: breakdown.sessionFlags,
-            href: "/admin/session-flags",
-            tone: "red" as const,
-          },
-        ]
-      : []),
+    {
+      key: "flags",
+      labelKey: "admin.activity.counters.sessionFlags",
+      count: breakdown.sessionFlags,
+      href: "/admin/session-flags",
+      tone: "red" as const,
+    },
     ...(breakdown.crewApplications !== undefined
       ? [
           {

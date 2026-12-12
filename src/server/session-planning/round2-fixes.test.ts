@@ -758,7 +758,7 @@ describe("#1081: formalizeSeparateSessions handles un-reusable parent offers wit
       },
     );
     expect(res1.childIds).toHaveLength(2);
-    expect(res1.skippedParticipantIds).toEqual([]);
+    expect(res1.skippedParticipantIds).toBeUndefined();
     expect(f1.parentRequest.status).toBe("SPLIT");
     // Mutual consent from parent offer (2026-11-05 855) must NOT carry forward onto changed custom time (2026-11-06 900).
     const tutee1Responses = f1.createdOffers[0]!.responses as Array<{ actorKey: string; state: string }>;
@@ -797,7 +797,7 @@ describe("#1081: formalizeSeparateSessions handles un-reusable parent offers wit
       { requestId: "req-parent", expectedVersion: 3, clientKey: "ck-reload" },
     );
     expect(res.childIds).toHaveLength(2);
-    expect(res.skippedParticipantIds).toEqual([]);
+    expect(res.skippedParticipantIds).toBeUndefined();
     // Initial check + reloaded per participant inside loop (+ makeOffer / finishAgreement reads).
     expect(cohortSpy.mock.calls.length).toBeGreaterThanOrEqual(3);
   });
