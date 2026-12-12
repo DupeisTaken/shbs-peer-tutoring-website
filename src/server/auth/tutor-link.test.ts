@@ -1,6 +1,10 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { DomainDb } from "~/server/transactions";
-import { resolveTutorLink } from "./tutor-link";
+import {
+  checkTutorEmailClaim,
+  resolveTutorLink,
+  tutorEmailClaimBlocker,
+} from "./tutor-link";
 
 const user = vi.fn(),
   tutor = vi.fn(),
@@ -8,7 +12,7 @@ const user = vi.fn(),
   consolidation = vi.fn();
 const db = {
   user: { findUnique: user },
-  tutor: { findUnique: tutor },
+  tutor: { findMany: tutor },
   historyRowOwnership: { findUnique: ownership },
   participantConsolidation: { findUnique: consolidation },
 } as unknown as DomainDb;
@@ -20,8 +24,10 @@ beforeEach(() => {
     tutorAccessRevoked: false,
     emailVerifiedAt: new Date(),
     suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
   });
-  tutor.mockResolvedValue({ id: "legacy", user: null, retainedOwner: null });
+  tutor.mockResolvedValue([{ id: "legacy", user: null, retainedOwner: null }]);
   ownership.mockResolvedValue(null);
   consolidation.mockResolvedValue(null);
 });
@@ -36,16 +42,18 @@ it.each([
 ])(
   "declines a matching email with another current or retained owner (%j)",
   async (owners) => {
-    tutor.mockResolvedValue({ id: "legacy", ...owners });
+    tutor.mockResolvedValue([{ id: "legacy", ...owners }]);
     expect(await resolve()).toBeNull();
   },
 );
 it("preserves same-owner retained linking allowed by the database guard", async () => {
-  tutor.mockResolvedValue({
-    id: "legacy",
-    user: null,
-    retainedOwner: { userId: "claimant" },
-  });
+  tutor.mockResolvedValue([
+    {
+      id: "legacy",
+      user: null,
+      retainedOwner: { userId: "claimant" },
+    },
+  ]);
   ownership.mockResolvedValue({ readerUserId: "claimant" });
   expect(await resolve()).toBe("legacy");
 });
@@ -97,7 +105,143 @@ it("skips legacy tutor linking when the account is suspended", async () => {
   expect(await resolve()).toBeNull();
   expect(user).toHaveBeenCalledOnce();
   expect(user.mock.calls[0]?.[0]).toMatchObject({
-    select: { suspendedAt: true },
+    select: { suspendedAt: true, mergedIntoId: true, recoveryVoidedAt: true },
   });
   expect(tutor).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["merged", { mergedIntoId: "survivor-1", tutorId: "existing" }],
+  ["recovery-voided", { recoveryVoidedAt: new Date("2026-10-01T00:00:00Z"), tutorId: "existing" }],
+] as const)(
+  "returns null without querying tutors when the account is %s",
+  async (_label, overrides) => {
+    user.mockResolvedValue({
+      role: "TUTOR",
+      tutorAccessRevoked: false,
+      emailVerifiedAt: new Date(),
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      ...overrides,
+    });
+    expect(await resolve()).toBeNull();
+    expect(tutor).not.toHaveBeenCalled();
+  },
+);
+
+it("normalizes email case-insensitively and declines ambiguous multi-case matches", async () => {
+  expect(await resolveTutorLink(db, "claimant", "  Claimant@Example.TEST ")).toBe(
+    "legacy",
+  );
+  expect(tutor).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: {
+        email: { equals: "claimant@example.test", mode: "insensitive" },
+      },
+    }),
+  );
+  tutor.mockResolvedValueOnce([
+    { id: "legacy-1", user: null, retainedOwner: null },
+    { id: "legacy-2", user: null, retainedOwner: null },
+  ]);
+  expect(await resolve()).toBeNull();
+});
+
+it("classifies every ownership and consolidation blocker in tutorEmailClaimBlocker", () => {
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: null,
+      retainedOwnerUserId: null,
+      historyOwnership: null,
+      activeConsolidation: false,
+    }),
+  ).toBeNull();
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: "u2",
+      retainedOwnerUserId: null,
+      historyOwnership: null,
+      activeConsolidation: false,
+    }),
+  ).toBe("LINKED_TO_OTHER_USER");
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: null,
+      retainedOwnerUserId: "u2",
+      historyOwnership: null,
+      activeConsolidation: false,
+    }),
+  ).toBe("RETAINED_BY_OTHER_USER");
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: null,
+      retainedOwnerUserId: null,
+      historyOwnership: { readerUserId: "u2" },
+      activeConsolidation: false,
+    }),
+  ).toBe("HISTORY_OWNED_BY_OTHER_USER");
+  // Quarantined HistoryRowOwnership (readerUserId: null) still blocks email claiming.
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: null,
+      retainedOwnerUserId: null,
+      historyOwnership: { readerUserId: null },
+      activeConsolidation: false,
+    }),
+  ).toBe("HISTORY_OWNED_BY_OTHER_USER");
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: null,
+      retainedOwnerUserId: null,
+      historyOwnership: null,
+      activeConsolidation: true,
+    }),
+  ).toBe("ACTIVE_CONSOLIDATION_SOURCE");
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: "u1",
+      retainedOwnerUserId: "u1",
+      historyOwnership: { readerUserId: "u1" },
+      activeConsolidation: false,
+    }),
+  ).toBeNull();
+});
+
+it("checkTutorEmailClaim blocks all four ownership/consolidation collisions", async () => {
+  expect(
+    await checkTutorEmailClaim(db, "claimant", {
+      id: "legacy",
+      user: { id: "other" },
+      retainedOwner: null,
+    }),
+  ).toBe("LINKED_TO_OTHER_USER");
+  expect(ownership).not.toHaveBeenCalled();
+
+  expect(
+    await checkTutorEmailClaim(db, "claimant", {
+      id: "legacy",
+      user: null,
+      retainedOwner: { userId: "other" },
+    }),
+  ).toBe("RETAINED_BY_OTHER_USER");
+
+  ownership.mockResolvedValueOnce({ readerUserId: null });
+  expect(
+    await checkTutorEmailClaim(db, "claimant", {
+      id: "legacy",
+      user: null,
+      retainedOwner: null,
+    }),
+  ).toBe("HISTORY_OWNED_BY_OTHER_USER");
+
+  ownership.mockResolvedValueOnce(null);
+  consolidation.mockResolvedValueOnce({ active: true });
+  expect(
+    await checkTutorEmailClaim(db, "claimant", {
+      id: "legacy",
+      user: null,
+      retainedOwner: null,
+    }),
+  ).toBe("ACTIVE_CONSOLIDATION_SOURCE");
 });

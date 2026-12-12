@@ -45,7 +45,12 @@ export async function previewCombine(db: DomainDb, input: Pair) {
       message: "An account no longer exists.",
     });
   const conflicts: string[] = [];
-  if (survivor.mergedIntoId || duplicate.mergedIntoId)
+  if (
+    survivor.mergedIntoId ||
+    duplicate.mergedIntoId ||
+    survivor.recoveryVoidedAt ||
+    duplicate.recoveryVoidedAt
+  )
     conflicts.push("A selected login is already retired.");
   if (
     await db.user.count({

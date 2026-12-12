@@ -510,7 +510,8 @@ export async function decideCrewApplication(
       !currentActor ||
       !["ADMIN", "HEAD"].includes(currentActor.role) ||
       currentActor.suspendedAt ||
-      currentActor.mergedIntoId
+      currentActor.mergedIntoId ||
+      currentActor.recoveryVoidedAt
     )
       throw new TRPCError({
         code: "FORBIDDEN",

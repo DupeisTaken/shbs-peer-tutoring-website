@@ -158,7 +158,7 @@ export async function stageStudentSignupIntent(
     if (account) {
       await lockAccountProfile(tx, account.id);
       await requireSchoolParticipation(tx, account.id);
-      if (account.mergedIntoId || account.suspendedAt)
+      if (account.mergedIntoId || account.suspendedAt || account.recoveryVoidedAt)
         throw new TRPCError({ code: "FORBIDDEN" });
     }
     await lockEntity(tx, `student-survey:${posted.email}`);
@@ -480,7 +480,7 @@ export async function completeStudentSignupIntent(
       code: "CONFLICT",
       message: "SIGNUP_ASSIGNMENT_UNKNOWN",
     });
-  if (owner?.suspendedAt || owner?.mergedIntoId)
+  if (owner?.suspendedAt || owner?.mergedIntoId || owner?.recoveryVoidedAt)
     throw new TRPCError({ code: "FORBIDDEN" });
   // Stage-time checks do not authorize stale catalog/configuration at final review.
   const normalized = await normalizeStudentSignupAnswers(

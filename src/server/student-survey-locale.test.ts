@@ -17,6 +17,7 @@ const account = {
   email: row.email,
   emailLocale: "zh",
   mergedIntoId: null,
+  recoveryVoidedAt: null as Date | null,
   emails: [],
 };
 beforeEach(() => {
@@ -35,6 +36,7 @@ it("uses the captured account's current choice for an unconfirmed request withou
       email: true,
       emailLocale: true,
       mergedIntoId: true,
+      recoveryVoidedAt: true,
       emails: {
         where: { email: row.email, verifiedAt: { not: null } },
         select: { email: true },
@@ -56,6 +58,7 @@ it("accepts a currently verified alias of the exact captured account", async () 
 it.each([
   null,
   { ...account, mergedIntoId: "another-account" },
+  { ...account, recoveryVoidedAt: new Date("2026-05-01T00:00:00Z") },
   { ...account, email: "different@example.test", emails: [] },
 ])(
   "retains the source language when captured ownership is unavailable or changed (%j)",

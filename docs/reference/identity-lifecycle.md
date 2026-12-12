@@ -14,11 +14,14 @@ layout. Management, crew and effective tutor destinations and suspension
 precedence remain independent of that fallback.
 
 Fresh sign-in resolves an optional legacy email-based tutor link under the account
-issuance locks. A matching email cannot reclaim a profile with another current or
-retained owner, an exact foreign/quarantined history owner, or an active operational
-successor. Declining that optional link still permits the original login to sign
-in; it does not follow the successor to claim a different profile. Explicit
-direct links and eligible same-owner legacy linking retain their existing rules.
+issuance locks, and management `admin.setUserCanTutor` applies the same ownership
+and consolidation checks before attaching an email-matched `Tutor` record. A matching
+email cannot reclaim a profile with another current or retained owner, an exact
+foreign/quarantined history owner, or an active operational successor. Declining
+that optional link on sign-in still permits the original login to sign in (while
+management enabling fails closed with a conflict); neither follows the successor
+to claim a different profile. Explicit direct links and eligible same-owner legacy
+linking retain their existing rules.
 
 The current learner schedule, tutor room grid and attendance form exclude an
 original recurring pairing once its successor exists. A live unrecorded dated
