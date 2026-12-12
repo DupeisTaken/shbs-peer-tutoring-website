@@ -1,3 +1,4 @@
+BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 -- Allow retained EmailDelivery receipts to detach (userId = NULL) when a User is deleted,
@@ -25,3 +26,4 @@ ALTER TABLE "EmailDelivery" ADD CONSTRAINT "EmailDelivery_request_source_check" 
 ALTER TABLE "EmailDelivery" DROP CONSTRAINT "EmailDelivery_userId_fkey";
 ALTER TABLE "EmailDelivery" ADD CONSTRAINT "EmailDelivery_userId_fkey"
   FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
+COMMIT;
