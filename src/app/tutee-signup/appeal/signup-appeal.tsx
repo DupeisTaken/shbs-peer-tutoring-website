@@ -235,34 +235,36 @@ function AppealInstance({ capability }: { capability: string }) {
             className="space-y-4"
             aria-busy={working || mutation.isPending}
           >
-            <label className="block space-y-1">
-              <span className="label">
-                {t("reason")}
-                <FieldRequirement state="required" />
-              </span>
-              <textarea
-                className="input min-h-32"
-                rows={5}
-                required
-                maxLength={2000}
-                value={reason}
-                aria-invalid={attempted && !reason.trim() ? true : undefined}
-                aria-describedby={
-                  attempted && !reason.trim()
-                    ? "signup-appeal-reason-error"
-                    : undefined
-                }
-                onChange={(event) => {
-                  setReason(event.target.value);
-                  attempt.current = null;
-                }}
-              />
+            <div>
+              <label className="block space-y-1">
+                <span className="label">
+                  {t("reason")}
+                  <FieldRequirement state="required" />
+                </span>
+                <textarea
+                  className="input min-h-32"
+                  rows={5}
+                  required
+                  maxLength={2000}
+                  value={reason}
+                  aria-invalid={attempted && !reason.trim() ? true : undefined}
+                  aria-describedby={
+                    attempted && !reason.trim()
+                      ? "signup-appeal-reason-error"
+                      : undefined
+                  }
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    attempt.current = null;
+                  }}
+                />
+              </label>
               <FieldError id="signup-appeal-reason-error">
                 {attempted && !reason.trim()
                   ? validationText("enterReason")
                   : null}
               </FieldError>
-            </label>
+            </div>
             <FormActions>
               <Button type="submit" variant="primary">
                 {t(working ? "submitting" : "submit")}

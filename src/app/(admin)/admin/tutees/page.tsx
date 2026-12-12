@@ -22,6 +22,7 @@ import {
   participantNameLabel,
 } from "~/app/_components/participant-name";
 import { FieldRequirement } from "~/app/_components/field-requirement";
+import { DisciplineCardCounts } from "~/app/_components/discipline-slots";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
 import { matchesPersonSearch } from "~/lib/person-search";
 
@@ -127,11 +128,11 @@ function StatsCells({
           <span className="badge-red">{removalLabel}</span>
         ) : s.effectiveReds >= 1 ? (
           <span className="badge-amber">
-            {s.validRed}🟥 {s.validYellow}🟨
+            <DisciplineCardCounts red={s.validRed} yellow={s.validYellow} />
           </span>
         ) : (
           <span className="muted text-xs">
-            {s.validRed}🟥 {s.validYellow}🟨
+            <DisciplineCardCounts red={s.validRed} yellow={s.validYellow} />
           </span>
         )}
       </td>

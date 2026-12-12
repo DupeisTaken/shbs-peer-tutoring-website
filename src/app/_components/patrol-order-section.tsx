@@ -213,7 +213,7 @@ export function PatrolOrderSection() {
                   : t("admin.crew.saveOrder")}
               </button>
               {setOrder.isSuccess && (
-                <span className="text-sm text-green-600">
+                <span role="status" className="text-sm text-green-700">
                   {t("admin.crew.saved")}
                 </span>
               )}

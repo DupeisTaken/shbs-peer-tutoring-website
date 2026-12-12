@@ -2371,7 +2371,9 @@
           "title": "新动态",
           "titlePlaceholder": "动态标题",
           "bodyPlaceholder": "撰写动态…支持 Markdown。",
-          "create": "创建草稿"
+          "create": "创建草稿",
+          "titleLabel": "动态标题",
+          "bodyLabel": "动态内容（Markdown）"
         },
         "empty": "暂无动态。",
         "untitled": "无标题",
@@ -2399,7 +2401,9 @@
           "altPlaceholder": "描述（替代文字），可选",
           "button": "上传",
           "uploading": "上传中…",
-          "hint": "PNG、JPEG、WebP 或 GIF，最大 2 MB。"
+          "hint": "PNG、JPEG、WebP 或 GIF，最大 2 MB。",
+          "fileLabel": "图片文件",
+          "altLabel": "描述（替代文字）"
         },
         "empty": "尚未上传图片。",
         "copyUrl": "复制链接",
@@ -2428,7 +2432,9 @@
           "title": "新板块",
           "titlePlaceholder": "板块标题（如：致辅导伙伴）",
           "bodyPlaceholder": "撰写板块内容…支持 Markdown。",
-          "create": "添加板块"
+          "create": "添加板块",
+          "titleLabel": "板块标题",
+          "bodyLabel": "板块内容（Markdown）"
         },
         "empty": "暂无板块。",
         "untitled": "无标题",
@@ -2515,7 +2521,8 @@
           "href": "链接（网址或 /路径）",
           "primary": "主要",
           "secondary": "次要",
-          "add": "添加按钮"
+          "add": "添加按钮",
+          "style": "样式"
         },
         "presets": {
           "cta": "行动号召",
@@ -2526,14 +2533,17 @@
           "columnLabel": "第 {n} 栏",
           "removeColumn": "移除分栏",
           "addColumn": "添加分栏",
-          "addBlock": "向此栏添加…"
-        }
+          "addBlock": "向此栏添加…",
+          "addBlockLabel": "添加到此栏"
+        },
+        "addBlockLabel": "添加区块"
       },
       "pages": {
         "new": {
           "title": "新页面",
           "placeholder": "页面标题（如：关于我们）",
-          "create": "创建页面"
+          "create": "创建页面",
+          "titleLabel": "页面标题"
         },
         "empty": "暂无页面。",
         "untitled": "无标题",
@@ -2736,7 +2746,7 @@
         "EXCUSED_ABSENT": "请假缺席",
         "UNEXCUSED_ABSENT": "无故缺席"
       },
-      "reasonRequired": "原因（必填）",
+      "reasonRequired": "原因",
       "ratings": "自我评价",
       "rating": {
         "ratingPreparedness": "准备情况",
@@ -9304,5 +9314,11 @@
     "invalidTimeRange": "结束时间必须晚于开始时间。",
     "selectDate": "请选择日期。",
     "enterId": "请输入记录 ID。"
+  },
+  "disciplineIndicators": {
+    "standingSummary": "纪律状态：{red} 张红牌，{yellow} 张黄牌（已满 {filled}/{total} 格）",
+    "redCard": "红牌",
+    "yellowCard": "黄牌",
+    "cardCounts": "{red} 张红牌，{yellow} 张黄牌"
   }
 }
