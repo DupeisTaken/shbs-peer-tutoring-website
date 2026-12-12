@@ -1756,7 +1756,7 @@ it.each(["COORDINATOR", "TUTOR"] as const)(
         approve: true,
         note: "Approve recorded chair rejection proposal",
       }),
-    ).resolves.toMatchObject({ ok: true });
+    ).resolves.toMatchObject({ state: "APPROVED" });
     const saved = await outcome(app.id);
     expect(saved.app).toMatchObject({
       status: "REJECTED",
