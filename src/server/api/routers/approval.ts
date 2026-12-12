@@ -1186,7 +1186,7 @@ export const approvalRouter = createTRPCRouter({
           requesterId: z.string().optional(),
           requestId: z.string().optional(),
           ownOnly: z.boolean().optional(),
-          page: z.number().int().min(0).default(0),
+          page: z.number().int().min(0).max(10_000).default(0),
         })
         .default({ page: 0 }),
     )

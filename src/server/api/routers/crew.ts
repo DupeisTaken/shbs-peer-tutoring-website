@@ -140,7 +140,8 @@ export const crewRouter = createTRPCRouter({
               observedAt: z.coerce.date().optional(),
             }),
           )
-          .min(1, "Record at least one room."),
+          .min(1, "Record at least one room.")
+          .max(200),
       }),
     )
     .mutation(async ({ ctx, input }) =>

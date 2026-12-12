@@ -6984,6 +6984,7 @@
       "schedulingHistory": "Los avisos de horarios deben conservarse. Suspende esta cuenta, cambia sus afiliaciones o combina las cuentas duplicadas.",
       "self": "No puedes eliminar tu propio acceso.",
       "head": "Transfiere el liderazgo antes de eliminar el acceso del Responsable.",
+      "recoveryVoided": "Los registros de cuentas anuladas por recuperación deben conservarse para preservar el historial y las auditorías.",
       "combined": "Las identidades combinadas y su titularidad deben permanecer. Actualiza la cuenta conservada en su lugar.",
       "tutorHistory": "Este acceso es titular de historial de tutor conservado. Revisa la titularidad histórica antes de eliminarlo.",
       "studentHistory": "Este acceso es titular de registros de estudiante conservados. Revisa la titularidad histórica antes de eliminar, o usa Combinar cuentas para retirar un duplicado manteniendo el acceso.",

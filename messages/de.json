@@ -6984,6 +6984,7 @@
       "schedulingHistory": "Terminmitteilungen müssen erhalten bleiben. Sperre stattdessen das Konto, ändere seine Mitgliedschaften oder führe doppelte Konten zusammen.",
       "self": "Sie können Ihre eigene Anmeldung nicht löschen.",
       "head": "Übertragen Sie die Leiterrolle, bevor Sie die Leiter-Anmeldung löschen.",
+      "recoveryVoided": "Durch Wiederherstellung ungültig gemachte Kontodatensätze müssen erhalten bleiben, um historische Nachweise und Prüfprotokolle zu bewahren.",
       "combined": "Zusammengeführte Identitäten und ihre Inhaberschaft müssen bestehen bleiben. Aktualisieren Sie stattdessen das behaltene Konto.",
       "tutorHistory": "Diese Anmeldung besitzt erhaltenen Tutorenverlauf. Prüfen Sie vor dem Löschen die historische Inhaberschaft.",
       "studentHistory": "Diese Anmeldung besitzt erhaltene Lernendendatensätze. Prüfen Sie vor dem Löschen die historische Inhaberschaft oder nutzen Sie Konten zusammenführen, um ein Duplikat mit Erhalt des Zugriffs stillzulegen.",
