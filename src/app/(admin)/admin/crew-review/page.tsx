@@ -353,6 +353,7 @@ export default function CrewReviewPage() {
                                 </div>
                               ),
                               confirmLabel: t("admin.crew.accept"),
+                              confirmVariant: "primary",
                               commit: () =>
                                 decideApp.mutateAsync({
                                   applicationId: a.id,
@@ -369,7 +370,7 @@ export default function CrewReviewPage() {
                           {t("admin.crew.accept")}
                         </button>
                         <button
-                          className="btn-secondary btn-sm"
+                          className="btn-danger btn-sm"
                           disabled={
                             busy ||
                             !!applications.error ||
@@ -557,6 +558,7 @@ export default function CrewReviewPage() {
                                 </div>
                               ),
                               confirmLabel: t("admin.crew.approve"),
+                              confirmVariant: "primary",
                               commit: () =>
                                 decideReq.mutateAsync({
                                   requestId: r.id,
@@ -573,7 +575,7 @@ export default function CrewReviewPage() {
                           {t("admin.crew.approve")}
                         </button>
                         <button
-                          className="btn-secondary btn-sm"
+                          className="btn-danger btn-sm"
                           disabled={
                             busy ||
                             !!requests.error ||
