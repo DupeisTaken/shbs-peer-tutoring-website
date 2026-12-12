@@ -39,7 +39,10 @@ import {
   validateInterviewDecision,
   validatePanel,
 } from "~/server/interviews";
-import type { TransactionDb } from "~/server/transactions";
+import {
+  withIsolationScope,
+  type TransactionDb,
+} from "~/server/transactions";
 import {
   assignmentIdentity,
   assignmentOperations,
@@ -790,8 +793,52 @@ describe("Cluster 1: Approval authority, policy classification, self-service fen
           expect(executeRawCalls).toHaveLength(0);
           expect(rootAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
 
-          // Prisma interactive transaction Proxy (`"$transaction" in tx === true`, `tx.$transaction === undefined`)
-          // MUST still be treated as an active transaction and acquire locks in canonical order.
+          // Prisma 7 interactive transaction client keeps `typeof tx.$transaction === "function"`
+          // (nested savepoints) and tags `tx` with `Symbol.for("prisma.client.transaction.scope_context")`.
+          // It MUST still be treated as an active transaction and acquire locks in canonical order.
+          const prisma7ItxClient = {
+            ...rootClientMock,
+            [Symbol.for("prisma.client.transaction.scope_context")]: {
+              kind: "nested",
+              txId: "tx-1",
+            },
+          };
+          const prisma7Auth = await proposalAuthority(
+            prisma7ItxClient as unknown as TransactionDb,
+            op,
+            input,
+          );
+          expect(prisma7Auth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
+          const p7NsIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("UsernameNamespaceGuard"),
+          );
+          const p7CatIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("course-catalogue"),
+          );
+          expect(p7NsIdx).toBeGreaterThanOrEqual(0);
+          expect(p7CatIdx).toBeGreaterThan(p7NsIdx);
+          executeRawCalls.length = 0;
+
+          // Active `withIsolationScope` / `inTransaction` boundary MUST also acquire locks even on a client with `$transaction`.
+          const scopedAuth = await withIsolationScope("ReadCommitted", () =>
+            proposalAuthority(
+              rootClientMock as unknown as TransactionDb,
+              op,
+              input,
+            ),
+          );
+          expect(scopedAuth?.category).toBe(isArchived ? "REVERSAL" : "DAILY_OPERATION");
+          const scopedNsIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("UsernameNamespaceGuard"),
+          );
+          const scopedCatIdx = executeRawCalls.findIndex((sql) =>
+            sql.includes("course-catalogue"),
+          );
+          expect(scopedNsIdx).toBeGreaterThanOrEqual(0);
+          expect(scopedCatIdx).toBeGreaterThan(scopedNsIdx);
+          executeRawCalls.length = 0;
+
+          // Pre-Prisma-7 / proxy interactive transaction client (`"$transaction" in tx === true`, `tx.$transaction === undefined`).
           const prismaTxProxy = new Proxy(rootClientMock, {
             get(target, prop, receiver) {
               if (prop === "$transaction") return undefined;

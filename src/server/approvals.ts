@@ -39,6 +39,7 @@ import { ABOUT_CUSTOM_MODE_KEY, ABOUT_PAGE_SLUG } from "~/lib/about-content";
 import { pageOwnerKey } from "./home/pages";
 import { managementReviewers } from "./notifications/create";
 import {
+  hasActiveTransactionScope,
   inTransaction,
   lockEntity,
   type DomainDb,
@@ -142,6 +143,10 @@ async function slotAttendance(client: TransactionDb, slotId: string) {
     : [];
 }
 
+const PRISMA_TX_SCOPE_SYMBOL = Symbol.for(
+  "prisma.client.transaction.scope_context",
+);
+
 /** Catalogue mutations whose approval authority depends on whether archived records are restored. */
 export const CATALOGUE_AUTHORITY_OPERATIONS = new Set([
   "admin.updateSubject",
@@ -213,11 +218,15 @@ export async function proposalAuthority(
   // Catalogue restoration includes implicit archived offerings retained by group/level.
   // Acquire locks only inside an active transaction (never in autocommit pre-classification),
   // locking username-namespace before course-catalogue to maintain the canonical lock DAG.
-  // Note: Prisma's interactive transaction client is a Proxy where `"$transaction" in tx`
-  // is true while `tx.$transaction` evaluates to `undefined`, so check `typeof !== "function"`.
+  // Note: Prisma 7 supports savepoint nested transactions, so interactive transaction clients
+  // keep `typeof tx.$transaction === "function"` and carry `PRISMA_TX_SCOPE_SYMBOL`;
+  // `inTransaction` also sets `isolationScope` (`hasActiveTransactionScope()`).
   const inActiveTransaction =
     Boolean(databaseScope.getStore()) ||
-    typeof (client as { $transaction?: unknown }).$transaction !== "function";
+    hasActiveTransactionScope() ||
+    typeof (client as { $transaction?: unknown }).$transaction !== "function" ||
+    (client as unknown as Record<symbol, unknown>)[PRISMA_TX_SCOPE_SYMBOL] !==
+      undefined;
   if (
     CATALOGUE_AUTHORITY_OPERATIONS.has(operation) &&
     options?.lock !== false &&
