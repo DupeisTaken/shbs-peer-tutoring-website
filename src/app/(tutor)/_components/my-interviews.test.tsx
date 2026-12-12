@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   invalid: false,
   schedule: vi.fn(),
   vote: vi.fn(),
+  decide: vi.fn(),
 }));
 
 vi.mock("next-intl", () => ({
@@ -31,6 +32,15 @@ vi.mock("~/trpc/react", () => ({
     }),
     tutor: {
       setInterviewTime: { useMutation: () => ({ mutate: state.schedule }) },
+      decideInterview: {
+        useMutation: () => ({
+          mutate: state.decide,
+          reset: vi.fn(),
+          isPending: false,
+          isSuccess: false,
+          error: null,
+        }),
+      },
       castInterviewVote: {
         useMutation: () => ({
           mutate: state.vote,
@@ -250,4 +260,40 @@ it("retains a final decision when its recorded chair no longer has chair authori
   expect(screen.getByText("tutor.interviews.statusAccepted")).toBeTruthy();
   expect(screen.getByText(/Accepted after panel review/)).toBeTruthy();
   expect(screen.queryByText("interviewReview.chairNeedsUpdate")).toBeNull();
+});
+
+it("keeps chair Approve/Reject enabled with empty comment, validates via FieldError, uses visible label, and styles Reject as btn-danger (#1044, #1055, #1056)", () => {
+  state.status = "INTERVIEW";
+  state.type = "INITIAL";
+  state.isHead = true;
+  state.canChair = true;
+  show();
+
+  const commentInput = screen.getByLabelText<HTMLInputElement>(
+    /tutor\.interviews\.decisionCommentLabel/,
+  );
+  expect(commentInput.id).toBeTruthy();
+  const label = document.querySelector(`label[for="${commentInput.id}"]`);
+  expect(label).toBeTruthy();
+  expect(label?.className).toContain("label");
+  expect(label?.textContent).toContain("required");
+
+  const approveBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "tutor.interviews.approve",
+  });
+  const rejectBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "tutor.interviews.reject",
+  });
+  expect(rejectBtn.className).toContain("btn-danger");
+  // Tally is 1 accept vs 0 reject with panelSize 1 -> Approve is eligible and enabled even when comment is empty
+  expect(approveBtn.disabled).toBe(false);
+  expect(rejectBtn.disabled).toBe(true);
+
+  fireEvent.click(approveBtn);
+  expect(state.decide).not.toHaveBeenCalled();
+  expect(commentInput.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(commentInput);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "formValidation.enterComment",
+  );
 });

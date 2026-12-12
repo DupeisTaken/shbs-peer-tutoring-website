@@ -280,9 +280,7 @@ export function LanguagesPanel({
               )}
               <span
                 className={
-                  l.enabled
-                    ? "badge bg-emerald-50 text-emerald-700"
-                    : "badge bg-slate-100 text-slate-500"
+                  l.enabled ? "badge-green" : "badge-slate"
                 }
               >
                 {l.enabled
