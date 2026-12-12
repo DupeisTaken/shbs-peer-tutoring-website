@@ -174,6 +174,7 @@ import { hasReadyCredentials } from "~/lib/account-readiness";
 import {
   computeMissingProfileFields,
   isProfileCompletionDraftReady,
+  isProfileCompletionFieldReady,
   type ProfileCompletionDraft,
   type ProfileCompletionEvaluationInput,
 } from "~/lib/profile-completion";
@@ -2692,6 +2693,103 @@ describe("Cluster 6: Portal access, membership, readiness, profile completion & 
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+
+    // Issue #1165: isProfileCompletionFieldReady("name", ...) maintains exact
+    // preservedLegacy parity with computeMissingProfileFields for unsplit accounts,
+    // and refuses falling back to preservedLegacy when clearing an already-structured name.
+    const optionalLatinPartArb = fc.constantFrom("", "   ", "Alice", "O'Connor");
+    const optionalAltNameArb = fc.constantFrom("", "   ", "陈爱丽", "Alicia");
+    const legacyNameArb = fc.constantFrom(null, "", "   ", "Alice Legacy");
+    fc.assert(
+      fc.property(
+        nameFieldStatesArb,
+        legacyNameArb,
+        optionalLatinPartArb,
+        optionalLatinPartArb,
+        optionalLatinPartArb,
+        optionalAltNameArb,
+        (
+          nameFieldPolicy,
+          legacyName,
+          firstName,
+          lastName,
+          preferredName,
+          alternativeNames,
+        ) => {
+          const blankOriginal = {
+            firstName: "",
+            lastName: "",
+            preferredName: "",
+            alternativeNames: "",
+          };
+          const draftNames = {
+            firstName,
+            lastName,
+            preferredName,
+            alternativeNames,
+          };
+          const draft: ProfileCompletionDraft = {
+            username: "alice26",
+            names: draftNames,
+            academicStatus: "GRADUATED",
+            gradeLevel: null,
+            slotIds: [],
+            preferredSessions: null,
+          };
+          const ready = isProfileCompletionFieldReady("name", draft, {
+            nameFieldPolicy,
+            originalNames: blankOriginal,
+            legacyName,
+            currentSchoolYear: "26-27",
+            offeredGrades: ALL_GRADES,
+          });
+          const missingAfter = computeMissingProfileFields({
+            role: "TUTOR",
+            username: "alice26",
+            names: draftNames,
+            legacyName,
+            nameFieldPolicy,
+            academic: academicSummary(
+              {
+                status: "GRADUATED",
+                gradeLevel: null,
+                rawGrade: null,
+                schoolYear: "26-27",
+                confirmedAt: new Date(),
+                reconfirmRequired: false,
+              },
+              "26-27",
+            ),
+            currentSchoolYear: "26-27",
+            isActiveTutor: false,
+            activeTimeSlotCount: 0,
+            selectedActiveSlotCount: 0,
+            preferredAssignedBlocks: null,
+          });
+          expect(ready).toBe(!missingAfter.includes("name"));
+
+          // Clearing a previously structured firstName must never borrow preservedLegacy
+          if (
+            nameFieldPolicy.firstName === "required" &&
+            !firstName.trim() &&
+            !lastName.trim() &&
+            !preferredName.trim() &&
+            Boolean(legacyName?.trim())
+          ) {
+            expect(
+              isProfileCompletionFieldReady("name", draft, {
+                nameFieldPolicy,
+                originalNames: { ...blankOriginal, firstName: "Alice" },
+                legacyName,
+                currentSchoolYear: "26-27",
+                offeredGrades: ALL_GRADES,
+              }),
+            ).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 

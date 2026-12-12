@@ -402,6 +402,7 @@ export function ProfileCompletionDialog({
     missing: snapshot.missing,
     nameFieldPolicy: snapshot.nameFieldPolicy,
     originalNames: snapshot.names,
+    legacyName: snapshot.legacyName,
     currentSchoolYear: snapshot.currentSchoolYear,
     offeredGrades: snapshot.offeredGrades,
   };

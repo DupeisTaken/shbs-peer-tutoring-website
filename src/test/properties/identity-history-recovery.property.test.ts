@@ -94,6 +94,11 @@ import {
   type NextQueueSnapshot,
 } from "~/server/recovery/operator-next";
 import {
+  historicalAcademicSnapshot,
+  historicalAcademicSnapshotsBatch,
+} from "~/server/historical-academic-snapshot";
+import type { DomainDb } from "~/server/transactions";
+import {
   acceptanceAccountAllowed,
   assertIsolatedRehearsalIdentity,
 } from "~/server/recovery/operator-cutover";
@@ -3358,6 +3363,278 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 11: Historical academic snapshot ownershipConflict & fingerprint sensitivity to recoveryVoidedAt (#1174)", () => {
+  type SyntheticOwner = {
+    id: string;
+    name: string | null;
+    profileVersion: number;
+    academicProfile: null;
+    mergedIntoId: string | null;
+    recoveryVoidedAt: Date | null;
+  };
+
+  function makeMockSnapshotDb(params: {
+    participantId: string;
+    kind: "TUTEE" | "TUTOR";
+    directOwnerId: string | null;
+    retainedOwnerId: string | null;
+    owners: SyntheticOwner[];
+    schoolYear: string | null;
+  }): DomainDb {
+    const participant =
+      params.kind === "TUTEE"
+        ? {
+            id: params.participantId,
+            englishName: "Synthetic Tutee",
+            status: "INACTIVE",
+            intakeTermId: params.schoolYear ? "term-1" : null,
+            gradeLevel: "G10",
+            academicallyGraduated: false,
+            user: params.directOwnerId ? { id: params.directOwnerId } : null,
+          }
+        : {
+            id: params.participantId,
+            englishName: "Synthetic Tutor",
+            status: "GRADUATED",
+            gradeLevel: 12,
+            academicallyGraduated: true,
+            gradeSchoolYear: params.schoolYear,
+            gradeConfirmedAt: null,
+            user: params.directOwnerId ? { id: params.directOwnerId } : null,
+          };
+    const retained = params.retainedOwnerId
+      ? {
+          ...(params.kind === "TUTEE"
+            ? { tuteeId: params.participantId }
+            : { tutorId: params.participantId }),
+          userId: params.retainedOwnerId,
+        }
+      : null;
+    const term = params.schoolYear
+      ? { id: "term-1", schoolYear: params.schoolYear }
+      : null;
+
+    return {
+      historicalAcademicRecord: {
+        findUnique: async () => null,
+        findMany: async () => [],
+      },
+      tutee: {
+        findUnique: async () => (params.kind === "TUTEE" ? participant : null),
+        findMany: async () => (params.kind === "TUTEE" ? [participant] : []),
+      },
+      tutor: {
+        findUnique: async () => (params.kind === "TUTOR" ? participant : null),
+        findMany: async () => (params.kind === "TUTOR" ? [participant] : []),
+      },
+      studentProfileOwnership: {
+        findUnique: async () => (params.kind === "TUTEE" ? retained : null),
+        findMany: async () =>
+          params.kind === "TUTEE" && retained ? [retained] : [],
+      },
+      tutorProfileOwnership: {
+        findUnique: async () => (params.kind === "TUTOR" ? retained : null),
+        findMany: async () =>
+          params.kind === "TUTOR" && retained ? [retained] : [],
+      },
+      term: {
+        findUnique: async () => term,
+        findMany: async () => (term ? [term] : []),
+      },
+      user: {
+        findMany: async ({
+          where,
+          select,
+        }: {
+          where: { id: { in: string[] } };
+          select?: Record<string, boolean>;
+        }) =>
+          params.owners
+            .filter((owner) => where.id.in.includes(owner.id))
+            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+            .map((owner) =>
+              select
+                ? Object.fromEntries(
+                    Object.entries(owner).filter(
+                      ([key]) => select[key] === true,
+                    ),
+                  )
+                : { ...owner },
+            ),
+      },
+    } as unknown as DomainDb;
+  }
+
+  it("matches single and batch snapshots, sets ownershipConflict iff multi-owner/merged/recovery-voided, and changes fingerprint on recoveryVoidedAt transitions", async () => {
+    const ownerStateArb = fc.record({
+      mergedIntoId: fc.option(safeIdArb(4, 12), { nil: null }),
+      recoveryVoidedAt: fc.option(boundedDateArb, { nil: null }),
+    });
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("TUTEE" as const, "TUTOR" as const),
+        safeIdArb(4, 14),
+        fc.uniqueArray(safeIdArb(4, 12), { minLength: 2, maxLength: 2 }),
+        fc.constantFrom(
+          "none" as const,
+          "direct-only" as const,
+          "retained-only" as const,
+          "same-owner" as const,
+          "split-owners" as const,
+        ),
+        ownerStateArb,
+        ownerStateArb,
+        fc.option(schoolYearArb, { nil: null }),
+        boundedDateArb,
+        boundedDateArb,
+        async (
+          kind,
+          participantId,
+          [ownerA, ownerB],
+          linkMode,
+          stateA,
+          stateB,
+          schoolYear,
+          voidDate1,
+          voidDate2,
+        ) => {
+          const directOwnerId =
+            linkMode === "direct-only" ||
+            linkMode === "same-owner" ||
+            linkMode === "split-owners"
+              ? ownerA!
+              : null;
+          const retainedOwnerId =
+            linkMode === "retained-only" || linkMode === "same-owner"
+              ? ownerA!
+              : linkMode === "split-owners"
+                ? ownerB!
+                : null;
+          const activeOwnerIds = [
+            ...new Set(
+              [directOwnerId, retainedOwnerId].filter((id): id is string => !!id),
+            ),
+          ];
+          const owners: SyntheticOwner[] = [
+            {
+              id: ownerA!,
+              name: "Owner A",
+              profileVersion: 1,
+              academicProfile: null,
+              mergedIntoId: stateA.mergedIntoId,
+              recoveryVoidedAt: stateA.recoveryVoidedAt,
+            },
+            {
+              id: ownerB!,
+              name: "Owner B",
+              profileVersion: 1,
+              academicProfile: null,
+              mergedIntoId: stateB.mergedIntoId,
+              recoveryVoidedAt: stateB.recoveryVoidedAt,
+            },
+          ];
+          const recordId = `legacy-${kind.toLowerCase()}:${participantId}`;
+          const db = makeMockSnapshotDb({
+            participantId,
+            kind,
+            directOwnerId,
+            retainedOwnerId,
+            owners,
+            schoolYear,
+          });
+
+          const single = await historicalAcademicSnapshot(db, recordId);
+          const batch = (
+            await historicalAcademicSnapshotsBatch(db, [recordId])
+          ).get(recordId)!;
+
+          expect(batch.fingerprint).toBe(single.fingerprint);
+          expect(batch.ownershipConflict).toBe(single.ownershipConflict);
+
+          const activeOwners = owners.filter((o) =>
+            activeOwnerIds.includes(o.id),
+          );
+          const expectedConflict =
+            activeOwnerIds.length > 1 ||
+            activeOwners.some(
+              (owner) => !!owner.mergedIntoId || !!owner.recoveryVoidedAt,
+            );
+          expect(single.ownershipConflict).toBe(expectedConflict);
+
+          // Whenever at least one owner is linked, toggling recoveryVoidedAt from
+          // null -> Date (or between distinct timestamps) must strictly invalidate
+          // the snapshot fingerprint in both single and batch implementations.
+          if (activeOwnerIds.length > 0) {
+            const targetId = activeOwnerIds[0]!;
+            const baselineOwners = owners.map((o) =>
+              o.id === targetId ? { ...o, recoveryVoidedAt: null } : o,
+            );
+            const voidedOwners1 = owners.map((o) =>
+              o.id === targetId ? { ...o, recoveryVoidedAt: voidDate1 } : o,
+            );
+            const baseDb = makeMockSnapshotDb({
+              participantId,
+              kind,
+              directOwnerId,
+              retainedOwnerId,
+              owners: baselineOwners,
+              schoolYear,
+            });
+            const voidedDb1 = makeMockSnapshotDb({
+              participantId,
+              kind,
+              directOwnerId,
+              retainedOwnerId,
+              owners: voidedOwners1,
+              schoolYear,
+            });
+
+            const baseSingle = await historicalAcademicSnapshot(
+              baseDb,
+              recordId,
+            );
+            const voidedSingle1 = await historicalAcademicSnapshot(
+              voidedDb1,
+              recordId,
+            );
+            const voidedBatch1 = (
+              await historicalAcademicSnapshotsBatch(voidedDb1, [recordId])
+            ).get(recordId)!;
+
+            expect(voidedSingle1.ownershipConflict).toBe(true);
+            expect(voidedBatch1.ownershipConflict).toBe(true);
+            expect(voidedSingle1.fingerprint).not.toBe(baseSingle.fingerprint);
+            expect(voidedBatch1.fingerprint).toBe(voidedSingle1.fingerprint);
+
+            if (voidDate1.toISOString() !== voidDate2.toISOString()) {
+              const voidedOwners2 = owners.map((o) =>
+                o.id === targetId ? { ...o, recoveryVoidedAt: voidDate2 } : o,
+              );
+              const voidedDb2 = makeMockSnapshotDb({
+                participantId,
+                kind,
+                directOwnerId,
+                retainedOwnerId,
+                owners: voidedOwners2,
+                schoolYear,
+              });
+              const voidedSingle2 = await historicalAcademicSnapshot(
+                voidedDb2,
+                recordId,
+              );
+              expect(voidedSingle2.fingerprint).not.toBe(
+                voidedSingle1.fingerprint,
+              );
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

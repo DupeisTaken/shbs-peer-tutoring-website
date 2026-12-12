@@ -26,6 +26,8 @@ const state = vi.hoisted(() => ({
     translationIntentReceiptCreate: vi.fn(),
     auditLogCreate: vi.fn(),
     notificationCreateMany: vi.fn(),
+    academicProfileUpsert: vi.fn(),
+    academicConfirmationCreate: vi.fn(),
   },
   verifyPassword: vi.fn(),
   verifyStepUpCode: vi.fn(),
@@ -128,6 +130,18 @@ function makeDb() {
     },
     programSettings: {
       findUnique: vi.fn(async () => null),
+    },
+    term: {
+      findFirst: vi.fn(async () => ({ schoolYear: "26-27" })),
+    },
+    schoolDeparture: {
+      findUnique: vi.fn(async () => null),
+    },
+    academicProfile: {
+      upsert: state.writes.academicProfileUpsert,
+    },
+    academicConfirmation: {
+      create: state.writes.academicConfirmationCreate,
     },
     language: {
       findUnique: vi.fn(async () => null),
@@ -829,4 +843,280 @@ describe("post-lock activeManagementActor checks on direct adminProcedure mutati
       }
     },
   );
+});
+
+describe("Issue #1172 & #1174: canonical two-phase lock order, retired/voided setCrewStatus guards, and self-service academic suspension rechecks", () => {
+  const adminAccountMutations = [
+    {
+      name: "admin.setCrewStatus",
+      needsPeriodLock: false,
+      call: (c: ReturnType<typeof callerFor>, userId: string) =>
+        c.admin.setCrewStatus({ userId, status: "ACTIVE" }),
+    },
+    {
+      name: "admin.updateAccountAcademics",
+      needsPeriodLock: true,
+      call: (c: ReturnType<typeof callerFor>, userId: string) =>
+        c.admin.updateAccountAcademics({
+          userId,
+          status: "REPORTED",
+          gradeLevel: 10,
+          expectedSchoolYear: "26-27",
+          expectedProfileVersion: 0,
+        }),
+    },
+    {
+      name: "admin.updateAccountProfile",
+      needsPeriodLock: false,
+      call: (c: ReturnType<typeof callerFor>, userId: string) =>
+        c.admin.updateAccountProfile({
+          userId,
+          name: "Updated Name",
+          firstName: "Updated",
+          lastName: "Name",
+          alternativeNames: null,
+          expectedProfileVersion: 0,
+        }),
+    },
+  ] as const;
+
+  it.each(adminAccountMutations)(
+    "$name on self (actorId === targetId) acquires canonical locks with zero FOR SHARE -> FOR UPDATE upgrade",
+    async ({ name, needsPeriodLock, call }) => {
+      const selfId = "clselfadmin00000000000001";
+      seedUser(selfId, { role: "ADMIN", name: "Self Admin" });
+
+      await call(callerFor(selfId), selfId);
+
+      const expectedPrefix = [
+        ...(needsPeriodLock ? ["advisory:program:period"] : []),
+        "advisory:identity:username-namespace",
+        `advisory:account-profile:${selfId}`,
+        `user-row:FOR UPDATE:${selfId}`,
+      ];
+      expect(
+        state.locks.slice(0, expectedPrefix.length),
+        `${name} lock prefix`,
+      ).toEqual(expectedPrefix);
+      // Only an already-held reentrant username-namespace call (e.g. inside
+      // syncAccountPerson) may follow; no program:period, account-profile, or User row locks.
+      expect(
+        state.locks
+          .slice(expectedPrefix.length)
+          .every((lock) => lock === "advisory:identity:username-namespace"),
+      ).toBe(true);
+      expect(
+        state.locks.some((lock) => lock.startsWith("user-row:FOR SHARE:")),
+      ).toBe(false);
+    },
+  );
+
+  it.each(
+    adminAccountMutations.flatMap((mutation) => [
+      {
+        ...mutation,
+        orderLabel: "actorId < targetId",
+        actorId: "claadmin00000000000000001",
+        targetId: "clztarget0000000000000001",
+      },
+      {
+        ...mutation,
+        orderLabel: "actorId > targetId",
+        actorId: "clzadmin00000000000000001",
+        targetId: "clatarget0000000000000001",
+      },
+    ]),
+  )(
+    "$name cross-user ($orderLabel) acquires [program:period ->] username-namespace -> account-profile:target -> sorted User row locks",
+    async ({ needsPeriodLock, call, actorId, targetId }) => {
+      seedUser(actorId, { role: "ADMIN", name: "Acting Admin" });
+      seedUser(targetId, { role: "STUDENT", name: "Target User" });
+
+      await call(callerFor(actorId), targetId);
+
+      const sortedRowLocks = [actorId, targetId]
+        .sort()
+        .map((id) =>
+          id === targetId
+            ? `user-row:FOR UPDATE:${id}`
+            : `user-row:FOR SHARE:${id}`,
+        );
+      const expectedPrefix = [
+        ...(needsPeriodLock ? ["advisory:program:period"] : []),
+        "advisory:identity:username-namespace",
+        `advisory:account-profile:${targetId}`,
+        ...sortedRowLocks,
+      ];
+      expect(state.locks.slice(0, expectedPrefix.length)).toEqual(
+        expectedPrefix,
+      );
+      expect(
+        state.locks
+          .slice(expectedPrefix.length)
+          .every((lock) => lock === "advisory:identity:username-namespace"),
+      ).toBe(true);
+    },
+  );
+
+  it.each(adminAccountMutations)(
+    "$name rejects with FORBIDDEN when actor is suspended, demoted, retired, or voided during lock wait",
+    async ({ needsPeriodLock, call }) => {
+      const barrierLock = needsPeriodLock
+        ? "advisory:program:period"
+        : "advisory:identity:username-namespace";
+      for (const transition of [
+        (row: Record<string, unknown>) => {
+          row.suspendedAt = new Date("2026-06-01T00:00:00Z");
+        },
+        (row: Record<string, unknown>) => {
+          row.role = "COORDINATOR";
+        },
+        (row: Record<string, unknown>) => {
+          row.mergedIntoId = "clsurviving00000000000001";
+        },
+        (row: Record<string, unknown>) => {
+          row.recoveryVoidedAt = new Date("2026-06-01T00:00:00Z");
+        },
+      ]) {
+        vi.clearAllMocks();
+        state.locks = [];
+        const actorId = "cladminlock00000000000001";
+        const targetId = "cltargetlock0000000000001";
+        seedUser(actorId, { role: "ADMIN", name: "Acting Admin" });
+        seedUser(targetId, { role: "STUDENT", name: "Target User" });
+        state.onLock = (lock) => {
+          if (lock === barrierLock) {
+            transition(state.users.get(actorId)!);
+          }
+        };
+
+        await expect(call(callerFor(actorId), targetId)).rejects.toMatchObject({
+          code: "FORBIDDEN",
+          message: "Administrator access required.",
+        });
+
+        expect(state.writes.userUpdate).not.toHaveBeenCalled();
+        expect(state.writes.academicProfileUpsert).not.toHaveBeenCalled();
+        expect(state.writes.academicConfirmationCreate).not.toHaveBeenCalled();
+        // tRPC audit middleware may log kind: "ATTEMPT" on rejection, never kind: "ACTION".
+        expect(
+          state.writes.auditLogCreate.mock.calls.some(
+            (entry: unknown[]) =>
+              (entry[0] as { data?: { kind?: string } } | undefined)?.data
+                ?.kind !== "ATTEMPT",
+          ),
+        ).toBe(false);
+      }
+    },
+  );
+
+  it.each([
+    {
+      label: "retired (mergedIntoId)",
+      overrides: { mergedIntoId: "clsurvivor000000000000001" },
+    },
+    {
+      label: "recovery-voided (recoveryVoidedAt)",
+      overrides: { recoveryVoidedAt: new Date("2026-06-01T00:00:00Z") },
+    },
+  ] as const)(
+    "admin.setCrewStatus rejects $label targets with CONFLICT after locking",
+    async ({ overrides }) => {
+      const actorId = "cladmincrew00000000000001";
+      const targetId = "cltargetcrew0000000000001";
+      seedUser(actorId, { role: "ADMIN", name: "Acting Admin" });
+      seedUser(targetId, { role: "CREW", name: "Retired Crew", ...overrides });
+
+      const expectedLocks = [
+        "advisory:identity:username-namespace",
+        `advisory:account-profile:${targetId}`,
+        ...[actorId, targetId]
+          .sort()
+          .map((id) =>
+            id === targetId
+              ? `user-row:FOR UPDATE:${id}`
+              : `user-row:FOR SHARE:${id}`,
+          ),
+      ];
+
+      for (const status of ["ACTIVE", "INACTIVE", "OPTED_OUT"] as const) {
+        state.locks = [];
+        await expect(
+          callerFor(actorId).admin.setCrewStatus({ userId: targetId, status }),
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: "Cannot modify a retired or recovery-voided account.",
+        });
+        expect(state.locks).toEqual(expectedLocks);
+      }
+
+      expect(state.writes.userUpdate).not.toHaveBeenCalled();
+      expect(
+        state.writes.auditLogCreate.mock.calls.some(
+          (entry: unknown[]) =>
+            (entry[0] as { data?: { kind?: string } } | undefined)?.data
+              ?.kind !== "ATTEMPT",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("rejects self-service account.updateAcademics with FORBIDDEN when suspended while waiting on locks", async () => {
+    const userId = "clacaduser000000000000001";
+    seedUser(userId, { role: "STUDENT", name: "Academic Student" });
+
+    state.onLock = (lock) => {
+      if (lock === "advisory:identity:username-namespace") {
+        state.users.get(userId)!.suspendedAt = new Date("2026-06-01T00:00:00Z");
+      }
+    };
+
+    await expect(
+      callerFor(userId).account.updateAcademics({
+        status: "REPORTED",
+        gradeLevel: 10,
+        expectedSchoolYear: "26-27",
+        expectedProfileVersion: 0,
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message: "Your account is suspended.",
+    });
+
+    expect(state.locks).toEqual([
+      "advisory:program:period",
+      "advisory:identity:username-namespace",
+      `advisory:account-profile:${userId}`,
+      `user-row:FOR UPDATE:${userId}`,
+    ]);
+    expect(state.writes.academicProfileUpsert).not.toHaveBeenCalled();
+    expect(state.writes.academicConfirmationCreate).not.toHaveBeenCalled();
+    expect(state.writes.userUpdate).not.toHaveBeenCalled();
+    expect(state.writes.tutorUpdate).not.toHaveBeenCalled();
+    expect(state.writes.tuteeUpdate).not.toHaveBeenCalled();
+  });
+
+  it("still permits management admin.updateAccountAcademics on a suspended target account", async () => {
+    const adminId = "clacadadmin00000000000001";
+    const targetId = "clacadsusp000000000000001";
+    seedUser(adminId, { role: "ADMIN", name: "Staff Admin" });
+    seedUser(targetId, {
+      role: "STUDENT",
+      name: "Suspended Student",
+      suspendedAt: new Date("2026-06-01T00:00:00Z"),
+    });
+
+    await expect(
+      callerFor(adminId).admin.updateAccountAcademics({
+        userId: targetId,
+        status: "REPORTED",
+        gradeLevel: 11,
+        expectedSchoolYear: "26-27",
+        expectedProfileVersion: 0,
+      }),
+    ).resolves.toEqual({ profileVersion: 1 });
+
+    expect(state.writes.academicProfileUpsert).toHaveBeenCalledTimes(1);
+    expect(state.writes.academicConfirmationCreate).toHaveBeenCalledTimes(1);
+  });
 });

@@ -314,6 +314,26 @@ async function activeManagementActor(
   return actor;
 }
 
+/** Canonical two-phase lock order matching setUserRole/setUserCanTranslate/approval.decide:
+ * username-namespace -> account-profile:${targetUserId} -> sorted User row locks
+ * (FOR UPDATE target, FOR SHARE distinct actor). Prevents self-edit FOR SHARE -> FOR UPDATE
+ * upgrades, cross-user User-before-advisory inversions, and approval replay inversions. */
+async function lockManagementTargetAccount(
+  tx: TransactionDb,
+  actorId: string,
+  targetUserId: string,
+) {
+  await lockUsernameNamespace(tx);
+  await lockEntity(tx, `account-profile:${targetUserId}`);
+  for (const id of [...new Set([actorId, targetUserId])].sort()) {
+    if (id === targetUserId) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+    }
+  }
+}
+
 /** Recheck the password against the locked current account, after any barrier wait. */
 async function requireManagementPassword(
   actor: { id: string; passwordHash: string | null },
@@ -5519,9 +5539,30 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        const actor = await activeManagementActor(tx, ctx.session.user.id);
-        await lockAccountProfile(tx, input.userId);
+        await lockManagementTargetAccount(
+          tx,
+          ctx.session.user.id,
+          input.userId,
+        );
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          true,
+        );
+        const target = await tx.user.findUniqueOrThrow({
+          where: { id: input.userId },
+          select: {
+            id: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
+        });
+        if (target.mergedIntoId || target.recoveryVoidedAt)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Cannot modify a retired or recovery-voided account.",
+          });
         if (input.status === "ACTIVE") {
           await assertFeatureEnabled(tx, "CREW");
           await requireSchoolParticipation(tx, input.userId);
@@ -6505,11 +6546,17 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
+        await lockManagementTargetAccount(
+          tx,
+          ctx.session.user.id,
+          input.userId,
+        );
+        await activeManagementActor(tx, ctx.session.user.id, false, true);
         return confirmCurrentAccountAcademics(tx, input.userId, input, {
           actorId: ctx.session.user.id,
           source: "STAFF",
+          skipLock: true,
+          skipProgramPeriodLock: true,
         });
       }),
     ),
@@ -6540,14 +6587,23 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockManagementTargetAccount(
+          tx,
+          ctx.session.user.id,
+          input.userId,
+        );
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          true,
+        );
         const { reason, ...profileInput } = input;
         const updated = await updateAccountProfile(
           tx,
           input.userId,
           profileInput,
-          { management: true },
+          { management: true, skipLock: true },
         );
         await recordAudit(
           {
