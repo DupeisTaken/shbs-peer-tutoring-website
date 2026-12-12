@@ -119,7 +119,7 @@ and mutations without erasing historical records. See
 
 | Switch | Default | Effect when applied |
 | --- | --- | --- |
-| Crew patrols (`CREW`) | On | Enables Crew navigation, patrol workflows and procedures |
+| Crew patrols (`CREW`) | On | Enables Crew navigation, patrol workflows and procedures (Attendance Flags remain enabled for attendance submission warnings) |
 | Discipline cards (`DISCIPLINE`) | On | Enables disciplinary cards, automatic unexcused-absence red cards and appeals |
 | Tutor meetings (`MEETINGS`) | On | Enables meeting scheduling, attendance and 45-minute advance excuses |
 | Interviews & voting (`INTERVIEWS`) | On | Enables panel interviews, voting and completion/hour awards |
@@ -352,6 +352,9 @@ a lower bound).
 - Lower exact headcounts open a pending flag. Staff choose **Dismiss**, **Warn**,
   **Penalize** (default 0.5 h deduction for that period) or **Escalate**
   (Admin/Head direct; Coordinator proposes).
+- Attendance submissions with review warnings (sessions `>= 5` minutes) also open
+  a pending submission-warning flag with service hours held at `0`, independent
+  of the optional `CREW` module; dismissing the flag restores computed service hours.
 - Attendance or patrol corrections reopen review and remove linked deductions.
   Failed reads never render as an empty queue; denied access conceals flags until
   a fresh successful read.

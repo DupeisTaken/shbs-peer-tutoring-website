@@ -39,6 +39,18 @@ const actions: {
   { action: "ESCALATE", key: "escalate" },
 ];
 
+function formatFlagSummary(
+  flag: Pick<Flag, "expected" | "observed" | "decisionNote">,
+  t: ReturnType<typeof useTranslations<"admin.sessionFlags">>,
+) {
+  return flag.expected < 0 || flag.observed < 0
+    ? (flag.decisionNote ?? t("submissionWarningFallback"))
+    : t("discrepancy", {
+        observed: flag.observed,
+        expected: flag.expected,
+      });
+}
+
 /** Filters change reads only. Drafts and accepted locks live above filtered rows;
  * hiding a record cannot discard its decision or replay an accepted operation. */
 export function SessionFlagBoard() {
@@ -246,32 +258,36 @@ export function SessionFlagBoard() {
                     end: minToHm(flag.endMin),
                   })}
                 </p>
-                <p className="mt-1 text-sm">
-                  {flag.expected < 0
-                    ? (flag.decisionNote ?? t("submissionWarningFallback"))
-                    : t("discrepancy", {
-                        observed: flag.observed,
-                        expected: flag.expected,
-                      })}
-                </p>
+                <p className="mt-1 text-sm">{formatFlagSummary(flag, t)}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <TableDetails
                   longReader
                   title={`${tutorLabel(flag)} · ${flag.subject}`}
                 >
-                  <p>
-                    {flag.expected < 0
-                      ? (flag.decisionNote ?? t("submissionWarningFallback"))
-                      : t("discrepancy", {
-                          observed: flag.observed,
-                          expected: flag.expected,
-                        })}
-                  </p>
-                  <p>{t(`states.${flag.state}`)}</p>
-                  {flag.decisionNote && (
-                    <p className="whitespace-pre-wrap">{flag.decisionNote}</p>
-                  )}
+                  {(() => {
+                    const isSubmissionWarning =
+                      flag.expected < 0 || flag.observed < 0;
+                    return (
+                      <>
+                        <p
+                          className={
+                            isSubmissionWarning && flag.decisionNote
+                              ? "whitespace-pre-wrap"
+                              : undefined
+                          }
+                        >
+                          {formatFlagSummary(flag, t)}
+                        </p>
+                        <p>{t(`states.${flag.state}`)}</p>
+                        {!isSubmissionWarning && flag.decisionNote && (
+                          <p className="whitespace-pre-wrap">
+                            {flag.decisionNote}
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                   {flag.resolvedAt && (
                     <p>
                       {t("resolved", {
@@ -433,11 +449,7 @@ function SessionFlagDecisionModal({
     >
       <div className="space-y-4">
         <p>
-          {flag.subject} ·{" "}
-          {t("discrepancy", {
-            observed: flag.observed,
-            expected: flag.expected,
-          })}
+          {flag.subject} · {formatFlagSummary(flag, t)}
         </p>
         <fieldset
           disabled={pending || hasQueryError || isAccepted}

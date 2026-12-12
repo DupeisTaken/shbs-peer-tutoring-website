@@ -59,6 +59,15 @@ import {
   type CardLike,
   type CardReviewStatus,
 } from "~/lib/discipline";
+import type {
+  SessionTutorStatus,
+  TuteeAttendanceStatus,
+} from "~/lib/service-hours";
+import {
+  attendanceEvidenceChanged,
+  planAutoAbsenceCardReconciliation,
+  type PriorBlockSessionSnapshot,
+} from "~/server/corrections/attendance";
 import {
   evidenceChildPath,
   recordedEvidenceDiff,
@@ -1950,6 +1959,276 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
           if (standing.removalPending) {
             expect(afterValid.removalPending).toBe(true);
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("planAutoAbsenceCardReconciliation suppresses AUTO cards on TUTOR_ABSENT, preserves INVALID cards, handles TUTOR_ABSENT->held transitions, and is block-order invariant (#1040)", () => {
+    const tutorStatusArb = fc.constantFrom<SessionTutorStatus>(
+      "PRESENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "TUTOR_ABSENT",
+    );
+    const tuteeStatusArb = fc.constantFrom<TuteeAttendanceStatus>(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    const tuteeIdArb = fc.constantFrom("t1", "t2", "t3");
+    const autoCardArb = fc.record({
+      id: safeIdArb(2, 8),
+      tuteeId: tuteeIdArb,
+      source: fc.constantFrom<"TUTOR" | "AUTO">("TUTOR", "AUTO"),
+      reviewStatus: fc.constantFrom<CardReviewStatus>(
+        "PENDING",
+        "VALID",
+        "INVALID",
+      ),
+    });
+    const priorSessionArb: fc.Arbitrary<PriorBlockSessionSnapshot> = fc.record({
+      tutorStatus: tutorStatusArb,
+      tutees: fc.uniqueArray(
+        fc.record({ tuteeId: tuteeIdArb, status: tuteeStatusArb }),
+        { maxLength: 3, selector: (r) => r.tuteeId },
+      ),
+      cards: fc.uniqueArray(autoCardArb, {
+        maxLength: 4,
+        selector: (c) => c.id,
+      }),
+    });
+
+    fc.assert(
+      fc.property(
+        tuteeIdArb,
+        tutorStatusArb,
+        tuteeStatusArb,
+        fc.boolean(),
+        fc.array(priorSessionArb, { minLength: 1, maxLength: 4 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 6,
+          maxLength: 6,
+        }),
+        (
+          tuteeId,
+          nextTutorStatus,
+          nextTuteeStatus,
+          disciplineEnabled,
+          beforeSessions,
+          permKeys,
+        ) => {
+          const plan = planAutoAbsenceCardReconciliation({
+            tuteeId,
+            nextTutorStatus,
+            nextTuteeStatus,
+            disciplineEnabled,
+            beforeSessions,
+          });
+          const permutedPlan = planAutoAbsenceCardReconciliation({
+            tuteeId,
+            nextTutorStatus,
+            nextTuteeStatus,
+            disciplineEnabled,
+            beforeSessions: permuteWithKeys(beforeSessions, permKeys),
+          });
+          expect([...permutedPlan.invalidateIds].sort()).toEqual(
+            [...plan.invalidateIds].sort(),
+          );
+          expect(permutedPlan.createCard).toBe(plan.createCard);
+
+          // Mutual exclusivity
+          expect(plan.invalidateIds.length > 0 && plan.createCard).toBe(false);
+
+          const allCards = beforeSessions.flatMap((s) => s.cards);
+          const ownNonInvalidAutoIds = allCards
+            .filter(
+              (c) =>
+                c.tuteeId === tuteeId &&
+                c.source === "AUTO" &&
+                c.reviewStatus !== "INVALID",
+            )
+            .map((c) => c.id);
+          const invalidOrForeignIds = new Set(
+            allCards
+              .filter(
+                (c) =>
+                  c.tuteeId !== tuteeId ||
+                  c.source !== "AUTO" ||
+                  c.reviewStatus === "INVALID",
+              )
+              .map((c) => c.id),
+          );
+          for (const id of plan.invalidateIds) {
+            expect(invalidOrForeignIds.has(id)).toBe(false);
+          }
+
+          if (
+            nextTutorStatus === "TUTOR_ABSENT" ||
+            nextTuteeStatus !== "UNEXCUSED_ABSENT"
+          ) {
+            expect(plan.createCard).toBe(false);
+            expect([...plan.invalidateIds].sort()).toEqual(
+              [...ownNonInvalidAutoIds].sort(),
+            );
+          } else {
+            expect(plan.invalidateIds).toEqual([]);
+            const hadHeldUnexcused = beforeSessions.some(
+              (s) =>
+                s.tutorStatus !== "TUTOR_ABSENT" &&
+                s.tutees.some(
+                  (r) =>
+                    r.tuteeId === tuteeId && r.status === "UNEXCUSED_ABSENT",
+                ),
+            );
+            const hasValidAuto = allCards.some(
+              (c) =>
+                c.tuteeId === tuteeId &&
+                c.source === "AUTO" &&
+                c.reviewStatus === "VALID",
+            );
+            expect(plan.createCard).toBe(
+              disciplineEnabled && !hadHeldUnexcused && !hasValidAuto,
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("attendanceEvidenceChanged detects tutorStatus transitions (including TUTOR_ABSENT) and every evidence field change with permutation invariance (#1040)", () => {
+    const tutorStatusArb = fc.constantFrom<SessionTutorStatus>(
+      "PRESENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "TUTOR_ABSENT",
+    );
+    const tuteeStatusArb = fc.constantFrom<TuteeAttendanceStatus>(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    const roomIdArb = fc.option(fc.constantFrom("room-1", "room-2"), {
+      nil: null,
+    });
+
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: 0, max: 1300 }),
+        fc.integer({ min: 30, max: 120 }),
+        tutorStatusArb,
+        tutorStatusArb,
+        fc.boolean(),
+        roomIdArb,
+        tuteeStatusArb,
+        tuteeStatusArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 4,
+          maxLength: 4,
+        }),
+        (
+          date,
+          startMin,
+          duration,
+          beforeTutorStatus,
+          otherTutorStatus,
+          online,
+          roomId,
+          s1Status,
+          s2Status,
+          permKeys,
+        ) => {
+          const endMin = startMin + duration;
+          const primary = {
+            date,
+            startMin,
+            endMin,
+            tutorStatus: beforeTutorStatus,
+            online,
+            actualRoomId: online ? null : roomId,
+          };
+          const beforeSessions = [
+            { tutees: [{ tuteeId: "t1", status: s1Status }] },
+            { tutees: [{ tuteeId: "t2", status: s2Status }] },
+          ];
+          const unchangedNext = {
+            ...primary,
+            // When online is true, arbitrary actualRoomId normalizes to null.
+            actualRoomId: online ? "ignored-room" : roomId,
+            tutees: [
+              { tuteeId: "t1", status: s1Status },
+              { tuteeId: "t2", status: s2Status },
+            ],
+          };
+
+          // Reflexive false
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: unchangedNext,
+            }),
+          ).toBe(false);
+
+          // tutorStatus transition
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions: permuteWithKeys(beforeSessions, permKeys),
+              next: { ...unchangedNext, tutorStatus: otherTutorStatus },
+            }),
+          ).toBe(beforeTutorStatus !== otherTutorStatus);
+
+          // Single-field mutations
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: {
+                ...unchangedNext,
+                date: new Date(date.getTime() + 86_400_000),
+              },
+            }),
+          ).toBe(true);
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: { ...unchangedNext, startMin: startMin + 5 },
+            }),
+          ).toBe(true);
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: { ...unchangedNext, endMin: endMin + 5 },
+            }),
+          ).toBe(true);
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: { ...unchangedNext, online: !online },
+            }),
+          ).toBe(true);
+          const flippedS2: TuteeAttendanceStatus =
+            s2Status === "PRESENT" ? "EXCUSED_ABSENT" : "PRESENT";
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions: permuteWithKeys(beforeSessions, permKeys),
+              next: {
+                ...unchangedNext,
+                tutees: [
+                  { tuteeId: "t1", status: s1Status },
+                  { tuteeId: "t2", status: flippedS2 },
+                ],
+              },
+            }),
+          ).toBe(true);
         },
       ),
       { numRuns: PROP_RUNS.standard },

@@ -496,7 +496,7 @@ it("shows one idle denial status with unavailable filters through failed Retry a
   vi.restoreAllMocks();
 });
 
-it("renders attendance submission-warning flags with their warning summary instead of patrol counts", () => {
+it("renders attendance submission-warning flags with their warning summary instead of patrol counts in card, details, and decision modal (#1030)", () => {
   mock.data = [
     {
       ...flag,
@@ -505,6 +505,14 @@ it("renders attendance submission-warning flags with their warning summary inste
       observed: -1,
       decisionNote: "Attendance review warnings: overlaps Physics (15:00–15:45).",
     },
+    {
+      ...flag,
+      id: "warn-flag-null-note",
+      subject: "Chemistry",
+      expected: -1,
+      observed: -1,
+      decisionNote: null,
+    },
   ];
   show();
   expect(
@@ -512,5 +520,67 @@ it("renders attendance submission-warning flags with their warning summary inste
       "Attendance review warnings: overlaps Physics (15:00–15:45).",
     ),
   ).toBeTruthy();
+  expect(
+    screen.getByText(en.admin.sessionFlags.submissionWarningFallback),
+  ).toBeTruthy();
   expect(screen.queryByText(/Crew saw -1/)).toBeNull();
+  expect(screen.queryByText(/-1/)).toBeNull();
+
+  // Open decision modal for the warning flag with a note
+  const dismissButtons = screen.getAllByRole("button", {
+    name: en.admin.sessionFlags.dismiss,
+  });
+  fireEvent.click(dismissButtons[0]!);
+  const firstModal = screen.getByRole("dialog");
+  expect(firstModal.textContent).toContain(
+    "Attendance review warnings: overlaps Physics (15:00–15:45).",
+  );
+  expect(firstModal.textContent).not.toContain("-1");
+  fireEvent.click(
+    within(firstModal).getByRole("button", { name: en.common.close }),
+  );
+
+  // Open decision modal for the warning flag without a note (fallback copy)
+  const penalizeButtons = screen.getAllByRole("button", {
+    name: en.admin.sessionFlags.penalize,
+  });
+  fireEvent.click(penalizeButtons[1]!);
+  const secondModal = screen.getByRole("dialog");
+  expect(secondModal.textContent).toContain(
+    en.admin.sessionFlags.submissionWarningFallback,
+  );
+  expect(secondModal.textContent).not.toContain("-1");
+  fireEvent.click(
+    within(secondModal).getByRole("button", { name: en.common.close }),
+  );
+
+  // Open View details on both warning flags: warning note renders once (never duplicated, never -1)
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.tablePatterns.details}: Alex · Math`,
+    }),
+  );
+  const firstDetails = screen.getByRole("dialog");
+  expect(
+    within(firstDetails).getAllByText(
+      "Attendance review warnings: overlaps Physics (15:00–15:45).",
+    ),
+  ).toHaveLength(1);
+  expect(firstDetails.textContent).not.toContain("-1");
+  fireEvent.click(
+    within(firstDetails).getByRole("button", { name: en.tablePatterns.close }),
+  );
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.tablePatterns.details}: Alex · Chemistry`,
+    }),
+  );
+  const secondDetails = screen.getByRole("dialog");
+  expect(
+    within(secondDetails).getAllByText(
+      en.admin.sessionFlags.submissionWarningFallback,
+    ),
+  ).toHaveLength(1);
+  expect(secondDetails.textContent).not.toContain("-1");
 });
