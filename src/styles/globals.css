@@ -797,7 +797,6 @@
   }
 
   /* Drop app chrome + on-screen-only controls; reveal print-only document furniture. */
-  header,
   aside,
   .no-print {
     display: none !important;

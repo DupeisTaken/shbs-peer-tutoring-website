@@ -169,7 +169,7 @@ function AttendanceCorrectionForm({
   const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   return (
     <form
-      className="warning-surface mt-3 max-w-3xl rounded-lg p-4"
+      className="warning-surface mt-3 max-w-3xl rounded-lg border p-4"
       onSubmit={(e) => {
         e.preventDefault();
         if (busy || reloading || closeRequested || !delay.ready()) return;
