@@ -64,16 +64,24 @@
 	}
 	# Optional redacted access log template: if enabling HTTP access logs, always strip
 	# capability query strings and sensitive token/calendar routes before persisting logs.
+	# Caddy's `format filter` stores `fields` as a map keyed by field name, so applying
+	# both `query` and `regexp` filters to `request>uri` wraps a second `filter` encoder.
 	# log {
 	# 	output file /data/access.log
 	# 	format filter {
-	# 		wrap json
+	# 		wrap filter {
+	# 			wrap json
+	# 			fields {
+	# 				request>uri regexp "^(/reports/service-hours|/api/session-calendar)/[^?]*" "$1/REDACTED"
+	# 			}
+	# 		}
 	# 		fields {
 	# 			request>uri query {
 	# 				replace token REDACTED
 	# 				replace callbackUrl REDACTED
+	# 				replace code REDACTED
+	# 				replace invitation REDACTED
 	# 			}
-	# 			request>uri path_regexp /reports/service-hours/.* /reports/service-hours/REDACTED
 	# 			request>headers>Cookie delete
 	# 			request>headers>Authorization delete
 	# 		}

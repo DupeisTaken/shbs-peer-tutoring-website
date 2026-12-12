@@ -402,38 +402,40 @@ export function PolicyConsent({
           }
         }}
       >
-        <label className="block">
-          <span className="label">{t("signature")}</span>
-          <input
-            className="input w-full"
-            required
-            maxLength={120}
-            value={signature}
-            disabled={save.isPending || alreadyAccepted}
-            aria-invalid={
-              Boolean(save.error && !confirming) ||
-              (attempted && !trimmedSignature) ||
-              undefined
-            }
-            aria-describedby={
-              [
-                save.error && !confirming ? errorId : null,
-                attempted && !trimmedSignature ? signatureErrorId : null,
-              ]
-                .filter(Boolean)
-                .join(" ") || undefined
-            }
-            onChange={(e) => {
-              setSignature(e.target.value);
-              if (save.error) save.reset?.();
-            }}
-          />
+        <div>
+          <label className="block">
+            <span className="label">{t("signature")}</span>
+            <input
+              className="input w-full"
+              required
+              maxLength={120}
+              value={signature}
+              disabled={save.isPending || alreadyAccepted}
+              aria-invalid={
+                Boolean(save.error && !confirming) ||
+                (attempted && !trimmedSignature) ||
+                undefined
+              }
+              aria-describedby={
+                [
+                  save.error && !confirming ? errorId : null,
+                  attempted && !trimmedSignature ? signatureErrorId : null,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined
+              }
+              onChange={(e) => {
+                setSignature(e.target.value);
+                if (save.error) save.reset?.();
+              }}
+            />
+          </label>
           <FieldError id={signatureErrorId}>
             {attempted && !trimmedSignature
               ? validationText("enterSignature")
               : null}
           </FieldError>
-        </label>
+        </div>
         <Button
           type="submit"
           variant="primary"

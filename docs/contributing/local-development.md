@@ -193,7 +193,7 @@ Public forms (no login required):
   review (3+ active tutor panelists, Admin/Head chair, majority vote with chair
   tie-break; Admin/Head chair applies approval or initial rejection directly).
 - **Crew application** (`/crew-signup`): mailbox-verified pending application;
-  after staff approval at `/admin/crew`, retrieve the receipt via the public page.
+  after staff approval at `/admin/crew-review`, retrieve the receipt via the public page.
 - **History-only claim** (`/history/claim`): staff-issued historical invitation +
   mailbox code for claiming archived records without current enrollment.
 

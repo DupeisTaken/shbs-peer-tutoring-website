@@ -233,61 +233,65 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                 disabled={blocked}
                 className="space-y-3 disabled:opacity-60"
               >
-                <label className="block space-y-1">
-                  <span className="label">{t("email")}</span>
-                  <input
-                    className="input min-h-11 lg:min-h-10"
-                    type="email"
-                    autoComplete="email"
-                    maxLength={254}
-                    required
-                    aria-invalid={
-                      requestAttempted &&
-                      !/^[^@\s]+@[^@\s]+$/.test(email.trim())
-                        ? true
-                        : undefined
-                    }
-                    aria-describedby={
-                      requestAttempted &&
-                      !/^[^@\s]+@[^@\s]+$/.test(email.trim())
-                        ? "email-change-email-error"
-                        : undefined
-                    }
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
-                  />
+                <div>
+                  <label className="block space-y-1">
+                    <span className="label">{t("email")}</span>
+                    <input
+                      className="input min-h-11 lg:min-h-10"
+                      type="email"
+                      autoComplete="email"
+                      maxLength={254}
+                      required
+                      aria-invalid={
+                        requestAttempted &&
+                        !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                          ? true
+                          : undefined
+                      }
+                      aria-describedby={
+                        requestAttempted &&
+                        !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                          ? "email-change-email-error"
+                          : undefined
+                      }
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                    />
+                  </label>
                   <FieldError id="email-change-email-error">
                     {requestAttempted &&
                     !/^[^@\s]+@[^@\s]+$/.test(email.trim())
                       ? validationText("enterValidEmail")
                       : null}
                   </FieldError>
-                </label>
-                <label className="block space-y-1">
-                  <span className="label">{t("password")}</span>
-                  <input
-                    className="input min-h-11 lg:min-h-10"
-                    type="password"
-                    autoComplete="current-password"
-                    maxLength={PASSWORD_MAX_LENGTH}
-                    required
-                    aria-invalid={
-                      requestAttempted && !password ? true : undefined
-                    }
-                    aria-describedby={
-                      requestAttempted && !password
-                        ? "email-change-password-error"
-                        : undefined
-                    }
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                  />
+                </div>
+                <div>
+                  <label className="block space-y-1">
+                    <span className="label">{t("password")}</span>
+                    <input
+                      className="input min-h-11 lg:min-h-10"
+                      type="password"
+                      autoComplete="current-password"
+                      maxLength={PASSWORD_MAX_LENGTH}
+                      required
+                      aria-invalid={
+                        requestAttempted && !password ? true : undefined
+                      }
+                      aria-describedby={
+                        requestAttempted && !password
+                          ? "email-change-password-error"
+                          : undefined
+                      }
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                    />
+                  </label>
                   <FieldError id="email-change-password-error">
                     {requestAttempted && !password
                       ? validationText("enterPassword")
                       : null}
                   </FieldError>
-                </label>
+                </div>
                 <FormActions>
                   <button
                     className="btn-primary min-h-11 lg:min-h-10"

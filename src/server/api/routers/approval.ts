@@ -1344,6 +1344,7 @@ export const approvalRouter = createTRPCRouter({
       const leadershipLockOperations = [
         "admin.setMemberships",
         "admin.setUserRole",
+        "admin.setUserCanTranslate",
         "admin.suspendUser",
         "admin.reinstateUser",
         "admin.decideAppeal",

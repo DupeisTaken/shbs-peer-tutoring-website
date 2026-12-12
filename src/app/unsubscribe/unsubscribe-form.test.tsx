@@ -659,4 +659,34 @@ describe("public unsubscribe confirmation", () => {
       screen.getByRole("button", { name: zh.unsubscribe.confirmCategory }),
     ).toBeTruthy();
   });
+
+  it("switches to the all-locked view without showing success or error when scope=all returns locked", async () => {
+    const allLockedCategories = makeCategories(
+      "messages",
+      Object.fromEntries(
+        notificationCategories.map((category) => [category, { locked: true }]),
+      ),
+    );
+    request.mockResolvedValueOnce(ready("messages"));
+    request.mockResolvedValueOnce(
+      response({
+        status: "locked",
+        category: "messages",
+        categories: allLockedCategories,
+        requiredRemaining: true,
+      }),
+    );
+    render(view("all-locked-race"));
+    await screen.findByText(en.unsubscribe.choiceTitle);
+    fireEvent.click(
+      screen.getByRole("button", { name: en.unsubscribe.selectAll }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: en.unsubscribe.confirmAll }),
+    );
+    await screen.findByText(en.unsubscribe.allLockedTitle);
+    expect(screen.getByText(en.unsubscribe.allLockedHelp)).toBeTruthy();
+    expect(screen.queryByText(en.unsubscribe.successTitle)).toBeNull();
+    expect(screen.queryByText(en.unsubscribe.saveError)).toBeNull();
+  });
 });

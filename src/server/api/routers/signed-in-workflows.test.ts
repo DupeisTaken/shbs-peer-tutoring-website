@@ -632,13 +632,22 @@ describe("signed-in tutor application (application.submitSignedIn)", () => {
       }),
     ).rejects.toMatchObject({ code: "CONFLICT" });
 
-    // Revoked tutor access
+    // Revoked tutor access (linked tutor profile with tutorAccessRevoked: true;
+    // neutral /history/claim accounts with tutorId: null remain eligible per #1045).
+    const revokedTutor = await db.tutor.create({
+      data: {
+        englishName: "Revoked Tutor",
+        email: "revoked.tutor@example.test",
+        status: "ARCHIVED",
+      },
+    });
     const revokedUser = await db.user.create({
       data: {
         id: "revoked-tutor-user",
         name: "Revoked Tutor",
         email: "revoked.tutor@example.test",
         role: "STUDENT",
+        tutorId: revokedTutor.id,
         tutorAccessRevoked: true,
         passwordHash: hashPasswordForTest("Revoked123!"),
         emailVerifiedAt: new Date(),
@@ -651,6 +660,7 @@ describe("signed-in tutor application (application.submitSignedIn)", () => {
           "STUDENT",
           "Revoked Tutor",
           revokedUser.email,
+          revokedTutor.id,
         ),
       ).application.submitSignedIn({
         agreed: true,
