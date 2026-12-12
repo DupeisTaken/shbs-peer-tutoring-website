@@ -1081,3 +1081,30 @@ it.each(["UNKNOWN", "NOT_APPLICABLE"] as const)(
     expect(user.tutor?.status).toBe("ACTIVE");
   },
 );
+
+it("rejects self-service account.updateAcademics for suspended accounts while permitting staff edits", async () => {
+  await db.user.update({
+    where: { id: "academic-person" },
+    data: { suspendedAt: new Date("2026-06-01T00:00:00Z") },
+  });
+  await expect(
+    caller("academic-person").account.updateAcademics(reported()),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "Your account is suspended.",
+  });
+  expect(
+    await db.academicProfile.findUnique({
+      where: { userId: "academic-person" },
+    }),
+  ).toBeNull();
+  await expect(
+    caller("academic-admin", "ADMIN").admin.updateAccountAcademics({
+      ...reported(0, 11),
+      userId: "academic-person",
+    }),
+  ).resolves.toEqual({ profileVersion: 1 });
+  expect(
+    (await accountAcademics(db, "academic-person")).academic.gradeLevel,
+  ).toBe(11);
+});

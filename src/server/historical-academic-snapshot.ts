@@ -105,6 +105,7 @@ export async function historicalAcademicSnapshot(
           profileVersion: true,
           academicProfile: true,
           mergedIntoId: true,
+          recoveryVoidedAt: true,
         },
         orderBy: { id: "asc" },
       })
@@ -135,7 +136,7 @@ export async function historicalAcademicSnapshot(
   };
   const revision = latest?.revision ?? 0;
   // Bind ownership and source-row changes as well as the correction revision. This also
-  // invalidates a downloaded CSV if someone links, combines, or edits the participant.
+  // invalidates a downloaded CSV if someone links, combines, recovery-voids, or edits the participant.
   const fingerprint = digest({
     recordId,
     original,
@@ -144,7 +145,13 @@ export async function historicalAcademicSnapshot(
     participant,
     term,
     ownerIds,
-    owners,
+    owners: owners.map((owner) => ({
+      ...owner,
+      recoveryVoidedAt:
+        owner.recoveryVoidedAt instanceof Date
+          ? owner.recoveryVoidedAt.toISOString()
+          : (owner.recoveryVoidedAt ?? null),
+    })),
   });
   return {
     recordId,
@@ -157,7 +164,8 @@ export async function historicalAcademicSnapshot(
     revision,
     fingerprint,
     ownershipConflict:
-      ownerIds.length > 1 || owners.some((owner) => !!owner.mergedIntoId),
+      ownerIds.length > 1 ||
+      owners.some((owner) => !!owner.mergedIntoId || !!owner.recoveryVoidedAt),
     owners: owners.map((owner) => ({
       id: owner.id,
       name: owner.name,
@@ -294,6 +302,7 @@ export async function historicalAcademicSnapshotsBatch(
             profileVersion: true,
             academicProfile: true,
             mergedIntoId: true,
+            recoveryVoidedAt: true,
           },
           orderBy: { id: "asc" },
         })
@@ -359,7 +368,13 @@ export async function historicalAcademicSnapshotsBatch(
       participant,
       term,
       ownerIds,
-      owners,
+      owners: owners.map((owner) => ({
+        ...owner,
+        recoveryVoidedAt:
+          owner.recoveryVoidedAt instanceof Date
+            ? owner.recoveryVoidedAt.toISOString()
+            : (owner.recoveryVoidedAt ?? null),
+      })),
     });
     result.set(recordId, {
       recordId,
@@ -372,7 +387,8 @@ export async function historicalAcademicSnapshotsBatch(
       revision,
       fingerprint,
       ownershipConflict:
-        ownerIds.length > 1 || owners.some((owner) => !!owner.mergedIntoId),
+        ownerIds.length > 1 ||
+        owners.some((owner) => !!owner.mergedIntoId || !!owner.recoveryVoidedAt),
       owners: owners.map((owner) => ({
         id: owner.id,
         name: owner.name,
