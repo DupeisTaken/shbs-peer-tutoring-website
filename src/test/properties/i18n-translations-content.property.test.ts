@@ -94,6 +94,7 @@ import {
   type HomeEditorRecord,
 } from "~/server/home/images";
 import { parseNewsPublishedAt } from "~/server/api/routers/home";
+import { overlayPendingStringDrafts } from "~/server/api/routers/localization";
 import { parseLandingEditorView } from "~/lib/landing-editor-view";
 import {
   resolveSignedInLandingLinks,
@@ -3560,6 +3561,104 @@ describe("help center access, capture route, image budget, screenshot copy/annot
           // Prototype pollution must never leak onto Object.prototype
           expect(Object.prototype).not.toHaveProperty("polluted");
           expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("overlayPendingStringDrafts clears blank/base-matching Reset drafts, isolates locales, and handles prototype keys safely (#1033)", () => {
+    const keyArb = fc.constantFrom(
+      "nav.home",
+      "nav.about",
+      "common.save",
+      "toString",
+      "constructor",
+      "__proto__",
+    );
+    const localeArb = fc.constantFrom("en", "zh", "es");
+    const enFlat: Record<string, string> = {
+      "nav.home": "Home",
+      "nav.about": "About",
+      "common.save": "Save",
+    };
+    const zhFlat: Record<string, string> = {
+      "nav.home": "首页",
+      "common.save": "保存",
+    };
+
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(keyArb, fc.string({ minLength: 1, maxLength: 16 })), {
+          maxLength: 6,
+        }),
+        fc.array(
+          fc.oneof(
+            fc.record({
+              payload: fc.record({
+                locale: localeArb,
+                key: keyArb,
+                value: fc.oneof(
+                  fc.constant(""),
+                  fc.constant("   "),
+                  fc.constant("首页"),
+                  fc.constant("About"),
+                  fc.constant("Save"),
+                  fc.string({ minLength: 1, maxLength: 16 }),
+                ),
+              }),
+            }),
+            fc.constant({ payload: { invalid: true } }),
+          ),
+          { maxLength: 12 },
+        ),
+        (initialEntries, drafts) => {
+          const targetLocale = "zh";
+          const actual = new Map<string, string>(initialEntries);
+          const expected = new Map<string, string>(initialEntries);
+
+          overlayPendingStringDrafts(
+            actual,
+            drafts,
+            targetLocale,
+            enFlat,
+            zhFlat,
+          );
+
+          for (const draft of drafts) {
+            const p = draft.payload as Record<string, unknown>;
+            if (
+              typeof p.locale !== "string" ||
+              typeof p.key !== "string" ||
+              typeof p.value !== "string" ||
+              p.locale !== targetLocale
+            ) {
+              continue;
+            }
+            const base =
+              (Object.hasOwn(zhFlat, p.key) ? zhFlat[p.key] : undefined) ??
+              (Object.hasOwn(enFlat, p.key) ? enFlat[p.key] : undefined) ??
+              "";
+            if (!p.value.trim() || p.value === base) {
+              expected.delete(p.key);
+            } else {
+              expected.set(p.key, p.value);
+            }
+          }
+
+          expect(Array.from(actual.entries()).sort()).toEqual(
+            Array.from(expected.entries()).sort(),
+          );
+          // No target-locale Reset draft can ever leave an empty string override behind.
+          for (const [key, value] of actual.entries()) {
+            const touchedByTarget = drafts.some((d) => {
+              const p = d.payload as Record<string, unknown>;
+              return p.locale === targetLocale && p.key === key;
+            });
+            if (touchedByTarget) {
+              expect(value.trim().length).toBeGreaterThan(0);
+            }
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },
