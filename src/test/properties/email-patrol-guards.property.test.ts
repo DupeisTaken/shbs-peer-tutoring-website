@@ -43,6 +43,17 @@ import {
   detailedEmailEvents,
   notificationEmailDetail,
 } from "~/server/email/notification-policy";
+import {
+  MAX_REQUEST_DELIVERY_ATTEMPTS,
+  resolveRequestDeliveryTransition,
+} from "~/server/email/request-notice";
+import {
+  QUEUE_FAILURE_WINDOW_SECONDS,
+  QUEUE_STALE_THRESHOLD_SECONDS,
+  evaluateOperationalStatus,
+  evaluateQueueBacklogReasons,
+  type QueueBacklogSnapshot,
+} from "~/server/observability/queue-backlog";
 import { requestNoticeEmailCopy } from "~/server/email/request-notice-copy";
 import {
   historyInvitationScope,
@@ -2111,5 +2122,183 @@ describe("Cluster 10: Bounded outbox storage retention safety invariants", () =>
       ),
       { numRuns: PROP_RUNS.fast },
     );
+  });
+});
+
+describe("Cluster 11: Windowed queue backlog readiness & request-notice retry transitions (#1090)", () => {
+  it("evaluateOperationalStatus is completely invariant to arbitrary historical counts and isolates slot readiness from queue alerts", () => {
+    const countArb = fc.integer({ min: 0, max: 500 });
+    const ageArb = fc.integer({ min: 0, max: 1200 });
+    const snapshotArb: fc.Arbitrary<Extract<QueueBacklogSnapshot, { available: true }>> =
+      fc.record({
+        available: fc.constant(true as const),
+        fetchedAt: fc.constant(1_700_000_000_000),
+        windowSeconds: fc.constant(QUEUE_FAILURE_WINDOW_SECONDS),
+        emailDelivery: fc.record({
+          pending: countArb,
+          failed: fc.integer({ min: 0, max: 3 }),
+          uncertain: fc.integer({ min: 0, max: 3 }),
+          oldestPendingSeconds: ageArb,
+        }),
+        sessionNotice: fc.record({
+          pending: countArb,
+          failed: fc.integer({ min: 0, max: 3 }),
+          blocked: fc.integer({ min: 0, max: 3 }),
+          oldestPendingSeconds: ageArb,
+        }),
+        studentSignupNotice: fc.record({
+          pending: countArb,
+          failed: fc.integer({ min: 0, max: 3 }),
+          oldestPendingSeconds: ageArb,
+        }),
+        scheduledProgramRefresh: fc.record({
+          due: countArb,
+          blocked: fc.integer({ min: 0, max: 3 }),
+          failed: fc.integer({ min: 0, max: 3 }),
+          oldestDueSeconds: ageArb,
+        }),
+        historical: fc.record({
+          emailDelivery: fc.record({ failed: countArb, uncertain: countArb }),
+          sessionNotice: fc.record({ failed: countArb, blocked: countArb }),
+          studentSignupNotice: fc.record({ failed: countArb }),
+          scheduledProgramRefresh: fc.record({ blocked: countArb, failed: countArb }),
+        }),
+      });
+
+    fc.assert(
+      fc.property(
+        snapshotArb,
+        fc.record({
+          emailDelivery: fc.record({ failed: countArb, uncertain: countArb }),
+          sessionNotice: fc.record({ failed: countArb, blocked: countArb }),
+          studentSignupNotice: fc.record({ failed: countArb }),
+          scheduledProgramRefresh: fc.record({ blocked: countArb, failed: countArb }),
+        }),
+        fc.boolean(),
+        fc.record({
+          configured: fc.boolean(),
+          waiting: fc.integer({ min: 0, max: 5 }),
+          active: fc.integer({ min: 0, max: 20 }),
+          max: fc.constantFrom(0, 10, 20),
+        }),
+        fc.record({
+          started: fc.boolean(),
+          connected: fc.boolean(),
+        }),
+        fc.record({
+          degraded: fc.boolean(),
+          degradedWorkers: fc.array(
+            fc.constantFrom("notifications", "session-planning", "school-hours"),
+            { maxLength: 2 },
+          ),
+        }),
+        (queues, otherHistorical, shuttingDown, dbPool, pgListener, workers) => {
+          const evalA = evaluateOperationalStatus({
+            shuttingDown,
+            dbPool,
+            pgListener,
+            workers,
+            queues,
+          });
+          const evalB = evaluateOperationalStatus({
+            shuttingDown,
+            dbPool,
+            pgListener,
+            workers,
+            queues: { ...queues, historical: otherHistorical },
+          });
+
+          // Historical counts never alter ok, ready, degraded, or reasons.
+          expect(evalA).toEqual(evalB);
+          expect(evalA.reasons).toEqual([
+            ...evalA.readinessReasons,
+            ...evalA.queueReasons,
+          ]);
+          expect(evalA.ready).toBe(
+            !shuttingDown && evalA.readinessReasons.length === 0,
+          );
+          expect(evalA.degraded).toBe(evalA.reasons.length > 0);
+          expect(evalA.ok).toBe(!shuttingDown && !evalA.degraded);
+
+          // Queue backlog reasons alone never flip ready to false.
+          const healthyInfra = evaluateOperationalStatus({
+            shuttingDown: false,
+            dbPool: { configured: true, waiting: 0, active: 1, max: 20 },
+            pgListener: { started: true, connected: true },
+            workers: { degraded: false, degradedWorkers: [] },
+            queues,
+          });
+          expect(healthyInfra.ready).toBe(true);
+          expect(healthyInfra.readinessReasons).toEqual([]);
+          expect(healthyInfra.queueReasons).toEqual(
+            evaluateQueueBacklogReasons(queues, QUEUE_STALE_THRESHOLD_SECONDS),
+          );
+
+          // Unavailable queues always fail closed on readiness.
+          const unavailable = evaluateOperationalStatus({
+            shuttingDown: false,
+            dbPool: { configured: true, waiting: 0, active: 1, max: 20 },
+            pgListener: { started: true, connected: true },
+            workers: { degraded: false, degradedWorkers: [] },
+            queues: { available: false, fetchedAt: 0 },
+          });
+          expect(unavailable.ready).toBe(false);
+          expect(unavailable.readinessReasons).toContain("queues_unavailable");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveRequestDeliveryTransition keeps StudentSignupNotice PENDING while retries remain and transitions to FAILED only on terminal exhaustion", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 1, max: 12 }),
+        fc.integer({ min: 1, max: 8 }),
+        (sent, isCurrent, attempts, maxAttempts) => {
+          const res = resolveRequestDeliveryTransition({
+            sent,
+            isCurrent,
+            attempts,
+            maxAttempts,
+          });
+          expect(res.signupNoticeState).toBe(res.deliveryStatus);
+          if (sent) {
+            expect(res.deliveryStatus).toBe("SENT");
+            expect(res.terminal).toBe(true);
+          } else if (!isCurrent) {
+            expect(res.deliveryStatus).toBe("SUPERSEDED");
+            expect(res.terminal).toBe(true);
+          } else if (attempts >= maxAttempts) {
+            expect(res.deliveryStatus).toBe("FAILED");
+            expect(res.terminal).toBe(true);
+          } else {
+            expect(res.deliveryStatus).toBe("PENDING");
+            expect(res.terminal).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Multi-attempt sequence using default MAX_REQUEST_DELIVERY_ATTEMPTS (5).
+    for (let attempt = 1; attempt < MAX_REQUEST_DELIVERY_ATTEMPTS; attempt++) {
+      const transient = resolveRequestDeliveryTransition({
+        sent: false,
+        isCurrent: true,
+        attempts: attempt,
+      });
+      expect(transient.signupNoticeState).toBe("PENDING");
+      expect(transient.terminal).toBe(false);
+    }
+    const exhausted = resolveRequestDeliveryTransition({
+      sent: false,
+      isCurrent: true,
+      attempts: MAX_REQUEST_DELIVERY_ATTEMPTS,
+    });
+    expect(exhausted.signupNoticeState).toBe("FAILED");
+    expect(exhausted.terminal).toBe(true);
   });
 });

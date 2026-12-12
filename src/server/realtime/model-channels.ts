@@ -110,6 +110,13 @@ const I18N_MODEL_TAGS: Record<string, string> = {
   language: "language",
   programSettings: "timezone",
   programFeature: "features",
+  homeContent: "home",
+  newsPost: "home",
+  newsTranslation: "home",
+  landingSection: "home",
+  landingSectionTranslation: "home",
+  customPage: "home",
+  pageLayout: "home",
 };
 
 const AUTH_REVOKE_MODELS = new Set([

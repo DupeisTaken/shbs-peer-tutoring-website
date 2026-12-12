@@ -569,7 +569,8 @@ it("failed mail leaves flag durable and send-only retry does not duplicate decis
   send.mockRejectedValueOnce(new Error("Synthetic delivery outage"));
   await flag();
   const notice = await db.studentSignupNotice.findFirstOrThrow();
-  expect(notice.state).toBe("FAILED");
+  expect(notice.state).toBe("PENDING");
+  expect(notice.attempts).toBe(1);
   expect(
     (
       await db.emailDelivery.findFirstOrThrow({

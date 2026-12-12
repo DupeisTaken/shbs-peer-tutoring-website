@@ -108,7 +108,7 @@ esac
     }
     return file;
   }
-  function run(args, scenario = "normal") {
+  function run(args, scenario = "normal", extraEnv = {}) {
     const quoted = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ");
     const result = spawnSync(
       bash,
@@ -118,10 +118,19 @@ esac
         encoding: "utf8",
         timeout: 15_000,
         env: {
-          ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("BASH_FUNC_"))),
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(
+              ([name]) =>
+                !name.startsWith("BASH_FUNC_") &&
+                !name.startsWith("POSTGRES_") &&
+                !name.startsWith("BACKUP_") &&
+                !name.startsWith("RESTORE_"),
+            ),
+          ),
           BASH_ENV: "",
           ENV: "",
           SCENARIO: scenario,
+          ...extraEnv,
         },
       },
     );
@@ -195,4 +204,24 @@ test("always drops the disposable database when restore or schema integrity fail
       `${scenario}: expected cleanup dropdb`,
     );
   }
+});
+
+test("preserves caller-supplied POSTGRES_USER and BACKUP_MIN_FREE_MIB overrides over .env", (t) => {
+  const f = fixture(t);
+  const archive = f.makeArchive();
+  // Caller overrides POSTGRES_USER and lowers BACKUP_MIN_FREE_MIB below low-disk threshold (100000 KiB = 97 MiB).
+  const result = f.run([archive, "shbs_restore_test_override"], "low-disk", {
+    POSTGRES_USER: "override_user",
+    BACKUP_MIN_FREE_MIB: "64",
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const calls = f.dockerCalls();
+  assert.ok(
+    calls.some((line) =>
+      line.includes("createdb -U override_user -E UTF8 -T template0 shbs_restore_test_override"),
+    ),
+  );
+  assert.ok(
+    calls.at(-1)?.includes("dropdb --if-exists --force -U override_user shbs_restore_test_override"),
+  );
 });

@@ -302,12 +302,14 @@ export async function register() {
         { invalidateLanguagesCache },
         { invalidateProgramTimeZoneCache },
         { invalidateFeaturesCache },
+        { invalidateHomeCache },
       ] = await Promise.all([
         import("./server/realtime/notify-bus"),
         import("./server/i18n/message-overrides-cache"),
         import("./server/i18n/languages"),
         import("./server/program/time-zone"),
         import("./server/program/features"),
+        import("./server/home/cache"),
       ]);
       const busState = globalThis as typeof globalThis & {
         shbsRealtimeWired?: boolean;
@@ -344,12 +346,16 @@ export async function register() {
           if (tag === "features" || tag === "*") {
             invalidateFeaturesCache();
           }
+          if (tag === "home" || tag === "*") {
+            invalidateHomeCache();
+          }
         });
         subscribePgReconnect(() => {
           invalidateMessageOverridesCache();
           invalidateLanguagesCache();
           invalidateProgramTimeZoneCache();
           invalidateFeaturesCache();
+          invalidateHomeCache();
           wakeSessionPlanning?.({ immediate: true });
           wakeNotification?.({ immediate: true });
           wakeStudentDeadline?.({ immediate: true });

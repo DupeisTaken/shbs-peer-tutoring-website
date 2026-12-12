@@ -11,7 +11,7 @@ umask 077
 
 # Safely load selected keys from .env without shell execution.
 parse_env_file() {
-  local file="$1" line key raw value
+  local file="$1" line key raw value loaded_keys=" "
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
@@ -31,9 +31,12 @@ parse_env_file() {
       else
         value="$raw"
       fi
-      if [[ -z "${!key+x}" ]]; then
+      if [[ -z "${!key+x}" || "$loaded_keys" == *" ${key} "* ]]; then
         printf -v "$key" '%s' "$value"
         export "$key"
+        if [[ "$loaded_keys" != *" ${key} "* ]]; then
+          loaded_keys="${loaded_keys}${key} "
+        fi
       fi
     fi
   done < "$file"
@@ -174,6 +177,9 @@ else
     add_alert "app_invalid_status_payload"
   else
     # Match real src/app/api/internal/status/route.ts JSON schema fields.
+    if [[ "$FLAT_BODY" =~ \"ready\"[[:space:]]*:[[:space:]]*false ]]; then
+      add_alert "app_not_ready"
+    fi
     if [[ "$FLAT_BODY" =~ \"degraded\"[[:space:]]*:[[:space:]]*true ]] || [[ "$FLAT_BODY" =~ \"ok\"[[:space:]]*:[[:space:]]*false ]]; then
       add_alert "app_degraded"
     fi

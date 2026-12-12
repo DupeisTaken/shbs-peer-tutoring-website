@@ -438,3 +438,76 @@ test("probes active blue/green Compose service from .caddy-state/upstream.caddy 
   assert.ok(calls[0].includes("docker-compose.bluegreen.yml"));
   assert.ok(calls[0].includes("exec -T app-green"));
 });
+
+test("separates historical-only backlog (OK), recent queue backlog (degraded but ready), and readiness failure (app_not_ready)", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+
+  // Historical-only terminal rows -> ok: true, ready: true, degraded: false -> exit 0.
+  const historicalOnly = makeHealthyStatusPayload({
+    ok: true,
+    ready: true,
+    degraded: false,
+    reasons: [],
+    readinessReasons: [],
+    queueReasons: [],
+    queues: {
+      available: true,
+      windowSeconds: 86400,
+      fetchedAt: 1793700000000,
+      emailDelivery: { pending: 0, failed: 0, uncertain: 0, oldestPendingSeconds: 0 },
+      sessionNotice: { pending: 0, failed: 0, blocked: 0, oldestPendingSeconds: 0 },
+      studentSignupNotice: { pending: 0, failed: 0, oldestPendingSeconds: 0 },
+      scheduledProgramRefresh: { due: 0, blocked: 0, failed: 0, oldestDueSeconds: 0 },
+      historical: {
+        emailDelivery: { failed: 12, uncertain: 2 },
+        sessionNotice: { failed: 3, blocked: 1 },
+        studentSignupNotice: { failed: 5 },
+        scheduledProgramRefresh: { blocked: 1, failed: 2 },
+      },
+    },
+  });
+  const okRes = f.run({ STUB_STATUS_BODY: JSON.stringify(historicalOnly) });
+  assert.equal(okRes.status, 0, okRes.stderr);
+  assert.deepEqual(f.webhooks(), []);
+
+  // Recent queue backlog -> ready: true, degraded: true -> alerts app_degraded + queue_backlog without app_not_ready.
+  const queueAlert = makeHealthyStatusPayload({
+    ok: false,
+    ready: true,
+    degraded: true,
+    reasons: ["queue_backlog:email_delivery"],
+    readinessReasons: [],
+    queueReasons: ["queue_backlog:email_delivery"],
+  });
+  const degradedRes = f.run({
+    STUB_NOW: "1793700100",
+    STUB_STATUS_BODY: JSON.stringify(queueAlert),
+  });
+  assert.notEqual(degradedRes.status, 0);
+  const hook1 = f.webhooks().at(-1);
+  assert.ok(hook1.alerts.includes("app_degraded"));
+  assert.ok(hook1.alerts.includes("queue_backlog"));
+  assert.equal(hook1.alerts.includes("app_not_ready"), false);
+
+  // Readiness failure -> ready: false -> alerts app_not_ready.
+  const notReady = makeHealthyStatusPayload({
+    ok: false,
+    ready: false,
+    degraded: true,
+    reasons: ["db_pool_waiting"],
+    readinessReasons: ["db_pool_waiting"],
+    queueReasons: [],
+  });
+  const notReadyRes = f.run({
+    STUB_NOW: "1793700200",
+    STUB_STATUS_BODY: JSON.stringify(notReady),
+  });
+  assert.notEqual(notReadyRes.status, 0);
+  const hook2 = f.webhooks().at(-1);
+  assert.ok(hook2.alerts.includes("app_not_ready"));
+  assert.ok(hook2.alerts.includes("app_degraded"));
+});

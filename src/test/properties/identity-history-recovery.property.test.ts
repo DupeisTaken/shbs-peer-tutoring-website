@@ -42,6 +42,17 @@ import {
   type LegacySignupDeclineSnapshot,
 } from "~/lib/legacy-signup-decline";
 import {
+  LIVE_HEAD_WHERE,
+  resolveBootstrapAdminRole,
+  type ExistingBootstrapUser,
+} from "../../../scripts/create-admin";
+import {
+  buildGraduatedWithoutDepartureQuery,
+  runBackfillSchoolDepartures,
+  shouldSkipBackfillAccount,
+  type BackfillAccount,
+} from "../../../scripts/backfill-school-departures";
+import {
   localizedLegacySignupDeclineError,
   PUBLISHED_SESSION_DECLINE_MESSAGE,
 } from "~/lib/legacy-signup-decline-error";
@@ -3355,6 +3366,157 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
               }),
             "CUTOVER_REQUIRES_ISOLATED_TEST_DATABASE",
           );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("create-admin bootstrap role resolution rejects retired/voided/suspended targets and only skips HEAD when a live HEAD exists (#1075)", () => {
+    const existingArb: fc.Arbitrary<ExistingBootstrapUser | null> = fc.option(
+      fc.record({
+        role: fc.constantFrom(
+          "HEAD",
+          "ADMIN",
+          "COORDINATOR",
+          "TUTOR",
+          "CREW",
+          "STUDENT",
+          "VIEWER",
+        ),
+        mergedIntoId: fc.option(safeIdArb(2, 10), { nil: null }),
+        recoveryVoidedAt: fc.option(
+          fc.constant(new Date("2026-01-01T00:00:00Z")),
+          { nil: null },
+        ),
+        suspendedAt: fc.option(
+          fc.constant(new Date("2026-02-01T00:00:00Z")),
+          { nil: null },
+        ),
+      }),
+      { nil: null },
+    );
+
+    expect(LIVE_HEAD_WHERE).toEqual({
+      role: "HEAD",
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    });
+
+    fc.assert(
+      fc.property(
+        existingArb,
+        fc.integer({ min: 0, max: 5 }),
+        (existing, liveHeadCount) => {
+          const unusable =
+            existing !== null &&
+            (existing.mergedIntoId !== null ||
+              existing.recoveryVoidedAt !== null ||
+              existing.suspendedAt !== null);
+          if (unusable) {
+            expect(() =>
+              resolveBootstrapAdminRole(existing, liveHeadCount),
+            ).toThrow();
+            return;
+          }
+          const role = resolveBootstrapAdminRole(existing, liveHeadCount);
+          const expected =
+            existing?.role === "HEAD" || liveHeadCount === 0 ? "HEAD" : "ADMIN";
+          expect(role).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("backfill-school-departures keyset pagination visits every eligible live row exactly once under mid-run mutations (#1151)", async () => {
+    const rowArb = fc.record({
+      id: safeIdArb(2, 12),
+      studentId: fc.option(safeIdArb(2, 8), { nil: null }),
+      suspendedAt: fc.option(fc.constant(new Date("2026-01-01T00:00:00Z")), {
+        nil: null,
+      }),
+      mergedIntoId: fc.option(safeIdArb(2, 8), { nil: null }),
+      recoveryVoidedAt: fc.option(
+        fc.constant(new Date("2026-02-01T00:00:00Z")),
+        { nil: null },
+      ),
+      tutorAccessRevoked: fc.boolean(),
+      role: fc.constantFrom("TUTOR", "COORDINATOR", "ADMIN", "VIEWER"),
+      activeStudents: fc.integer({ min: 0, max: 2 }),
+    });
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(rowArb, {
+          minLength: 0,
+          maxLength: 35,
+          selector: (r) => r.id,
+        }),
+        fc.integer({ min: 1, max: 7 }),
+        async (rawRows, pageSize) => {
+          type StatefulRow = BackfillAccount & {
+            activeStudents: number;
+            hasDeparture: boolean;
+          };
+          const rows: StatefulRow[] = rawRows.map((r) => ({
+            ...r,
+            hasDeparture: false,
+          }));
+          const activeById = new Map(rows.map((r) => [r.id, r.activeStudents]));
+          const exactEligible = rows
+            .filter(
+              (r) =>
+                r.mergedIntoId === null &&
+                r.recoveryVoidedAt === null &&
+                !shouldSkipBackfillAccount(r, activeById.get(r.id) ?? 0),
+            )
+            .map((r) => r.id)
+            .sort();
+
+          const applied: string[] = [];
+          const summary = await runBackfillSchoolDepartures(
+            {
+              findGraduatedWithoutDeparture: async (cursor) => {
+                const query = buildGraduatedWithoutDepartureQuery(cursor);
+                expect("cursor" in query).toBe(false);
+                expect("skip" in query).toBe(false);
+                const gt =
+                  "id" in query.where &&
+                  query.where.id &&
+                  "gt" in query.where.id
+                    ? query.where.id.gt
+                    : undefined;
+                return rows
+                  .filter(
+                    (r) =>
+                      !r.hasDeparture &&
+                      r.mergedIntoId === null &&
+                      r.recoveryVoidedAt === null &&
+                      (gt === undefined || r.id > gt),
+                  )
+                  .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+                  .slice(0, pageSize);
+              },
+              findOwnedStudentIds: async (userId) => [userId],
+              countActiveStudents: async ({ ownedIds }) =>
+                activeById.get(ownedIds[0] ?? "") ?? 0,
+              applyDeparture: async (input) => {
+                const target = rows.find((r) => r.id === input.userId)!;
+                expect(target.mergedIntoId).toBeNull();
+                expect(target.recoveryVoidedAt).toBeNull();
+                expect(target.hasDeparture).toBe(false);
+                target.hasDeparture = true;
+                applied.push(input.userId);
+              },
+              log: () => undefined,
+            },
+            { apply: true },
+          );
+
+          expect([...applied].sort()).toEqual(exactEligible);
+          expect(summary.confirmed).toBe(exactEligible.length);
+          expect(summary.eligible).toBe(exactEligible.length);
         },
       ),
       { numRuns: PROP_RUNS.fast },

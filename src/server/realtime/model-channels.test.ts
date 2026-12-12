@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { notificationsForModelMutation } from "./model-channels";
+import {
+  isNotifyTrackedModel,
+  notificationsForModelMutation,
+} from "./model-channels";
 
 describe("notificationsForModelMutation auth-revoke filtering", () => {
   it("never emits shbs_auth_revoke on user create/createMany/createManyAndReturn", () => {
@@ -109,5 +112,36 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
     expect(
       notificationsForModelMutation("historyRowOwnership", "deleteMany", [{}]),
     ).toEqual([{ channel: "shbs_auth_revoke", payload: "*" }]);
+  });
+
+  it("tracks all 7 home CMS models and emits shbs_i18n:home on writes only", () => {
+    const homeModels = [
+      "homeContent",
+      "newsPost",
+      "newsTranslation",
+      "landingSection",
+      "landingSectionTranslation",
+      "customPage",
+      "pageLayout",
+    ] as const;
+    for (const model of homeModels) {
+      expect(isNotifyTrackedModel(model)).toBe(true);
+      for (const writeMethod of [
+        "create",
+        "update",
+        "upsert",
+        "delete",
+        "deleteMany",
+      ]) {
+        expect(notificationsForModelMutation(model, writeMethod, [{}])).toEqual([
+          { channel: "shbs_i18n", payload: "home" },
+        ]);
+      }
+      for (const readMethod of ["findMany", "findUnique", "count"]) {
+        expect(notificationsForModelMutation(model, readMethod, [{}])).toEqual(
+          [],
+        );
+      }
+    }
   });
 });

@@ -305,7 +305,8 @@ export async function deliverSignupNotice(db: DomainDb, noticeId: string) {
   } catch {
     await db.studentSignupNotice.updateMany({
       where: { id: notice.id, attempts: notice.attempts },
-      data: { state: "FAILED" },
+      // Keep StudentSignupNotice PENDING while retries remain (< 6); mark FAILED only on terminal exhaustion.
+      data: { state: notice.attempts >= 6 ? "FAILED" : "PENDING" },
     });
     return false;
   }
@@ -487,7 +488,18 @@ export async function retrySignupNotices(db: DomainDb, surveyId: string) {
     });
     // Refused admission must preserve a currently captured URL. Rotate only
     // after this transaction owns a corresponding queued transport attempt.
-    if (updated.count) await admitCapability();
+    if (updated.count) {
+      await admitCapability();
+      await tx.studentSignupNotice.updateMany({
+        where: {
+          surveyId: row.id,
+          invalidityVersion: row.invalidityVersion,
+          kind: "INVALID_FLAGGED",
+          state: { not: "SENT" },
+        },
+        data: { state: "PENDING", attempts: 0, sentAt: null },
+      });
+    }
     return { queued: updated.count === 1, emailSent: false };
   });
   if (result.queued) {

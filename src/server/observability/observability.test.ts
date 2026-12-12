@@ -40,9 +40,12 @@ import {
   WORKER_NAMES,
 } from "./worker-monitor";
 import {
+  evaluateOperationalStatus,
+  evaluateQueueBacklogReasons,
   getQueueBacklogSnapshot,
   QUEUE_BACKLOG_CACHE_TTL_MS,
   QUEUE_BACKLOG_TIMEOUT_MS,
+  QUEUE_FAILURE_WINDOW_SECONDS,
   resetQueueBacklogCacheForTest,
 } from "./queue-backlog";
 
@@ -503,5 +506,105 @@ describe("observability queue backlog collector", () => {
 
     rejectLate(new Error("late failure"));
     await Promise.resolve();
+  });
+
+  it("separates windowed recent failures from historical terminal rows and decouples slot readiness from business-queue alerts", async () => {
+    const queryRaw = vi.fn().mockResolvedValueOnce([
+      {
+        emailPending: 0,
+        emailFailed: 0,
+        emailUncertain: 0,
+        emailHistoricalFailed: 19,
+        emailHistoricalUncertain: 3,
+        emailOldestPendingSeconds: 0,
+        sessionNoticePending: 0,
+        sessionNoticeFailed: 0,
+        sessionNoticeBlocked: 0,
+        sessionNoticeHistoricalFailed: 4,
+        sessionNoticeHistoricalBlocked: 2,
+        sessionNoticeOldestPendingSeconds: 0,
+        signupNoticePending: 0,
+        signupNoticeFailed: 0,
+        signupNoticeHistoricalFailed: 7,
+        signupNoticeOldestPendingSeconds: 0,
+        refreshDue: 1,
+        refreshBlocked: 0,
+        refreshFailed: 0,
+        refreshHistoricalBlocked: 1,
+        refreshHistoricalFailed: 2,
+        refreshOldestDueSeconds: 12,
+      },
+    ]);
+
+    const snapshot = await getQueueBacklogSnapshot({ $queryRaw: queryRaw });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const firstCall = queryRaw.mock.calls[0] as unknown[] | undefined;
+    expect(firstCall?.[1]).toBe(QUEUE_FAILURE_WINDOW_SECONDS);
+    expect(snapshot.available).toBe(true);
+    if (!snapshot.available) return;
+
+    expect(snapshot.windowSeconds).toBe(QUEUE_FAILURE_WINDOW_SECONDS);
+    expect(snapshot.historical).toEqual({
+      emailDelivery: { failed: 19, uncertain: 3 },
+      sessionNotice: { failed: 4, blocked: 2 },
+      studentSignupNotice: { failed: 7 },
+      scheduledProgramRefresh: { blocked: 1, failed: 2 },
+    });
+
+    // Historical-only failures + fresh due refresh (12s <= 300s) must NOT degrade status.
+    expect(evaluateQueueBacklogReasons(snapshot)).toEqual([]);
+    const healthyEval = evaluateOperationalStatus({
+      shuttingDown: false,
+      dbPool: { configured: true, waiting: 0, active: 2, max: 20 },
+      pgListener: { started: true, connected: true },
+      workers: { degraded: false, degradedWorkers: [] },
+      queues: snapshot,
+    });
+    expect(healthyEval).toEqual({
+      ok: true,
+      ready: true,
+      degraded: false,
+      reasons: [],
+      readinessReasons: [],
+      queueReasons: [],
+    });
+
+    // A recent failure degrades status (ok: false, degraded: true) while keeping slot ready: true.
+    const recentFailureEval = evaluateOperationalStatus({
+      shuttingDown: false,
+      dbPool: { configured: true, waiting: 0, active: 2, max: 20 },
+      pgListener: { started: true, connected: true },
+      workers: { degraded: false, degradedWorkers: [] },
+      queues: {
+        ...snapshot,
+        emailDelivery: { ...snapshot.emailDelivery, failed: 1 },
+      },
+    });
+    expect(recentFailureEval.ok).toBe(false);
+    expect(recentFailureEval.ready).toBe(true);
+    expect(recentFailureEval.degraded).toBe(true);
+    expect(recentFailureEval.readinessReasons).toEqual([]);
+    expect(recentFailureEval.queueReasons).toEqual([
+      "queue_backlog:email_delivery",
+    ]);
+
+    // Process/DB/worker fault sets ready: false.
+    const notReadyEval = evaluateOperationalStatus({
+      shuttingDown: false,
+      dbPool: { configured: true, waiting: 2, active: 20, max: 20 },
+      pgListener: { started: true, connected: false },
+      workers: { degraded: true, degradedWorkers: ["notifications"] },
+      queues: { available: false, fetchedAt: Date.now() },
+    });
+    expect(notReadyEval.ok).toBe(false);
+    expect(notReadyEval.ready).toBe(false);
+    expect(notReadyEval.degraded).toBe(true);
+    expect(notReadyEval.readinessReasons).toEqual([
+      "db_pool_waiting",
+      "db_pool_saturated",
+      "pg_listener_disconnected",
+      "worker_degraded:notifications",
+      "queues_unavailable",
+    ]);
   });
 });

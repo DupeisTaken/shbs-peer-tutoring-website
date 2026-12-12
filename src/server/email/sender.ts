@@ -10,7 +10,7 @@
  * Direct Mail"). Node runtime only.
  */
 import nodemailer from "nodemailer";
-import { Socket } from "node:net";
+import { connect, type Socket } from "node:net";
 
 import { env } from "~/env";
 import { APP_TITLE } from "~/lib/branding";
@@ -90,6 +90,228 @@ export function isEmailDeliveryAvailable(category: EmailCategory): boolean {
   return env.NODE_ENV !== "production" || isEmailConfigured(category);
 }
 
+type SmtpGetSocketOptions = {
+  host?: string;
+  port?: number | string;
+  secure?: boolean;
+  connectionTimeout?: number;
+  localAddress?: string;
+};
+
+type SmtpGetSocketResult = {
+  connection: Socket;
+  secured: boolean;
+};
+
+type SmtpGetSocket = (
+  options: SmtpGetSocketOptions,
+  callback: (err: Error | null, socketOptions?: SmtpGetSocketResult) => void,
+) => void;
+
+export interface BoundedSocketController {
+  readonly getSocket: SmtpGetSocket;
+  readonly aborted: boolean;
+  readonly activeSocketCount: number;
+  abort(reason?: string): void;
+}
+
+const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+
+function createAbortError(message: string): Error & { code: string } {
+  return Object.assign(new Error(message), { code: "EABORT" });
+}
+
+function createConnectTimeoutError(): Error & {
+  code: string;
+  command: string;
+} {
+  return Object.assign(new Error("Connection timeout"), {
+    code: "ETIMEDOUT",
+    command: "CONN",
+  });
+}
+
+function destroySocketSafely(socket: Socket): void {
+  if (socket.destroyed) return;
+  if (socket.listenerCount("error") === 0) {
+    socket.on("error", () => undefined);
+  }
+  socket.destroy();
+}
+
+/**
+ * Tracks live TCP sockets dialed for a bounded SMTP operation via Nodemailer's
+ * `getSocket` hook so overall deadlines abort active plain, STARTTLS, or
+ * implicit-TLS connections without passing an unconnected `options.socket`.
+ */
+export function createBoundedSocketController(): BoundedSocketController {
+  let aborted = false;
+  let abortReason = "SMTP operation aborted";
+  const sockets = new Set<Socket>();
+  const pendingCancels = new Set<(reason: string) => void>();
+
+  const getSocket: SmtpGetSocket = (opts, callback) => {
+    if (aborted) {
+      callback(createAbortError(abortReason));
+      return;
+    }
+
+    const host = opts.host ?? "localhost";
+    const parsedPort =
+      typeof opts.port === "number"
+        ? opts.port
+        : typeof opts.port === "string" && opts.port.trim() !== ""
+          ? Number(opts.port)
+          : Number.NaN;
+    const port =
+      Number.isInteger(parsedPort) && parsedPort > 0
+        ? parsedPort
+        : opts.secure
+          ? 465
+          : 587;
+    const connectTimeoutMs =
+      opts.connectionTimeout ?? DEFAULT_CONNECT_TIMEOUT_MS;
+
+    let socket: Socket;
+    try {
+      socket = connect({
+        host,
+        port,
+        localAddress: opts.localAddress,
+        autoSelectFamily: true,
+      });
+    } catch (err) {
+      callback(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+
+    sockets.add(socket);
+    socket.once("close", () => {
+      sockets.delete(socket);
+    });
+
+    let settled = false;
+    let connectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanupDialListeners = () => {
+      if (connectTimer !== undefined) {
+        clearTimeout(connectTimer);
+        connectTimer = undefined;
+      }
+      pendingCancels.delete(cancelDial);
+      socket.removeListener("connect", onConnect);
+      socket.removeListener("error", onError);
+      socket.removeListener("close", onDialClose);
+    };
+
+    const settle = (err: Error | null, result?: SmtpGetSocketResult) => {
+      if (settled) return;
+      settled = true;
+      cleanupDialListeners();
+      if (err) {
+        socket.on("error", () => undefined);
+        destroySocketSafely(socket);
+        sockets.delete(socket);
+        callback(err);
+        return;
+      }
+      callback(null, result);
+    };
+
+    const cancelDial = (reason: string) => {
+      settle(createAbortError(reason));
+    };
+
+    const onConnect = () => {
+      if (aborted) {
+        settle(createAbortError(abortReason));
+        return;
+      }
+      // Keep socket tracked until closed so deadline aborts tear down active
+      // plain, STARTTLS, or implicit-TLS sessions handed off to SMTPConnection.
+      settle(null, { connection: socket, secured: false });
+    };
+
+    const onError = (err: Error) => {
+      settle(err);
+    };
+
+    const onDialClose = () => {
+      settle(
+        Object.assign(new Error("Socket closed before connect"), {
+          code: "ESOCKET",
+          command: "CONN",
+        }),
+      );
+    };
+
+    pendingCancels.add(cancelDial);
+    socket.once("connect", onConnect);
+    socket.once("error", onError);
+    socket.once("close", onDialClose);
+
+    if (connectTimeoutMs > 0 && Number.isFinite(connectTimeoutMs)) {
+      connectTimer = setTimeout(() => {
+        settle(createConnectTimeoutError());
+      }, connectTimeoutMs);
+      connectTimer.unref?.();
+    }
+  };
+
+  return {
+    getSocket,
+    get aborted() {
+      return aborted;
+    },
+    get activeSocketCount() {
+      return sockets.size;
+    },
+    abort(reason = "SMTP operation aborted") {
+      if (!aborted) {
+        aborted = true;
+        abortReason = reason;
+      }
+      try {
+        for (const cancel of Array.from(pendingCancels)) {
+          cancel(abortReason);
+        }
+      } finally {
+        pendingCancels.clear();
+        for (const socket of Array.from(sockets)) {
+          destroySocketSafely(socket);
+          sockets.delete(socket);
+        }
+      }
+    },
+  };
+}
+
+export interface SmtpTestOverrides {
+  ignoreTLS?: boolean;
+  secure?: boolean;
+  connectionTimeoutMs?: number;
+  greetingTimeoutMs?: number;
+  socketTimeoutMs?: number;
+  dnsTimeoutMs?: number;
+  signupDeadlineMs?: number;
+  pooledDeadlineMs?: number;
+  verifyDeadlineMs?: number;
+}
+
+let smtpTestOverrides: SmtpTestOverrides | undefined;
+
+/** Vitest-only hook for loopback TCP integration tests; ignored outside Vitest. */
+export function setSmtpTestOverridesForTests(
+  overrides: SmtpTestOverrides | undefined,
+): void {
+  if (!process.env.VITEST) {
+    throw new Error(
+      "setSmtpTestOverridesForTests is only available under Vitest",
+    );
+  }
+  smtpTestOverrides = overrides;
+}
+
 // Separate pools prevent authentication reuse across identities. Legacy categories share one.
 const globalForEmail = globalThis as unknown as {
   mailTransports?: Map<
@@ -101,16 +323,20 @@ const globalForEmail = globalThis as unknown as {
 function createTransport(
   account: SenderAccount,
   pool: boolean,
-  socket?: Socket,
+  getSocket?: SmtpGetSocket,
 ) {
+  const overrides = process.env.VITEST ? smtpTestOverrides : undefined;
+  const secure = overrides?.secure ?? env.SMTP_PORT === 465;
+  const ignoreTLS = overrides?.ignoreTLS ?? false;
   const options = {
-    socket,
     host: env.SMTP_HOST,
     port: env.SMTP_PORT,
     // Aliyun: 465 = implicit TLS (SSL), 587/25/80 = STARTTLS. The login user is the sender address.
-    secure: env.SMTP_PORT === 465,
+    secure,
     // On a STARTTLS port, refuse to fall back to plaintext if the upgrade isn't offered.
-    requireTLS: env.SMTP_PORT !== 465,
+    requireTLS: ignoreTLS ? false : !secure,
+    ...(ignoreTLS ? { ignoreTLS: true } : {}),
+    ...(getSocket ? { getSocket } : {}),
     auth: {
       user: account.user,
       pass: account.password,
@@ -119,10 +345,10 @@ function createTransport(
     maxConnections: 3,
     maxMessages: 50,
     // Never let a stuck SMTP dialog or DNS lookup hang the request or worker.
-    connectionTimeout: 10_000,
-    greetingTimeout: 10_000,
-    socketTimeout: 20_000,
-    dnsTimeout: 10_000,
+    connectionTimeout: overrides?.connectionTimeoutMs ?? 10_000,
+    greetingTimeout: overrides?.greetingTimeoutMs ?? 10_000,
+    socketTimeout: overrides?.socketTimeoutMs ?? 20_000,
+    dnsTimeout: overrides?.dnsTimeoutMs ?? 10_000,
   };
   return pool
     ? nodemailer.createTransport({ ...options, pool: true })
@@ -157,14 +383,17 @@ function transporter(account: SenderAccount) {
 }
 
 async function sendSmtp(message: EmailMessage, account: SenderAccount) {
-  // Hold the underlying socket: SMTPTransport.close() alone does not abort active delivery.
-  const socket = message.signup ? new Socket() : undefined;
+  const overrides = process.env.VITEST ? smtpTestOverrides : undefined;
+  // Track the real dialed socket via getSocket: SMTPTransport.close() alone does not abort active delivery.
+  const socketController = message.signup
+    ? createBoundedSocketController()
+    : undefined;
   let transport: ReturnType<typeof createTransport> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const startedAt = performance.now();
   try {
     transport = message.signup
-      ? createTransport(account, false, socket)
+      ? createTransport(account, false, socketController?.getSocket)
       : transporter(account);
     const delivery = transport.sendMail({
       from: {
@@ -186,12 +415,14 @@ async function sendSmtp(message: EmailMessage, account: SenderAccount) {
         }),
     });
     void delivery.catch(() => undefined);
-    const timeoutMs = message.signup ? 30_000 : 35_000;
+    const timeoutMs = message.signup
+      ? (overrides?.signupDeadlineMs ?? 30_000)
+      : (overrides?.pooledDeadlineMs ?? 35_000);
     const result = await Promise.race([
       delivery,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          socket?.destroy();
+          socketController?.abort("Signup SMTP deadline");
           if (message.signup) transport?.close();
           reject(
             new Error(
@@ -227,7 +458,7 @@ async function sendSmtp(message: EmailMessage, account: SenderAccount) {
   } finally {
     clearTimeout(timer);
     if (message.signup) {
-      socket?.destroy();
+      socketController?.abort();
       transport?.close();
     }
   }
@@ -243,19 +474,22 @@ export async function verifyEmailTransport(
 ): Promise<boolean> {
   const account = senderAccount(category);
   if (!account) return false;
-  // Diagnostics own a separate socket: cancelling them must never interrupt delivery pools.
-  const socket = new Socket();
+  const overrides = process.env.VITEST ? smtpTestOverrides : undefined;
+  // Diagnostics own a separate socket controller: cancelling them must never interrupt delivery pools.
+  const socketController = createBoundedSocketController();
   let transport: ReturnType<typeof createTransport> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    transport = createTransport(account, false, socket);
+    transport = createTransport(account, false, socketController.getSocket);
+    const verification = transport.verify();
+    void verification.catch(() => undefined);
     await Promise.race([
-      transport.verify(),
+      verification,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          socket.destroy();
+          socketController.abort("SMTP diagnostic deadline");
           reject(new Error("SMTP diagnostic deadline"));
-        }, 15_000);
+        }, overrides?.verifyDeadlineMs ?? 15_000);
         timer.unref?.();
       }),
     ]);
@@ -268,7 +502,7 @@ export async function verifyEmailTransport(
     return false;
   } finally {
     clearTimeout(timer);
-    socket.destroy();
+    socketController.abort();
     transport?.close();
   }
 }

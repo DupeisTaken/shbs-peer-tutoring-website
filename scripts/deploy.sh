@@ -21,7 +21,7 @@ EOF
 
 # Safely load selected non-secret keys from .env without executing shell code.
 parse_env_file() {
-  local file="$1" line key raw value
+  local file="$1" line key raw value loaded_keys=" "
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
@@ -41,10 +41,14 @@ parse_env_file() {
       else
         value="$raw"
       fi
-      # Preserve explicit environment overrides passed by the caller.
-      if [[ -z "${!key+x}" ]]; then
+      # Preserve explicit environment overrides passed by the caller while
+      # retaining last-line-wins within .env.
+      if [[ -z "${!key+x}" || "$loaded_keys" == *" ${key} "* ]]; then
         printf -v "$key" '%s' "$value"
         export "$key"
+        if [[ "$loaded_keys" != *" ${key} "* ]]; then
+          loaded_keys="${loaded_keys}${key} "
+        fi
       fi
     fi
   done < "$file"
@@ -136,6 +140,9 @@ fi
 
 BACKUP_DIR="${BACKUP_DIR:-$PROJECT_DIR/backups}"
 LOCK_DIR="$BACKUP_DIR/.backup.lock"
+DEPLOY_LOCK_DIR="${DEPLOY_LOCK_DIR:-$PROJECT_DIR/.deploy.lock}"
+DEPLOY_LOCK_HELD=0
+BACKUP_LOCK_HELD=0
 CADDY_STATE_DIR="$PROJECT_DIR/.caddy-state"
 UPSTREAM_CADDY="$CADDY_STATE_DIR/upstream.caddy"
 COMPOSE_ARGS=(-f "$PROJECT_DIR/docker-compose.yml" -f "$PROJECT_DIR/docker-compose.bluegreen.yml")
@@ -145,6 +152,35 @@ DEPLOY_VERIFY_RETRIES="${DEPLOY_VERIFY_RETRIES:-3}"
 DEPLOY_VERIFY_INTERVAL="${DEPLOY_VERIFY_INTERVAL:-1}"
 DEPLOY_STORAGE_CHECK_DIR="${DEPLOY_STORAGE_CHECK_DIR:-$PROJECT_DIR}"
 
+release_backup_lock() {
+  if (( BACKUP_LOCK_HELD == 1 )); then
+    rm -f -- "$LOCK_DIR/owner" || true
+    rmdir -- "$LOCK_DIR" || true
+    BACKUP_LOCK_HELD=0
+  fi
+}
+
+release_deploy_lock() {
+  if (( DEPLOY_LOCK_HELD == 1 )); then
+    rm -f -- "$DEPLOY_LOCK_DIR/owner" || true
+    rmdir -- "$DEPLOY_LOCK_DIR" || true
+    DEPLOY_LOCK_HELD=0
+  fi
+}
+
+cleanup() {
+  local status=$?
+  trap - EXIT
+  release_backup_lock
+  release_deploy_lock
+  exit "$status"
+}
+
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 if [[ -n "${DEPLOY_VERIFY_URL:-}" ]]; then
   VERIFY_URL="$DEPLOY_VERIFY_URL"
 elif [[ -n "${DOMAIN:-}" ]]; then
@@ -153,7 +189,15 @@ else
   VERIFY_URL="http://127.0.0.1/api/trpc/health"
 fi
 
-# 2. Check $BACKUP_DIR/.backup.lock mutex — never run DDL while a backup dump is in flight.
+# 2. Acquire atomic deploy mutex across slot selection, DDL migration, and cutover.
+if ! (umask 077 && mkdir -m 700 -- "$DEPLOY_LOCK_DIR") 2>/dev/null; then
+  echo "[deploy] Active or uninspected deploy lock found at ${DEPLOY_LOCK_DIR}; refusing concurrent deploy." >&2
+  exit 1
+fi
+DEPLOY_LOCK_HELD=1
+printf 'pid=%s image=%s\n' "$$" "$IMAGE_REF" > "$DEPLOY_LOCK_DIR/owner"
+
+# 2b. Check $BACKUP_DIR/.backup.lock mutex — never run DDL while a backup dump is in flight.
 if [[ -e "$LOCK_DIR" || -L "$LOCK_DIR" ]]; then
   echo "[deploy] Active or uninspected backup lock found at ${LOCK_DIR}; refusing to deploy while backup is in flight." >&2
   exit 1
@@ -252,7 +296,12 @@ if (( MIGRATE_STATUS_RC != 0 )); then
       while IFS= read -r line; do
         line="${line%$'\r'}"
         if [[ "$line" == "[backup] Published validated local backup: "* ]]; then
-          PUBLISHED_ARCHIVE="${line#"[backup] Published validated local backup: "}"
+          candidate_archive="${line#"[backup] Published validated local backup: "}"
+          if [[ "$candidate_archive" =~ ^(.*)[[:space:]]\(sha256:[0-9a-f]{64}\)$ ]]; then
+            PUBLISHED_ARCHIVE="${BASH_REMATCH[1]}"
+          else
+            PUBLISHED_ARCHIVE="$candidate_archive"
+          fi
         fi
       done <<< "$BACKUP_OUT"
 
@@ -278,6 +327,15 @@ if (( MIGRATE_STATUS_RC != 0 )); then
       echo "[deploy] Skipping pre-deploy backup (--skip-backup)."
     fi
 
+    # Interlock with scripts/backup.sh so cron pg_dump cannot start during DDL migration.
+    (umask 077 && mkdir -p -m 700 -- "$BACKUP_DIR")
+    if ! (umask 077 && mkdir -m 700 -- "$LOCK_DIR") 2>/dev/null; then
+      echo "[deploy] Backup lock appeared at ${LOCK_DIR} before pre-deploy migration; aborting." >&2
+      exit 1
+    fi
+    BACKUP_LOCK_HELD=1
+    printf 'owner=deploy pid=%s image=%s\n' "$$" "$IMAGE_REF" > "$LOCK_DIR/owner"
+
     echo "[deploy] Applying Prisma migrations in one-shot container (lock_timeout=5s, statement_timeout=60s)..."
     if ! docker compose "${COMPOSE_ARGS[@]}" run --rm --no-deps --entrypoint "" \
       -e SKIP_MIGRATIONS=1 \
@@ -288,6 +346,7 @@ if (( MIGRATE_STATUS_RC != 0 )); then
       echo "[deploy] Migration failed before cutover; active slot (${PREVIOUS_SLOT:-none}) was not touched (0s downtime)." >&2
       exit 1
     fi
+    release_backup_lock
   else
     printf '%s\n' "$MIGRATE_STATUS_OUT" >&2
     echo "[deploy] prisma migrate status failed without reporting pending migrations; aborting before cutover." >&2
@@ -309,9 +368,10 @@ check_slot_health() {
     return 1
   fi
   # Read OPS_METRICS_TOKEN from inside the container environment (loaded via env_file)
-  # rather than passing secrets on host docker CLI argv. Require HTTP 200 and healthy JSON.
+  # rather than passing secrets on host docker CLI argv. Gate cutover on slot readiness
+  # (ready === true and not shutting down), falling back to ok && !degraded for older payloads.
   docker compose "${COMPOSE_ARGS[@]}" exec -T "$slot" \
-    node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h }).then(async (r) => { if (r.status !== 200) process.exit(1); const d = await r.json(); process.exit(d && d.ok === true && d.degraded !== true && d.shuttingDown !== true ? 0 : 1); }).catch(() => process.exit(1))" >/dev/null 2>&1
+    node -e "const t = (process.env.OPS_METRICS_TOKEN || '').trim(); const h = t ? { Authorization: 'Bearer ' + t } : {}; fetch('http://127.0.0.1:3000/api/internal/status', { headers: h }).then(async (r) => { if (r.status !== 200) process.exit(1); const d = await r.json(); const ready = d && (typeof d.ready === 'boolean' ? d.ready === true : (d.ok === true && d.degraded !== true)); process.exit(ready && d.shuttingDown !== true ? 0 : 1); }).catch(() => process.exit(1))" >/dev/null 2>&1
 }
 
 echo "[deploy] Polling ${TARGET_SLOT} health (timeout: ${DEPLOY_HEALTH_TIMEOUT}s)..."

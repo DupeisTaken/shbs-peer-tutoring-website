@@ -29,6 +29,7 @@ import { resendStuckEmails } from "~/server/email/resend-stuck";
 import { notificationLockCategories } from "~/lib/notification-categories";
 import { notificationLocksInput, saveNotificationLocks } from "~/server/program/notification-locks";
 
+import { deferUntilCommit } from "~/server/db-scope";
 import {
   getProgramTimeZone,
   invalidateProgramTimeZoneCache,
@@ -581,7 +582,13 @@ export const programRouter = createTRPCRouter({
         });
         return { timeZone: input.timeZone };
       });
-      invalidateProgramTimeZoneCache();
+      if (
+        !deferUntilCommit(async () => {
+          invalidateProgramTimeZoneCache();
+        })
+      ) {
+        invalidateProgramTimeZoneCache();
+      }
       return result;
     }),
   /** Effective on/off for every optional module (missing row = on). Public so the landing page and
