@@ -23,6 +23,7 @@ import {
   StatePanel,
 } from "~/app/_components/ui/patterns";
 import { Button } from "~/app/_components/ui/button";
+import { FieldRequirement } from "~/app/_components/field-requirement";
 import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { api } from "~/trpc/react";
 import { Markdown } from "~/app/_components/markdown";
@@ -824,7 +825,9 @@ function ContentField({
               </InlineNotice>
             )}
             {save.error && !save.error.data?.approvalId && (
-              <span className="text-xs text-red-600">{save.error.message}</span>
+              <span role="alert" className="text-xs text-red-600">
+                {save.error.message}
+              </span>
             )}
             {field.override != null && (
               <button
@@ -895,7 +898,7 @@ function ImageSlotField({
             className="h-20 w-32 rounded-md border border-slate-200 object-cover"
           />
         ) : (
-          <div className="flex h-20 w-32 items-center justify-center rounded-md border border-dashed border-slate-300 text-xs text-slate-400">
+          <div className="flex h-20 w-32 items-center justify-center rounded-md border border-dashed border-slate-300 text-xs text-slate-600">
             {t("admin.landing.content.heroImage.none")}
           </div>
         )}
@@ -985,6 +988,8 @@ function NewsManager({
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const newTitleId = useId();
+  const newBodyId = useId();
   const validationText = useTranslations("formValidation");
   const {
     formRef: createSectionRef,
@@ -1007,8 +1012,12 @@ function NewsManager({
       {!readOnly && (
         <section ref={createSectionRef} className="card space-y-3 p-5">
           <h2 className="section-title">{t("admin.landing.news.new.title")}</h2>
-          <div>
+          <div className="space-y-1">
+            <label htmlFor={newTitleId} className="label">
+              {t("admin.landing.news.new.titleLabel")}
+            </label>
             <input
+              id={newTitleId}
               className="input w-full"
               value={title}
               aria-invalid={
@@ -1028,13 +1037,19 @@ function NewsManager({
                 : null}
             </FieldError>
           </div>
-          <textarea
-            className="textarea w-full font-mono text-xs"
-            rows={5}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder={t("admin.landing.news.new.bodyPlaceholder")}
-          />
+          <div className="space-y-1">
+            <label htmlFor={newBodyId} className="label">
+              {t("admin.landing.news.new.bodyLabel")}
+            </label>
+            <textarea
+              id={newBodyId}
+              className="textarea w-full font-mono text-xs"
+              rows={5}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder={t("admin.landing.news.new.bodyPlaceholder")}
+            />
+          </div>
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -1057,7 +1072,7 @@ function NewsManager({
               </InlineNotice>
             )}
             {create.error && !create.error.data?.approvalId && (
-              <span className="text-sm text-red-600">
+              <span role="alert" className="text-sm text-red-600">
                 {create.error.message}
               </span>
             )}
@@ -1310,6 +1325,7 @@ function LocalizedTranslations({
   removing: boolean;
 }) {
   const t = useTranslations();
+  const languageSelectId = useId();
   const review = useLandingReview();
   const languages = api.i18n.languages.useQuery();
   const langs = useMemo(
@@ -1347,12 +1363,12 @@ function LocalizedTranslations({
   return (
     <div className="border-t border-slate-100 pt-3">
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <span className="muted text-sm">
+        <label htmlFor={languageSelectId} className="muted text-sm">
           {t("admin.landing.translation.language")}
-        </span>
+        </label>
         <select
+          id={languageSelectId}
           value={active}
-          aria-label={t("admin.landing.translation.language")}
           onChange={(e) => changeLocale(e.target.value)}
           className="select field-auto min-w-32"
         >
@@ -1602,7 +1618,9 @@ function LocalizedBodyEditor({
         {!readOnly && (
           <div className="flex flex-wrap items-center gap-3 sm:ms-auto">
             {saveError && (
-              <span className="text-xs text-red-600">{saveError}</span>
+              <span role="alert" className="text-xs text-red-600">
+                {saveError}
+              </span>
             )}
             <button
               type="submit"
@@ -1638,6 +1656,9 @@ function ImageLibrary({
   const review = useLandingReview();
   const utils = api.useUtils();
   const fileRef = useRef<HTMLInputElement>(null);
+  const fileId = useId();
+  const hintId = useId();
+  const altId = useId();
   const [alt, setAlt] = useState("");
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1707,18 +1728,31 @@ function ImageLibrary({
           <h2 className="section-title">
             {t("admin.landing.images.upload.title")}
           </h2>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            className="block text-sm"
-          />
-          <input
-            className="input w-full"
-            value={alt}
-            onChange={(e) => setAlt(e.target.value)}
-            placeholder={t("admin.landing.images.upload.altPlaceholder")}
-          />
+          <div className="space-y-1">
+            <label htmlFor={fileId} className="label">
+              {t("admin.landing.images.upload.fileLabel")}
+            </label>
+            <input
+              id={fileId}
+              ref={fileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              aria-describedby={hintId}
+              className="block text-sm"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={altId} className="label">
+              {t("admin.landing.images.upload.altLabel")}{" "}
+              <FieldRequirement state="optional" />
+            </label>
+            <input
+              id={altId}
+              className="input w-full"
+              value={alt}
+              onChange={(e) => setAlt(e.target.value)}
+            />
+          </div>
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -1730,10 +1764,14 @@ function ImageLibrary({
                 ? t("admin.landing.images.upload.uploading")
                 : t("admin.landing.images.upload.button")}
             </button>
-            <span className="muted text-xs">
+            <span id={hintId} className="muted text-xs">
               {t("admin.landing.images.upload.hint")}
             </span>
-            {error && <span className="text-xs text-red-600">{error}</span>}
+            {error && (
+              <span role="alert" className="text-xs text-red-600">
+                {error}
+              </span>
+            )}
           </div>
         </section>
       )}
@@ -1839,6 +1877,7 @@ function ImageAltField({
   onSave: (id: string, alt: string, onSuccess: () => void) => void;
 }) {
   const t = useTranslations();
+  const altInputId = useId();
   const serverAlt = img.alt ?? "";
   const [draft, setDraft] = useState<string | null>(null);
   const [savedAlt, setSavedAlt] = useState<string | null>(null);
@@ -1852,7 +1891,7 @@ function ImageAltField({
 
   return (
     <form
-      className="flex flex-wrap gap-2"
+      className="space-y-1"
       onSubmit={(e) => {
         e.preventDefault();
         const submitted = value;
@@ -1862,21 +1901,26 @@ function ImageAltField({
         });
       }}
     >
-      <input
-        className="input min-w-0 flex-1"
-        name="alt"
-        aria-label={t("admin.landing.images.upload.altPlaceholder")}
-        value={value}
-        onChange={(e) => {
-          const next = e.target.value;
-          setSavedAlt(null);
-          setDraft(next === baseline ? null : next);
-        }}
-        maxLength={300}
-      />
-      <button className="btn-secondary btn-sm" disabled={saving}>
-        {t("common.save")}
-      </button>
+      <label htmlFor={altInputId} className="label text-xs">
+        {t("admin.landing.images.upload.altLabel")}
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          id={altInputId}
+          className="input min-w-0 flex-1"
+          name="alt"
+          value={value}
+          onChange={(e) => {
+            const next = e.target.value;
+            setSavedAlt(null);
+            setDraft(next === baseline ? null : next);
+          }}
+          maxLength={300}
+        />
+        <button className="btn-secondary btn-sm" disabled={saving}>
+          {t("common.save")}
+        </button>
+      </div>
     </form>
   );
 }
@@ -1916,6 +1960,8 @@ function SectionsManager({
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const newTitleId = useId();
+  const newBodyId = useId();
   const validationText = useTranslations("formValidation");
   const {
     formRef: createSectionRef,
@@ -1953,8 +1999,12 @@ function SectionsManager({
           <h2 className="section-title">
             {t("admin.landing.sections.new.title")}
           </h2>
-          <div>
+          <div className="space-y-1">
+            <label htmlFor={newTitleId} className="label">
+              {t("admin.landing.sections.new.titleLabel")}
+            </label>
             <input
+              id={newTitleId}
               className="input w-full"
               value={title}
               aria-invalid={
@@ -1974,13 +2024,19 @@ function SectionsManager({
                 : null}
             </FieldError>
           </div>
-          <textarea
-            className="textarea w-full font-mono text-xs"
-            rows={4}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder={t("admin.landing.sections.new.bodyPlaceholder")}
-          />
+          <div className="space-y-1">
+            <label htmlFor={newBodyId} className="label">
+              {t("admin.landing.sections.new.bodyLabel")}
+            </label>
+            <textarea
+              id={newBodyId}
+              className="textarea w-full font-mono text-xs"
+              rows={4}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder={t("admin.landing.sections.new.bodyPlaceholder")}
+            />
+          </div>
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -2003,7 +2059,7 @@ function SectionsManager({
               </InlineNotice>
             )}
             {create.error && !create.error.data?.approvalId && (
-              <span className="text-sm text-red-600">
+              <span role="alert" className="text-sm text-red-600">
                 {create.error.message}
               </span>
             )}
@@ -2192,7 +2248,9 @@ function SectionCard({
             </InlineNotice>
           )}
           {update.error && !update.error.data?.approvalId && (
-            <span className="text-red-600">{update.error.message}</span>
+            <span role="alert" className="text-red-600">
+              {update.error.message}
+            </span>
           )}
         </div>
       )}
@@ -2380,7 +2438,9 @@ function SlugField({
         </span>
       )}
       {update.error && !update.error.data?.approvalId && (
-        <span className="text-red-600">{update.error.message}</span>
+        <span role="alert" className="text-red-600">
+          {update.error.message}
+        </span>
       )}
     </span>
   );
@@ -2535,6 +2595,7 @@ function LayoutEditorSession({
   contentOnly = false,
 }: LayoutEditorProps) {
   const t = useTranslations();
+  const addBlockId = useId();
   const languages = api.i18n.languages.useQuery();
   const layout = api.home.layout.useQuery({ owner });
   const denied = useSessionAccessDenied(layout, languages);
@@ -2709,7 +2770,7 @@ function LayoutEditorSession({
                 </InlineNotice>
               )}
               {save.error && !save.error.data?.approvalId && (
-                <span className="text-xs text-red-600">
+                <span role="alert" className="text-xs text-red-600">
                   {save.error.message}
                 </span>
               )}
@@ -2747,11 +2808,16 @@ function LayoutEditorSession({
       </div>
 
       {!readOnly && (
-        <select
-          value=""
-          onChange={(e) => addByValue(e.target.value)}
-          className="select field-auto min-w-48"
-        >
+        <div className="space-y-1">
+          <label htmlFor={addBlockId} className="label">
+            {t("admin.landing.layout.addBlockLabel")}
+          </label>
+          <select
+            id={addBlockId}
+            value=""
+            onChange={(e) => addByValue(e.target.value)}
+            className="select field-auto min-w-48"
+          >
           <option value="">{t("admin.landing.layout.addBlock")}</option>
           <optgroup label={t("admin.landing.layout.groupContent")}>
             {CONTENT_BLOCK_TYPES.map((tp) => (
@@ -2780,7 +2846,8 @@ function LayoutEditorSession({
               ))}
             </optgroup>
           )}
-        </select>
+          </select>
+        </div>
       )}
       {!readOnly && (
         <FormActions>
@@ -3059,28 +3126,33 @@ function ColumnsBlockEditor({
                 />
               </div>
             ))}
-            <select
-              value=""
-              onChange={(e) => {
-                if (!e.target.value) return;
-                setColumn(ci, [
-                  ...col,
-                  makeContentBlock(
-                    e.target.value as (typeof CONTENT_BLOCK_TYPES)[number],
-                  ),
-                ]);
-              }}
-              className="select field-auto min-w-40 text-xs"
-            >
-              <option value="">
-                {t("admin.landing.layout.columns.addBlock")}
-              </option>
-              {CONTENT_BLOCK_TYPES.map((tp) => (
-                <option key={tp} value={tp}>
-                  {t(`admin.landing.layout.blockTypes.${tp}`)}
+            <label className="flex flex-col gap-1 text-xs">
+              <span className="muted">
+                {t("admin.landing.layout.columns.addBlockLabel")}
+              </span>
+              <select
+                value=""
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  setColumn(ci, [
+                    ...col,
+                    makeContentBlock(
+                      e.target.value as (typeof CONTENT_BLOCK_TYPES)[number],
+                    ),
+                  ]);
+                }}
+                className="select field-auto min-w-40 text-xs"
+              >
+                <option value="">
+                  {t("admin.landing.layout.columns.addBlock")}
                 </option>
-              ))}
-            </select>
+                {CONTENT_BLOCK_TYPES.map((tp) => (
+                  <option key={tp} value={tp}>
+                    {t(`admin.landing.layout.blockTypes.${tp}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
       ))}
@@ -3172,6 +3244,7 @@ function ImageBlockEditor({
   onChange: (b: Block) => void;
 }) {
   const t = useTranslations();
+  const captionId = useId();
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-3">
@@ -3183,24 +3256,29 @@ function ImageBlockEditor({
             className="h-16 w-24 rounded border border-slate-200 object-cover"
           />
         ) : (
-          <div className="flex h-16 w-24 items-center justify-center rounded border border-dashed border-slate-300 text-xs text-slate-400">
+          <div className="flex h-16 w-24 items-center justify-center rounded border border-dashed border-slate-300 text-xs text-slate-600">
             {t("admin.landing.content.heroImage.none")}
           </div>
         )}
-        <select
-          className="select field-auto min-w-40"
-          value={block.imageId}
-          onChange={(e) => onChange({ ...block, imageId: e.target.value })}
-        >
-          <option value="">
-            {t("admin.landing.content.heroImage.choose")}
-          </option>
-          {images.map((img) => (
-            <option key={img.id} value={img.id}>
-              {img.alt ?? img.id.slice(0, 8)}
+        <label className="flex items-center gap-2 text-xs">
+          <span className="muted">
+            {t("admin.landing.layout.blockTypes.IMAGE")}
+          </span>
+          <select
+            className="select field-auto min-w-40"
+            value={block.imageId}
+            onChange={(e) => onChange({ ...block, imageId: e.target.value })}
+          >
+            <option value="">
+              {t("admin.landing.content.heroImage.choose")}
             </option>
-          ))}
-        </select>
+            {images.map((img) => (
+              <option key={img.id} value={img.id}>
+                {img.alt ?? img.id.slice(0, 8)}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="flex items-center gap-2 text-xs">
           <span className="muted">{t("admin.landing.layout.image.width")}</span>
           <select
@@ -3221,17 +3299,22 @@ function ImageBlockEditor({
           </select>
         </label>
       </div>
-      <input
-        className="input w-full"
-        value={block.caption?.[locale] ?? ""}
-        placeholder={t("admin.landing.layout.image.caption")}
-        onChange={(e) =>
-          onChange({
-            ...block,
-            caption: { ...(block.caption ?? {}), [locale]: e.target.value },
-          })
-        }
-      />
+      <div className="space-y-1">
+        <label htmlFor={captionId} className="label text-xs">
+          {t("admin.landing.layout.image.caption")}
+        </label>
+        <input
+          id={captionId}
+          className="input w-full"
+          value={block.caption?.[locale] ?? ""}
+          onChange={(e) =>
+            onChange({
+              ...block,
+              caption: { ...(block.caption ?? {}), [locale]: e.target.value },
+            })
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -3254,44 +3337,57 @@ function ButtonsBlockEditor({
   return (
     <div className="space-y-2">
       {block.buttons.map((b, i) => (
-        <div key={i} className="flex flex-wrap items-center gap-2">
-          <input
-            className="input field-auto min-w-32"
-            value={b.label[locale] ?? ""}
-            placeholder={t("admin.landing.layout.buttons.label")}
-            onChange={(e) =>
-              setButton(i, {
-                ...b,
-                label: { ...b.label, [locale]: e.target.value },
-              })
-            }
-          />
-          <input
-            className="input field-auto min-w-40"
-            value={b.href}
-            placeholder={t("admin.landing.layout.buttons.href")}
-            onChange={(e) => setButton(i, { ...b, href: e.target.value })}
-          />
-          <select
-            className="select field-auto"
-            value={b.style}
-            onChange={(e) =>
-              setButton(i, {
-                ...b,
-                style: e.target.value as "primary" | "secondary",
-              })
-            }
-          >
-            <option value="primary">
-              {t("admin.landing.layout.buttons.primary")}
-            </option>
-            <option value="secondary">
-              {t("admin.landing.layout.buttons.secondary")}
-            </option>
-          </select>
+        <div key={i} className="flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="muted">
+              {t("admin.landing.layout.buttons.label")}
+            </span>
+            <input
+              className="input field-auto min-w-32"
+              value={b.label[locale] ?? ""}
+              onChange={(e) =>
+                setButton(i, {
+                  ...b,
+                  label: { ...b.label, [locale]: e.target.value },
+                })
+              }
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="muted">
+              {t("admin.landing.layout.buttons.href")}
+            </span>
+            <input
+              className="input field-auto min-w-40"
+              value={b.href}
+              onChange={(e) => setButton(i, { ...b, href: e.target.value })}
+            />
+          </label>
+          <label className="flex flex-col gap-1 text-xs">
+            <span className="muted">
+              {t("admin.landing.layout.buttons.style")}
+            </span>
+            <select
+              className="select field-auto"
+              value={b.style}
+              onChange={(e) =>
+                setButton(i, {
+                  ...b,
+                  style: e.target.value as "primary" | "secondary",
+                })
+              }
+            >
+              <option value="primary">
+                {t("admin.landing.layout.buttons.primary")}
+              </option>
+              <option value="secondary">
+                {t("admin.landing.layout.buttons.secondary")}
+              </option>
+            </select>
+          </label>
           <button
             type="button"
-            className="link-danger text-xs"
+            className="link-danger min-h-11 text-xs lg:min-h-10"
             onClick={() =>
               onChange({
                 ...block,
@@ -3353,6 +3449,7 @@ function PagesManager({
   const t = useTranslations();
   const aboutToggleId = useId();
   const aboutHelpId = useId();
+  const newPageTitleId = useId();
   const pages = api.home.pages.useQuery();
   const aboutMode = api.home.aboutMode.useQuery();
   const denied = useSessionAccessDenied(pages, aboutMode);
@@ -3496,43 +3593,49 @@ function PagesManager({
           <h2 className="section-title">
             {t("admin.landing.pages.new.title")}
           </h2>
-          <div className="flex flex-wrap items-start gap-3">
-            <div className="min-w-48 flex-1">
-              <input
-                className="input w-full"
-                value={title}
-                aria-invalid={
-                  createAttempted && !title.trim() ? true : undefined
-                }
-                aria-describedby={
-                  createAttempted && !title.trim()
-                    ? "landing-page-title-error"
-                    : undefined
-                }
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={t("admin.landing.pages.new.placeholder")}
-              />
-              <FieldError id="landing-page-title-error">
-                {createAttempted && !title.trim()
-                  ? validationText("titleRequired")
-                  : null}
-              </FieldError>
+          <div className="space-y-1">
+            <label htmlFor={newPageTitleId} className="label">
+              {t("admin.landing.pages.new.titleLabel")}
+            </label>
+            <div className="flex flex-wrap items-start gap-3">
+              <div className="min-w-48 flex-1">
+                <input
+                  id={newPageTitleId}
+                  className="input w-full"
+                  value={title}
+                  aria-invalid={
+                    createAttempted && !title.trim() ? true : undefined
+                  }
+                  aria-describedby={
+                    createAttempted && !title.trim()
+                      ? "landing-page-title-error"
+                      : undefined
+                  }
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={t("admin.landing.pages.new.placeholder")}
+                />
+                <FieldError id="landing-page-title-error">
+                  {createAttempted && !title.trim()
+                    ? validationText("titleRequired")
+                    : null}
+                </FieldError>
+              </div>
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                disabled={create.isPending}
+                onClick={() => {
+                  if (!title.trim()) {
+                    markCreateAttempted();
+                    return;
+                  }
+                  resetCreateValidation();
+                  create.mutate({ title: title.trim() });
+                }}
+              >
+                {t("admin.landing.pages.new.create")}
+              </button>
             </div>
-            <button
-              type="button"
-              className="btn-primary btn-sm"
-              disabled={create.isPending}
-              onClick={() => {
-                if (!title.trim()) {
-                  markCreateAttempted();
-                  return;
-                }
-                resetCreateValidation();
-                create.mutate({ title: title.trim() });
-              }}
-            >
-              {t("admin.landing.pages.new.create")}
-            </button>
           </div>
           {create.error?.data?.approvalId && (
             <InlineNotice tone="warning" announcement="status">
@@ -3540,7 +3643,9 @@ function PagesManager({
             </InlineNotice>
           )}
           {create.error && !create.error.data?.approvalId && (
-            <span className="text-sm text-red-600">{create.error.message}</span>
+            <span role="alert" className="text-sm text-red-600">
+              {create.error.message}
+            </span>
           )}
         </section>
       )}
@@ -3763,7 +3868,9 @@ function PageCard({
             </InlineNotice>
           )}
           {update.error && !update.error.data?.approvalId && (
-            <span className="text-red-600">{update.error.message}</span>
+            <span role="alert" className="text-red-600">
+              {update.error.message}
+            </span>
           )}
         </div>
       )}
@@ -3957,7 +4064,9 @@ function PageSlugField({
         </span>
       )}
       {update.error && !update.error.data?.approvalId && (
-        <span className="text-red-600">{update.error.message}</span>
+        <span role="alert" className="text-red-600">
+          {update.error.message}
+        </span>
       )}
     </span>
   );

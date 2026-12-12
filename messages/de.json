@@ -2371,7 +2371,9 @@
           "title": "Neuer Beitrag",
           "titlePlaceholder": "Beitragstitel",
           "bodyPlaceholder": "Neuigkeit verfassen… Markdown wird unterstützt.",
-          "create": "Entwurf erstellen"
+          "create": "Entwurf erstellen",
+          "titleLabel": "Beitragstitel",
+          "bodyLabel": "Beitragsinhalt (Markdown)"
         },
         "empty": "Noch keine Beiträge.",
         "untitled": "Ohne Titel",
@@ -2399,7 +2401,9 @@
           "altPlaceholder": "Beschreibung (Alternativtext), optional",
           "button": "Hochladen",
           "uploading": "Wird hochgeladen…",
-          "hint": "PNG, JPEG, WebP oder GIF, bis zu 2 MB."
+          "hint": "PNG, JPEG, WebP oder GIF, bis zu 2 MB.",
+          "fileLabel": "Bilddatei",
+          "altLabel": "Beschreibung (Alternativtext)"
         },
         "empty": "Noch keine Bilder hochgeladen.",
         "copyUrl": "URL Kopieren",
@@ -2428,7 +2432,9 @@
           "title": "Neuer Abschnitt",
           "titlePlaceholder": "Abschnittstitel (z. B. Für Tutoren)",
           "bodyPlaceholder": "Abschnitt verfassen… Markdown wird unterstützt.",
-          "create": "Abschnitt hinzufügen"
+          "create": "Abschnitt hinzufügen",
+          "titleLabel": "Abschnittstitel",
+          "bodyLabel": "Abschnittsinhalt (Markdown)"
         },
         "empty": "Noch keine Abschnitte.",
         "untitled": "Ohne Titel",
@@ -2515,7 +2521,8 @@
           "href": "Link (URL oder /Pfad)",
           "primary": "Primär",
           "secondary": "Sekundär",
-          "add": "Schaltfläche hinzufügen"
+          "add": "Schaltfläche hinzufügen",
+          "style": "Stil"
         },
         "presets": {
           "cta": "Handlungsaufruf",
@@ -2526,14 +2533,17 @@
           "columnLabel": "Spalte {n}",
           "removeColumn": "Spalte entfernen",
           "addColumn": "Spalte hinzufügen",
-          "addBlock": "Zur Spalte hinzufügen…"
-        }
+          "addBlock": "Zur Spalte hinzufügen…",
+          "addBlockLabel": "Zur Spalte hinzufügen"
+        },
+        "addBlockLabel": "Block hinzufügen"
       },
       "pages": {
         "new": {
           "title": "Neue Seite",
           "placeholder": "Seitentitel (z. B. Über uns)",
-          "create": "Seite erstellen"
+          "create": "Seite erstellen",
+          "titleLabel": "Seitentitel"
         },
         "empty": "Noch keine Seiten.",
         "untitled": "Ohne Titel",
@@ -9308,5 +9318,11 @@
     "invalidTimeRange": "Die Endzeit muss nach der Startzeit liegen.",
     "selectDate": "Wähle ein Datum aus.",
     "enterId": "Gib eine Datensatz-ID ein."
+  },
+  "disciplineIndicators": {
+    "standingSummary": "Disziplinarstand: {red} Rot, {yellow} Gelb ({filled} von {total} Feldern)",
+    "redCard": "Rote Karte",
+    "yellowCard": "Gelbe Karte",
+    "cardCounts": "{red} Rot, {yellow} Gelb"
   }
 }

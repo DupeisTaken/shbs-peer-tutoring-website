@@ -2371,7 +2371,9 @@
           "title": "Nouvelle Publication",
           "titlePlaceholder": "Titre de la publication",
           "bodyPlaceholder": "Rédigez l’actualité… Markdown pris en charge.",
-          "create": "Créer un Brouillon"
+          "create": "Créer un Brouillon",
+          "titleLabel": "Titre de la publication",
+          "bodyLabel": "Contenu de la publication (Markdown)"
         },
         "empty": "Aucune publication pour le moment.",
         "untitled": "Sans titre",
@@ -2399,7 +2401,9 @@
           "altPlaceholder": "Description (texte alternatif), facultatif",
           "button": "Téléverser",
           "uploading": "Téléversement…",
-          "hint": "PNG, JPEG, WebP ou GIF, jusqu’à 2 Mo."
+          "hint": "PNG, JPEG, WebP ou GIF, jusqu’à 2 Mo.",
+          "fileLabel": "Fichier image",
+          "altLabel": "Description (texte alternatif)"
         },
         "empty": "Aucune image téléversée pour le moment.",
         "copyUrl": "Copier l’URL",
@@ -2428,7 +2432,9 @@
           "title": "Nouvelle Section",
           "titlePlaceholder": "Titre de la section (p. ex. Pour les tuteurs)",
           "bodyPlaceholder": "Rédigez la section… Markdown pris en charge.",
-          "create": "Ajouter une Section"
+          "create": "Ajouter une Section",
+          "titleLabel": "Titre de la section",
+          "bodyLabel": "Contenu de la section (Markdown)"
         },
         "empty": "Aucune section pour le moment.",
         "untitled": "Sans titre",
@@ -2515,7 +2521,8 @@
           "href": "Lien (URL ou /chemin)",
           "primary": "Principal",
           "secondary": "Secondaire",
-          "add": "Ajouter un bouton"
+          "add": "Ajouter un bouton",
+          "style": "Style"
         },
         "presets": {
           "cta": "Appel à l’Action",
@@ -2526,14 +2533,17 @@
           "columnLabel": "Colonne {n}",
           "removeColumn": "Retirer la colonne",
           "addColumn": "Ajouter une colonne",
-          "addBlock": "Ajouter à la colonne…"
-        }
+          "addBlock": "Ajouter à la colonne…",
+          "addBlockLabel": "Ajouter à la colonne"
+        },
+        "addBlockLabel": "Ajouter un bloc"
       },
       "pages": {
         "new": {
           "title": "Nouvelle Page",
           "placeholder": "Titre de la page (p. ex. À propos)",
-          "create": "Créer une Page"
+          "create": "Créer une Page",
+          "titleLabel": "Titre de la page"
         },
         "empty": "Aucune page pour le moment.",
         "untitled": "Sans titre",
@@ -9308,5 +9318,11 @@
     "invalidTimeRange": "L’heure de fin doit être postérieure à l’heure de début.",
     "selectDate": "Sélectionnez une date.",
     "enterId": "Saisissez un identifiant d’enregistrement."
+  },
+  "disciplineIndicators": {
+    "standingSummary": "Statut disciplinaire : {red} rouge, {yellow} jaune ({filled} sur {total} cases)",
+    "redCard": "Carton rouge",
+    "yellowCard": "Carton jaune",
+    "cardCounts": "{red} rouge, {yellow} jaune"
   }
 }
