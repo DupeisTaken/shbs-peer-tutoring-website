@@ -335,7 +335,7 @@ Open: `/messages`
 
 ### Walkthrough
 
-1. **Open your workspace inbox** Use Messages. Tutees can stay in their Messages tab; management uses /admin/messages. Search by name or username, select up to 20 contacts and review the selected list before sending.
+1. **Open Messages** Open Messages (/messages) from the top-bar account menu (tutees can also open it from Support; management uses /admin/messages). Search by name or username, select up to 20 contacts and review the selected list before sending.
 
    Look for: Recipient search, selected contacts and composer
 

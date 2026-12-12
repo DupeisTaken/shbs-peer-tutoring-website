@@ -82,7 +82,9 @@ Staff may assign a tutor before confirmation. The first assignment starts a fixe
 
 ### 3. Confirming and changing arrangements
 
-After confirmation, sign in and choose **Enter Tutee page**. Use **My Tutors & Schedule** for assignments and **Requests** for applications. You may edit availability on an open request without changing subjects, original priority or current assignments. Agree the actual schedule promptly. Any account role may also have a linked tutee profile; access is limited to explicitly owned records.
+After confirmation, sign in and choose **Enter Tutee page**. Use **My Tutors & Schedule** for assignments and **Requests** for applications. On an open request in the active period (even after signup closes), you may use **Edit signup answers** to update availability, unassigned subjects and request-local contact, grade or name details without changing original priority, current assignments, verified request email or signed policy evidence; assigned subjects stay locked to owners and can be changed directly only by ADMIN or HEAD as a last-resort override. Agree the actual schedule promptly. Any account role may also have a linked tutee profile; access is limited to explicitly owned records.
+
+When an open request has at least one other active subject, you may request to drop a single assigned subject through **Drop Subject…** with a reason; sessions continue until management approves. Approval ends only that pairing, keeps your other subject active and locks the dropped subject choice for a 14-day cooldown. After 14 days, you may **Reopen…** that subject or change it in **Edit signup answers**; either action returns the slot to matching and resets your matching priority to that time while preserving original submission evidence. If only one active subject remains, use whole-period withdrawal instead.
 
 If no workable time can be agreed, the tutor may request schedule review. The assignment continues pending review. Approval removes only the affected assignment and returns the request for matching without resetting priority or verification deadline. A pending coordinator proposal has not changed participation until ADMIN or HEAD approves it.
 
@@ -92,7 +94,7 @@ An unassigned survey request can be recalled after confirming the consequences. 
 
 After assignment, use **Requests → Participation → Request withdrawal…**, give a reason and confirm. Account-linked staff-entered enrollments also support this request. Tutoring continues during review and if the request is denied. Approval ends all your tutoring in the current program period and blocks another signup for that period, including after a verified email change. Future intakes remain separate.
 
-If your enrollment instead offers tutor-relayed opt-out, ask your tutor to relay your request. It has a seven-day recall window and is processed automatically afterward unless recalled or cancelled. If the period refreshes or its originating assignment is removed first, the outdated relay is cancelled. This differs from withdrawal awaiting staff approval; check the route and effective time shown. Request reviews use action-specific confirmation delays: two seconds for recall and schedule-conflict proposals, and three seconds for quarter-withdrawal requests and consequential approvals.
+If your enrollment instead offers tutor-relayed opt-out, ask your tutor to relay your request. It has a seven-day recall window and is processed automatically afterward unless recalled or cancelled. If the period refreshes or its originating assignment is removed first, the outdated relay is cancelled. This differs from withdrawal awaiting staff approval; check the route and effective time shown. Request reviews use action-specific confirmation delays: two seconds for recall and schedule-conflict proposals, and three seconds for withdrawal, single-subject drop or reopen requests and consequential approvals.
 
 ### 5. Policy acceptance and continued access
 

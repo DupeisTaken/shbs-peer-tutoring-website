@@ -577,8 +577,10 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
   # * * * * *  /opt/shbs/scripts/ops-watchdog.sh >> /var/log/shbs-watchdog.log 2>&1
   ```
   Probes `/api/internal/status` inside the active Compose app container
-  (detecting `app-blue`/`app-green` from `.caddy-upstream.conf` or falling back
-  to `app`; override with `OPS_STATUS_URL`) and inspects
+  (detecting `app-blue`/`app-green` from `.caddy-state/upstream.caddy` first —
+  matching `scripts/deploy.sh` and `Caddyfile.bluegreen` — then falling back to
+  the legacy `.caddy-upstream.conf` path, and finally to `app`; override with
+  `OPS_STATUS_URL`) and inspects
   `$BACKUP_DIR/.backup-status.prom` for missing status, lock-blocked runs,
   non-zero exit codes, or stale backups older than `OPS_BACKUP_MAX_AGE_SECONDS`
   (default `93600` s / 26 h; set `OPS_CHECK_BACKUP=0` to skip). Exits non-zero
