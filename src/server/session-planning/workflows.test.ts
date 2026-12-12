@@ -4894,6 +4894,12 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
       endMin: 1085,
     });
 
+    const participantsBeforeApply = await db.sessionPlanParticipant.findMany({
+      where: { cohortId: keptWed!.id },
+      orderBy: { tuteeId: "asc" },
+    });
+    expect(participantsBeforeApply.length).toBeGreaterThan(0);
+
     const applyKey = randomUUID();
     const applied = await applyNewSessionSchedule(
       db,
@@ -4907,6 +4913,22 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
       startMin: 1040,
       endMin: 1085,
     });
+    // In-place move must still advance every participant's version so tutee .ics SEQUENCE increases (#1029).
+    const participantsAfterApply = await db.sessionPlanParticipant.findMany({
+      where: { cohortId: keptWed!.id },
+      orderBy: { tuteeId: "asc" },
+    });
+    expect(
+      participantsAfterApply.map((row) => ({
+        id: row.id,
+        version: row.version,
+      })),
+    ).toEqual(
+      participantsBeforeApply.map((row) => ({
+        id: row.id,
+        version: row.version + 1,
+      })),
+    );
     // Idempotent retry with same clientKey returns the exact receipt.
     expect(
       await applyNewSessionSchedule(

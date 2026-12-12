@@ -30,6 +30,54 @@ const missingOwner = "The recipient no longer owns a verified delivery address. 
 const unavailable = "PROGRAM email delivery is unavailable. Automatic agreement remains blocked.";
 const maxAttempts = 5;
 
+export type SessionNoticeRecipientRole = "tutor" | "tutee";
+export type SessionNoticeDestination =
+  | "/schedule#sessions"
+  | "/student?view=schedule#sessions";
+
+const DEDUPE_ROLE_SUFFIX = /(?:^|:)(tutor|tutee):[^:]+$/;
+
+/**
+ * Derive a session notice's intended recipient role from notice evidence rather
+ * than `user.tutorId`, so dual-role and former tutors receiving tutee notices
+ * never misroute to the tutor portal.
+ */
+export function resolveSessionNoticeRecipientRole(input: {
+  responseActorKey?: string | null;
+  context?: unknown;
+  dedupeKey?: string | null;
+}): SessionNoticeRecipientRole | null {
+  if (input.responseActorKey?.startsWith("tutor:")) return "tutor";
+  if (input.responseActorKey?.startsWith("tutee:")) return "tutee";
+
+  if (
+    input.context &&
+    typeof input.context === "object" &&
+    !Array.isArray(input.context)
+  ) {
+    const role = (input.context as Record<string, unknown>).recipientRole;
+    if (role === "tutor" || role === "tutee") return role;
+  }
+
+  if (typeof input.dedupeKey === "string") {
+    const match = DEDUPE_ROLE_SUFFIX.exec(input.dedupeKey);
+    if (match?.[1] === "tutor" || match?.[1] === "tutee") return match[1];
+  }
+
+  return null;
+}
+
+/** Map a session notice to its role-scoped portal destination. */
+export function resolveSessionNoticeDestination(input: {
+  responseActorKey?: string | null;
+  context?: unknown;
+  dedupeKey?: string | null;
+}): SessionNoticeDestination {
+  return resolveSessionNoticeRecipientRole(input) === "tutor"
+    ? "/schedule#sessions"
+    : "/student?view=schedule#sessions";
+}
+
 async function actionableState(tx: TransactionDb, row: SessionNotice) {
   if (!row.responseId) return { current: false, response: null };
   const original = await tx.sessionPlanningResponse.findUnique({
@@ -129,9 +177,16 @@ export async function admitSessionNotice(
     const admitted = await tx.sessionNotice.update({
       where: { id }, data: { status: "SENDING", attemptId: randomUUID(), attemptStartedAt: new Date(), attempts: { increment: 1 }, lastError: null, context: admittedContext },
     });
-    return { row: admitted, locale: normalizeEmailLocale(user.emailLocale), obsolete: context.isActionable === true && !state.current,
-      destination: state.response?.actorKey.startsWith("tutor:") || (!state.response && user.tutorId)
-        ? "/schedule#sessions" : "/student?view=schedule#sessions" };
+    return {
+      row: admitted,
+      locale: normalizeEmailLocale(user.emailLocale),
+      obsolete: context.isActionable === true && !state.current,
+      destination: resolveSessionNoticeDestination({
+        responseActorKey: state.response?.actorKey,
+        context: admitted.context,
+        dedupeKey: admitted.dedupeKey,
+      }),
+    };
   });
 }
 

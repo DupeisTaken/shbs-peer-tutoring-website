@@ -260,6 +260,15 @@ function scheduleReconnect(connectionString: string): void {
   s.shbsPgListenerReconnectTimer.unref?.();
 }
 
+const noopErrorListener = () => undefined;
+
+function detachClientListeners(client: Client): void {
+  client.removeAllListeners();
+  // Retain a no-op error listener so trailing socket errors emitted during or
+  // after teardown never crash the process with `Unhandled 'error' event`.
+  client.on("error", noopErrorListener);
+}
+
 async function connectListener(connectionString: string): Promise<void> {
   const s = getState();
   if (s.shbsPgListenerStopped) return;
@@ -290,7 +299,8 @@ async function connectListener(connectionString: string): Promise<void> {
     if (error !== undefined) {
       recordPgNotifyError(reason === "connect_failed" ? "connect" : "client");
     }
-    client.removeAllListeners();
+    detachClientListeners(client);
+    void client.end().catch(() => undefined);
     if (!s.shbsPgListenerStopped) {
       logWarn("pg-listener", "disconnected", {
         reason,
@@ -318,13 +328,21 @@ async function connectListener(connectionString: string): Promise<void> {
 
   try {
     await client.connect();
-    if (s.shbsPgListenerStopped) {
+    if (disconnected) return;
+    if (s.shbsPgListenerStopped || s.shbsPgListenerClient !== client) {
+      detachClientListeners(client);
       await client.end().catch(() => undefined);
       return;
     }
     await client.query(
       ALL_CHANNELS.map((channel) => `LISTEN ${channel}`).join("; "),
     );
+    if (disconnected) return;
+    if (s.shbsPgListenerStopped || s.shbsPgListenerClient !== client) {
+      detachClientListeners(client);
+      await client.end().catch(() => undefined);
+      return;
+    }
     const wasReconnect = Boolean(s.shbsPgListenerHasConnectedOnce);
     s.shbsPgListenerHasConnectedOnce = true;
     s.shbsPgListenerConnected = true;
@@ -338,7 +356,11 @@ async function connectListener(connectionString: string): Promise<void> {
       dispatchReconnect();
     }
   } catch (error) {
-    await client.end().catch(() => undefined);
+    if (s.shbsPgListenerStopped || s.shbsPgListenerClient !== client) {
+      detachClientListeners(client);
+      await client.end().catch(() => undefined);
+      return;
+    }
     handleDisconnect("connect_failed", error);
   }
 }
@@ -373,6 +395,8 @@ export async function stopPgListener(): Promise<void> {
   s.shbsPgListenerStarted = false;
   if (!client) return;
 
+  detachClientListeners(client);
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     await Promise.race([
@@ -393,6 +417,9 @@ export function resetNotifyBusForTest(): void {
   if (s.shbsPgListenerReconnectTimer) {
     clearTimeout(s.shbsPgListenerReconnectTimer);
     s.shbsPgListenerReconnectTimer = undefined;
+  }
+  if (s.shbsPgListenerClient) {
+    detachClientListeners(s.shbsPgListenerClient);
   }
   s.shbsPgListenerStarted = false;
   s.shbsPgListenerStopped = false;

@@ -1,5 +1,55 @@
+import type { EventEmitter } from "node:events";
+import type * as PgModule from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../../generated/prisma";
+
+type FakePgClientBehavior = {
+  connectImpl?: () => Promise<void>;
+  queryImpl?: (sql: string) => Promise<void>;
+  endImpl?: () => Promise<void>;
+};
+
+type FakePgClientHandle = EventEmitter & {
+  connect: ReturnType<typeof vi.fn<() => Promise<void>>>;
+  query: ReturnType<typeof vi.fn<(sql: string) => Promise<void>>>;
+  end: ReturnType<typeof vi.fn<() => Promise<void>>>;
+};
+
+const pgMock = vi.hoisted(() => ({
+  clients: [] as FakePgClientHandle[],
+  nextBehavior: undefined as FakePgClientBehavior | undefined,
+}));
+
+vi.mock("pg", async (importOriginal) => {
+  const actual = await importOriginal<typeof PgModule>();
+  const { EventEmitter: NodeEventEmitter } = await import("node:events");
+  class FakePgClient extends NodeEventEmitter {
+    connect = vi.fn<() => Promise<void>>();
+    query = vi.fn<(sql: string) => Promise<void>>();
+    end = vi.fn<() => Promise<void>>();
+
+    constructor() {
+      super();
+      const behavior = pgMock.nextBehavior;
+      pgMock.nextBehavior = undefined;
+      this.connect.mockImplementation(
+        () => behavior?.connectImpl?.() ?? Promise.resolve(),
+      );
+      this.query.mockImplementation(
+        (sql: string) => behavior?.queryImpl?.(sql) ?? Promise.resolve(),
+      );
+      this.end.mockImplementation(
+        () => behavior?.endImpl?.() ?? Promise.resolve(),
+      );
+      pgMock.clients.push(this);
+    }
+  }
+  return {
+    ...actual,
+    Client: FakePgClient,
+  };
+});
+
 import { scopedDatabase } from "~/server/db-scope";
 import { notificationsForModelMutation } from "./model-channels";
 import {
@@ -9,6 +59,7 @@ import {
   publishPgNotifications,
   resetNotifyBusForTest,
   setPgListenerConnectedForTest,
+  startPgListener,
   stopPgListener,
   subscribeNotifyChannel,
 } from "./notify-bus";
@@ -17,9 +68,12 @@ import {
   resetObservabilityForTest,
 } from "~/server/observability/metrics";
 
-afterEach(() => {
+afterEach(async () => {
+  await stopPgListener();
   resetNotifyBusForTest();
   resetObservabilityForTest();
+  pgMock.clients.length = 0;
+  pgMock.nextBehavior = undefined;
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -35,10 +89,12 @@ describe("realtime notify bus", () => {
     expect(
       notificationsForModelMutation("user", "update", [{ where: { id: "user-42" } }]),
     ).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
       { channel: "shbs_auth_revoke", payload: "user-42" },
     ]);
     expect(notificationsForModelMutation("user", "updateMany", [{}])).toEqual([
+      { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
       { channel: "shbs_auth_revoke", payload: "*" },
     ]);
@@ -203,5 +259,146 @@ describe("realtime notify bus", () => {
     const prom = renderPrometheusMetrics();
     expect(prom).toContain('shbs_pg_notify_errors_total{kind="subscriber"} 1');
     expect(prom).toContain('shbs_pg_notify_errors_total{kind="publish"} 1');
+  });
+
+  it("closes sockets and swallows trailing error events after error/end/connect_failed disconnects (#1071)", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+
+    // 1. Error-triggered disconnect calls client.end(), swallows rejected end(), and absorbs trailing errors.
+    pgMock.nextBehavior = {
+      endImpl: () => Promise.reject(new Error("socket already closed")),
+    };
+    const received: string[] = [];
+    const unsub = subscribeNotifyChannel("shbs_workers", (payload) => {
+      received.push(payload);
+    });
+    try {
+      startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+      await vi.waitFor(() => expect(isPgListenerConnected()).toBe(true));
+      const firstClient = pgMock.clients[0]!;
+
+      firstClient.emit("error", Object.assign(new Error("ECONNRESET"), { code: "ECONNRESET" }));
+      expect(isPgListenerConnected()).toBe(false);
+      expect(firstClient.end).toHaveBeenCalledTimes(1);
+      expect(getPgListenerStatus().disconnectCount).toBe(1);
+
+      // Trailing error after handleDisconnect must NOT throw Unhandled 'error' event.
+      expect(() =>
+        firstClient.emit("error", new Error("trailing socket error")),
+      ).not.toThrow();
+      // Trailing end/notification after disconnect must be ignored.
+      firstClient.emit("end");
+      firstClient.emit("notification", {
+        channel: "shbs_workers",
+        payload: "session_planning",
+      });
+      expect(getPgListenerStatus().disconnectCount).toBe(1);
+      expect(received).toEqual([]);
+    } finally {
+      unsub();
+    }
+
+    // 2. End-triggered disconnect closes socket and absorbs trailing error events.
+    await stopPgListener();
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(isPgListenerConnected()).toBe(true));
+    const secondClient = pgMock.clients[0]!;
+    secondClient.emit("end");
+    expect(secondClient.end).toHaveBeenCalledTimes(1);
+    expect(() =>
+      secondClient.emit("error", new Error("post-end error")),
+    ).not.toThrow();
+
+    // 3. connect_failed disconnects cleanly, ends client once, and absorbs trailing errors.
+    await stopPgListener();
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+    pgMock.nextBehavior = {
+      connectImpl: () => Promise.reject(new Error("ECONNREFUSED")),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() =>
+      expect(getPgListenerStatus().disconnectCount).toBe(1),
+    );
+    const failedClient = pgMock.clients[0]!;
+    expect(failedClient.end).toHaveBeenCalledTimes(1);
+    expect(() =>
+      failedClient.emit("error", new Error("post-connect-failure error")),
+    ).not.toThrow();
+  });
+
+  it("detaches listeners before stopPgListener and handles stop during in-flight connect (#1071)", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubEnv("VITEST", "");
+    vi.stubEnv("NODE_ENV", "production");
+
+    // 1. Clean stop detaches listeners before end() so end/error during shutdown never count as disconnects or crash.
+    let resolveEnd: (() => void) | undefined;
+    pgMock.nextBehavior = {
+      endImpl: () =>
+        new Promise<void>((resolve) => {
+          resolveEnd = resolve;
+        }),
+    };
+    const received: string[] = [];
+    const unsub = subscribeNotifyChannel("shbs_workers", (payload) => {
+      received.push(payload);
+    });
+    try {
+      startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+      await vi.waitFor(() => expect(isPgListenerConnected()).toBe(true));
+      const client = pgMock.clients[0]!;
+
+      const stopping = stopPgListener();
+      expect(() =>
+        client.emit("error", new Error("during-stop socket error")),
+      ).not.toThrow();
+      client.emit("end");
+      client.emit("notification", {
+        channel: "shbs_workers",
+        payload: "session_planning",
+      });
+      resolveEnd?.();
+      await stopping;
+
+      expect(getPgListenerStatus().disconnectCount).toBe(0);
+      expect(received).toEqual([]);
+      expect(() =>
+        client.emit("error", new Error("after-stop socket error")),
+      ).not.toThrow();
+    } finally {
+      unsub();
+    }
+
+    // 2. Stop while connect() is still in flight never runs LISTEN or flips connected=true.
+    resetNotifyBusForTest();
+    pgMock.clients.length = 0;
+    let resolveConnect: (() => void) | undefined;
+    pgMock.nextBehavior = {
+      connectImpl: () =>
+        new Promise<void>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    };
+    startPgListener("postgresql://postgres:password@127.0.0.1:5432/test");
+    await vi.waitFor(() => expect(pgMock.clients.length).toBe(1));
+    const pendingClient = pgMock.clients[0]!;
+    await stopPgListener();
+    resolveConnect?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(pendingClient.query).not.toHaveBeenCalled();
+    expect(isPgListenerConnected()).toBe(false);
+    expect(() =>
+      pendingClient.emit("error", new Error("post-aborted-connect error")),
+    ).not.toThrow();
   });
 });
