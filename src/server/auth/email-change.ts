@@ -2,8 +2,10 @@ import {
   assertEmailAvailable as available,
   MAX_SECONDARY_EMAILS,
   associatedAccountEmails,
+  normalizeEmail,
 } from "./account-emails";
 import { lockAccountProfile } from "~/server/account-profile";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { TRPCError } from "@trpc/server";
 import { rateLimit } from "~/server/rate-limit";
 import { db } from "~/server/db";
@@ -63,6 +65,7 @@ export async function requestEmailChange(
   let locale = normalizeEmailLocale(user.emailLocale);
   let createdCodeId = "";
   await inTransaction(database, async (tx) => {
+    await lockUsernameNamespace(tx);
     await lockAccountProfile(tx, userId);
     // Password verification before the transaction is only an early rejection. Recheck the
     // locked identity so an in-flight request cannot issue proof after retirement/rotation.
@@ -167,6 +170,8 @@ export async function confirmEmailChange(
   database: DomainDb = db,
 ): Promise<boolean> {
   return inTransaction(database, async (tx) => {
+    await lockUsernameNamespace(tx);
+    await lockEntity(tx, "secondary-email-binding-setting");
     await lockAccountProfile(tx, userId);
     await lockEntity(tx, `email-change:${userId}`);
     const row = await tx.emailVerificationCode.findFirst({
@@ -192,9 +197,25 @@ export async function confirmEmailChange(
           "Confirm your email address and password before making account changes.",
       });
     await available(tx, userId, row.targetEmail);
-    if (before.email === row.targetEmail) return false;
-    const emails = await associatedAccountEmails(tx, userId);
+    const previousEmail = before.email ? normalizeEmail(before.email) : null;
+    if (previousEmail === row.targetEmail) return false;
+    const [settings, emails] = await Promise.all([
+      tx.programSettings.findUnique({
+        where: { id: "program" },
+        select: { secondaryEmailBindingEnabled: true },
+      }),
+      associatedAccountEmails(tx, userId),
+    ]);
+    const secondaryEmailBindingEnabled =
+      settings?.secondaryEmailBindingEnabled ?? true;
+    // associatedAccountEmails unions verified AccountEmail rows with pending
+    // SECONDARY_EMAIL challenges; only a verified owned alias counts as already bound.
+    const targetIsOwnedAlias = emails.some(
+      (address) => address.email === row.targetEmail && address.verifiedAt !== null,
+    );
+    const replacesPrimary = !secondaryEmailBindingEnabled && !targetIsOwnedAlias;
     if (
+      !replacesPrimary &&
       !emails.some((address) => address.email === row.targetEmail) &&
       before.emailVerifiedAt &&
       emails.length >= MAX_SECONDARY_EMAILS + 1
@@ -212,6 +233,31 @@ export async function confirmEmailChange(
         where: { id: userId },
         data: { email: row.targetEmail, emailVerifiedAt: new Date() },
       });
+      // When secondary-email binding is disabled, changing to a brand-new primary
+      // replaces the previous primary instead of retaining it as a new secondary alias.
+      // Deleting after User.update lets the DB trigger insert the new primary and
+      // queue primary_changed security notices before revoking the removed alias.
+      if (replacesPrimary && previousEmail) {
+        const now = new Date();
+        await tx.accountEmail.deleteMany({
+          where: { userId, email: previousEmail },
+        });
+        await tx.passwordResetToken.updateMany({
+          where: { userId, targetEmail: previousEmail, consumedAt: null },
+          data: { consumedAt: now },
+        });
+        await tx.emailVerificationCode.updateMany({
+          where: {
+            userId,
+            consumedAt: null,
+            OR: [
+              { targetEmail: previousEmail },
+              { purpose: { in: ["LOGIN_2FA", "PASSWORD_CHANGE"] } },
+            ],
+          },
+          data: { consumedAt: now },
+        });
+      }
       // A replacement can complete a pending secondary challenge for this account.
       await tx.emailVerificationCode.updateMany({
         where: {

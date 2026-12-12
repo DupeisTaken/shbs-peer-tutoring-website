@@ -60,15 +60,23 @@ export async function assertRequestNoticeManager(
   tx: TransactionDb,
   id: string,
 ) {
+  await lockUsernameNamespace(tx);
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
   const user = await tx.user.findUnique({
     where: { id },
-    select: { role: true, suspendedAt: true, mergedIntoId: true },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
   });
   if (
     !user ||
     !["ADMIN", "HEAD"].includes(user.role) ||
     user.suspendedAt ||
-    user.mergedIntoId
+    user.mergedIntoId ||
+    user.recoveryVoidedAt
   )
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -254,9 +262,14 @@ async function sourceRecipientLocale(
   if (!userId) return fallback;
   const user = await tx.user.findUnique({
     where: { id: userId },
-    select: { email: true, emailLocale: true, mergedIntoId: true },
+    select: {
+      email: true,
+      emailLocale: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
   });
-  if (!user || user.mergedIntoId) return fallback;
+  if (!user || user.mergedIntoId || user.recoveryVoidedAt) return fallback;
   if (user.email === recipient) return normalizeEmailLocale(user.emailLocale);
   const alias = await tx.accountEmail.findUnique({
     where: { email: recipient },
@@ -317,7 +330,11 @@ export async function requestNoticeLocale(
     const direct =
       !owner && tuteeId
         ? await tx.user.findFirst({
-            where: { studentId: tuteeId, mergedIntoId: null },
+            where: {
+              studentId: tuteeId,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+            },
             select: { id: true },
           })
         : null;
@@ -412,9 +429,9 @@ export async function retryRequestNotice(
   actor: { id: string; name?: string | null },
 ) {
   return inTransaction(db, async (tx) => {
+    await assertRequestNoticeManager(tx, actor.id);
     await lockRequestNoticeSource(tx, source);
     await lockEntity(tx, `request-notice:${source.kind}:${source.id}`);
-    await assertRequestNoticeManager(tx, actor.id);
     await assertSourceExists(tx, source);
     const row = await tx.emailDelivery.findFirst({
       where: { requestKind: source.kind, requestId: source.id },

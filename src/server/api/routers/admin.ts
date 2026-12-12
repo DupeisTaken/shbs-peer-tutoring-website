@@ -13,6 +13,7 @@ import {
 import {
   activePairingRosterWhere,
   assertOperationalPairing,
+  executionParticipantId,
   executionParticipantIdsBatch,
   releaseDisbandedPairingReservations,
   supersededPairingIds,
@@ -110,7 +111,6 @@ import {
 import {
   changeSchoolDeparture,
   requireSchoolParticipation,
-  requireStudentSchoolParticipation,
 } from "~/server/school-departure";
 import {
   currentAcademicInput,
@@ -555,6 +555,9 @@ export const adminRouter = createTRPCRouter({
               role: true,
               tutorAccessRevoked: true,
               suspendedAt: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+              schoolDeparture: { select: { reason: true } },
               name: true,
               alternativeNames: true,
               profileVersion: true,
@@ -2998,8 +3001,16 @@ export const adminRouter = createTRPCRouter({
               select: { id: true, email: true },
             });
             if (linkedStudent) await lockAccountProfile(tx, linkedStudent.id);
-            if (input.status !== "INACTIVE")
-              await requireStudentSchoolParticipation(tx, input.id);
+            if (input.status !== "INACTIVE") {
+              await requireParticipantSourceParticipation(tx, "TUTEE", input.id);
+              if ((await executionParticipantId(tx, "TUTEE", input.id)) !== input.id) {
+                throw new TRPCError({
+                  code: "CONFLICT",
+                  message:
+                    "This tutee profile was consolidated into another active profile. Review the current roster before assigning or reactivating it.",
+                });
+              }
+            }
             await lockEntity(tx, `tutee:${input.id}`);
             const before = await tx.tutee.findUniqueOrThrow({
               where: { id: input.id },
@@ -5460,7 +5471,14 @@ export const adminRouter = createTRPCRouter({
             message: "This removal isn't in effect.",
           });
         }
-        await requireStudentSchoolParticipation(tx, req.tuteeId);
+        await requireParticipantSourceParticipation(tx, "TUTEE", req.tuteeId);
+        if ((await executionParticipantId(tx, "TUTEE", req.tuteeId)) !== req.tuteeId) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This tutee profile was consolidated into another active profile. Review the current roster before assigning or reactivating it.",
+          });
+        }
         await preserveHistoricalAcademics(tx, "TUTEE", req.tuteeId);
         const transitioned = await tx.tuteeRemovalRequest.updateMany({
           where: { id: req.id, state: "APPROVED" },

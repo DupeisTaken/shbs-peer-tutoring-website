@@ -1,4 +1,6 @@
 import { requireSchoolParticipation } from "./school-departure";
+import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
+import { executionParticipantId } from "./participant-execution";
 import { assertFeatureEnabled } from "./program/features";
 import { lockAccountProfile } from "~/server/account-profile";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
@@ -318,7 +320,14 @@ export async function decideMembership(
           ? null
           : await tx.user.findUnique({
               where: { tutorId: member.id },
-              select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+              select: {
+                id: true,
+                role: true,
+                suspendedAt: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+                tutorAccessRevoked: true,
+              },
             });
       if (member.kind === "tutor" && freshOwner?.id !== ownerId) {
         throw new TRPCError({
@@ -374,6 +383,50 @@ export async function decideMembership(
             "Membership changed since this request. Decline it and review the current roster.",
         });
       }
+      if (approve && request.kind === "REENTRY") {
+        if (kind === "crew") {
+          if (current.suspendedAt)
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Cannot approve reentry for a suspended account.",
+            });
+          if (current.role === "VIEWER")
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Cannot approve reentry for a Viewer account.",
+            });
+          await requireSchoolParticipation(tx, member.id);
+          await requireAcademicConfirmation(tx, member.id);
+        } else {
+          if (freshOwner?.suspendedAt)
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Cannot approve reentry for a suspended account.",
+            });
+          if (freshOwner?.role === "VIEWER")
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Cannot approve reentry for a Viewer account.",
+            });
+          if (freshOwner?.tutorAccessRevoked)
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message:
+                "Tutoring access was revoked. Restore tutoring access before approving reentry.",
+            });
+          if ((await executionParticipantId(tx, "TUTOR", member.id)) !== member.id)
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "This tutor profile was consolidated into another active profile. Review the current roster before approving reentry.",
+            });
+          await requireParticipantSourceParticipation(tx, "TUTOR", member.id);
+          if (freshOwner) {
+            await requireSchoolParticipation(tx, freshOwner.id);
+            await requireAcademicConfirmation(tx, freshOwner.id);
+          }
+        }
+      }
       const state = approve ? "APPROVED" : "DENIED";
       const changed =
         kind === "tutor"
@@ -396,21 +449,6 @@ export async function decideMembership(
           message: "This request is already resolved.",
         });
       if (approve) {
-        if (request.kind === "REENTRY") {
-          const owner =
-            kind === "crew"
-              ? member.id
-              : (
-                  await tx.user.findUnique({
-                    where: { tutorId: member.id },
-                    select: { id: true },
-                  })
-                )?.id;
-          if (owner) {
-            await requireSchoolParticipation(tx, owner);
-            await requireAcademicConfirmation(tx, owner);
-          }
-        }
         const status = request.kind === "OPT_OUT" ? "OPTED_OUT" : "ACTIVE";
         if (kind === "tutor")
           await tx.tutor.update({ where: { id: member.id }, data: { status } });
@@ -420,15 +458,7 @@ export async function decideMembership(
             data: { crewStatus: status, profileVersion: { increment: 1 } },
           });
       }
-      const userId =
-        kind === "crew"
-          ? member.id
-          : (
-              await tx.user.findUnique({
-                where: { tutorId: member.id },
-                select: { id: true },
-              })
-            )?.id;
+      const userId = kind === "crew" ? member.id : freshOwner?.id;
       if (userId)
         await withRecoveryDeliverySource(
           tx,

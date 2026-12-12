@@ -144,18 +144,9 @@ export const studentWorkflowRouter = createTRPCRouter({
     ),
   resendSignupNotice: adminProcedure
     .input(z.object({ id }).strict())
-    .mutation(async ({ ctx, input }) => {
-      const actor = await ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-      });
-      if (
-        !["HEAD", "ADMIN", "COORDINATOR"].includes(actor.role) ||
-        actor.suspendedAt ||
-        actor.mergedIntoId
-      )
-        throw new TRPCError({ code: "FORBIDDEN" });
-      return retrySignupNotices(ctx.db, input.id);
-    }),
+    .mutation(({ ctx, input }) =>
+      retrySignupNotices(ctx.db, input.id, ctx.session.user.id),
+    ),
   signup: protectedProcedure
     .input(z.object({ id }).strict())
     .query(({ ctx, input }) =>

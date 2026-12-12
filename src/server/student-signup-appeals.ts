@@ -20,6 +20,8 @@ import { lockCatalogue } from "./qualifications";
 import { lockStudentRequestReview } from "./request-invalidity";
 import { assertSignupEditPeriod } from "./student-signup-editor";
 import { ownedStudentIds } from "./student-ownership";
+import { requirePolicy } from "./policy-acceptance";
+import { requireSchoolParticipation } from "./school-departure";
 import { consumeStudentAction } from "./student-workflow";
 import { closeStudentRequest } from "./student-request-state";
 import {
@@ -83,11 +85,16 @@ async function deliveryOwner(tx: DomainDb, row: StudentSurvey) {
     ? await tx.user.findUnique({ where: { id: retained.userId } })
     : row.tuteeId
       ? await tx.user.findFirst({
-          where: { studentId: row.tuteeId, mergedIntoId: null },
+          where: {
+            studentId: row.tuteeId,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+          },
         })
       : null;
   if (owner) {
-    if (owner.suspendedAt || owner.mergedIntoId) return null;
+    if (owner.suspendedAt || owner.mergedIntoId || owner.recoveryVoidedAt)
+      return null;
     const secondary = owner.emailVerifiedAt
       ? null
       : await tx.accountEmail.findFirst({
@@ -107,6 +114,7 @@ async function deliveryOwner(tx: DomainDb, row: StudentSurvey) {
   if (row.confirmedAt) return null;
   const candidate = await tx.user.findFirst({
     where: {
+      recoveryVoidedAt: null,
       OR: [
         { email: row.email },
         { emails: { some: { email: row.email, verifiedAt: { not: null } } } },
@@ -153,9 +161,15 @@ function noticeToken(
     )
     .digest("hex");
 }
-async function lockedSource(tx: TransactionDb, sourceId: string) {
-  await lockEntity(tx, "program:period");
-  await lockUsernameNamespace(tx);
+async function lockedSource(
+  tx: TransactionDb,
+  sourceId: string,
+  options?: { skipPrefixLocks?: boolean },
+) {
+  if (!options?.skipPrefixLocks) {
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+  }
   await lockCatalogue(tx);
   const initial = await tx.studentSurvey.findUnique({
     where: { id: sourceId },
@@ -397,9 +411,27 @@ export async function deliverSignupNotices(
 }
 /** Existing staff resend authority applies only to an already-applied survey flag.
  * Credential recovery retains the same source/account and delivery receipt. */
-export async function retrySignupNotices(db: DomainDb, surveyId: string) {
+export async function retrySignupNotices(
+  db: DomainDb,
+  surveyId: string,
+  actorUserId?: string,
+) {
   const result = await inTransaction(db, async (tx) => {
-    const row = await lockedSource(tx, surveyId);
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    if (actorUserId !== undefined) {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actorUserId} FOR SHARE`;
+      const actor = await tx.user.findUnique({ where: { id: actorUserId } });
+      if (
+        !actor ||
+        !["HEAD", "ADMIN", "COORDINATOR"].includes(actor.role) ||
+        actor.suspendedAt ||
+        actor.mergedIntoId ||
+        actor.recoveryVoidedAt
+      )
+        throw new TRPCError({ code: "FORBIDDEN" });
+    }
+    const row = await lockedSource(tx, surveyId, { skipPrefixLocks: true });
     await assertSignupEditPeriod(tx, row);
     if (!row.invalidatedAt) return { queued: false, emailSent: false };
     const capability = await tx.studentSignupNotice.findUnique({
@@ -578,18 +610,28 @@ export async function appealStudentSignup(
   userId?: string,
 ) {
   return inTransaction(db, async (tx) => {
-    const row =
-      "token" in input
-        ? await sourceFromToken(tx, input.token)
-        : await lockedSource(tx, input.id);
-    if (!("token" in input)) {
-      const actor = userId
-        ? await tx.user.findUnique({ where: { id: userId } })
-        : null;
+    let row: StudentSurvey;
+    if ("token" in input) {
+      row = await sourceFromToken(tx, input.token);
+    } else {
+      if (!userId) throw new TRPCError({ code: "FORBIDDEN" });
+      await lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+      const actor = await tx.user.findUnique({ where: { id: userId } });
       if (
         !actor ||
+        actor.role === "VIEWER" ||
         actor.suspendedAt ||
         actor.mergedIntoId ||
+        actor.recoveryVoidedAt ||
+        !actor.tuteeMember
+      )
+        throw new TRPCError({ code: "FORBIDDEN" });
+      await requireSchoolParticipation(tx, actor.id);
+      await requirePolicy(tx, actor.id, "tutee-policy");
+      row = await lockedSource(tx, input.id, { skipPrefixLocks: true });
+      if (
         !row.tuteeId ||
         !(await ownedStudentIds(tx, actor.id)).includes(row.tuteeId)
       )
@@ -676,21 +718,31 @@ export async function resolveStudentSignupAppeal(
 ) {
   const result = await inTransaction(db, async (tx) => {
     // Closure shares the period admission order with participation transfer.
+    // Authorize and share-lock the acting administrator before looking up the
+    // appeal so unauthorized callers cannot probe appeal existence.
     await lockEntity(tx, "program:period");
-    const first = await tx.studentSignupAppeal.findUniqueOrThrow({
-      where: { id: input.id },
-    });
-    const row = await lockedSource(tx, first.surveyId);
-    const actor = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    await lockUsernameNamespace(tx);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    const actor = await tx.user.findUnique({ where: { id: userId } });
     if (
+      !actor ||
       !["HEAD", "ADMIN"].includes(actor.role) ||
       actor.suspendedAt ||
-      actor.mergedIntoId
+      actor.mergedIntoId ||
+      actor.recoveryVoidedAt
     )
       throw new TRPCError({ code: "FORBIDDEN" });
-    const appeal = await tx.studentSignupAppeal.findUniqueOrThrow({
+    const first = await tx.studentSignupAppeal.findUnique({
       where: { id: input.id },
     });
+    if (!first) throw new TRPCError({ code: "NOT_FOUND" });
+    const row = await lockedSource(tx, first.surveyId, {
+      skipPrefixLocks: true,
+    });
+    const appeal = await tx.studentSignupAppeal.findUnique({
+      where: { id: input.id },
+    });
+    if (!appeal) throw new TRPCError({ code: "NOT_FOUND" });
     const decisionHash = studentSignupIntentDigest({
       id: input.id,
       approve: input.approve,

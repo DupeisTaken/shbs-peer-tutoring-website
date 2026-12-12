@@ -84,6 +84,115 @@ import {
   recoveryAccountSelect,
   trackRecoveryEntity,
 } from "~/server/recovery/capture";
+import { participantSourceRestrictions } from "~/server/participant-source-restrictions";
+
+export type EmailMatchedTutorBlockReason =
+  | "LINKED_TO_OTHER_USER"
+  | "RETAINED_OWNER_CONFLICT"
+  | "HISTORY_OWNERSHIP_CONFLICT"
+  | "HISTORY_QUARANTINED"
+  | "CONSOLIDATED_SOURCE"
+  | "SOURCE_RESTRICTION";
+
+/** Pure guard for email-matched Tutor reuse (mirrors src/server/auth/tutor-link.ts
+ * plus source participation restrictions). Email is only a linking hint and must
+ * never override existing linkage, retained ownership, history quarantine, active
+ * consolidation, or unresolved source restrictions. */
+export function emailMatchedTutorBlockReason(input: {
+  targetUserId: string | null;
+  linkedUserId: string | null;
+  retainedOwnerUserId: string | null;
+  ownership: {
+    readerUserId: string | null;
+    quarantineUserIds: readonly string[];
+  } | null;
+  consolidationActive: boolean;
+  restrictionBlockers: readonly {
+    userId: string;
+    reason: "MISSING_SOURCE" | "SUSPENDED" | "VOIDED" | "SCHOOL_DEPARTURE";
+  }[];
+  allowVoidedUserId?: string | null;
+}): EmailMatchedTutorBlockReason | null {
+  const {
+    targetUserId,
+    linkedUserId,
+    retainedOwnerUserId,
+    ownership,
+    consolidationActive,
+    restrictionBlockers,
+    allowVoidedUserId,
+  } = input;
+  if (linkedUserId && linkedUserId !== targetUserId)
+    return "LINKED_TO_OTHER_USER";
+  if (retainedOwnerUserId && retainedOwnerUserId !== targetUserId)
+    return "RETAINED_OWNER_CONFLICT";
+  if (ownership) {
+    if (targetUserId && ownership.quarantineUserIds.includes(targetUserId))
+      return "HISTORY_QUARANTINED";
+    if (!targetUserId || ownership.readerUserId !== targetUserId)
+      return "HISTORY_OWNERSHIP_CONFLICT";
+  }
+  if (consolidationActive) return "CONSOLIDATED_SOURCE";
+  const effectiveBlockers = restrictionBlockers.filter(
+    (blocker) =>
+      !(
+        allowVoidedUserId &&
+        blocker.userId === allowVoidedUserId &&
+        blocker.reason === "VOIDED"
+      ),
+  );
+  if (effectiveBlockers.length > 0) return "SOURCE_RESTRICTION";
+  return null;
+}
+
+/** Verify an email-matched Tutor row is safe to bind or reactivate for targetUserId. */
+export async function assertEmailMatchedTutorReusable(
+  tx: TransactionDb,
+  tutorId: string,
+  targetUserId: string | null,
+  options?: { allowVoidedUserId?: string | null },
+) {
+  const [tutor, ownership, consolidation, restrictions] = await Promise.all([
+    tx.tutor.findUnique({
+      where: { id: tutorId },
+      select: {
+        user: { select: { id: true } },
+        retainedOwner: { select: { userId: true } },
+      },
+    }),
+    tx.historyRowOwnership.findUnique({
+      where: { entity_recordId: { entity: "Tutor", recordId: tutorId } },
+      select: { readerUserId: true, quarantineUserIds: true },
+    }),
+    tx.participantConsolidation.findUnique({
+      where: { kind_sourceId: { kind: "TUTOR", sourceId: tutorId } },
+      select: { active: true },
+    }),
+    participantSourceRestrictions(tx, "TUTOR", tutorId),
+  ]);
+  const reason = emailMatchedTutorBlockReason({
+    targetUserId,
+    linkedUserId: tutor?.user?.id ?? null,
+    retainedOwnerUserId: tutor?.retainedOwner?.userId ?? null,
+    ownership,
+    consolidationActive: consolidation?.active === true,
+    restrictionBlockers: restrictions.blockers,
+    allowVoidedUserId: options?.allowVoidedUserId ?? null,
+  });
+  if (!reason) return;
+  if (reason === "SOURCE_RESTRICTION") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Resolve this participation source's original account suspension or school departure through its owning workflow before activating or assigning it.",
+    });
+  }
+  throw new TRPCError({
+    code: "CONFLICT",
+    message:
+      "This email matches a protected or consolidated tutor record. Ask Head to review the account linkage before continuing.",
+  });
+}
 
 /** Registration codes stay valid for one week — long enough to distribute and use. */
 export const CODE_TTL_DAYS = 7;
@@ -1284,17 +1393,38 @@ async function completeRegistrationLocked(
       : gradYear;
     // Resolve (or create) the Tutor.
     let tutorId: string;
+    let shouldCheckTutorReuse = false;
     if (row.tutorId) {
       tutorId = row.tutorId;
+      shouldCheckTutorReuse = true;
     } else if (existingUser?.tutorId) {
       tutorId = existingUser.tutorId;
     } else {
-      // Reuse an existing tutor on this email if present, else create one.
+      // Reuse an existing tutor on this email only after verifying ownership,
+      // quarantine, consolidation, and source-participation restrictions.
       const byEmail = await tx.tutor.findUnique({
         where: { email },
         select: { id: true },
       });
       tutorId = byEmail?.id ?? "";
+      shouldCheckTutorReuse = Boolean(byEmail);
+    }
+    if (tutorId) {
+      await lockEntity(tx, `tutor:${tutorId}`);
+      await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${tutorId} FOR NO KEY UPDATE`;
+    }
+    if (shouldCheckTutorReuse && tutorId) {
+      await assertEmailMatchedTutorReusable(
+        tx,
+        tutorId,
+        existingUser?.id ?? null,
+        {
+          allowVoidedUserId:
+            existingUser?.recoveryVoidedAt && recoveryActionId
+              ? existingUser.id
+              : null,
+        },
+      );
     }
 
     const rosterTutor = tutorId

@@ -111,7 +111,19 @@ export async function assignmentMismatches(
         : null;
     const tutor = await tx.tutor.findUnique({
       where: { id: selection.tutorId },
-      include: { user: { select: { id: true, tutorAccessRevoked: true } } },
+      include: {
+        user: {
+          select: {
+            id: true,
+            role: true,
+            tutorAccessRevoked: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            schoolDeparture: { select: { reason: true } },
+          },
+        },
+      },
     });
     if (tutor) await requireParticipantSourceParticipation(tx, "TUTOR", tutor.id);
     if (
