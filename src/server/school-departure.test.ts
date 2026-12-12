@@ -8,6 +8,7 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
 import { DEPARTURE_REQUEST_RATE_LIMIT } from "~/server/api/routers/departure";
+import { currentPolicy } from "~/server/policy-acceptance";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const head = "c194000000000000000000001";
@@ -739,13 +740,17 @@ it.each(["GRADUATED", "TRANSFERRED"] as const)(
     const activeTerm = await db.term.findFirstOrThrow({
       where: { active: true },
     });
+    const policy = await currentPolicy(db, "tutee-policy");
     const survey = await db.studentSurvey.create({
       data: {
-        email: "person@example.test",
+        email: "participant194@example.test",
         tokenHash: `dep-appeal-${action}`,
+        expiresAt: new Date(Date.now() + 86_400_000),
         state: "OPEN",
         intakeTermId: activeTerm.id,
-        tuteeId: student,
+        tuteeId: studentId,
+        policyRevision: policy.revision,
+        policySnapshot: policy.documents,
         invalidityVersion: 1,
         invalidatedAt: new Date(),
         payload: {},

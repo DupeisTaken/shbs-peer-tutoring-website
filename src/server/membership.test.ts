@@ -9,7 +9,7 @@ vi.mock("./participant-source-restrictions", () => ({
   requireParticipantSourceParticipation: vi.fn(async () => undefined),
 }));
 vi.mock("./participant-execution", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./participant-execution")>();
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     executionParticipantId: vi.fn(async (_tx, _kind, id: string) => id),
@@ -44,11 +44,11 @@ vi.mock("./recovery/delivery-effects", () => ({
   withRecoveryDeliverySource: vi.fn(async (_tx, _src, fn: () => Promise<unknown>) => fn()),
 }));
 vi.mock("./transactions", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./transactions")>();
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     inTransaction: vi.fn(async (db: DomainDb, fn: (tx: TransactionDb) => Promise<unknown>) =>
-      fn(db as unknown as TransactionDb),
+      fn(db),
     ),
     lockEntity: vi.fn(async () => undefined),
   };

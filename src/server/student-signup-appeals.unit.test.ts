@@ -39,11 +39,11 @@ vi.mock("~/server/student-ownership", () => ({
 }));
 
 vi.mock("~/server/transactions", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("~/server/transactions")>();
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     inTransaction: vi.fn(async (db: DomainDb, fn: (tx: TransactionDb) => Promise<unknown>) =>
-      fn(db as unknown as TransactionDb),
+      fn(db),
     ),
     lockEntity: vi.fn(async (_tx: TransactionDb, key: string) => {
       events.push(`lockEntity:${key}`);

@@ -16,11 +16,11 @@ vi.mock("~/server/account-profile", () => ({
 }));
 
 vi.mock("~/server/transactions", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("~/server/transactions")>();
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     inTransaction: vi.fn(async (db: DomainDb, fn: (tx: TransactionDb) => Promise<unknown>) =>
-      fn(db as unknown as TransactionDb),
+      fn(db),
     ),
     lockEntity: vi.fn(async (_tx: TransactionDb, key: string) => {
       callOrder.push(`lockEntity:${key}`);
@@ -29,7 +29,7 @@ vi.mock("~/server/transactions", async (importOriginal) => {
 });
 
 vi.mock("./account-emails", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./account-emails")>();
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     assertEmailAvailable: vi.fn(async () => undefined),
@@ -137,25 +137,31 @@ describe("confirmEmailChange secondary-email policy & locks (#1133)", () => {
     expect(tx.accountEmail.deleteMany).toHaveBeenCalledWith({
       where: { userId: "user-1", email: "old@example.test" },
     });
-    expect(tx.passwordResetToken.updateMany).toHaveBeenCalledWith({
-      where: {
-        userId: "user-1",
-        targetEmail: "old@example.test",
-        consumedAt: null,
-      },
-      data: { consumedAt: expect.any(Date) },
+    expect(tx.passwordResetToken.updateMany).toHaveBeenCalledOnce();
+    const resetArg = (tx.passwordResetToken.updateMany.mock.calls as unknown[][])[0]?.[0] as {
+      where: Record<string, unknown>;
+      data: { consumedAt: Date };
+    };
+    expect(resetArg.where).toEqual({
+      userId: "user-1",
+      targetEmail: "old@example.test",
+      consumedAt: null,
     });
-    expect(tx.emailVerificationCode.updateMany).toHaveBeenCalledWith({
-      where: {
-        userId: "user-1",
-        consumedAt: null,
-        OR: [
-          { targetEmail: "old@example.test" },
-          { purpose: { in: ["LOGIN_2FA", "PASSWORD_CHANGE"] } },
-        ],
-      },
-      data: { consumedAt: expect.any(Date) },
+    expect(resetArg.data.consumedAt).toBeInstanceOf(Date);
+
+    const codeUpdateCalls = (tx.emailVerificationCode.updateMany.mock.calls as unknown[][]).map(
+      (args) => args[0] as { where: Record<string, unknown>; data: { consumedAt: Date } },
+    );
+    const revokeCall = codeUpdateCalls.find((arg) => "OR" in arg.where);
+    expect(revokeCall?.where).toEqual({
+      userId: "user-1",
+      consumedAt: null,
+      OR: [
+        { targetEmail: "old@example.test" },
+        { purpose: { in: ["LOGIN_2FA", "PASSWORD_CHANGE"] } },
+      ],
     });
+    expect(revokeCall?.data.consumedAt).toBeInstanceOf(Date);
   });
 
   it("retains old primary when secondaryEmailBindingEnabled is true and enforces MAX_SECONDARY_EMAILS + 1", async () => {

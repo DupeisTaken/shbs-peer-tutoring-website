@@ -1094,6 +1094,7 @@ it("enforces single-subject drop cooldown, stamps reopenedAt, and resets priorit
     data: {
       surveyId: row.id,
       kind: "SUBJECT_DROP",
+      requestedByUserId: user.id,
       state: "APPROVED",
       subjectId: "science",
       reason: "Dropped science",
@@ -1144,7 +1145,8 @@ it("enforces single-subject drop cooldown, stamps reopenedAt, and resets priorit
   const updatedSurvey = await db.studentSurvey.findUniqueOrThrow({
     where: { id: row.id },
   });
-  expect(updatedSurvey.priorityAt.getTime()).toBeGreaterThan(
+  expect(updatedSurvey.priorityAt).not.toBeNull();
+  expect(updatedSurvey.priorityAt!.getTime()).toBeGreaterThan(
     originalPriorityAt.getTime(),
   );
 });

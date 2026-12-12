@@ -9,18 +9,18 @@ vi.mock("./exact-history-invitations", () => ({
   bindExactHistoryRecipient: vi.fn(async () => undefined),
 }));
 vi.mock("./tutee-history", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./tutee-history")>();
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     requireHistoryManager: vi.fn(async () => undefined),
   };
 });
 vi.mock("./transactions", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./transactions")>();
+  const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
     inTransaction: vi.fn(async (db: DomainDb, fn: (tx: TransactionDb) => Promise<unknown>) =>
-      fn(db as unknown as TransactionDb),
+      fn(db),
     ),
     lockEntity: vi.fn(async () => undefined),
   };

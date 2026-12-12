@@ -1754,7 +1754,7 @@ it.each(["COORDINATOR", "TUTOR"] as const)(
       caller("head").approval.decide({
         id: proposal.id,
         approve: true,
-        expectedFingerprint: proposal.fingerprint,
+        note: "Approve recorded chair rejection proposal",
       }),
     ).resolves.toMatchObject({ ok: true });
     const saved = await outcome(app.id);

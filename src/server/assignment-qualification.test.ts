@@ -28,13 +28,14 @@ let ticket: {
   usedAt: Date | null;
 } | null;
 const grants = vi.fn(async () => 0);
+const tutorFindUnique = vi.fn(async () => ({
+  id: "tutor",
+  englishName: "Ada",
+  status: "ACTIVE",
+}));
 const tx = {
   tutor: {
-    findUnique: vi.fn(async () => ({
-      id: "tutor",
-      englishName: "Ada",
-      status: "ACTIVE",
-    })),
+    findUnique: tutorFindUnique,
   },
   subject: {
     findUnique: vi.fn(async () => ({
@@ -191,7 +192,7 @@ it.each([
   ["departed (GRADUATED)", { id: "u1", role: "TUTOR", tutorAccessRevoked: false, suspendedAt: null, mergedIntoId: null, recoveryVoidedAt: null, schoolDeparture: { reason: "GRADUATED" } }],
   ["departed (TRANSFERRED)", { id: "u1", role: "TUTOR", tutorAccessRevoked: false, suspendedAt: null, mergedIntoId: null, recoveryVoidedAt: null, schoolDeparture: { reason: "TRANSFERRED" } }],
 ])("rejects tutor whose linked user is %s in assignmentMismatches (#1135)", async (_label, user) => {
-  vi.mocked(tx.tutor.findUnique).mockResolvedValueOnce({
+  tutorFindUnique.mockResolvedValueOnce({
     id: "tutor",
     englishName: "Ada",
     status: "ACTIVE",
@@ -200,7 +201,7 @@ it.each([
   await expect(
     prepareAssignmentOverride(tx, "actor", operation, value),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-  expect(tx.tutor.findUnique).toHaveBeenCalledWith({
+  expect(tutorFindUnique).toHaveBeenCalledWith({
     where: { id: "tutor" },
     include: {
       user: {
@@ -219,7 +220,7 @@ it.each([
 });
 
 it("admits returned tutors (schoolDeparture.reason = null) in assignmentMismatches (#1135)", async () => {
-  vi.mocked(tx.tutor.findUnique).mockResolvedValueOnce({
+  tutorFindUnique.mockResolvedValueOnce({
     id: "tutor",
     englishName: "Ada",
     status: "ACTIVE",
