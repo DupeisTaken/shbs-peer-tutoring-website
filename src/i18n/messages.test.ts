@@ -10,6 +10,7 @@ import ja from "../../messages/ja.json";
 import ko from "../../messages/ko.json";
 import zh from "../../messages/zh.json";
 import { LOCALES, type Locale } from "./config";
+import { translationMessageCompatibility } from "~/lib/translation-message-contract";
 import { TutorStatus } from "../../generated/prisma";
 
 const bundledMessages = {
@@ -631,6 +632,7 @@ describe("copy quality and EN/ZH consistency regressions (#825-#828)", () => {
       expect(text).not.toContain("账户");
       expect(text).not.toContain("载入");
       expect(text).not.toContain("服务时长");
+      expect(text).not.toContain("巡视");
       expect(text).not.toContain("结对");
       expect(text).not.toMatch(/（选填）|（可选）/);
       expect(text).not.toMatch(/\bHEAD\b/);
@@ -870,5 +872,255 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
         expect(value, `${locale}: ${value}`).not.toContain("—");
       }
     }
+  });
+});
+
+describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accuracy (#1144, #1145)", () => {
+  function flattenMessages(
+    obj: Record<string, unknown>,
+    prefix = "",
+    out: Record<string, string> = {},
+  ): Record<string, string> {
+    for (const [key, value] of Object.entries(obj)) {
+      const path = prefix ? `${prefix}.${key}` : key;
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        flattenMessages(value as Record<string, unknown>, path, out);
+      } else if (typeof value === "string") {
+        out[path] = value;
+      }
+    }
+    return out;
+  }
+
+  const flatByLocale = Object.fromEntries(
+    LOCALES.map((locale) => [
+      locale,
+      flattenMessages(bundledMessages[locale] as unknown as Record<string, unknown>),
+    ]),
+  ) as Record<Locale, Record<string, string>>;
+
+  const enFlat = flatByLocale.en;
+  const nonEnLocales = LOCALES.filter((locale): locale is Exclude<Locale, "en"> => locale !== "en");
+  const extraLocales: readonly Locale[] = ["es", "fr", "de", "ja", "ko", "el"];
+  const nonLatinLocales: readonly Locale[] = ["zh", "ja", "ko", "el"];
+
+  it("enforces compatible ICU placeholders and argument kinds across all 8 bundled locales (#1144)", () => {
+    const failures: string[] = [];
+    for (const locale of nonEnLocales) {
+      const catalog = flatByLocale[locale];
+      for (const [key, source] of Object.entries(enFlat)) {
+        const translated = catalog[key];
+        if (translated === undefined) {
+          failures.push(`${locale}:${key} missing`);
+          continue;
+        }
+        const compat = translationMessageCompatibility(source, translated);
+        if (!compat.compatible) {
+          failures.push(`${locale}:${key} -> ${JSON.stringify(compat)}`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  it("rejects untranslated English fallback strings in non-English bundled catalogs (#1144)", () => {
+    // Explicit minimal allowlist for proper nouns, tokens, codes, email placeholders,
+    // and genuine cross-script/Latin-script loanwords that intentionally match English.
+    const globalTokenAllowlist = new Set([
+      "admin.program.confirmPlaceholder", // literal "REFRESH"
+      "admin.applications.qual.ap", // "AP {score}"
+      "admin.reports.csv", // "CSV"
+    ]);
+
+    const phraseAllowlistByLocale: Partial<Record<Locale, Set<string>>> = {
+      zh: new Set([
+        "auth.register.step.email.placeholder",
+        "admin.registrationCodes.emailPlaceholder",
+      ]),
+      ja: new Set([
+        "auth.register.step.email.placeholder",
+        "admin.registrationCodes.emailPlaceholder",
+        "admin.landing.sections.slug.placeholder",
+      ]),
+      ko: new Set([
+        "auth.register.step.email.placeholder",
+        "admin.registrationCodes.emailPlaceholder",
+      ]),
+      el: new Set([
+        "auth.register.step.email.placeholder",
+        "admin.registrationCodes.emailPlaceholder",
+        "admin.program.features.name.EMAIL_2FA",
+        "monthlyHours.emailHtmlTab",
+        "schoolHours.emailHtml",
+      ]),
+      es: new Set(["schoolHours.rawChangeDuration"]),
+      fr: new Set(["admin.applications.na", "schoolHours.rawChangeDuration"]),
+      de: new Set(["admin.landing.layout.blockTypes.RICH_TEXT"]),
+    };
+
+    const nonLatinExactAllowlist: Record<"zh" | "ja" | "ko" | "el", Set<string>> = {
+      zh: new Set([
+        ...globalTokenAllowlist,
+        "auth.register.step.email.placeholder",
+        "admin.history.s1",
+        "admin.history.s2",
+        "admin.registrationCodes.emailPlaceholder",
+        "emailPreferences.english",
+      ]),
+      ja: new Set([
+        ...globalTokenAllowlist,
+        "auth.register.step.email.placeholder",
+        "admin.activity.panels.surveys.hours",
+        "admin.registrationCodes.emailPlaceholder",
+        "admin.landing.sections.slug.placeholder",
+      ]),
+      ko: new Set([
+        ...globalTokenAllowlist,
+        "auth.register.step.email.placeholder",
+        "admin.activity.panels.surveys.hours",
+        "admin.registrationCodes.emailPlaceholder",
+      ]),
+      el: new Set([
+        ...globalTokenAllowlist,
+        "auth.register.step.email.placeholder",
+        "admin.tutors.phEmail",
+        "admin.tutors.colEmail",
+        "admin.requests.banField.email",
+        "admin.program.features.name.EMAIL_2FA",
+        "admin.users.columns.email",
+        "admin.registrationCodes.emailPlaceholder",
+        "admin.registrationCodes.colEmail",
+        "admin.policies.editor.slugLabel",
+        "public.signup.fields.email",
+        "public.crewSignup.fields.email",
+        "public.viewerSignup.fields.email",
+        "profileCorrection.email",
+        "workflows.email",
+        "workflow.emailStatus",
+        "auditEventDetails.presentation.fields.emailEnabled",
+        "accountProfile.emailTitle",
+        "notificationPreferences.email",
+        "notificationPreferences.emailFor",
+        "monthlyHours.emailHtmlTab",
+        "schoolHours.emailHtml",
+      ]),
+    };
+
+    const stripPlaceholders = (text: string) =>
+      text.replace(/\{[^}]+\}/g, " ").replace(/[^A-Za-z0-9]+/g, " ").trim();
+
+    // 1. No key with Latin text may stay verbatim-English across all 6 additional locales.
+    const identicalInAllSix: string[] = [];
+    for (const [key, enVal] of Object.entries(enFlat)) {
+      const stripped = stripPlaceholders(enVal);
+      if (!/[A-Za-z]/.test(stripped)) continue;
+      if (globalTokenAllowlist.has(key)) continue;
+      if (extraLocales.every((locale) => flatByLocale[locale][key] === enVal)) {
+        identicalInAllSix.push(`${key} = ${JSON.stringify(enVal)}`);
+      }
+    }
+    expect(identicalInAllSix).toEqual([]);
+
+    // 2. Every non-English locale must translate multi-word / phrase-length strings.
+    const untranslatedPhrases: string[] = [];
+    for (const locale of nonEnLocales) {
+      const allowed = phraseAllowlistByLocale[locale];
+      for (const [key, enVal] of Object.entries(enFlat)) {
+        if (flatByLocale[locale][key] !== enVal) continue;
+        if (globalTokenAllowlist.has(key) || allowed?.has(key)) continue;
+        const stripped = stripPlaceholders(enVal);
+        const latinWords = stripped
+          .split(/\s+/)
+          .filter((token) => /[A-Za-z]/.test(token));
+        if (latinWords.length >= 2 || stripped.length >= 15) {
+          untranslatedPhrases.push(`${locale}:${key} = ${JSON.stringify(enVal)}`);
+        }
+      }
+    }
+    expect(untranslatedPhrases).toEqual([]);
+
+    // 3. Non-Latin locales (zh/ja/ko/el) must not leave even single-word Latin keys verbatim-English.
+    const untranslatedNonLatin: string[] = [];
+    for (const locale of nonLatinLocales) {
+      const allowed = nonLatinExactAllowlist[locale as "zh" | "ja" | "ko" | "el"];
+      for (const [key, enVal] of Object.entries(enFlat)) {
+        if (flatByLocale[locale][key] !== enVal) continue;
+        const stripped = stripPlaceholders(enVal);
+        if (!/[A-Za-z]/.test(stripped)) continue;
+        if (allowed.has(key)) continue;
+        untranslatedNonLatin.push(`${locale}:${key} = ${JSON.stringify(enVal)}`);
+      }
+    }
+    expect(untranslatedNonLatin).toEqual([]);
+  });
+
+  it("keeps qualification reload, CAPTCHA scope, translation permissions, session-flag enums, and period/timezone copy accurate (#1145)", () => {
+    // 1. Reload clears the typed note (qualification-review.tsx).
+    expect(en.qualificationRequests.reloadHelp).not.toMatch(/note is kept/i);
+    expect(en.qualificationRequests.reloadHelp).toMatch(/clears/i);
+    expect(zh.qualificationRequests.reloadHelp).not.toContain("已保留");
+    expect(zh.qualificationRequests.reloadHelp).toContain("清空");
+
+    // 2. CAPTCHA protects Crew applications in addition to tutee and viewer signups.
+    expect(en.captcha.scope).toMatch(/\bCrew\b/);
+    expect(zh.captcha.scope).toContain("巡查队");
+
+    // 3. Editing translations requires explicit Translator access even for management roles.
+    expect(en.admin.users.translateDefaultHint).not.toMatch(/can always edit/i);
+    expect(zh.admin.users.translateDefaultHint).not.toContain("始终可以编辑");
+
+    // 4. Session flag enum badges and filter options agree across every bundled locale.
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      for (const state of [
+        "PENDING",
+        "DISMISSED",
+        "WARNED",
+        "PENALIZED",
+        "ESCALATED",
+      ] as const) {
+        expect(
+          m.admin.sessionFlags.state[state],
+          `${locale}: sessionFlags.state.${state} === states.${state}`,
+        ).toBe(m.admin.sessionFlags.states[state]);
+      }
+    }
+
+    // 5. Mode- and timezone-aware keys avoid hardcoded quarter / UTC+8 assumptions.
+    const periodAndZoneKeys = [
+      "sessionPlanning.refreshBoundary",
+      "admin.meetings.subtitle",
+      "admin.meetings.autoSortHint",
+      "admin.tuteeRequests.removedHelp",
+      "admin.tuteeRequests.studentHelp",
+      "admin.tuteeRequests.wholeProgram",
+      "admin.requests.banFlagTitle",
+      "corrections.schoolTime",
+      "admin.program.signupWindow.timeZone",
+      ...Object.keys(enFlat).filter(
+        (k) => k.startsWith("signupTransition.") || k.startsWith("signupBanner."),
+      ),
+    ];
+    const hardcodedRe =
+      /quarter|trimestre|quartal|四半期|분기|τρίμηνο|季度|学季|UTC\+8|China Standard|北京时间|中国标准/i;
+    for (const locale of LOCALES) {
+      for (const key of periodAndZoneKeys) {
+        expect(
+          flatByLocale[locale][key],
+          `${locale}:${key} must stay period- and timezone-agnostic`,
+        ).not.toMatch(hardcodedRe);
+      }
+    }
+
+    // 6. Chinese service-hour keys use 时数 rather than 时长.
+    expect(zh.admin.adjustments.subtitle).not.toContain("时长");
+    expect(zh.admin.reports.sections.adjustments).toBe("时数调整");
+    expect(zh.admin.reports.stat.total).toBe("总时数");
+    expect(zh.approvals.review.fields.penaltyHours).toBe("扣除时数");
+    expect(zh.auditEventDetails.presentation.fields.penaltyHours).toBe("扣除时数");
+    expect(zh.tuteeHistory.amendments).toBe("时数调整");
+    expect(zh.accountDeletion.counts.patrols).toBe("巡查记录");
+    expect(zh.accountDeletion.counts.observations).toBe("巡查观察记录");
+    expect(zh.accountDeletion.counts.creditWindows).toBe("巡查时数窗口");
   });
 });

@@ -167,17 +167,17 @@ Open: `/admin/users`
 
 ### Before you start
 
-- Admin/Head access. Both apply ordinary account username edits directly under current management policy; Coordinators cannot submit account username edits.
+- Current management access. Admin and Head apply account username edits directly, use Assign Username, and edit unlinked tutor-roster handles. Coordinators can propose account username edits in Edit Profile → Username for Admin/Head review.
 
 ### Walkthrough
 
-1. **Inspect the current handle** Open Users & Roles and verify the exact login and linked tutor. For a verified eligible account without a handle, use Assign Username; reading the directory alone does not allocate one.
+1. **Inspect the current handle** Open Users & Roles and verify the exact login and linked tutor. For a verified eligible account without a handle, Admin/Head can use Assign Username and confirm in the dialog; reading the directory alone does not allocate one.
 
    Look for: Find Assign Username or the Username section inside Edit profile.
 
-2. **Edit explicitly** In Edit profile → Username, enter 1–64 ASCII letters or digits. Surrounding whitespace is trimmed and letters become lowercase. Review the old/new handles and the stated authority path.
+2. **Edit explicitly** In Edit Profile → Username, enter 1–64 ASCII letters or digits and the required Reason for Intervention. Surrounding whitespace is trimmed and letters become lowercase. Review the old/new handles and the stated authority path.
 
-3. **Review and save** Review the old/new handles and save through Admin/Head authority. Confirm the applied result; an unchanged save is a no-op. Current policy rechecks older pending proposals before any reviewed application.
+3. **Review and save** Review the old/new handles and reason, then choose Save username (Admin/Head) to submit directly or Request Admin Approval (Coordinator) to queue a proposal in Management Actions. Confirm the applied or queued result; an unchanged save is a no-op. Current policy rechecks older pending proposals before any reviewed application.
 
 4. **Verify current values** After the section refreshes, confirm the account and linked tutor handle changed together. Tell the owner to use the new handle or their existing email for sign-in after application.
 
@@ -417,7 +417,7 @@ Open: `/admin/messages/supervision`
 
 2. **Record the review reason** Enter a review reason of at least five characters and choose Open audited review on the exact message. Read the content and audit history. Supervision applies to messages covered by the disclosed rule.
 
-3. **Moderate explicitly** Check the exact message and enter the reason for changing it. Hide from participants and Restore for participants submit immediately. Check the resulting visibility and audit history. Use the separate account permission controls to restrict or restore contact access.
+3. **Moderate explicitly** Check the exact message, then choose Hide from participants or Restore for participants to open the moderation confirmation dialog. Enter a Reason for Intervention of at least five characters inside the dialog, wait through the 3-second countdown and confirm. Check the resulting visibility and audit history. Use the separate account permission controls to restrict or restore contact access.
 
 4. **Maintain permission rules separately** Choose Messaging permissions in Program Settings to inspect permitted contact groups by role or account. Choose Your inbox to send your own messages.
 

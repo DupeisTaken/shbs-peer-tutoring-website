@@ -579,8 +579,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Use the correct follow-up", "选择正确后续操作"),
         t(
-          "Open Edit details. Changing Willing to tutor saves immediately; Approve this subject and Remove approval source also submit immediately. Read the saved or Coordinator approval-request outcome before continuing. Admin/Head decide additional qualification applications separately. Check schedule and capacity independently when matching.",
-          "打开编辑详情。更改辅导意愿会立即保存；批准此科目及移除审批来源也会立即提交。继续前阅读保存结果或协调员的审核申请结果。额外资格申请由管理员或负责人另行决定；匹配时须另行检查排期和容量。",
+          "Open Edit details. Changing Willing to tutor updates a draft until you choose Save Override. Approve this subject and Remove approval source each open a confirmation dialog with a 3-second countdown and a required Reason for Intervention before submitting. Read the saved or Coordinator approval-request outcome before continuing. Admin/Head decide additional qualification applications separately. Check schedule and capacity independently when matching.",
+          "打开编辑详情。更改辅导意愿后仅更新草稿，需选择“保存覆盖修改”才会保存；“批准此科目”与“移除审批来源”均会打开带 3 秒倒计时且须填写“管理操作原因”的确认弹窗，确认后才提交。继续前阅读保存结果或协调员的审核申请结果。额外资格申请由管理员或负责人另行决定；匹配时须另行检查排期和容量。",
         ),
       ],
     ],
@@ -648,15 +648,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Check and grant the qualification", "核对并授予资格"),
         t(
-          "In Edit details, check the named tutor, subject and level. Inspect the group's lower levels, then choose Approve this subject to submit immediately. Admin and Head apply the grant directly. A Coordinator follows the pending proposal in Management Actions.",
-          "打开编辑详情，核对辅导伙伴、科目及级别。检查该科目组的较低级别，再选择批准此科目立即提交。管理员及负责人直接应用授予。协调员在管理操作中跟进待审提案。",
+          "In Edit details, check the named tutor, subject and level. Inspect the group's lower levels, then choose Approve this subject. In the confirmation dialog, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Approve this subject. Admin and Head apply the grant directly. A Coordinator follows the pending proposal in Management Actions.",
+          "打开编辑详情，核对辅导伙伴、科目及级别。检查该科目组的较低级别，再选择“批准此科目”。在确认弹窗中填写必填的“管理操作原因”，等待 3 秒倒计时后确认“批准此科目”。管理员及负责人直接应用授予。协调员在管理操作中跟进待审提案。",
         ),
       ],
       [
         t("Remove only the intended source", "仅移除预期来源"),
         t(
-          "Open Edit details for the variant with direct approval. Read its direct and inherited sources before choosing Remove approval source, which submits immediately. Once the change is applied, reopen the record and check which qualifications still have another source.",
-          "对有直接批准的级别打开编辑详情，先阅读直接来源及继承来源，再选择移除审批来源立即提交。变更应用后重新打开记录，核对哪些资格仍有其他来源支持。",
+          "Open Edit details for the variant with direct approval. Read its direct and inherited sources before choosing Remove approval source. In the confirmation dialog, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Remove approval source. Once the change is applied, reopen the record and check which qualifications still have another source.",
+          "对有直接批准的级别打开编辑详情，先阅读直接来源及继承来源，再选择“移除审批来源”。在确认弹窗中填写必填的“管理操作原因”，等待 3 秒倒计时后确认“移除审批来源”。变更应用后重新打开记录，核对哪些资格仍有其他来源支持。",
         ),
       ],
       [
@@ -1286,15 +1286,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Submit the decision", "提交决定"),
         t(
-          "Check the tutor, reason and any affected students before choosing Approve or Deny. Both buttons submit immediately. Verify the updated roster after a direct decision or follow the Coordinator proposal in Management Actions.",
-          "选择审批通过或拒绝前，核对辅导伙伴、原因及受影响学习伙伴。两个按钮均会立即提交。直接决定后核对更新的名册，或在管理操作中跟进协调员提案。",
+          "Check the tutor, reason and any affected students, then choose Approve or Deny to open the confirmation dialog. Approving an opt-out requires waiting through a 3-second countdown before confirming Approve; approving a reentry request or choosing Deny confirms in the dialog without a countdown. Verify the updated roster after a direct decision or follow the Coordinator proposal in Management Actions.",
+          "核对辅导伙伴、原因及受影响学习伙伴后，选择“审批通过”或“拒绝”打开确认弹窗。批准退出申请须等待 3 秒倒计时后再确认“审批通过”；批准重新加入或拒绝申请可在弹窗中直接确认。直接决定后核对更新的名册，或在管理操作中跟进协调员提案。",
         ),
       ],
       [
         t("Requeue affected students", "重新安排受影响学习伙伴"),
         t(
-          "After an opt-out is applied, the prompt identifies any affected students. Choose Re-Queue Tutees to return them to matching, or Not Now to leave them for later review. Verify the signup queue and remaining pairings.",
-          "退出应用后，提示会标出受影响的学习伙伴。选择重新加入队列将他们送回待匹配，或选择暂不操作以便稍后审核。核对报名队列及剩余配对。",
+          "After an opt-out is applied, the prompt identifies any affected students. Choose Re-Queue Tutees, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Re-Queue Tutees to return them to matching—or choose Not Now to leave them for later review. Verify the signup queue and remaining pairings.",
+          "退出应用后，提示会标出受影响的学习伙伴。选择“重新加入队列”，在确认弹窗中填写必填的“管理操作原因”，等待 3 秒倒计时后再确认“重新加入队列”以将他们送回待匹配；或选择“暂不操作”以便稍后审核。核对报名队列及剩余配对。",
         ),
       ],
     ],
@@ -1690,7 +1690,7 @@ export const managementArticles: HelpArticle[] = [
         t("Correct the source when necessary", "必要时更正来源"),
         t(
           "If patrol evidence is wrong, open Sessions → Attendance Submissions → Patrol Corrections (/admin/attendance) and use Correct Patrol with a reason. If attendance is wrong, use Correct Attendance on the lesson. Do not overwrite one source to conceal a mismatch in another.",
-          "若巡查证据错误，打开辅导课次 → 考勤提交记录 → 巡查记录与更正（/admin/attendance），使用“更正巡查”并填写原因；若出勤错误，使用该课次的“更正考勤”。不要覆盖一个来源来掩盖另一个来源的不一致。",
+          "若巡查证据错误，打开辅导课次 → 考勤提交记录 → 巡查记录与更正（/admin/attendance），使用“更正巡查”并填写原因；若考勤错误，使用该课次的“更正考勤”。不要覆盖一个来源来掩盖另一个来源的不一致。",
         ),
       ],
       [
@@ -1719,7 +1719,7 @@ export const managementArticles: HelpArticle[] = [
         ),
         solution: t(
           "Read the latest underlying attendance/patrol versions and the correction receipt. A pending proposal changes no live evidence; resolve its review before assuming the flag was cleared.",
-          "阅读最新出勤、巡查版本及更正回执。待审提案不会改变实际证据；应先完成审核，再认为标记已清除。",
+          "阅读最新考勤、巡查版本及更正回执。待审提案不会改变实际证据；应先完成审核，再认为标记已清除。",
         ),
       },
     ],
@@ -1765,15 +1765,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review validation", "审核有效性"),
         t(
-          "Choose Edit on the named pending card. Check its reason and add relevant context in Review note (optional). Valid or Invalid submits the decision immediately. Changes to a prior decision follow current Admin/Head review rules.",
-          "在对应待复核纪律卡中选择“编辑”。核对原因，并在“复核备注（可选）”中补充相关情况。选择“有效”或“无效”即提交决定。更改先前决定须遵循当前管理员或负责人复核规则。",
+          "Choose Edit on the named pending card. Check its reason and add relevant context in Review note. Choosing Valid or Invalid opens a confirmation dialog with a 3-second countdown before you confirm; Invalid also requires a Reason for Intervention in the dialog when Review note is empty. Changes to a prior decision follow current Admin/Head review rules.",
+          "在对应待复核纪律卡中选择“编辑”。核对原因，并在“复核备注”中补充相关情况。选择“有效”或“无效”会打开带 3 秒倒计时的确认弹窗；若“复核备注”留空，选择“无效”还须在弹窗中填写“管理操作原因”后再确认。更改先前决定须遵循当前管理员或负责人复核规则。",
         ),
       ],
       [
         t("Open card appeals", "打开纪律卡申诉"),
         t(
-          "In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, then enter a Decision Reason and submit. Use the School calendar in Program Settings link to check which days count as school days.",
-          "在“学习伙伴支持”中打开“学习伙伴申诉”，选择“待处理”。阅读纪律卡原因和申诉内容，选择“撤销纪律记录”或“驳回申诉”，填写“决定理由”后提交。通过“在项目设置中管理学校日历”链接核对哪些日期计为上课日。",
+          "In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, enter the required reason in the confirmation dialog (Overturn Card also waits through a 3-second countdown) and choose Submit. Use the School calendar in Program Settings link to check which days count as school days.",
+          "在“学习伙伴支持”中打开“学习伙伴申诉”，选择“待处理”。阅读纪律卡原因和申诉内容，选择“撤销纪律记录”或“驳回申诉”，在确认弹窗中填写必填理由（“撤销纪律记录”还须等待 3 秒倒计时）后选择“提交”。通过“在项目设置中管理学校日历”链接核对哪些日期计为上课日。",
         ),
       ],
       [
@@ -1974,10 +1974,10 @@ export const managementArticles: HelpArticle[] = [
   }),
   guide({
     slug: "record-hour-adjustments",
-    title: t("Record or remove an hour adjustment", "记录或移除学时调整"),
+    title: t("Record or remove an hour adjustment", "记录或移除服务时数调整"),
     summary: t(
       "Add a reasoned extra or punishment adjustment for the correct tutor and month.",
-      "为正确辅导伙伴及月份添加带原因的额外或处罚学时调整。",
+      "为正确辅导伙伴及月份添加带原因的额外或处罚服务时数调整。",
     ),
     route: "/admin/hour-adjustments",
     screenshot: "admin-hour-adjustments",
@@ -1989,22 +1989,22 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Check existing adjustments", "检查现有调整"),
         t(
-          "Open Hour Adjustments and locate the tutor/month. Show past tutors is inside New hour adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.",
-          "打开学时调整并定位辅导伙伴和月份。显示过往辅导伙伴位于新增学时调整弹窗中；若弹窗未提供目标历史辅导伙伴，可使用该选项。显示人员不会重新激活他们。",
+          "Open Hour Adjustments and locate the tutor/month. Show past tutors is inside New Hour Adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.",
+          "打开“时数调整”并定位辅导伙伴和月份。“显示往届辅导伙伴”位于“新增服务时数调整”弹窗中；若弹窗未提供目标历史辅导伙伴，可使用该选项。显示人员不会重新激活他们。",
         ),
       ],
       [
         t("Enter the adjustment", "填写调整"),
         t(
-          "Open New hour adjustment. Select Tutor, Month and Type, enter a positive amount in the form's half-hour increments, such as 0.5, and give a specific reason. Check whether the type adds or deducts hours, then choose Add. This submits immediately.",
-          "打开新增学时调整。选择辅导伙伴、月份及类型，按表单的半小时步长填写正数（如0.5），并说明具体原因。核对类型是增加还是扣减学时，再选择添加。此操作立即提交。",
+          "Choose New Hour Adjustment, read the manual-entry warning, check the acknowledgement and choose Continue to form. Select Tutor, Month and Type, enter a positive amount in the form's half-hour increments, such as 0.5, and give a specific reason. Check whether the type adds or deducts hours, wait through the 3-second review countdown, then choose Add.",
+          "选择“新增服务时数调整”，阅读手动添加警告、勾选确认并选择“继续打开表单”。选择辅导伙伴、月份及类型，按表单的半小时步长填写正数（如 0.5），并说明具体原因。核对类型是增加还是扣减服务时数，等待 3 秒复核倒计时后再选择“添加”。",
         ),
       ],
       [
         t("Review a removal separately", "单独审核移除"),
         t(
-          "Open an existing row's details to read its full reason. Use its delete/removal action only after reviewing the named adjustment and effect on totals; this is a reversal of saved evidence.",
-          "打开现有行详情阅读完整原因。只有审阅具体调整及总计影响后，才使用删除或移除操作；这属于逆转已保存证据。",
+          "Open an existing row's details to read its full reason. Use Delete only after reviewing the named adjustment and effect on totals; it opens a confirmation dialog with a 3-second countdown and a required Reason for Intervention because this is a reversal of saved evidence.",
+          "打开现有行详情阅读完整原因。只有审阅具体调整及总计影响后，才使用“删除”；该操作会打开带 3 秒倒计时且须填写“管理操作原因”的确认弹窗，因为这属于逆转已保存证据。",
         ),
       ],
       [
@@ -2022,7 +2022,7 @@ export const managementArticles: HelpArticle[] = [
     explanation: [
       t(
         "Manual hour adjustments and reversals are last-resort interventions for documented exceptions—only program settings and manual assignments are routine direct admin actions. Adjustments are distinct source records. The creation draft survives closing/reopening during this visit, while navigating away or reloading does not store it.",
-        "手动学时调整及逆转仅作为针对已确认例外的最后手段——只有项目设置与手动分配属于常规直接管理操作。调整是独立来源记录。创建草稿会在本次访问关闭再打开时保留，但离开或重载页面不提供存储。",
+        "手动服务时数调整及逆转仅作为针对已确认例外的最后手段——只有项目设置与手动分配属于常规直接管理操作。调整是独立来源记录。创建草稿会在本次访问关闭再打开时保留，但离开或重载页面不提供存储。",
       ),
     ],
     troubleshooting: [
@@ -2650,8 +2650,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Check binding and issue", "核对绑定并发放"),
         t(
-          "Select Kind, enter Label and optional Email, then check the role and recipient binding. For Admin/Head, Issue submits directly and emails any bound recipient best-effort when security mail is configured. Read the resulting expiry and Active status on the card or list. A Coordinator's issuance request remains pending until approved.",
-          "选择类型，填写标签及可选邮箱，再核对角色和收件人绑定。管理员或负责人选择发放即直接提交，并在配置安全邮件时自动尝试向绑定邮箱发送邀请。随后在邀请卡或列表中查看有效期及有效状态。协调员的发放申请在批准前保持待审。",
+          "Select Account type, enter For (Label) and optional Bind to Email, then check the role and recipient binding. Choosing Issue Code (Admin/Head) or Request Admin Approval (Coordinator) opens a confirmation dialog with a 3-second countdown and a required Reason for Intervention. After confirming, Admin/Head issue directly and email any bound recipient best-effort when security mail is configured; read the resulting expiry and Active status on the card or list. A Coordinator's issuance request remains pending until approved.",
+          "选择“账号类型”，填写“备注（标签）”及可选“绑定邮箱”，再核对角色和收件人绑定。选择“生成注册码”（管理员或负责人）或“申请管理员审批”（协调员）会打开确认弹窗，须填写必填的“管理操作原因”并等待 3 秒倒计时后确认。管理员或负责人确认后直接发放，并在配置安全邮件时自动尝试向绑定邮箱发送邀请；随后在邀请卡或列表中查看有效期及有效状态。协调员的发放申请在批准前保持待审。",
         ),
       ],
       [
@@ -2664,8 +2664,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Inspect status, source or revoke", "检查状态、来源或撤销"),
         t(
-          "The list also shows auto-issued codes with source badges (Interview, Accepted application, Crew application), Issued by, bound email, a View application link and Unavailable reason annotations (failed attempts, invalid or inactive application). Used/expired cards stay readable without sharing actions; Admin/Head can revoke an eligible code through the named review.",
-          "列表同时显示自动发放的代码及其来源标签（面试、已通过申请、巡查申请）、发放人、绑定邮箱、查看申请链接及不可用原因说明（失败次数过多、申请无效或非活跃）。已使用或过期卡保留证据且无分享操作；管理员或负责人可通过明确审阅撤销符合条件代码。",
+          "The list also shows auto-issued codes with source badges (Interview, Accepted application, Crew application), Issued By, bound email, a View application link and Unavailable reason annotations (failed attempts, invalid or inactive application). Used/expired cards stay readable without sharing actions; Admin/Head can revoke an eligible code through the Revoke confirmation dialog (3-second countdown and required Reason for Intervention).",
+          "列表同时显示自动发放的代码及其来源标签（面试录取、申请录取、巡查队申请）、生成人、绑定邮箱、查看申请链接及不可用原因说明（输错次数过多、原申请无效或不再处于录取状态）。已使用或过期卡保留证据且无分享操作；管理员或负责人可通过“撤销”确认弹窗（带 3 秒倒计时及必填“管理操作原因”）撤销符合条件的代码。",
         ),
       ],
     ],
@@ -2971,30 +2971,30 @@ export const managementArticles: HelpArticle[] = [
     ),
     prerequisites: [
       t(
-        "Admin/Head access. Both apply ordinary account username edits directly under current management policy; Coordinators cannot submit account username edits.",
-        "需要管理员或负责人权限。当前管理政策下两者均可直接应用普通账号用户名编辑；协调员不能提交账号用户名编辑。",
+        "Current management access. Admin and Head apply account username edits directly, use Assign Username, and edit unlinked tutor-roster handles. Coordinators can propose account username edits in Edit Profile → Username for Admin/Head review.",
+        "需要当前管理权限。管理员和负责人可直接应用账号用户名编辑、使用“分配用户名”并编辑未关联辅导伙伴名册的用户名；协调员可在“编辑个人资料”→“用户名”中提交账号用户名更改申请，等待管理员或负责人审核。",
       ),
     ],
     steps: [
       [
         t("Inspect the current handle", "检查当前用户名"),
         t(
-          "Open Users & Roles and verify the exact login and linked tutor. For a verified eligible account without a handle, use Assign Username; reading the directory alone does not allocate one.",
-          "打开用户与角色并核对具体登录及关联辅导伙伴。对已验证且符合条件的无用户名账号使用分配用户名；仅查看目录不会分配。",
+          "Open Users & Roles and verify the exact login and linked tutor. For a verified eligible account without a handle, Admin/Head can use Assign Username and confirm in the dialog; reading the directory alone does not allocate one.",
+          "打开用户与角色并核对具体登录及关联辅导伙伴。对已验证且符合条件的无用户名账号，管理员或负责人可使用“分配用户名”并在弹窗中确认；仅查看目录不会分配。",
         ),
       ],
       [
         t("Edit explicitly", "明确编辑"),
         t(
-          "In Edit profile → Username, enter 1–64 ASCII letters or digits. Surrounding whitespace is trimmed and letters become lowercase. Review the old/new handles and the stated authority path.",
-          "在编辑资料→用户名填写1至64个ASCII字母或数字。首尾空白会去除，字母转小写。审阅新旧用户名及显示权限路径。",
+          "In Edit Profile → Username, enter 1–64 ASCII letters or digits and the required Reason for Intervention. Surrounding whitespace is trimmed and letters become lowercase. Review the old/new handles and the stated authority path.",
+          "在“编辑个人资料”→“用户名”填写 1 至 64 个 ASCII 字母或数字，并填写必填的“管理操作原因”。首尾空白会去除，字母转小写。审阅新旧用户名及显示的权限路径。",
         ),
       ],
       [
         t("Review and save", "审核并保存"),
         t(
-          "Review the old/new handles and save through Admin/Head authority. Confirm the applied result; an unchanged save is a no-op. Current policy rechecks older pending proposals before any reviewed application.",
-          "审核新旧用户名并通过管理员、负责人权限保存。确认应用结果；保存相同值不会产生变化。当前政策会在审核应用旧待审提案前重新检查。",
+          "Review the old/new handles and reason, then choose Save username (Admin/Head) to submit directly or Request Admin Approval (Coordinator) to queue a proposal in Management Actions. Confirm the applied or queued result; an unchanged save is a no-op. Current policy rechecks older pending proposals before any reviewed application.",
+          "核对新旧用户名及原因后，管理员或负责人选择“保存用户名”直接提交，协调员选择“申请管理员审批”在管理操作中生成待审提案。确认应用或待审结果；保存相同值不会产生变化。当前政策会在审核应用旧待审提案前重新检查。",
         ),
       ],
       [
@@ -3941,8 +3941,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Moderate explicitly", "明确执行监管操作"),
         t(
-          "Check the exact message and enter the reason for changing it. Hide from participants and Restore for participants submit immediately. Check the resulting visibility and audit history. Use the separate account permission controls to restrict or restore contact access.",
-          "核对对应消息并填写变更理由。“对双方隐藏”和“恢复双方可见”会立即提交。核对变更后的可见状态和审计记录。限制或恢复联系权限请使用独立的账号权限控件。",
+          "Check the exact message, then choose Hide from participants or Restore for participants to open the moderation confirmation dialog. Enter a Reason for Intervention of at least five characters inside the dialog, wait through the 3-second countdown and confirm. Check the resulting visibility and audit history. Use the separate account permission controls to restrict or restore contact access.",
+          "核对对应消息后，选择“对双方隐藏”或“恢复双方可见”打开消息处理确认弹窗。在弹窗内填写至少五个字符的“管理操作原因”，等待 3 秒倒计时后确认。核对变更后的可见状态和审计记录。限制或恢复联系权限请使用独立的账号权限控件。",
         ),
       ],
       [
