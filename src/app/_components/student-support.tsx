@@ -3,7 +3,13 @@ import { FilterToolbar, InlineNotice, SettingRow } from "./ui/patterns";
 import { Button, ChoiceButton } from "./ui/button";
 import { SectionTabs } from "./ui/section-tabs";
 import Link from "next/link";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
@@ -138,7 +144,10 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const save = api.student.setFeedbackSettings.useMutation({
     onSuccess: () => setting.refetch(),
   });
+  const decideRefreshInFlight = useRef(false);
   const refreshAfterAppealDecision = async () => {
+    if (decideRefreshInFlight.current) return;
+    decideRefreshInFlight.current = true;
     setRetryingDecideRefresh(true);
     try {
       await settleRefreshes([
@@ -154,6 +163,7 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
     } catch {
       setDecideRefreshFailed(true);
     } finally {
+      decideRefreshInFlight.current = false;
       setRetryingDecideRefresh(false);
     }
   };
@@ -375,8 +385,18 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                           <button
                             key={String(overturn)}
                             className="btn-secondary"
-                            disabled={decide.isPending}
+                            disabled={
+                              decide.isPending ||
+                              retryingDecideRefresh ||
+                              decideRefreshFailed
+                            }
                             onClick={async () => {
+                              if (
+                                decide.isPending ||
+                                retryingDecideRefresh ||
+                                decideRefreshFailed
+                              )
+                                return;
                               const reason = await promptText({
                                 title: interventions(
                                   overturn
@@ -397,13 +417,19 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                                   : undefined,
                                 required: true,
                               });
-                              if (reason)
-                                decide.mutate({
-                                  id: a.id,
-                                  overturn,
-                                  reason,
-                                  expectedUpdatedAt: a.updatedAt,
-                                });
+                              if (
+                                !reason ||
+                                decide.isPending ||
+                                retryingDecideRefresh ||
+                                decideRefreshFailed
+                              )
+                                return;
+                              decide.mutate({
+                                id: a.id,
+                                overturn,
+                                reason,
+                                expectedUpdatedAt: a.updatedAt,
+                              });
                             }}
                           >
                             {t(overturn ? "uphold" : "reject")}

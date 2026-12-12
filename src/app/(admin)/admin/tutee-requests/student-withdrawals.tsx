@@ -4,7 +4,7 @@ import {
   participantNameLabel,
 } from "~/app/_components/participant-name";
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useTranslations } from "next-intl";
@@ -95,7 +95,10 @@ export function StudentWithdrawals({
   } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshInFlight = useRef(false);
   const refreshAfterResolve = async () => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await settleRefreshes([
@@ -116,6 +119,7 @@ export function StudentWithdrawals({
     } catch {
       setRefreshFailed(true);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   };
@@ -317,12 +321,13 @@ export function StudentWithdrawals({
                   })
                 : workflow("approveAbortConsequences")
           }`}
-          busy={resolve.isPending}
-          canConfirm={!readBlocked}
+          busy={resolve.isPending || refreshing}
+          canConfirm={!readBlocked && !refreshFailed}
           error={resolve.error?.message}
           onCancel={() => setDecision(null)}
           onConfirm={(ticket) => {
-            if (readBlocked || resolve.isPending) return;
+            if (readBlocked || resolve.isPending || refreshing || refreshFailed)
+              return;
             return resolve.mutateAsync({
               id: decision.id,
               approve: decision.approve,

@@ -2360,6 +2360,11 @@ it("recovers from a failed post-suspendUser cache refresh with a read-only Retry
       messages.admin.users.title,
     ),
   );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.admin.users.suspend,
+    }).disabled,
+  ).toBe(true);
   const retryButton = screen.getByRole("button", {
     name: messages.managementRecovery.retry.replace(
       "{section}",

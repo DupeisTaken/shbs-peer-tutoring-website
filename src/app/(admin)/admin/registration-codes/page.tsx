@@ -243,11 +243,17 @@ export default function RegistrationCodesPage() {
   const revoke = api.admin.revokeRegistrationCode.useMutation({
     onSuccess: (_data, { id }) => {
       // Stop sharing a freshly issued card when its record is revoked here.
-      if (codes.data?.some((c) => c.id === id && c.code === issued?.code)) {
+      const revokedIssued =
+        codes.data?.some((c) => c.id === id && c.code === issued?.code) ??
+        false;
+      if (revokedIssued) {
         setIssued(null);
       }
       setCopyResult((prev) =>
-        prev && (prev.target === id || prev.target === "issued") ? null : prev,
+        prev &&
+        (prev.target === id || (revokedIssued && prev.target === "issued"))
+          ? null
+          : prev,
       );
     },
   });

@@ -1502,7 +1502,10 @@ function ReviewCard({
   const [decision, setDecision] = useState<boolean | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshInFlight = useRef(false);
   const refreshAfterResolve = async () => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
     setRefreshing(true);
     try {
       await settleRefreshes([
@@ -1534,6 +1537,7 @@ function ReviewCard({
     } catch {
       setRefreshFailed(true);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   };
@@ -1617,7 +1621,7 @@ function ReviewCard({
                     })
                   : t("approveScheduleConsequences")
           }`}
-          busy={resolve.isPending}
+          busy={resolve.isPending || refreshing}
           error={resolve.error?.message}
           onCancel={() => setDecision(null)}
           onConfirm={(ticket) => {

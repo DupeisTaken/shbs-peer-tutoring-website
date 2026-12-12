@@ -51,12 +51,14 @@ function RequestCard({
   request,
   canReview,
   canCancel,
+  refreshBlocked,
   onChanged,
   onEmailRetryNeeded,
 }: {
   request: Request;
   canReview: boolean;
   canCancel: boolean;
+  refreshBlocked: boolean;
   onChanged: (operation?: string) => Promise<void>;
   onEmailRetryNeeded: () => void;
 }) {
@@ -96,7 +98,7 @@ function RequestCard({
     onSuccess: () => onChanged(request.operation),
   });
   const pending = request.state === "PENDING";
-  const busy = decision.isPending || cancel.isPending;
+  const busy = decision.isPending || cancel.isPending || refreshBlocked;
   const payload: unknown = SuperJSON.deserialize(
     request.payload as unknown as Parameters<typeof SuperJSON.deserialize>[0],
   );
@@ -577,12 +579,20 @@ function ApprovalQueue({
   });
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshInFlight = useRef(false);
   const lastRefreshOperation = useRef<string | undefined>(undefined);
   const refresh = async (operation?: string) => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
     lastRefreshOperation.current = operation;
     const reads: (() => Promise<unknown>)[] = [
       async () => {
-        await queue.refetch();
+        const result = await queue.refetch({ throwOnError: true });
+        if (result?.error) {
+          throw result.error instanceof Error
+            ? result.error
+            : new Error(result.error.message);
+        }
       },
     ];
     const add = (target?: InvalidationTarget) => {
@@ -843,6 +853,7 @@ function ApprovalQueue({
     } catch {
       setRefreshFailed(true);
     } finally {
+      refreshInFlight.current = false;
       setRefreshing(false);
     }
   };
@@ -984,7 +995,7 @@ function ApprovalQueue({
         errorTitle={recovery("loadFailed", { section: t("title") })}
         errorDetail={queue.error?.message}
         retryLabel={recovery("retry", { section: t("title") })}
-        onRetry={() => void refresh()}
+        onRetry={() => void queue.refetch()}
       />
       {queue.data?.rows.map((request) => (
         <RequestCard
@@ -1000,6 +1011,7 @@ function ApprovalQueue({
                 queue.data.headReviewer))
           }
           canCancel={request.requesterId === queue.data.viewerId}
+          refreshBlocked={refreshing || refreshFailed}
           onChanged={refresh}
           onEmailRetryNeeded={() => setEmailRetryNotice(true)}
         />

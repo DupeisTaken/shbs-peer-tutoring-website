@@ -127,7 +127,11 @@ function AnnouncementCard({
             <button
               className="btn-primary btn-sm"
               disabled={
-                !dirty || !title.trim() || !body.trim() || update.isPending
+                !dirty ||
+                !title.trim() ||
+                !body.trim() ||
+                update.isPending ||
+                review.blocked(a.id)
               }
               onClick={() =>
                 update.mutate({
@@ -143,7 +147,7 @@ function AnnouncementCard({
           {!readOnly && (
             <button
               className="btn-secondary btn-sm"
-              disabled={update.isPending}
+              disabled={update.isPending || review.blocked(a.id)}
               onClick={() => update.mutate({ id: a.id, pinned: !a.pinned })}
             >
               {a.pinned
@@ -154,7 +158,7 @@ function AnnouncementCard({
           {!readOnly && (
             <button
               className="btn-secondary btn-sm"
-              disabled={update.isPending}
+              disabled={update.isPending || review.blocked(a.id)}
               onClick={() => update.mutate({ id: a.id, active: !a.active })}
             >
               {a.active

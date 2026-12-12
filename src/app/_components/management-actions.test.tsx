@@ -1286,6 +1286,10 @@ it("recovers from a failed post-decision cache refresh with a read-only Retry bu
       ),
     ),
   );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: en.approvals.approve })
+      .disabled,
+  ).toBe(true);
   const retryButton = screen.getByRole("button", {
     name: en.managementRecovery.retry.replace("{section}", en.approvals.title),
   });

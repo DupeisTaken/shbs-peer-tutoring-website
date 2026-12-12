@@ -229,6 +229,7 @@ export default function UsersPage() {
   };
   const [suspendRefreshing, setSuspendRefreshing] = useState(false);
   const [suspendRefreshFailed, setSuspendRefreshFailed] = useState(false);
+  const suspendRefreshInFlight = useRef(false);
   const refreshUsers = () =>
     settleRefreshes([
       () => invalidateAndReport(utils.admin.accounts),
@@ -241,6 +242,8 @@ export default function UsersPage() {
         : []),
     ]);
   const refreshSuspended = async () => {
+    if (suspendRefreshInFlight.current) return;
+    suspendRefreshInFlight.current = true;
     setSuspendRefreshing(true);
     try {
       await refreshUsers();
@@ -248,6 +251,7 @@ export default function UsersPage() {
     } catch {
       setSuspendRefreshFailed(true);
     } finally {
+      suspendRefreshInFlight.current = false;
       setSuspendRefreshing(false);
     }
   };
@@ -1559,8 +1563,18 @@ export default function UsersPage() {
                       ) : (
                         <TableAction
                           variant="danger"
-                          disabled={suspendUser.isPending}
+                          disabled={
+                            suspendUser.isPending ||
+                            suspendRefreshing ||
+                            suspendRefreshFailed
+                          }
                           onClick={async () => {
+                            if (
+                              suspendUser.isPending ||
+                              suspendRefreshing ||
+                              suspendRefreshFailed
+                            )
+                              return;
                             const reason = await promptText({
                               title: t("admin.users.suspendTitle"),
                               reasonLabel: t("admin.users.suspendPrompt"),
@@ -1570,7 +1584,14 @@ export default function UsersPage() {
                               required: true,
                               confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
                             });
-                            if (reason === null || !u.userId) return;
+                            if (
+                              reason === null ||
+                              !u.userId ||
+                              suspendUser.isPending ||
+                              suspendRefreshing ||
+                              suspendRefreshFailed
+                            )
+                              return;
                             const trimmed = reason.trim();
                             if (!trimmed) return;
                             suspendUser.mutate({
