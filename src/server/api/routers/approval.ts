@@ -592,6 +592,19 @@ export async function resolveUndoAuditProfileLockIds(
           );
         }
       }
+    } else if (parsed.data.kind === "tutee.status") {
+      const executionId = await executionParticipantId(
+        tx,
+        "TUTEE",
+        parsed.data.payload.id,
+      );
+      for (const tuteeId of [
+        ...new Set([parsed.data.payload.id, executionId]),
+      ]) {
+        resolvedProfileIds.push(
+          ...(await resolveParticipantProfileLockIds(tx, "TUTEE", tuteeId)),
+        );
+      }
     } else if (parsed.data.kind === "application.status") {
       resolvedProfileIds.push(
         ...(await resolveApplicationPromotionProfileLockIds(
@@ -599,6 +612,28 @@ export async function resolveUndoAuditProfileLockIds(
           parsed.data.payload.id,
         )),
       );
+      if (typeof tx.tutorApplication?.findUnique === "function") {
+        const appSummary = await tx.tutorApplication.findUnique({
+          where: { id: parsed.data.payload.id },
+          select: { promotedTutorId: true },
+        });
+        const grants =
+          typeof tx.registrationCode?.findMany === "function"
+            ? await tx.registrationCode.findMany({
+                where: { applicationId: parsed.data.payload.id },
+                select: { tutorId: true },
+              })
+            : [];
+        const tutorIds = new Set([
+          ...grants.flatMap((grant) => (grant.tutorId ? [grant.tutorId] : [])),
+          ...(appSummary?.promotedTutorId ? [appSummary.promotedTutorId] : []),
+        ]);
+        for (const tutorId of tutorIds) {
+          resolvedProfileIds.push(
+            ...(await resolveParticipantProfileLockIds(tx, "TUTOR", tutorId)),
+          );
+        }
+      }
     }
   }
   return [...new Set(resolvedProfileIds)].sort();

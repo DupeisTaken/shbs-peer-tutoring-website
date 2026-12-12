@@ -13,7 +13,17 @@ import {
   createRecordArchive,
   readRecordArchive,
 } from "~/lib/record-transfer-archive";
-import { historicalImportError } from "~/server/record-transfer-boundary";
+import {
+  historicalImportError,
+  isCanonicalImportedUsername,
+  normalizeImportedEmail,
+  oldestLivePatrolBucketMs,
+  recordTransferImportError,
+} from "~/server/record-transfer-boundary";
+import {
+  PATROL_CREDIT_INTERVAL_MS,
+  patrolEvidenceWindows,
+} from "~/server/crew/patrol-credit";
 import { parseCourseImport } from "~/lib/course-import";
 import { tutorSubjectGroups } from "~/lib/tutor-details";
 import { matchesPersonSearch } from "~/lib/person-search";
@@ -648,7 +658,7 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
       { numRuns: PROP_RUNS.fast },
     );
 
-    // Past vs future timestamps across TutorMeeting, Patrol, PolicyAcceptance, SchoolCalendarDay
+    // Past vs future timestamps across TutorMeeting, Patrol, PatrolObservation, PatrolCreditWindow, PolicyAcceptance, SchoolCalendarDay
     const nowArb = fc.date({
       min: new Date("2022-01-01T00:00:00.000Z"),
       max: new Date("2032-12-31T00:00:00.000Z"),
@@ -660,6 +670,8 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
       fc.property(nowArb, positiveDeltaArb, (now, delta) => {
         const past = new Date(now.getTime() - delta);
         const future = new Date(now.getTime() + delta);
+        const patrolCutoff = oldestLivePatrolBucketMs(now);
+        const safeHistoricalPatrol = new Date(patrolCutoff - delta);
         const todayUtc = now.toISOString().slice(0, 10);
         const yesterdayUtc = new Date(now.getTime() - 86_400_000)
           .toISOString()
@@ -675,10 +687,19 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
           historicalImportError("TutorMeeting", { date: future }, now),
         ).not.toBeNull();
 
+        // Issue #1159: Patrol / PatrolObservation / PatrolCreditWindow must be strictly before
+        // the earliest 20-minute bucket reachable by a live submission, and never omitted.
         expect(
           historicalImportError(
             "Patrol",
-            { createdAt: past, creditAwardedAt: past },
+            { createdAt: safeHistoricalPatrol, creditAwardedAt: safeHistoricalPatrol },
+            now,
+          ),
+        ).toBeNull();
+        expect(
+          historicalImportError(
+            "Patrol",
+            { createdAt: safeHistoricalPatrol, creditAwardedAt: null },
             now,
           ),
         ).toBeNull();
@@ -692,7 +713,41 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
         expect(
           historicalImportError(
             "Patrol",
-            { createdAt: past, creditAwardedAt: future },
+            { createdAt: safeHistoricalPatrol, creditAwardedAt: future },
+            now,
+          ),
+        ).not.toBeNull();
+        expect(
+          historicalImportError("Patrol", { creditAwardedAt: null }, now),
+        ).not.toBeNull();
+        expect(
+          historicalImportError(
+            "PatrolObservation",
+            { observedAt: safeHistoricalPatrol },
+            now,
+          ),
+        ).toBeNull();
+        expect(
+          historicalImportError(
+            "PatrolObservation",
+            { observedAt: future },
+            now,
+          ),
+        ).not.toBeNull();
+        expect(
+          historicalImportError("PatrolObservation", {}, now),
+        ).not.toBeNull();
+        expect(
+          historicalImportError(
+            "PatrolCreditWindow",
+            { windowStart: safeHistoricalPatrol },
+            now,
+          ),
+        ).toBeNull();
+        expect(
+          historicalImportError(
+            "PatrolCreditWindow",
+            { windowStart: future },
             now,
           ),
         ).not.toBeNull();
@@ -735,11 +790,75 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
             now,
           ),
         ).not.toBeNull();
+
+        expect(
+          historicalImportError("AcademicConfirmation", { confirmedAt: past }, now),
+        ).toBeNull();
+        expect(
+          historicalImportError("AcademicConfirmation", { confirmedAt: future }, now),
+        ).not.toBeNull();
+        expect(
+          historicalImportError("AnnouncementAck", { ackedAt: past }, now),
+        ).toBeNull();
+        expect(
+          historicalImportError("AnnouncementAck", { ackedAt: future }, now),
+        ).not.toBeNull();
       }),
       { numRuns: PROP_RUNS.standard },
     );
 
-    // Announcement, RoomUnavailability, and prototype-key table names
+    // Issue #1159: Every Patrol/PatrolObservation/PatrolCreditWindow timestamp inside the
+    // 20-minute rolling cooldown or any live submission bucket is rejected, while every
+    // accepted timestamp is strictly outside the rolling cooldown and disjoint from all live buckets.
+    fc.assert(
+      fc.property(
+        nowArb,
+        fc.integer({ min: 0, max: PATROL_CREDIT_INTERVAL_MS }),
+        fc.integer({ min: 0, max: PATROL_CREDIT_INTERVAL_MS }),
+        (now, liveObsOffset, recentOffset) => {
+          const cutoff = oldestLivePatrolBucketMs(now);
+          const inCooldown = new Date(
+            now.getTime() - Math.min(recentOffset, PATROL_CREDIT_INTERVAL_MS - 1),
+          );
+          expect(
+            historicalImportError("Patrol", { createdAt: inCooldown }, now),
+          ).not.toBeNull();
+          expect(
+            historicalImportError(
+              "PatrolObservation",
+              { observedAt: inCooldown },
+              now,
+            ),
+          ).not.toBeNull();
+          expect(
+            historicalImportError(
+              "PatrolCreditWindow",
+              { windowStart: new Date(cutoff) },
+              now,
+            ),
+          ).not.toBeNull();
+
+          const acceptedTs = new Date(cutoff - 1 - recentOffset);
+          expect(
+            historicalImportError("Patrol", { createdAt: acceptedTs }, now),
+          ).toBeNull();
+          expect(now.getTime() - acceptedTs.getTime()).toBeGreaterThanOrEqual(
+            PATROL_CREDIT_INTERVAL_MS,
+          );
+          const liveObs = new Date(now.getTime() - liveObsOffset);
+          const liveBuckets = patrolEvidenceWindows([{ observedAt: liveObs }]).map(
+            (d) => d.getTime(),
+          );
+          const acceptedBucket = patrolEvidenceWindows([
+            { observedAt: acceptedTs },
+          ])[0]!.getTime();
+          expect(liveBuckets).not.toContain(acceptedBucket);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Announcement, RoomUnavailability, RoomAllowedSlot, reference catalogs, and prototype-key table names
     fc.assert(
       fc.property(
         fc.dictionary(
@@ -759,11 +878,128 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
           expect(
             historicalImportError("RoomUnavailability", row, now),
           ).not.toBeNull();
+          expect(
+            historicalImportError("RoomAllowedSlot", row, now),
+          ).not.toBeNull();
+          for (const catalogTable of [
+            "TimeSlot",
+            "Subject",
+            "SubjectLevel",
+          ] as const) {
+            expect(
+              recordTransferImportError(catalogTable, { ...row, active: false }, now),
+            ).toBeNull();
+            expect(
+              recordTransferImportError(catalogTable, { ...row, active: true }, now),
+            ).not.toBeNull();
+            const withoutActive = { ...row };
+            delete withoutActive.active;
+            expect(
+              recordTransferImportError(catalogTable, withoutActive, now),
+            ).not.toBeNull();
+          }
+          expect(
+            recordTransferImportError("Term", { ...row, active: false }, now),
+          ).toBeNull();
+          expect(
+            recordTransferImportError("Term", { ...row, active: true }, now),
+          ).not.toBeNull();
           // Prototype table names must never throw TypeError via Object.prototype lookup
           expect(historicalImportError(protoTable, row, now)).toBeNull();
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("enforces strict canonical lowercase ASCII Tutor.username and trimmed lowercased email normalization (#1161)", () => {
+    const validHandleArb = fc.string({
+      unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789".split("")),
+      minLength: 1,
+      maxLength: 64,
+    });
+    fc.assert(
+      fc.property(validHandleArb, (handle) => {
+        expect(isCanonicalImportedUsername(handle)).toBe(true);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const invalidHandleArb = fc.oneof(
+      fc.constant(""),
+      validHandleArb.map((h) => ` ${h}`),
+      validHandleArb.map((h) => `${h} `),
+      validHandleArb
+        .filter((h) => /[a-z]/.test(h))
+        .map((h) => h.toUpperCase()),
+      fc
+        .tuple(
+          validHandleArb.map((h) => h.slice(0, 10)),
+          fc.constantFrom("_", "-", ".", "@", "!", " ", "\t"),
+          validHandleArb.map((h) => h.slice(0, 10)),
+        )
+        .map(([a, sep, b]) => `${a}${sep}${b}`),
+      fc.string({
+        unit: fc.constantFrom(..."abcdefghijklmnopqrstuvwxyz0123456789".split("")),
+        minLength: 65,
+        maxLength: 96,
+      }),
+    );
+    fc.assert(
+      fc.property(invalidHandleArb, (bad) => {
+        expect(isCanonicalImportedUsername(bad)).toBe(false);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const emailLabelArb = fc.string({
+      unit: fc.constantFrom(
+        ..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".split(
+          "",
+        ),
+      ),
+      minLength: 1,
+      maxLength: 12,
+    });
+    const wsArb = fc.string({
+      unit: fc.constantFrom(" ", "\t"),
+      minLength: 0,
+      maxLength: 3,
+    });
+    fc.assert(
+      fc.property(
+        wsArb,
+        emailLabelArb,
+        emailLabelArb,
+        fc.constantFrom("com", "org", "edu", "TEST", "Net"),
+        wsArb,
+        (lead, local, domain, tld, trail) => {
+          const raw = `${lead}${local}@${domain}.${tld}${trail}`;
+          const normalized = normalizeImportedEmail(raw);
+          expect(normalized).toBe(
+            `${local}@${domain}.${tld}`.toLowerCase(),
+          );
+          expect(normalizeImportedEmail(normalized!)).toBe(normalized);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    const invalidEmailArb = fc.oneof(
+      fc.constant(""),
+      fc.constant("   \t  "),
+      emailLabelArb,
+      emailLabelArb.map((s) => `${s}@`),
+      emailLabelArb.map((s) => `@${s}.com`),
+      emailLabelArb.map((s) => `${s}@invalid`),
+      emailLabelArb.map((s) => `${s} space@example.com`),
+      fc.constant(`${"a".repeat(250)}@b.com`),
+    );
+    fc.assert(
+      fc.property(invalidEmailArb, (bad) => {
+        expect(normalizeImportedEmail(bad)).toBeNull();
+      }),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

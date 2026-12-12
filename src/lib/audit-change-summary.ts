@@ -38,8 +38,150 @@ export type AuditSummaryComparison = {
   }[];
 };
 
-/** Only recorded before/after envelopes are summarized. Arrays keep the existing
- * positional diff semantics; IDs label evidence but never rematch/reorder it.
+const CANDIDATE_IDENTITY_TUPLES: ReadonlyArray<readonly string[]> = [
+  ["id"],
+  ["targetTutorId", "sourceTutorId", "sourceSubjectId", "subjectId"],
+  ["tutorId", "sourceSubjectId", "subjectId"],
+  ["planId", "pairingId", "tuteeId"],
+  ["planId", "pairingId"],
+  ["tutorId", "subjectId"],
+  ["pairingId", "tuteeId"],
+  ["sessionId", "tuteeId"],
+  ["tutorId", "slotId"],
+  ["tuteeId", "slotId"],
+  ["roomId", "slotId"],
+  ["applicationId", "tutorId"],
+  ["announcementId", "userId"],
+  ["surveyId", "pairingId"],
+  ["sourcePairingId", "targetTermId"],
+  ["crewUserId", "windowStart"],
+  ["userId", "category"],
+  ["sourceTermId", "audience"],
+  ["key", "locale"],
+  ["entity", "recordId"],
+  ["kind", "sourceId"],
+  ["userId"],
+  ["tuteeId"],
+  ["tutorId"],
+  ["feature"],
+  ["languageCode"],
+  ["date"],
+  ["email"],
+  ["slug"],
+];
+
+function recordKeyForFields(
+  item: unknown,
+  fields: readonly string[],
+): string | null {
+  const obj = record(item);
+  if (!obj) return null;
+  const parts: unknown[] = [];
+  for (const field of fields) {
+    if (!Object.hasOwn(obj, field)) return null;
+    const value = obj[field];
+    if (
+      (typeof value === "string" && value.length > 0) ||
+      (typeof value === "number" && Number.isFinite(value)) ||
+      typeof value === "boolean"
+    ) {
+      parts.push(value);
+    } else {
+      return null;
+    }
+  }
+  return JSON.stringify(parts);
+}
+
+type ComparisonPair = {
+  position: number | undefined;
+  before: unknown;
+  after: unknown;
+  beforePresent: boolean;
+  afterPresent: boolean;
+};
+
+/** Pair before/after record arrays by unique identity/primary key when every row on both
+ * sides carries one (defense-in-depth against MVCC heap reordering), falling back to
+ * positional index matching when no unique identity key is available. */
+function pairArrayRecords(
+  before: readonly unknown[],
+  after: readonly unknown[],
+): { pairs: ComparisonPair[]; matchedByIdentity: boolean } {
+  if (before.length > 0 || after.length > 0) {
+    for (const fields of CANDIDATE_IDENTITY_TUPLES) {
+      const beforeKeys: string[] = [];
+      const beforeSeen = new Set<string>();
+      let valid = true;
+      for (const item of before) {
+        const key = recordKeyForFields(item, fields);
+        if (key === null || beforeSeen.has(key)) {
+          valid = false;
+          break;
+        }
+        beforeSeen.add(key);
+        beforeKeys.push(key);
+      }
+      if (!valid) continue;
+
+      const afterEntries: Array<{ key: string; item: unknown }> = [];
+      const afterByKey = new Map<string, unknown>();
+      for (const item of after) {
+        const key = recordKeyForFields(item, fields);
+        if (key === null || afterByKey.has(key)) {
+          valid = false;
+          break;
+        }
+        afterByKey.set(key, item);
+        afterEntries.push({ key, item });
+      }
+      if (!valid) continue;
+
+      const pairs: ComparisonPair[] = [];
+      const matchedAfterKeys = new Set<string>();
+      for (let index = 0; index < before.length; index++) {
+        const key = beforeKeys[index]!;
+        const hasAfter = afterByKey.has(key);
+        if (hasAfter) matchedAfterKeys.add(key);
+        pairs.push({
+          position: index + 1,
+          before: before[index],
+          after: hasAfter ? afterByKey.get(key) : undefined,
+          beforePresent: true,
+          afterPresent: hasAfter,
+        });
+      }
+      for (const entry of afterEntries) {
+        if (matchedAfterKeys.has(entry.key)) continue;
+        pairs.push({
+          position: pairs.length + 1,
+          before: undefined,
+          after: entry.item,
+          beforePresent: false,
+          afterPresent: true,
+        });
+      }
+      return { pairs, matchedByIdentity: true };
+    }
+  }
+  return {
+    matchedByIdentity: false,
+    pairs: Array.from(
+      { length: Math.max(before.length, after.length) },
+      (_, index) => ({
+        position: index + 1,
+        before: before[index],
+        after: after[index],
+        beforePresent: index < before.length,
+        afterPresent: index < after.length,
+      }),
+    ),
+  };
+}
+
+/** Only recorded before/after envelopes are summarized. Arrays match records by unique
+ * identity/primary key when present (preventing MVCC reordering artifacts) and fall back
+ * to positional index comparison when no unique identity key exists.
  * Counts are diff values, not unique records or a replacement for affectedCount. */
 export function auditChangeSummary(details: unknown, fallbackEntity?: string) {
   const root = record(details);
@@ -98,28 +240,22 @@ export function auditChangeSummary(details: unknown, fallbackEntity?: string) {
           : fallbackEntity;
     const before = batch.before,
       after = batch.after;
-    const pairs =
-      Array.isArray(before) && Array.isArray(after)
-        ? Array.from(
-            { length: Math.max(before.length, after.length) },
-            (_, index) => ({
-              position: index + 1,
-              before: before[index] as unknown,
-              after: after[index] as unknown,
-              beforePresent: index < before.length,
-              afterPresent: index < after.length,
-            }),
-          )
-        : [
-            {
-              before: batch.before,
-              after: batch.after,
-              beforePresent: Object.hasOwn(batch, "before"),
-              afterPresent: Object.hasOwn(batch, "after"),
-              position: undefined,
-            },
-          ];
-    positional ||= Array.isArray(before) && Array.isArray(after);
+    let pairs: ComparisonPair[];
+    if (Array.isArray(before) && Array.isArray(after)) {
+      const pairedResult = pairArrayRecords(before, after);
+      pairs = pairedResult.pairs;
+      positional ||= !pairedResult.matchedByIdentity;
+    } else {
+      pairs = [
+        {
+          before: batch.before,
+          after: batch.after,
+          beforePresent: Object.hasOwn(batch, "before"),
+          afterPresent: Object.hasOwn(batch, "after"),
+          position: undefined,
+        },
+      ];
+    }
     for (const pair of pairs) {
       const fields = [
         ...recordedEvidenceDiff(

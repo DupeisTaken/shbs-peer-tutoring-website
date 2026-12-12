@@ -264,7 +264,14 @@ import {
   getActiveSemesterPatrolScope,
 } from "~/server/period";
 import { assertFeatureEnabled, getFeatures } from "~/server/program/features";
-import { applyUndo, recordAudit } from "~/server/audit/log";
+import {
+  AUDIT_LOG_SUMMARY_SELECT,
+  canViewSupervisionAudit,
+  executeUndoAudit,
+  isSupervisionAuditEntry,
+  recordAudit,
+  scopeAuditLogWhere,
+} from "~/server/audit/log";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
 import {
   allocateRoom,
@@ -3549,6 +3556,10 @@ export const adminRouter = createTRPCRouter({
               );
             }
             if (prev.status !== input.status) {
+              const after = await tx.tutee.findUniqueOrThrow({
+                where: { id: input.id },
+                select: { updatedAt: true },
+              });
               await recordAudit(
                 {
                   userId: ctx.session.user.id,
@@ -3558,7 +3569,11 @@ export const adminRouter = createTRPCRouter({
                   entityId: input.id,
                   undo: {
                     kind: "tutee.status",
-                    payload: { id: input.id, status: prev.status },
+                    payload: {
+                      id: input.id,
+                      status: prev.status,
+                      expectedUpdatedAt: after.updatedAt.toISOString(),
+                    },
                   },
                 },
                 tx,
@@ -8048,14 +8063,24 @@ export const adminRouter = createTRPCRouter({
   // --------------------------------------------------------------------------
   auditLog: viewerProcedure
     .input(auditFilters.optional())
-    .query(({ ctx, input }) =>
-      ctx.db.auditLog.findMany({
-        where: auditWhere(input, ctx.portalAccess.maskManagementData),
+    .query(async ({ ctx, input }) => {
+      const allowSupervision =
+        canViewSupervisionAudit(ctx.session.role) &&
+        !ctx.portalAccess.maskManagementData;
+      const rows = await ctx.db.auditLog.findMany({
+        where: scopeAuditLogWhere(
+          auditWhere(input, ctx.portalAccess.maskManagementData),
+          allowSupervision,
+        ),
+        select: AUDIT_LOG_SUMMARY_SELECT,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 100,
         ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
-      }),
-    ),
+      });
+      return allowSupervision
+        ? rows
+        : rows.filter((row) => !isSupervisionAuditEntry(row));
+    }),
 
   auditLogDetail: adminProcedure
     .input(z.object({ id: cuid }))
@@ -8065,19 +8090,8 @@ export const adminRouter = createTRPCRouter({
       const entry = await ctx.db.auditLog.findUnique({
         where: { id: input.id },
         select: {
-          id: true,
-          userId: true,
-          userName: true,
-          createdAt: true,
-          kind: true,
-          operation: true,
-          entity: true,
-          entityId: true,
-          action: true,
-          approvalId: true,
+          ...AUDIT_LOG_SUMMARY_SELECT,
           details: true,
-          undone: true,
-          undoneAt: true,
         },
       });
       if (!entry)
@@ -8085,12 +8099,27 @@ export const adminRouter = createTRPCRouter({
           code: "NOT_FOUND",
           message: "Audit entry not found.",
         });
+      if (
+        isSupervisionAuditEntry(entry) &&
+        !canViewSupervisionAudit(ctx.session.role)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Message supervision audit evidence is restricted to Admin and Head.",
+        });
+      }
       return entry;
     }),
 
   auditFilterOptions: viewerProcedure.query(async ({ ctx }) => {
+    const allowSupervision =
+      canViewSupervisionAudit(ctx.session.role) &&
+      !ctx.portalAccess.maskManagementData;
+    const baseScope = scopeAuditLogWhere({}, allowSupervision);
     const [historical, operations, entities] = await Promise.all([
       ctx.db.auditLog.findMany({
+        ...(allowSupervision ? {} : { where: baseScope }),
         distinct: ["userId"],
         select: { userId: true, userName: true },
         orderBy: { createdAt: "desc" },
@@ -8098,10 +8127,14 @@ export const adminRouter = createTRPCRouter({
       ctx.db.auditLog.findMany({
         distinct: ["operation"],
         select: { operation: true },
-        where: { operation: { not: null } },
+        where: scopeAuditLogWhere(
+          { operation: { not: null } },
+          allowSupervision,
+        ),
         orderBy: { operation: "asc" },
       }),
       ctx.db.auditLog.findMany({
+        ...(allowSupervision ? {} : { where: baseScope }),
         distinct: ["entity"],
         select: { entity: true },
         orderBy: { entity: "asc" },
@@ -8131,71 +8164,28 @@ export const adminRouter = createTRPCRouter({
     }
     return {
       users: auditActors(users, historical),
-      operations: operations.flatMap((o) => (o.operation ? [o.operation] : [])),
-      entities: entities.map((e) => e.entity),
+      operations: operations.flatMap((o) =>
+        o.operation &&
+        (allowSupervision ||
+          !isSupervisionAuditEntry({ operation: o.operation }))
+          ? [o.operation]
+          : [],
+      ),
+      entities: entities
+        .map((e) => e.entity)
+        .filter(
+          (entity) => allowSupervision || !isSupervisionAuditEntry({ entity }),
+        ),
     };
   }),
 
   undoAudit: adminProcedure
     .input(z.object({ id: cuid }))
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockEntity(tx, `audit:${input.id}`);
-        const entry = await tx.auditLog.findUniqueOrThrow({
-          where: { id: input.id },
-          select: { id: true, undone: true, undoData: true },
-        });
-        if (entry.undone) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Already undone.",
-          });
-        }
-        if (entry.undoData == null) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "This action can't be undone automatically.",
-          });
-        }
-        let ok = false;
-        try {
-          ok = await applyUndo(entry.undoData, tx);
-        } catch {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Undo failed — the item may have changed since.",
-          });
-        }
-        if (!ok) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Undo data was invalid.",
-          });
-        }
-        const undone = await tx.auditLog.update({
-          where: { id: entry.id },
-          data: { undone: true, undoneAt: new Date() },
-        });
-        // A reversal retains its own actor/review link and points to the immutable source event.
-        await tx.auditLog.create({
-          data: {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
-            entity: "AuditLog",
-            entityId: entry.id,
-            operation: "admin.undoAudit",
-            action: "Reversed recorded action",
-            approvalId: approvalScope.getStore(),
-            details: {
-              actorRole: ctx.session.role,
-              outcome: "APPLIED",
-              originalActionId: entry.id,
-              before: { undone: false },
-              after: { undone: true },
-            },
-          },
-        });
-        return undone;
+    .mutation(({ ctx, input }) =>
+      executeUndoAudit(ctx.db, input.id, {
+        id: ctx.session.user.id,
+        name: ctx.session.user.name,
+        role: ctx.session.role,
       }),
     ),
 });

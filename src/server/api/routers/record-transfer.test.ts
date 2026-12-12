@@ -249,8 +249,36 @@ it("never accepts or exports operational continuation opening provenance", async
   );
 });
 
-it("preserves the User/Tutor handle namespace and scalar ownership references", async () => {
+it("preserves the User/Tutor handle namespace, canonical Tutor handles/emails, and scalar ownership references", async () => {
   await db.user.update({ where: { id: "ADMIN" }, data: { username: "taken" } });
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("Tutor", [
+          {
+            id: "new-upper",
+            englishName: "Old Tutor",
+            username: "TAKEN",
+            status: "ARCHIVED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/lowercase ASCII letters or digits/);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("Tutor", [
+          {
+            id: "new-empty",
+            englishName: "Old Tutor",
+            username: "",
+            status: "ARCHIVED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/lowercase ASCII letters or digits/);
   await expect(
     caller().recordTransfer.preview({
       files: [
@@ -258,7 +286,7 @@ it("preserves the User/Tutor handle namespace and scalar ownership references", 
           {
             id: "new",
             englishName: "Old Tutor",
-            username: "TAKEN",
+            username: "taken",
             status: "ARCHIVED",
           },
         ]),
@@ -275,6 +303,76 @@ it("preserves the User/Tutor handle namespace and scalar ownership references", 
     }),
   ).rejects.toThrow(/missing Tutee/);
   expect(await db.studentProfileOwnership.count()).toBe(0);
+});
+
+it("normalizes Tutor.email before uniqueness checks and insertion, rejects invalid emails, and retries idempotently (#1161)", async () => {
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("Tutor", [
+          {
+            id: "bad-email",
+            englishName: "Old Tutor",
+            email: "   ",
+            status: "GRADUATED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/valid email address/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("Tutor", [
+          {
+            id: "dup-account",
+            englishName: "Old Tutor",
+            email: "  HEAD@EXAMPLE.TEST  ",
+            status: "GRADUATED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/belongs to an account/i);
+
+  const files = [
+    file("Tutor", [
+      {
+        id: "normalized-tutor",
+        englishName: "Past Tutor",
+        username: "pasttutor24",
+        email: "  Past.Tutor@Example.TEST  ",
+        status: "GRADUATED",
+      },
+    ]),
+  ];
+  const preview = await caller().recordTransfer.preview({ files });
+  await caller().recordTransfer.import({ files, ticket: preview.ticket });
+  const stored = await db.tutor.findUniqueOrThrow({
+    where: { id: "normalized-tutor" },
+  });
+  expect(stored.username).toBe("pasttutor24");
+  expect(stored.email).toBe("past.tutor@example.test");
+
+  // Retrying the original unnormalized CSV skips idempotently.
+  const retry = await caller().recordTransfer.preview({ files });
+  expect(retry.summary).toEqual([{ table: "Tutor", created: 0, skipped: 1 }]);
+
+  // Another tutor with a case-variant duplicate email is rejected.
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("Tutor", [
+          {
+            id: "other-tutor",
+            englishName: "Other Tutor",
+            email: "PAST.TUTOR@example.test",
+            status: "ARCHIVED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/unique value/i);
 });
 
 it("does not revive an exported survey verification token", async () => {
@@ -1166,4 +1264,349 @@ it("does not add live screening or qualification authority through child-only ar
   ).rejects.toThrow(/require an inactive tutor/);
   expect(await db.tuteeRequestInvalidity.count()).toBe(0);
   expect(await db.qualificationGrant.count()).toBe(0);
+});
+
+it("enforces historical lifecycle guards across child and reference tables while preserving idempotent native re-imports (#1159)", async () => {
+  const activeTerm = await db.term.create({
+    data: {
+      id: "active-term",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      name: "26-27 Q1",
+      active: true,
+    },
+  });
+  const pastTerm = await db.term.create({
+    data: {
+      id: "past-term",
+      schoolYear: "24-25",
+      quarter: "Q1",
+      name: "24-25 Q1",
+      active: false,
+    },
+  });
+  const activeTutor = await db.tutor.create({
+    data: { id: "live-tutor", englishName: "Live Tutor", status: "ACTIVE" },
+  });
+  const pastTutor = await db.tutor.create({
+    data: { id: "old-tutor", englishName: "Old Tutor", status: "GRADUATED" },
+  });
+  const activeTutee = await db.tutee.create({
+    data: { id: "live-tutee", englishName: "Live Tutee", status: "ACTIVE" },
+  });
+  const pastTutee = await db.tutee.create({
+    data: { id: "old-tutee", englishName: "Old Tutee", status: "INACTIVE" },
+  });
+  const activePairing = await db.pairing.create({
+    data: {
+      id: "live-pair",
+      tutorId: activeTutor.id,
+      termId: activeTerm.id,
+      subject: "Math",
+      dayOfWeek: 1,
+      startMin: 600,
+      endMin: 630,
+    },
+  });
+  const activeSession = await db.session.create({
+    data: {
+      id: "live-session",
+      date: new Date("2024-10-01T00:00:00Z"),
+      startMin: 600,
+      endMin: 630,
+      durationMin: 30,
+      shCount: 1,
+      shFactor: 1,
+      month: "2024-10",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      pairingId: activePairing.id,
+      tutorId: activeTutor.id,
+    },
+  });
+  const room = await db.room.create({ data: { id: "r1", name: "Room 1" } });
+  const activeSlot = await db.timeSlot.create({
+    data: {
+      id: "live-slot",
+      label: "Mon 10:00",
+      dayOfWeek: 1,
+      startMin: 600,
+      endMin: 660,
+      active: true,
+    },
+  });
+  const liveAnn = await db.announcement.create({
+    data: { id: "live-ann", title: "Live", body: "Live", active: true },
+  });
+  const openSurvey = await db.studentSurvey.create({
+    data: {
+      id: "open-survey",
+      email: "open@example.test",
+      intakeTermId: pastTerm.id,
+      payload: {},
+      policyRevision: "v1",
+      policySnapshot: {},
+      tokenHash: "a".repeat(64),
+      expiresAt: new Date("2024-10-01T00:00:00Z"),
+      state: "OPEN",
+    },
+  });
+
+  // Active-term / live parent violations must all be rejected.
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("PairingTutee", [
+          { pairingId: activePairing.id, tuteeId: pastTutee.id },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/inactive term/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("SessionTutee", [
+          {
+            sessionId: activeSession.id,
+            tuteeId: pastTutee.id,
+            status: "PRESENT",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/inactive term/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("SessionFlag", [
+          {
+            id: "f1",
+            sessionId: activeSession.id,
+            tutorId: activeTutor.id,
+            expected: 2,
+            observed: 1,
+            state: "DISMISSED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/inactive term/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("ServiceHourAdjustment", [
+          {
+            id: "adj-active-term",
+            tutorId: pastTutor.id,
+            month: "2026-09",
+            schoolYear: "26-27",
+            quarter: "Q1",
+            type: "EXTRA",
+            amount: 1,
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/active term/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("ServiceHourAdjustment", [
+          {
+            id: "adj-active-tutor",
+            tutorId: activeTutor.id,
+            month: "2024-09",
+            schoolYear: "24-25",
+            quarter: "Q1",
+            type: "EXTRA",
+            amount: 1,
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/inactive tutor/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("StudentSignupRevision", [
+          {
+            id: "rev-open",
+            surveyId: openSurvey.id,
+            expectedVersion: 0,
+            version: 1,
+            actorUserId: "HEAD",
+            inputHash: "h",
+            answers: {},
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/closed \(terminal\) StudentSurvey/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("StudentRequestReview", [
+          {
+            id: "rr-live-term",
+            legacyTuteeId: pastTutee.id,
+            legacyIntakeTermId: activeTerm.id,
+            kind: "STUDENT_ABORT",
+            requestedByUserId: "HEAD",
+            reason: "x",
+            state: "APPROVED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/inactive legacyIntakeTermId/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("RoomAllowedSlot", [{ roomId: room.id, slotId: activeSlot.id }]),
+      ],
+    }),
+  ).rejects.toThrow(/RoomAllowedSlot/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("TimeSlot", [
+          {
+            id: "new-active-slot",
+            label: "Tue 10:00",
+            dayOfWeek: 2,
+            startMin: 600,
+            endMin: 660,
+            active: true,
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/active=false/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("Subject", [{ id: "new-active-sub", name: "Bio", active: true }]),
+      ],
+    }),
+  ).rejects.toThrow(/active=false/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("SubjectLevel", [{ id: "new-active-lvl", name: "Honors" }]),
+      ],
+    }),
+  ).rejects.toThrow(/active=false/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("TuteeRemovalRequest", [
+          {
+            id: "trr-live-period",
+            tuteeId: pastTutee.id,
+            removedPeriodKey: "26-27 Q1",
+            state: "APPROVED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/active term's period/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("TuteeRemovalRequest", [
+          {
+            id: "trr-live-tutee",
+            tuteeId: activeTutee.id,
+            removedPeriodKey: "24-25 Q1",
+            state: "APPROVED",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/inactive tutee/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("AnnouncementAck", [
+          {
+            announcementId: liveAnn.id,
+            userId: "HEAD",
+            ackedAt: "2024-10-01T00:00:00Z",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/inactive announcement/i);
+
+  const pastPairing = await db.pairing.create({
+    data: {
+      id: "past-pair",
+      tutorId: pastTutor.id,
+      termId: pastTerm.id,
+      subject: "Math",
+      dayOfWeek: 2,
+      startMin: 600,
+      endMin: 630,
+    },
+  });
+  const liveFlag = await db.sessionFlag.create({
+    data: {
+      id: "live-flag",
+      sessionId: activeSession.id,
+      tutorId: activeTutor.id,
+      expected: 2,
+      observed: 1,
+      state: "PENDING",
+    },
+  });
+
+  // Historical session cannot hijack a live native session's mergeGroupId or freeze a live flag via flag:<id>.
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("Session", [
+          {
+            id: "hijack-merge",
+            date: "2024-10-01T00:00:00Z",
+            startMin: 600,
+            endMin: 630,
+            durationMin: 30,
+            shCount: 0,
+            shFactor: 1,
+            month: "2024-10",
+            schoolYear: "24-25",
+            quarter: "Q1",
+            pairingId: pastPairing.id,
+            tutorId: pastTutor.id,
+            mergeGroupId: activeSession.id,
+            updatedAt: "2024-10-01T10:00:00Z",
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/mergeGroupId.*active term/i);
+  await expect(
+    caller().recordTransfer.preview({
+      files: [
+        file("ServiceHourAdjustment", [
+          {
+            id: `flag:${liveFlag.id}`,
+            tutorId: pastTutor.id,
+            month: "2024-10",
+            schoolYear: "24-25",
+            quarter: "Q1",
+            type: "PUNISHMENT",
+            amount: 0.5,
+          },
+        ]),
+      ],
+    }),
+  ).rejects.toThrow(/session flag in an active term/i);
+
+  // Exporting and re-importing existing live native records still skips idempotently.
+  const exported = await caller().recordTransfer.export({});
+  const repeat = await caller().recordTransfer.preview({
+    files: exported.files,
+  });
+  expect(repeat.summary.every((row) => row.created === 0)).toBe(true);
 });
