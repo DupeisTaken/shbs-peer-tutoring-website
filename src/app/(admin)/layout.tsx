@@ -63,6 +63,10 @@ export default async function AdminLayout({
   if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
   // A suspended viewer keeps their login but is routed to the suspension/appeal screen.
   if (me.suspendedAt) redirect("/suspended");
+  // First-login gate: confirm contact email and replace any required temporary password
+  // before entering management workspaces (matching TutorLayout and TuteeLayout).
+  if (me.mustChangePassword === true || me.emailVerifiedAt === null)
+    redirect("/onboarding/email");
   const access = portalAccess({
     ...me,
     role: me.role ?? session.role,

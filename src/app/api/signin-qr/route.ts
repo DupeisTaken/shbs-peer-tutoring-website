@@ -1,18 +1,47 @@
 import QRCode from "qrcode";
 import { trustedClientIp } from "~/server/auth/client-ip";
+import {
+  getCachedPublicQr,
+  setCachedPublicQr,
+} from "~/server/public-qr/cache";
 import { publicQrOrigin } from "~/server/public-qr/origin";
 import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const SIGNIN_QR_WINDOW_MS = 15 * 60_000;
 const SIGNIN_QR_MAX_PER_IP = 60;
 const SIGNIN_QR_MAX_GLOBAL = 300;
+const MAX_CONCURRENT_SIGNIN_QR_RENDERS = 4;
+const SIGNIN_QR_CACHE_CONTROL = "private, max-age=3600";
+const SIGNIN_QR_CSP = "default-src 'none'; sandbox";
+
+type CachedSigninQr = {
+  png: Uint8Array;
+  etag: string;
+};
+
+const inFlightSigninQrRenders = new Map<string, Promise<CachedSigninQr>>();
+
 const errorHeaders = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
+  "Content-Security-Policy": SIGNIN_QR_CSP,
 };
+
+function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const normalize = (value: string) => value.trim().replace(/^W\//, "");
+  const expected = normalize(etag);
+  return ifNoneMatch
+    .split(",")
+    .some(
+      (candidate) =>
+        candidate.trim() === "*" || normalize(candidate) === expected,
+    );
+}
 
 function rateLimitedResponse(retryAfterMs: number) {
   return Response.json(
@@ -24,6 +53,52 @@ function rateLimitedResponse(retryAfterMs: number) {
         "Retry-After": String(Math.max(1, Math.ceil(retryAfterMs / 1000))),
       },
     },
+  );
+}
+
+function buildSigninQrResponse(
+  request: Request,
+  entry: CachedSigninQr,
+  disposition: string,
+): Response {
+  const cacheHeaders = {
+    "Cache-Control": SIGNIN_QR_CACHE_CONTROL,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": SIGNIN_QR_CSP,
+    ETag: entry.etag,
+    "Content-Disposition": disposition,
+  };
+  if (etagMatches(request.headers.get("if-none-match"), entry.etag)) {
+    return new Response(null, { status: 304, headers: cacheHeaders });
+  }
+  return new Response(new Uint8Array(entry.png), {
+    headers: {
+      ...cacheHeaders,
+      "Content-Type": "image/png",
+      "Content-Length": String(entry.png.byteLength),
+    },
+  });
+}
+
+function renderAndCacheSigninQr(
+  cacheKey: string,
+  signinUrl: string,
+): Promise<CachedSigninQr> {
+  let bufferPromise: Promise<Buffer>;
+  try {
+    bufferPromise = QRCode.toBuffer(signinUrl, {
+      type: "png",
+      width: 640,
+      margin: 4,
+      errorCorrectionLevel: "M",
+    });
+  } catch (error) {
+    return Promise.reject(
+      error instanceof Error ? error : new Error("QR generation failed"),
+    );
+  }
+  return bufferPromise.then((buffer) =>
+    setCachedPublicQr(cacheKey, new Uint8Array(buffer)),
   );
 }
 
@@ -57,28 +132,44 @@ export async function GET(request: Request) {
     }
 
     const requestUrl = new URL(request.url);
-    const signinUrl = new URL("/signin", origin).href;
-    let png: Buffer;
-    try {
-      png = await QRCode.toBuffer(signinUrl, {
-        type: "png",
-        width: 640,
-        margin: 4,
-        errorCorrectionLevel: "M",
+    const disposition = `${requestUrl.searchParams.has("download") ? "attachment" : "inline"}; filename="student-signin.png"`;
+    const cacheKey = `signin|${origin}`;
+    const cached = getCachedPublicQr(cacheKey);
+    if (cached) {
+      return buildSigninQrResponse(request, cached, disposition);
+    }
+
+    // Deduplicate concurrent cold renders per origin so bursts only invoke QRCode.toBuffer once,
+    // and clear the in-flight entry in finally so transient render errors never poison retries.
+    let renderPromise = inFlightSigninQrRenders.get(cacheKey);
+    if (!renderPromise) {
+      if (inFlightSigninQrRenders.size >= MAX_CONCURRENT_SIGNIN_QR_RENDERS) {
+        return Response.json(
+          { error: "QR export is busy. Please wait a moment and try again." },
+          { status: 503, headers: { ...errorHeaders, "Retry-After": "5" } },
+        );
+      }
+      const signinUrl = new URL("/signin", origin).href;
+      const pending: Promise<CachedSigninQr> = renderAndCacheSigninQr(
+        cacheKey,
+        signinUrl,
+      ).finally(() => {
+        if (inFlightSigninQrRenders.get(cacheKey) === pending) {
+          inFlightSigninQrRenders.delete(cacheKey);
+        }
       });
+      inFlightSigninQrRenders.set(cacheKey, pending);
+      renderPromise = pending;
+    }
+
+    try {
+      const entry = await renderPromise;
+      return buildSigninQrResponse(request, entry, disposition);
     } catch {
       return Response.json(
         { error: "QR export is unavailable. Try again or contact the operator." },
         { status: 503, headers: errorHeaders },
       );
     }
-    return new Response(new Uint8Array(png), {
-      headers: {
-        "Content-Type": "image/png",
-        "Cache-Control": "private, max-age=3600",
-        "Content-Disposition": `${requestUrl.searchParams.has("download") ? "attachment" : "inline"}; filename="student-signin.png"`,
-        "X-Content-Type-Options": "nosniff",
-      },
-    });
   });
 }

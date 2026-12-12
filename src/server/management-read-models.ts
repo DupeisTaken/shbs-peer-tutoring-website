@@ -230,6 +230,11 @@ const report = summary("", {
   ),
   removals: list(summary("id date tutee kind state")),
   statusRequests: list(summary("id date tutor kind state")),
+  truncation: summary("limit truncated", {
+    sections: summary(
+      "sessions cards meetings adjustments flags applications signups removals statusRequests",
+    ),
+  }),
 });
 
 /** Complete inventory of observer-accessible management read models. Do not add a

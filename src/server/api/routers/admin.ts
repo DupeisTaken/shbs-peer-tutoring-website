@@ -201,6 +201,14 @@ import {
   aggregateSessionBlocksSql,
   serviceHoursSummary,
 } from "~/server/service-hours-summary";
+import {
+  buildPeriodReportTruncation,
+  foldCrewStats,
+  loadCrewUsersWithMergeChains,
+  PERIOD_REPORT_MAX_ROWS,
+  sliceBoundedRows,
+  type CrewUserNode,
+} from "~/server/period-report-helpers";
 import { lockAdjustmentDeletion } from "~/server/interview-adjustment-source";
 import {
   lockAttendanceSchedule,
@@ -1704,9 +1712,17 @@ export const adminRouter = createTRPCRouter({
         month: monthInput.optional(),
         depth: z.enum(["summary", "detailed", "full"]).default("summary"),
         maskPii: z.boolean().default(false),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(PERIOD_REPORT_MAX_ROWS)
+          .default(PERIOD_REPORT_MAX_ROWS),
       }),
     )
     .query(async ({ ctx, input }) => {
+      const rowLimit = input.limit;
+      const queryTake = rowLimit + 1;
       const active = await getActivePeriod(ctx.db);
       const schoolYear = input.schoolYear ?? active.schoolYear;
       let quarters: Quarter[];
@@ -1732,7 +1748,7 @@ export const adminRouter = createTRPCRouter({
 
       // Calendar window (for createdAt/date-scoped sections) derived from the matching Term rows.
       const allTerms = await ctx.db.term.findMany({
-        orderBy: [{ schoolYear: "asc" }, { quarter: "asc" }],
+        orderBy: [{ schoolYear: "asc" }, { quarter: "asc" }, { id: "asc" }],
         select: { id: true, schoolYear: true, quarter: true, createdAt: true },
       });
       let windowStart: Date | null = null;
@@ -1794,7 +1810,7 @@ export const adminRouter = createTRPCRouter({
       if (typeof ctx.db.$queryRaw === "function") {
         const [tutorRows, adjRows, agg] = await Promise.all([
           ctx.db.tutor.findMany({
-            orderBy: { englishName: "asc" },
+            orderBy: [{ englishName: "asc" }, { id: "asc" }],
             select: { id: true, englishName: true, status: true },
           }),
           ctx.db.serviceHourAdjustment.groupBy({
@@ -1813,7 +1829,7 @@ export const adminRouter = createTRPCRouter({
         const [tutorRows, sessionRows, adjRows, attendanceRows] =
           await Promise.all([
             ctx.db.tutor.findMany({
-              orderBy: { englishName: "asc" },
+              orderBy: [{ englishName: "asc" }, { id: "asc" }],
               select: { id: true, englishName: true, status: true },
             }),
             ctx.db.session.findMany({
@@ -1961,36 +1977,89 @@ export const adminRouter = createTRPCRouter({
         removals: [] as never[],
         statusRequests: [] as never[],
       };
-      if (input.depth === "summary") return { ...base, ...empty };
+      if (input.depth === "summary") {
+        return {
+          ...base,
+          ...empty,
+          truncation: buildPeriodReportTruncation(rowLimit),
+        };
+      }
 
-      // ---- Detailed: sessions, cards, meetings, adjustments ----
-      const [sessions, cards, meetings, adjustments] = await Promise.all([
+      // ---- Detailed: sessions, cards, meetings, adjustments, crew tallies, flags ----
+      const sessionDetailSelect = {
+        id: true,
+        mergeGroupId: true,
+        createdAt: true,
+        date: true,
+        tutorStatus: true,
+        shCount: true,
+        comments: true,
+        tutor: { select: { englishName: true } },
+        pairing: { select: { subject: true } },
+        tutees: {
+          select: {
+            tuteeId: true,
+            status: true,
+            tutee: { select: { englishName: true } },
+          },
+        },
+      } as const;
+      const hasTermOrMonthScope = Boolean(input.month) || termIds.length > 0;
+      const hasMeetingAttendanceGroupBy =
+        typeof (ctx.db as { meetingAttendance?: { groupBy?: unknown } })
+          .meetingAttendance?.groupBy === "function";
+
+      type MeetingReportRow = {
+        id: string;
+        title: string;
+        date: Date;
+        attendances?: { status: string; tutorId: string }[];
+      };
+      const meetingsPromise: Promise<MeetingReportRow[]> = hasTermOrMonthScope
+        ? hasMeetingAttendanceGroupBy
+          ? ctx.db.tutorMeeting.findMany({
+              where: meetingWhere,
+              orderBy: [{ date: "desc" }, { id: "asc" }],
+              take: queryTake,
+              select: {
+                id: true,
+                title: true,
+                date: true,
+              },
+            })
+          : ctx.db.tutorMeeting.findMany({
+              where: meetingWhere,
+              orderBy: [{ date: "desc" }, { id: "asc" }],
+              take: queryTake,
+              select: {
+                id: true,
+                title: true,
+                date: true,
+                attendances: { select: { status: true, tutorId: true } },
+              },
+            })
+        : Promise.resolve([]);
+
+      const [
+        rawSessions,
+        rawCards,
+        rawMeetings,
+        meetingTutorAgg,
+        rawAdjustments,
+        patrolAgg,
+        rawFlags,
+      ] = await Promise.all([
         ctx.db.session.findMany({
           where: periodWhere,
           orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "asc" }],
-          select: {
-            id: true,
-            mergeGroupId: true,
-            createdAt: true,
-            date: true,
-            tutorStatus: true,
-            shCount: true,
-            comments: true,
-            tutor: { select: { englishName: true } },
-            pairing: { select: { subject: true } },
-            tutees: {
-              select: {
-                tuteeId: true,
-                status: true,
-                tutee: { select: { englishName: true } },
-              },
-            },
-          },
+          take: queryTake,
+          select: sessionDetailSelect,
         }),
         wq
           ? ctx.db.disciplinaryCard.findMany({
               where: wq,
-              orderBy: { createdAt: "desc" },
+              orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+              take: queryTake,
               select: {
                 id: true,
                 createdAt: true,
@@ -2003,21 +2072,18 @@ export const adminRouter = createTRPCRouter({
               },
             })
           : Promise.resolve([]),
-        input.month || termIds.length
-          ? ctx.db.tutorMeeting.findMany({
-              where: meetingWhere,
-              orderBy: { date: "desc" },
-              select: {
-                id: true,
-                title: true,
-                date: true,
-                attendances: { select: { status: true, tutorId: true } },
-              },
+        meetingsPromise,
+        hasTermOrMonthScope && hasMeetingAttendanceGroupBy
+          ? ctx.db.meetingAttendance.groupBy({
+              by: ["tutorId", "status"],
+              where: { meeting: meetingWhere },
+              _count: { _all: true },
             })
-          : Promise.resolve([]),
+          : Promise.resolve(null),
         ctx.db.serviceHourAdjustment.findMany({
           where: periodWhere,
-          orderBy: { createdAt: "desc" },
+          orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+          take: queryTake,
           select: {
             id: true,
             createdAt: true,
@@ -2027,24 +2093,154 @@ export const adminRouter = createTRPCRouter({
             tutor: { select: { englishName: true } },
           },
         }),
+        hasTermOrMonthScope
+          ? ctx.db.patrol.groupBy({
+              by: ["crewUserId"],
+              where: patrolWhere,
+              _count: { _all: true },
+              _sum: { hours: true },
+            })
+          : Promise.resolve(
+              [] as {
+                crewUserId: string;
+                _count: { _all: number };
+                _sum: { hours: number | null };
+              }[],
+            ),
+        ctx.db.sessionFlag.findMany({
+          where: { session: periodWhere },
+          orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+          take: queryTake,
+          select: {
+            id: true,
+            createdAt: true,
+            expected: true,
+            observed: true,
+            state: true,
+            tutor: { select: { englishName: true } },
+            session: {
+              select: { date: true, pairing: { select: { subject: true } } },
+            },
+          },
+        }),
       ]);
 
+      const boundedSessions = sliceBoundedRows(rawSessions, rowLimit);
+      const boundedCards = sliceBoundedRows(rawCards, rowLimit);
+      const boundedMeetings = sliceBoundedRows(rawMeetings, rowLimit);
+      const boundedAdjustments = sliceBoundedRows(rawAdjustments, rowLimit);
+      const boundedFlags = sliceBoundedRows(rawFlags, rowLimit);
+
+      // If the session row cap truncated results, any combined mergeGroupId block on
+      // the boundary date could have siblings beyond the cutoff (even if interleaved
+      // by createdAt/id with another session on the same date). Complete only those
+      // boundary-date groups using a scoped notIn list and an explicit take cap.
+      const boundarySession =
+        boundedSessions.truncated && boundedSessions.items.length > 0
+          ? boundedSessions.items[boundedSessions.items.length - 1]
+          : undefined;
+      const boundaryDateMs = boundarySession?.date.getTime();
+      const boundaryMergeGroupIds =
+        boundaryDateMs !== undefined
+          ? [
+              ...new Set(
+                boundedSessions.items
+                  .filter(
+                    (s): s is typeof s & { mergeGroupId: string } =>
+                      s.mergeGroupId !== null &&
+                      s.date.getTime() === boundaryDateMs,
+                  )
+                  .map((s) => s.mergeGroupId),
+              ),
+            ]
+          : [];
+      const boundaryCandidateGroupSet = new Set(boundaryMergeGroupIds);
+      const loadedBoundarySiblingIds =
+        boundaryCandidateGroupSet.size > 0
+          ? boundedSessions.items
+              .filter(
+                (s) =>
+                  s.mergeGroupId !== null &&
+                  boundaryCandidateGroupSet.has(s.mergeGroupId),
+              )
+              .map((s) => s.id)
+          : [];
+
+      const [boundarySiblings, meetingCountsAgg, crewUsersById] =
+        await Promise.all([
+          boundaryMergeGroupIds.length > 0
+            ? ctx.db.session.findMany({
+                where: {
+                  ...periodWhere,
+                  mergeGroupId: { in: boundaryMergeGroupIds },
+                  id: { notIn: loadedBoundarySiblingIds },
+                },
+                orderBy: [{ id: "asc" }],
+                take: rowLimit,
+                select: sessionDetailSelect,
+              })
+            : Promise.resolve([]),
+          hasMeetingAttendanceGroupBy && boundedMeetings.items.length > 0
+            ? ctx.db.meetingAttendance.groupBy({
+                by: ["meetingId", "status"],
+                where: {
+                  meetingId: { in: boundedMeetings.items.map((m) => m.id) },
+                },
+                _count: { _all: true },
+              })
+            : Promise.resolve(null),
+          patrolAgg.length > 0
+            ? loadCrewUsersWithMergeChains(
+                ctx.db,
+                patrolAgg.map((p) => p.crewUserId),
+              )
+            : Promise.resolve(new Map<string, CrewUserNode>()),
+        ]);
+
+      const consolidatedSessions = consolidateSessionBlocks(
+        boundarySiblings.length > 0
+          ? [...boundedSessions.items, ...boundarySiblings]
+          : boundedSessions.items,
+      );
+      const sessionsTruncated =
+        boundedSessions.truncated &&
+        (summary.sessions === 0 ||
+          consolidatedSessions.length < summary.sessions);
+
       // Per-tutor meeting attendance summary for the period (present / excused / unexcused).
+      // Uses DB-side GROUP BY when available so period-wide totals stay exact even if
+      // the detailed meetings list is capped.
       const mTally = new Map<
         string,
         { present: number; excused: number; unexcused: number }
       >();
-      for (const m of meetings) {
-        for (const r of m.attendances) {
-          const e = mTally.get(r.tutorId) ?? {
+      if (meetingTutorAgg !== null) {
+        for (const row of meetingTutorAgg) {
+          const e = mTally.get(row.tutorId) ?? {
             present: 0,
             excused: 0,
             unexcused: 0,
           };
-          if (r.status === "PRESENT") e.present++;
-          else if (r.status === "EXCUSED_ABSENT") e.excused++;
-          else if (r.status === "UNEXCUSED_ABSENT") e.unexcused++;
-          mTally.set(r.tutorId, e);
+          if (row.status === "PRESENT") e.present += row._count._all;
+          else if (row.status === "EXCUSED_ABSENT")
+            e.excused += row._count._all;
+          else if (row.status === "UNEXCUSED_ABSENT")
+            e.unexcused += row._count._all;
+          mTally.set(row.tutorId, e);
+        }
+      } else {
+        for (const m of boundedMeetings.items) {
+          for (const r of m.attendances ?? []) {
+            const e = mTally.get(r.tutorId) ?? {
+              present: 0,
+              excused: 0,
+              unexcused: 0,
+            };
+            if (r.status === "PRESENT") e.present++;
+            else if (r.status === "EXCUSED_ABSENT") e.excused++;
+            else if (r.status === "UNEXCUSED_ABSENT") e.unexcused++;
+            mTally.set(r.tutorId, e);
+          }
         }
       }
       const tutorNameById = new Map(tutors.map((t) => [t.id, t.englishName]));
@@ -2062,59 +2258,30 @@ export const adminRouter = createTRPCRouter({
             a.tutor.localeCompare(b.tutor),
         );
 
-      // Crew patrol tallies (per crew member) + the period's attendance-discrepancy flags.
-      const [patrolAgg, flagRows] = await Promise.all([
-        input.month || termIds.length
-          ? ctx.db.patrol.groupBy({
-              by: ["crewUserId"],
-              where: patrolWhere,
-              _count: { _all: true },
-              _sum: { hours: true },
-            })
-          : Promise.resolve(
-              [] as {
-                crewUserId: string;
-                _count: { _all: number };
-                _sum: { hours: number | null };
-              }[],
-            ),
-        ctx.db.sessionFlag.findMany({
-          where: { session: periodWhere },
-          orderBy: { createdAt: "desc" },
-          select: {
-            id: true,
-            createdAt: true,
-            expected: true,
-            observed: true,
-            state: true,
-            tutor: { select: { englishName: true } },
-            session: {
-              select: { date: true, pairing: { select: { subject: true } } },
-            },
-          },
-        }),
-      ]);
-      const crewUserIds = patrolAgg.map((p) => p.crewUserId);
-      const crewUsers = crewUserIds.length
-        ? await ctx.db.user.findMany({
-            where: { id: { in: crewUserIds } },
-            select: { id: true, name: true, username: true },
-          })
-        : [];
-      const crewNameById = new Map(
-        crewUsers.map((u) => [u.id, u.name ?? u.username ?? "?"]),
-      );
-      const crewStats = patrolAgg
-        .map((p) => ({
-          userId: p.crewUserId,
-          member: crewNameById.get(p.crewUserId) ?? "?",
-          patrols: p._count._all,
-          hours: p._sum.hours ?? 0,
-        }))
-        .sort(
-          (a, b) => b.patrols - a.patrols || a.member.localeCompare(b.member),
-        );
-      const flags = flagRows.map((f) => ({
+      const meetingCountsById = new Map<
+        string,
+        { present: number; excused: number; unexcused: number }
+      >();
+      if (meetingCountsAgg !== null) {
+        for (const row of meetingCountsAgg) {
+          const counts = meetingCountsById.get(row.meetingId) ?? {
+            present: 0,
+            excused: 0,
+            unexcused: 0,
+          };
+          if (row.status === "PRESENT") counts.present += row._count._all;
+          else if (row.status === "EXCUSED_ABSENT")
+            counts.excused += row._count._all;
+          else if (row.status === "UNEXCUSED_ABSENT")
+            counts.unexcused += row._count._all;
+          meetingCountsById.set(row.meetingId, counts);
+        }
+      }
+
+      // Fold multi-hop User.mergedIntoId chains so consolidated crew members appear
+      // as a single aggregated row in crewStats and the exported Crew CSV.
+      const crewStats = foldCrewStats(patrolAgg, crewUsersById);
+      const flags = boundedFlags.items.map((f) => ({
         id: f.id,
         date: f.session.date,
         tutor: f.tutor.englishName,
@@ -2124,12 +2291,20 @@ export const adminRouter = createTRPCRouter({
         state: f.state,
       }));
 
+      const detailedTruncation = {
+        sessions: sessionsTruncated,
+        cards: boundedCards.truncated,
+        meetings: boundedMeetings.truncated,
+        adjustments: boundedAdjustments.truncated,
+        flags: boundedFlags.truncated,
+      };
+
       const detailed = {
         ...base,
         meetingStats,
         crewStats,
         flags,
-        sessions: consolidateSessionBlocks(sessions).map((s) => ({
+        sessions: consolidatedSessions.map((s) => ({
           id: s.id,
           date: s.date,
           tutor: s.tutor.englishName,
@@ -2143,7 +2318,7 @@ export const adminRouter = createTRPCRouter({
             status: tt.status,
           })),
         })),
-        cards: cards.map((c) => ({
+        cards: boundedCards.items.map((c) => ({
           id: c.id,
           date: c.createdAt,
           tutee: c.tutee.englishName,
@@ -2153,16 +2328,24 @@ export const adminRouter = createTRPCRouter({
           reason: mask ? null : c.reason,
           issuedBy: c.issuedByTutor?.englishName ?? null,
         })),
-        meetings: meetings.map((m) => {
+        meetings: boundedMeetings.items.map((m) => {
+          if (meetingCountsAgg !== null) {
+            const counts = meetingCountsById.get(m.id) ?? {
+              present: 0,
+              excused: 0,
+              unexcused: 0,
+            };
+            return { id: m.id, title: m.title, date: m.date, ...counts };
+          }
           const a = { present: 0, excused: 0, unexcused: 0 };
-          for (const r of m.attendances) {
+          for (const r of m.attendances ?? []) {
             if (r.status === "PRESENT") a.present++;
             else if (r.status === "EXCUSED_ABSENT") a.excused++;
             else if (r.status === "UNEXCUSED_ABSENT") a.unexcused++;
           }
           return { id: m.id, title: m.title, date: m.date, ...a };
         }),
-        adjustments: adjustments.map((a) => ({
+        adjustments: boundedAdjustments.items.map((a) => ({
           id: a.id,
           date: a.createdAt,
           tutor: a.tutor.englishName,
@@ -2178,16 +2361,18 @@ export const adminRouter = createTRPCRouter({
           signups: [] as never[],
           removals: [] as never[],
           statusRequests: [] as never[],
+          truncation: buildPeriodReportTruncation(rowLimit, detailedTruncation),
         };
       }
 
       // ---- Full: recruitment + roster changes ----
-      const [applications, signups, removals, statusRequests] =
+      const [rawApplications, rawSignups, rawRemovals, rawStatusRequests] =
         await Promise.all([
           wq
             ? ctx.db.tutorApplication.findMany({
                 where: wq,
-                orderBy: { createdAt: "desc" },
+                orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+                take: queryTake,
                 select: {
                   id: true,
                   createdAt: true,
@@ -2201,7 +2386,8 @@ export const adminRouter = createTRPCRouter({
           wq
             ? ctx.db.tutee.findMany({
                 where: wq,
-                orderBy: { createdAt: "desc" },
+                orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+                take: queryTake,
                 select: {
                   id: true,
                   createdAt: true,
@@ -2219,7 +2405,8 @@ export const adminRouter = createTRPCRouter({
           wq
             ? ctx.db.tuteeRemovalRequest.findMany({
                 where: wq,
-                orderBy: { createdAt: "desc" },
+                orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+                take: queryTake,
                 select: {
                   id: true,
                   createdAt: true,
@@ -2232,7 +2419,8 @@ export const adminRouter = createTRPCRouter({
           wq
             ? ctx.db.tutorStatusRequest.findMany({
                 where: wq,
-                orderBy: { createdAt: "desc" },
+                orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+                take: queryTake,
                 select: {
                   id: true,
                   createdAt: true,
@@ -2244,13 +2432,23 @@ export const adminRouter = createTRPCRouter({
             : Promise.resolve([]),
         ]);
 
+      const boundedApplications = sliceBoundedRows(rawApplications, rowLimit);
+      const boundedSignups = sliceBoundedRows(rawSignups, rowLimit);
+      const boundedRemovals = sliceBoundedRows(rawRemovals, rowLimit);
+      const boundedStatusRequests = sliceBoundedRows(
+        rawStatusRequests,
+        rowLimit,
+      );
+
       // Reports project effective enrollment evidence without rewriting the archive
       // or borrowing a linked account's current grade. A preserved null is meaningful.
-      const signupAcademics = signups.length
+      const signupAcademics = boundedSignups.items.length
         ? await ctx.db.historicalAcademicRecord.findMany({
             where: {
               id: {
-                in: signups.map((s) => legacyAcademicRecordId("TUTEE", s.id)),
+                in: boundedSignups.items.map((s) =>
+                  legacyAcademicRecordId("TUTEE", s.id),
+                ),
               },
             },
             select: {
@@ -2275,14 +2473,14 @@ export const adminRouter = createTRPCRouter({
 
       return {
         ...detailed,
-        applications: applications.map((a) => ({
+        applications: boundedApplications.items.map((a) => ({
           id: a.id,
           date: a.createdAt,
           name: a.name,
           status: a.status,
           contact: maskContact(a.preferredContact ?? a.email),
         })),
-        signups: signups.map((s) => ({
+        signups: boundedSignups.items.map((s) => ({
           id: s.id,
           date: s.createdAt,
           name: s.englishName,
@@ -2294,20 +2492,27 @@ export const adminRouter = createTRPCRouter({
           secondChoice: s.secondChoice?.name ?? null,
           contact: maskContact(s.preferredContact ?? s.email ?? s.phone),
         })),
-        removals: removals.map((r) => ({
+        removals: boundedRemovals.items.map((r) => ({
           id: r.id,
           date: r.createdAt,
           tutee: r.tutee.englishName,
           kind: r.kind,
           state: r.state,
         })),
-        statusRequests: statusRequests.map((r) => ({
+        statusRequests: boundedStatusRequests.items.map((r) => ({
           id: r.id,
           date: r.createdAt,
           tutor: r.tutor.englishName,
           kind: r.kind,
           state: r.state,
         })),
+        truncation: buildPeriodReportTruncation(rowLimit, {
+          ...detailedTruncation,
+          applications: boundedApplications.truncated,
+          signups: boundedSignups.truncated,
+          removals: boundedRemovals.truncated,
+          statusRequests: boundedStatusRequests.truncated,
+        }),
       };
     }),
 

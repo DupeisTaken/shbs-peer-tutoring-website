@@ -97,6 +97,15 @@ import {
 } from "~/server/school-hours-recipient";
 import { reconcileMeetingHours } from "~/server/meeting-hours";
 import { serviceHoursSummary } from "~/server/service-hours-summary";
+import {
+  buildPeriodReportTruncation,
+  foldCrewStats,
+  MAX_RETIREMENT_CHAIN_HOPS,
+  resolveCanonicalCrewUserId,
+  sliceBoundedRows,
+  type CrewUserNode,
+  type PatrolAggRow,
+} from "~/server/period-report-helpers";
 import { headcountMin } from "~/server/crew/flags";
 import {
   attendanceRatingField,
@@ -2955,6 +2964,207 @@ describe("Cluster 9: Meeting absence allowance & archive isolation (83370bf85), 
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 10. Period report row bounding, truncation metadata & crewStats folding
+// ============================================================================
+describe("Cluster 10: Period report row bounding, truncation metadata & crewStats merge-chain folding (#1180)", () => {
+  const crewNodePoolArb = fc
+    .integer({ min: 1, max: 10 })
+    .chain((size) => {
+      const ids = Array.from({ length: size }, (_, idx) => `u-${idx}`);
+      const targetArb = fc.oneof(
+        fc.constant<string | null>(null),
+        fc.constantFrom(...ids),
+        fc.constant("u-dangling"),
+      );
+      return fc.tuple(
+        fc.constant(ids),
+        fc.array(
+          fc.record({
+            name: fc.option(
+              fc.constantFrom("Alice", "Bob", "Carol", "Dave", "Eve"),
+              { nil: null },
+            ),
+            username: fc.option(
+              fc.constantFrom("alice", "bob", "carol", "dave", "eve"),
+              { nil: null },
+            ),
+            mergedIntoId: targetArb,
+            voided: fc.boolean(),
+          }),
+          { minLength: size, maxLength: size },
+        ),
+      );
+    })
+    .map(([ids, specs]) => {
+      const map = new Map<string, CrewUserNode>();
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i]!;
+        const spec = specs[i]!;
+        map.set(id, {
+          id,
+          name: spec.name,
+          username: spec.username,
+          mergedIntoId: spec.mergedIntoId,
+          recoveryVoidedAt: spec.voided
+            ? new Date("2026-09-01T00:00:00.000Z")
+            : null,
+        });
+      }
+      return { ids, usersById: map };
+    });
+
+  it("resolveCanonicalCrewUserId always terminates on arbitrary graphs, never folds into/out of recoveryVoidedAt, and is idempotent", () => {
+    fc.assert(
+      fc.property(
+        crewNodePoolArb,
+        fc.integer({ min: 1, max: MAX_RETIREMENT_CHAIN_HOPS }),
+        ({ ids, usersById }, maxHops) => {
+          for (const id of [...ids, "u-missing"]) {
+            const resolved = resolveCanonicalCrewUserId(id, usersById, maxHops);
+            const start = usersById.get(id);
+            const target = usersById.get(resolved);
+
+            // Unknown or recovery-voided start nodes never redirect.
+            if (!start || start.recoveryVoidedAt) {
+              expect(resolved).toBe(id);
+            } else if (resolved !== id) {
+              // Any redirected target must be a known, live, non-voided terminal user.
+              expect(target).toBeDefined();
+              expect(target?.mergedIntoId).toBeNull();
+              expect(target?.recoveryVoidedAt).toBeNull();
+            }
+
+            // Resolving an already-resolved canonical ID is always idempotent.
+            expect(resolveCanonicalCrewUserId(resolved, usersById, maxHops)).toBe(
+              resolved,
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("foldCrewStats conserves total patrols and half-hour totals, deduplicates canonical users, is permutation-invariant, and sorts deterministically", () => {
+    const patrolEntriesArb = crewNodePoolArb.chain(({ ids, usersById }) =>
+      fc
+        .array(
+          fc.record({
+            crewUserId: fc.constantFrom(...ids, "u-missing"),
+            patrols: fc.integer({ min: 1, max: 12 }),
+            halfHours: fc.option(fc.integer({ min: 0, max: 20 }), { nil: null }),
+          }),
+          { minLength: 0, maxLength: 18 },
+        )
+        .chain((entries) =>
+          fc.tuple(
+            fc.constant(usersById),
+            fc.constant<PatrolAggRow[]>(
+              entries.map((entry) => ({
+                crewUserId: entry.crewUserId,
+                _count: { _all: entry.patrols },
+                _sum: {
+                  hours: entry.halfHours === null ? null : entry.halfHours * 0.5,
+                },
+              })),
+            ),
+            fc.array(fc.integer({ min: -1000, max: 1000 }), {
+              minLength: entries.length,
+              maxLength: entries.length,
+            }),
+          ),
+        ),
+    );
+
+    fc.assert(
+      fc.property(patrolEntriesArb, ([usersById, patrolAgg, permKeys]) => {
+        const folded = foldCrewStats(patrolAgg, usersById);
+
+        // Exact conservation of patrol counts and half-hour sums.
+        const expectedPatrols = patrolAgg.reduce(
+          (sum, row) => sum + row._count._all,
+          0,
+        );
+        const expectedHours = patrolAgg.reduce(
+          (sum, row) => sum + (row._sum.hours ?? 0),
+          0,
+        );
+        expect(folded.reduce((sum, row) => sum + row.patrols, 0)).toBe(
+          expectedPatrols,
+        );
+        expect(folded.reduce((sum, row) => sum + row.hours, 0)).toBe(
+          expectedHours,
+        );
+
+        // Unique canonical userId per output row.
+        expect(new Set(folded.map((row) => row.userId)).size).toBe(
+          folded.length,
+        );
+
+        // Deterministic descending patrol order, then member name, then userId.
+        for (let i = 1; i < folded.length; i++) {
+          const prev = folded[i - 1]!;
+          const curr = folded[i]!;
+          const order =
+            curr.patrols - prev.patrols ||
+            prev.member.localeCompare(curr.member) ||
+            prev.userId.localeCompare(curr.userId);
+          expect(order).toBeLessThanOrEqual(0);
+        }
+
+        // Permutation invariance across raw patrol aggregate ordering.
+        const permuted = permuteWithKeys(patrolAgg, permKeys);
+        expect(foldCrewStats(permuted, usersById)).toEqual(folded);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("sliceBoundedRows and buildPeriodReportTruncation cap outputs and accurately flag overflow", () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 0,
+          maxLength: 50,
+        }),
+        fc.integer({ min: 0, max: 40 }),
+        (rows, limit) => {
+          const page = sliceBoundedRows(rows, limit);
+          expect(page.items.length).toBeLessThanOrEqual(limit);
+          expect(page.items).toEqual(rows.slice(0, limit));
+          expect(page.truncated).toBe(rows.length > limit);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 1000 }),
+        fc.record({
+          sessions: fc.boolean(),
+          cards: fc.boolean(),
+          meetings: fc.boolean(),
+          adjustments: fc.boolean(),
+          flags: fc.boolean(),
+          applications: fc.boolean(),
+          signups: fc.boolean(),
+          removals: fc.boolean(),
+          statusRequests: fc.boolean(),
+        }),
+        (limit, sections) => {
+          const meta = buildPeriodReportTruncation(limit, sections);
+          expect(meta.limit).toBe(limit);
+          expect(meta.sections).toEqual(sections);
+          expect(meta.truncated).toBe(Object.values(sections).some(Boolean));
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

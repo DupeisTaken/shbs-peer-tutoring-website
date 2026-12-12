@@ -87,6 +87,7 @@ beforeEach(() => {
       "translator",
     ] as HelpAudience[],
     canDownload: true,
+    authenticated: true,
   });
   mock.render.mockResolvedValue(pdfBytes);
 });
@@ -106,6 +107,7 @@ it("lets visitors download the public handbook with a download timestamp and rej
     audiences: ["public"],
     downloadableAudiences: ["public"],
     canDownload: false,
+    authenticated: false,
   });
   const allowed = await request("public", "?locale=en");
   expect(allowed.status).toBe(200);
@@ -134,6 +136,7 @@ it("lets participants download only their authorized editions", async () => {
     audiences: ["public", "account", "student"],
     downloadableAudiences: ["public", "account", "student"],
     canDownload: false,
+    authenticated: true,
   });
   expect((await request("student", "?locale=zh")).status).toBe(200);
   expect(mock.render).toHaveBeenCalledWith(
@@ -194,6 +197,7 @@ it("allows the Admin edition while keeping Head-only content out of Admin reques
       "translator",
     ],
     canDownload: true,
+    authenticated: true,
   });
   expect((await request("admin")).status).toBe(200);
   expect(mock.render).toHaveBeenCalledWith(
@@ -225,6 +229,7 @@ it("allows the Head edition only after current Head access is established", asyn
       "translator",
     ],
     canDownload: true,
+    authenticated: true,
   });
   const response = await request("head");
   expect(response.status).toBe(200);
@@ -400,6 +405,7 @@ it("enforces pre-auth per-IP rate limit across private audiences before auth or 
     audiences: ["public"],
     downloadableAudiences: ["public"],
     canDownload: false,
+    authenticated: false,
   });
   try {
     const headers = { "x-signup-client-ip": "198.51.100.88" };
@@ -431,6 +437,7 @@ it("enforces global cap on unauthenticated public PDF renders while keeping auth
     audiences: ["public"],
     downloadableAudiences: ["public"],
     canDownload: false,
+    authenticated: false,
   });
   try {
     for (let i = 0; i < 60; i++) {
@@ -457,6 +464,7 @@ it("enforces global cap on unauthenticated public PDF renders while keeping auth
       audiences: ["public", "staff"],
       downloadableAudiences: ["public", "staff"],
       canDownload: true,
+      authenticated: true,
     });
     const authed = await request("staff", "?locale=en", {
       "x-signup-client-ip": "203.0.113.56",
@@ -520,6 +528,145 @@ it("reserves one concurrency slot for authenticated renders and releases the pub
     expect(publicRetry.status).toBe(200);
   } finally {
     resolvers.forEach((resolve) => resolve());
+    await Promise.allSettled(pending);
+    vi.unstubAllEnvs();
+  }
+});
+
+it("returns 403 for staff requesting the crew handbook when CREW is disabled", async () => {
+  mock.access.mockResolvedValue({
+    audiences: ["public", "account", "student", "observer", "staff"],
+    downloadableAudiences: [
+      "public",
+      "account",
+      "student",
+      "tutor",
+      "observer",
+      "staff",
+      "translator",
+    ],
+    canDownload: true,
+    authenticated: true,
+  });
+  const response = await request("crew", "?locale=en");
+  expect(response.status).toBe(403);
+  expectPrivate(response);
+  expect(mock.render).not.toHaveBeenCalled();
+});
+
+it("routes downgraded sessions to the public global PDF rate-limit bucket instead of per-user authenticated quota", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  try {
+    // Exhaust the 60-request global public cap using a downgraded session cookie
+    // (e.g. suspended, unverified, mustChangePassword, merged, voided, or stale revision).
+    mock.auth.mockResolvedValue({ user: { id: "downgraded-user-1" } });
+    mock.access.mockResolvedValue({
+      audiences: ["public", "account"],
+      downloadableAudiences: ["public", "account"],
+      canDownload: false,
+      authenticated: false,
+    });
+    for (let i = 0; i < 60; i++) {
+      const ip = `192.0.2.${(i % 20) + 1}`;
+      const res = await request("public", "?locale=en", {
+        "x-signup-client-ip": ip,
+      });
+      expect(res.status).toBe(200);
+    }
+
+    // Even a different downgraded user ID from a fresh IP is blocked by PUBLIC_PDF_MAX_GLOBAL.
+    mock.render.mockClear();
+    mock.auth.mockResolvedValue({ user: { id: "downgraded-user-2" } });
+    mock.access.mockResolvedValue({
+      audiences: ["public"],
+      downloadableAudiences: ["public"],
+      canDownload: false,
+      authenticated: false,
+    });
+    const blocked = await request("public", "?locale=en", {
+      "x-signup-client-ip": "203.0.113.71",
+    });
+    expect(blocked.status).toBe(429);
+    expectPrivate(blocked);
+    expect(mock.render).not.toHaveBeenCalled();
+
+    // A verified live non-suspended account remains isolated in its per-user bucket.
+    mock.auth.mockResolvedValue({ user: { id: "verified-staff-1" } });
+    mock.access.mockResolvedValue({
+      audiences: ["public", "account", "staff"],
+      downloadableAudiences: ["public", "account", "staff"],
+      canDownload: true,
+      authenticated: true,
+    });
+    const verified = await request("staff", "?locale=en", {
+      "x-signup-client-ip": "203.0.113.72",
+    });
+    expect(verified.status).toBe(200);
+    expect(mock.render).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("bounds downgraded sessions to the single public PDF concurrency slot and preserves the reserved authenticated slot", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const resolvers: Array<() => void> = [];
+  mock.render.mockImplementation(
+    () =>
+      new Promise<Buffer>((resolve) => {
+        resolvers.push(() => resolve(pdfBytes));
+      }),
+  );
+  const pending: Promise<Response>[] = [];
+  try {
+    // A downgraded session with a session.user.id occupies the public concurrency slot.
+    mock.auth.mockResolvedValueOnce({ user: { id: "suspended-user-1" } });
+    mock.access.mockResolvedValueOnce({
+      audiences: ["public", "account"],
+      downloadableAudiences: ["public", "account"],
+      canDownload: false,
+      authenticated: false,
+    });
+    const downgradedOne = request("account", "?locale=en", {
+      "x-signup-client-ip": "198.51.100.11",
+    });
+    pending.push(downgradedOne);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(1));
+
+    // A second downgraded session (e.g. unverified/mustChangePassword) cannot take the reserved slot.
+    mock.auth.mockResolvedValueOnce({ user: { id: "unverified-user-2" } });
+    mock.access.mockResolvedValueOnce({
+      audiences: ["public"],
+      downloadableAudiences: ["public"],
+      canDownload: false,
+      authenticated: false,
+    });
+    const downgradedTwo = await request("public", "?locale=en", {
+      "x-signup-client-ip": "198.51.100.12",
+    });
+    expect(downgradedTwo.status).toBe(503);
+    expectPrivate(downgradedTwo);
+    expect(downgradedTwo.headers.get("Retry-After")).toBe("5");
+
+    // A verified live non-suspended account still acquires the reserved 2nd slot.
+    mock.auth.mockResolvedValueOnce({ user: { id: "verified-staff-2" } });
+    mock.access.mockResolvedValueOnce({
+      audiences: ["public", "account", "staff"],
+      downloadableAudiences: ["public", "account", "staff"],
+      canDownload: true,
+      authenticated: true,
+    });
+    const verified = request("staff", "?locale=en", {
+      "x-signup-client-ip": "198.51.100.13",
+    });
+    pending.push(verified);
+    await vi.waitFor(() => expect(resolvers).toHaveLength(2));
+
+    resolvers.splice(0).forEach((resolve) => resolve());
+    expect((await downgradedOne).status).toBe(200);
+    expect((await verified).status).toBe(200);
+  } finally {
+    resolvers.splice(0).forEach((resolve) => resolve());
     await Promise.allSettled(pending);
     vi.unstubAllEnvs();
   }

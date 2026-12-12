@@ -2856,11 +2856,13 @@ describe("about content, privacy policy, branding config, theme, email locale & 
 // 6. Help center access, capture route, image budget, screenshot
 //    copy/annotations & PDF helpers
 // ===========================================================================
-describe("help center access, capture route, image budget, screenshot copy/annotations & PDF helpers (884e0d28b / #867, 6de9e2a9d, 97cea5b46 / #912)", () => {
-  it("helpAccess enforces public baseline, guest/merged/voided/revision/suspended gates, authority boundaries, and non-escalating downloads", () => {
+describe("help center access, capture route, image budget, screenshot copy/annotations & PDF helpers (884e0d28b / #867, 6de9e2a9d, 97cea5b46 / #912, #1179)", () => {
+  it("helpAccess enforces public baseline, guest/merged/voided/unverified/mustChangePassword/revision/suspended gates, crew download gating, authority boundaries, and non-escalating downloads", () => {
     const accountArb: fc.Arbitrary<HelpAccessAccount | null> = fc.option(
       fc.record({
         role: roleArb,
+        emailVerifiedAt: fc.option(boundedDateArb, { nil: null }),
+        mustChangePassword: fc.boolean(),
         suspendedAt: fc.option(boundedDateArb, { nil: null }),
         mergedIntoId: fc.option(safeIdArb(1, 10), { nil: null }),
         recoveryVoidedAt: fc.option(boundedDateArb, { nil: null }),
@@ -2923,12 +2925,15 @@ describe("help center access, capture route, image budget, screenshot copy/annot
             !account ||
             account.mergedIntoId ||
             account.recoveryVoidedAt ||
+            !account.emailVerifiedAt ||
+            account.mustChangePassword ||
             revisionMismatch
           ) {
             expect(res).toEqual({
               audiences: ["public"],
               downloadableAudiences: ["public"],
               canDownload: false,
+              authenticated: false,
             });
             return;
           }
@@ -2938,11 +2943,13 @@ describe("help center access, capture route, image budget, screenshot copy/annot
               audiences: ["public", "account"],
               downloadableAudiences: ["public", "account"],
               canDownload: false,
+              authenticated: false,
             });
             return;
           }
 
           const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(account.role);
+          expect(res.authenticated).toBe(true);
           expect(res.canDownload).toBe(staff);
           expect(res.audiences.includes("staff")).toBe(staff);
           expect(res.audiences.includes("head")).toBe(account.role === "HEAD");
@@ -2954,6 +2961,9 @@ describe("help center access, capture route, image budget, screenshot copy/annot
           );
           if (!crewEnabled) {
             expect(res.audiences).not.toContain("crew");
+            expect(res.downloadableAudiences).not.toContain("crew");
+          } else if (staff) {
+            expect(res.downloadableAudiences).toContain("crew");
           }
           if (account.tutorAccessRevoked || !account.tutor) {
             expect(res.audiences).not.toContain("tutor");

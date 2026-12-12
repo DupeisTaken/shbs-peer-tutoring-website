@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import * as fsPromises from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,8 @@ import { PNG } from "pngjs";
 import ts from "typescript";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { renderPublicQrPng } from "./render";
+
+const { mkdtemp, mkdir, readFile, rm, writeFile } = fsPromises;
 
 const localFetch = globalThis.fetch;
 beforeEach(() => {
@@ -240,5 +242,90 @@ it("traces only the two packaged fonts and never local ignored evidence director
     }
   } finally {
     await rm(fixtureDir, { recursive: true, force: true });
+  }
+});
+
+it("evicts a rejected font-loading Promise so subsequent renders retry and succeed", async () => {
+  vi.resetModules();
+  let shouldFailFontRead = true;
+  let fontReadAttempts = 0;
+  vi.doMock("node:fs/promises", async (importOriginal) => {
+    const actual = await importOriginal<typeof fsPromises>();
+    return {
+      ...actual,
+      readFile: vi.fn((...args: Parameters<typeof actual.readFile>) => {
+        const pathStr =
+          typeof args[0] === "string" ? args[0].replaceAll("\\", "/") : "";
+        if (
+          pathStr.endsWith("Geist-Regular.ttf") ||
+          pathStr.endsWith("shbs-public-qr.otf")
+        ) {
+          fontReadAttempts += 1;
+          if (shouldFailFontRead) {
+            return Promise.reject(
+              Object.assign(new Error("EMFILE: too many open files"), {
+                code: "EMFILE",
+              }),
+            );
+          }
+        }
+        return actual.readFile(...args);
+      }),
+    };
+  });
+  try {
+    const { renderPublicQrPng: freshRenderPublicQrPng } = await import(
+      "./render"
+    );
+    await expect(
+      freshRenderPublicQrPng({
+        destination: "tutor",
+        locale: "en",
+        url: "https://tutoring.example.edu/tutor",
+      }),
+    ).rejects.toThrow("EMFILE");
+    expect(fontReadAttempts).toBe(2);
+
+    // A second call while failing must actually retry readFile instead of
+    // replaying the first cached rejection.
+    await expect(
+      freshRenderPublicQrPng({
+        destination: "tutor",
+        locale: "en",
+        url: "https://tutoring.example.edu/tutor",
+      }),
+    ).rejects.toThrow("EMFILE");
+    expect(fontReadAttempts).toBe(4);
+
+    // Once transient disk pressure clears, the next render retries and recovers.
+    shouldFailFontRead = false;
+    const recovered = PNG.sync.read(
+      Buffer.from(
+        await freshRenderPublicQrPng({
+          destination: "tutor",
+          locale: "en",
+          url: "https://tutoring.example.edu/tutor",
+        }),
+      ),
+    );
+    expect(recovered.width).toBe(800);
+    expect(recovered.height).toBeGreaterThan(0);
+    expect(fontReadAttempts).toBe(6);
+
+    // Subsequent renders reuse the resolved font cache without re-reading disk.
+    const cached = PNG.sync.read(
+      Buffer.from(
+        await freshRenderPublicQrPng({
+          destination: "site",
+          locale: "zh",
+          url: "https://tutoring.example.edu/",
+        }),
+      ),
+    );
+    expect(cached.width).toBe(800);
+    expect(fontReadAttempts).toBe(6);
+  } finally {
+    vi.doUnmock("node:fs/promises");
+    vi.resetModules();
   }
 });

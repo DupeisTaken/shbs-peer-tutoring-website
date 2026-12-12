@@ -1,3 +1,4 @@
+import type { HelpAccess } from "~/lib/help/access";
 import { auth } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import { getHelpAccess } from "~/server/help/access";
@@ -63,14 +64,30 @@ export async function GET(
       });
     try {
       const session = await auth();
+      let access: HelpAccess;
       if (session?.user?.id) {
-        const userLimit = rateLimit(`help-images:user:${session.user.id}`, {
-          max: HELP_IMAGES_MAX_PER_USER,
-          windowMs: HELP_IMAGES_WINDOW_MS,
-          namespace: "authenticated",
-        });
-        if (!userLimit.ok) return rateLimitedResponse(userLimit.retryAfterMs);
+        // Resolve live account status before granting an isolated authenticated bucket
+        // so downgraded sessions stay bounded by the shared public global cap.
+        access = await getHelpAccess(session);
+        if (access.authenticated) {
+          const userLimit = rateLimit(`help-images:user:${session.user.id}`, {
+            max: HELP_IMAGES_MAX_PER_USER,
+            windowMs: HELP_IMAGES_WINDOW_MS,
+            namespace: "authenticated",
+          });
+          if (!userLimit.ok) return rateLimitedResponse(userLimit.retryAfterMs);
+        } else {
+          const globalPublicLimit = rateLimit("help-images:public:global", {
+            max: HELP_IMAGES_MAX_GLOBAL,
+            windowMs: HELP_IMAGES_WINDOW_MS,
+            namespace: "public-endpoints",
+          });
+          if (!globalPublicLimit.ok)
+            return rateLimitedResponse(globalPublicLimit.retryAfterMs);
+        }
       } else {
+        // Unauthenticated traffic is globally bounded before invoking getHelpAccess()
+        // so public floods never incur downstream access lookups or disk reads.
         const globalPublicLimit = rateLimit("help-images:public:global", {
           max: HELP_IMAGES_MAX_GLOBAL,
           windowMs: HELP_IMAGES_WINDOW_MS,
@@ -78,8 +95,8 @@ export async function GET(
         });
         if (!globalPublicLimit.ok)
           return rateLimitedResponse(globalPublicLimit.retryAfterMs);
+        access = await getHelpAccess(session);
       }
-      const access = await getHelpAccess();
       const screenshot = permittedScreenshot(id, access.audiences, locale);
       if (!screenshot)
         return new Response("Not found", {
