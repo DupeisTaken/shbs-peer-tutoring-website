@@ -16,7 +16,10 @@ import { ArrowRightIcon } from "~/app/_components/icons";
 import { PageBlocks } from "~/app/_components/page-blocks";
 import { PageContentsNav } from "~/app/_components/page-contents-nav";
 import { PublicHeader } from "~/app/_components/public-header";
-import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
+import {
+  getSignedInLandingLinks,
+  getSignedInWorkspaceHeader,
+} from "~/app/_components/signed-in-workspace-header";
 
 export async function generateMetadata() {
   const locale = await getLocale();
@@ -61,10 +64,15 @@ export default async function AboutPage({
     getFeatures(db),
   ]);
   const headerTitle = custom ? custom.title : content.headerTitle;
-  const signedInHeader = await getSignedInWorkspaceHeader({
-    href: "/about",
-    title: headerTitle,
-  });
+  const [signedInHeader, signedInLinks] = await Promise.all([
+    getSignedInWorkspaceHeader({
+      href: "/about",
+      title: headerTitle,
+    }),
+    custom && !custom.isPreview
+      ? getSignedInLandingLinks()
+      : Promise.resolve(undefined),
+  ]);
 
   if (custom) {
     return (
@@ -94,7 +102,11 @@ export default async function AboutPage({
               {custom.title}
             </h1>
           </div>
-          <PageBlocks blocks={custom.blocks} locale={locale} />
+          <PageBlocks
+            blocks={custom.blocks}
+            locale={locale}
+            signedInLinks={signedInLinks}
+          />
           {custom.isPreview && (
             <div className="mx-auto max-w-3xl px-4 pb-12">
               <Link href="/admin/landing?view=pages" className="link">

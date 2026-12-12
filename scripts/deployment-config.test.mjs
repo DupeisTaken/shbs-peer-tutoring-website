@@ -549,8 +549,128 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     1,
   );
   assert.doesNotMatch(caddy, /header_up [+-]X-Forwarded-For/);
-  assert.match(caddy, /replace token REDACTED/);
-  assert.match(caddy, /path_regexp\s+\/reports\/service-hours\/\.\*/);
+  const caddyBluegreen = readFileSync(
+    path.join(root, "Caddyfile.bluegreen"),
+    "utf8",
+  );
+  const extractCommentedLogTemplate = (source, filename) => {
+    const lines = source.split(/\r?\n/);
+    const start = lines.findIndex((line) => /^\t#\s*log\s*\{/.test(line));
+    assert.ok(start >= 0, `${filename} must include a commented log template`);
+    const extracted = [];
+    let depth = 0;
+    for (let i = start; i < lines.length; i++) {
+      const match = /^\t#\s?(.*)$/.exec(lines[i] ?? "");
+      assert.ok(match, `${filename} log template ended unexpectedly at line ${i + 1}`);
+      const content = match[1];
+      extracted.push(content);
+      for (const ch of content) {
+        if (ch === "{") depth += 1;
+        if (ch === "}") depth -= 1;
+      }
+      if (depth === 0) break;
+    }
+    assert.equal(depth, 0, `${filename} log template braces must be balanced`);
+    return extracted.join("\n");
+  };
+  const primaryLogTemplate = extractCommentedLogTemplate(caddy, "Caddyfile");
+  const bluegreenLogTemplate = extractCommentedLogTemplate(
+    caddyBluegreen,
+    "Caddyfile.bluegreen",
+  );
+  assert.equal(
+    bluegreenLogTemplate,
+    primaryLogTemplate,
+    "Caddyfile.bluegreen access-log redaction template must match Caddyfile",
+  );
+  // Caddy's `format filter` encoder uses `regexp` (not the HTTP matcher `path_regexp`)
+  // and stores `fields` as a map keyed by field name, so applying both `query` and
+  // `regexp` to `request>uri` requires nesting `wrap filter` around `wrap json`.
+  assert.doesNotMatch(primaryLogTemplate, /\bpath_regexp\b/);
+  assert.match(primaryLogTemplate, /format filter\s*\{\s*wrap filter\s*\{\s*wrap json/);
+  for (const param of ["token", "callbackUrl", "code", "invitation"]) {
+    assert.match(
+      primaryLogTemplate,
+      new RegExp(`replace\\s+${param}\\s+REDACTED`),
+      `Caddy log template must redact query parameter ${param}`,
+    );
+  }
+  assert.match(primaryLogTemplate, /request>headers>Cookie delete/);
+  assert.match(primaryLogTemplate, /request>headers>Authorization delete/);
+  // Verify no single `fields { ... }` block declares duplicate top-level field keys.
+  const fieldsBlocks = [];
+  const templateLines = primaryLogTemplate.split("\n");
+  for (let i = 0; i < templateLines.length; i++) {
+    if (!/^\t*fields\s*\{$/.test(templateLines[i] ?? "")) continue;
+    let depth = 1;
+    const keys = [];
+    for (let j = i + 1; j < templateLines.length && depth > 0; j++) {
+      const line = (templateLines[j] ?? "").trim();
+      if (depth === 1 && line && !line.startsWith("}")) {
+        keys.push(line.split(/\s+/)[0]);
+      }
+      for (const ch of line) {
+        if (ch === "{") depth += 1;
+        if (ch === "}") depth -= 1;
+      }
+    }
+    assert.equal(depth, 0, "fields block braces must be balanced");
+    fieldsBlocks.push(keys);
+  }
+  assert.equal(fieldsBlocks.length, 2, "nested filter template must have two fields blocks");
+  for (const keys of fieldsBlocks) {
+    assert.equal(
+      new Set(keys).size,
+      keys.length,
+      `duplicate field key inside Caddy filter fields block: ${keys.join(", ")}`,
+    );
+  }
+  assert.deepEqual(fieldsBlocks[0], ["request>uri"]);
+  assert.deepEqual(fieldsBlocks[1], [
+    "request>uri",
+    "request>headers>Cookie",
+    "request>headers>Authorization",
+  ]);
+  const regexpMatch = /request>uri\s+regexp\s+"([^"]+)"\s+"([^"]+)"/.exec(
+    primaryLogTemplate,
+  );
+  assert.ok(regexpMatch, "Caddy log template must declare request>uri regexp redaction");
+  const [, uriPattern, uriReplacement] = regexpMatch;
+  assert.equal(
+    /[{}]/.test(uriReplacement),
+    false,
+    "Caddy regexp replacement must not contain {placeholder} syntax",
+  );
+  const uriRegex = new RegExp(uriPattern);
+  assert.equal(
+    "/reports/service-hours/v2.secret-token".replace(uriRegex, uriReplacement),
+    "/reports/service-hours/REDACTED",
+  );
+  assert.equal(
+    "/reports/service-hours/v2.secret-token/csv?lang=zh".replace(
+      uriRegex,
+      uriReplacement,
+    ),
+    "/reports/service-hours/REDACTED?lang=zh",
+  );
+  assert.equal(
+    "/api/session-calendar/secretCalendarToken43chars".replace(
+      uriRegex,
+      uriReplacement,
+    ),
+    "/api/session-calendar/REDACTED",
+  );
+  assert.equal(
+    "/api/session-calendar/secretCalendarToken43chars?token=REDACTED".replace(
+      uriRegex,
+      uriReplacement,
+    ),
+    "/api/session-calendar/REDACTED?token=REDACTED",
+  );
+  assert.equal(
+    "/signin?token=REDACTED".replace(uriRegex, uriReplacement),
+    "/signin?token=REDACTED",
+  );
   assert.match(caddy, /header \{\s+defer/);
   assert.match(caddy, /Strict-Transport-Security "max-age=31536000"/);
   assert.match(caddy, /X-Content-Type-Options "nosniff"/);

@@ -9,7 +9,7 @@ Screenshot source: `8540496ad9f7c9e64c436270e5e466724c58bb81`. Help screenshots 
 This GitHub training copy includes role-specific instructions. Signing in and current program permissions are still required to use the corresponding website features. All examples are synthetic.
 
 - [Use your tutee dashboard and schedule](#use-your-tutee-dashboard-and-schedule)
-- [Edit or recall your tutoring request](#edit-or-recall-your-tutoring-request)
+- [Edit, drop a subject or recall your tutoring request](#edit-drop-a-subject-or-recall-your-tutoring-request)
 - [Request withdrawal from tutoring](#request-withdrawal-from-tutoring)
 - [Appeal an invalid tutoring request](#appeal-an-invalid-tutoring-request)
 - [Review attendance, give feedback and appeal a card](#review-attendance-give-feedback-and-appeal-a-card)
@@ -36,7 +36,7 @@ Open: `/student?view=dashboard`
 
    Look for: Assigned subject, tutor, time and room
 
-3. **Move to the task you need** Requests manages enrollment; Attendance contains records/feedback; Support contains cards/appeals; Messages and Account stay inside this workspace. Previous/Next controls belong to their individual lists.
+3. **Move to the task you need** The workspace has five tabs: Dashboard, My Tutors & Schedule, Requests (enrollment, edits, subject drops and withdrawal), Attendance (records and feedback) and Support (disciplinary cards, appeals and a link to Messages). Messages (/messages) and Account Settings (/my-account) open as standalone pages from the top-bar account menu. Previous/Next controls belong to their individual lists.
 
 ### What happens next
 
@@ -50,9 +50,9 @@ Only current active-period assignments on explicitly owned non-inactive profiles
 
 - **The count is unknown or a tutor seems missing** Use Retry for unavailable reads. Check Requests and the active period; ask staff to review explicit ownership or inactive status rather than matching another person's name/email.
 
-## Edit or recall your tutoring request
+## Edit, drop a subject or recall your tutoring request
 
-Correct current answers while preserving history, or permanently close an unmatched request.
+Correct current answers while preserving history, drop or reopen one assigned subject, or permanently close an unmatched request.
 
 Open: `/student?view=requests`
 
@@ -62,21 +62,23 @@ Open: `/student?view=requests`
 
 ### Walkthrough
 
-1. **Open Current Request** In Requests review request status, original priority, current choices, assigned tutors and any review notice. Closed contains retained terminal/history entries.
+1. **Open Current Request** In Requests review request status, original priority (or Priority reset after reopening a dropped subject), current choices, Your Tutor Assignments, Dropped Subjects and any review notice. Closed contains retained terminal/history entries.
 
-   Look for: Current Request and its edit/recall actions
+   Look for: Current Request and its edit, subject-drop and recall actions
 
-2. **Edit eligible current answers** Choose Edit Signup Answers and correct eligible names/contact/grade, availability or unassigned subject choices. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices cannot be dropped here: use tutor schedule-conflict review or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort in extraordinary situations.
+2. **Edit eligible current answers** Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its 14-day cooldown), and availability slots (availability can also be updated from Edit availability on the request card). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.
 
 3. **Recall only when you mean to close it** For an eligible unassigned request choose Recall, read permanent-closure consequences, wait for the two-second confirmation and confirm. Cancel leaves it open. Check the saved result rather than submitting again after a refresh warning.
 
+4. **Drop or reopen one assigned subject** When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a 14-day cooldown during which it cannot be reopened or changed in Edit Signup Answers. After 14 days, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject; either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.
+
 ### What happens next
 
-The current request shows accepted answers, or the recalled request appears closed with its history retained.
+The current request shows accepted answers or subject-drop status, or the recalled request appears closed with its history retained.
 
 ### How it works
 
-An eligible current open request can be edited after public intake closes. Editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Recall permanently closes that request; applying later establishes a new priority.
+An eligible current open request can be edited after public intake closes. Ordinary editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Reopening or replacing a dropped subject after its 14-day cooldown resets matching queue priority to the current time while retaining the original submission timestamp and other active assignments. Recall permanently closes that request; applying later establishes a new priority.
 
 ### Troubleshooting
 
@@ -112,7 +114,7 @@ Approved withdrawal ends participation and blocks another request in the current
 
 ### Troubleshooting
 
-- **You only want to change one subject or date** Use the request editor, staff assignment review or dated rescheduling instead. Review the displayed scope before choosing whole-period withdrawal.
+- **You only want to change one subject or date** To drop only one assigned subject while keeping at least one other non-dropped subject, use Drop Subject… under Your Tutor Assignments (approved drops have a 14-day cooldown before Reopen… or Change subject…). Otherwise use Edit Signup Answers for unassigned subjects, tutor schedule-conflict review, or dated rescheduling. Review the displayed scope before choosing whole-period withdrawal.
 
 ## Appeal an invalid tutoring request
 

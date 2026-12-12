@@ -302,9 +302,12 @@ GHCR.
   `type=gha`) with **no `cache-to` export** on the required build path; after
   `publish` promotes the image on `main`, a best-effort post-publish step warms
   `ghcr.io/<owner>/<repo>:buildcache` (`--target runtime-files`, `mode=max`).
-- [`.github/dependabot.yml`](../../.github/dependabot.yml) opens weekly grouped
-  update PRs for GitHub Actions, Docker base images, and npm minor/patch
-  updates.
+- Automated Dependabot version-update PRs are disabled; instead,
+  [`.github/workflows/dependency-review-issue.yml`](../../.github/workflows/dependency-review-issue.yml)
+  runs monthly (and on manual `workflow_dispatch`) to open or refresh a single
+  `enhancement` GitHub Issue summarizing outdated npm packages, `npm audit`
+  advisories, LTS Docker base images, and pinned GitHub Actions so maintainers
+  or agents can resolve and file PRs deliberately.
 - Local/source Docker builds (`docker compose up --build`) fall back cleanly to
   text-only Help unless you first run `npm run help:unpack` or
   `npm run help:capture`.
@@ -577,8 +580,10 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
   # * * * * *  /opt/shbs/scripts/ops-watchdog.sh >> /var/log/shbs-watchdog.log 2>&1
   ```
   Probes `/api/internal/status` inside the active Compose app container
-  (detecting `app-blue`/`app-green` from `.caddy-upstream.conf` or falling back
-  to `app`; override with `OPS_STATUS_URL`) and inspects
+  (detecting `app-blue`/`app-green` from `.caddy-state/upstream.caddy` first —
+  matching `scripts/deploy.sh` and `Caddyfile.bluegreen` — then falling back to
+  the legacy `.caddy-upstream.conf` path, and finally to `app`; override with
+  `OPS_STATUS_URL`) and inspects
   `$BACKUP_DIR/.backup-status.prom` for missing status, lock-blocked runs,
   non-zero exit codes, or stale backups older than `OPS_BACKUP_MAX_AGE_SECONDS`
   (default `93600` s / 26 h; set `OPS_CHECK_BACKUP=0` to skip). Exits non-zero
@@ -643,9 +648,12 @@ Legacy monthly overviews are retired.
 - Automation starts disabled: review opening balances and configure school
   recipients under **Sessions → Service Hours → School reports** before enabling
   (requires Service Hours module, global program mail, and `PROGRAM` SMTP).
-- **Log redaction:** Configure reverse-proxy access logs to redact
-  `/reports/service-hours/*` paths (they carry the report capability token) and
-  protect `AUTH_SECRET`.
+- **Log redaction:** Configure reverse-proxy access logs (using the commented
+  redacted `log` template in [`Caddyfile`](../../Caddyfile) and
+  [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)) to redact
+  `/reports/service-hours/*` and `/api/session-calendar/*` capability paths,
+  strip `token`, `callbackUrl`, `code`, and `invitation` query parameters, drop
+  `Cookie`/`Authorization` headers, and protect `AUTH_SECRET`.
 - **No pre-carry downgrade:** Once a `TENTH_HOUR_CARRY_NONNEGATIVE` edition is
   generated, upgrade all instances together and never roll back to a pre-carry
   binary.

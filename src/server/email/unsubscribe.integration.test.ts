@@ -357,3 +357,75 @@ it("rejects retired history owners while preserving the permanent merge guard", 
     }),
   ).rejects.toThrow("rollback retired fixture");
 });
+
+it("returns locked without mutating preferences when scope=all and every category is admin-locked", async () => {
+  const { row, token } = await delivery("messages");
+  const allLocked = Object.fromEntries(
+    notificationCategories.map((category) => [
+      category,
+      { emailLocked: true, badgeLocked: false },
+    ]),
+  );
+  await expect(
+    db.$transaction(async (tx) => {
+      await tx.programSettings.upsert({
+        where: { id: "program" },
+        create: { id: "program", notificationLocks: allLocked },
+        update: { notificationLocks: allLocked },
+      });
+      const result = await unsubscribeFromEmail(token, "all", tx);
+      expect(result.status).toBe("locked");
+      if (result.status === "locked") {
+        expect(result.requiredRemaining).toBe(true);
+        expect(result.categories.every((c) => c.locked && c.enabled)).toBe(true);
+      }
+      expect(
+        await tx.user.findUniqueOrThrow({ where: { id: userId } }),
+      ).toMatchObject({
+        emailMessages: true,
+        emailInfo: true,
+        emailReviewRequests: true,
+        emailEventReminders: true,
+      });
+      expect(
+        (await tx.emailDelivery.findUniqueOrThrow({ where: { id: row.id } }))
+          .status,
+      ).toBe("PENDING");
+      throw new Error("rollback all-locked fixture");
+    }),
+  ).rejects.toThrow("rollback all-locked fixture");
+});
+
+it("rejects recovery-voided accounts for status checks and unsubscribe mutations", async () => {
+  const { row, token } = await delivery("messages");
+  await expect(
+    db.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: { recoveryVoidedAt: new Date() },
+      });
+      expect(await getUnsubscribeStatus(token, tx)).toEqual({
+        status: "invalid",
+      });
+      expect(await unsubscribeFromEmail(token, "category", tx)).toEqual({
+        status: "invalid",
+      });
+      expect(await unsubscribeFromEmail(token, "all", tx)).toEqual({
+        status: "invalid",
+      });
+      expect(
+        await unsubscribeFromEmail(token, "selected", ["messages"], tx),
+      ).toEqual({
+        status: "invalid",
+      });
+      expect(
+        await tx.user.findUniqueOrThrow({ where: { id: userId } }),
+      ).toMatchObject({ emailMessages: true, emailInfo: true });
+      expect(
+        (await tx.emailDelivery.findUniqueOrThrow({ where: { id: row.id } }))
+          .status,
+      ).toBe("PENDING");
+      throw new Error("rollback recovery-voided fixture");
+    }),
+  ).rejects.toThrow("rollback recovery-voided fixture");
+});

@@ -1532,10 +1532,10 @@ export const participantArticles: HelpArticle[] = [
     ],
     steps: [
       {
-        title: t("Open your workspace inbox", "打开工作区收件箱"),
+        title: t("Open Messages", "打开消息"),
         body: t(
-          "Use Messages. Tutees can stay in their Messages tab; management uses /admin/messages. Search by name or username, select up to 20 contacts and review the selected list before sending.",
-          "打开消息。学习伙伴可留在消息页签；管理团队使用/admin/messages。按姓名或用户名搜索，选择最多二十位联系人，并在发送前核对已选列表。",
+          "Open Messages (/messages) from the top-bar account menu (tutees can also open it from Support; management uses /admin/messages). Search by name or username, select up to 20 contacts and review the selected list before sending.",
+          "从顶部账号菜单打开消息（/messages；学习伙伴也可从支持页打开，管理团队使用 /admin/messages）。按姓名或用户名搜索，选择最多二十位联系人，并在发送前核对已选列表。",
         ),
         screenshot: "student-messages",
         focus: t(
@@ -1832,8 +1832,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Move to the task you need", "进入所需任务"),
         body: t(
-          "Requests manages enrollment; Attendance contains records/feedback; Support contains cards/appeals; Messages and Account stay inside this workspace. Previous/Next controls belong to their individual lists.",
-          "申请用于管理报名；出勤包含记录与反馈；支持包含纪律卡与申诉；消息和账号仍位于此工作区。各列表的上一页／下一页控件独立工作。",
+          "The workspace has five tabs: Dashboard, My Tutors & Schedule, Requests (enrollment, edits, subject drops and withdrawal), Attendance (records and feedback) and Support (disciplinary cards, appeals and a link to Messages). Messages (/messages) and Account Settings (/my-account) open as standalone pages from the top-bar account menu. Previous/Next controls belong to their individual lists.",
+          "工作区包含五个页签：总览、我的辅导伙伴与课表、申请（管理报名、编辑、单科退出及整体退出）、出勤（记录与反馈）与支持（纪律卡、申诉及消息入口）。消息（/messages）与账号设置（/my-account）为独立页面，可从顶部账号菜单打开。各列表的上一页／下一页控件独立工作。",
         ),
       },
     ],
@@ -1881,10 +1881,13 @@ export const participantArticles: HelpArticle[] = [
   {
     slug: "manage-tutee-request",
     audience: "student",
-    title: t("Edit or recall your tutoring request", "编辑或撤回辅导申请"),
+    title: t(
+      "Edit, drop a subject or recall your tutoring request",
+      "编辑、退出单科或撤回辅导申请",
+    ),
     summary: t(
-      "Correct current answers while preserving history, or permanently close an unmatched request.",
-      "更正当前答案并保留历史，或永久结束尚未匹配的申请。",
+      "Correct current answers while preserving history, drop or reopen one assigned subject, or permanently close an unmatched request.",
+      "更正当前答案并保留历史、退出或重新开启单一已分配科目，或永久结束尚未匹配的申请。",
     ),
     route: "/student?view=requests",
     prerequisites: [
@@ -1897,20 +1900,20 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Open Current Request", "打开当前申请"),
         body: t(
-          "In Requests review request status, original priority, current choices, assigned tutors and any review notice. Closed contains retained terminal/history entries.",
-          "在申请页检查状态、原优先时间、当前选择、已分配辅导伙伴及审核提示。已结束列表保留终止及历史记录。",
+          "In Requests review request status, original priority (or Priority reset after reopening a dropped subject), current choices, Your Tutor Assignments, Dropped Subjects and any review notice. Closed contains retained terminal/history entries.",
+          "在申请页检查状态、原优先时间（或重新开启已退出科目后的“优先级已重置”）、当前选择、辅导伙伴安排、已退出科目及审核提示。已关闭列表保留终止及历史记录。",
         ),
         screenshot: "student-requests",
         focus: t(
-          "Current Request and its edit/recall actions",
-          "当前申请及编辑、撤回操作",
+          "Current Request and its edit, subject-drop and recall actions",
+          "当前申请及编辑、单科退出与撤回操作",
         ),
       },
       {
         title: t("Edit eligible current answers", "编辑可修改的当前答案"),
         body: t(
-          "Choose Edit Signup Answers and correct eligible names/contact/grade, availability or unassigned subject choices. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices cannot be dropped here: use tutor schedule-conflict review or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort in extraordinary situations.",
-          "选择编辑报名回答，更正允许修改的姓名／联系／年级、可用时间或尚未分配科目。核对草稿后选择保存报名回答；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。此处不能删除已分配科目：常规情况请通过辅导伙伴排课冲突审核或退出申请处理，仅在例外情况下作为最后手段联系管理员或负责人审核修改。",
+          "Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its 14-day cooldown), and availability slots (availability can also be updated from Edit availability on the request card). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.",
+          "选择“编辑报名回答”，可更新允许修改的姓名字段、年级、电话、首选联系方式、尚未分配科目（或已满 14 天冷却期的已退出科目）及可用时间（也可直接通过申请卡上的“编辑可用时间”更新）。原始登录邮箱、签名及政策版本保持只读。核对草稿后选择“保存报名回答”；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。已分配科目与处于冷却期的已退出科目不能在此修改：常规情况请使用“退出此科目…”（保留另一科目时）、辅导伙伴排课冲突审核或退出申请处理，仅在例外情况下作为最后手段联系管理员或负责人覆盖修改。",
         ),
       },
       {
@@ -1920,15 +1923,25 @@ export const participantArticles: HelpArticle[] = [
           "符合条件的未分配申请可选择撤回，阅读永久结束影响，等待两秒确认后提交。取消会保留申请。若刷新警告出现，请先检查保存结果，不要重复提交。",
         ),
       },
+      {
+        title: t(
+          "Drop or reopen one assigned subject",
+          "退出或重新开启单一已分配科目",
+        ),
+        body: t(
+          "When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a 14-day cooldown during which it cannot be reopened or changed in Edit Signup Answers. After 14 days, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject; either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.",
+          "若退出一门已分配科目后，当前申请至少还保留另一门未退出的科目，可在“当前申请”→“辅导伙伴安排”中点击该科目的“退出此科目…”，填写原因并等待三秒确认后提交。工作人员批准前课程照常进行，期间显示“单科退出申请待审核”。批准后仅该科目结束（其余科目保持有效），并移入“已退出科目”（标记为“已退出”）且锁定 14 天冷却期，期间不能重新开启或在“编辑报名回答”中更改。14 天冷却期结束后，可选择“重新开启科目…”（三秒确认）放回匹配队列，或选择“修改科目…”（或通过“编辑报名回答”）更换其他科目；重新开启或更换科目都会将匹配排队优先级重置为当前时间（显示“优先级已重置”），同时保持另一门有效安排不变。",
+        ),
+      },
     ],
     expected: t(
-      "The current request shows accepted answers, or the recalled request appears closed with its history retained.",
-      "当前申请显示已接受答案，或撤回申请以已结束状态保留历史。",
+      "The current request shows accepted answers or subject-drop status, or the recalled request appears closed with its history retained.",
+      "当前申请显示已接受答案或单科退出状态，或撤回申请以已关闭状态保留历史。",
     ),
     explanation: [
       t(
-        "An eligible current open request can be edited after public intake closes. Editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Recall permanently closes that request; applying later establishes a new priority.",
-        "符合条件的当前未结申请可在公开招募结束后编辑。编辑保留原优先时间、分配、课次和签署证据，不改变登录身份。撤回永久结束该申请；之后重新申请会产生新优先时间。",
+        "An eligible current open request can be edited after public intake closes. Ordinary editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Reopening or replacing a dropped subject after its 14-day cooldown resets matching queue priority to the current time while retaining the original submission timestamp and other active assignments. Recall permanently closes that request; applying later establishes a new priority.",
+        "符合条件的当前未结申请可在公开招募结束后编辑。常规编辑保留原优先时间、分配、课次和签署证据，不改变登录身份。14 天冷却期结束后重新开启或更换已退出科目，会将匹配排队优先级重置为当前时间，同时保留原始提交时间与其他有效分配。撤回永久结束该申请；之后重新申请会产生新优先时间。",
       ),
     ],
     troubleshooting: [
@@ -1943,6 +1956,8 @@ export const participantArticles: HelpArticle[] = [
     related: ["withdraw-tutee", "appeal-invalid-request", "request-tutoring"],
     sources: [
       "src/app/_components/student-signup-editor.tsx",
+      "src/server/student-signup-editor.ts",
+      "src/lib/subject-drop.ts",
       "src/server/api/routers/student-workflow.ts",
       "docs/guides/user-guide.md",
     ],
@@ -1951,6 +1966,9 @@ export const participantArticles: HelpArticle[] = [
       "edit owned signup",
       "edit availability",
       "assigned subject restrictions",
+      "single-subject drop",
+      "14-day subject cooldown",
+      "reopen dropped subject",
       "recall unmatched request",
       "priority preservation",
     ],
@@ -2012,8 +2030,8 @@ export const participantArticles: HelpArticle[] = [
           "只想更改一个科目或日期",
         ),
         solution: t(
-          "Use the request editor, staff assignment review or dated rescheduling instead. Review the displayed scope before choosing whole-period withdrawal.",
-          "请使用申请编辑、工作人员分配审核或日期改期。选择整个时期退出前，先核对页面显示范围。",
+          "To drop only one assigned subject while keeping at least one other non-dropped subject, use Drop Subject… under Your Tutor Assignments (approved drops have a 14-day cooldown before Reopen… or Change subject…). Otherwise use Edit Signup Answers for unassigned subjects, tutor schedule-conflict review, or dated rescheduling. Review the displayed scope before choosing whole-period withdrawal.",
+          "若只想退出其中一门已分配科目并保留至少另一门未退出科目，请在“辅导伙伴安排”中选择“退出此科目…”（获批后有 14 天冷却期，期满后可选择“重新开启科目…”或“修改科目…”）。其他情况请使用“编辑报名回答”（未分配科目）、辅导伙伴排课冲突审核或日期改期。选择整个时期退出前，先核对页面显示范围。",
         ),
       },
     ],
@@ -2933,38 +2951,38 @@ export const participantArticles: HelpArticle[] = [
     slug: "record-attendance",
     audience: "tutor",
     title: t(
-      "Record attendance for an ended tutoring session",
-      "为已结束辅导课记录出勤",
+      "Record attendance for a tutoring session",
+      "记录辅导课出勤",
     ),
     summary: t(
-      "Open the exact dated lesson and record what actually happened once.",
-      "打开具体日期课次，如实记录实际情况并提交一次。",
+      "Open the exact dated lesson on or after its planned date and record what actually happened once.",
+      "在计划日期当天或之后打开具体日期课次，如实记录实际情况并提交一次。",
     ),
     route: "/dashboard#sessions",
     prerequisites: [
       t(
-        "You are active, have current tutor-policy acceptance and the lesson has ended without a saved attendance entry.",
-        "本人处于活跃状态并已接受当前辅导政策；课次已结束且尚未记录出勤。",
+        "You are active, have current tutor-policy acceptance, and it is at least 00:00 on the lesson's planned date in the program time zone with no saved attendance entry yet.",
+        "本人处于活跃状态并已接受当前辅导政策，当前时间已到达项目时区下该课次计划日期的 00:00 或之后，且尚未保存出勤记录。",
       ),
     ],
     steps: [
       {
-        title: t("Choose the ended lesson", "选择已结束课次"),
+        title: t("Choose the session", "选择课次"),
         body: t(
-          "In Schedule → Needs attendance open Record attendance on the exact lesson. Check its captured subjects and tutees, including separately rescheduled participants. Do not use another lesson to record missing history.",
-          "在课表→待记录出勤中，打开具体课次的记录出勤。核对捕获的科目和学习伙伴，包括单独改期人员。不要借其他课次补录缺失历史。",
+          "In Schedule, open Record attendance on the exact lesson. Attendance opens at 00:00 on the planned session date in the program time zone and remains available under Needs Attendance after the lesson ends. Submissions before the planned date, or for unscheduled, cancelled, paused or suppressed sessions, are blocked. Check the captured subjects and tutees, including separately rescheduled participants, and do not use another lesson to record missing history.",
+          "在日程中打开具体课次的“记录考勤”。考勤自项目时区下计划日期的 00:00 起开放，课次结束后也会保留在“待记录考勤”中。早于计划日期，或未排期、已取消、已暂停及换期暂停的课次均无法提交。核对捕获的科目和学习伙伴（包括单独改期人员），不要借其他课次补录缺失历史。",
         ),
         screenshot: "tutor-schedule",
         focus: t(
-          "Ended lesson marked Needs attendance",
-          "标记待记录出勤的已结束课次",
+          "Scheduled session ready for Record attendance",
+          "可点击“记录考勤”的计划课次",
         ),
       },
       {
         title: t("Record actual time and location", "记录实际时间与地点"),
         body: t(
-          "Confirm actual start/end and room or Online; planned lessons use 45 minutes but attendance records the duration that actually occurred. Read any room-conflict warning; a truthful historical report does not reserve a future conflicting room.",
-          "确认实际起止时间、教室或线上。计划课次为四十五分钟，但出勤记录实际时长。阅读任何教室冲突提示；如实历史记录不会预订未来冲突教室。",
+          "Confirm actual start/end and room or Online; planned lessons use 45 minutes but attendance records the duration that actually occurred. Manually edited actual times outside typical daytime hours (06:00–22:00) require confirmation before saving. Multiple sessions may share a room in attendance reports, and a truthful historical report does not reserve a future room.",
+          "确认实际起止时间、教室或线上。计划课次为四十五分钟，但出勤记录实际时长。手动修改的实际时间若超出常规白天时段（06:00–22:00），提交前须二次确认。出勤记录允许同时间共用同一教室，如实历史记录不会预订未来教室。",
         ),
         screenshot: "tutor-attendance",
         focus: t(
@@ -2980,16 +2998,19 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
       {
-        title: t("Submit and check the receipt", "提交并查看回执"),
+        title: t(
+          "Review warnings, submit and check the receipt",
+          "核对提示、提交并查看回执",
+        ),
         body: t(
-          "Submit once and read the saved receipt. The accepted entry is locked; Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.",
-          "提交一次并查看保存回执。已接受记录会锁定；再次提交入口用于新记录。总数刷新失败时使用重试刷新。已存记录或未计划历史课次的更正需联系管理团队。",
+          "Before saving, the form checks for manually edited times outside 06:00–22:00 and server review warnings (overlapping saved attendance on the same date, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift). When any apply, Confirm Attendance Submission opens with Edit and Submit. Confirming a submission with server review warnings for a session of at least 5 minutes holds its service hours at 0, creates a pending Attendance Flag on /admin/session-flags, and notifies both you and management (odd-hour-only edits prompt without holding hours; sessions under 5 minutes do not trigger review warnings); if management dismisses the flag as valid, the computed hours are restored. Submit once and read the saved receipt. The accepted entry is locked; Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.",
+          "保存前，表单会检查手动修改的时间是否超出 06:00–22:00，以及服务器审核提示（同日考勤时段重叠、时长超过 135 分钟、所选教室不存在、课表版本过期或名单／排期变更）。命中任意提示时，会弹出“确认提交考勤记录”，提供“修改”和“提交”。若本次课次时长至少 5 分钟且在存在服务器审核提示的情况下确认提交，服务时数将暂记为 0，系统会在 /admin/session-flags 创建待审核的考勤标记并通知你和管理人员（仅非常规时间提示不会暂扣时数；不足 5 分钟的课次不触发审核提示）；若管理人员确认有效并撤销该标记，计算所得服务时数会自动恢复。确认后仅提交一次并查看回执。已接受记录会锁定；“再提交一条”用于新记录。总数刷新失败时使用“重试刷新”。已存记录或未计划历史课次的更正需联系管理团队。",
         ),
       },
     ],
     expected: t(
-      "One attendance record and its calculated consequences are saved for the exact lesson.",
-      "指定课次保存一条出勤记录及其计算结果。",
+      "One attendance record and its calculated consequences (or pending review hold) are saved for the exact lesson.",
+      "指定课次保存一条出勤记录及其计算结果（或待审核暂记状态）。",
     ),
     explanation: [
       t(
@@ -3018,11 +3039,16 @@ export const participantArticles: HelpArticle[] = [
       "src/app/(tutor)/_components/attendance-form.tsx",
       "src/app/_components/session-agenda.tsx",
       "src/app/(tutor)/_components/tutor-schedule.tsx",
+      "src/server/api/routers/tutor.ts",
       "docs/guides/user-guide.md",
     ],
     covers: [
       "dated attendance",
+      "00:00 attendance opening",
       "actual time location",
+      "odd-hour confirmation",
+      "pre-submission review warnings",
+      "0-hour hold session flag",
       "tutor student attendance",
       "absence reasons",
       "ratings comments",
@@ -3037,8 +3063,8 @@ export const participantArticles: HelpArticle[] = [
     audience: "tutor",
     title: t("Reschedule a session or add an extra lesson", "改期或新增加课"),
     summary: t(
-      "Review exact participants, time and room before sending an agreement proposal.",
-      "发送协商提议前，核对具体人员、时间及教室。",
+      "Review exact participants, time and suggested room before sending an agreement proposal.",
+      "发送协商提议前，核对具体人员、时间及建议教室。",
     ),
     route: "/dashboard#sessions",
     prerequisites: [
@@ -3063,8 +3089,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Choose scope, time and mode", "选择范围、时间与方式"),
         body: t(
-          "Keep Include all tutees in this session checked, or uncheck it and choose one person. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration.",
-          "可保留包含本课所有学习伙伴，或取消勾选后选一人。选择线下自动分配教室或线上。修改起止时间时，计划时长仍保持四十五分钟。",
+          "Keep Include all tutees in this session checked, or uncheck it and choose one person. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration. If the proposed time is outside typical daytime hours (06:00–22:00), confirm the odd-time checkbox before sending.",
+          "可保留“包含本次辅导的所有学习伙伴”，或取消勾选后选一人。选择“线下 — 自动分配教室”或“线上”。修改起止时间时，计划时长仍保持四十五分钟。若提议时间超出常规白天时段（06:00–22:00），发送前须勾选非常规时间确认框。",
         ),
         screenshot: "tutor-session-plan",
         focus: t(
@@ -3073,10 +3099,10 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
       {
-        title: t("Review availability and room", "检查可用情况和教室"),
+        title: t("Review availability and suggested room", "核对可用情况和建议教室"),
         body: t(
-          "Choose Review and read the assigned room before sending. Review reserves nothing; if that room becomes unavailable, edit and review again. The system does not silently change the reviewed room or switch to Online.",
-          "选择检查，并在发送前查看分配教室。检查不会预订；教室变为不可用时须编辑后重新检查。系统不会静默更换已审核教室或转为线上。",
+          "Choose Review Proposal and inspect the suggested room before sending. Review creates no reservation. Physical room assignments on dated proposals are suggested and non-binding: if the suggested room is occupied or no classroom is free at that time, submission and agreement are not blocked—you can still proceed and use another available classroom or space outside of classrooms. Online remains an explicit choice and is never selected silently; tutor or tutee time conflicts still block submission.",
+          "选择“核对提议”并在发送前查看建议教室。核对不会创建预订。单次提议中的实体教室分配仅供参考，不具强制约束力：若建议教室已被占用或该时段暂无可用教室，不会阻止提交或达成一致，你仍可继续并改用其他可用教室或教室外的可用地点。线上仍须明确选择，系统不会静默切换为线上；辅导伙伴或学习伙伴的时间冲突仍会阻止提交。",
         ),
       },
       {

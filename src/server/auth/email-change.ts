@@ -12,7 +12,7 @@ import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
 import { emailText, normalizeEmailLocale } from "~/lib/email-locale";
 import { hashCode, freshEmailCode } from "./registration";
-import { verifyPasswordConfirmation } from "./password-confirmation";
+import { verifyPasswordConfirmationAsync } from "./password-confirmation";
 import { hashesEqual } from "~/server/auth/timing-safe";
 
 /** Map Prisma unique-constraint violations (P2002) to HTTP 409 CONFLICT. */
@@ -47,7 +47,10 @@ export async function requestEmailChange(
       message:
         "Confirm your email address and password before making account changes.",
     });
-  if (!verifyPasswordConfirmation(userId, password, user.passwordHash))
+  if (
+    !(await verifyPasswordConfirmationAsync(userId, password, user.passwordHash)) ||
+    !user.passwordHash
+  )
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Current password is incorrect.",

@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   ensureUserUsername: vi.fn(),
   ensureNameFallbackForRole: vi.fn(),
   verifyPasswordConfirmation: vi.fn(),
+  verifyPasswordConfirmationAsync: vi.fn(),
   assertFeatureEnabled: vi.fn(),
   getFeatures: vi.fn(),
   getProgramTimeZone: vi.fn(),
@@ -47,6 +48,7 @@ vi.mock("~/server/auth/username", async (importOriginal) => {
 });
 vi.mock("~/server/auth/password-confirmation", () => ({
   verifyPasswordConfirmation: mocks.verifyPasswordConfirmation,
+  verifyPasswordConfirmationAsync: mocks.verifyPasswordConfirmationAsync,
 }));
 vi.mock("~/server/request-invalidity", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -398,6 +400,7 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
     mocks.reconcileApplicationPrelocked.mockResolvedValue(undefined);
     mocks.validatePanel.mockResolvedValue(undefined);
     mocks.verifyPasswordConfirmation.mockReturnValue(true);
+    mocks.verifyPasswordConfirmationAsync.mockResolvedValue(true);
     mocks.assertFeatureEnabled.mockResolvedValue(undefined);
     mocks.getFeatures.mockResolvedValue({ INTERVIEWS: false, CREW: true });
     mocks.getProgramTimeZone.mockResolvedValue("Asia/Shanghai");
@@ -479,6 +482,8 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
         canTranslate: true,
       });
       expect(events).toEqual([
+        "username-namespace",
+        "entity:program:leadership",
         "username-namespace",
         "entity:account-profile:user-a-target",
         "user:user-a-target:UPDATE",

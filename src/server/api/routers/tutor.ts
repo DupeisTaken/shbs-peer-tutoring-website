@@ -28,10 +28,6 @@ import {
   notificationInstant,
 } from "~/lib/notification-facts";
 import { notificationInAppEvent } from "~/lib/notification-details";
-import {
-  NEW_PASSWORD_MIN_LENGTH,
-  PASSWORD_MAX_LENGTH,
-} from "~/lib/password-contract";
 import { isInterviewChairRole } from "~/lib/interview-chair";
 import {
   meetingPeriodInput,
@@ -117,12 +113,13 @@ import {
   notifyUsers,
 } from "~/server/notifications/create";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
-import { verifyPasswordConfirmation } from "~/server/auth/password-confirmation";
-import { changeVerifiedPassword } from "~/server/auth/session-version";
-import { issueStepUpCode, verifyStepUpCode } from "~/server/auth/step-up";
-import { isEmailDeliveryAvailable } from "~/server/email/sender";
+import {
+  changePasswordInput,
+  changeSelfPassword,
+  requestPasswordChangeCodeInput,
+  requestSelfPasswordChangeCode,
+} from "~/server/auth/password-change";
 import { getFeatures, assertFeatureEnabled } from "~/server/program/features";
-import { maskEmail } from "~/server/auth/mask";
 import {
   TUTEE_OPT_OUT_COOLDOWN_DAYS,
   finalizeDueOptOuts,
@@ -1559,21 +1556,13 @@ export const tutorRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       if (input.email) {
         const email = input.email.trim().toLowerCase();
-        const clash = await ctx.db.user.findFirst({
-          where: { email, id: { not: ctx.session.user.id } },
-          select: { id: true },
-        });
-        if (clash) {
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "That email is already in use.",
-          });
-        }
+        // Never query other users' emails here: email changes belong to the verified account
+        // email flow, and probing other rows would create an unthrottled enumeration oracle.
         const current = await ctx.db.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
           select: { email: true },
         });
-        if (email !== current.email)
+        if (email !== current.email.trim().toLowerCase())
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
@@ -1630,120 +1619,20 @@ export const tutorRouter = createTRPCRouter({
    * code (step-up 2FA). Returns the masked address. The code is required in `changePassword`.
    */
   requestPasswordChangeCode: tutorProcedure
-    .input(
-      z.object({ currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH) }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const user = await ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-        select: { passwordHash: true },
-      });
-      if (
-        !verifyPasswordConfirmation(
-          ctx.session.user.id,
-          input.currentPassword,
-          user.passwordHash,
-        )
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Current password is incorrect.",
-        });
-      }
-      const { EMAIL_2FA } = await getFeatures(ctx.db);
-      if (!EMAIL_2FA) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Email two-factor authentication is disabled for this program.",
-        });
-      }
-      if (!isEmailDeliveryAvailable("SECURITY")) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Email delivery is unavailable. Contact the program team.",
-        });
-      }
-      const { email } = await issueStepUpCode(
-        ctx.session.user.id,
-        "PASSWORD_CHANGE",
-      );
-      return { sent: true, email: maskEmail(email) };
-    }),
+    .input(requestPasswordChangeCodeInput)
+    .mutation(({ ctx, input }) =>
+      requestSelfPasswordChangeCode(ctx.db, ctx.session.user.id, input),
+    ),
 
   /**
    * Step 2: change the tutor's own password. Requires the current password AND the emailed
    * verification code (issued by `requestPasswordChangeCode`). The code is single-use + expiring.
    */
   changePassword: tutorProcedure
-    .input(
-      z.object({
-        currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
-        newPassword: z
-          .string()
-          .min(NEW_PASSWORD_MIN_LENGTH, "Use at least 8 characters.")
-          .max(PASSWORD_MAX_LENGTH),
-        code: z.string().trim().optional(),
-      }),
-    )
-    .mutation(async ({ ctx, input }) => {
-      const user = await ctx.db.user.findUniqueOrThrow({
-        where: { id: ctx.session.user.id },
-        select: { passwordHash: true },
-      });
-      if (
-        !verifyPasswordConfirmation(
-          ctx.session.user.id,
-          input.currentPassword,
-          user.passwordHash,
-        )
-      ) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Current password is incorrect.",
-        });
-      }
-      // The program flag gates the emailed step-up code. With the feature off, a verified current
-      // password is sufficient; with it on, a delivery outage fails closed below.
-      const { EMAIL_2FA } = await getFeatures(ctx.db);
-      if (EMAIL_2FA) {
-        if (!isEmailDeliveryAvailable("SECURITY")) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Email delivery is unavailable. Contact the program team.",
-          });
-        }
-        if (!input.code) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Request a verification code first.",
-          });
-        }
-        const verified = await verifyStepUpCode(
-          ctx.session.user.id,
-          "PASSWORD_CHANGE",
-          input.code,
-        );
-        if (!verified.ok) {
-          const message =
-            verified.error === "expired"
-              ? "That code has expired. Request a new one."
-              : verified.error === "too-many-attempts"
-                ? "Too many attempts. Request a new code."
-                : verified.error === "no-code"
-                  ? "Request a verification code first."
-                  : "That code is incorrect.";
-          throw new TRPCError({ code: "BAD_REQUEST", message });
-        }
-      }
-      await changeVerifiedPassword(
-        ctx.db,
-        ctx.session.user.id,
-        user.passwordHash,
-        input.newPassword,
-      );
-      return { ok: true };
-    }),
+    .input(changePasswordInput)
+    .mutation(({ ctx, input }) =>
+      changeSelfPassword(ctx.db, ctx.session.user.id, input),
+    ),
 
   // --------------------------------------------------------------------------
   // Announcements: team broadcasts surfaced on the dashboard every login until acked.
