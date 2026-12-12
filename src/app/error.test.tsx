@@ -68,7 +68,9 @@ describe("RouteError", () => {
     const h1 = screen.getByRole("heading", { level: 1 });
     expect(h1.textContent).toBe("Could Not Load Page");
     expect(screen.queryByText("raw secret error")).toBeNull();
-    expect(screen.getByRole("banner")).toBeTruthy();
+    const banner = screen.getByRole("banner");
+    expect(banner).toBeTruthy();
+    expect(banner.classList.contains("no-print")).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(reset).toHaveBeenCalledTimes(1);

@@ -198,28 +198,37 @@ export function AccountUsernameEditor({
           </Button>
         }
       >
-        <label className="block">
-          <span className="label">{t("username")}</span>
-          <input
-            aria-label={t("username")}
-            className="input min-h-11 w-full lg:min-h-10"
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-            required
-            maxLength={64}
-            pattern="[A-Za-z0-9]+"
-            autoCapitalize="none"
-            autoCorrect="off"
-            aria-invalid={usernameError ? true : undefined}
-            aria-describedby={
-              usernameError ? `account-username-${userId}-error` : undefined
-            }
-          />
-          <span className="muted text-xs">{t("usernameHelp")}</span>
+        <div>
+          <label className="block">
+            <span className="label">{t("username")}</span>
+            <input
+              aria-label={t("username")}
+              className="input min-h-11 w-full lg:min-h-10"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              required
+              maxLength={64}
+              pattern="[A-Za-z0-9]+"
+              autoCapitalize="none"
+              autoCorrect="off"
+              aria-invalid={usernameError ? true : undefined}
+              aria-describedby={
+                usernameError
+                  ? `account-username-${userId}-help account-username-${userId}-error`
+                  : `account-username-${userId}-help`
+              }
+            />
+          </label>
+          <span
+            id={`account-username-${userId}-help`}
+            className="muted mt-1 block text-xs"
+          >
+            {t("usernameHelp")}
+          </span>
           <FieldError id={`account-username-${userId}-error`}>
             {usernameError}
           </FieldError>
-        </label>
+        </div>
         <div>
           <label className="block">
             <span className="label">
