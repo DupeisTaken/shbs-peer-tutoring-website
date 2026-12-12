@@ -15,6 +15,7 @@ import { getFeatures } from "~/server/program/features";
 import { rateLimit } from "~/server/rate-limit";
 import { authConfig } from "./config";
 import {
+  SIGNIN_IDENTIFIER_MAX_LENGTH,
   SIGNIN_MAX_PER_IP,
   SIGNIN_WINDOW_MS,
   clientIpFromRequest,
@@ -40,7 +41,7 @@ function bootstrapAdminEmails(): string[] {
 
 const credentialsSchema = z.object({
   // Username or email — resolved against User.email or the linked Tutor.username.
-  identifier: z.string().min(1).max(320),
+  identifier: z.string().min(1).max(SIGNIN_IDENTIFIER_MAX_LENGTH),
   password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
 });
 

@@ -34,6 +34,7 @@ import { runAuditedMutation } from "~/server/audit/evidence";
 import { rateLimit, resetRateLimitsForTest } from "~/server/rate-limit";
 import { hashPasswordForTest } from "~/test/password-fixture";
 import { issueTutorSetupLink } from "./password-reset";
+import { lockUsernameNamespace } from "./username";
 import { deliverAccountInvitation, inspectAccountInvitation, verifyAccountInvitation } from "./account-invitations";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -232,4 +233,86 @@ describe("real audited credential APIs with the production sender", () => {
     expect(smtp.send).toHaveBeenCalledOnce();
     expect(await db.accountInvitation.findUniqueOrThrow({ where: { id: before.id } })).toEqual(before);
   });
+
+  it.each(["demoted", "suspended", "merged", "voided"] as const)(
+    "rejects admin.sendAccountVerification with FORBIDDEN when the staff caller becomes %s while waiting for the namespace (#1066)",
+    async (revocation) => {
+      const staff = await db.user.create({
+        data: {
+          email: `staff-${revocation}@example.test`,
+          name: "Staff Caller",
+          role: "ADMIN",
+          passwordHash,
+          emailVerifiedAt: new Date(),
+        },
+      });
+      let holdReady!: () => void;
+      let releaseHold!: () => void;
+      const holding = new Promise<void>((resolve) => {
+        holdReady = resolve;
+      });
+      const doneHolding = new Promise<void>((resolve) => {
+        releaseHold = resolve;
+      });
+      const blocker = db.$transaction(
+        async (tx) => {
+          await lockUsernameNamespace(tx);
+          holdReady();
+          await doneHolding;
+          await tx.user.update({
+            where: { id: staff.id },
+            data:
+              revocation === "demoted"
+                ? { role: "STUDENT" }
+                : revocation === "suspended"
+                  ? { suspendedAt: new Date() }
+                  : revocation === "merged"
+                    ? { mergedIntoId: headId }
+                    : { recoveryVoidedAt: new Date() },
+          });
+        },
+        { timeout: 10_000 },
+      );
+      let blockedOnAdvisory = false;
+      let pending!: Promise<
+        { ok: true } | { ok: false; error: unknown }
+      >;
+      try {
+        await holding;
+        pending = api(staff.id, "ADMIN")
+          .admin.sendAccountVerification({ userId: unverifiedId })
+          .then(
+            () => ({ ok: true as const }),
+            (error: unknown) => ({ ok: false as const, error }),
+          );
+        for (let i = 0; i < 120; i++) {
+          const waiting = await db.$queryRaw<Array<{ count: bigint }>>`
+            SELECT COUNT(*)::bigint AS count
+            FROM pg_locks
+            WHERE locktype = 'advisory'
+              AND NOT granted
+              AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          `;
+          if (Number(waiting[0]?.count ?? 0) > 0) {
+            blockedOnAdvisory = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+      } finally {
+        releaseHold();
+      }
+      await blocker;
+      expect(blockedOnAdvisory).toBe(true);
+      const outcome = await pending;
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.error).toMatchObject({ code: "FORBIDDEN" });
+      }
+      expect(
+        await db.passwordResetToken.count({ where: { userId: unverifiedId } }),
+      ).toBe(0);
+      expect(smtp.send).not.toHaveBeenCalled();
+    },
+  );
 });
