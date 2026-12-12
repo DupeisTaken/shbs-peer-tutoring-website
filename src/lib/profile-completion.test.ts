@@ -339,4 +339,72 @@ describe("isProfileCompletionDraftReady", () => {
       ),
     ).toBe(true);
   });
+
+  it("mirrors preservedLegacy exemption for unsplit legacy names without deadlocking on other required name fields", () => {
+    const policyWithAltRequired: NameFieldStates = {
+      firstName: "required",
+      lastName: "optional",
+      preferredName: "optional",
+      alternativeNames: "required",
+    };
+    const legacyContext = {
+      missing: ["name"] as const,
+      nameFieldPolicy: policyWithAltRequired,
+      originalNames: baseDraft.names,
+      legacyName: "Alice Chen",
+      currentSchoolYear: "26-27",
+      offeredGrades: [9, 10, 11, 12],
+    };
+
+    // Still missing required alternativeNames
+    expect(isProfileCompletionFieldReady("name", baseDraft, legacyContext)).toBe(
+      false,
+    );
+    expect(isProfileCompletionDraftReady(baseDraft, legacyContext)).toBe(false);
+
+    // Filling alternativeNames while preserving unsplit legacyName satisfies "name"
+    const withAlternativeNames: ProfileCompletionDraft = {
+      ...baseDraft,
+      names: { ...baseDraft.names, alternativeNames: "陈爱丽" },
+    };
+    expect(
+      isProfileCompletionFieldReady("name", withAlternativeNames, legacyContext),
+    ).toBe(true);
+    expect(
+      isProfileCompletionDraftReady(withAlternativeNames, legacyContext),
+    ).toBe(true);
+
+    // Typing a structured Latin part opts out of preservedLegacy so firstName is required again
+    expect(
+      isProfileCompletionFieldReady(
+        "name",
+        {
+          ...baseDraft,
+          names: {
+            firstName: "",
+            lastName: "Chen",
+            preferredName: "",
+            alternativeNames: "陈爱丽",
+          },
+        },
+        legacyContext,
+      ),
+    ).toBe(false);
+
+    // Without legacyName, blank firstName is still rejected
+    expect(
+      isProfileCompletionFieldReady("name", withAlternativeNames, {
+        ...legacyContext,
+        legacyName: null,
+      }),
+    ).toBe(false);
+
+    // Clearing a previously structured firstName cannot fall back to preservedLegacy
+    expect(
+      isProfileCompletionFieldReady("name", withAlternativeNames, {
+        ...legacyContext,
+        originalNames: { ...baseDraft.names, firstName: "Alice" },
+      }),
+    ).toBe(false);
+  });
 });
