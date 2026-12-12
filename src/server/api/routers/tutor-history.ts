@@ -24,6 +24,7 @@ export const tutorHistoryRouter = createTRPCRouter({
       ctx.db.user.findMany({
         where: {
           mergedIntoId: null,
+          recoveryVoidedAt: null,
           suspendedAt: null,
           emailVerifiedAt: { not: null },
           passwordHash: { not: null },

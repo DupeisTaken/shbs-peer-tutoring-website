@@ -794,6 +794,12 @@ export interface CompleteRegistrationInput {
   authenticatedUserId?: string;
 }
 
+/** Acquire the management-registration table fence before any User row lock or update
+ * so transactions never upgrade User from ROW EXCLUSIVE to SHARE ROW EXCLUSIVE. */
+export async function lockManagementRegistrationTables(tx: TransactionDb) {
+  await tx.$executeRaw`LOCK TABLE "User", "AccountEmail", "Tutor" IN SHARE ROW EXCLUSIVE MODE`;
+}
+
 /**
  * Finish registration: create or link a Tutor and a fully-verified login, then burn the code.
  * Requires the code's email to be verified (emailVerifiedAt + pendingEmail set). The email is the
@@ -803,7 +809,7 @@ export async function completeRegistration(
   row: CodeRow,
   input: CompleteRegistrationInput,
   client: DomainDb = db,
-  options?: { skipLock?: boolean },
+  options?: { skipLock?: boolean; skipTableLock?: boolean },
 ): ReturnType<typeof completeRegistrationLocked> {
   return inTransaction(client, async (tx) => {
     await lockEntity(tx, "program:period");
@@ -815,7 +821,7 @@ async function completeRegistrationLocked(
   row: CodeRow,
   input: CompleteRegistrationInput,
   client: DomainDb = db,
-  options?: { skipLock?: boolean },
+  options?: { skipLock?: boolean; skipTableLock?: boolean },
 ): Promise<
   | { ok: true; username: string; academicConfirmationRequired?: boolean }
   | { ok: false; error: "email-unverified" | "email-taken" }
@@ -1002,7 +1008,13 @@ async function completeRegistrationLocked(
           });
       }
       await lockUsernameNamespace(tx);
-      await tx.$executeRaw`LOCK TABLE "User", "AccountEmail", "Tutor" IN SHARE ROW EXCLUSIVE MODE`;
+      if (!options?.skipTableLock) {
+        const lockUserId = owner?.id ?? existingUser?.id;
+        if (lockUserId && !options?.skipLock) {
+          await lockEntity(tx, `account-profile:${lockUserId}`);
+        }
+        await lockManagementRegistrationTables(tx);
+      }
       const recipient = await tx.user.findFirst({
         where: {
           OR: [

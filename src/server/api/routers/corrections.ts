@@ -127,7 +127,8 @@ export const correctionsRouter = createTRPCRouter({
               roomId: z.string(),
             }),
           )
-          .min(1),
+          .min(1)
+          .max(200),
       }),
     )
     .mutation(async ({ ctx, input }) =>

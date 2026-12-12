@@ -38,6 +38,9 @@ vi.mock("~/server/db", () => ({
       count: mocks.countResetTokens,
       create: mocks.createResetToken,
     },
+    schoolDeparture: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
     auditLog: { create: mocks.auditCreate },
     $executeRaw: vi.fn(),
     $queryRaw: mocks.queryRaw,
