@@ -166,7 +166,7 @@ export const i18nRouter = createTRPCRouter({
     }),
 
   reorderLanguages: adminProcedure
-    .input(z.object({ codes: z.array(z.string()).min(1) }))
+    .input(z.object({ codes: z.array(z.string()).min(1).max(50) }))
     .mutation(async ({ ctx, input }) => {
       if (new Set(input.codes).size !== input.codes.length) {
         throw new TRPCError({

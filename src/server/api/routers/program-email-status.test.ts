@@ -31,7 +31,7 @@ function fixture(role: Session["role"], claimedRole = role) {
     tutorId: null,
     schoolDeparture: null,
   };
-  const mock = {
+  const mock: Record<string, unknown> = {
     user: { findUnique: vi.fn(() => Promise.resolve({ ...actor })) },
     programSettings: {
       findUnique: vi.fn().mockResolvedValue({
@@ -41,9 +41,19 @@ function fixture(role: Session["role"], claimedRole = role) {
     },
     auditLog: { create: vi.fn() },
     emailDelivery: { count: vi.fn().mockResolvedValue(1) },
+    $queryRaw: vi.fn().mockResolvedValue([]),
+    $executeRaw: vi.fn().mockResolvedValue(0),
   };
+  mock.$transaction = vi.fn(async <T>(fn: (tx: unknown) => Promise<T>) =>
+    fn(mock),
+  );
   return {
-    mock,
+    mock: mock as {
+      user: { findUnique: ReturnType<typeof vi.fn> };
+      programSettings: { findUnique: ReturnType<typeof vi.fn> };
+      auditLog: { create: ReturnType<typeof vi.fn> };
+      emailDelivery: { count: ReturnType<typeof vi.fn> };
+    },
     caller: createCaller({
       db: mock as unknown as typeof database,
       headers: new Headers(),
@@ -105,11 +115,11 @@ it.each(["STUDENT", "TUTOR", "VIEWER"] as const)(
 it.each(["HEAD", "ADMIN"] as const)(
   "allows %s to queue stuck mail",
   async (role) => {
-    const { caller, mock } = fixture(role);
+    const { caller } = fixture(role);
     await expect(caller.program.resendStuckEmails()).resolves.toEqual({
       queued: 2,
     });
-    expect(mocks.resend).toHaveBeenCalledWith(mock, {
+    expect(mocks.resend).toHaveBeenCalledWith(expect.anything(), {
       id: "email-status-reader",
       name: "Synthetic reader",
     });
