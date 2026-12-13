@@ -95,6 +95,16 @@ async function assigned(verify = false) {
   const tutorUser = await db.user.create({
     data: { email: "tutor@example.test", role: "TUTOR", tutorId: tutor.id },
   });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: tutorUser.id,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Tutor One",
+    },
+  });
   await assignStudentRequest(
     db,
     row.id,
@@ -180,13 +190,21 @@ beforeEach(async () => {
       active: true,
     },
   });
-  await db.policyDocument.create({
-    data: {
-      slug: "tutee-policy",
-      locale: "en",
-      title: "Student Policy",
-      body: "Attend on time and respect your tutor.",
-    },
+  await db.policyDocument.createMany({
+    data: [
+      {
+        slug: "tutee-policy",
+        locale: "en",
+        title: "Student Policy",
+        body: "Attend on time and respect your tutor.",
+      },
+      {
+        slug: "tutor-policy",
+        locale: "en",
+        title: "Tutor Policy",
+        body: "Prepare sessions and record attendance accurately.",
+      },
+    ],
   });
   revision = (await currentPolicy(db, "tutee-policy")).revision;
 });
@@ -2030,6 +2048,16 @@ describe("student request lifecycle", () => {
         email: "legacy-tutor@example.test",
         role: "TUTOR",
         tutorId: tutor.id,
+      },
+    });
+    const tutorPolicy = await currentPolicy(db, "tutor-policy");
+    await db.policyAcceptance.create({
+      data: {
+        userId: tutorUser.id,
+        slug: "tutor-policy",
+        revision: tutorPolicy.revision,
+        snapshot: tutorPolicy.documents,
+        signature: "Legacy Tutor",
       },
     });
     const student = await db.tutee.create({

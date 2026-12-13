@@ -1,6 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { portalAccess } from "~/lib/portal-access";
 import { lockAccountProfile } from "~/server/account-profile-lock";
+import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 import { assertFeatureEnabled } from "~/server/program/features";
 import { assertMutableProgramRecords } from "~/server/imported-records";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
@@ -118,6 +119,7 @@ export async function meetingForTutorExcuse(
 ) {
   await lockEntity(tx, "program:period");
   await lockAccountProfile(tx, input.userId);
+  await lockPolicy(tx, "tutor-policy");
   const { meeting } = await lockMeetingExcuseSource(tx, {
     meetingId: input.meetingId,
     tutorId: input.tutorId,
@@ -146,6 +148,7 @@ export async function meetingForTutorExcuse(
       code: "FORBIDDEN",
       message: "This action requires an active tutor account.",
     });
+  await requirePolicy(tx, input.userId, "tutor-policy");
   return meeting;
 }
 

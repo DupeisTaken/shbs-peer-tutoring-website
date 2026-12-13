@@ -5,6 +5,7 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { approveQualification } from "~/server/qualifications";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -58,6 +59,30 @@ beforeEach(async () => {
       },
     });
   }
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.createMany({
+    data: [
+      "terminal-chair",
+      "terminal-head",
+      "terminal-member-a",
+      "terminal-member-b",
+    ].map((userId) => ({
+      userId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: `Synthetic ${userId}`,
+    })),
+  });
   await db.subject.create({
     data: { id: "terminal-subject", name: "Synthetic Terminal Mathematics" },
   });

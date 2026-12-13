@@ -4,24 +4,51 @@ import {
   applyLegacyStudentWithdrawal,
   ownedLegacyParticipation,
 } from "./legacy-student-withdrawal";
-const controls = vi.hoisted(() => ({ consume: vi.fn(), policy: vi.fn() }));
+const controls = vi.hoisted(() => ({
+  consume: vi.fn(),
+  policy: vi.fn(),
+  lockPolicy: vi.fn(),
+}));
 vi.mock("./student-workflow", () => ({
   consumeStudentAction: controls.consume,
 }));
-vi.mock("./policy-acceptance", () => ({ requirePolicy: controls.policy }));
+vi.mock("./policy-acceptance", () => ({
+  requirePolicy: controls.policy,
+  lockPolicy: controls.lockPolicy,
+}));
 
 function fixture() {
+  const lockLog: string[] = [];
   const db = {
-    $executeRaw: vi.fn(),
+    $executeRaw: vi.fn(async (parts: TemplateStringsArray, ...values: unknown[]) => {
+      if (parts.join("?").includes("pg_advisory_xact_lock")) {
+        const key = typeof values[0] === "string" ? values[0] : "";
+        lockLog.push(`lock:${key}`);
+      }
+      return 1;
+    }),
+    $queryRaw: vi.fn(async (parts: TemplateStringsArray, ...values: unknown[]) => {
+      const sql = parts.join("?");
+      if (sql.includes('FROM "User"') && sql.includes("FOR SHARE")) {
+        const userId = typeof values[0] === "string" ? values[0] : "";
+        lockLog.push(`user-share:${userId}`);
+      }
+      return [{ id: values[0] ?? "owner" }];
+    }),
     user: {
       findUnique: vi.fn().mockResolvedValue({
         id: "owner",
+        role: "STUDENT",
         studentId: "student",
+        tuteeMember: true,
         email: "owner@example.test",
         suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
       }),
       findMany: vi.fn().mockResolvedValue([{ id: "admin", role: "ADMIN" }]),
     },
+    schoolDeparture: { findUnique: vi.fn().mockResolvedValue(null) },
     studentProfileOwnership: { findMany: vi.fn().mockResolvedValue([]) },
     term: { findFirst: vi.fn().mockResolvedValue({ id: "current", name: "Autumn 2026" }) },
     tutee: {
@@ -44,7 +71,10 @@ function fixture() {
     studentQuarterBlock: { upsert: vi.fn() },
     pairingTutee: { deleteMany: vi.fn() },
   };
-  return { mock: db, db: db as unknown as TransactionDb };
+  controls.lockPolicy.mockImplementation(async (_tx: unknown, slug: string) => {
+    lockLog.push(`policy:${slug}`);
+  });
+  return { mock: db, db: db as unknown as TransactionDb, lockLog };
 }
 beforeEach(() => vi.clearAllMocks());
 describe("manual student withdrawal ownership and policy", () => {
@@ -62,13 +92,21 @@ describe("manual student withdrawal ownership and policy", () => {
     expect(mock.studentRequestReview.create).not.toHaveBeenCalled();
     expect(controls.consume).not.toHaveBeenCalled();
   });
-  it("accepts retained explicit ownership and rejects suspended accounts", async () => {
+  it("accepts retained explicit ownership and rejects suspended, merged, voided, viewer, non-member, and departed accounts", async () => {
     const { db, mock } = fixture();
-    mock.user.findUnique.mockResolvedValue({
+    const baseUser = {
       id: "owner",
-      studentId: "new-profile",
+      role: "STUDENT",
+      studentId: "student",
+      tuteeMember: true,
       email: "owner@example.test",
       suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    mock.user.findUnique.mockResolvedValue({
+      ...baseUser,
+      studentId: "new-profile",
     });
     mock.studentProfileOwnership.findMany.mockResolvedValue([
       { tuteeId: "student" },
@@ -76,15 +114,43 @@ describe("manual student withdrawal ownership and policy", () => {
     await expect(
       ownedLegacyParticipation(db, "owner", "student"),
     ).resolves.toHaveProperty("student.id", "student");
-    mock.user.findUnique.mockResolvedValue({
-      id: "owner",
-      studentId: "student",
-      email: "owner@example.test",
-      suspendedAt: new Date(),
+    for (const bad of [
+      { ...baseUser, suspendedAt: new Date() },
+      { ...baseUser, mergedIntoId: "canonical-user" },
+      { ...baseUser, recoveryVoidedAt: new Date() },
+      { ...baseUser, role: "VIEWER" },
+      { ...baseUser, tuteeMember: false },
+    ]) {
+      mock.user.findUnique.mockResolvedValue(bad);
+      await expect(
+        ownedLegacyParticipation(db, "owner", "student"),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    mock.user.findUnique.mockResolvedValue(baseUser);
+    mock.schoolDeparture.findUnique.mockResolvedValue({
+      userId: "owner",
+      reason: "GRADUATED",
     });
     await expect(
       ownedLegacyParticipation(db, "owner", "student"),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+  it("acquires program:period -> username-namespace -> User FOR SHARE -> policy:tutee-policy -> legacy-student in canonical order", async () => {
+    const { db, lockLog } = fixture();
+    await applyLegacyStudentWithdrawal(
+      db,
+      "owner",
+      "student",
+      "Leaving",
+      "ticket",
+    );
+    expect(lockLog).toEqual([
+      "lock:program:period",
+      "lock:identity:username-namespace",
+      "user-share:owner",
+      "policy:tutee-policy",
+      "lock:legacy-student:student",
+    ]);
   });
   it("requires policy and an account-bound timed confirmation without ending participation", async () => {
     const { db, mock } = fixture();
@@ -95,6 +161,7 @@ describe("manual student withdrawal ownership and policy", () => {
       "Leaving",
       "ticket",
     );
+    expect(controls.lockPolicy).toHaveBeenCalledWith(db, "tutee-policy");
     expect(controls.policy).toHaveBeenCalledWith(db, "owner", "tutee-policy");
     expect(controls.consume).toHaveBeenCalledWith(
       db,

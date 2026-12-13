@@ -285,6 +285,11 @@ import { assertFeatureEnabled, getFeatures } from "~/server/program/features";
 import { applyUndo, recordAudit } from "~/server/audit/log";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
 import {
+  lockPolicy,
+  policyBodySchema,
+  policySlugSchema,
+} from "~/server/policy-acceptance";
+import {
   allocateRoom,
   allocationData,
   allocateSlotCohort,
@@ -8712,17 +8717,20 @@ export const adminRouter = createTRPCRouter({
   upsertPolicy: adminProcedure
     .input(
       z.object({
-        slug: z.string().trim().min(1),
+        slug: policySlugSchema,
         locale: z.string().trim().min(1).max(10),
         title: z.string().trim().min(1).max(200),
         version: z.string().trim().max(40).nullable().optional(),
-        body: z.string().min(1),
+        body: policyBodySchema,
         expectedUpdatedAt: expectedUpdatedAt.nullable().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockEntity(tx, `policy:${input.slug}`);
+        // Canonical lock order: username-namespace -> User FOR SHARE -> policy:<slug>.
+        await lockUsernameNamespace(tx);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockPolicy(tx, input.slug);
         const version = input.version?.trim() ? input.version.trim() : null;
         // Snapshot the outgoing version into the archive before overwriting it (only when it
         // actually changes), so admins can review earlier copies.
@@ -8750,7 +8758,7 @@ export const adminRouter = createTRPCRouter({
               title: existing.title,
               body: existing.body,
               version: existing.version,
-              archivedByName: ctx.session.user.name,
+              archivedByName: actor.name ?? actor.username ?? null,
             },
           });
         }
@@ -8760,7 +8768,7 @@ export const adminRouter = createTRPCRouter({
             title: input.title,
             version,
             body: input.body,
-            updatedById: ctx.session.user.id,
+            updatedById: actor.id,
           },
           create: {
             slug: input.slug,
@@ -8768,7 +8776,7 @@ export const adminRouter = createTRPCRouter({
             title: input.title,
             version,
             body: input.body,
-            updatedById: ctx.session.user.id,
+            updatedById: actor.id,
           },
         });
       }),
@@ -8782,15 +8790,18 @@ export const adminRouter = createTRPCRouter({
   deletePolicyLocale: adminProcedure
     .input(
       z.object({
-        slug: z.string().trim().min(1),
+        slug: policySlugSchema,
         locale: z.string().trim().min(1).max(10),
         expectedUpdatedAt: expectedUpdatedAt.nullable().optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: username-namespace -> User FOR SHARE -> policy:<slug>.
+        await lockUsernameNamespace(tx);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
         // Consent snapshots and edits share a lock across locales.
-        await lockEntity(tx, `policy:${input.slug}`);
+        await lockPolicy(tx, input.slug);
         if (input.locale === DEFAULT_POLICY_LOCALE) {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -8816,7 +8827,7 @@ export const adminRouter = createTRPCRouter({
             title: existing.title,
             body: existing.body,
             version: existing.version,
-            archivedByName: ctx.session.user.name,
+            archivedByName: actor.name ?? actor.username ?? null,
           },
         });
         await tx.policyDocument.delete({

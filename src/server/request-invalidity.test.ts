@@ -14,6 +14,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { ApprovalQueued } from "~/server/approvals";
 import { assertStudentRequestAssignable } from "~/server/student-request-state";
@@ -315,6 +316,27 @@ it("blocks tutor status, interview processing, deletion and masks review details
       applicationId: app.id,
       tutorId: "invalid-head-tutor",
       isHead: true,
+    },
+  });
+  await db.policyDocument.upsert({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    create: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Invalidity tutor policy",
+      body: "Invalidity tutor policy body",
+      version: "1",
+    },
+    update: {},
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: "invalid-head",
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Stored HEAD",
     },
   });
   await caller().admin.setApplicationInvalidity(flag(app.id));
