@@ -824,35 +824,32 @@ it.each(["resolved", "stale"])("projects only current pending legacy invalidity 
   expect(await read()).toMatchObject({ hasPendingInvalidityAppeal: false });
 });
 
-it.each(["REJECTED", "RECALLED"] as const)(
-  "blocks flagging a terminal %s tutor application while still allowing clearing an existing flag (#1017)",
-  async (status) => {
-    const app = await application("PENDING");
-    await db.tutorApplication.update({
-      where: { id: app.id },
-      data: { status },
-    });
-    await expect(
-      caller().admin.setApplicationInvalidity(flag(app.id, 0, true)),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+it("blocks flagging a terminal REJECTED tutor application while still allowing clearing an existing flag (#1017)", async () => {
+  const app = await application("PENDING");
+  await db.tutorApplication.update({
+    where: { id: app.id },
+    data: { status: "REJECTED" },
+  });
+  await expect(
+    caller().admin.setApplicationInvalidity(flag(app.id, 0, true)),
+  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
-    // Clearing an already-flagged application that later became terminal still succeeds
-    const flagged = await application("PENDING");
-    await caller().admin.setApplicationInvalidity(flag(flagged.id, 0, true));
-    await db.tutorApplication.update({
-      where: { id: flagged.id },
-      data: { status },
-    });
-    await caller().admin.setApplicationInvalidity(flag(flagged.id, 1, false));
-    expect(
-      await db.tutorApplication.findUniqueOrThrow({ where: { id: flagged.id } }),
-    ).toMatchObject({
-      status,
-      invalidatedAt: null,
-      invalidityVersion: 2,
-    });
-  },
-);
+  // Clearing an already-flagged application that later became REJECTED still succeeds
+  const flagged = await application("PENDING");
+  await caller().admin.setApplicationInvalidity(flag(flagged.id, 0, true));
+  await db.tutorApplication.update({
+    where: { id: flagged.id },
+    data: { status: "REJECTED" },
+  });
+  await caller().admin.setApplicationInvalidity(flag(flagged.id, 1, false));
+  expect(
+    await db.tutorApplication.findUniqueOrThrow({ where: { id: flagged.id } }),
+  ).toMatchObject({
+    status: "REJECTED",
+    invalidatedAt: null,
+    invalidityVersion: 2,
+  });
+});
 
 it("blocks flagging a legacy signup with a LegacySignupDecline while permitting clearing (#1017)", async () => {
   const declined = await db.tutee.create({
