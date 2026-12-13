@@ -32,6 +32,10 @@ vi.mock("~/server/auth/username-namespace", () => ({
 vi.mock("~/server/academics", () => ({
   requireAcademicConfirmation: vi.fn(async () => undefined),
 }));
+vi.mock("~/server/policy-acceptance", () => ({
+  lockPolicy: vi.fn(async () => undefined),
+  requirePolicy: vi.fn(async () => undefined),
+}));
 vi.mock("./notifications/create", () => ({
   managementReviewSourceLink: vi.fn(() => "/admin"),
   notifyAdmins: vi.fn(async () => undefined),

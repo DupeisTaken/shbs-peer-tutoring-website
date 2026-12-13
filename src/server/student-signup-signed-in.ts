@@ -18,8 +18,8 @@ import {
   canonicalAccountDisplayName,
   resolveSignedInSignupAccount,
 } from "./auth/signed-in-signup";
-import { ensureUserUsername, lockUsernameNamespace } from "./auth/username";
-import { currentPolicy } from "./policy-acceptance";
+import { ensureUserUsername } from "./auth/username";
+import { currentPolicy, lockPolicy } from "./policy-acceptance";
 import { ensureNameFallbackForRole } from "./program/name-fields";
 import {
   assertOfferedGrade,
@@ -113,11 +113,13 @@ export async function submitSignedInStudentSignup(
   const digest = signedInDigest(answersInput);
 
   return inTransaction(db, async (tx) => {
+    // Canonical order: program:period -> username-namespace -> account-profile + User FOR UPDATE
+    // -> policy:tutee-policy -> course-catalogue -> student-signup-intent / student-survey.
     await lockEntity(tx, "program:period");
-    await lockUsernameNamespace(tx);
+    await lockAccountProfile(tx, userId);
+    await lockPolicy(tx, "tutee-policy");
     await lockCatalogue(tx);
     await lockEntity(tx, `student-signup-intent:${keyHash}`);
-    await lockAccountProfile(tx, userId);
 
     const priorIntent = await tx.studentSignupIntent.findUnique({
       where: { keyHash },

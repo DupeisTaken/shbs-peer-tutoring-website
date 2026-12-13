@@ -85,6 +85,13 @@ vi.mock("~/server/interview-hours", async (importOriginal) => {
 vi.mock("~/server/program/time-zone", () => ({
   getProgramTimeZone: mocks.getProgramTimeZone,
 }));
+vi.mock("~/server/policy-acceptance", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    requirePolicy: vi.fn(async () => undefined),
+  };
+});
 vi.mock("~/server/notifications/create", () => ({
   notifyTutors: mocks.notifyTutors,
   notifyAdmins: mocks.notifyAdmins,

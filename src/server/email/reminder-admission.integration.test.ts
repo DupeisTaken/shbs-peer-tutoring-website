@@ -35,6 +35,7 @@ import {
   finishIdentityNotice,
 } from "./identity-notice-admission";
 import { readPairingGroups, savePairingGroups } from "~/server/pairing-groups";
+import { currentPolicy } from "~/server/policy-acceptance";
 
 // Real PostgreSQL source and outbox locks, real supported mutation callers and
 // admission code. SMTP is never contacted; finishing an admitted attempt below
@@ -110,6 +111,27 @@ async function fixture(family: Family) {
       emailEventReminders: true,
     },
   });
+  await db.policyDocument.upsert({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    create: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+    update: {},
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: user.id,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Reminder fence synthetic",
+    },
+  });
   const term = await db.term.create({
     data: {
       schoolYear: suffix,
@@ -171,6 +193,7 @@ async function fixture(family: Family) {
       await db.pairingTutee.deleteMany({ where: { pairingId: pairing.id } });
       await db.pairing.deleteMany({ where: { id: pairing.id } });
     }
+    await db.policyAcceptance.deleteMany({ where: { userId: user.id } });
     await db.user.delete({ where: { id: user.id } });
     if (tutee) await db.tutee.delete({ where: { id: tutee.id } });
     await db.tutor.delete({ where: { id: tutor.id } });

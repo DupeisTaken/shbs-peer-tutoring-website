@@ -29,14 +29,36 @@ const mocks = vi.hoisted(() => ({
   review: vi.fn(),
   moderate: vi.fn(),
   save: vi.fn(),
+  saveReset: vi.fn(),
+  saveTriggerSuccess: false,
+  saveError: null as { message: string; data?: { code?: string; approvalId?: string } } | null,
   restrict: vi.fn(),
+  restrictReset: vi.fn(),
+  restrictError: null as { message: string; data?: { code?: string; approvalId?: string } } | null,
+  restrictReject: null as (Error & { data?: { code?: string } }) | null,
   reset: vi.fn(),
   opened: false,
   more: false,
   supervision: vi.fn(),
   people: vi.fn(),
+  peopleRefetch: vi.fn(),
   peopleMore: false,
   supervisionCode: undefined as string | undefined,
+  settingsUpdatedAt: new Date("2026-09-10T00:00:00Z"),
+  settingsRefetch: vi.fn(),
+  userPermissionData: undefined as
+    | {
+        source: "ROLE" | "USER" | "DEFAULT";
+        groups: string[];
+        restricted: boolean;
+        restrictionUpdatedAt: Date | null;
+        suspended: boolean;
+        role: string;
+        updatedAt: Date | null;
+      }
+    | undefined,
+  userPermissionError: null as { message: string; data?: { code?: string } } | null,
+  userPermissionRefetch: vi.fn(),
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -93,10 +115,10 @@ vi.mock("~/trpc/react", () => ({
       settings: {
         useQuery: () => ({
           data: [
-            { role: "STUDENT", groups: ["MANAGEMENT"] },
-            { role: "TUTOR", groups: ["MANAGEMENT"] },
+            { role: "STUDENT", groups: ["MANAGEMENT"], updatedAt: mocks.settingsUpdatedAt },
+            { role: "TUTOR", groups: ["MANAGEMENT"], updatedAt: null },
           ],
-          refetch: vi.fn(),
+          refetch: mocks.settingsRefetch,
         }),
       },
       permissionUsers: {
@@ -109,23 +131,49 @@ vi.mock("~/trpc/react", () => ({
               ],
               more: mocks.peopleMore,
             },
+            refetch: mocks.peopleRefetch,
           };
         },
       },
       userPermission: {
         useQuery: () => ({
-          data: { source: "ROLE", groups: ["MANAGEMENT"], restricted: false },
-          refetch: vi.fn(),
+          data: mocks.userPermissionData,
+          error: mocks.userPermissionError,
+          refetch: mocks.userPermissionRefetch,
         }),
       },
-      setPermission: { useMutation: () => ({ mutate: mocks.save }) },
+      setPermission: {
+        useMutation: (options?: {
+          onSuccess?: (data: unknown, variables: unknown) => Promise<void> | void;
+        }) => ({
+          mutate: (input: unknown) => {
+            mocks.save(input);
+            if (mocks.saveTriggerSuccess) {
+              void options?.onSuccess?.({ ok: true }, input);
+            }
+          },
+          reset: mocks.saveReset,
+          error: mocks.saveError,
+          isPending: false,
+          isSuccess: false,
+        }),
+      },
       restrict: {
         useMutation: () => ({
           mutate: mocks.restrict,
           mutateAsync: async (input: unknown) => {
             mocks.restrict(input);
+            if (mocks.restrictReject) {
+              const err = mocks.restrictReject;
+              mocks.restrictReject = null;
+              throw err;
+            }
             return {};
           },
+          reset: mocks.restrictReset,
+          error: mocks.restrictError,
+          isPending: false,
+          isSuccess: false,
         }),
       },
     },
@@ -152,6 +200,24 @@ beforeEach(() => {
   mocks.more = false;
   mocks.peopleMore = false;
   mocks.supervisionCode = undefined;
+  mocks.saveTriggerSuccess = false;
+  mocks.saveError = null;
+  mocks.restrictError = null;
+  mocks.restrictReject = null;
+  mocks.settingsUpdatedAt = new Date("2026-09-10T00:00:00Z");
+  mocks.settingsRefetch.mockReset().mockResolvedValue(undefined);
+  mocks.peopleRefetch.mockReset().mockResolvedValue(undefined);
+  mocks.userPermissionError = null;
+  mocks.userPermissionData = {
+    source: "ROLE",
+    groups: ["MANAGEMENT"],
+    restricted: false,
+    restrictionUpdatedAt: new Date("2026-09-11T00:00:00Z"),
+    suspended: false,
+    role: "STUDENT",
+    updatedAt: new Date("2026-09-12T00:00:00Z"),
+  };
+  mocks.userPermissionRefetch.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
   cleanup();
@@ -385,6 +451,7 @@ it("shows effective user permissions, saves an empty override, and explicitly re
     target: { type: "USER", userId: "a" },
     groups: [],
     reason: "Limit new contacts temporarily",
+    expectedUpdatedAt: new Date("2026-09-12T00:00:00Z"),
   });
   fireEvent.click(
     within(form).getByRole("button", { name: en.messaging.inherit }),
@@ -393,6 +460,7 @@ it("shows effective user permissions, saves an empty override, and explicitly re
     target: { type: "USER", userId: "a" },
     groups: null,
     reason: "Limit new contacts temporarily",
+    expectedUpdatedAt: new Date("2026-09-12T00:00:00Z"),
   });
 });
 it("shares role authority copy once while retaining independent role drafts and the user editor notice", () => {
@@ -459,4 +527,270 @@ it("disables significant messaging permission drafts for Coordinators", () => {
   }
   expect(mocks.save).not.toHaveBeenCalled();
   mocks.role = "HEAD";
+});
+
+it("describes participant-only unaudited supervision search without implying message body search", () => {
+  expect(en.messaging.supervisionSearch).not.toMatch(/text|body|content/i);
+  expect(zh.messaging.supervisionSearch).not.toMatch(/正文|内容/);
+  render(ui());
+  expect(
+    screen.getByRole("textbox", { name: en.messaging.supervisionSearch }),
+  ).toBeTruthy();
+});
+
+it("passes restriction concurrency tokens, pins the draft snapshot on CONFLICT, and refreshes on explicit Reload", async () => {
+  const initialRestrictionUpdatedAt = new Date("2026-09-11T00:00:00Z");
+  const freshRestrictionUpdatedAt = new Date("2026-09-15T12:00:00Z");
+  const tree = () => (
+    <NextIntlClientProvider locale="en" messages={en}>
+      <MessagePermissions />
+    </NextIntlClientProvider>
+  );
+  const view = render(tree());
+  fireEvent.click(screen.getByRole("button", { name: /Alex · @alex/ }));
+
+  const restrictButton = screen.getByRole("button", {
+    name: en.messaging.restrictAccess,
+  });
+  const restrictSection = restrictButton.parentElement!;
+  fireEvent.change(
+    within(restrictSection).getByRole("textbox", { name: en.messaging.reason }),
+    { target: { value: "Investigating harassment report" } },
+  );
+
+  // A background refetch while a reason draft exists must not silently flip the
+  // captured restriction snapshot or invert the intended toggle.
+  mocks.userPermissionData = {
+    ...mocks.userPermissionData!,
+    restricted: true,
+    restrictionUpdatedAt: freshRestrictionUpdatedAt,
+  };
+  view.rerender(tree());
+
+  const conflictError = Object.assign(
+    new Error("This changed since you loaded it — refresh and try again."),
+    { data: { code: "CONFLICT" } },
+  );
+  mocks.restrictReject = conflictError;
+  mocks.restrictError = {
+    message: conflictError.message,
+    data: { code: "CONFLICT" },
+  };
+
+  fireEvent.click(
+    screen.getByRole("button", { name: en.messaging.restrictAccess }),
+  );
+  const dialog = screen.getByRole("dialog", {
+    name: en.messaging.restrictAccess,
+  });
+  advanceDelay();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.messaging.restrictAccess }),
+  );
+
+  await waitFor(() =>
+    expect(mocks.restrict).toHaveBeenCalledWith({
+      userId: "a",
+      restricted: true,
+      reason: "Investigating harassment report",
+      expectedUpdatedAt: initialRestrictionUpdatedAt,
+      expectedRestricted: false,
+    }),
+  );
+
+  expect(
+    await within(dialog).findByText(
+      "This changed since you loaded it — refresh and try again.",
+    ),
+  ).toBeTruthy();
+
+  // Clicking Refresh inside the modal disables the button while in flight and
+  // surfaces transient reload failures inside the dialog without duplicating outside.
+  let resolveFailedRefresh!: (value: { error: Error }) => void;
+  mocks.userPermissionRefetch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveFailedRefresh = resolve;
+      }),
+  );
+  const modalRefresh = within(dialog).getByRole<HTMLButtonElement>("button", {
+    name: en.approvals.refresh,
+  });
+  fireEvent.click(modalRefresh);
+  expect(modalRefresh.disabled).toBe(true);
+
+  await act(async () => {
+    resolveFailedRefresh({ error: new Error("Temporary reload outage") });
+  });
+  expect(
+    await within(dialog).findByText("Temporary reload outage"),
+  ).toBeTruthy();
+  expect(screen.getAllByText("Temporary reload outage")).toHaveLength(1);
+  expect(modalRefresh.disabled).toBe(false);
+
+  mocks.userPermissionRefetch.mockResolvedValueOnce({
+    data: mocks.userPermissionData,
+  });
+  fireEvent.click(modalRefresh);
+
+  await waitFor(() => {
+    expect(mocks.userPermissionRefetch).toHaveBeenCalledTimes(2);
+    expect(mocks.peopleRefetch).toHaveBeenCalledTimes(2);
+    expect(mocks.restrictReset).toHaveBeenCalled();
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: en.messaging.allowAccess }),
+  ).toBeTruthy();
+});
+
+it("surfaces retired or recovery-voided target errors and conceals stale user permission controls", async () => {
+  const retiredMessage = "Retired or voided accounts cannot be modified.";
+  mocks.userPermissionData = undefined;
+  mocks.userPermissionError = {
+    message: retiredMessage,
+    data: { code: "CONFLICT" },
+  };
+  const tree = () => (
+    <NextIntlClientProvider locale="en" messages={en}>
+      <MessagePermissions />
+    </NextIntlClientProvider>
+  );
+  const view = render(tree());
+  fireEvent.click(screen.getByRole("button", { name: /Alex · @alex/ }));
+
+  expect(screen.getByRole("alert").textContent).toContain(retiredMessage);
+  expect(
+    screen.queryByRole("button", { name: en.messaging.restrictAccess }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.refresh }));
+  await waitFor(() => {
+    expect(mocks.userPermissionRefetch).toHaveBeenCalledOnce();
+    expect(mocks.peopleRefetch).toHaveBeenCalledOnce();
+  });
+
+  // Even when stale cached data exists from before retirement, CONFLICT hides controls.
+  mocks.userPermissionData = {
+    source: "ROLE",
+    groups: ["MANAGEMENT"],
+    restricted: false,
+    restrictionUpdatedAt: null,
+    suspended: false,
+    role: "STUDENT",
+    updatedAt: null,
+  };
+  view.rerender(tree());
+  expect(screen.getByRole("alert").textContent).toContain(retiredMessage);
+  expect(
+    screen.queryByRole("button", { name: en.messaging.restrictAccess }),
+  ).toBeNull();
+});
+
+it("offers explicit Refresh reload when setPermission returns CONFLICT", async () => {
+  mocks.saveError = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  mocks.settingsRefetch.mockResolvedValueOnce({
+    data: [
+      {
+        role: "STUDENT",
+        groups: ["MANAGEMENT", "CURRENT_TUTORS"],
+        updatedAt: new Date("2026-09-20T00:00:00Z"),
+      },
+      { role: "TUTOR", groups: ["MANAGEMENT"], updatedAt: null },
+    ],
+  });
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <MessagePermissions />
+    </NextIntlClientProvider>,
+  );
+  const studentForm = screen
+    .getByRole("heading", { name: en.admin.users.roles.STUDENT })
+    .closest("form")!;
+  fireEvent.click(
+    within(studentForm).getByRole("button", { name: en.approvals.refresh }),
+  );
+  await waitFor(() => {
+    expect(mocks.settingsRefetch).toHaveBeenCalledOnce();
+    expect(mocks.saveReset).toHaveBeenCalled();
+  });
+});
+
+it("does not roll back saved permissions when post-save refresh returns stale cached data with an error or rejects", async () => {
+  mocks.saveTriggerSuccess = true;
+  const staleSettings = [
+    {
+      role: "STUDENT",
+      groups: ["MANAGEMENT"],
+      updatedAt: new Date("2026-09-10T00:00:00Z"),
+    },
+    { role: "TUTOR", groups: ["MANAGEMENT"], updatedAt: null },
+  ];
+  mocks.settingsRefetch.mockResolvedValueOnce({
+    data: staleSettings,
+    error: new Error("Transient refresh failure"),
+  });
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <MessagePermissions />
+    </NextIntlClientProvider>,
+  );
+  const studentForm = screen
+    .getByRole("heading", { name: en.admin.users.roles.STUDENT })
+    .closest("form")!;
+  const managementCheckbox = within(studentForm).getByRole<HTMLInputElement>(
+    "checkbox",
+    { name: en.messaging.groups.MANAGEMENT },
+  );
+  expect(managementCheckbox.checked).toBe(true);
+  fireEvent.click(managementCheckbox);
+  expect(managementCheckbox.checked).toBe(false);
+  fireEvent.change(
+    within(studentForm).getByRole("textbox", { name: en.messaging.reason }),
+    { target: { value: "Disable student management sends" } },
+  );
+  fireEvent.click(
+    within(studentForm).getByRole("button", { name: en.messaging.save }),
+  );
+
+  // Stale cached data accompanied by an error must not roll back the saved unchecked state.
+  expect(
+    await within(studentForm).findByText("Transient refresh failure"),
+  ).toBeTruthy();
+  expect(managementCheckbox.checked).toBe(false);
+  expect(studentForm.querySelector("fieldset")?.disabled).toBe(true);
+  expect(mocks.save).toHaveBeenCalledTimes(1);
+
+  // Rejected retry refresh is also handled cleanly without replaying setPermission.
+  mocks.settingsRefetch.mockRejectedValueOnce(new Error("Network still down"));
+  fireEvent.click(
+    within(studentForm).getByRole("button", { name: en.approvals.refresh }),
+  );
+  expect(
+    await within(studentForm).findByText("Network still down"),
+  ).toBeTruthy();
+  expect(managementCheckbox.checked).toBe(false);
+  expect(mocks.save).toHaveBeenCalledTimes(1);
+
+  // Successful read-only Refresh adopts fresh server state and unlocks the form.
+  mocks.settingsRefetch.mockResolvedValueOnce({
+    data: [
+      {
+        role: "STUDENT",
+        groups: [],
+        updatedAt: new Date("2026-09-25T00:00:00Z"),
+      },
+      { role: "TUTOR", groups: ["MANAGEMENT"], updatedAt: null },
+    ],
+  });
+  fireEvent.click(
+    within(studentForm).getByRole("button", { name: en.approvals.refresh }),
+  );
+  await waitFor(() => {
+    expect(within(studentForm).queryByText("Network still down")).toBeNull();
+    expect(studentForm.querySelector("fieldset")?.disabled).toBe(false);
+  });
+  expect(mocks.save).toHaveBeenCalledTimes(1);
 });

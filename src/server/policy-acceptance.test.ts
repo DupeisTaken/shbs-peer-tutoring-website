@@ -1,9 +1,15 @@
 import { expect, it, vi } from "vitest";
 import type { TransactionDb } from "./transactions";
 import {
+  MAX_POLICY_BODY_LENGTH,
+  POLICY_SLUGS,
   currentPolicy,
-  requirePolicy,
+  lockPolicy,
+  policyBodySchema,
+  policyLockKey,
+  policySlugSchema,
   publicSignupPolicy,
+  requirePolicy,
 } from "./policy-acceptance";
 const client = (findMany: unknown) =>
   ({ policyDocument: { findMany } }) as TransactionDb;
@@ -55,3 +61,33 @@ it.each([
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   },
 );
+
+it("validates policy slugs, rejects blank or oversized bodies, and preserves Markdown whitespace", () => {
+  expect(POLICY_SLUGS).toEqual(["tutee-policy", "tutor-policy"]);
+  expect(policySlugSchema.safeParse("tutee-policy").success).toBe(true);
+  expect(policySlugSchema.safeParse("tutor-policy").success).toBe(true);
+  expect(policySlugSchema.safeParse("custom-policy").success).toBe(false);
+  expect(policySlugSchema.safeParse("").success).toBe(false);
+
+  expect(policyBodySchema.safeParse("").success).toBe(false);
+  expect(policyBodySchema.safeParse("   \n\t  ").success).toBe(false);
+  expect(
+    policyBodySchema.safeParse("a".repeat(MAX_POLICY_BODY_LENGTH + 1)).success,
+  ).toBe(false);
+
+  const indentedMarkdown = "    code block\n\nTrailing line\n";
+  expect(policyBodySchema.parse(indentedMarkdown)).toBe(indentedMarkdown);
+  expect(
+    policyBodySchema.safeParse("a".repeat(MAX_POLICY_BODY_LENGTH)).success,
+  ).toBe(true);
+});
+
+it("acquires the canonical slug-scoped advisory lock in lockPolicy", async () => {
+  const executeRaw = vi.fn().mockResolvedValue(1);
+  const tx = { $executeRaw: executeRaw } as unknown as TransactionDb;
+  expect(policyLockKey("tutee-policy")).toBe("policy:tutee-policy");
+  expect(policyLockKey("tutor-policy")).toBe("policy:tutor-policy");
+  await lockPolicy(tx, "tutor-policy");
+  expect(executeRaw).toHaveBeenCalledOnce();
+  expect(executeRaw.mock.calls[0]?.[1]).toBe("policy:tutor-policy");
+});

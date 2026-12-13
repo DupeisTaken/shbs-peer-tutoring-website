@@ -472,6 +472,7 @@ describe("Round-2 #1130: tutor.ts recoveryVoidedAt guards", () => {
       programFeature: { findMany: vi.fn().mockResolvedValue([]) },
       user: {
         findUnique: vi.fn().mockResolvedValue(liveUserFor("HEAD", CUID)),
+        findUniqueOrThrow: vi.fn().mockResolvedValue(liveUserFor("HEAD", CUID)),
         findFirst: vi.fn().mockResolvedValue(null),
         findMany: vi.fn().mockResolvedValue([]),
         count: userCount,
@@ -564,6 +565,22 @@ describe("Round-2 #1130: tutor.ts recoveryVoidedAt guards", () => {
       },
       programSetting: {
         findUnique: vi.fn().mockResolvedValue(null),
+      },
+      policyDocument: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "doc-tutor",
+            slug: "tutor-policy",
+            locale: "en",
+            title: "Tutor Policy",
+            body: "Tutor policy content",
+            version: "1",
+            updatedAt: UPDATED_AT,
+          },
+        ]),
+      },
+      policyAcceptance: {
+        findFirst: vi.fn().mockResolvedValue({ id: "acc-1" }),
       },
       admissionRecoveryAction: {
         create: vi.fn().mockResolvedValue({ id: "rec-1" }),

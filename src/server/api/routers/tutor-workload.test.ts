@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "../root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { approveQualification } from "~/server/qualifications";
 import { workloadPreferenceInput } from "~/server/tutor-workload";
@@ -55,6 +56,25 @@ beforeEach(async () => {
         tutorId: otherTutorId,
       },
     ],
+  });
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Synthetic tutor policy",
+      body: "Synthetic tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.createMany({
+    data: ["owner", "other"].map((userId) => ({
+      userId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: userId,
+    })),
   });
   termId = (
     await db.term.create({

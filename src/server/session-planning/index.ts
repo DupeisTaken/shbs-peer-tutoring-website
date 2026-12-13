@@ -72,7 +72,12 @@ import { requireSchoolParticipation } from "~/server/school-departure";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { readRegularTutoringPausedAt } from "~/server/program/calendar-policy-history";
 import { recordDomainAudit } from "~/server/audit/evidence";
-import { findAccountPolicy, requirePolicy } from "~/server/policy-acceptance";
+import {
+  findAccountPolicy,
+  lockPolicy,
+  requirePolicy,
+} from "~/server/policy-acceptance";
+import type { PolicySlug } from "~/lib/policy-evidence";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import {
   SCHEDULING_MAINTENANCE_VERSION,
@@ -219,14 +224,21 @@ async function lockPlanningPrerequisites(
   await lockActivePlanningUsers(tx, actorIds);
 }
 
-/** Public planning writes follow period → username namespace → active planning Users → room → session-planning,
- * matching canonical lock order before any planned-room-schedule / session-planning advisory lock
- * (eliminating AB-BA deadlocks with User row locks). */
+/** Public planning writes follow period → username namespace → active planning Users →
+ * optional policy fences (sorted asc) → room → session-planning, matching canonical lock
+ * order before any planned-room-schedule / session-planning advisory lock
+ * (eliminating AB-BA deadlocks with User row locks and policy publication). */
 export async function lockPlanningEntry(
   tx: TransactionDb,
   actorIds: readonly string[] = [],
+  options?: { policies?: readonly PolicySlug[] },
 ) {
   await lockPlanningPrerequisites(tx, actorIds);
+  if (options?.policies?.length) {
+    for (const slug of [...new Set(options.policies)].sort()) {
+      await lockPolicy(tx, slug);
+    }
+  }
   await lockSessionPlanning(tx);
 }
 
@@ -266,7 +278,11 @@ async function requireTutor(
   await requirePolicy(tx, actor.id, "tutor-policy");
 }
 
-async function studentOwner(tx: TransactionDb, tuteeId: string) {
+async function studentOwner(
+  tx: TransactionDb,
+  tuteeId: string,
+  options?: { checkPolicy?: boolean },
+) {
   tuteeId = await executionParticipantId(tx, "TUTEE", tuteeId);
   const ownership = await tx.studentProfileOwnership.findUnique({
     where: { tuteeId },
@@ -291,12 +307,10 @@ async function studentOwner(tx: TransactionDb, tuteeId: string) {
       "A participant needs an active linked account and mailbox before formal scheduling.",
     );
   await requireParticipantSourceParticipation(tx, "TUTEE", tuteeId);
-  if (
-    account.tutorId &&
-    !(await findAccountPolicy(tx, account.id, "tutee-policy"))
-  )
-    fail("Accept the tutee policy before participating.", "FORBIDDEN");
   await requireSchoolParticipation(tx, account.id);
+  if (options?.checkPolicy !== false) {
+    await requirePolicy(tx, account.id, "tutee-policy");
+  }
   return account;
 }
 
@@ -715,6 +729,7 @@ async function recipients(
   plan: RecipientPlan,
   participantIds: string[],
   strict = true,
+  options?: { checkPolicy?: boolean },
 ) {
   const executorId = plan.id ? await executionPlanTutorId(tx, plan.id, plan.tutorId) : await executionParticipantId(tx, "TUTOR", plan.tutorId);
   const tutor = executorId === plan.tutorId ? plan.tutor.user : (await tx.tutor.findUnique({ where: { id: executorId }, include: { user: true } }))?.user;
@@ -741,7 +756,7 @@ async function recipients(
     return result;
   }
   for (const tuteeId of participantIds) {
-    const user = await studentOwner(tx, tuteeId);
+    const user = await studentOwner(tx, tuteeId, options);
     result.push({
       actorKey: `tutee:${tuteeId}`,
       user,
@@ -1379,7 +1394,11 @@ async function affirmativePauseParticipants(tx: TransactionDb, plan: Plan, cohor
     for (const tuteeId of ids(request.participantIds)) {
       if (!plan.participants.some((person) => person.tuteeId === tuteeId && person.cohortId === cohort.id)) continue;
       try {
-        const audience = await recipients(tx, request.plan, [tuteeId]);
+        // Already-agreed pause exceptions keep their historical agreement even if a
+        // later tutee-policy revision is published before the lesson runs.
+        const audience = await recipients(tx, request.plan, [tuteeId], true, {
+          checkPolicy: false,
+        });
         if (audience.length >= 2 && audience.every((actor) => offer.responses.some((response) =>
           response.actorKey === actor.actorKey &&
           (owners.get(response.id) ?? response.actorUserId) === actor.user.id &&
@@ -2072,6 +2091,7 @@ export async function refreshTutorSessionPlanning(
     fail("An active tutor account is required.", "FORBIDDEN");
   return inSchedulingMaintenanceTransaction(db, async (tx) => {
     await lockPlanningPrerequisites(tx, [actor.id]);
+    await lockPolicy(tx, "tutor-policy");
     await requireTutor(tx, actor, actor.tutorId!);
     const publication = await runSessionPlanningWindow(tx, now, true);
     return {
@@ -2592,7 +2612,13 @@ async function finishAgreement(
   if (pausedTarget) {
     for (const response of offer.responses)
       if (!(await affirmativeResponseProvenance(tx, request, offer, response))) return;
-    const audience = await recipients(tx, request.plan, ids(request.participantIds));
+    const audience = await recipients(
+      tx,
+      request.plan,
+      ids(request.participantIds),
+      true,
+      { checkPolicy: !automatic },
+    );
     const owners = await executionResponseOwnerIds(tx, offer.responses.map((row) => row.id));
     if (!audience.every((actor) => offer.responses.some((response) => response.actorKey === actor.actorKey &&
       (owners.get(response.id) ?? response.actorUserId) === actor.user.id))) {
@@ -2942,7 +2968,11 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
   }
   let audience: Awaited<ReturnType<typeof recipients>>;
   try {
-    audience = await recipients(tx, request.plan, ids(request.participantIds));
+    // Background sweeps must not mark pending requests STALE solely because a new
+    // policy revision was published; interactive responses still enforce current consent.
+    audience = await recipients(tx, request.plan, ids(request.participantIds), true, {
+      checkPolicy: false,
+    });
   } catch {
     await closeRequest(tx, request, "STALE", "stale", now);
     return;
@@ -3375,7 +3405,7 @@ export async function suggestSessionTime(
   input: PlanningTime & Versioned & { cohortId: string },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id]);
+    await lockPlanningEntry(tx, [actor.id], { policies: ["tutee-policy"] });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["suggest", input], async () => {
       const cohort = await loadCohort(tx, input.cohortId);
@@ -3464,7 +3494,9 @@ export async function proposeSessionCancellation(
   },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id]);
+    await lockPlanningEntry(tx, [actor.id], {
+      policies: ["tutee-policy", "tutor-policy"],
+    });
     await actorAccount(tx, actor);
     return receipt(
       tx,
@@ -3547,7 +3579,9 @@ export async function proposeSession(
   input: Proposed,
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id]);
+    await lockPlanningEntry(tx, [actor.id], {
+      policies: ["tutee-policy", "tutor-policy"],
+    });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["propose", input], async () => {
       const now = new Date(),
@@ -3788,7 +3822,9 @@ export async function respondSession(
   },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id]);
+    await lockPlanningEntry(tx, [actor.id], {
+      policies: ["tutee-policy", "tutor-policy"],
+    });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["respond", input], async () => {
       const now = new Date();
@@ -3924,7 +3960,9 @@ export async function requestSeparateSession(
   input: Versioned & { requestId: string },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id]);
+    await lockPlanningEntry(tx, [actor.id], {
+      policies: ["tutee-policy", "tutor-policy"],
+    });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["split", input], async () => {
       let request = await reloadRequest(tx, input.requestId);
@@ -3965,7 +4003,9 @@ export async function formalizeSeparateSessions(
   },
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id]);
+    await lockPlanningEntry(tx, [actor.id], {
+      policies: ["tutee-policy", "tutor-policy"],
+    });
     await actorAccount(tx, actor);
     return receipt(
       tx,
@@ -5099,10 +5139,14 @@ export async function sessionAttendanceContext(
   expectedVersion?: number,
   now = new Date(),
   lock = true,
+  prelocked = false,
 ) {
-  if (lock) await lockSessionPlanning(tx);
+  if (lock && !prelocked) {
+    await lockPolicy(tx, "tutor-policy");
+    await lockSessionPlanning(tx);
+  }
   const cohort = await loadCohort(tx, cohortId);
-  await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id);
+  await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id, !lock);
   if (
     cohort.status !== "SCHEDULED" ||
     cohort.refreshSuppressed ||
@@ -6222,7 +6266,7 @@ export async function applyNewSessionSchedule(
   now = new Date(),
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id]);
+    await lockPlanningEntry(tx, [actor.id], { policies: ["tutor-policy"] });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["applyNewSchedule", input], async () => {
       const cohort = await loadCohort(tx, input.cohortId);
