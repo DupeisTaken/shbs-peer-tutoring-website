@@ -2037,6 +2037,7 @@ export async function studentRequestRows(
       const reviewPairingById = new Map(reviewPairings.map((p) => [p.id, p]));
       const currentPairingById = new Map(currentPairings.map((p) => [p.id, p]));
 
+      const serverNow = new Date();
       return rows.map((row) => {
         const input = surveyInput.parse(currentStudentSignupPayload(row));
         const profile = row.tuteeId ? profileById.get(row.tuteeId) : undefined;
@@ -2047,6 +2048,7 @@ export async function studentRequestRows(
         const slotIdSet = profile ? null : new Set(input.slotIds);
         return {
           id: row.id,
+          serverNow,
           ...requestInvalidity(row, includeStaffReview),
           invalidityVersion: row.invalidityVersion,
           canAppeal:

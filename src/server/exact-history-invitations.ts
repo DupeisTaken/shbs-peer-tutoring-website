@@ -178,9 +178,15 @@ export async function exactHistoryInvitationStatus(
       tx.historicalRecordInvitationAttempt.findFirst({ where: { scopeKey: key }, orderBy: { sequence: "desc" } }),
     ]);
     if (!invitation && !attempt) return null;
+    const now = new Date();
+    const activeInvitation =
+      invitation && !invitation.claimedAt && invitation.expiresAt > now
+        ? { email: invitation.email, expiresAt: invitation.expiresAt }
+        : null;
     return {
+      serverNow: now,
       revision: digest(JSON.stringify([await predecessorFingerprint(tx, invitation), attempt && [attempt.id, attempt.sequence, attempt.status]])),
-      invitation: invitation && !invitation.claimedAt ? { email: invitation.email, expiresAt: invitation.expiresAt } : null,
+      invitation: activeInvitation,
       attempt: attempt ? { ...historyInvitationReceipt(attempt), email: attempt.email } : null,
     };
   });

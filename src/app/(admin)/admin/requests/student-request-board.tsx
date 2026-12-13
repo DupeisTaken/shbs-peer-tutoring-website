@@ -19,6 +19,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -38,7 +39,14 @@ import {
   signupRequestGroup,
   type RequestTab,
 } from "~/lib/signup-request-groups";
-import { SUBJECT_DROP_COOLDOWN_DAYS } from "~/lib/subject-drop";
+import {
+  SUBJECT_DROP_COOLDOWN_DAYS,
+  canReopenSubjectDrop,
+} from "~/lib/subject-drop";
+import {
+  parseServerNowMs,
+  useServerBoundaryClock,
+} from "~/app/_components/use-server-clock";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
 import { formatWeekday, minToHm } from "~/lib/time";
@@ -857,7 +865,27 @@ function RequestCard({
   const [editorOpen, setEditorOpen] = useState(false);
   const detailsId = useId();
   const choicesId = useId();
-  const droppedSubjects = row.droppedSubjects ?? [];
+  const droppedSubjects = useMemo(
+    () => row.droppedSubjects ?? [],
+    [row.droppedSubjects],
+  );
+  const dropBoundaries = useMemo(
+    () =>
+      droppedSubjects.flatMap((drop) => {
+        if (!drop.reopenEligibleAt) return [];
+        const ms = new Date(drop.reopenEligibleAt).getTime();
+        return Number.isFinite(ms) ? [ms] : [];
+      }),
+    [droppedSubjects],
+  );
+  const clockNowMs = useServerBoundaryClock(
+    parseServerNowMs(row.serverNow),
+    dropBoundaries,
+  );
+  const effectiveNow = useMemo(
+    () => (clockNowMs === undefined ? undefined : new Date(clockNowMs)),
+    [clockNowMs],
+  );
   const activeSubjects = row.subjects.filter(
     (subject) =>
       !droppedSubjects.some(
@@ -1088,31 +1116,51 @@ function RequestCard({
                   onAttention={revealDetails}
                 />
               ) : entry.kind === "dropped" ? (
-                <div
-                  key={`dropped:${entry.subject.id}`}
-                  role="group"
-                  aria-label={entry.subject.name}
-                  className="grid min-w-0 items-center gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
-                >
-                  <span className="max-w-full min-w-0 text-sm font-medium wrap-anywhere whitespace-normal">
-                    {entry.subject.name}
-                  </span>
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="badge-slate">
-                      {t("subjectDroppedBadge")}
-                    </span>
-                    {entry.drop.reopenEligibleAt && (
-                      <span className="muted text-xs">
-                        {t("subjectDropLockedUntil", {
-                          date: format.dateTime(
-                            new Date(entry.drop.reopenEligibleAt),
-                            { dateStyle: "medium", timeStyle: "short" },
-                          ),
-                        })}
+                (() => {
+                  const cooldownEnded = canReopenSubjectDrop(
+                    {
+                      kind: "SUBJECT_DROP",
+                      state: "APPROVED",
+                      subjectId: entry.drop.subjectId,
+                      reopenEligibleAt: entry.drop.reopenEligibleAt,
+                      reopenedAt: null,
+                    },
+                    effectiveNow,
+                  );
+                  return (
+                    <div
+                      key={`dropped:${entry.subject.id}`}
+                      role="group"
+                      aria-label={entry.subject.name}
+                      className="grid min-w-0 items-center gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
+                    >
+                      <span className="max-w-full min-w-0 text-sm font-medium wrap-anywhere whitespace-normal">
+                        {entry.subject.name}
                       </span>
-                    )}
-                  </div>
-                </div>
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        <span className="badge-slate">
+                          {t("subjectDroppedBadge")}
+                        </span>
+                        {cooldownEnded ? (
+                          <span className="muted text-xs">
+                            {t("subjectDropCooldownEnded")}
+                          </span>
+                        ) : (
+                          entry.drop.reopenEligibleAt && (
+                            <span className="muted text-xs">
+                              {t("subjectDropLockedUntil", {
+                                date: format.dateTime(
+                                  new Date(entry.drop.reopenEligibleAt),
+                                  { dateStyle: "medium", timeStyle: "short" },
+                                ),
+                              })}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()
               ) : (
                 <AssignedSubject
                   key={`pairing:${entry.pairing.id}`}

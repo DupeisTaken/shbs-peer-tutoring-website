@@ -231,6 +231,7 @@ beforeEach(() => {
 
 it("shows invitation delivery metadata and cancels the exact displayed grant without losing the identity draft", () => {
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: {
       email: "alumni@example.test",
       expiresAt: new Date("2026-10-09T00:00:00Z"),
@@ -802,6 +803,7 @@ it.each(["en", "zh"] as const)(
       expect(mock.invite).toHaveBeenCalledOnce();
       const attempt = invitationAttempt(status);
       mock.invitation = {
+        serverNow: new Date("2026-10-01T00:00:00Z"),
         invitation:
           status === "PUBLISHED"
             ? { email: attempt.email, expiresAt: attempt.expiresAt! }
@@ -874,6 +876,7 @@ it.each(["en", "zh"] as const)(
     fireEvent.submit(form);
     expect(mock.invite).toHaveBeenCalledOnce();
     mock.invitation = {
+      serverNow: new Date("2026-10-01T00:00:00Z"),
       invitation: { email: attempt.email, expiresAt: attempt.expiresAt! },
       attempt,
       revision: "revision-new",
@@ -898,6 +901,7 @@ it.each(["en", "zh"] as const)(
   async (locale) => {
     const messages = locale === "zh" ? zh : en;
     mock.invitation = {
+      serverNow: new Date("2026-10-01T00:00:00Z"),
       invitation: null,
       attempt: invitationAttempt("UNCERTAIN"),
       revision: "pending-revision",
@@ -921,6 +925,7 @@ it.each(["en", "zh"] as const)(
       revision: "pending-revision",
     });
     mock.invitation = {
+      serverNow: new Date("2026-10-01T00:00:00Z"),
       invitation: null,
       attempt: invitationAttempt("SUPERSEDED"),
       revision: "cancelled-revision",
@@ -939,6 +944,7 @@ it.each(["en", "zh"] as const)(
 
 it("requires explicit read recovery after a stale cancellation, preserving its draft and not adopting a fresh revision", async () => {
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: null,
     attempt: invitationAttempt("UNCERTAIN"),
     revision: "old-revision",
@@ -953,6 +959,7 @@ it("requires explicit read recovery after a stale cancellation, preserving its d
     mock.cancelSettled!();
   });
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: null,
     attempt: invitationAttempt("UNCERTAIN"),
     revision: "new-revision",
@@ -997,6 +1004,7 @@ it.each(["en", "zh"] as const)(
     fireEvent.submit(form);
     expect(mock.invite).not.toHaveBeenCalled();
     mock.invitation = {
+      serverNow: new Date("2026-10-01T00:00:00Z"),
       invitation: null,
       attempt: invitationAttempt("UNCERTAIN", "private@example.test"),
       revision: "r",
@@ -1075,6 +1083,7 @@ it("blocks resending an unknown mutation outcome even after editing the recipien
 
 it("does not present a historical published receipt as an active grant or block a new deliberate send", () => {
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: null,
     attempt: invitationAttempt("PUBLISHED"),
     revision: "historical",
@@ -1124,6 +1133,7 @@ it("keeps the initiating dialog busy through SMTP and releases dismissal after a
 
 it("retains an existing live invitation while a replacement fails, and makes full cancellation scope explicit", () => {
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: {
       email: "old@example.test",
       expiresAt: new Date("2026-10-26T00:00:00Z"),
@@ -1251,6 +1261,7 @@ it.each([
 
 it("uses an explicit successful status read to recover permission without losing the private draft", async () => {
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: null,
     attempt: invitationAttempt("UNCERTAIN", "private@example.test"),
     revision: "r",
@@ -1285,6 +1296,7 @@ it("uses a newer background attempt instead of a previous local publication rece
   fireEvent.submit(form);
   const published = invitationAttempt("PUBLISHED");
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: { email: published.email, expiresAt: published.expiresAt! },
     attempt: published,
     revision: "published",
@@ -1294,6 +1306,7 @@ it("uses a newer background attempt instead of a previous local publication rece
     mock.inviteSettled!();
   });
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: { email: published.email, expiresAt: published.expiresAt! },
     attempt: {
       ...invitationAttempt("UNCERTAIN", "replacement@example.test"),
@@ -1326,6 +1339,7 @@ it("uses a newer background attempt instead of a previous local publication rece
 
 it("preserves a resolved non-Error refetch denial code when concealing cached receipt evidence", async () => {
   mock.invitation = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: null,
     attempt: invitationAttempt("UNCERTAIN", "private@example.test"),
     revision: "private-revision",
@@ -1346,4 +1360,78 @@ it("preserves a resolved non-Error refetch denial code when concealing cached re
   expect(screen.queryByText(/private@example.test/)).toBeNull();
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.getByText(en.tuteeHistory.invitationDenied)).toBeTruthy();
+});
+
+it("hides expired historical invitations and unblocks resends to the same email when server-anchored expiry elapses (#1006)", async () => {
+  vi.useFakeTimers();
+  let monotonic = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const serverNow = new Date("2026-10-01T08:00:00.000Z");
+  // Skew browser clock 30 days ahead of serverNow.
+  vi.setSystemTime(new Date("2026-11-01T08:00:00.000Z"));
+  const expiresAt = new Date(serverNow.getTime() + 5_000);
+  mock.invitation = {
+    serverNow,
+    invitation: {
+      email: "alumni@example.test",
+      expiresAt,
+    },
+    attempt: {
+      attemptId: "att-1",
+      status: "PUBLISHED",
+      expiresAt,
+      email: "alumni@example.test",
+    },
+    revision: "e".repeat(64),
+  };
+
+  const view = mount();
+  fireEvent.change(screen.getByLabelText(en.tuteeHistory.evidence), {
+    target: { value: "Verified alumnus identity evidence" },
+  });
+  fireEvent.change(screen.getByLabelText(en.tuteeHistory.email), {
+    target: { value: "alumni@example.test" },
+  });
+
+  // Simulate having just published to alumni@example.test in this session -> alreadyPublished blocks duplicate send while active.
+  await act(async () => {
+    await mock.inviteSuccess!(
+      { attemptId: "att-1", status: "PUBLISHED", expiresAt },
+      { email: "alumni@example.test" },
+    );
+    mock.inviteSettled!();
+  });
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <TuteeHistoryLinkForm
+        row={row}
+        canCorrectOwnership={false}
+        onLinked={() => undefined}
+      />
+    </NextIntlClientProvider>,
+  );
+  const sendBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.tuteeHistory.sendInvitation,
+  });
+  expect(sendBtn.disabled).toBe(true);
+  expect(screen.getByText(/Invited email: alumni@example.test/)).toBeTruthy();
+  expect(screen.getByText(/Expires:/)).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: en.tuteeHistory.cancelInvitation }),
+  ).toBeTruthy();
+
+  // Advance monotonic clock past the 5 s server-anchored boundary -> active invitation hides, cancel hides, and resend unblocks!
+  monotonic += 5_000;
+  act(() => {
+    vi.advanceTimersByTime(5_000);
+  });
+  expect(screen.queryByText(/Invited email:/)).toBeNull();
+  expect(screen.queryByText(/Expires:/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: en.tuteeHistory.cancelInvitation }),
+  ).toBeNull();
+  expect(sendBtn.disabled).toBe(false);
+
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });

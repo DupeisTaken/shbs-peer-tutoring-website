@@ -10,6 +10,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { participantNameLabel } from "~/app/_components/participant-name";
 import { pruneAcceptedCalendarVersions } from "~/app/_components/school-calendar";
+import { parseServerNowMs } from "~/app/_components/use-server-clock";
 import {
   createSessionAccessAuthority,
   reconcileSessionAccessDenied,
@@ -3378,5 +3379,33 @@ describe("11. Realtime auth-revoke filtering & school calendar accepted-version 
       ),
       { numRuns: PROP_RUNS.standard },
     );
+  });
+
+  it("parseServerNowMs round-trips finite Date, ISO string, and epoch ms values identically and rejects non-finite inputs (#1006)", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: -8_640_000_000_000_000, max: 8_640_000_000_000_000 }),
+        (ms) => {
+          const date = new Date(ms);
+          expect(parseServerNowMs(ms)).toBe(ms);
+          expect(parseServerNowMs(date)).toBe(ms);
+          expect(parseServerNowMs(date.toISOString())).toBe(ms);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    for (const invalid of [
+      undefined,
+      null,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      "",
+      "not-a-timestamp",
+      new Date(Number.NaN),
+    ]) {
+      expect(parseServerNowMs(invalid)).toBeUndefined();
+    }
   });
 });

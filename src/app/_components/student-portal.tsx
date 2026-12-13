@@ -3,7 +3,7 @@ import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
 import { localizeAccountError } from "~/lib/account-error-message";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formText } from "~/lib/form-values";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -24,6 +24,10 @@ import { ParticipantName } from "./participant-name";
 import { ProgramCalendarNotice } from "./program-calendar";
 import { SchoolCalendarNotice } from "./school-calendar-notice";
 import { SessionAgenda } from "./session-agenda";
+import {
+  parseServerNowMs,
+  useServerBoundaryClockState,
+} from "./use-server-clock";
 
 /** Pending and valid cards may be appealed once while their school-day window is open. */
 export function canSubmitCardAppeal({
@@ -131,6 +135,27 @@ export function StudentPortal({
       submittingAppeal.current = false;
     },
   });
+  const serverNowMs = parseServerNowMs(data.data?.serverNow);
+  const cardBoundaries = useMemo(
+    () =>
+      (data.data?.cards ?? []).flatMap((card) => {
+        if (card.reviewStatus === "INVALID" || card.hasExistingAppeal)
+          return [];
+        const ms = new Date(card.deadline).getTime();
+        // Appeal deadline is inclusive (`deadline >= now`), so eligibility flips at deadline + 1 ms.
+        return Number.isFinite(ms) ? [ms + 1] : [];
+      }),
+    [data.data?.cards],
+  );
+  const {
+    nowMs: clockNowMs,
+    readNowMs: readClockNowMs,
+    syncNow: syncClockNow,
+  } = useServerBoundaryClockState(serverNowMs, cardBoundaries);
+  const effectiveNow = useMemo(
+    () => (clockNowMs === undefined ? undefined : new Date(clockNowMs)),
+    [clockNowMs],
+  );
   const retry = () => {
     void data.refetch();
   };
@@ -176,7 +201,7 @@ export function StudentPortal({
     !readBlocked &&
     selectedCard &&
     !acceptedAppeals.has(selectedCard.id) &&
-    canSubmitCardAppeal(selectedCard);
+    canSubmitCardAppeal({ ...selectedCard, now: effectiveNow });
   const closeAppeal = () => {
     if (!appeal.isPending && !submittingAppeal.current) {
       appeal.reset?.();
@@ -220,6 +245,21 @@ export function StudentPortal({
         >
           {/* A read failure leaves the appeal draft mounted and makes Retry reachable in the dialog. */}
           {feedback}
+          {!appealAllowed &&
+            !readBlocked &&
+            selectedCard &&
+            selectedCard.reviewStatus !== "INVALID" &&
+            !selectedCard.hasExistingAppeal &&
+            !acceptedAppeals.has(selectedCard.id) && (
+              <InlineNotice tone="warning" announcement="status">
+                {t("appealDeadlinePassed", {
+                  date: programFormat.dateTime(selectedCard.deadline, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  }),
+                })}
+              </InlineNotice>
+            )}
           <form
             id={appealFormId}
             ref={appealFormRef}
@@ -228,6 +268,18 @@ export function StudentPortal({
               event.preventDefault();
               if (!appealAllowed || appeal.isPending || submittingAppeal.current)
                 return;
+              const liveNowMs = readClockNowMs();
+              if (
+                liveNowMs !== undefined &&
+                selectedCard &&
+                !canSubmitCardAppeal({
+                  ...selectedCard,
+                  now: new Date(liveNowMs),
+                })
+              ) {
+                syncClockNow();
+                return;
+              }
               if (!appealBody.trim()) {
                 markAppealAttempted();
                 return;
@@ -356,65 +408,89 @@ export function StudentPortal({
           <section className="card space-y-4 p-6">
             <h2 className="section-title">{t("cards")}</h2>
             {!cards.length && <p className="muted">{t("empty")}</p>}
-            {cards.map((card) => (
-              <div
-                key={card.id}
-                className="rounded-lg border border-slate-200 p-4"
-              >
-                <p className="flex flex-wrap items-center gap-2 font-medium">
-                  <span
-                    className={
-                      card.color === "RED" ? "badge-red" : "badge-amber"
-                    }
-                  >
-                    {cardColor(card.color === "RED" ? "red" : "yellow")}
-                  </span>
-                  <span
-                    className={
-                      card.reviewStatus === "VALID"
-                        ? "badge-green"
-                        : card.reviewStatus === "INVALID"
-                          ? "badge-slate"
-                          : "badge-amber"
-                    }
-                  >
-                    {cardStatus(card.reviewStatus)}
-                  </span>
-                </p>
-                <p>{card.reason}</p>
-                <p className="muted text-xs">
-                  {t("deadline")}:{" "}
-                  {programFormat.dateTime(card.deadline, {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })}
-                </p>
-                {card.reviewStatus !== "INVALID" && (
-                  <button
-                    className="btn-secondary mt-3"
-                    disabled={
-                      readBlocked ||
-                      appeal.isPending ||
-                      acceptedAppeals.has(card.id) ||
-                      !canSubmitCardAppeal({
-                        reviewStatus: card.reviewStatus,
-                        hasExistingAppeal: card.hasExistingAppeal,
-                        deadline: card.deadline,
-                      })
-                    }
-                    onClick={() => {
-                      if (readBlocked) return;
-                      appeal.reset();
-                      resetAppealValidation();
-                      setAppealBody("");
-                      setAppealingCard(card.id);
-                    }}
-                  >
-                    {t("appeal")}
-                  </button>
-                )}
-              </div>
-            ))}
+            {cards.map((card) => {
+              const alreadyAppealed =
+                card.hasExistingAppeal || acceptedAppeals.has(card.id);
+              const canAppeal =
+                !alreadyAppealed &&
+                canSubmitCardAppeal({
+                  reviewStatus: card.reviewStatus,
+                  hasExistingAppeal: card.hasExistingAppeal,
+                  deadline: card.deadline,
+                  now: effectiveNow,
+                });
+              const formattedDeadline = programFormat.dateTime(card.deadline, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              });
+              return (
+                <div
+                  key={card.id}
+                  className="rounded-lg border border-slate-200 p-4"
+                >
+                  <p className="flex flex-wrap items-center gap-2 font-medium">
+                    <span
+                      className={
+                        card.color === "RED" ? "badge-red" : "badge-amber"
+                      }
+                    >
+                      {cardColor(card.color === "RED" ? "red" : "yellow")}
+                    </span>
+                    <span
+                      className={
+                        card.reviewStatus === "VALID"
+                          ? "badge-green"
+                          : card.reviewStatus === "INVALID"
+                            ? "badge-slate"
+                            : "badge-amber"
+                      }
+                    >
+                      {cardStatus(card.reviewStatus)}
+                    </span>
+                  </p>
+                  <p>{card.reason}</p>
+                  {card.reviewStatus !== "INVALID" && !alreadyAppealed && (
+                    <p className="muted text-xs">
+                      {canAppeal
+                        ? `${t("deadline")}: ${formattedDeadline}`
+                        : t("appealDeadlinePassed", {
+                            date: formattedDeadline,
+                          })}
+                    </p>
+                  )}
+                  {card.reviewStatus !== "INVALID" && (
+                    <button
+                      className="btn-secondary mt-3"
+                      disabled={
+                        readBlocked || appeal.isPending || !canAppeal
+                      }
+                      onClick={() => {
+                        if (readBlocked) return;
+                        const liveNowMs = readClockNowMs();
+                        if (
+                          liveNowMs !== undefined &&
+                          !canSubmitCardAppeal({
+                            reviewStatus: card.reviewStatus,
+                            hasExistingAppeal: card.hasExistingAppeal,
+                            deadline: card.deadline,
+                            now: new Date(liveNowMs),
+                          })
+                        ) {
+                          syncClockNow();
+                          return;
+                        }
+                        appeal.reset();
+                        resetAppealValidation();
+                        setAppealBody("");
+                        setAppealingCard(card.id);
+                      }}
+                    >
+                      {t("appeal")}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
             <Pager
               label={t("cards")}
               page={cardsPage}

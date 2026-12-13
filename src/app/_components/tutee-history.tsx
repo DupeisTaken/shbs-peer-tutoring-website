@@ -1,7 +1,7 @@
 "use client";
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { ProfileDialog } from "./profile-dialog";
@@ -15,6 +15,10 @@ import { Button } from "./ui/button";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useHistoryReadDenial } from "~/app/history/use-history-read-denial";
+import {
+  parseServerNowMs,
+  useServerBoundaryClock,
+} from "./use-server-clock";
 
 /** Only an authoritative permission response conceals cached private delivery evidence. */
 function historyAccessDenied(error: unknown): boolean {
@@ -304,6 +308,29 @@ export function TuteeHistoryLinkForm({
   );
   const accessDenied = permissionLost || historyAccessDenied(invitation.error);
   const status = accessDenied ? null : invitation.data;
+  const rawInvitation = status?.invitation ?? null;
+  const invitationExpiresAtMs = rawInvitation
+    ? new Date(rawInvitation.expiresAt).getTime()
+    : undefined;
+  const invitationBoundaries = useMemo(
+    () =>
+      invitationExpiresAtMs !== undefined &&
+      Number.isFinite(invitationExpiresAtMs)
+        ? [invitationExpiresAtMs]
+        : [],
+    [invitationExpiresAtMs],
+  );
+  const invitationClockNowMs = useServerBoundaryClock(
+    parseServerNowMs(status?.serverNow),
+    invitationBoundaries,
+  );
+  const activeInvitation =
+    rawInvitation &&
+    (invitationClockNowMs === undefined ||
+      invitationExpiresAtMs === undefined ||
+      invitationExpiresAtMs > invitationClockNowMs)
+      ? rawInvitation
+      : null;
   // Retain the mutation receipt while its synchronization is unresolved. Once
   // synchronized, a newer query may reveal another manager's pending replacement.
   const attempt = accessDenied
@@ -319,13 +346,13 @@ export function TuteeHistoryLinkForm({
     !refreshing &&
     !accessDenied;
   const uncertain = attempt?.status === "UNCERTAIN";
-  const canCancel = !!status && (!!status.invitation || uncertain);
+  const canCancel = !!status && (!!activeInvitation || uncertain);
   // Suppress a repeated send only while our accepted recipient still has a live
   // grant. A past published receipt alone is not current invitation authority.
   const alreadyPublished =
     completedEmail !== null &&
     completedEmail === email.trim().toLowerCase() &&
-    status?.invitation?.email.trim().toLowerCase() === completedEmail;
+    activeInvitation?.email.trim().toLowerCase() === completedEmail;
   // A resolved write is never replayed to recover a failed read. This read owns no
   // dialog busy registration, so settled writes leave the editor dismissible.
   const refreshInvitation = async () => {
@@ -763,14 +790,14 @@ export function TuteeHistoryLinkForm({
               {t("invitationCancelled")}
             </p>
           )}
-          {status?.invitation && (
+          {activeInvitation && (
             <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
               <p className="break-all">
-                {t("invitationRecipient", { email: status.invitation.email })}
+                {t("invitationRecipient", { email: activeInvitation.email })}
               </p>
               <p>
                 {t("invitationExpiry", {
-                  date: format.dateTime(status.invitation.expiresAt, {
+                  date: format.dateTime(activeInvitation.expiresAt, {
                     dateStyle: "medium",
                     timeStyle: "short",
                   }),

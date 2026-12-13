@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   invalidateActivitySummary: vi.fn(),
   invalidateWorkloads: vi.fn(),
   legacy: vi.fn(),
+  adminRequestsData: [] as unknown[],
   ready: true,
   accountId: "head",
 }));
@@ -108,9 +109,18 @@ vi.mock("~/trpc/react", () => ({
       resolveSignupAppeal: {
         useMutation: () => ({ mutateAsync: mocks.appeal }),
       },
+      resend: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false, isSuccess: false }),
+      },
+      assign: {
+        useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+      },
+      setRequestInvalidity: {
+        useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+      },
       adminRequests: {
         useQuery: () => ({
-          data: mocks.ready ? [] : undefined,
+          data: mocks.ready ? mocks.adminRequestsData : undefined,
           isLoading: !mocks.ready,
         }),
       },
@@ -132,6 +142,7 @@ beforeEach(() => {
   mocks.invalidateActivitySummary.mockResolvedValue(undefined);
   mocks.invalidateWorkloads.mockResolvedValue(undefined);
   mocks.ready = true;
+  mocks.adminRequestsData = [];
   mocks.accountId = "head";
   mocks.legacy.mockReturnValue({ data: [] });
   window.sessionStorage.clear();
@@ -562,6 +573,7 @@ it("honors an early Assigned click through delayed queue reads and restores only
   expect(screen.getByText("loading")).toBeTruthy();
   expect(sessionStorage.getItem(key)).toBe(JSON.stringify("assigned"));
   mocks.ready = true;
+  mocks.adminRequestsData = [];
   mocks.accountId = "head";
   mocks.legacy.mockReturnValue({ data: [] });
   view.rerender(page(true));
@@ -967,4 +979,77 @@ it("hides ReviewCard Approve/Deny triggers for read-only accounts, disables them
   fireEvent.click(screen.getByRole("button", { name: "retry" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(mocks.invalidateNavQueueCounts).toHaveBeenCalledTimes(3);
+});
+
+it("replaces Locked until with cooldown-ended copy on dropped subjects after server-anchored cooldown ends (#1006)", () => {
+  vi.useFakeTimers();
+  let monotonic = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const serverNow = new Date("2026-10-10T10:00:00.000Z");
+  // Skew browser clock 30 days ahead of serverNow.
+  vi.setSystemTime(new Date("2026-11-10T10:00:00.000Z"));
+  mocks.adminRequestsData = [
+    {
+      id: "survey-dropped",
+      serverNow,
+      isInvalid: false,
+      invalidityVersion: 0,
+      canAppeal: false,
+      appeal: null,
+      email: "tutee@example.test",
+      name: "Tutee Drop",
+      username: "tdrop",
+      contact: "WeChat: tdrop",
+      tuteeId: "tutee-1",
+      submittedAt: new Date("2026-09-01T10:00:00.000Z"),
+      priorityAt: null,
+      state: "OPEN",
+      confirmedAt: new Date("2026-09-01T10:05:00.000Z"),
+      editedAt: null,
+      currentVersion: 1,
+      firstAssignedAt: new Date("2026-09-02T10:00:00.000Z"),
+      verificationDueAt: null,
+      lastLinkSentAt: null,
+      subjects: [
+        { id: "subj-math", name: "Math" },
+        { id: "subj-econ", name: "Econ" },
+      ],
+      droppedSubjects: [
+        {
+          reviewId: "drop-active-cooldown",
+          subjectId: "subj-math",
+          subjectName: "Math",
+          droppedAt: new Date("2026-09-26T10:00:05.000Z"),
+          reopenEligibleAt: new Date(serverNow.getTime() + 5_000),
+        },
+      ],
+      slots: [],
+      pairings: [
+        {
+          id: "pair-econ",
+          subject: "Econ",
+          tutor: { englishName: "Bob Tutor", user: { username: "bob" } },
+        },
+      ],
+      reviews: [],
+    },
+  ];
+
+  render(<StudentRequestBoard />);
+  fireEvent.click(screen.getByRole("tab", { name: /^assigned / }));
+  fireEvent.click(screen.getByRole("button", { name: "expand" }));
+  // While still inside cooldown per serverNow, show locked copy (not cooldown-ended).
+  expect(screen.getByText("subjectDropLockedUntil")).toBeTruthy();
+  expect(screen.queryByText("subjectDropCooldownEnded")).toBeNull();
+
+  // Advance monotonic clock past the 5 s server-anchored boundary -> flips to cooldown-ended.
+  monotonic += 5_000;
+  act(() => {
+    vi.advanceTimersByTime(5_000);
+  });
+  expect(screen.getByText("subjectDropCooldownEnded")).toBeTruthy();
+  expect(screen.queryByText("subjectDropLockedUntil")).toBeNull();
+
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });

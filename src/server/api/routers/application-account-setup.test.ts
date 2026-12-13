@@ -113,6 +113,7 @@ it.each<Session["role"]>(["HEAD", "ADMIN", "COORDINATOR"])(
     const { read, mock } = fixture(role);
     expect(await read()).toEqual({
       state: "active",
+      serverNow: expect.any(Date) as Date,
       tutorId: "exact-tutor",
       account: null,
       invitation: { id: "application-code", code: "ABCDE", expiresAt: future },
@@ -189,6 +190,7 @@ it.each([
   Object.assign(application, patch);
   expect(await read()).toEqual({
     state: "notEligible",
+    serverNow: expect.any(Date) as Date,
     tutorId: null,
     account: null,
     invitation: null,
@@ -204,6 +206,7 @@ it("confirms only a verified exact current tutor/account link and returns no cod
   });
   expect(await read()).toEqual({
     state: "linked",
+    serverNow: expect.any(Date) as Date,
     tutorId: "exact-tutor",
     account: { name: "Exact account", username: "exact-account" },
     invitation: null,
@@ -266,6 +269,7 @@ describe("legacy and invalid invitation provenance", () => {
       mock.registrationCode.findMany.mockResolvedValue([code(patch)]);
       expect(await read()).toEqual({
         state: "conflict",
+        serverNow: expect.any(Date) as Date,
         tutorId: null,
         account: null,
         invitation: null,
@@ -322,6 +326,7 @@ describe("legacy and invalid invitation provenance", () => {
     ]);
     expect(await read()).toEqual({
       state: "conflict",
+      serverNow: expect.any(Date) as Date,
       tutorId: null,
       account: null,
       invitation: null,

@@ -963,3 +963,28 @@ it("releases held state immediately on definite 4xx server rejection instead of 
     }).disabled,
   ).toBe(false);
 });
+
+it("hides the Join before deadline prompt when status is unavailable or scheduled while keeping it for paused (#1006)", () => {
+  data = { ...data, status: "unavailable" };
+  const view = mount();
+  expect(
+    screen.getByText(messages.legacyContinuation.status.unavailable),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Join before/i)).toBeNull();
+  expect(screen.queryByText(/remaining/i)).toBeNull();
+
+  data = { ...data, status: "scheduled" };
+  view.refresh();
+  expect(
+    screen.getByText(messages.legacyContinuation.status.scheduled),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Join before/i)).toBeNull();
+
+  data = { ...data, status: "paused" };
+  view.refresh();
+  expect(
+    screen.getByText(messages.legacyContinuation.status.paused),
+  ).toBeTruthy();
+  expect(screen.getByText(/Join before/i)).toBeTruthy();
+  expect(screen.queryByText(/remaining/i)).toBeNull();
+});

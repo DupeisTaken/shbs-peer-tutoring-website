@@ -157,4 +157,32 @@ describe("setup card image export", () => {
     expect(code.className).toContain("code-ink");
     expect(code.className).not.toContain("text-green-");
   });
+
+  it("anchors export expiry gating to serverNow + monotonic time instead of skewed browser Date.now() (#1006)", async () => {
+    vi.useFakeTimers();
+    let monotonic = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+    const serverNow = new Date("2026-10-01T08:00:00.000Z");
+    // Browser clock is 30 days ahead of serverNow.
+    vi.setSystemTime(new Date("2026-11-01T08:00:00.000Z"));
+    show("en", false, {
+      serverNow,
+      expiresAt: new Date(serverNow.getTime() + 5_000),
+    });
+
+    // Server-anchored code is still valid -> export succeeds despite skewed browser clock.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Export Image" }));
+    });
+    expect(downloadCardImage).toHaveBeenCalledTimes(1);
+
+    // Advance monotonic clock past expiry -> export is rejected with alert.
+    monotonic += 5_000;
+    fireEvent.click(screen.getByRole("button", { name: "Export Image" }));
+    expect(downloadCardImage).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert")).toBeDefined();
+
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 });

@@ -15,9 +15,11 @@ vi.mock("./person-identity", async (importOriginal) => ({
 
 import {
   exactHistoryInvitationReceipt,
+  exactHistoryInvitationStatus,
   inspectExactHistoryClaim,
   previewExactHistoryInvitation,
 } from "./exact-history-invitations";
+import { historyInvitationStatus } from "./history-account-setup";
 
 const digest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -320,5 +322,100 @@ describe("exact-history-invitations RepeatableRead isolation and read-only claim
       status: "SUPERSEDED",
       expiresAt: null,
     });
+  });
+
+  it("excludes expired grants and returns serverNow from exactHistoryInvitationStatus and historyInvitationStatus (#1006)", async () => {
+    const past = new Date("2020-01-01T00:00:00.000Z");
+    const future = new Date("2099-01-01T00:00:00.000Z");
+    const { db, tx } = makeExactHistoryDb();
+    Object.assign(tx, {
+      accountInvitation: { findMany: vi.fn(async () => []) },
+      tuteeHistoryInvitation: { findUnique: vi.fn(async () => null) },
+      tuteeHistoryInvitationAttempt: { findFirst: vi.fn(async () => null) },
+    });
+    Object.assign(tx.historicalRecordInvitationAttempt, {
+      findFirst: vi.fn(async () => null),
+    });
+
+    // 1. exactHistoryInvitationStatus: expired grant -> invitation: null + serverNow
+    tx.historicalRecordInvitation.findUnique.mockResolvedValueOnce({
+      tokenHash: "a".repeat(64),
+      scopeKey: "scope-1",
+      sources: [{ kind: "TUTEE", id: "tutee-1" }],
+      scopeFingerprint: "f".repeat(64),
+      email: "expired@example.test",
+      recipientId: "user-1",
+      recipientSessionVersion: 2,
+      recipientFingerprint: "r".repeat(64),
+      setupUserId: null,
+      issuedById: "admin-1",
+      issuedBySessionVersion: 3,
+      expiresAt: past,
+      claimedAt: null,
+    });
+    const expiredExact = await exactHistoryInvitationStatus(
+      db,
+      "admin-1",
+      [{ kind: "TUTEE", id: "tutee-1" }],
+      { skipLock: true },
+    );
+    expect(expiredExact?.invitation).toBeNull();
+    expect(expiredExact?.serverNow).toBeInstanceOf(Date);
+
+    // 2. exactHistoryInvitationStatus: active grant -> returned with serverNow
+    tx.historicalRecordInvitation.findUnique.mockResolvedValueOnce({
+      tokenHash: "b".repeat(64),
+      scopeKey: "scope-1",
+      sources: [{ kind: "TUTEE", id: "tutee-1" }],
+      scopeFingerprint: "f".repeat(64),
+      email: "active@example.test",
+      recipientId: "user-1",
+      recipientSessionVersion: 2,
+      recipientFingerprint: "r".repeat(64),
+      setupUserId: null,
+      issuedById: "admin-1",
+      issuedBySessionVersion: 3,
+      expiresAt: future,
+      claimedAt: null,
+    });
+    const activeExact = await exactHistoryInvitationStatus(
+      db,
+      "admin-1",
+      [{ kind: "TUTEE", id: "tutee-1" }],
+      { skipLock: true },
+    );
+    expect(activeExact?.invitation).toEqual({
+      email: "active@example.test",
+      expiresAt: future,
+    });
+    expect(activeExact?.serverNow).toBeInstanceOf(Date);
+
+    // 3. historyInvitationStatus: expired grant -> invitation: null + serverNow
+    const legacyTx = tx as unknown as {
+      tuteeHistoryInvitation: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    legacyTx.tuteeHistoryInvitation.findUnique.mockResolvedValueOnce({
+      tuteeId: "tutee-1",
+      tokenHash: "c".repeat(64),
+      email: "expired@example.test",
+      expiresAt: past,
+    });
+    const expiredLegacy = await historyInvitationStatus(db, "tutee-1");
+    expect(expiredLegacy?.invitation).toBeNull();
+    expect(expiredLegacy?.serverNow).toBeInstanceOf(Date);
+
+    // 4. historyInvitationStatus: active grant -> returned with serverNow
+    legacyTx.tuteeHistoryInvitation.findUnique.mockResolvedValueOnce({
+      tuteeId: "tutee-1",
+      tokenHash: "d".repeat(64),
+      email: "active@example.test",
+      expiresAt: future,
+    });
+    const activeLegacy = await historyInvitationStatus(db, "tutee-1");
+    expect(activeLegacy?.invitation).toEqual({
+      email: "active@example.test",
+      expiresAt: future,
+    });
+    expect(activeLegacy?.serverNow).toBeInstanceOf(Date);
   });
 });

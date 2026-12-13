@@ -1,9 +1,13 @@
 "use client";
-import { useRef, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useBranding } from "~/app/_components/branding-provider";
 import { useReadOnly } from "~/app/_components/read-only";
 import { Button } from "~/app/_components/ui/button";
+import {
+  parseServerNowMs,
+  useServerBoundaryClockState,
+} from "~/app/_components/use-server-clock";
 import {
   registrationKindLabel,
   type RegistrationKind,
@@ -20,6 +24,9 @@ export function ShareCard({
   registerUrl,
   kind,
   inactive = false,
+  serverNow,
+  readNowMs: parentReadNowMs,
+  onExpired,
   actions,
 }: {
   code: string;
@@ -27,6 +34,11 @@ export function ShareCard({
   registerUrl: string;
   kind: RegistrationKind;
   inactive?: boolean;
+  serverNow?: Date | string | number | null;
+  /** Optional parent monotonic reader so lazily mounted cards share the query's anchor. */
+  readNowMs?: () => number | undefined;
+  /** Optional callback to flush parent expiry state when a click detects expiry pre-timer. */
+  onExpired?: () => void;
   actions?: ReactNode;
 }) {
   const programFormat = useFormatter();
@@ -37,11 +49,27 @@ export function ShareCard({
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(false);
   const readOnly = useReadOnly();
+  const expiresAtMs = new Date(expiresAt).getTime();
+  const emptyBoundaries = useMemo(() => [] as readonly number[], []);
+  const { readNowMs: fallbackReadNowMs, syncNow: fallbackSyncNow } =
+    useServerBoundaryClockState(
+      parentReadNowMs ? undefined : parseServerNowMs(serverNow),
+      emptyBoundaries,
+    );
 
   async function exportImage() {
     if (exportingRef.current || !cardRef.current || readOnly || inactive)
       return;
-    if (new Date(expiresAt).getTime() <= Date.now()) {
+    // Anchor expiry checks to server time + monotonic elapsed deltas when supplied
+    // so skewed browser clocks never reject valid server-active registration codes.
+    const liveNowMs = parentReadNowMs ? parentReadNowMs() : fallbackReadNowMs();
+    const expired =
+      liveNowMs !== undefined
+        ? expiresAtMs <= liveNowMs
+        : expiresAtMs <= Date.now();
+    if (expired) {
+      onExpired?.();
+      if (!parentReadNowMs) fallbackSyncNow();
       setExportError(true);
       return;
     }

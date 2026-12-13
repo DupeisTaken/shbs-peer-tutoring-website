@@ -349,10 +349,13 @@ export async function historyInvitationStatus(db: DomainDb, tuteeId: string) {
       }),
     ]);
     if (!invitation && !attempt) return null;
+    const now = new Date();
     return {
-      invitation: invitation
-        ? { email: invitation.email, expiresAt: invitation.expiresAt }
-        : null,
+      serverNow: now,
+      invitation:
+        invitation && invitation.expiresAt > now
+          ? { email: invitation.email, expiresAt: invitation.expiresAt }
+          : null,
       attempt: attempt
         ? { ...historyInvitationReceipt(attempt), email: attempt.email }
         : null,

@@ -51,8 +51,11 @@ vi.mock("~/lib/download-card-image", () => ({
   downloadCardImage: (element: HTMLElement) => fixture.export(element),
 }));
 
-const active = (): ApplicationAccountSetup => ({
+const active = (
+  serverNow = new Date("2026-10-01T08:00:00.000Z"),
+): ApplicationAccountSetup => ({
   state: "active",
+  serverNow,
   tutorId: "exact-tutor",
   account: null,
   invitation: {
@@ -162,7 +165,13 @@ it.each([
   "accountRestricted",
   "notEligible",
 ] as const)("explains %s without showing a shareable secret", (state) => {
-  fixture.data = { state, tutorId: null, account: null, invitation: null };
+  fixture.data = {
+    state,
+    serverNow: new Date("2026-10-01T08:00:00.000Z"),
+    tutorId: null,
+    account: null,
+    invitation: null,
+  };
   render(content());
   open();
   expect(screen.getByText(en.applicationAccountSetup[state])).toBeTruthy();
@@ -247,13 +256,19 @@ it("explains clipboard failure without changing or reissuing the code", async ()
 });
 
 it("removes the active code and sharing controls when it expires in an open popup", async () => {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-  const data = active();
-  data.invitation!.expiresAt = new Date(Date.now() + 100);
+  vi.useFakeTimers();
+  let monotonic = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const serverNow = new Date("2026-10-01T08:00:00.000Z");
+  // Skew browser wall clock 30 days ahead of serverNow; code must stay active until monotonic expiry.
+  vi.setSystemTime(new Date("2026-11-01T08:00:00.000Z"));
+  const data = active(serverNow);
+  data.invitation!.expiresAt = new Date(serverNow.getTime() + 100);
   fixture.data = data;
   render(content());
   open();
   expect(screen.getByText("ABCDE")).toBeTruthy();
+  monotonic += 102;
   await act(async () => {
     await vi.advanceTimersByTimeAsync(102);
   });
@@ -262,23 +277,55 @@ it("removes the active code and sharing controls when it expires in an open popu
   expect(
     screen.queryByRole("button", { name: en.admin.registrationCodes.copy }),
   ).toBeNull();
+  vi.restoreAllMocks();
 });
 
-it("refuses copying after expiry even before a throttled timer has run", () => {
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-  const start = Date.now();
-  const data = active();
-  data.invitation!.expiresAt = new Date(start + 100);
+it("refuses copying after server-anchored expiry even before a throttled timer has run", () => {
+  vi.useFakeTimers();
+  let monotonic = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const serverNow = new Date("2026-10-01T08:00:00.000Z");
+  const data = active(serverNow);
+  data.invitation!.expiresAt = new Date(serverNow.getTime() + 100);
   fixture.data = data;
   render(content());
   open();
-  vi.setSystemTime(start + 200);
+  monotonic += 200;
   fireEvent.click(
     screen.getByRole("button", { name: en.admin.registrationCodes.copy }),
   );
   expect(fixture.copy).not.toHaveBeenCalled();
   expect(screen.queryByText("ABCDE")).toBeNull();
   expect(screen.getByText(en.applicationAccountSetup.expired)).toBeTruthy();
+  vi.restoreAllMocks();
+});
+
+it("keeps a server-active code displayable, copyable, and exportable when browser Date.now() is skewed far ahead (#1006)", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(performance, "now").mockReturnValue(1_000);
+  const serverNow = new Date("2026-10-01T08:00:00.000Z");
+  vi.setSystemTime(new Date("2026-12-01T08:00:00.000Z"));
+  const data = active(serverNow);
+  data.invitation!.expiresAt = new Date("2026-10-08T08:00:00.000Z");
+  fixture.data = data;
+  render(content());
+  open();
+  expect(screen.getByText("ABCDE")).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: en.admin.registrationCodes.copy }),
+    );
+  });
+  expect(fixture.copy).toHaveBeenCalledWith("ABCDE");
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.admin.registrationCodes.exportImage,
+      }),
+    );
+  });
+  expect(fixture.export).toHaveBeenCalledTimes(1);
+  vi.restoreAllMocks();
 });
 
 it("renders the shared registration card and recovery actions in Chinese", () => {

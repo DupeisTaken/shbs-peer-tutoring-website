@@ -16,6 +16,7 @@ import Link from "next/link";
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -26,6 +27,10 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { ShareCard } from "./share-card";
+import {
+  parseServerNowMs,
+  useServerBoundaryClockState,
+} from "~/app/_components/use-server-clock";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
@@ -155,13 +160,77 @@ export default function RegistrationCodesPage() {
     label: string | null;
     email: string | null;
     expiresAt: Date;
+    serverNow?: Date | string | number | null;
     kind: RegistrationKind;
   } | null>(null);
+  const listServerNowMs = parseServerNowMs(codes.data?.[0]?.serverNow);
+  const listBoundaries = useMemo(
+    () =>
+      (codes.data ?? []).flatMap((c) => {
+        if (c.status !== "active" && c.status !== "unavailable") return [];
+        const ms = new Date(c.expiresAt).getTime();
+        return Number.isFinite(ms) ? [ms] : [];
+      }),
+    [codes.data],
+  );
+  const {
+    nowMs: listNowMs,
+    readNowMs: readListNowMs,
+    syncNow: syncListNow,
+  } = useServerBoundaryClockState(listServerNowMs, listBoundaries);
+  const issuedExpiresAtMs = issued
+    ? new Date(issued.expiresAt).getTime()
+    : undefined;
+  const issuedBoundaries = useMemo(
+    () =>
+      issuedExpiresAtMs !== undefined && Number.isFinite(issuedExpiresAtMs)
+        ? [issuedExpiresAtMs]
+        : [],
+    [issuedExpiresAtMs],
+  );
+  const {
+    nowMs: issuedNowMs,
+    readNowMs: readIssuedNowMs,
+    syncNow: syncIssuedNow,
+  } = useServerBoundaryClockState(
+    parseServerNowMs(issued?.serverNow),
+    issuedBoundaries,
+  );
+  const issuedExpired =
+    issued !== null &&
+    issuedNowMs !== undefined &&
+    issuedExpiresAtMs !== undefined &&
+    issuedExpiresAtMs <= issuedNowMs;
+  const effectiveCodeStatus = (
+    c: NonNullable<typeof codes.data>[number],
+  ): "active" | "used" | "expired" | "unavailable" => {
+    if (
+      c.status === "active" &&
+      listNowMs !== undefined &&
+      new Date(c.expiresAt).getTime() <= listNowMs
+    ) {
+      return "expired";
+    }
+    return c.status;
+  };
   const [copyResult, setCopyResult] = useState<{
     target: string;
     status: "copied" | "copyFailed";
   } | null>(null);
-  const copyCode = async (target: string, code: string) => {
+  const copyCode = async (
+    target: string,
+    code: string,
+    expiresAt?: Date,
+    scope: "list" | "issued" = "list",
+  ) => {
+    if (expiresAt) {
+      const liveNowMs = scope === "issued" ? readIssuedNowMs() : readListNowMs();
+      if (liveNowMs !== undefined && new Date(expiresAt).getTime() <= liveNowMs) {
+        if (scope === "issued") syncIssuedNow();
+        else syncListNow();
+        return;
+      }
+    }
     try {
       if (!navigator.clipboard?.writeText) {
         throw new Error("Clipboard unavailable");
@@ -196,7 +265,16 @@ export default function RegistrationCodesPage() {
         (row) => `#registration-code-${row.id}` === hash,
       );
       if (!code) return;
-      if (!matchesCodeFilter(code.status, filter)) {
+      if (
+        !matchesCodeFilter(
+          code.status === "active" &&
+            listNowMs !== undefined &&
+            new Date(code.expiresAt).getTime() <= listNowMs
+            ? "expired"
+            : code.status,
+          filter,
+        )
+      ) {
         reconcileFilter("all");
         return;
       }
@@ -214,7 +292,7 @@ export default function RegistrationCodesPage() {
       window.removeEventListener("hashchange", reveal);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [codes.data, denied, codesDenied, identityDenied, readBlocked, filter, reconcileFilter]);
+  }, [codes.data, denied, codesDenied, identityDenied, readBlocked, filter, reconcileFilter, listNowMs]);
   // Site origin (client-only) for the full /register URL shown to tutors.
   const origin = useSyncExternalStore(
     subscribeOrigin,
@@ -231,6 +309,7 @@ export default function RegistrationCodesPage() {
         label: label.trim() || email.trim() || null,
         email: email.trim() || null,
         expiresAt: data.expiresAt,
+        serverNow: data.serverNow,
       });
       setEmail("");
       setLabel("");
@@ -461,12 +540,25 @@ export default function RegistrationCodesPage() {
             code={issued.code}
             kind={issued.kind}
             expiresAt={issued.expiresAt}
+            serverNow={issued.serverNow}
+            readNowMs={readIssuedNowMs}
+            onExpired={() => {
+              syncIssuedNow();
+            }}
+            inactive={issuedExpired}
             registerUrl={registerUrl}
             actions={
               <>
                 <Button
                   size="compact"
-                  onClick={() => void copyCode("issued", issued.code)}
+                  onClick={() =>
+                    void copyCode(
+                      "issued",
+                      issued.code,
+                      issued.expiresAt,
+                      "issued",
+                    )
+                  }
                 >
                   {t("admin.registrationCodes.copy")}
                 </Button>
@@ -485,7 +577,23 @@ export default function RegistrationCodesPage() {
               </>
             }
           />
-          {copyResult?.target === "issued" && (
+          {issuedExpired && (
+            <div className="flex justify-end">
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={() => {
+                  setIssued(null);
+                  setCopyResult((prev) =>
+                    prev?.target === "issued" ? null : prev,
+                  );
+                }}
+              >
+                {t("common.dismiss")}
+              </Button>
+            </div>
+          )}
+          {!issuedExpired && copyResult?.target === "issued" && (
             <p
               role={copyResult.status === "copyFailed" ? "alert" : "status"}
               className={
@@ -516,9 +624,34 @@ export default function RegistrationCodesPage() {
 
       <div className="space-y-2">
         {(codes.data ?? [])
-          .filter((c) => matchesCodeFilter(c.status, filter))
+          .filter((c) => matchesCodeFilter(effectiveCodeStatus(c), filter))
           .map((c) => {
+          const status = effectiveCodeStatus(c);
           const open = expandedId === c.id;
+          const expiresAtExpired =
+            listNowMs !== undefined &&
+            new Date(c.expiresAt).getTime() <= listNowMs;
+          const dateSummary =
+            status === "active"
+              ? t("admin.registrationCodes.expiresOn", {
+                  date: programFormat.dateTime(new Date(c.expiresAt), {
+                    dateStyle: "medium",
+                  }),
+                })
+              : status === "expired" ||
+                  (status === "unavailable" && expiresAtExpired)
+                ? t("admin.registrationCodes.expiredOn", {
+                    date: programFormat.dateTime(new Date(c.expiresAt), {
+                      dateStyle: "medium",
+                    }),
+                  })
+                : status === "used" && c.usedAt
+                  ? t("admin.registrationCodes.usedOn", {
+                      date: programFormat.dateTime(new Date(c.usedAt), {
+                        dateStyle: "medium",
+                      }),
+                    })
+                  : null;
           const sourceBadge =
             c.source === "interview"
               ? t("admin.registrationCodes.source.interview")
@@ -558,8 +691,8 @@ export default function RegistrationCodesPage() {
                       <span className="min-w-0">
                         {c.label ?? c.tutorName ?? "—"}
                       </span>
-                      <span className={statusBadge(c.status)}>
-                        {t(`admin.registrationCodes.status.${c.status}`)}
+                      <span className={statusBadge(status)}>
+                        {t(`admin.registrationCodes.status.${status}`)}
                       </span>
                       <span className="badge-slate">
                         {t(
@@ -579,7 +712,7 @@ export default function RegistrationCodesPage() {
                         })}
                       </p>
                     )}
-                    {c.status === "unavailable" && c.statusReason && (
+                    {status === "unavailable" && c.statusReason && (
                       <p className="mt-1 text-xs text-amber-800">
                         {t(
                           `admin.registrationCodes.unavailableReason.${c.statusReason}`,
@@ -611,23 +744,19 @@ export default function RegistrationCodesPage() {
                       {t("admin.registrationCodes.viewApplication")}
                     </Link>
                   )}
-                  <p className="text-xs text-slate-500">
-                    {t("admin.registrationCodes.expiresOn", {
-                      date: programFormat.dateTime(new Date(c.expiresAt), {
-                        dateStyle: "medium",
-                      }),
-                    })}
-                  </p>
-                  {!readOnly && c.status === "active" && c.code && (
+                  {dateSummary && (
+                    <p className="text-xs text-slate-500">{dateSummary}</p>
+                  )}
+                  {!readOnly && status === "active" && c.code && (
                     <button
                       type="button"
                       className="btn-secondary btn-sm"
-                      onClick={() => void copyCode(c.id, c.code!)}
+                      onClick={() => void copyCode(c.id, c.code!, c.expiresAt)}
                     >
                       {t("admin.registrationCodes.copy")}
                     </button>
                   )}
-                  {!readOnly && c.status === "active" && (
+                  {!readOnly && status === "active" && (
                     <button
                       className="btn-danger btn-sm"
                       onClick={() =>
@@ -667,7 +796,7 @@ export default function RegistrationCodesPage() {
                   )}
                 </div>
               </div>
-              {copyResult?.target === c.id && (
+              {status === "active" && copyResult?.target === c.id && (
                 <p
                   role={copyResult.status === "copyFailed" ? "alert" : "status"}
                   className={
@@ -693,8 +822,13 @@ export default function RegistrationCodesPage() {
                       code={c.code}
                       kind={c.kind}
                       expiresAt={c.expiresAt}
+                      serverNow={c.serverNow}
+                      readNowMs={readListNowMs}
+                      onExpired={() => {
+                        syncListNow();
+                      }}
                       registerUrl={registerUrl}
-                      inactive={c.status !== "active"}
+                      inactive={status !== "active"}
                     />
                   ) : (
                     <p className="muted text-sm">
@@ -708,8 +842,9 @@ export default function RegistrationCodesPage() {
         {!codes.error &&
           codes.data &&
           codes.data.length > 0 &&
-          codes.data.filter((c) => matchesCodeFilter(c.status, filter))
-            .length === 0 && (
+          codes.data.filter((c) =>
+            matchesCodeFilter(effectiveCodeStatus(c), filter),
+          ).length === 0 && (
             <p className="muted py-4 text-center">
               {t("admin.registrationCodes.emptyFiltered")}
             </p>

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render as renderUI,
@@ -438,5 +439,114 @@ describe("StudentWorkspace single-subject drop & reopen UX", () => {
           .disabled,
       ).toBe(false),
     );
+  });
+
+  it("decouples abortPending from cooldown expiry copy and anchors cooldown gating to serverNow (#1006)", () => {
+    vi.useFakeTimers();
+    let monotonic = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+    const serverNow = new Date("2026-10-10T10:00:00.000Z");
+    // Skew browser wall clock 30 days ahead of serverNow.
+    vi.setSystemTime(new Date("2026-11-10T10:00:00.000Z"));
+
+    // 1. Cooldown has ended per serverNow, while whole-period withdrawal is pending:
+    // must show cooldown-ended withdrawal-blocked copy, NOT "Locked until <past date>".
+    const abortPendingPastCooldown = makeRequest({
+      serverNow,
+      pairings: [
+        {
+          id: "pair-econ",
+          subject: "Econ",
+          scheduleConfirmed: true,
+          dayOfWeek: 3,
+          startMin: 930,
+          endMin: 990,
+          tutor: { englishName: "Bob Tutor", user: { username: "bob" } },
+        },
+      ],
+      droppedSubjects: [
+        {
+          reviewId: "drop-1",
+          subjectId: "subj-math",
+          subjectName: "Math",
+          droppedAt: new Date("2026-09-20T10:00:00.000Z"),
+          reopenEligibleAt: new Date("2026-10-04T10:00:00.000Z"),
+        },
+      ],
+      reviews: [
+        {
+          id: "abort-1",
+          kind: "STUDENT_ABORT",
+          reason: "Leaving this quarter",
+          state: "PENDING",
+          createdAt: new Date("2026-10-09T10:00:00.000Z"),
+          resolvedAt: null,
+          pairingId: null,
+          subjectId: null,
+          subjectName: null,
+          reopenEligibleAt: null,
+          reopenedAt: null,
+          assignment: null,
+        },
+      ],
+    });
+    mocks.mine.mockReturnValue({
+      data: [abortPendingPastCooldown],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch: vi.fn().mockResolvedValue({ data: [abortPendingPastCooldown], error: null }),
+    });
+    render(<StudentWorkspace />);
+    expect(screen.getByText(en.workflow.subjectDropReopenBlockedByAbort)).toBeTruthy();
+    expect(screen.queryByText(/Locked until/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reopen Math" })).toBeNull();
+    cleanup();
+
+    // 2. Cooldown still active per serverNow (ends in 5 s), even though browser Date.now() is 30 days ahead.
+    const lockedPerServer = makeRequest({
+      serverNow,
+      pairings: [
+        {
+          id: "pair-econ",
+          subject: "Econ",
+          scheduleConfirmed: true,
+          dayOfWeek: 3,
+          startMin: 930,
+          endMin: 990,
+          tutor: { englishName: "Bob Tutor", user: { username: "bob" } },
+        },
+      ],
+      droppedSubjects: [
+        {
+          reviewId: "drop-2",
+          subjectId: "subj-math",
+          subjectName: "Math",
+          droppedAt: new Date("2026-09-26T10:00:05.000Z"),
+          reopenEligibleAt: new Date(serverNow.getTime() + 5_000),
+        },
+      ],
+    });
+    mocks.mine.mockReturnValue({
+      data: [lockedPerServer],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch: vi.fn().mockResolvedValue({ data: [lockedPerServer], error: null }),
+    });
+    render(<StudentWorkspace />);
+    expect(screen.getByText(/Locked until 2026-10-10/i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reopen Math" })).toBeNull();
+
+    // Advance monotonic clock past the 5 s server-anchored boundary -> unlocks automatically.
+    monotonic += 5_000;
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(screen.getByText(en.workflow.subjectDropReopenReady)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reopen Math" })).toBeTruthy();
+
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 });

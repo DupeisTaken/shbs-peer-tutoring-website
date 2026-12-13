@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { Button } from "./ui/button";
@@ -12,6 +12,10 @@ import { SummaryTable } from "./ui/summary-table";
 import { useDialogPending } from "./ui/modal";
 import { useActionReview } from "./ui/action-review";
 import { HistoryError } from "./tutee-history";
+import {
+  parseServerNowMs,
+  useServerBoundaryClock,
+} from "./use-server-clock";
 
 export type HistoricalInvitationSource = { kind: "TUTOR" | "TUTEE"; id: string };
 type ExactInviteIntent = RouterInputs["tuteeHistory"]["inviteExact"];
@@ -71,6 +75,29 @@ export function HistoricalRecordInvitation({
     { sources },
     { refetchOnMount: "always", gcTime: 0, enabled: !accessDenied },
   );
+  const rawInvitation = status.data?.invitation ?? null;
+  const invitationExpiresAtMs = rawInvitation
+    ? new Date(rawInvitation.expiresAt).getTime()
+    : undefined;
+  const invitationBoundaries = useMemo(
+    () =>
+      invitationExpiresAtMs !== undefined &&
+      Number.isFinite(invitationExpiresAtMs)
+        ? [invitationExpiresAtMs]
+        : [],
+    [invitationExpiresAtMs],
+  );
+  const invitationClockNowMs = useServerBoundaryClock(
+    parseServerNowMs(status.data?.serverNow),
+    invitationBoundaries,
+  );
+  const activeInvitation =
+    rawInvitation &&
+    (invitationClockNowMs === undefined ||
+      invitationExpiresAtMs === undefined ||
+      invitationExpiresAtMs > invitationClockNowMs)
+      ? rawInvitation
+      : null;
   const concealed = accessDenied || accessLost || denied(status.error);
   const cancellation = useActionReview();
   const revoke = cancellation.revoke;
@@ -291,15 +318,15 @@ export function HistoricalRecordInvitation({
         {receipt && <InlineNotice tone={receipt.status === "PUBLISHED" ? "success" : "warning"} announcement="status">
           {history(`invitation_${receipt.status}`)}
         </InlineNotice>}
-        {status.data?.invitation && <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
-          <p className="break-all">{history("invitationRecipient", { email: status.data.invitation.email })}</p>
-          <p>{history("invitationExpiry", { date: format.dateTime(status.data.invitation.expiresAt, { dateStyle: "medium", timeStyle: "short" }) })}</p>
+        {activeInvitation && <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm">
+          <p className="break-all">{history("invitationRecipient", { email: activeInvitation.email })}</p>
+          <p>{history("invitationExpiry", { date: format.dateTime(activeInvitation.expiresAt, { dateStyle: "medium", timeStyle: "short" }) })}</p>
         </div>}
         {status.data?.attempt && !receipt && <InlineNotice announcement="status">
           <p>{history(`invitation_${status.data.attempt.status}`)}</p>
           <p className="break-all">{history("invitationAttemptRecipient", { email: status.data.attempt.email })}</p>
         </InlineNotice>}
-        {(!!status.data?.invitation || status.data?.attempt?.status === "UNCERTAIN") && <Button
+        {(!!activeInvitation || status.data?.attempt?.status === "UNCERTAIN") && <Button
           disabled={cancellationDisabled || cancellation.blocked("cancel-history-invitation")}
           onClick={() => {
             if (!status.data || cancellationDisabled) return;

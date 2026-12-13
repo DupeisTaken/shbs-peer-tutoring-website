@@ -58,6 +58,7 @@ function send() {
 }
 function uncertainStatus(attemptId: string, revision = "b".repeat(64)) {
   return {
+    serverNow: new Date("2026-10-01T08:00:00.000Z"),
     revision,
     invitation: null,
     attempt: { attemptId, status: "UNCERTAIN" as const, expiresAt: null, email: "alumni@example.test" },
@@ -394,4 +395,44 @@ it("settles on deterministic stale rejection of an exact retry but retains uncer
   });
   expect(closeButton.disabled).toBe(false);
   expect(screen.queryByText(en.historicalInvitation.uncertain)).toBeNull();
+});
+
+it("hides active invitation details and cancel action when server-anchored expiry elapses while ignoring skewed browser clocks (#1006)", () => {
+  vi.useFakeTimers();
+  let monotonic = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+  const serverNow = new Date("2026-10-01T08:00:00.000Z");
+  // Skew browser clock 30 days ahead of serverNow.
+  vi.setSystemTime(new Date("2026-11-01T08:00:00.000Z"));
+  mocks.status = {
+    serverNow,
+    revision: "d".repeat(64),
+    invitation: {
+      email: "alumni@example.test",
+      expiresAt: new Date(serverNow.getTime() + 5_000),
+    },
+    attempt: null,
+  };
+
+  render(view());
+  // Still active per serverNow despite skewed browser wall clock.
+  expect(screen.getByText(/alumni@example.test/)).toBeTruthy();
+  expect(screen.getByText(/Expires:/)).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: en.tuteeHistory.cancelInvitation }),
+  ).toBeTruthy();
+
+  // Advance monotonic clock past the 5 s server-anchored boundary -> hides active invitation & cancel button.
+  monotonic += 5_000;
+  act(() => {
+    vi.advanceTimersByTime(5_000);
+  });
+  expect(screen.queryByText(/alumni@example.test/)).toBeNull();
+  expect(screen.queryByText(/Expires:/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: en.tuteeHistory.cancelInvitation }),
+  ).toBeNull();
+
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });

@@ -249,6 +249,7 @@ beforeEach(() => {
   ])
     mutation.mockResolvedValue({});
   mock.historyStatus = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     invitation: {
       email: "alumni@example.test",
       expiresAt: new Date("2026-10-09"),
@@ -263,6 +264,7 @@ beforeEach(() => {
       expiresAt: new Date("2026-10-26"),
     };
     mock.historyStatus = {
+      serverNow: new Date("2026-10-01T00:00:00Z"),
       invitation: { email: input.email, expiresAt: receipt.expiresAt },
       attempt: { ...receipt, email: input.email },
       revision: "published-revision",
