@@ -73,7 +73,6 @@ const accountAccessOperations = new Set([
   "admin.decideCrewRequest",
   "admin.decideTutorRequest",
   "admin.issueRegistrationCode",
-  "admin.updateTutor",
   "admin.correctApplicationIdentity",
   "admin.setApplicationStatus",
   "tutor.decideInterview",
@@ -327,6 +326,7 @@ export function classifyApproval(
   operation: string,
   input?: unknown,
   context: {
+    /** Retained for backwards-compatible callers/tests; all `admin.updateTutor` edits unconditionally classify as `ACCOUNT_ACCESS`. */
     currentTutorStatus?: string;
     currentCardReviewStatus?: string;
     currentTuteeStatus?: string;
@@ -475,14 +475,7 @@ export function classifyApproval(
       requesterRoles: ["ADMIN", "HEAD"],
       reviewerRoles: ["ADMIN", "HEAD"],
     };
-  const tutorStatusChange =
-    operation === "admin.updateTutor" &&
-    (context.currentTutorStatus === undefined ||
-      value.status !== context.currentTutorStatus);
-  if (
-    accountAccessOperations.has(operation) &&
-    (operation !== "admin.updateTutor" || tutorStatusChange)
-  ) {
+  if (accountAccessOperations.has(operation)) {
     const managementCode =
       operation === "admin.issueRegistrationCode" &&
       ["ADMIN", "COORDINATOR"].includes(String(value.kind));

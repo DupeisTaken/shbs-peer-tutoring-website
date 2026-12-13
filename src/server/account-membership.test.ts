@@ -157,9 +157,9 @@ it("queues a concurrent Coordinator status restore without reversing management 
   await db.user.update({ where: { id: admin }, data: { role: "COORDINATOR" } });
   await caller().admin.setMemberships({ userId: person, membership: { ...base, tutor: true }, confirmPassword: password });
   const user = await db.user.findUniqueOrThrow({ where: { id: person } });
-  const original = db.tutor.findUnique.bind(db.tutor);
+  const original = db.user.findUnique.bind(db.user);
   let first = true;
-  const spy = vi.spyOn(db.tutor, "findUnique").mockImplementation((...args) => (async () => {
+  const spy = vi.spyOn(db.user, "findUnique").mockImplementation((...args) => (async () => {
     const result = await original(...args);
     if (first) {
       first = false;
