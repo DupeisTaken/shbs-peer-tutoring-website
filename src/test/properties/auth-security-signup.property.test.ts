@@ -159,6 +159,7 @@ import {
   isActiveSubjectDrop,
   isSubjectDropLockedByCooldown,
   remainingActiveSubjectCount,
+  requiresQuarterWithdrawal,
 } from "~/lib/subject-drop";
 import { requestEmailStatus } from "~/lib/request-email-status";
 import {
@@ -2634,14 +2635,52 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
             needsReview,
             droppedSubjects: dropped,
           });
+          const activeSubjects = subjects.filter((s) => !dropped.includes(s));
           if (needsReview) expect(group).toBe("reviews");
           else if (state !== "OPEN" || invalid) expect(group).toBe("processed");
           else if (
-            subjects.length > 0 &&
-            subjects.every((s) => assigned.includes(s) || dropped.includes(s))
+            activeSubjects.length > 0 &&
+            activeSubjects.every((s) => assigned.includes(s))
           )
             expect(group).toBe("assigned");
           else expect(group).toBe("matching");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // #1219: Recall bypass guard — any active assignment, prior firstAssignedAt,
+    // active dropped subject, or approved SUBJECT_DROP review mandates whole-period withdrawal.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 3 }),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.integer({ min: 0, max: 2 }),
+        fc.array(
+          fc.record({
+            kind: fc.constantFrom("SUBJECT_DROP", "STUDENT_ABORT", "SCHEDULE_CONFLICT"),
+            state: fc.constantFrom("PENDING", "APPROVED", "DENIED"),
+          }),
+          { maxLength: 4 },
+        ),
+        (pairingCount, firstAssignedAt, droppedCount, reviews) => {
+          const pairings = Array.from({ length: pairingCount }, (_, i) => ({ id: `p${i}` }));
+          const droppedSubjects = Array.from({ length: droppedCount }, (_, i) => ({ id: `d${i}` }));
+          const expected =
+            pairingCount > 0 ||
+            firstAssignedAt !== null ||
+            droppedCount > 0 ||
+            reviews.some(
+              (r) => r.kind === "SUBJECT_DROP" && r.state === "APPROVED",
+            );
+          expect(
+            requiresQuarterWithdrawal({
+              pairings,
+              firstAssignedAt,
+              droppedSubjects,
+              reviews,
+            }),
+          ).toBe(expected);
         },
       ),
       { numRuns: PROP_RUNS.standard },

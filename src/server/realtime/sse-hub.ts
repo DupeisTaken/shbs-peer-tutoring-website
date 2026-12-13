@@ -10,13 +10,35 @@ import {
 
 export const SSE_MAX_STREAMS_PER_USER = 3;
 export const SSE_MAX_GLOBAL_STREAMS = 1_000;
+export const SSE_HEARTBEAT_INTERVAL_MS = 50_000;
+export const SSE_SAFETY_AUTH_RECHECK_MS = 30 * 60_000;
 const CHANGE_COALESCE_MS = 150;
+const MAX_PENDING_MODELS = 8;
+const AUTH_RECHECK_CONCURRENCY = 8;
+
+const sharedEncoder = new TextEncoder();
+
+/** Pre-encoded static SSE frames shared across all streams (zero per-client encoding). */
+export const SSE_READY_FRAME = sharedEncoder.encode("event: ready\ndata: 1\n\n");
+export const SSE_HEARTBEAT_FRAME = sharedEncoder.encode(
+  "event: heartbeat\ndata: 1\n\n",
+);
+export const SSE_RESYNC_FRAME = sharedEncoder.encode(
+  "event: resync\ndata: 1\n\n",
+);
+export const SSE_AUTH_REVOKED_FRAME = sharedEncoder.encode(
+  "event: auth-revoked\ndata: 1\n\n",
+);
 
 export type SseClientHandle = {
   userId: string;
   controller: AbortController;
-  send: (chunk: string) => void;
+  send: (frame: Uint8Array) => void;
   close: () => void;
+  /** Optional deduplication key for shared periodic session safety rechecks. */
+  recheckKey?: string;
+  /** Optional async session recheck; returns false when the stream must be revoked. */
+  recheckAuth?: () => Promise<boolean>;
 };
 
 export interface SseHubStats {
@@ -37,6 +59,9 @@ type SseHubState = typeof globalThis & {
   shbsSseGlobalCapRejections?: number;
   shbsSseUserCapRejections?: number;
   shbsSseChangeTimer?: ReturnType<typeof setTimeout>;
+  shbsSseHeartbeatTimer?: ReturnType<typeof setInterval>;
+  shbsSseAuthRecheckTimer?: ReturnType<typeof setInterval>;
+  shbsSseAuthRecheckRunning?: boolean;
   shbsSsePendingModels?: Set<string>;
 };
 
@@ -50,12 +75,12 @@ function getUserMap(): Map<string, Set<SseClientHandle>> {
   return s.shbsSseStreamsByUser;
 }
 
-function broadcastAll(chunk: string): void {
+function broadcastAll(frame: Uint8Array): void {
   const map = getUserMap();
   for (const handles of map.values()) {
     for (const handle of [...handles]) {
       try {
-        handle.send(chunk);
+        handle.send(frame);
       } catch {
         handle.close();
       }
@@ -68,9 +93,114 @@ function flushCoalescedChanges(): void {
   s.shbsSseChangeTimer = undefined;
   const models = s.shbsSsePendingModels;
   if (!models?.size) return;
-  const payload = [...models].slice(0, 8).join(",");
+  const payload = [...models].slice(0, MAX_PENDING_MODELS).join(",");
   models.clear();
-  broadcastAll(`event: change\ndata: ${payload}\n\n`);
+  broadcastAll(sharedEncoder.encode(`event: change\ndata: ${payload}\n\n`));
+}
+
+/**
+ * Shared periodic safety auth recheck across all active SSE streams.
+ * Deduplicates by `recheckKey` (so multi-tab users run 1 SQL query) and bounds
+ * DB concurrency to `AUTH_RECHECK_CONCURRENCY` so 1,000 streams cannot stampede
+ * the PostgreSQL connection pool.
+ */
+async function runSharedAuthRecheck(): Promise<void> {
+  const s = getHubState();
+  if (s.shbsSseAuthRecheckRunning) return;
+  s.shbsSseAuthRecheckRunning = true;
+  try {
+    const groups = new Map<
+      string,
+      { recheckAuth: () => Promise<boolean>; handles: SseClientHandle[] }
+    >();
+    let anonymousSeq = 0;
+    for (const handles of getUserMap().values()) {
+      for (const handle of handles) {
+        if (!handle.recheckAuth) continue;
+        const key =
+          handle.recheckKey ?? `${handle.userId}:#${++anonymousSeq}`;
+        const existing = groups.get(key);
+        if (existing) {
+          existing.handles.push(handle);
+        } else {
+          groups.set(key, {
+            recheckAuth: handle.recheckAuth,
+            handles: [handle],
+          });
+        }
+      }
+    }
+    const queue = [...groups.values()];
+    if (queue.length === 0) return;
+
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < queue.length) {
+        const entry = queue[cursor++];
+        if (!entry) break;
+        let ok = true;
+        try {
+          ok = await entry.recheckAuth();
+        } catch {
+          // Transient DB error; next tick or client reconnect rechecks.
+          continue;
+        }
+        if (!ok) {
+          for (const handle of entry.handles) {
+            try {
+              handle.send(SSE_AUTH_REVOKED_FRAME);
+            } finally {
+              handle.close();
+            }
+          }
+        }
+      }
+    };
+
+    const workers = Array.from(
+      { length: Math.min(AUTH_RECHECK_CONCURRENCY, queue.length) },
+      () => worker(),
+    );
+    await Promise.all(workers);
+  } finally {
+    s.shbsSseAuthRecheckRunning = false;
+  }
+}
+
+function startSharedTimers(): void {
+  const s = getHubState();
+  if (!s.shbsSseHeartbeatTimer) {
+    s.shbsSseHeartbeatTimer = setInterval(() => {
+      if ((s.shbsSseTotalStreams ?? 0) <= 0) {
+        stopSharedTimers();
+        return;
+      }
+      broadcastAll(SSE_HEARTBEAT_FRAME);
+    }, SSE_HEARTBEAT_INTERVAL_MS);
+    s.shbsSseHeartbeatTimer.unref?.();
+  }
+  if (!s.shbsSseAuthRecheckTimer) {
+    s.shbsSseAuthRecheckTimer = setInterval(() => {
+      if ((s.shbsSseTotalStreams ?? 0) <= 0) {
+        stopSharedTimers();
+        return;
+      }
+      void runSharedAuthRecheck();
+    }, SSE_SAFETY_AUTH_RECHECK_MS);
+    s.shbsSseAuthRecheckTimer.unref?.();
+  }
+}
+
+function stopSharedTimers(): void {
+  const s = getHubState();
+  if (s.shbsSseHeartbeatTimer) {
+    clearInterval(s.shbsSseHeartbeatTimer);
+    s.shbsSseHeartbeatTimer = undefined;
+  }
+  if (s.shbsSseAuthRecheckTimer) {
+    clearInterval(s.shbsSseAuthRecheckTimer);
+    s.shbsSseAuthRecheckTimer = undefined;
+  }
 }
 
 function ensureHubWired(): void {
@@ -81,7 +211,9 @@ function ensureHubWired(): void {
   subscribeNotifyChannel("shbs_schedule", (model) => {
     if ((s.shbsSseTotalStreams ?? 0) <= 0) return;
     s.shbsSsePendingModels ??= new Set();
-    s.shbsSsePendingModels.add(model || "schedule");
+    if (s.shbsSsePendingModels.size < MAX_PENDING_MODELS) {
+      s.shbsSsePendingModels.add(model || "schedule");
+    }
     if (!s.shbsSseChangeTimer) {
       s.shbsSseChangeTimer = setTimeout(flushCoalescedChanges, CHANGE_COALESCE_MS);
       s.shbsSseChangeTimer.unref?.();
@@ -94,7 +226,7 @@ function ensureHubWired(): void {
       for (const handles of map.values()) {
         for (const handle of [...handles]) {
           try {
-            handle.send("event: auth-revoked\ndata: 1\n\n");
+            handle.send(SSE_AUTH_REVOKED_FRAME);
           } finally {
             handle.close();
           }
@@ -106,7 +238,7 @@ function ensureHubWired(): void {
     if (!handles?.size) return;
     for (const handle of [...handles]) {
       try {
-        handle.send("event: auth-revoked\ndata: 1\n\n");
+        handle.send(SSE_AUTH_REVOKED_FRAME);
       } finally {
         handle.close();
       }
@@ -115,7 +247,7 @@ function ensureHubWired(): void {
 
   subscribePgReconnect(() => {
     if ((s.shbsSseTotalStreams ?? 0) <= 0) return;
-    broadcastAll("event: resync\ndata: 1\n\n");
+    broadcastAll(SSE_RESYNC_FRAME);
   });
 }
 
@@ -168,6 +300,7 @@ export function admitSseClient(
   set.add(handle);
   s.shbsSseTotalStreams = total + 1;
   setSseActiveStreams(s.shbsSseTotalStreams);
+  startSharedTimers();
   const unregisterShutdown = registerSseStream(handle.controller);
 
   let released = false;
@@ -180,6 +313,9 @@ export function admitSseClient(
       if (currentSet.size === 0) map.delete(handle.userId);
       s.shbsSseTotalStreams = Math.max(0, (s.shbsSseTotalStreams ?? 1) - 1);
       setSseActiveStreams(s.shbsSseTotalStreams);
+      if (s.shbsSseTotalStreams === 0) {
+        stopSharedTimers();
+      }
     }
   };
 }
@@ -190,6 +326,8 @@ export function resetSseHubForTest(): void {
     clearTimeout(s.shbsSseChangeTimer);
     s.shbsSseChangeTimer = undefined;
   }
+  stopSharedTimers();
+  s.shbsSseAuthRecheckRunning = false;
   s.shbsSsePendingModels?.clear();
   s.shbsSseStreamsByUser?.clear();
   s.shbsSseTotalStreams = 0;

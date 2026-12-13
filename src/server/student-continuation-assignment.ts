@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { executionParticipantId, executionPairingId, executionSourceIds, supersededPairingIds } from "./participant-execution";
+import { executionParticipantId, executionPairingId, executionSourceIds, pairingEvidenceIds, supersededPairingIds } from "./participant-execution";
 import { recordStudentRequestExecution, releaseStudentRequestExecution } from "./student-request-execution";
 import type { StudentContinuationAssignment } from "../../generated/prisma";
 import {
@@ -269,7 +269,10 @@ export async function attemptContinuationAssignment(
   if (duplicate) return unassigned("ALREADY_JOINED");
   await tx.$executeRawUnsafe("SAVEPOINT continuation_assignment");
   try {
-    await assertStudentRequestAssignable(tx, input.tuteeId);
+    await assertStudentRequestAssignable(tx, input.tuteeId, {
+      subject: snapshot.subject,
+      surveyId: request.id,
+    });
     await preserveHistoricalAcademics(tx, "TUTEE", input.tuteeId);
     const mapped = await tx.studentContinuationPairing.findUnique({
       where: {
@@ -677,7 +680,22 @@ export async function reconcileTutorContinuations(
     if (sameTuple && pairing) {
       if (unchanged) {
         await preserveHistoricalAcademics(tx, "TUTEE", row.tuteeId);
-        if (survey) await releaseStudentRequestExecution(tx, survey, { pairingId: pairing.id, now, unassignedStatus: "PENDING" });
+        if (survey) {
+          await releaseStudentRequestExecution(tx, survey, { pairingId: pairing.id, now, unassignedStatus: "PENDING" });
+          const relatedPairingIds = await pairingEvidenceIds(tx, [pairing.id]);
+          await tx.studentRequestReview.updateMany({
+            where: {
+              surveyId: survey.id,
+              pairingId: { in: relatedPairingIds },
+              kind: "SUBJECT_DROP",
+              state: "PENDING",
+            },
+            data: {
+              state: "DENIED",
+              resolvedAt: now,
+            },
+          });
+        }
         else await tx.pairingTutee.deleteMany({ where: { pairingId: pairing.id, tuteeId: row.tuteeId } });
       }
       await syncContinuationPlanMembership(

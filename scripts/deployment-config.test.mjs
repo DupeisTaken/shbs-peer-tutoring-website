@@ -581,6 +581,35 @@ test("production Compose enforces bounded log rotation and least-privilege servi
   assert.match(dbCmd, /shared_preload_libraries=pg_stat_statements/, "db must enable pg_stat_statements");
   assert.match(dbCmd, /log_min_duration_statement=500/, "db must log slow statements");
   assert.match(dbCmd, /log_lock_waits=on/, "db must log lock waits");
+  assert.match(dbCmd, /max_connections=40/, "db must bound max_connections for 2 GiB hosts");
+  assert.match(dbCmd, /shared_buffers=128MB/, "db must bound shared_buffers for 2 GiB hosts");
+  assert.match(dbCmd, /effective_cache_size=384MB/, "db must set effective_cache_size for 2 GiB hosts");
+  assert.match(dbCmd, /work_mem=4MB/, "db must bound per-sort work_mem");
+  assert.match(dbCmd, /maintenance_work_mem=64MB/, "db must bound maintenance_work_mem");
+  assert.match(dbCmd, /temp_buffers=8MB/, "db must bound temp_buffers");
+  assert.match(dbCmd, /wal_buffers=4MB/, "db must bound wal_buffers");
+  assert.equal(services.app.mem_limit, "${APP_MEM_LIMIT:-1024m}");
+  assert.equal(services.app.environment?.NODE_OPTIONS, "${APP_NODE_OPTIONS:---max-old-space-size=640}");
+  assert.equal(services.app.environment?.MALLOC_ARENA_MAX, "2");
+  assert.equal(services.app.environment?.DATABASE_POOL_MAX, "${DATABASE_POOL_MAX:-15}");
+  assert.equal(services.db.mem_limit, "${DB_MEM_LIMIT:-512m}");
+  assert.equal(services.db.shm_size, "128m");
+  assert.equal(services.caddy.mem_limit, "${CADDY_MEM_LIMIT:-192m}");
+  assert.equal(services.caddy.environment?.GOMEMLIMIT, "${CADDY_GOMEMLIMIT:-140MiB}");
+  assert.equal(services.caddy.environment?.GOGC, "50");
+
+  const bluegreen = readFileSync(path.join(root, "docker-compose.bluegreen.yml"), "utf8");
+  assert.match(bluegreen, /mem_limit:\s*\$\{APP_MEM_LIMIT:-1024m\}/);
+  assert.match(bluegreen, /NODE_OPTIONS:\s*\$\{APP_NODE_OPTIONS:---max-old-space-size=640\}/);
+  assert.match(bluegreen, /MALLOC_ARENA_MAX:\s*"2"/);
+  assert.match(bluegreen, /DATABASE_POOL_MAX:\s*\$\{DATABASE_POOL_MAX:-15\}/);
+
+  const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
+  assert.match(entrypoint, /^export NODE_OPTIONS="\$\{NODE_OPTIONS---max-old-space-size=640\}"$/m);
+  assert.match(entrypoint, /^export MALLOC_ARENA_MAX="\$\{MALLOC_ARENA_MAX-2\}"$/m);
+
+  const nextConfig = readFileSync(path.join(root, "next.config.js"), "utf8");
+  assert.match(nextConfig, /cacheMaxMemorySize:\s*8 \* 1024 \* 1024/);
 });
 
 test("entrypoint.sh keeps LF endings, strict shell mode, Prisma migration, and exec server handoff", () => {

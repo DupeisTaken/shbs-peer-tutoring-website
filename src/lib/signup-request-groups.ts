@@ -49,10 +49,9 @@ export function signupRequestGroup(
   if (options.needsReview) return "reviews";
   if (state !== "OPEN" || options.invalid) return "processed";
   const dropped = options.droppedSubjects ?? [];
-  return subjects.length > 0 &&
-    subjects.every(
-      (s) => assignedSubjects.includes(s) || dropped.includes(s),
-    )
+  const activeSubjects = subjects.filter((s) => !dropped.includes(s));
+  return activeSubjects.length > 0 &&
+    activeSubjects.every((s) => assignedSubjects.includes(s))
     ? "assigned"
     : "matching";
 }

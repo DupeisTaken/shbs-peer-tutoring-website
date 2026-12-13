@@ -123,3 +123,29 @@ export function canRequestSubjectDrop(
   dropped.add(targetSubjectId);
   return remainingActiveSubjectCount([...distinct], [...dropped]) >= 1;
 }
+
+/**
+ * True when a student signup request can no longer be freely recalled and must go
+ * through whole-period withdrawal (creating a quarter block on approval) instead:
+ * any current assignment, any prior assignment (`firstAssignedAt`), or any approved
+ * single-subject drop prevents bypassing the 14-day cooldown via Recall.
+ */
+export function requiresQuarterWithdrawal(row: {
+  pairings?: readonly unknown[];
+  hasActiveAssignments?: boolean;
+  firstAssignedAt?: Date | string | null;
+  droppedSubjects?: readonly unknown[];
+  reviews?: readonly { kind: string; state: string }[];
+}): boolean {
+  if (row.hasActiveAssignments || (row.pairings && row.pairings.length > 0))
+    return true;
+  if (row.firstAssignedAt != null) return true;
+  if (row.droppedSubjects && row.droppedSubjects.length > 0) return true;
+  if (
+    row.reviews?.some(
+      (review) => review.kind === "SUBJECT_DROP" && review.state === "APPROVED",
+    )
+  )
+    return true;
+  return false;
+}

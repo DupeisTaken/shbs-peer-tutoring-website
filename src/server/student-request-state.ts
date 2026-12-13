@@ -1,5 +1,6 @@
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
-import { executionParticipantId } from "./participant-execution";
+import { executionParticipantId, executionSourceIds } from "./participant-execution";
+import { droppedSignupSubjects } from "./student-signup-state";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
 import { notificationSchedule } from "~/lib/notification-facts";
@@ -46,13 +47,13 @@ export async function notifyRequest(
   const answers = currentStudentSignupPayload(row);
   const name =
     typeof answers.englishName === "string" ? answers.englishName : null;
+  const isSubjectDropEvent = event.startsWith("student_subject_drop_");
   const assignments =
-    event === "student_subject_reopened"
+    event === "student_subject_reopened" || (isSubjectDropEvent && !pairingId)
       ? []
       : (await studentRequestExecutionAssignments(tx, row)).filter(
           (assignment) =>
-            !(event.startsWith("student_subject_drop_") && pairingId) ||
-            assignment.pairingId === pairingId,
+            !isSubjectDropEvent || assignment.pairingId === pairingId,
         );
   const links = assignments.length
     ? await tx.pairingTutee.findMany({
@@ -309,11 +310,108 @@ export async function expireStudentRequests(
   );
 }
 
+export type AssignableSubjectCheck = {
+  subject?: string;
+  subjectId?: string;
+  subjects?: readonly string[];
+  subjectIds?: readonly string[];
+  surveyId?: string;
+};
+
+async function assertSubjectsNotDroppedOnSurvey(
+  tx: TransactionDb,
+  survey: Pick<StudentSurvey, "id" | "payload" | "currentPayload">,
+  requestedNames: ReadonlySet<string>,
+  requestedIds: ReadonlySet<string>,
+) {
+  if (!requestedNames.size && !requestedIds.size) return;
+  const answers = currentStudentSignupPayload(survey);
+  const choiceIds = [
+    typeof answers.firstChoiceId === "string" ? answers.firstChoiceId : null,
+    typeof answers.secondChoiceId === "string" ? answers.secondChoiceId : null,
+  ];
+  const dropped = await droppedSignupSubjects(tx, survey.id, choiceIds);
+  if (!dropped.subjectIds.length) return;
+  if (dropped.subjectIds.some((id) => requestedIds.has(id))) {
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message: "This subject was dropped by the tutee and is locked until reopened.",
+    });
+  }
+  if (requestedNames.size && typeof tx.subject?.findMany === "function") {
+    const droppedSubjects = await tx.subject.findMany({
+      where: { id: { in: dropped.subjectIds } },
+      select: { id: true, name: true },
+    });
+    if (droppedSubjects.some((subject) => requestedNames.has(subject.name))) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "This subject was dropped by the tutee and is locked until reopened.",
+      });
+    }
+  }
+}
+
+async function assertConsolidatedSurveysNotDropped(
+  tx: TransactionDb,
+  tuteeId: string,
+  requestedNames: ReadonlySet<string>,
+  requestedIds: ReadonlySet<string>,
+  options?: {
+    intakeTermId?: string | null;
+    explicitSurveyId?: string;
+    excludeSurveyId?: string;
+  },
+) {
+  if (typeof tx.studentSurvey?.findMany !== "function") return;
+  const sourceIds =
+    typeof tx.participantConsolidation?.findMany === "function"
+      ? await executionSourceIds(tx, "TUTEE", tuteeId)
+      : [tuteeId];
+  const orClauses: Array<{ tuteeId?: { in: string[] }; id?: string }> = [];
+  if (sourceIds.length) orClauses.push({ tuteeId: { in: sourceIds } });
+  if (options?.explicitSurveyId) orClauses.push({ id: options.explicitSurveyId });
+  if (!orClauses.length) return;
+  const candidateSurveys = await tx.studentSurvey.findMany({
+    where: {
+      state: "OPEN",
+      ...(options?.intakeTermId ? { intakeTermId: options.intakeTermId } : {}),
+      ...(options?.excludeSurveyId
+        ? { id: { not: options.excludeSurveyId } }
+        : {}),
+      OR: orClauses,
+    },
+    select: { id: true, payload: true, currentPayload: true },
+  });
+  for (const candidate of candidateSurveys) {
+    await assertSubjectsNotDroppedOnSurvey(
+      tx,
+      candidate,
+      requestedNames,
+      requestedIds,
+    );
+  }
+}
+
 /** All legacy assignment/status entrypoints must honor terminal survey state too. */
 export async function assertStudentRequestAssignable(
   tx: TransactionDb,
   tuteeId: string,
+  subjectCheck?: AssignableSubjectCheck,
 ) {
+  const requestedNames = new Set(
+    [
+      ...(subjectCheck?.subject ? [subjectCheck.subject] : []),
+      ...(subjectCheck?.subjects ?? []),
+    ].filter((value): value is string => typeof value === "string" && value.length > 0),
+  );
+  const requestedIds = new Set(
+    [
+      ...(subjectCheck?.subjectId ? [subjectCheck.subjectId] : []),
+      ...(subjectCheck?.subjectIds ?? []),
+    ].filter((value): value is string => typeof value === "string" && value.length > 0),
+  );
+  const hasSubjectCheck = requestedNames.size > 0 || requestedIds.size > 0;
   await requireParticipantSourceParticipation(tx, "TUTEE", tuteeId);
   if ((await executionParticipantId(tx, "TUTEE", tuteeId)) !== tuteeId) {
     throw new TRPCError({
@@ -370,6 +468,20 @@ export async function assertStudentRequestAssignable(
         message:
           "This tutee withdrew from the current quarter and cannot be reassigned.",
       });
+    // A canonical consolidated tutee profile may execute assignments for an OPEN
+    // source survey; enforce active dropped-subject locks on those source surveys too.
+    if (hasSubjectCheck) {
+      await assertConsolidatedSurveysNotDropped(
+        tx,
+        tuteeId,
+        requestedNames,
+        requestedIds,
+        {
+          intakeTermId: term?.id ?? null,
+          explicitSurveyId: subjectCheck?.surveyId,
+        },
+      );
+    }
     return;
   }
   await lockStudentRequestReview(tx, row);
@@ -388,6 +500,25 @@ export async function assertStudentRequestAssignable(
       message:
         "This request is closed or its verification deadline has passed. A new submission is required.",
     });
+  if (hasSubjectCheck) {
+    await assertSubjectsNotDroppedOnSurvey(
+      tx,
+      current,
+      requestedNames,
+      requestedIds,
+    );
+    await assertConsolidatedSurveysNotDropped(
+      tx,
+      tuteeId,
+      requestedNames,
+      requestedIds,
+      {
+        intakeTermId: current.intakeTermId,
+        explicitSurveyId: subjectCheck?.surveyId,
+        excludeSurveyId: current.id,
+      },
+    );
+  }
 }
 
 export async function stampStudentAssignment(

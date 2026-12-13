@@ -1,4 +1,5 @@
 import { trustedClientIp } from "~/server/auth/client-ip";
+import { toResponseBytes } from "~/server/binary-body";
 import {
   getCachedPublicQr,
   setCachedPublicQr,
@@ -123,7 +124,7 @@ export async function GET(request: Request) {
       if (etagMatches(request.headers.get("if-none-match"), cached.etag)) {
         return new Response(null, { status: 304, headers: cacheHeaders });
       }
-      return new Response(new Uint8Array(cached.png), {
+      return new Response(toResponseBytes(cached.png), {
         headers: {
           ...cacheHeaders,
           "Content-Type": "image/png",
@@ -141,7 +142,7 @@ export async function GET(request: Request) {
 
     activePublicQrRenders++;
     try {
-      const png = new Uint8Array(
+      const png = toResponseBytes(
         await renderPublicQrPng({
           url,
           destination: selected,
@@ -158,7 +159,7 @@ export async function GET(request: Request) {
       if (etagMatches(request.headers.get("if-none-match"), etag)) {
         return new Response(null, { status: 304, headers: cacheHeaders });
       }
-      return new Response(new Uint8Array(png), {
+      return new Response(toResponseBytes(png), {
         headers: {
           ...cacheHeaders,
           "Content-Type": "image/png",

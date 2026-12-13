@@ -1,6 +1,10 @@
 import "server-only";
 import PDFDocument from "pdfkit";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import { handbookArticles, helpAudienceTitles } from "~/lib/help/catalogue";
 import {
@@ -130,28 +134,71 @@ export function formatDownloadFilenameStamp(
   return `${year}-${month}-${day}-${hour}${minute}`;
 }
 
-/** Each request renders the maintained article records and baked capture files.
- * Typography uses the website's Geist TTF stack with Noto Sans SC for Chinese spans. */
-export async function renderHelpPdf(
-  audience: HelpAudience,
-  locale: HelpLocale,
-  downloadedAt: Date = new Date(),
-  timeZone: string = DEFAULT_TIME_ZONE,
-) {
-  const articles = handbookArticles(audience);
-  const downloadedStamp = formatDownloadTimestamp(downloadedAt, timeZone);
+type PdfFontBuffers = {
+  noto: Buffer;
+  geist: Buffer;
+  geistMedium: Buffer;
+  geistSemiBold: Buffer;
+  geistBold: Buffer;
+  geistMono: Buffer;
+};
+
+let cachedFontBuffers: Promise<PdfFontBuffers> | null = null;
+
+function loadPdfFontBuffers(): Promise<PdfFontBuffers> {
+  if (cachedFontBuffers) return cachedFontBuffers;
   const root = process.cwd();
-  const notoPath = path.join(root, "public/fonts/help/noto-sans-sc.otf");
   const geistSans = (file: string) =>
     path.join(root, "node_modules/geist/dist/fonts/geist-sans", file);
   const geistMono = (file: string) =>
     path.join(root, "node_modules/geist/dist/fonts/geist-mono", file);
+  const pending = Promise.all([
+    readFile(path.join(root, "public/fonts/help/noto-sans-sc.otf")),
+    readFile(geistSans("Geist-Regular.ttf")),
+    readFile(geistSans("Geist-Medium.ttf")),
+    readFile(geistSans("Geist-SemiBold.ttf")),
+    readFile(geistSans("Geist-Bold.ttf")),
+    readFile(geistMono("GeistMono-Regular.ttf")),
+  ]).then(
+    ([noto, geist, geistMedium, geistSemiBold, geistBold, geistMonoBuf]) => ({
+      noto,
+      geist,
+      geistMedium,
+      geistSemiBold,
+      geistBold,
+      geistMono: geistMonoBuf,
+    }),
+  );
+  // Do not retain a rejected promise if a font file was temporarily unavailable.
+  cachedFontBuffers = pending.catch((error: unknown) => {
+    cachedFontBuffers = null;
+    throw error;
+  });
+  return cachedFontBuffers;
+}
 
+/**
+ * Write a rendered handbook PDF directly into `destination` so embedded JPEG bytes
+ * flush straight out of PDFKit instead of accumulating in a multi-megabyte RAM buffer.
+ */
+async function writeHelpPdfToStream(
+  destination: NodeJS.WritableStream,
+  audience: HelpAudience,
+  locale: HelpLocale,
+  downloadedAt: Date = new Date(),
+  timeZone: string = DEFAULT_TIME_ZONE,
+): Promise<void> {
+  const articles = handbookArticles(audience);
+  const downloadedStamp = formatDownloadTimestamp(downloadedAt, timeZone);
+  const fonts = await loadPdfFontBuffers();
+
+  // Pass `font: ""` to skip PDFKit's built-in Helvetica AFM lookup, then select
+  // our cached Noto-SC Buffer immediately after registering all 6 bundled fonts.
   const doc = new PDFDocument({
     size: "A4",
     margin: 50,
     bufferPages: true,
-    font: notoPath,
+    font: "",
     info: {
       Title: `SHBS — ${helpAudienceTitles[audience][locale]}`,
       Author: "SHBS Peer Tutoring",
@@ -159,20 +206,21 @@ export async function renderHelpPdf(
       CreationDate: downloadedAt,
     },
   });
-  doc.registerFont("Noto-SC", notoPath);
-  doc.registerFont("Geist", geistSans("Geist-Regular.ttf"));
-  doc.registerFont("Geist-Medium", geistSans("Geist-Medium.ttf"));
-  doc.registerFont("Geist-SemiBold", geistSans("Geist-SemiBold.ttf"));
-  doc.registerFont("Geist-Bold", geistSans("Geist-Bold.ttf"));
-  doc.registerFont("Geist-Mono", geistMono("GeistMono-Regular.ttf"));
+  doc.registerFont("Noto-SC", fonts.noto);
+  doc.registerFont("Geist", fonts.geist);
+  doc.registerFont("Geist-Medium", fonts.geistMedium);
+  doc.registerFont("Geist-SemiBold", fonts.geistSemiBold);
+  doc.registerFont("Geist-Bold", fonts.geistBold);
+  doc.registerFont("Geist-Mono", fonts.geistMono);
+  doc.font("Noto-SC");
 
-  const chunks: Buffer[] = [];
-  const complete = new Promise<Buffer>((resolve, reject) => {
-    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
+  const complete = new Promise<void>((resolve, reject) => {
+    destination.once("finish", () => resolve());
+    destination.once("error", reject);
+    doc.once("error", reject);
   });
   void complete.catch(() => undefined);
+  doc.pipe(destination);
 
   try {
     const text = (en: string, zh: string) => (locale === "zh" ? zh : en);
@@ -971,9 +1019,148 @@ export async function renderHelpPdf(
     if (doc.bufferedPageRange().count !== range.count)
       throw new Error("Handbook footer changed the page count");
     doc.end();
-    return await complete;
+    await complete;
   } catch (error) {
+    doc.unpipe(destination);
     doc.destroy();
     throw error;
   }
+}
+
+export type RenderedHelpPdfStream = {
+  stream: ReadableStream<Uint8Array>;
+  byteLength: number;
+};
+
+const PDF_STREAM_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * Render the handbook PDF to a private mode-0600 temp file and return a 64 KiB
+ * chunked `ReadableStream` + exact `byteLength`. Spooling to disk keeps peak
+ * transient RSS bounded during both PDF assembly and slow client downloads, and
+ * removes the temp directory as soon as the stream finishes, errors, or cancels.
+ */
+export async function renderHelpPdfToStream(
+  audience: HelpAudience,
+  locale: HelpLocale,
+  downloadedAt: Date = new Date(),
+  timeZone: string = DEFAULT_TIME_ZONE,
+): Promise<RenderedHelpPdfStream> {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "shbs-help-pdf-"));
+  const tempFile = path.join(tempDir, "handbook.pdf");
+  const removeTempDir = () => {
+    void rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 50,
+    }).catch(() => undefined);
+  };
+
+  let writer: ReturnType<typeof createWriteStream> | null = null;
+  try {
+    writer = createWriteStream(tempFile, { mode: 0o600 });
+    try {
+      await writeHelpPdfToStream(
+        writer,
+        audience,
+        locale,
+        downloadedAt,
+        timeZone,
+      );
+    } catch (error) {
+      writer.destroy();
+      throw error;
+    }
+    const { size: byteLength } = await stat(tempFile);
+
+    let reader: ReturnType<typeof createReadStream> | null = null;
+    let streamClosed = false;
+    let cleanupScheduled = false;
+    const scheduleCleanup = () => {
+      if (cleanupScheduled) return;
+      cleanupScheduled = true;
+      if (!reader || reader.closed) {
+        removeTempDir();
+      } else {
+        reader.once("close", removeTempDir);
+      }
+    };
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        reader = createReadStream(tempFile, {
+          highWaterMark: PDF_STREAM_CHUNK_BYTES,
+        });
+        reader.on("data", (chunk: string | Buffer) => {
+          if (streamClosed) return;
+          const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          controller.enqueue(
+            new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+          );
+          if ((controller.desiredSize ?? 0) <= 0) {
+            reader?.pause();
+          }
+        });
+        reader.once("end", () => {
+          if (!streamClosed) {
+            streamClosed = true;
+            controller.close();
+          }
+          scheduleCleanup();
+        });
+        reader.once("error", (err) => {
+          if (!streamClosed) {
+            streamClosed = true;
+            controller.error(err);
+          }
+          scheduleCleanup();
+        });
+      },
+      pull() {
+        if (!streamClosed) reader?.resume();
+      },
+      cancel() {
+        streamClosed = true;
+        reader?.destroy();
+        scheduleCleanup();
+      },
+    });
+
+    return { stream, byteLength };
+  } catch (error) {
+    if (writer && !writer.closed) {
+      writer.once("close", removeTempDir);
+    } else {
+      removeTempDir();
+    }
+    throw error;
+  }
+}
+
+/** Each request renders the maintained article records and baked capture files.
+ * Typography uses the website's Geist TTF stack with Noto Sans SC for Chinese spans. */
+export async function renderHelpPdf(
+  audience: HelpAudience,
+  locale: HelpLocale,
+  downloadedAt: Date = new Date(),
+  timeZone: string = DEFAULT_TIME_ZONE,
+): Promise<Buffer> {
+  const passThrough = new PassThrough();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  passThrough.on("data", (chunk: Buffer) => {
+    chunks.push(chunk);
+    totalBytes += chunk.byteLength;
+  });
+  await writeHelpPdfToStream(
+    passThrough,
+    audience,
+    locale,
+    downloadedAt,
+    timeZone,
+  );
+  const result = Buffer.concat(chunks, totalBytes);
+  chunks.length = 0;
+  return result;
 }

@@ -7,7 +7,7 @@ import { getHelpAccess } from "~/server/help/access";
 import { helpPrivateHeaders } from "~/server/help/assets";
 import {
   formatDownloadFilenameStamp,
-  renderHelpPdf,
+  renderHelpPdfToStream,
 } from "~/server/help/pdf";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { rateLimit } from "~/server/rate-limit";
@@ -126,17 +126,18 @@ export async function GET(
       acquiredPublicSlot = isPublicRender;
       const timeZone = await getProgramTimeZone(db);
       const downloadedAt = new Date();
-      const bytes = await renderHelpPdf(
+      const { stream, byteLength } = await renderHelpPdfToStream(
         audience as HelpAudience,
         locale,
         downloadedAt,
         timeZone,
       );
       const filenameStamp = formatDownloadFilenameStamp(downloadedAt, timeZone);
-      return new Response(new Uint8Array(bytes), {
+      return new Response(stream, {
         headers: {
           ...helpPrivateHeaders,
           "Content-Type": "application/pdf",
+          "Content-Length": String(byteLength),
           "Content-Disposition": `attachment; filename="shbs-help-${audience}-${locale}-${filenameStamp}.pdf"`,
         },
       });

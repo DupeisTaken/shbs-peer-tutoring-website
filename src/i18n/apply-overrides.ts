@@ -6,6 +6,7 @@ export type ClientMessageOverrideRow = {
 };
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+export const MAX_SSR_I18N_REGISTRY_ENTRIES = 64;
 
 type GlobalI18nRegistry = typeof globalThis & {
   __SHBS_I18N__?: Record<string, AbstractIntlMessages>;
@@ -15,6 +16,26 @@ export function getI18nBundleRegistry(): Record<string, AbstractIntlMessages> {
   const g = globalThis as GlobalI18nRegistry;
   g.__SHBS_I18N__ ??= {};
   return g.__SHBS_I18N__;
+}
+
+/**
+ * Register a compiled base bundle on `globalThis.__SHBS_I18N__` with a strict
+ * FIFO ceiling so SSR hydration registries cannot grow unboundedly across
+ * arbitrary locale slugs or rolling hash changes.
+ */
+export function registerI18nBundle(
+  bundleId: string,
+  messages: AbstractIntlMessages,
+): void {
+  const registry = getI18nBundleRegistry();
+  if (!Object.hasOwn(registry, bundleId)) {
+    const keys = Object.keys(registry);
+    while (keys.length >= MAX_SSR_I18N_REGISTRY_ENTRIES) {
+      const oldest = keys.shift();
+      if (oldest !== undefined) delete registry[oldest];
+    }
+  }
+  registry[bundleId] = messages;
 }
 
 /**

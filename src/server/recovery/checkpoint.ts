@@ -610,7 +610,14 @@ async function graph(tx: TransactionDb, checkpointId: string) {
   for (const eventId of compensatedEventIds) {
     const rows = context.changes.filter((change) => change.eventId === eventId);
     if (
-      rows.some(preservedCheckpointChange) &&
+      // Consuming a one-time confirmation ticket is part of the compensated write
+      // itself and never emits independent delivery effects, whereas other preserved
+      // facts (e.g. account security, policy acceptance, departures) may.
+      rows.some(
+        (change) =>
+          preservedCheckpointChange(change) &&
+          change.entity !== "StudentActionConfirmation",
+      ) &&
       rows.some((change) => !preservedCheckpointChange(change)) &&
       delivery.effects.some((effect) => effect.eventId === eventId)
     )
