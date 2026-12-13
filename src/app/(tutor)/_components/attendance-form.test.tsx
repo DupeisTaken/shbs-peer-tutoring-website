@@ -465,7 +465,9 @@ it("prompts via Edit/Submit popup when the tutor edits the time to an odd hour",
   expect(screen.getByText("attendanceOddTimeWarning")).toBeTruthy();
   expect(screen.queryByText("warningPopupHoldNote")).toBeNull();
   expect(mocks.mutate).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "warningPopupSubmit" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "warningPopupSubmit" }),
+  );
   expect(mocks.mutate).toHaveBeenCalledTimes(1);
 });
 

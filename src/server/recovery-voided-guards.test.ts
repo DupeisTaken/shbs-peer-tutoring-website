@@ -550,6 +550,13 @@ describe("recoveryVoidedAt guards (#1046, #1047)", () => {
           suspendedAt: null,
           recoveryVoidedAt: VOIDED_AT,
         })),
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "u-voided",
+          email: "voided@example.test",
+          mergedIntoId: null,
+          suspendedAt: null,
+          recoveryVoidedAt: VOIDED_AT,
+        })),
       },
     } as unknown as DomainDb;
 

@@ -73,6 +73,8 @@ import { OperatorError } from "~/server/recovery/operator-cli";
 import { planAccountProfileLocks } from "~/server/account-profile-lock";
 import { isSurvivingActiveTermPairing } from "~/server/participant-execution";
 import { tutorEmailClaimBlocker } from "~/server/auth/tutor-link";
+import { emailMatchedTutorBlockReason } from "~/server/auth/registration";
+import { hashesEqual } from "~/server/auth/timing-safe";
 import {
   RECOVERY_EVIDENCE,
   recoveryCoveragePrefix,
@@ -3525,6 +3527,83 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
     );
   });
 
+  it("emailMatchedTutorBlockReason enforces ownership, quarantine, consolidation, and source-restriction invariants (#1109)", () => {
+    const userIdArb = fc.constantFrom("u1", "u2", "u3");
+    const blockerArb = fc.record({
+      userId: userIdArb,
+      reason: fc.constantFrom(
+        "MISSING_SOURCE" as const,
+        "SUSPENDED" as const,
+        "VOIDED" as const,
+        "SCHOOL_DEPARTURE" as const,
+      ),
+    });
+    fc.assert(
+      fc.property(
+        fc.option(userIdArb, { nil: null }),
+        fc.option(userIdArb, { nil: null }),
+        fc.option(userIdArb, { nil: null }),
+        fc.option(
+          fc.record({
+            readerUserId: fc.option(userIdArb, { nil: null }),
+            quarantineUserIds: fc.array(userIdArb, { maxLength: 3 }),
+          }),
+          { nil: null },
+        ),
+        fc.boolean(),
+        fc.array(blockerArb, { maxLength: 4 }),
+        fc.option(userIdArb, { nil: null }),
+        (
+          targetUserId,
+          linkedUserId,
+          retainedOwnerUserId,
+          ownership,
+          consolidationActive,
+          restrictionBlockers,
+          allowVoidedUserId,
+        ) => {
+          const reason = emailMatchedTutorBlockReason({
+            targetUserId,
+            linkedUserId,
+            retainedOwnerUserId,
+            ownership,
+            consolidationActive,
+            restrictionBlockers,
+            allowVoidedUserId,
+          });
+          const hasEffectiveBlocker = restrictionBlockers.some(
+            (b) =>
+              !(
+                allowVoidedUserId &&
+                b.userId === allowVoidedUserId &&
+                b.reason === "VOIDED"
+              ),
+          );
+          const shouldAllow =
+            (!linkedUserId || linkedUserId === targetUserId) &&
+            (!retainedOwnerUserId || retainedOwnerUserId === targetUserId) &&
+            (!ownership ||
+              (targetUserId !== null &&
+                !ownership.quarantineUserIds.includes(targetUserId) &&
+                ownership.readerUserId === targetUserId)) &&
+            !consolidationActive &&
+            !hasEffectiveBlocker;
+          expect(reason === null).toBe(shouldAllow);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("hashesEqual returns exact string equality across arbitrary lengths without throwing (#1136)", () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 128 }), fc.string({ maxLength: 128 }), (a, b) => {
+        expect(hashesEqual(a, a)).toBe(true);
+        expect(hashesEqual(a, b)).toBe(a === b);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
   it("create-admin bootstrap role resolution rejects retired/voided/suspended targets and only skips HEAD when a live HEAD exists (#1075)", () => {
     const existingArb: fc.Arbitrary<ExistingBootstrapUser | null> = fc.option(
       fc.record({
