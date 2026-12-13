@@ -15,22 +15,40 @@ import {
   registerDbPoolMetricsProvider,
 } from "./observability/metrics";
 
-const DB_POOL_MAX = 20;
+export const DEFAULT_DB_POOL_MAX = 20;
+export const MIN_DB_POOL_MAX = 1;
+export const MAX_DB_POOL_MAX = 50;
 const DB_POOL_PRESSURE_WARN_INTERVAL_MS = 10_000;
+
+/**
+ * Resolve the bounded `pg.Pool` connection cap from `DATABASE_POOL_MAX`.
+ * Defaults to 20 (safe for local/CI); production Compose sets 15 to match
+ * PostgreSQL `max_connections=40` on a 2 GiB host with headroom for
+ * LISTEN/NOTIFY, migrations, backups, and blue/green overlap.
+ */
+export function resolveDatabasePoolMax(raw?: string): number {
+  if (!raw) return DEFAULT_DB_POOL_MAX;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return DEFAULT_DB_POOL_MAX;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed)) return DEFAULT_DB_POOL_MAX;
+  return Math.min(MAX_DB_POOL_MAX, Math.max(MIN_DB_POOL_MAX, parsed));
+}
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
   prismaPool: Pool | undefined;
+  prismaPoolMax: number | undefined;
   prismaDatabaseUrl: string | undefined;
   prismaPoolPressureWarnAt: number | undefined;
 };
 
-function checkPoolPressure(pool: Pool): void {
+function checkPoolPressure(pool: Pool, poolMax: number): void {
   const total = pool.totalCount;
   const idle = pool.idleCount;
   const waiting = pool.waitingCount;
   const active = Math.max(0, total - idle);
-  if (waiting > 0 || active / DB_POOL_MAX >= 0.8) {
+  if (waiting > 0 || active / poolMax >= 0.8) {
     const now = Date.now();
     if (
       now - (globalForPrisma.prismaPoolPressureWarnAt ?? 0) >=
@@ -42,15 +60,15 @@ function checkPoolPressure(pool: Pool): void {
         idle,
         active,
         waiting,
-        max: DB_POOL_MAX,
+        max: poolMax,
       });
     }
   }
 }
 
-function instrumentPool(pool: Pool): Pool {
+function instrumentPool(pool: Pool, poolMax: number): Pool {
   pool.on("acquire", () => {
-    checkPoolPressure(pool);
+    checkPoolPressure(pool, poolMax);
   });
   const originalConnect = pool.connect.bind(pool);
   pool.connect = ((callback?: unknown) => {
@@ -62,7 +80,7 @@ function instrumentPool(pool: Pool): Pool {
         ) => void
       )((err, client, done) => {
         observeDbPoolAcquireDuration((performance.now() - startedAt) / 1000);
-        checkPoolPressure(pool);
+        checkPoolPressure(pool, poolMax);
         (
           callback as (
             err: Error | undefined,
@@ -76,7 +94,7 @@ function instrumentPool(pool: Pool): Pool {
     return pending.then(
       (client) => {
         observeDbPoolAcquireDuration((performance.now() - startedAt) / 1000);
-        checkPoolPressure(pool);
+        checkPoolPressure(pool, poolMax);
         return client;
       },
       (error: unknown) => {
@@ -90,12 +108,13 @@ function instrumentPool(pool: Pool): Pool {
 
 // Prisma 7 connects through a driver adapter (the connection URL is no longer in the schema).
 const createPrismaClient = (connectionString: string | undefined) => {
+  const poolMax = resolveDatabasePoolMax(process.env.DATABASE_POOL_MAX);
   const poolConfig: PoolConfig = {
     // Docker builds skip env validation and import server routes without secrets.
     // Leave the pool unconfigured until runtime; importing never needs a connection.
     // Normal runtime env validation still requires a valid DATABASE_URL.
     connectionString,
-    max: DB_POOL_MAX,
+    max: poolMax,
     connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 30_000,
     statement_timeout: 30_000,
@@ -111,7 +130,7 @@ const createPrismaClient = (connectionString: string | undefined) => {
   let pool: Pool | undefined;
   let adapter: PrismaPg;
   if (connectionString) {
-    pool = instrumentPool(new Pool(poolConfig));
+    pool = instrumentPool(new Pool(poolConfig), poolMax);
     adapter = new PrismaPg(pool, {
       ...schedulingPgOptions,
       disposeExternalPool: true,
@@ -129,7 +148,7 @@ const createPrismaClient = (connectionString: string | undefined) => {
     log:
       env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],
   });
-  return { client, pool };
+  return { client, pool, poolMax };
 };
 
 /** Under tests, a rejected database URL must never instantiate a driver pool or
@@ -224,6 +243,7 @@ if (testDatabaseGuardError) {
     const created = createPrismaClient(normalizedUrl);
     baseDb = created.client;
     globalForPrisma.prismaPool = created.pool;
+    globalForPrisma.prismaPoolMax = created.poolMax;
   }
   resolvedDb = scopedDatabase(baseDb);
 
@@ -236,6 +256,9 @@ if (testDatabaseGuardError) {
 
 registerDbPoolMetricsProvider(() => {
   const pool = globalForPrisma.prismaPool;
+  const max =
+    globalForPrisma.prismaPoolMax ??
+    resolveDatabasePoolMax(process.env.DATABASE_POOL_MAX);
   if (!pool) {
     return {
       configured: false,
@@ -243,7 +266,7 @@ registerDbPoolMetricsProvider(() => {
       idle: 0,
       waiting: 0,
       active: 0,
-      max: DB_POOL_MAX,
+      max,
     };
   }
   const total = pool.totalCount;
@@ -256,7 +279,7 @@ registerDbPoolMetricsProvider(() => {
     idle,
     waiting,
     active,
-    max: DB_POOL_MAX,
+    max,
   };
 });
 

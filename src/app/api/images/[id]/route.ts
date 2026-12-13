@@ -2,7 +2,9 @@ import { type NextRequest } from "next/server";
 
 import { isSafeImageId } from "~/lib/page-blocks";
 import { trustedClientIp } from "~/server/auth/client-ip";
+import { toResponseBytes } from "~/server/binary-body";
 import { db } from "~/server/db";
+import { readHomeImageWithCache } from "~/server/home/image-cache";
 import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 
@@ -107,17 +109,19 @@ export async function GET(
 
     let image: { data: Uint8Array; mimeType: string } | null;
     try {
-      image = await db.homeImage.findUnique({
-        where: { id },
-        select: { data: true, mimeType: true },
-      });
+      image = await readHomeImageWithCache(id, () =>
+        db.homeImage.findUnique({
+          where: { id },
+          select: { data: true, mimeType: true },
+        }),
+      );
     } catch {
       return serviceUnavailableResponse();
     }
     if (!image) {
       return notFoundResponse();
     }
-    const body = new Uint8Array(image.data);
+    const body = toResponseBytes(image.data);
     return new Response(body, {
       status: 200,
       headers: {
