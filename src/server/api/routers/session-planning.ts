@@ -105,19 +105,21 @@ export const sessionPlanningRouter = createTRPCRouter({
     .query(({ ctx, input }) => {
       const ip = trustedClientIp(ctx.headers);
       if (
-        !rateLimit(`live-poll:fp:ip:${ip}`, { max: 240, windowMs: 60_000 }).ok ||
-        !rateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 }).ok
+        !rateLimit(`live-poll:fp:ip:${ip}`, { max: 600, windowMs: 60_000 }).ok
       ) {
         throw new TRPCError({ code: "TOO_MANY_REQUESTS" });
       }
       if (!ctx.session?.user) {
         throw new TRPCError({ code: "UNAUTHORIZED" });
       }
+      // Charge per-user and global budgets only for authenticated callers so
+      // cookie-less traffic cannot exhaust signed-in live-poll capacity.
       if (
         !rateLimit(`live-poll:fp:user:${ctx.session.user.id}`, {
           max: 60,
           windowMs: 60_000,
-        }).ok
+        }).ok ||
+        !rateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 }).ok
       ) {
         throw new TRPCError({ code: "TOO_MANY_REQUESTS" });
       }

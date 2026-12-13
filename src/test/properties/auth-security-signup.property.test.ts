@@ -3966,17 +3966,20 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
     );
   });
 
-  it("rateLimit namespaces isolate auth-boundary, live-poll, and i18n keys from authenticated and signin namespaces", () => {
+  it("rateLimit namespaces isolate auth-boundary, invitation-auth, live-poll, and i18n keys from authenticated and signin namespaces", () => {
     fc.assert(
       fc.property(
         safeSegmentArb,
-        fc.constantFrom("auth-route:", "signin-invitation:", "register-action:"),
+        fc.constantFrom("signin-invitation:", "register-action:"),
         fc.constantFrom("live-poll:sse:", "live-poll:fp:", "live-poll:identity:"),
         fc.constantFrom("i18n-bundle:", "locale-action:"),
-        (suffix, authBoundaryPrefix, livePollPrefix, i18nPrefix) => {
-          expect(resolveRateLimitNamespace(`${authBoundaryPrefix}${suffix}`)).toBe(
+        (suffix, invitationAuthPrefix, livePollPrefix, i18nPrefix) => {
+          expect(resolveRateLimitNamespace(`auth-route:${suffix}`)).toBe(
             "auth-boundary",
           );
+          expect(
+            resolveRateLimitNamespace(`${invitationAuthPrefix}${suffix}`),
+          ).toBe("invitation-auth");
           expect(resolveRateLimitNamespace(`${livePollPrefix}${suffix}`)).toBe(
             "live-poll",
           );

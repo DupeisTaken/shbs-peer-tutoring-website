@@ -144,9 +144,9 @@ describe("GET /api/i18n/bundle/[locale]/[tier]/[hash]", () => {
     expect(compiledClientI18nCacheSizeForTest()).toBe(sizeBefore);
   });
 
-  it("rate-limits hash-miss fallback amplification and per-IP bundle floods with 429", async () => {
+  it("rate-limits hash-miss fallback amplification and per-IP bundle floods with 429 while preserving school-NAT headroom", async () => {
     vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 200; i++) {
       const res = await GET(
         new Request(
           "http://localhost/api/i18n/bundle/en/public/0000000000000000.js",
@@ -178,9 +178,9 @@ describe("GET /api/i18n/bundle/[locale]/[tier]/[hash]", () => {
     expect(missBlocked.status).toBe(429);
     expect(missBlocked.headers.get("retry-after")).toBeTruthy();
 
-    // Valid exact-hash requests still have their own per-IP cap (120/min).
+    // Valid exact-hash requests still have their own per-IP cap (600/min).
     const compiled = await getCompiledClientI18nBundle("en", "public");
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 600; i++) {
       const res = await GET(
         new Request(`http://localhost${compiled.scriptUrl}`, {
           headers: { "x-signup-client-ip": "192.0.2.97" },

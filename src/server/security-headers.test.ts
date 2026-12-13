@@ -6,6 +6,7 @@ import {
   API_ENFORCED_CSP,
   BOUNDARY_SECURITY_HEADERS,
   CSP_NONCE_HEADER,
+  SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES,
   STATIC_FALLBACK_ENFORCED_CSP,
   applyBoundarySecurityHeaders,
   attachProxyRequestHeaderOverrides,
@@ -13,6 +14,48 @@ import {
   generateCspNonce,
   isHttpsRequest,
 } from "./security-headers";
+
+function parseCsp(policy: string): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const rawDirective of policy.split(";")) {
+    const trimmed = rawDirective.trim();
+    if (!trimmed) continue;
+    const [name, ...sources] = trimmed.split(/\s+/);
+    if (name) map.set(name, sources);
+  }
+  return map;
+}
+
+/** Match a resource URL against a parsed CSP source list per CSP3 host/scheme semantics. */
+function cspAllowsUrl(
+  sources: readonly string[],
+  rawUrl: string,
+  selfOrigin = "https://school.example",
+): boolean {
+  if (sources.includes("'none'")) return false;
+  const url = new URL(rawUrl, selfOrigin);
+  for (const expr of sources) {
+    if (expr === "'self'" && url.origin === new URL(selfOrigin).origin) {
+      return true;
+    }
+    if (expr.endsWith(":") && !expr.includes("//") && url.protocol === expr) {
+      return true;
+    }
+    if (expr.startsWith("https://")) {
+      if (url.protocol !== "https:") continue;
+      const hostPattern = expr.slice("https://".length);
+      if (hostPattern.startsWith("*.")) {
+        const suffix = hostPattern.slice(1); // ".alicdn.com"
+        if (url.hostname.endsWith(suffix) && url.hostname.length > suffix.length) {
+          return true;
+        }
+      } else if (url.hostname === hostPattern) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 describe("security-headers", () => {
   it("generates unique 128-bit base64 CSP nonces", () => {
@@ -144,9 +187,99 @@ describe("security-headers", () => {
     ).toBe(false);
   });
 
-  it("keeps STATIC_FALLBACK_ENFORCED_CSP aligned with Caddyfile", () => {
-    const caddy = readFileSync(path.resolve(process.cwd(), "Caddyfile"), "utf8");
-    const match = /\?Content-Security-Policy "([^"]+)"/.exec(caddy);
-    expect(match?.[1]).toBe(STATIC_FALLBACK_ENFORCED_CSP);
+  it("permits required Aliyun CAPTCHA 2.0 resource origins while blocking untrusted third-party origins", () => {
+    const nonce = generateCspNonce();
+    const policies = [
+      parseCsp(
+        buildEnforcedCsp({ nonce, isDev: false, upgradeInsecureRequests: true }),
+      ),
+      parseCsp(STATIC_FALLBACK_ENFORCED_CSP),
+    ];
+
+    for (const parsed of policies) {
+      // Required Aliyun CAPTCHA 2.0 runtime resources:
+      expect(
+        cspAllowsUrl(
+          parsed.get("script-src")!,
+          "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js",
+        ),
+      ).toBe(true);
+      expect(
+        cspAllowsUrl(
+          parsed.get("style-src")!,
+          "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/style.css",
+        ),
+      ).toBe(true);
+      expect(
+        cspAllowsUrl(
+          parsed.get("img-src")!,
+          "https://o.alicdn.com/captcha-frontend/assets/slider.png",
+        ),
+      ).toBe(true);
+      expect(
+        cspAllowsUrl(
+          parsed.get("img-src")!,
+          "https://captcha-img.oss-cn-shanghai.aliyuncs.com/puzzle.png",
+        ),
+      ).toBe(true);
+      expect(
+        cspAllowsUrl(
+          parsed.get("font-src")!,
+          "https://at.alicdn.com/t/captcha-icons.woff2",
+        ),
+      ).toBe(true);
+      expect(
+        cspAllowsUrl(
+          parsed.get("connect-src")!,
+          "https://prefix.captcha-open.aliyuncs.com/init",
+        ),
+      ).toBe(true);
+      expect(
+        cspAllowsUrl(
+          parsed.get("frame-src")!,
+          "https://prefix.captcha-open.aliyuncs.com/challenge",
+        ),
+      ).toBe(true);
+
+      // Untrusted third-party origins and plaintext HTTP must remain blocked:
+      for (const directive of [
+        "script-src",
+        "style-src",
+        "img-src",
+        "font-src",
+        "connect-src",
+        "frame-src",
+      ]) {
+        expect(
+          cspAllowsUrl(parsed.get(directive)!, "https://evil.example/payload"),
+          `${directive} must block evil.example`,
+        ).toBe(false);
+        expect(
+          cspAllowsUrl(parsed.get(directive)!, "http://o.alicdn.com/insecure"),
+          `${directive} must block plaintext http://`,
+        ).toBe(false);
+      }
+      expect(parsed.get("object-src")).toEqual(["'none'"]);
+      expect(parsed.get("frame-ancestors")).toEqual(["'none'"]);
+    }
+  });
+
+  it("keeps STATIC_FALLBACK_ENFORCED_CSP aligned with Caddyfile, Caddyfile.bluegreen, and buildEnforcedCsp", () => {
+    for (const file of ["Caddyfile", "Caddyfile.bluegreen"]) {
+      const caddy = readFileSync(path.resolve(process.cwd(), file), "utf8");
+      const match = /\?Content-Security-Policy "([^"]+)"/.exec(caddy);
+      expect(match?.[1], file).toBe(STATIC_FALLBACK_ENFORCED_CSP);
+    }
+    const builtDirectives = buildEnforcedCsp({
+      nonce: generateCspNonce(),
+      isDev: false,
+      upgradeInsecureRequests: true,
+    })
+      .split("; ")
+      .filter((d) => !d.startsWith("script-src "));
+    expect(builtDirectives).toEqual([
+      ...SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES,
+      "upgrade-insecure-requests",
+    ]);
   });
 });

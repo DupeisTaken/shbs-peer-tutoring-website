@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  rateLimitEntryCountForTest,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
 const state = vi.hoisted(() => ({
   auth: vi.fn(),
   signIn: vi.fn(),
@@ -121,7 +124,7 @@ afterEach(() => {
   resetRateLimitsForTest();
 });
 
-it("rate-limits rememberInvitation and invitationSignIn before touching inspectAccountInvitation", async () => {
+it("rate-limits verified rememberInvitation and invitationSignIn before touching inspectAccountInvitation on overflow", async () => {
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   state.headers = new Headers({ "x-signup-client-ip": "192.0.2.101" });
   const handoff = { invitationId: "invlimit1", proof: "b".repeat(64) };
@@ -142,6 +145,71 @@ it("rate-limits rememberInvitation and invitationSignIn before touching inspectA
   await expect(invitationSignIn(input)).rejects.toThrow(/Too many attempts/);
   expect(state.inspect).not.toHaveBeenCalled();
 });
+
+it("does not allocate per-invitationId buckets or touch auth-boundary on unverified random-ID floods", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  state.inspect.mockRejectedValue(new Error("INVITATION_INVALID"));
+
+  // Flood with 150 distinct random invitationIds from one IP.
+  for (let i = 0; i < 150; i++) {
+    state.headers = new Headers({ "x-signup-client-ip": "198.51.100.10" });
+    await expect(
+      rememberInvitation({
+        invitationId: `bogus${i}`,
+        proof: "c".repeat(64),
+      }),
+    ).rejects.toThrow("INVITATION_INVALID");
+  }
+
+  // Only the IP bucket and global bucket exist in invitation-auth (2 entries total, ZERO per-ID entries),
+  // and auth-boundary (/api/auth/*) has 0 entries.
+  expect(rateLimitEntryCountForTest("invitation-auth")).toBe(2);
+  expect(rateLimitEntryCountForTest("auth-boundary")).toBe(0);
+});
+
+it("prevents forged-proof spam against a victim invitationId from locking out the legitimate recipient", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const victimId = "victimInv42";
+  const validProof = "d".repeat(64);
+  const forgedProof = "e".repeat(64);
+
+  state.inspect.mockImplementation(
+    async (_db: unknown, args: { invitationId: string; proof: string }) => {
+      if (args.invitationId === victimId && args.proof === validProof) {
+        return {
+          kind: "LOGIN",
+          email: "victim@example.test",
+          requiresSignIn: true,
+          mfaRequired: false,
+          needsPassword: false,
+          completed: false,
+        };
+      }
+      throw new Error("INVITATION_INVALID");
+    },
+  );
+
+  // Attacker hammers the victim's known invitationId 30 times (> per-ID limit of 20) with wrong proof.
+  state.headers = new Headers({ "x-signup-client-ip": "198.51.100.20" });
+  for (let i = 0; i < 30; i++) {
+    await expect(
+      rememberInvitation({ invitationId: victimId, proof: forgedProof }),
+    ).rejects.toThrow("INVITATION_INVALID");
+    await expect(
+      invitationSignIn({ invitationId: victimId, proof: forgedProof }),
+    ).rejects.toThrow("INVITATION_INVALID");
+  }
+
+  // Legitimate recipient with the real proof is NOT locked out.
+  state.headers = new Headers({ "x-signup-client-ip": "198.51.100.21" });
+  await expect(
+    rememberInvitation({ invitationId: victimId, proof: validProof }),
+  ).resolves.toBeUndefined();
+  await expect(
+    invitationSignIn({ invitationId: victimId, proof: validProof }),
+  ).resolves.toMatchObject({ signedIn: true, completedLogin: true });
+});
+
 it("retains enforced MFA without consuming a sign-in-only source", async () => {
   state.inspect.mockResolvedValue({
     kind: "LOGIN",
@@ -157,32 +225,6 @@ it("retains enforced MFA without consuming a sign-in-only source", async () => {
   expect(state.redeem).not.toHaveBeenCalled();
 });
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  resetRateLimitsForTest();
-});
-
-it("rate-limits rememberInvitation and invitationSignIn before touching inspectAccountInvitation", async () => {
-  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
-  state.headers = new Headers({ "x-signup-client-ip": "192.0.2.101" });
-  const handoff = { invitationId: "invlimit1", proof: "b".repeat(64) };
-
-  for (let i = 0; i < 20; i++) {
-    await rememberInvitation(handoff);
-  }
-  state.inspect.mockClear();
-  await expect(rememberInvitation(handoff)).rejects.toThrow(
-    /Too many attempts/,
-  );
-  expect(state.inspect).not.toHaveBeenCalled();
-
-  for (let i = 0; i < 20; i++) {
-    await invitationSignIn(input);
-  }
-  state.inspect.mockClear();
-  await expect(invitationSignIn(input)).rejects.toThrow(/Too many attempts/);
-  expect(state.inspect).not.toHaveBeenCalled();
-});
 it("resumes sign-in-only completion after the exact recipient completes MFA", async () => {
   state.auth.mockResolvedValue({ user: { id: "recipient" } });
   state.inspect.mockResolvedValue({
@@ -198,6 +240,7 @@ it("resumes sign-in-only completion after the exact recipient completes MFA", as
   expect(state.signIn).not.toHaveBeenCalled();
   expect(state.redeem).toHaveBeenCalledOnce();
 });
+
 it("never automatically accepts participation when the code signs in an existing account", async () => {
   state.inspect.mockResolvedValue({
     kind: "CREW",
@@ -210,31 +253,4 @@ it("never automatically accepts participation when the code signs in an existing
     completedLogin: false,
   });
   expect(state.redeem).not.toHaveBeenCalled();
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  resetRateLimitsForTest();
-});
-
-it("rate-limits rememberInvitation and invitationSignIn before touching inspectAccountInvitation", async () => {
-  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
-  state.headers = new Headers({ "x-signup-client-ip": "192.0.2.101" });
-  const handoff = { invitationId: "invlimit1", proof: "b".repeat(64) };
-
-  for (let i = 0; i < 20; i++) {
-    await rememberInvitation(handoff);
-  }
-  state.inspect.mockClear();
-  await expect(rememberInvitation(handoff)).rejects.toThrow(
-    /Too many attempts/,
-  );
-  expect(state.inspect).not.toHaveBeenCalled();
-
-  for (let i = 0; i < 20; i++) {
-    await invitationSignIn(input);
-  }
-  state.inspect.mockClear();
-  await expect(invitationSignIn(input)).rejects.toThrow(/Too many attempts/);
-  expect(state.inspect).not.toHaveBeenCalled();
 });

@@ -2,7 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { User } from "next-auth";
 import type { JWT } from "next-auth/jwt";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
-import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  rateLimitEntryCountForTest,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
 import {
   PENDING_2FA_COOKIE,
   serializePendingTwoFactorCookie,
@@ -29,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   getFeatures: vi.fn(),
   ensureNameFallbackForRole: vi.fn(),
   reconcileManagementReviewNotifications: vi.fn(),
+  consumeInvitationLogin: vi.fn(),
+  clientIp: "test-ip",
   bootstrapEmails: "",
 }));
 vi.mock("~/env", () => ({
@@ -59,8 +64,11 @@ vi.mock("./credentials", () => ({
   SIGNIN_IDENTIFIER_MAX_LENGTH: 320,
   SIGNIN_MAX_PER_IP: 1000,
   SIGNIN_WINDOW_MS: 15 * 60_000,
-  clientIpFromRequest: () => "test-ip",
+  clientIpFromRequest: () => mocks.clientIp,
   verifySigninPassword: mocks.verifyPassword,
+}));
+vi.mock("./account-invitations", () => ({
+  consumeInvitationLogin: mocks.consumeInvitationLogin,
 }));
 vi.mock("./two-factor", () => ({ verifyLoginCode: mocks.verifyCode }));
 vi.mock("~/server/program/features", () => ({
@@ -112,6 +120,8 @@ beforeEach(() => {
   mocks.ensureUserUsername.mockReset();
   mocks.ensureNameFallbackForRole.mockReset();
   mocks.reconcileManagementReviewNotifications.mockReset();
+  mocks.consumeInvitationLogin.mockReset().mockResolvedValue(null);
+  mocks.clientIp = "test-ip";
   mocks.bootstrapEmails = "";
   mocks.lockUsernameNamespace.mockReset();
   mocks.getFeatures.mockReset().mockResolvedValue({ EMAIL_2FA: true });
@@ -621,4 +631,68 @@ it("increments profileVersion on bootstrap roleBump and excludes retired/voided 
     role: "HEAD",
     profileVersion: { increment: 1 },
   });
+});
+
+it("prevents account_invitation random-ID floods from exhausting auth-boundary or locking out victim invitationIds", async () => {
+  const victimId = "victim-inv-99";
+  const validProof = "a".repeat(64);
+  const forgedProof = "f".repeat(64);
+
+  mocks.consumeInvitationLogin.mockImplementation(
+    async (id: string, proof: string) =>
+      id === victimId && proof === validProof
+        ? {
+            id: "victim-user",
+            name: "Victim User",
+            email: "victim@example.test",
+            sessionVersion: 1,
+          }
+        : null,
+  );
+
+  // 150 bogus random invitationIds from one attacker IP allocate ZERO per-ID entries
+  // and ZERO auth-boundary entries.
+  mocks.clientIp = "198.51.100.30";
+  for (let i = 0; i < 150; i++) {
+    await expect(
+      mocks.authorize!(
+        {
+          intent: "account_invitation",
+          invitationId: `random-${i}`,
+          proof: forgedProof,
+        },
+        new Request("http://localhost/api/auth/callback/credentials"),
+      ),
+    ).resolves.toBeNull();
+  }
+  expect(rateLimitEntryCountForTest("invitation-auth")).toBe(2); // ip + global only
+  expect(rateLimitEntryCountForTest("auth-boundary")).toBe(0);
+
+  // 20 wrong-proof attempts against the victim's invitationId (> per-ID limit of 10)
+  // do NOT lock out the legitimate victim.
+  mocks.clientIp = "198.51.100.31";
+  for (let i = 0; i < 20; i++) {
+    await expect(
+      mocks.authorize!(
+        {
+          intent: "account_invitation",
+          invitationId: victimId,
+          proof: forgedProof,
+        },
+        new Request("http://localhost/api/auth/callback/credentials"),
+      ),
+    ).resolves.toBeNull();
+  }
+
+  mocks.clientIp = "198.51.100.32";
+  await expect(
+    mocks.authorize!(
+      {
+        intent: "account_invitation",
+        invitationId: victimId,
+        proof: validProof,
+      },
+      new Request("http://localhost/api/auth/callback/credentials"),
+    ),
+  ).resolves.toMatchObject({ id: "victim-user", sessionVersion: 1 });
 });
