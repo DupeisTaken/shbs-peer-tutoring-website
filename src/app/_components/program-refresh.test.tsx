@@ -599,7 +599,7 @@ it("wraps the Program Refresh section and both scheduled and immediate review di
   expect(section?.className).toContain("warning-surface");
 
   fireEvent.change(screen.getByLabelText(en.scheduledRefresh.timeLabel), {
-    target: { value: "2030-06-15T12:00" },
+    target: { value: "2026-11-01T08:00" },
   });
   fireEvent.change(screen.getByLabelText(en.admin.program.confirmLabel), {
     target: { value: "REFRESH" },

@@ -8594,7 +8594,7 @@
       "SCHEDULED_REFRESH_HEAD_CHANGED": "Le Responsable a changé après l'approbation. Le Responsable actuel doit examiner une nouvelle planification.",
       "SCHEDULED_REFRESH_REVIEW_CHANGED": "Les conditions de renouvellement examinées ont changé. Rechargez et examinez une nouvelle planification.",
       "SCHEDULED_REFRESH_EXECUTION_FAILED": "Le renouvellement n'a pas pu aboutir après plusieurs tentatives. Vérifiez le déploiement, puis examinez une nouvelle planification ou annulez celle-ci.",
-      "SCHEDULED_REFRESH_AFTER_OPENING": "Choisissez une heure de renouvellement au plus tard égale à l'ouverture préparée des inscriptions élèves, ou mettez d'abord à jour cette préparation."
+      "SCHEDULED_REFRESH_AFTER_OPENING": "Choisissez une heure de renouvellement au plus tard égale à la première ouverture préparée des inscriptions, ou mettez d'abord à jour cette préparation."
     },
     "subtitle": "{current} → {next} · {mode} · {zone}",
     "notScheduledBadge": "Non planifié",
@@ -8633,7 +8633,7 @@
     "timingModeLabel": "Quand ce renouvellement doit-il s'exécuter ?",
     "modeScheduled": "Planifier pour plus tard",
     "modeImmediate": "Renouveler maintenant",
-    "openingBound": "Doit être antérieur ou égal à l'ouverture préparée des inscriptions élèves ({time}, {zone}).",
+    "openingBound": "Doit être antérieur ou égal à la première ouverture préparée des inscriptions ({time}, {zone}).",
     "immediateHelp": "Passe immédiatement à {target} après confirmation au lieu d'attendre une heure planifiée.",
     "immediateSupersedes": "Exécuter un renouvellement maintenant fera avancer la période immédiatement et remplacera le renouvellement actuellement planifié.",
     "immediateReviewTitle": "Examiner le renouvellement immédiat",

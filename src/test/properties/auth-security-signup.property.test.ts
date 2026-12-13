@@ -117,9 +117,15 @@ import {
 } from "~/lib/academics";
 import { graduationYear } from "~/lib/period";
 
+import {
+  earliestFutureRecruitmentOpening,
+  effectiveNextRecruitmentOpening,
+} from "~/lib/next-recruitment";
 import { isSignupWindowOpen, signupCountdown } from "~/lib/signup-window";
 import {
   publicSignupView,
+  resolvePublicTransitionSchedule,
+  type PublicRefreshScheduleState,
   type PublicSignupTransition,
 } from "~/lib/public-signup-transition";
 import { recruitmentStatus, type RecruitmentWindow } from "~/lib/recruitment";
@@ -1949,6 +1955,140 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("resolvePublicTransitionSchedule ignores prior-target terminal schedules while preserving same-target CANCELLED and unresolved mismatches (#1008)", () => {
+    const yearArb = fc.constantFrom("25-26", "26-27", "27-28");
+    const quarterArb = fc.constantFrom("Q1", "Q2", "Q3", "Q4");
+    const stateArb = fc.constantFrom<PublicRefreshScheduleState>(
+      "SCHEDULED",
+      "COMPLETED",
+      "CANCELLED",
+      "BLOCKED",
+      "FAILED",
+    );
+    const baseMs = Date.UTC(2026, 10, 1, 12, 0, 0);
+
+    fc.assert(
+      fc.property(
+        yearArb,
+        quarterArb,
+        yearArb,
+        quarterArb,
+        fc.boolean(),
+        stateArb,
+        fc.boolean(),
+        fc.integer({ min: -86_400_000, max: 86_400_000 }),
+        (
+          targetYear,
+          targetQuarter,
+          schedYear,
+          schedQuarter,
+          semesterMode,
+          state,
+          valid,
+          offsetMs,
+        ) => {
+          const executeAt = new Date(baseMs + offsetMs);
+          const resolved = resolvePublicTransitionSchedule(
+            {
+              destinationSchoolYear: schedYear,
+              destinationQuarter: schedQuarter,
+              semesterMode,
+              executeAt,
+              state,
+              valid,
+            },
+            {
+              destinationSchoolYear: targetYear,
+              destinationQuarter: targetQuarter,
+            },
+          );
+          const matchesTarget =
+            schedYear === targetYear &&
+            schedQuarter === targetQuarter &&
+            !semesterMode;
+          const terminal = state === "CANCELLED" || state === "COMPLETED";
+
+          if (!matchesTarget && terminal) {
+            expect(resolved).toEqual({ matchesSchedule: true, refresh: null });
+          } else {
+            expect(resolved.matchesSchedule).toBe(matchesTarget);
+            expect(resolved.refresh).toEqual({
+              executeAt: executeAt.toISOString(),
+              state,
+              valid,
+            });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("earliestFutureRecruitmentOpening is symmetric across tutee/tutor, respects explicit null clears, and picks the minimum strictly-future opening (#1008)", () => {
+    const baseMs = Date.UTC(2026, 10, 1, 12, 0, 0);
+    const instantArb = fc.option(
+      fc
+        .integer({ min: -86_400_000, max: 86_400_000 })
+        .map((offset) => new Date(baseMs + offset)),
+      { nil: null },
+    );
+    const prepArb = fc.option(fc.record({ opensAt: instantArb }), {
+      nil: null,
+    });
+    const destArb = fc.option(
+      fc.record({
+        tutee: fc.record({ opensAt: instantArb }),
+        tutor: fc.record({ opensAt: instantArb }),
+      }),
+      { nil: null },
+    );
+
+    fc.assert(
+      fc.property(prepArb, prepArb, destArb, (tuteePrep, tutorPrep, dest) => {
+        const source = {
+          preparations: { tutee: tuteePrep, tutor: tutorPrep },
+          destination: dest,
+        };
+        const effTutee = effectiveNextRecruitmentOpening(source, "tutee");
+        const effTutor = effectiveNextRecruitmentOpening(source, "tutor");
+
+        // Explicit preparation (including opensAt: null) overrides destination
+        expect(effTutee?.getTime() ?? null).toBe(
+          (tuteePrep ? tuteePrep.opensAt : (dest?.tutee.opensAt ?? null))?.getTime() ??
+            null,
+        );
+        expect(effTutor?.getTime() ?? null).toBe(
+          (tutorPrep ? tutorPrep.opensAt : (dest?.tutor.opensAt ?? null))?.getTime() ??
+            null,
+        );
+
+        const futureCandidates = [effTutee, effTutor].filter(
+          (d): d is Date => d !== null && d.getTime() > baseMs,
+        );
+        const earliest = earliestFutureRecruitmentOpening(source, baseMs);
+        if (futureCandidates.length === 0) {
+          expect(earliest).toBeNull();
+        } else {
+          const minMs = Math.min(...futureCandidates.map((d) => d.getTime()));
+          expect(earliest?.getTime()).toBe(minMs);
+        }
+
+        // Audience symmetry: swapping tutee and tutor produces the exact same bound
+        const swapped = earliestFutureRecruitmentOpening(
+          {
+            preparations: { tutee: tutorPrep, tutor: tuteePrep },
+            destination: dest
+              ? { tutee: dest.tutor, tutor: dest.tutee }
+              : null,
+          },
+          baseMs,
+        );
+        expect(swapped?.getTime() ?? null).toBe(earliest?.getTime() ?? null);
+      }),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 

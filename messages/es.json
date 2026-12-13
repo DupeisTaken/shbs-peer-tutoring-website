@@ -8594,7 +8594,7 @@
       "SCHEDULED_REFRESH_HEAD_CHANGED": "El Responsable cambió tras la aprobación. El Responsable actual debe revisar una nueva programación.",
       "SCHEDULED_REFRESH_REVIEW_CHANGED": "Las condiciones de actualización revisadas cambiaron. Recarga y revisa una nueva programación.",
       "SCHEDULED_REFRESH_EXECUTION_FAILED": "La actualización no pudo completarse tras varios intentos. Comprueba el despliegue y luego revisa una nueva programación o cancela esta.",
-      "SCHEDULED_REFRESH_AFTER_OPENING": "Elige una hora de actualización no posterior a la hora de apertura preparada de inscripción de estudiantes, o actualiza primero esa preparación."
+      "SCHEDULED_REFRESH_AFTER_OPENING": "Elige una hora de actualización no posterior a la hora de apertura preparada de inscripción más temprana, o actualiza primero esa preparación."
     },
     "subtitle": "{current} → {next} · {mode} · {zone}",
     "notScheduledBadge": "No programada",
@@ -8633,7 +8633,7 @@
     "timingModeLabel": "¿Cuándo debe ejecutarse esta actualización?",
     "modeScheduled": "Programar para más tarde",
     "modeImmediate": "Actualizar ahora",
-    "openingBound": "Debe ser igual o anterior a la apertura preparada de inscripción de estudiantes ({time}, {zone}).",
+    "openingBound": "Debe ser igual o anterior a la apertura preparada de inscripción más temprana ({time}, {zone}).",
     "immediateHelp": "Avanza inmediatamente a {target} tras confirmar en lugar de esperar una hora programada.",
     "immediateSupersedes": "Ejecutar una actualización ahora avanzará el periodo inmediatamente y reemplazará la actualización programada actualmente.",
     "immediateReviewTitle": "Revisar actualización inmediata",

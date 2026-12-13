@@ -72,3 +72,56 @@ export function sameNextRecruitmentTarget(a: NextRecruitmentTarget, b: NextRecru
     a.destinationSchoolYear === b.destinationSchoolYear && a.destinationQuarter === b.destinationQuarter &&
     a.semesterMode === b.semesterMode && a.modeRevision === b.modeRevision;
 }
+
+type NextRecruitmentOpeningSource = {
+  preparations: {
+    tutor: { opensAt: Date | string | null } | null;
+    tutee: { opensAt: Date | string | null } | null;
+  };
+  destination: {
+    tutor: { opensAt: Date | string | null };
+    tutee: { opensAt: Date | string | null };
+  } | null;
+};
+
+function parseOpeningInstant(value: Date | string | null | undefined): Date | null {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+
+/** Return the effective opening for one audience: an explicit preparation row
+ * (including a reviewed null clear) overrides any existing destination value. */
+export function effectiveNextRecruitmentOpening(
+  source: NextRecruitmentOpeningSource,
+  audience: "tutor" | "tutee",
+): Date | null {
+  const prepared = source.preparations[audience];
+  const raw = prepared
+    ? prepared.opensAt
+    : (source.destination?.[audience].opensAt ?? null);
+  return parseOpeningInstant(raw);
+}
+
+/** Earliest future signup opening across both tutee and tutor audiences.
+ * Scheduled refreshes must execute on or before this instant so neither public
+ * signup page degrades into needsReview before activation. */
+export function earliestFutureRecruitmentOpening(
+  source: NextRecruitmentOpeningSource,
+  now: Date | string | number,
+): Date | null {
+  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+  if (!Number.isFinite(nowMs)) return null;
+  let earliest: Date | null = null;
+  for (const audience of ["tutee", "tutor"] as const) {
+    const opening = effectiveNextRecruitmentOpening(source, audience);
+    if (
+      opening &&
+      opening.getTime() > nowMs &&
+      (!earliest || opening.getTime() < earliest.getTime())
+    ) {
+      earliest = opening;
+    }
+  }
+  return earliest;
+}

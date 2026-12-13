@@ -207,6 +207,68 @@ it("rejects elapsed scheduling and refresh later than an announced future openin
   expect(await db.scheduledProgramRefresh.count()).toBe(0);
 });
 
+it("bounds scheduled refresh against future tutor openings as well as tutee openings (#1008)", async () => {
+  const tutorOpensAt = new Date(Date.now() + 1_800_000);
+  const laterTuteeOpensAt = new Date(Date.now() + 7_200_000);
+  const snapshot = await caller("HEAD").program.nextRecruitment();
+  await caller("HEAD").program.prepareNextRecruitment({
+    audience: "tutor",
+    expectedTarget: snapshot.target,
+    expectedTimeZone: snapshot.timeZone,
+    expectedVersion: 0,
+    opensAt: tutorOpensAt,
+  });
+  await caller("HEAD").program.prepareNextRecruitment({
+    audience: "tutee",
+    expectedTarget: snapshot.target,
+    expectedTimeZone: snapshot.timeZone,
+    expectedVersion: 0,
+    opensAt: laterTuteeOpensAt,
+  });
+
+  // executeAt = now + 3600s is before tuteeOpensAt (+7200s) but after tutorOpensAt (+1800s).
+  await expect(
+    caller("HEAD").admin.scheduleRefresh(await input()),
+  ).rejects.toThrow("SCHEDULED_REFRESH_AFTER_OPENING");
+  expect(await db.scheduledProgramRefresh.count()).toBe(0);
+
+  // Scheduling at or before the earliest (tutor) opening succeeds.
+  const valid = await caller("HEAD").admin.scheduleRefresh({
+    ...(await input()),
+    executeAt: tutorOpensAt,
+  });
+  expect(valid.state).toBe("SCHEDULED");
+  expect(valid.executeAt).toEqual(tutorOpensAt);
+});
+
+it("enforces reused destination tutorSignupOpensAt unless explicitly cleared by preparation (#1008)", async () => {
+  const destTutorOpensAt = new Date(Date.now() + 1_800_000);
+  await db.term.create({
+    data: {
+      schoolYear: "26-27",
+      quarter: "Q2",
+      name: "26-27 Q2",
+      active: false,
+      tutorSignupOpensAt: destTutorOpensAt,
+    },
+  });
+
+  await expect(
+    caller("HEAD").admin.scheduleRefresh(await input()),
+  ).rejects.toThrow("SCHEDULED_REFRESH_AFTER_OPENING");
+
+  const snapshot = await caller("HEAD").program.nextRecruitment();
+  await caller("HEAD").program.prepareNextRecruitment({
+    audience: "tutor",
+    expectedTarget: snapshot.target,
+    expectedTimeZone: snapshot.timeZone,
+    expectedVersion: 0,
+    opensAt: null,
+  });
+  const scheduled = await caller("HEAD").admin.scheduleRefresh(await input());
+  expect(scheduled.state).toBe("SCHEDULED");
+});
+
 it("catches up once after downtime across competing workers and retains its completion receipt", async () => {
   const row = await caller("HEAD").admin.scheduleRefresh(await input());
   await due(row.id);

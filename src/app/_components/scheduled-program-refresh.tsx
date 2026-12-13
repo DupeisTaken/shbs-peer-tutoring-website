@@ -2,6 +2,7 @@
 
 import { useLocale, useTranslations } from "next-intl";
 import type { RouterOutputs } from "~/trpc/react";
+import { earliestFutureRecruitmentOpening } from "~/lib/next-recruitment";
 import { parseProgramDateTime } from "~/lib/program-time";
 import { quarterSemester } from "~/lib/period";
 import type { NextRecruitmentSettingsData } from "./next-recruitment-settings";
@@ -34,10 +35,9 @@ export type RefreshConditionsState = {
   changed: boolean;
   stalePreparation: boolean;
   sourceMismatch: boolean;
-  effectiveTuteeOpening: Date | null;
-  futureTuteeOpening: Date | null;
+  earliestFutureOpening: Date | null;
   schedulePhase: SchedulePhase;
-  timingIssue: "past_or_invalid" | "after_tutee_opening" | null;
+  timingIssue: "past_or_invalid" | "after_opening" | null;
   stagedFeatures: StagedFeatureChange[];
   hasActiveOrAttentionSchedule: boolean;
 };
@@ -93,16 +93,13 @@ export function evaluateRefreshConditions({
   );
   const sourceMismatch = snapshot.next.target.sourceTermId !== period.termId;
 
-  const rawTuteeOpening = snapshot.next.preparations.tutee
-    ? snapshot.next.preparations.tutee.opensAt
-    : (snapshot.next.refreshEvidence.destination?.tutee.opensAt ?? null);
-  const effectiveTuteeOpening = rawTuteeOpening
-    ? new Date(rawTuteeOpening)
-    : null;
-  const futureTuteeOpening =
-    effectiveTuteeOpening && effectiveTuteeOpening.getTime() > nowMs
-      ? effectiveTuteeOpening
-      : null;
+  const earliestFutureOpening = earliestFutureRecruitmentOpening(
+    {
+      preparations: snapshot.next.preparations,
+      destination: snapshot.next.refreshEvidence.destination,
+    },
+    nowMs,
+  );
 
   let schedulePhase: SchedulePhase = "none";
   if (liveSchedule) {
@@ -130,10 +127,10 @@ export function evaluateRefreshConditions({
       if (parsed.getTime() <= nowMs) {
         timingIssue = "past_or_invalid";
       } else if (
-        futureTuteeOpening &&
-        parsed.getTime() > futureTuteeOpening.getTime()
+        earliestFutureOpening &&
+        parsed.getTime() > earliestFutureOpening.getTime()
       ) {
-        timingIssue = "after_tutee_opening";
+        timingIssue = "after_opening";
       }
     } catch {
       timingIssue = "past_or_invalid";
@@ -162,8 +159,7 @@ export function evaluateRefreshConditions({
     changed,
     stalePreparation,
     sourceMismatch,
-    effectiveTuteeOpening,
-    futureTuteeOpening,
+    earliestFutureOpening,
     schedulePhase,
     timingIssue,
     stagedFeatures,

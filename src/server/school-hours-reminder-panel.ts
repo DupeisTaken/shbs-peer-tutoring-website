@@ -67,6 +67,7 @@ export function schoolHoursReminderPanel(
     error?: SchoolHoursRecipientFaultCode;
     draft?: { localTime: string; requestId: string };
     review?: { localTime: string; requestId: string; scheduledFor: Date };
+    open?: boolean;
   } = {},
 ) {
   const t = (english: string, chinese: string) =>
@@ -112,7 +113,7 @@ export function schoolHoursReminderPanel(
             : ""
       }
        ${state.reminders.length ? `<h3>${e(t("Your reminder emails", "你的提醒邮件"))}</h3><ul class="reminder-history">${state.reminders.map((row) => `<li><p><strong>${e(date(row.scheduledFor))}</strong><br><span class="reminder-status" data-status="${e(row.status)}">${e(statusLabel(row.status))}</span></p>${canCancel(row.status) ? `<form method="post" action="${e(action)}">${hidden("operation", "cancel")}${hidden("reminderId", row.id)}<button type="submit" class="button button-danger">${e(t("Cancel this reminder email", "取消此提醒邮件"))}</button></form>` : ""}</li>`).join("")}</ul>` : ""}`;
-  return `<section id="reminder" class="report-card reminder-panel"><details${options.review || options.error || active ? " open" : ""}>
+  return `<section id="reminder" class="report-card reminder-panel"><details${options.open || options.review || options.error || active ? " open" : ""}>
     <summary class="reminder-heading"><h2>${e(t("Email me a reminder", "发送邮件提醒"))}</h2></summary><div class="reminder-content">
     ${options.error ? `<p role="alert" class="reminder-error">${e(t(...messages[options.error]))}</p>` : ""}${form}
     <p class="reminder-help">${e(t("This personal link can send reminder emails only to the mailbox it was emailed to. Delivery may be delayed; unsent reminders can be cancelled here.", "此专属链接仅能向原收件邮箱发送提醒邮件。投递可能延迟，未发送的提醒邮件可在此取消。"))}</p>

@@ -301,8 +301,9 @@ records source provenance for the optional [continuation opening window](#contin
 Inside **Program Refresh → Authorize Refresh**, **Schedule for later** is the
 default mode (switch to **Refresh now** in the same entrance only to advance
 immediately). Choose a future date/time in the program timezone, type `REFRESH`,
-and confirm the final consequence review. A future prepared tutee opening cannot
-precede the scheduled refresh (bound shown inline).
+and confirm the final consequence review. A future prepared tutee or tutor
+opening cannot precede the scheduled refresh (the earliest bound is shown
+inline).
 
 - Full transition effects stay collapsed under **Effects & full refresh details**
   and appear in full inside the review modal.
