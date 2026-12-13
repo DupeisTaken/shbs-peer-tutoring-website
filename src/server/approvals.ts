@@ -3809,6 +3809,7 @@ export async function queueProposal(
         decision.applicationId,
         decision.accept,
         interviewChairTutorId,
+        decision.accept ? undefined : { chairEligibility: "recorded" },
       );
     }
     const requesterName = actor.name ?? actor.username ?? session.user.id;
