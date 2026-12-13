@@ -1,4 +1,7 @@
-import { requestAppealUrl } from "./request-appeal-token";
+import {
+  isRequestAppealWindowOpen,
+  requestAppealUrl,
+} from "./request-appeal-token";
 import { emailOrigin } from "./urls";
 import {
   DEFAULT_EMAIL_LOCALE,
@@ -25,24 +28,41 @@ export function requestNoticeEmailCopy(
   verified: boolean,
   modernAppealUrl?: string | null,
   locale: EmailLocale = DEFAULT_EMAIL_LOCALE,
+  now = Date.now(),
 ) {
   const language = normalizeEmailLocale(locale);
   const invalid = !!row.requestInvalid;
   const tutor = row.requestKind === "application";
-  const canAppeal =
-    invalid && (row.requestKind !== "survey" || !!modernAppealUrl);
+  const explicitAppealUrl =
+    typeof modernAppealUrl === "string" && modernAppealUrl.length > 0
+      ? modernAppealUrl
+      : null;
+  const resolvedAppealUrl = !invalid
+    ? null
+    : row.requestKind === "survey"
+      ? explicitAppealUrl
+      : modernAppealUrl !== undefined
+        ? explicitAppealUrl
+        : isRequestAppealWindowOpen(row.createdAt, now)
+          ? requestAppealUrl(row.id, row.createdAt)
+          : null;
+  const canAppeal = !!resolvedAppealUrl;
   const appealEnglish =
     row.requestKind === "survey"
       ? canAppeal
         ? "Submit an appeal before the current signup period ends. If the appeal is rejected, this request closes and loses its place in line."
         : "This appeal link is unavailable. Sign in to your account or contact the program team."
-      : "You can appeal this decision using the button below.";
+      : canAppeal
+        ? "You can appeal this decision using the button below."
+        : "This appeal link is unavailable. Contact the program team.";
   const appealChinese =
     row.requestKind === "survey"
       ? canAppeal
         ? "请在当前报名周期结束前提交申诉。如果申诉未通过，本申请将关闭并失去原有排队顺序。"
         : "此申诉链接不可用。请登录你的账号或联系项目团队。"
-      : "你可以点击下方按钮对此决定提出申诉。";
+      : canAppeal
+        ? "你可以点击下方按钮对此决定提出申诉。"
+        : "此申诉链接不可用。请联系项目团队。";
   const timeZone = row.requestTimeZone ?? "Asia/Shanghai";
   const time = (locale: string) =>
     row.requestSubmittedAt
@@ -77,7 +97,7 @@ export function requestNoticeEmailCopy(
           en: "Appeal this decision",
           zh: "对此决定提出申诉",
         }),
-        url: modernAppealUrl ?? requestAppealUrl(row.id, row.createdAt),
+        url: resolvedAppealUrl,
       }
     : {
         label: emailText(language, {
@@ -103,9 +123,15 @@ export function requestNoticeEmailCopy(
       locale: language,
       preview: emailText(language, {
         en: invalid
-          ? "Check your request status and appeal options."
+          ? canAppeal
+            ? "Check your request status and appeal options."
+            : "Check your request status."
           : "Your request is back in review.",
-        zh: invalid ? "查看你的申请状态及申诉方式。" : "你的申请已恢复正常审核。",
+        zh: invalid
+          ? canAppeal
+            ? "查看你的申请状态及申诉方式。"
+            : "查看你的申请状态。"
+          : "你的申请已恢复正常审核。",
       }),
       body,
       eyebrow: emailText(language, { en: "REQUEST STATUS", zh: "申请状态" }),

@@ -24,6 +24,7 @@ function fixture() {
     id: "mail",
     userId: "reader",
     category: "info",
+    event: "program_update",
     sourceNotificationId: "notice" as string | null,
     status: "PENDING",
     attempts: 0,
@@ -45,12 +46,14 @@ function fixture() {
             mergedIntoId: string | null;
             recoveryVoidedAt: Date | null;
             suspendedAt: Date | null;
+            tutorAccessRevoked?: boolean;
           } | null>
         >()
         .mockResolvedValue({
           mergedIntoId: null,
           recoveryVoidedAt: null,
           suspendedAt: null,
+          tutorAccessRevoked: false,
         }),
     },
     historyRowOwnership: {
@@ -259,5 +262,35 @@ it.each(["CANCELLED", "CANCELLED_RECOVERY"])(
       attempts: 1,
       attemptId: attempt,
     });
+  },
+);
+
+it.each(["interview_scheduled", "interview_panel_assigned"] as const)(
+  "withholds %s email admission when tutorAccessRevoked is true (#1016)",
+  async (event) => {
+    const { db, tx, row, lease } = fixture();
+    row.event = event;
+    tx.user.findUnique.mockResolvedValue({
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      suspendedAt: null,
+      tutorAccessRevoked: true,
+    });
+    expect(await admitIdentityNotice(db, row.id, lease, null)).toBeNull();
+    expect(tx.emailDelivery.update).not.toHaveBeenCalled();
+    expect(row.status).toBe("CANCELLED");
+
+    // Non-interview account mail remains admissible even when tutor access is revoked.
+    const ordinary = fixture();
+    ordinary.row.event = "program_update";
+    ordinary.tx.user.findUnique.mockResolvedValue({
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      suspendedAt: null,
+      tutorAccessRevoked: true,
+    });
+    expect(
+      await admitIdentityNotice(ordinary.db, ordinary.row.id, ordinary.lease, null),
+    ).toBeTruthy();
   },
 );

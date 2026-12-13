@@ -442,4 +442,70 @@ describe("request-invalidity under-lock live-actor verification", () => {
       "canonicalActor",
     ]);
   });
+
+  it.each(["REJECTED", "RECALLED"] as const)(
+    "blocks flagging a %s tutor application while permitting clearing (#1017)",
+    async (status) => {
+      const appUpdate = vi.fn(async () => ({ id: "app-terminal" }));
+      const makeDb = (invalidatedAt: Date | null, invalidityVersion: number) =>
+        ({
+          $transaction: vi.fn(
+            async (work: (client: unknown) => Promise<unknown>) =>
+              work({
+                $executeRaw: vi.fn(async () => 1),
+                $queryRaw: vi.fn(async () => [{ id: "app-terminal" }]),
+                user: {
+                  findUnique: vi.fn(async () => ({
+                    name: "Live Admin",
+                    username: "admin1",
+                    role: "ADMIN",
+                    suspendedAt: null,
+                    mergedIntoId: null,
+                    recoveryVoidedAt: null,
+                  })),
+                },
+                tutorApplication: {
+                  findUnique: vi.fn(async () => ({
+                    id: "app-terminal",
+                    type: "INITIAL",
+                    status,
+                    invalidatedAt,
+                    invalidityVersion,
+                    email: "applicant@example.test",
+                    createdAt: new Date("2026-09-01T00:00:00Z"),
+                  })),
+                  update: appUpdate,
+                },
+              }),
+          ),
+        }) as unknown as DomainDb;
+
+      await expect(
+        setApplicationInvalidity(
+          makeDb(null, 0),
+          {
+            id: "app-terminal",
+            invalid: true,
+            reason: "Terminal application should not be flagged",
+            expectedInvalidityVersion: 0,
+          },
+          { id: "actor-admin" },
+        ),
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      expect(appUpdate).not.toHaveBeenCalled();
+
+      const cleared = await setApplicationInvalidity(
+        makeDb(new Date("2026-09-02T00:00:00Z"), 1),
+        {
+          id: "app-terminal",
+          invalid: false,
+          reason: "Clear historical flag",
+          expectedInvalidityVersion: 1,
+        },
+        { id: "actor-admin" },
+      );
+      expect(cleared).toEqual({ ok: true, invalidityVersion: 2 });
+      expect(appUpdate).toHaveBeenCalledTimes(1);
+    },
+  );
 });

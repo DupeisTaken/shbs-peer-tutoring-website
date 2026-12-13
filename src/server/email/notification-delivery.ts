@@ -42,6 +42,7 @@ import {
 } from "~/lib/notification-categories";
 import {
   eligibleReviewRecipient,
+  isTutorInterviewEvent,
   notificationEmailDetail,
 } from "./notification-policy";
 import { queueEventReminders } from "./event-reminders";
@@ -464,6 +465,7 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
           (!essential && !current?.emailNotificationsEnabled) ||
           !preference ||
           (review && !eligibleReviewRecipient(user, row.event)) ||
+          (user.tutorAccessRevoked && isTutorInterviewEvent(row.event)) ||
           // Generic historical mail retains its safe home-link fallback. Newly
           // detailed staff facts must not follow an account after staff access ends.
           (!essential &&

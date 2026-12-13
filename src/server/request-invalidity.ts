@@ -103,6 +103,14 @@ export async function setApplicationInvalidity(
         code: "BAD_REQUEST",
         message: "Only public tutor applications can be flagged here.",
       });
+    if (
+      input.invalid &&
+      (row.status === "REJECTED" || row.status === "RECALLED")
+    )
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message: "Rejected or recalled tutor applications cannot be flagged.",
+      });
     if (row.invalidityVersion !== input.expectedInvalidityVersion)
       staleConflict();
     // Only applied state transitions create email receipts; re-reading the same
@@ -213,7 +221,10 @@ export async function setSignupInvalidity(
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
     await lockLegacySignupReview(tx, input.id);
     const author = await canonicalActor(tx, actor);
-    const row = await tx.tutee.findUnique({ where: { id: input.id } });
+    const row = await tx.tutee.findUnique({
+      where: { id: input.id },
+      include: { legacySignupDecline: { select: { tuteeId: true } } },
+    });
     if (!row) throw new TRPCError({ code: "NOT_FOUND" });
     if (
       row.signupSource !== "SELF_SERVICE" ||
@@ -223,7 +234,7 @@ export async function setSignupInvalidity(
         code: "BAD_REQUEST",
         message: "Use the original public signup request's review controls.",
       });
-    if (input.invalid && row.status === "INACTIVE")
+    if (input.invalid && (row.status === "INACTIVE" || row.legacySignupDecline))
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: "Only current signup requests can be flagged.",

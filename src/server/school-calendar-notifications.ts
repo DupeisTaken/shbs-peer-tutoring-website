@@ -63,6 +63,7 @@ async function eligibleUsers(tx: TransactionDb, userIds: string[]) {
       role: { not: "VIEWER" },
       suspendedAt: null,
       mergedIntoId: null,
+      recoveryVoidedAt: null,
       OR: [
         { schoolDeparture: { is: null } },
         { schoolDeparture: { is: { reason: null } } },

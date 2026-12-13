@@ -75,8 +75,26 @@ import {
 import {
   accountChangeDetail,
   detailedEmailEvents,
+  isTutorInterviewEvent,
   notificationEmailDetail,
+  tutorInterviewEmailEvents,
 } from "~/server/email/notification-policy";
+import {
+  informationCategories,
+  notificationCategories,
+  type NotificationCategory,
+} from "~/lib/notification-categories";
+import {
+  REQUEST_APPEAL_TTL_MS,
+  isRequestAppealWindowOpen,
+  requestAppealToken,
+  verifyRequestAppealToken,
+} from "~/server/email/request-appeal-token";
+import {
+  resolveLegacyUnsubscribeStops,
+  type UnsubscribeCategory,
+  type UnsubscribeScope,
+} from "~/server/email/unsubscribe";
 import {
   MAX_REQUEST_DELIVERY_ATTEMPTS,
   resolveRequestDeliveryTransition,
@@ -2857,6 +2875,159 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
       ),
       { numRuns: PROP_RUNS.standard },
     );
+  });
+
+  it("#1015 resolveLegacyUnsubscribeStops aligns messages/reviews/reminders across category/selected/all while keeping info sub-topics isolated", () => {
+    const scopeArb: fc.Arbitrary<UnsubscribeScope> = fc.constantFrom(
+      "category",
+      "selected",
+      "all",
+    );
+    const categoryArb: fc.Arbitrary<UnsubscribeCategory> = fc.constantFrom(
+      ...notificationCategories,
+      "info",
+      "review",
+      "reminder",
+    );
+    const topicArb: fc.Arbitrary<NotificationCategory | null> = fc.oneof(
+      fc.constant(null),
+      fc.constantFrom(...notificationCategories),
+    );
+    const subsetArb = fc.subarray([...notificationCategories]);
+
+    fc.assert(
+      fc.property(
+        scopeArb,
+        topicArb,
+        categoryArb,
+        subsetArb,
+        subsetArb,
+        (scope, deliveryTopic, deliveryCategory, rawTopics, lockedList) => {
+          const locked = new Set<NotificationCategory>(lockedList);
+          const topics = rawTopics.filter((t) => !locked.has(t));
+          const topicSet = new Set(topics);
+          const stops = resolveLegacyUnsubscribeStops({
+            scope,
+            deliveryTopic,
+            deliveryCategory,
+            topics,
+            locked,
+          });
+
+          expect(stops.stopMessages).toBe(
+            !locked.has("messages") && topicSet.has("messages"),
+          );
+          expect(stops.stopReview).toBe(
+            !locked.has("reviews") && topicSet.has("reviews"),
+          );
+          expect(stops.stopReminders).toBe(
+            !locked.has("reminders") && topicSet.has("reminders"),
+          );
+
+          const unlockedInfo = informationCategories.filter(
+            (t) => !locked.has(t),
+          );
+          if (scope === "category" && deliveryTopic !== null) {
+            // Category unsubscribe on any topic-tagged row never disables legacy emailInfo.
+            expect(stops.stopInfo).toBe(false);
+          } else if (scope === "category" && deliveryCategory === "info") {
+            expect(stops.stopInfo).toBe(unlockedInfo.length > 0);
+          } else if (scope === "all") {
+            expect(stops.stopInfo).toBe(unlockedInfo.length > 0);
+          } else if (scope === "selected") {
+            expect(stops.stopInfo).toBe(
+              unlockedInfo.length > 0 &&
+                unlockedInfo.every((t) => topicSet.has(t)),
+            );
+          } else {
+            expect(stops.stopInfo).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1016 isTutorInterviewEvent matches exclusively tutor-only interview email events", () => {
+    const allowed = new Set<string>(tutorInterviewEmailEvents);
+    expect([...allowed].sort()).toEqual([
+      "interview_panel_assigned",
+      "interview_scheduled",
+    ]);
+    for (const event of notificationEvents) {
+      expect(isTutorInterviewEvent(event)).toBe(allowed.has(event));
+    }
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.string(), fc.constant(null), fc.constant(undefined)),
+        (candidate) => {
+          expect(isTutorInterviewEvent(candidate)).toBe(
+            typeof candidate === "string" && allowed.has(candidate),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1017 isRequestAppealWindowOpen matches verifyRequestAppealToken exactly and gates expired appeal CTAs", () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "property-request-appeal-secret");
+    try {
+      fc.assert(
+        fc.property(
+          safeIdArb(1, 24),
+          boundedDateArb,
+          fc.integer({ min: -5_000, max: 5_000 }),
+          fc.constantFrom("application", "signup"),
+          emailLocaleArb,
+          (id, createdAt, offsetMs, requestKind, locale) => {
+            const rawExpiryMs = createdAt.getTime() + REQUEST_APPEAL_TTL_MS;
+            const now = rawExpiryMs + offsetMs;
+            const token = requestAppealToken(id, createdAt);
+            const verified = verifyRequestAppealToken(token, now) !== null;
+            const open = isRequestAppealWindowOpen(createdAt, now);
+
+            // Exact millisecond parity across whole-second truncation boundaries.
+            expect(open).toBe(verified);
+
+            const copy = requestNoticeEmailCopy(
+              {
+                id,
+                createdAt,
+                requestKind,
+                requestInvalid: true,
+                requestSubmittedAt: createdAt,
+                requestTimeZone: "Asia/Shanghai",
+                requestReason: null,
+              },
+              false,
+              undefined,
+              locale,
+              now,
+            );
+            if (open) {
+              expect(copy.presentation.action.url).toContain(
+                "/request-appeal?token=",
+              );
+              const emittedToken = new URL(
+                copy.presentation.action.url,
+              ).searchParams.get("token")!;
+              expect(verifyRequestAppealToken(emittedToken, now)).toBe(id);
+            } else {
+              expect(copy.presentation.action.url).toBe(
+                "https://school.example.test/privacy#contact",
+              );
+              expect(copy.text).not.toContain("/request-appeal");
+              expect(copy.text).not.toContain("?token=");
+            }
+          },
+        ),
+        { numRuns: PROP_RUNS.standard },
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

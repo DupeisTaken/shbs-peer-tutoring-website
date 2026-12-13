@@ -823,3 +823,93 @@ it.each(["resolved", "stale"])("projects only current pending legacy invalidity 
   }
   expect(await read()).toMatchObject({ hasPendingInvalidityAppeal: false });
 });
+
+it("blocks flagging a terminal REJECTED tutor application while still allowing clearing an existing flag (#1017)", async () => {
+  const app = await application("PENDING");
+  await db.tutorApplication.update({
+    where: { id: app.id },
+    data: { status: "REJECTED" },
+  });
+  await expect(
+    caller().admin.setApplicationInvalidity(flag(app.id, 0, true)),
+  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+  // Clearing an already-flagged application that later became REJECTED still succeeds
+  const flagged = await application("PENDING");
+  await caller().admin.setApplicationInvalidity(flag(flagged.id, 0, true));
+  await db.tutorApplication.update({
+    where: { id: flagged.id },
+    data: { status: "REJECTED" },
+  });
+  await caller().admin.setApplicationInvalidity(flag(flagged.id, 1, false));
+  expect(
+    await db.tutorApplication.findUniqueOrThrow({ where: { id: flagged.id } }),
+  ).toMatchObject({
+    status: "REJECTED",
+    invalidatedAt: null,
+    invalidityVersion: 2,
+  });
+});
+
+it("blocks flagging a legacy signup with a LegacySignupDecline while permitting clearing (#1017)", async () => {
+  const declined = await db.tutee.create({
+    data: {
+      englishName: "Declined Legacy",
+      status: "PENDING",
+      signupSource: "SELF_SERVICE",
+      intakeTermId: "invalid-term",
+      email: "declined-legacy@example.test",
+    },
+  });
+  await db.legacySignupDecline.create({
+    data: {
+      tuteeId: declined.id,
+      termId: "invalid-term",
+      resolvedById: "invalid-admin",
+      expectedUpdatedAt: declined.updatedAt,
+      intakeSnapshot: {
+        tuteeId: declined.id,
+        englishName: "Declined Legacy",
+        status: "PENDING",
+        signupSource: "SELF_SERVICE",
+        pairings: [],
+      },
+    },
+  });
+  await expect(
+    caller().admin.setSignupInvalidity(flag(declined.id, 0, true)),
+  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+  // Clearing an already-flagged legacy signup after decline still succeeds
+  const flagged = await db.tutee.create({
+    data: {
+      englishName: "Flagged Then Declined Legacy",
+      status: "PENDING",
+      signupSource: "SELF_SERVICE",
+      intakeTermId: "invalid-term",
+      email: "flagged-declined@example.test",
+    },
+  });
+  await caller().admin.setSignupInvalidity(flag(flagged.id, 0, true));
+  await db.legacySignupDecline.create({
+    data: {
+      tuteeId: flagged.id,
+      termId: "invalid-term",
+      resolvedById: "invalid-admin",
+      expectedUpdatedAt: flagged.updatedAt,
+      intakeSnapshot: {
+        tuteeId: flagged.id,
+        englishName: "Flagged Then Declined Legacy",
+        status: "PENDING",
+        signupSource: "SELF_SERVICE",
+        pairings: [],
+      },
+    },
+  });
+  await caller().admin.setSignupInvalidity(flag(flagged.id, 1, false));
+  expect(
+    await db.tuteeRequestInvalidity.findUniqueOrThrow({
+      where: { tuteeId: flagged.id },
+    }),
+  ).toMatchObject({ invalidatedAt: null, invalidityVersion: 2 });
+});

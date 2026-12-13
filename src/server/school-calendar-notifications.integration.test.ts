@@ -674,3 +674,52 @@ it("enforces the SQL context allowlist independently and keeps calendar mail pre
     }),
   ).toBe(6);
 });
+
+it("excludes recovery-voided accounts from school calendar audience and mail admission (#1016)", async () => {
+  const voidedUserId = `${prefix}tutor-user-1`;
+  const activePeerId = `${prefix}student-user-1`;
+  const calendarContext = {
+    schoolDate: date,
+    isSchoolDay: true,
+    timetableWeekday: 2,
+    calendarRevision: 1,
+    timeZone: "Asia/Shanghai",
+  };
+  await db.user.update({
+    where: { id: voidedUserId },
+    data: { recoveryVoidedAt: now },
+  });
+  await applyMapping(2);
+  expect(
+    await db.notification.count({
+      where: { ...noticeWhere, userId: voidedUserId },
+    }),
+  ).toBe(0);
+  expect(
+    await db.notification.count({
+      where: { ...noticeWhere, userId: activePeerId },
+    }),
+  ).toBe(1);
+  expect(
+    await schoolCalendarEmailEligible(
+      db,
+      {
+        userId: voidedUserId,
+        event: "school_calendar_changed",
+        context: calendarContext,
+      },
+      now,
+    ),
+  ).toBe(false);
+  expect(
+    await schoolCalendarEmailEligible(
+      db,
+      {
+        userId: activePeerId,
+        event: "school_calendar_changed",
+        context: calendarContext,
+      },
+      now,
+    ),
+  ).toBe(true);
+});

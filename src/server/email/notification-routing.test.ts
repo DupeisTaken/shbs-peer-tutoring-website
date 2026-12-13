@@ -230,7 +230,12 @@ it("sends an eligible ordinary notice before recording SMTP acceptance", async (
   expect(mocks.send).toHaveBeenCalledTimes(1);
   expect(mocks.account).toHaveBeenCalledWith({
     where: { id: "account-1" },
-    select: { mergedIntoId: true, recoveryVoidedAt: true, suspendedAt: true },
+    select: {
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      suspendedAt: true,
+      tutorAccessRevoked: true,
+    },
   });
   expect(mocks.update).toHaveBeenCalledWith({
     where: { id: "notice-1" },
