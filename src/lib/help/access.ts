@@ -4,6 +4,8 @@ import type { HelpAudience } from "./types";
 
 export type HelpAccessAccount = {
   role: string;
+  emailVerifiedAt: Date | null;
+  mustChangePassword: boolean;
   suspendedAt?: Date | null;
   mergedIntoId?: string | null;
   recoveryVoidedAt?: Date | null;
@@ -25,6 +27,8 @@ export type HelpAccess = {
   downloadableAudiences: HelpAudience[];
   /** Staff handbook distribution page (/admin/help) remains staff-only. */
   canDownload: boolean;
+  /** True only when resolved for a live, verified, non-suspended account matching session revision. */
+  authenticated: boolean;
 };
 
 const ALL_AUDIENCES: readonly HelpAudience[] = [
@@ -54,6 +58,8 @@ export function helpAccess(
     !account ||
     account.mergedIntoId ||
     account.recoveryVoidedAt ||
+    !account.emailVerifiedAt ||
+    account.mustChangePassword ||
     (sessionHistoryAccessRevision !== undefined &&
       (account.historyAccessRevision ?? 0) !== sessionHistoryAccessRevision)
   )
@@ -61,14 +67,17 @@ export function helpAccess(
       audiences,
       downloadableAudiences: [...audiences],
       canDownload: false,
+      authenticated: false,
     };
   audiences.push("account");
-  // Recovery guidance remains readable while the account's workspaces are suspended.
+  // Recovery guidance remains readable while the account's workspaces are suspended,
+  // though suspended sessions stay on public rate-limit and concurrency buckets.
   if (account.suspendedAt)
     return {
       audiences,
       downloadableAudiences: [...audiences],
       canDownload: false,
+      authenticated: false,
     };
 
   const access = portalAccess(account);
@@ -94,10 +103,16 @@ export function helpAccess(
   const downloadableAudiences = staff
     ? ALL_AUDIENCES.filter(
         (audience) =>
-          (audience !== "admin" && audience !== "head") ||
-          audiences.includes(audience),
+          (audience !== "crew" || crewEnabled) &&
+          ((audience !== "admin" && audience !== "head") ||
+            audiences.includes(audience)),
       )
     : [...audiences];
 
-  return { audiences, downloadableAudiences, canDownload: staff };
+  return {
+    audiences,
+    downloadableAudiences,
+    canDownload: staff,
+    authenticated: true,
+  };
 }
