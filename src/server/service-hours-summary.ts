@@ -22,7 +22,7 @@ export async function aggregateSessionBlocksSql(
     "month" in scope
       ? Prisma.sql`s.month = ${scope.month}`
       : scope.quarter.in.length
-        ? Prisma.sql`s."schoolYear" = ${scope.schoolYear} AND s.quarter::text = ANY(${scope.quarter.in}::text[])`
+        ? Prisma.sql`s."schoolYear" = ${scope.schoolYear} AND s.quarter = ANY(${scope.quarter.in}::"Quarter"[])`
         : Prisma.sql`FALSE`;
 
   const [sessionAgg, attendanceAgg] = await Promise.all([

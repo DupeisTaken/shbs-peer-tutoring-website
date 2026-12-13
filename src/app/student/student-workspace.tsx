@@ -31,6 +31,7 @@ import {
   SUBJECT_DROP_COOLDOWN_DAYS,
   canReopenSubjectDrop,
   canRequestSubjectDrop,
+  requiresQuarterWithdrawal,
 } from "~/lib/subject-drop";
 import { getSessionReadReceipts } from "~/lib/session-read-receipts";
 import { studentAbortReasonHash } from "~/lib/student-abort-intent";
@@ -598,7 +599,7 @@ function useCurrentRequests({
                       review.state === "PENDING",
                   )
                 ? "pending"
-                : !fresh.pairings.length
+                : !requiresQuarterWithdrawal(fresh)
                   ? "unassigned"
                   : undefined;
           if (restart && fresh && !unavailable) {
@@ -883,16 +884,19 @@ function useCurrentRequests({
           context={context(row)}
           multiple={active.length > 1}
           readBlocked={readBlocked || busy}
+          subjectRefreshBlocked={subjectRefreshFailed}
           actionAccepted={
             accepted.has(row.id) ||
             (unconfirmed.has(row.id) &&
-              (!unconfirmed.get(row.id)?.notAccepted || !!row.pairings.length))
+              (!unconfirmed.get(row.id)?.notAccepted ||
+                requiresQuarterWithdrawal(row)))
           }
           onEdit={() => {
             if (
               editing ||
               editingAvailability ||
               action ||
+              subjectAction ||
               admitted.current ||
               busy ||
               readBlocked ||
@@ -942,7 +946,9 @@ function useCurrentRequests({
               admitted.current ||
               busy ||
               readBlocked ||
-              accepted.has(row.id)
+              subjectRefreshFailed ||
+              accepted.has(row.id) ||
+              unconfirmed.has(row.id)
             )
               return;
             setSubjectReason("");
@@ -958,7 +964,9 @@ function useCurrentRequests({
               admitted.current ||
               busy ||
               readBlocked ||
-              accepted.has(row.id)
+              subjectRefreshFailed ||
+              accepted.has(row.id) ||
+              unconfirmed.has(row.id)
             )
               return;
             setFailure(null);
@@ -1092,6 +1100,7 @@ function CurrentRequest({
   context,
   multiple,
   readBlocked,
+  subjectRefreshBlocked,
   actionAccepted,
   onEdit,
   onEditAvailability,
@@ -1104,6 +1113,7 @@ function CurrentRequest({
   context: string;
   multiple: boolean;
   readBlocked: boolean;
+  subjectRefreshBlocked: boolean;
   actionAccepted: boolean;
   onEdit: () => void;
   onEditAvailability: () => void;
@@ -1125,7 +1135,19 @@ function CurrentRequest({
   );
   const droppedSubjects = row.droppedSubjects ?? [];
   const droppedSubjectIds = droppedSubjects.map((drop) => drop.subjectId);
+  const pendingDropSubjectIds = row.reviews.flatMap((review) => {
+    if (review.kind !== "SUBJECT_DROP" || review.state !== "PENDING") return [];
+    if (review.subjectId) return [review.subjectId];
+    const matchedPairing = row.pairings.find(
+      (pairing) => pairing.id === review.pairingId,
+    );
+    const matchedSubject = matchedPairing
+      ? row.subjects.find((subject) => subject.name === matchedPairing.subject)
+      : undefined;
+    return matchedSubject ? [matchedSubject.id] : [];
+  });
   const choiceIds = row.subjects.map((subject) => subject.id);
+  const needsWithdrawal = requiresQuarterWithdrawal(row);
   const now = new Date();
   return (
     <article
@@ -1233,11 +1255,10 @@ function CurrentRequest({
                   !abortPending &&
                   !dropPending &&
                   !!matchedSubject &&
-                  canRequestSubjectDrop(
-                    choiceIds,
-                    matchedSubject.id,
-                    droppedSubjectIds,
-                  );
+                  canRequestSubjectDrop(choiceIds, matchedSubject.id, [
+                    ...droppedSubjectIds,
+                    ...pendingDropSubjectIds,
+                  ]);
                 return (
                   <li
                     key={p.id}
@@ -1259,7 +1280,9 @@ function CurrentRequest({
                       <Button
                         variant="danger"
                         size="compact"
-                        disabled={readBlocked || actionAccepted}
+                        disabled={
+                          readBlocked || actionAccepted || subjectRefreshBlocked
+                        }
                         aria-label={t("dropSubjectAria", {
                           subject: p.subject,
                         })}
@@ -1326,7 +1349,11 @@ function CurrentRequest({
                           <Button
                             variant="secondary"
                             size="compact"
-                            disabled={readBlocked || actionAccepted}
+                            disabled={
+                              readBlocked ||
+                              actionAccepted ||
+                              subjectRefreshBlocked
+                            }
                             aria-label={t("reopenSubjectAria", {
                               subject: drop.subjectName,
                             })}
@@ -1337,7 +1364,11 @@ function CurrentRequest({
                           <Button
                             variant="secondary"
                             size="compact"
-                            disabled={readBlocked || actionAccepted}
+                            disabled={
+                              readBlocked ||
+                              actionAccepted ||
+                              subjectRefreshBlocked
+                            }
                             onClick={onEdit}
                           >
                             {t("changeSubjectAction")}
@@ -1381,7 +1412,7 @@ function CurrentRequest({
       <section data-tone="warning" className="card warning-surface p-6">
         <h4 className="font-semibold">{t("participation")}</h4>
         <p className="mt-2 text-sm text-slate-600">
-          {t(row.pairings.length ? "abortHelp" : "recallHelp")}
+          {t(needsWithdrawal ? "abortHelp" : "recallHelp")}
         </p>
         {abortPending ? (
           <p
@@ -1398,13 +1429,13 @@ function CurrentRequest({
             disabled={readBlocked || actionAccepted}
             aria-label={
               multiple
-                ? `${t(row.pairings.length ? "applyAbort" : "recall")} · ${context}`
+                ? `${t(needsWithdrawal ? "applyAbort" : "recall")} · ${context}`
                 : undefined
             }
             aria-describedby={`${headingId} ${submissionId}`}
-            onClick={() => onAction(row.pairings.length ? "ABORT" : "RECALL")}
+            onClick={() => onAction(needsWithdrawal ? "ABORT" : "RECALL")}
           >
-            {t(row.pairings.length ? "applyAbort" : "recall")}
+            {t(needsWithdrawal ? "applyAbort" : "recall")}
           </button>
         )}
       </section>
