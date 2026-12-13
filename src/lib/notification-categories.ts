@@ -78,6 +78,7 @@ export function eligibleReviewRecipient(
     role: string;
     suspendedAt?: Date | null;
     mergedIntoId?: string | null;
+    recoveryVoidedAt?: Date | null;
   },
   event?: string,
 ) {
@@ -86,6 +87,7 @@ export function eligibleReviewRecipient(
       (reviewNotificationEvents as readonly string[]).includes(event)) &&
     !user.suspendedAt &&
     !user.mergedIntoId &&
+    !user.recoveryVoidedAt &&
     (user.role === "HEAD" ||
       (user.role === "ADMIN" && (!event || !headOnly.has(event))))
   );
@@ -98,10 +100,12 @@ export function eligibleManagementNotificationRecipient(user: {
   canTranslate?: boolean;
   suspendedAt?: Date | null;
   mergedIntoId?: string | null;
+  recoveryVoidedAt?: Date | null;
 }) {
   return (
     !user.suspendedAt &&
     !user.mergedIntoId &&
+    !user.recoveryVoidedAt &&
     (user.role === "HEAD" ||
       user.role === "ADMIN" ||
       user.role === "COORDINATOR" ||
@@ -116,6 +120,7 @@ export function isCategoryPermittedForUser(
     canTranslate?: boolean;
     suspendedAt?: Date | null;
     mergedIntoId?: string | null;
+    recoveryVoidedAt?: Date | null;
   },
   category: NotificationCategory,
 ) {
@@ -214,6 +219,7 @@ export function notificationCategory(
     role: string;
     suspendedAt?: Date | null;
     mergedIntoId?: string | null;
+    recoveryVoidedAt?: Date | null;
   },
   link?: string | null,
 ): NotificationCategory {

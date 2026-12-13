@@ -78,6 +78,18 @@ describe("form-validation helpers", () => {
     );
   });
 
+  it("skips a disabled invalid control to focus the next focusable invalid field", () => {
+    const { container } = render(
+      <div>
+        <select aria-label="Account" aria-invalid="true" disabled />
+        <textarea aria-label="Evidence" aria-invalid="true" />
+      </div>,
+    );
+
+    expect(focusFirstInvalid(container)).toBe(true);
+    expect(document.activeElement).toBe(screen.getByLabelText("Evidence"));
+  });
+
   it("renders FieldError with an accessible alert role outside <label>", () => {
     render(
       <NextIntlClientProvider locale="en" messages={en}>

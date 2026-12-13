@@ -19,7 +19,19 @@ const USER_IDLE_THRESHOLD_MS = 120_000;
 const SCHEDULE_POLL_CHANNEL = "shbs-schedule-poll-v1";
 const SCHEDULE_SSE_LOCK = "shbs-schedule-sse-leader-v1";
 const SSE_RETRY_STEPS_MS = [30_000, 60_000, 120_000] as const;
-const SSE_IDENTITY_REFRESH_MS = 240_000;
+/**
+ * Server emits named `event: heartbeat` frames every 50s. If no server frame
+ * arrives within 2.5x that cadence, treat the SSE stream as half-open/dead,
+ * stop suppressing session-identity checks, and fall back to polling.
+ */
+export const SSE_SERVER_HEARTBEAT_TIMEOUT_MS = 125_000;
+/**
+ * Follower lease duration for a remote leader's live SSE stream. Renewed only
+ * when the leader forwards an actual server liveness frame (`ready`/`heartbeat`/
+ * `change`/`resync`), so a crashed or hung leader never freezes followers.
+ */
+export const SSE_FOLLOWER_LEASE_MS = 130_000;
+const SSE_IDENTITY_VERIFIED_BASE_MS = SSE_SERVER_HEARTBEAT_TIMEOUT_MS - 15_000;
 
 const WorkspacePanelVisibilityContext = createContext(true);
 
@@ -57,7 +69,7 @@ type BroadcastPayload =
       etag: string | null;
       at: number;
     }
-  | { type: "sse-status"; live: boolean }
+  | { type: "sse-status"; live: boolean; leaseMs?: number }
   | { type: "sse-change"; key?: string }
   | { type: "sse-auth-revoked" };
 
@@ -131,8 +143,7 @@ export function useSchedulePollSync({
   const lastPollAtRef = useRef<number>(0);
   const lastActivityAtRef = useRef<number>(0);
   const idleStepRef = useRef<number>(0);
-  const inFlightRef = useRef<boolean>(false);
-  const pendingResyncRef = useRef<boolean>(false);
+  const activeUrlRef = useRef<string | null>(null);
 
   const flagsRef = useRef({
     utils,
@@ -168,6 +179,12 @@ export function useSchedulePollSync({
   });
 
   useEffect(() => {
+    if (activeUrlRef.current !== url) {
+      activeUrlRef.current = url;
+      etagRef.current = null;
+      previousRef.current = undefined;
+      lastPollAtRef.current = 0;
+    }
     if (!active || typeof window === "undefined" || typeof fetch !== "function") {
       return;
     }
@@ -176,15 +193,21 @@ export function useSchedulePollSync({
     }
 
     let disposed = false;
+    let inFlight = false;
+    let pendingResync = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let sseRetryTimer: ReturnType<typeof setTimeout> | undefined;
-    let sseKeepAliveTimer: ReturnType<typeof setInterval> | undefined;
+    let sseLivenessTimer: ReturnType<typeof setTimeout> | undefined;
+    let followerLeaseTimer: ReturnType<typeof setTimeout> | undefined;
     let eventSource: EventSource | null = null;
     let releaseLeaderLock: (() => void) | null = null;
-    let sseLive = false;
+    let leaderSseLive = false;
+    let followerSseLive = false;
     let sseRetryStep = 0;
     let controller: AbortController | undefined;
     let channel: BroadcastChannel | null = null;
+
+    const isSseLive = () => leaderSseLive || followerSseLive;
 
     const postChannel = (payload: BroadcastPayload) => {
       if (!channel) return;
@@ -261,7 +284,7 @@ export function useSchedulePollSync({
 
     const scheduleNext = () => {
       clearTimeout(timer);
-      if (disposed || document.visibilityState === "hidden" || sseLive) return 0;
+      if (disposed || document.visibilityState === "hidden" || isSseLive()) return 0;
       const delay = peekDelayMs(true);
       timer = setTimeout(() => {
         void pollNow();
@@ -273,8 +296,8 @@ export function useSchedulePollSync({
       if (disposed || document.visibilityState === "hidden") {
         return;
       }
-      if (inFlightRef.current) {
-        if (force) pendingResyncRef.current = true;
+      if (inFlight) {
+        if (force) pendingResync = true;
         return;
       }
       const now = Date.now();
@@ -288,19 +311,20 @@ export function useSchedulePollSync({
         if (nextDelay > 0) emitIdentityVerified(nextDelay);
         return;
       }
-      inFlightRef.current = true;
-      controller = new AbortController();
+      inFlight = true;
+      const localController = new AbortController();
+      controller = localController;
       let verifiedLive = false;
       let unauthorized = false;
       try {
         const response = await fetch(url, {
           cache: "no-store",
-          signal: controller.signal,
+          signal: localController.signal,
           ...(etagRef.current
             ? { headers: { "If-None-Match": etagRef.current } }
             : {}),
         });
-        if (disposed || controller.signal.aborted) return;
+        if (disposed || localController.signal.aborted) return;
         if (response.status === 401) {
           unauthorized = true;
           window.dispatchEvent(new Event("session-identity-invalidated"));
@@ -327,7 +351,7 @@ export function useSchedulePollSync({
         }
         if (!response.ok) return;
         const parsed = parseCompactFingerprint(await response.json());
-        if (disposed || !parsed) return;
+        if (disposed || localController.signal.aborted || !parsed) return;
         const etag = response.headers?.get?.("etag") ?? null;
         if (etag) etagRef.current = etag;
         lastPollAtRef.current = Date.now();
@@ -350,33 +374,49 @@ export function useSchedulePollSync({
       } catch {
         // Ignore transient network errors; next scheduled tick retries cleanly.
       } finally {
-        inFlightRef.current = false;
-        const shouldResync = pendingResyncRef.current;
-        pendingResyncRef.current = false;
+        if (controller === localController) {
+          inFlight = false;
+          controller = undefined;
+        }
+        const shouldResync = pendingResync;
+        pendingResync = false;
+        if (disposed) return;
         const isHidden = () => document.visibilityState === "hidden";
-        if (
-          shouldResync &&
-          !unauthorized &&
-          !disposed &&
-          !isHidden()
-        ) {
-          if (verifiedLive) emitIdentityVerified(peekDelayMs(false));
+        if (shouldResync && !unauthorized && !isHidden()) {
+          if (verifiedLive) {
+            emitIdentityVerified(
+              isSseLive()
+                ? SSE_IDENTITY_VERIFIED_BASE_MS
+                : peekDelayMs(false),
+            );
+          }
           void pollNow(true);
         } else {
           const nextDelay = scheduleNext();
           if (verifiedLive) {
             emitIdentityVerified(
-              nextDelay > 0 ? nextDelay : peekDelayMs(false),
+              nextDelay > 0
+                ? nextDelay
+                : isSseLive()
+                  ? SSE_IDENTITY_VERIFIED_BASE_MS
+                  : peekDelayMs(false),
             );
           }
         }
       }
     };
 
-    const stopSse = () => {
+    const clearFollowerLease = () => {
+      clearTimeout(followerLeaseTimer);
+      followerLeaseTimer = undefined;
+      followerSseLive = false;
+    };
+
+    const stopSse = (broadcastOffline = true) => {
       clearTimeout(sseRetryTimer);
-      clearInterval(sseKeepAliveTimer);
-      sseKeepAliveTimer = undefined;
+      sseRetryTimer = undefined;
+      clearTimeout(sseLivenessTimer);
+      sseLivenessTimer = undefined;
       if (eventSource) {
         try {
           eventSource.close();
@@ -385,15 +425,30 @@ export function useSchedulePollSync({
         }
         eventSource = null;
       }
-      if (sseLive) {
-        sseLive = false;
-        postChannel({ type: "sse-status", live: false });
-      }
+      const wasLeaderLive = leaderSseLive;
+      leaderSseLive = false;
+      // Release the leader lock BEFORE notifying sibling tabs so followers can
+      // acquire leadership immediately upon receiving `sse-status: live=false`.
       if (releaseLeaderLock) {
         const release = releaseLeaderLock;
         releaseLeaderLock = null;
         release();
       }
+      if (wasLeaderLive && broadcastOffline) {
+        postChannel({ type: "sse-status", live: false });
+      }
+    };
+
+    const scheduleSseReconnect = () => {
+      clearTimeout(sseRetryTimer);
+      const retryMs =
+        SSE_RETRY_STEPS_MS[Math.min(sseRetryStep, SSE_RETRY_STEPS_MS.length - 1)]!;
+      sseRetryStep = Math.min(sseRetryStep + 1, SSE_RETRY_STEPS_MS.length - 1);
+      sseRetryTimer = setTimeout(() => {
+        if (!disposed && document.visibilityState !== "hidden") {
+          startSseIfLeader();
+        }
+      }, retryMs);
     };
 
     const openLeaderSse = () => {
@@ -407,22 +462,45 @@ export function useSchedulePollSync({
       }
       const es = new EventSource("/api/schedule-events");
       eventSource = es;
-      es.addEventListener("ready", () => {
+
+      const armServerLivenessWatchdog = () => {
+        clearTimeout(sseLivenessTimer);
+        sseLivenessTimer = setTimeout(() => {
+          if (disposed || eventSource !== es) return;
+          // No server frame arrived within the heartbeat window: treat as a
+          // half-open TCP/proxy stream, stop suppressing session checks, and
+          // resume polling immediately while scheduling SSE reconnect.
+          stopSse();
+          void pollNow(true);
+          scheduleSseReconnect();
+        }, SSE_SERVER_HEARTBEAT_TIMEOUT_MS);
+      };
+
+      // Arm immediately so even a hung initial handshake falls back to polling.
+      armServerLivenessWatchdog();
+
+      const onVerifiedServerFrame = () => {
         if (disposed || eventSource !== es) return;
+        clearFollowerLease();
         sseRetryStep = 0;
-        sseLive = true;
+        leaderSseLive = true;
         clearTimeout(timer);
-        postChannel({ type: "sse-status", live: true });
-        emitIdentityVerified(SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS);
-        clearInterval(sseKeepAliveTimer);
-        sseKeepAliveTimer = setInterval(() => {
-          if (!disposed && sseLive && document.visibilityState !== "hidden") {
-            emitIdentityVerified(SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS);
-          }
-        }, SSE_IDENTITY_REFRESH_MS);
-      });
+        armServerLivenessWatchdog();
+        postChannel({
+          type: "sse-status",
+          live: true,
+          leaseMs: SSE_FOLLOWER_LEASE_MS,
+        });
+        if (document.visibilityState !== "hidden") {
+          emitIdentityVerified(SSE_IDENTITY_VERIFIED_BASE_MS);
+        }
+      };
+
+      es.addEventListener("ready", onVerifiedServerFrame);
+      es.addEventListener("heartbeat", onVerifiedServerFrame);
       const onServerPush = () => {
         if (disposed || eventSource !== es) return;
+        onVerifiedServerFrame();
         postChannel({ type: "sse-change", key: url });
         void pollNow(true);
       };
@@ -431,21 +509,14 @@ export function useSchedulePollSync({
       es.addEventListener("auth-revoked", () => {
         if (disposed || eventSource !== es) return;
         postChannel({ type: "sse-auth-revoked" });
-        stopSse();
+        stopSse(false);
         window.dispatchEvent(new Event("session-identity-invalidated"));
       });
       es.onerror = () => {
         if (disposed || eventSource !== es) return;
         stopSse();
         scheduleNext();
-        const retryMs =
-          SSE_RETRY_STEPS_MS[Math.min(sseRetryStep, SSE_RETRY_STEPS_MS.length - 1)]!;
-        sseRetryStep = Math.min(sseRetryStep + 1, SSE_RETRY_STEPS_MS.length - 1);
-        sseRetryTimer = setTimeout(() => {
-          if (!disposed && document.visibilityState !== "hidden") {
-            startSseIfLeader();
-          }
-        }, retryMs);
+        scheduleSseReconnect();
       };
     };
 
@@ -454,7 +525,8 @@ export function useSchedulePollSync({
         disposed ||
         document.visibilityState === "hidden" ||
         typeof EventSource !== "function" ||
-        eventSource
+        eventSource ||
+        releaseLeaderLock
       ) {
         return;
       }
@@ -468,6 +540,10 @@ export function useSchedulePollSync({
             return new Promise<void>((resolve) => {
               releaseLeaderLock = resolve;
               openLeaderSse();
+              if (!eventSource && releaseLeaderLock === resolve) {
+                releaseLeaderLock = null;
+                resolve();
+              }
             });
           })
           .catch(() => {
@@ -483,18 +559,37 @@ export function useSchedulePollSync({
         channel = new BroadcastChannel(SCHEDULE_POLL_CHANNEL);
         channel.onmessage = (event: MessageEvent<unknown>) => {
           const msg = event.data as Partial<BroadcastPayload> | null;
-          if (!msg) return;
+          if (!msg || disposed) return;
           if (msg.type === "sse-auth-revoked") {
+            clearFollowerLease();
             stopSse();
             window.dispatchEvent(new Event("session-identity-invalidated"));
             return;
           }
           if (msg.type === "sse-status" && typeof msg.live === "boolean") {
-            sseLive = msg.live;
-            if (sseLive) {
+            if (eventSource || document.visibilityState === "hidden") return;
+            if (msg.live) {
+              followerSseLive = true;
               clearTimeout(timer);
-              emitIdentityVerified(SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS);
+              clearTimeout(followerLeaseTimer);
+              const leaseMs =
+                typeof msg.leaseMs === "number" &&
+                Number.isFinite(msg.leaseMs) &&
+                msg.leaseMs > 0
+                  ? Math.min(msg.leaseMs, SSE_FOLLOWER_LEASE_MS)
+                  : SSE_FOLLOWER_LEASE_MS;
+              followerLeaseTimer = setTimeout(() => {
+                if (disposed || eventSource || !followerSseLive) return;
+                // Leader stopped renewing its server-backed heartbeat lease
+                // (e.g. crashed tab or dead SSE): resume polling immediately and re-elect.
+                followerSseLive = false;
+                followerLeaseTimer = undefined;
+                void pollNow(true);
+                startSseIfLeader();
+              }, leaseMs);
+              emitIdentityVerified(Math.max(leaseMs - 15_000, 0));
             } else {
+              clearFollowerLease();
               scheduleNext();
               startSseIfLeader();
             }
@@ -514,7 +609,7 @@ export function useSchedulePollSync({
           applyFingerprint(msg.fp);
           const nextDelay = scheduleNext();
           emitIdentityVerified(
-            nextDelay > 0 ? nextDelay : SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
+            nextDelay > 0 ? nextDelay : SSE_IDENTITY_VERIFIED_BASE_MS,
           );
         };
       } catch {
@@ -528,7 +623,7 @@ export function useSchedulePollSync({
       lastActivityAtRef.current = now;
       idleStepRef.current = 0;
       if (
-        !sseLive &&
+        !isSseLive() &&
         wasIdle &&
         now - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS
       ) {
@@ -539,6 +634,7 @@ export function useSchedulePollSync({
     const onVisible = () => {
       if (document.visibilityState === "hidden") {
         clearTimeout(timer);
+        clearFollowerLease();
         stopSse();
         return;
       }
@@ -562,8 +658,9 @@ export function useSchedulePollSync({
 
     return () => {
       disposed = true;
-      pendingResyncRef.current = false;
+      pendingResync = false;
       clearTimeout(timer);
+      clearFollowerLease();
       stopSse();
       controller?.abort();
       if (channel) {

@@ -371,7 +371,8 @@ it("restoring an older manual checkpoint stops shared correction notices and pre
   expect(await db.emailDelivery.count({ where: { id: { in: independentMail.map((row) => row.id) }, status: "PENDING" } }))
     .toBe(independentMail.length);
   const receipt = await readRecoveryReceipt(db, restored.receiptId);
-  expect(receipt.deliveries?.effects.length).toBeGreaterThan(0);
+  expect(receipt).not.toBeNull();
+  expect(receipt!.deliveries?.effects.length).toBeGreaterThan(0);
   await expect(applyRecoveryCheckpoint(db, intent(automaticPlan), actor))
     .rejects.toMatchObject({ code: "CONFLICT" });
 });
@@ -455,8 +456,9 @@ it("ordinary attendance correction captures before-state atomically and recovery
   ).toMatchObject({ endMin: 960, shCount: 0, mergeGroupId: "primary" });
   expect(await db.recoveryCheckpoint.count()).toBe(1);
   const receipt = await readRecoveryReceipt(db, result.receiptId);
-  expect(receipt.evidenceVersion).toBe(1);
-  expect(receipt.authorityScope.credentialRestoration).toBe(false);
+  expect(receipt).not.toBeNull();
+  expect(receipt!.evidenceVersion).toBe(1);
+  expect(receipt!.authorityScope.credentialRestoration).toBe(false);
 });
 
 it("attendance restoration preserves a later independent card judgment", async () => {
@@ -645,6 +647,13 @@ it.each([false, true])(
       where: { id: "pairing" },
       data: { groupId: "group" },
     });
+    await db.tutee.create({
+      data: {
+        id: "peer-learner",
+        englishName: "Synthetic peer learner",
+        status: "ACTIVE",
+      },
+    });
     await db.pairing.create({
       data: {
         id: "group-peer",
@@ -657,8 +666,11 @@ it.each([false, true])(
         endMin: 960,
       },
     });
-    await db.pairingTutee.create({
-      data: { pairingId: "pairing", tuteeId: "learner" },
+    await db.pairingTutee.createMany({
+      data: [
+        { pairingId: "pairing", tuteeId: "learner" },
+        { pairingId: "group-peer", tuteeId: "peer-learner" },
+      ],
     });
     await db.disciplinaryCard.create({
       data: {

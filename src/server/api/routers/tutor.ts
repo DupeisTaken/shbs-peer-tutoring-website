@@ -1,5 +1,6 @@
 import {
   activePairingRosterWhere,
+  assertOperationalPairing,
   executionAssignments,
   executionSourceIdsBatch,
   supersededPairingIds,
@@ -28,7 +29,10 @@ import {
   notificationInstant,
 } from "~/lib/notification-facts";
 import { notificationInAppEvent } from "~/lib/notification-details";
-import { isInterviewChairRole } from "~/lib/interview-chair";
+import {
+  isInterviewChairRole,
+  isInterviewRejectionProposalChairRole,
+} from "~/lib/interview-chair";
 import {
   meetingPeriodInput,
   meetingPeriodContext,
@@ -100,7 +104,9 @@ import {
   getActivePeriodOrNull,
   getActiveSemesterPatrolScope,
 } from "~/server/period";
-import { reconcileApplication } from "~/server/tutors/application-status";
+import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
+import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
+import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
 import {
   beginAdmissionRecoveryCapture,
   finishAdmissionRecoveryCapture,
@@ -488,7 +494,7 @@ export const tutorRouter = createTRPCRouter({
         date: z.coerce.date(),
         startMin: z.number().int().min(0).max(1439).optional(),
         endMin: z.number().int().min(1).max(1440).optional(),
-        tuteeIds: z.array(z.string().min(1)).min(1),
+        tuteeIds: z.array(z.string().min(1)).min(1).max(100),
         actualRoomId: roomReference.nullable().optional(),
         online: z.boolean().optional(),
       }),
@@ -665,7 +671,8 @@ export const tutorRouter = createTRPCRouter({
                 absenceReason: z.string().trim().max(500).optional(),
               }),
             )
-            .min(1),
+            .min(1)
+            .max(100),
           // Optional overrides; default to the pairing's scheduled time.
           startMin: z.number().int().min(0).max(1439).optional(),
           endMin: z.number().int().min(1).max(1440).optional(),
@@ -967,6 +974,14 @@ export const tutorRouter = createTRPCRouter({
           await lockPlannedRoomSchedule(tx);
           await lockSessionPlanning(tx);
           if (!input.cohortId) {
+            const superseded = await supersededPairingIds(tx, allPairingIds);
+            if (superseded.length > 0) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This assignment was transferred. Open its current execution assignment before changing it.",
+              });
+            }
             const startsAt = parseProgramDateTime(
               `${dateKey}T${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}`,
               await getProgramTimeZone(tx),
@@ -1439,18 +1454,20 @@ export const tutorRouter = createTRPCRouter({
 
   /** Replace the signed-in tutor's availability with the given set of slot ids. */
   setAvailability: activeTutorProcedure
-    .input(z.object({ slotIds: z.array(z.string().min(1)) }))
+    .input(z.object({ slotIds: z.array(z.string().min(1)).max(200) }))
     .mutation(async ({ ctx, input }) => {
       const slotIds = [...new Set(input.slotIds)];
       return inTransaction(ctx.db, async (tx) => {
         // Continuation admission and release share these fences. Availability
         // cannot change between the tutee's final check and assignment commit.
+        // Follow canonical lock order: program:period -> username-namespace ->
+        // account-profile -> catalogue -> session-planning -> continuation.
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
+        await lockAccountProfile(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         await lockTutorContinuationRequests(tx, ctx.session.tutorId);
-        await lockAccountProfile(tx, ctx.session.user.id);
         const account = await tx.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
         });
@@ -1461,6 +1478,7 @@ export const tutorRouter = createTRPCRouter({
           account.tutorId !== ctx.session.tutorId ||
           account.suspendedAt ||
           account.mergedIntoId ||
+          account.recoveryVoidedAt ||
           account.tutorAccessRevoked ||
           account.role === "VIEWER" ||
           tutor?.status !== "ACTIVE"
@@ -1734,6 +1752,7 @@ export const tutorRouter = createTRPCRouter({
             code: "NOT_FOUND",
             message: "Current pairing not found for this tutor.",
           });
+        await assertOperationalPairing(tx, pairing.id);
         assertRoomVersion(pairing, input.expectedRoomVersion);
         if (input.slotId === null) {
           const members = await roomUnitMembers(tx, pairing);
@@ -1889,6 +1908,7 @@ export const tutorRouter = createTRPCRouter({
   /** Applications the signed-in tutor is assigned to interview, with candidate details,
    *  the panel's votes, and the head's final decision. */
   myInterviews: tutorProcedure.query(async ({ ctx }) => {
+    await assertFeatureEnabled(ctx.db, "INTERVIEWS");
     const myTutorId = ctx.session.tutorId;
     const assignments = await ctx.db.interviewAssignment.findMany({
       where: { tutorId: myTutorId },
@@ -2021,8 +2041,12 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical order: username-namespace -> User FOR SHARE -> application-review.
+        // Holding username-namespace also serializes Notification inserts with account deletion.
         // Panel replacement uses this same lock: check current chair authority only
         // after acquiring it, and retain it through the schedule and notification writes.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockApplicationReview(tx, input.applicationId);
         await assertFeatureEnabled(tx, "INTERVIEWS");
         const assignment = await tx.interviewAssignment.findUnique({
@@ -2036,12 +2060,27 @@ export const tutorRouter = createTRPCRouter({
         });
         const currentChair = await tx.user.findUnique({
           where: { id: ctx.session.user.id },
-          select: { role: true, tutorId: true },
+          select: {
+            role: true,
+            tutorId: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            tutorAccessRevoked: true,
+            schoolDeparture: { select: { reason: true } },
+            tutor: { select: { status: true } },
+          },
         });
         if (
           !assignment?.isHead ||
           currentChair?.tutorId !== ctx.session.tutorId ||
-          !isInterviewChairRole(currentChair?.role)
+          !isInterviewChairRole(currentChair.role) ||
+          currentChair.suspendedAt ||
+          currentChair.mergedIntoId ||
+          currentChair.recoveryVoidedAt ||
+          currentChair.tutorAccessRevoked ||
+          currentChair.schoolDeparture?.reason ||
+          currentChair.tutor?.status !== "ACTIVE"
         ) {
           throw new TRPCError({
             code: "FORBIDDEN",
@@ -2129,7 +2168,39 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical order: username-namespace -> User FOR SHARE -> application-review.
+        // Holding username-namespace serializes AuditLog writes with account deletion.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockApplicationReview(tx, input.applicationId);
+        const currentActor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            role: true,
+            tutorId: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            tutorAccessRevoked: true,
+            schoolDeparture: { select: { reason: true } },
+            tutor: { select: { status: true } },
+          },
+        });
+        if (
+          currentActor?.tutorId !== ctx.session.tutorId ||
+          currentActor.role === "VIEWER" ||
+          currentActor.suspendedAt ||
+          currentActor.mergedIntoId ||
+          currentActor.recoveryVoidedAt ||
+          currentActor.tutorAccessRevoked ||
+          currentActor.schoolDeparture?.reason ||
+          currentActor.tutor?.status !== "ACTIVE"
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This action requires an active tutor account.",
+          });
+        }
         const app = await tx.tutorApplication.findUniqueOrThrow({
           where: { id: input.applicationId },
         });
@@ -2190,12 +2261,9 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await assertFeatureEnabled(tx, "INTERVIEWS");
         await lockUsernameNamespace(tx);
-        await lockApplicationReview(tx, input.applicationId);
         // The reviewer authorizes the change; the assigned chair remains the decision's author.
         const reviewId = approvalScope.getStore();
-        let chairTutorId = ctx.session.tutorId;
         let chairUserId = ctx.session.user.id;
         if (reviewId) {
           const proposal = await tx.approvalRequest.findUniqueOrThrow({
@@ -2206,12 +2274,40 @@ export const tutorRouter = createTRPCRouter({
             !["ADMIN", "HEAD"].includes(ctx.session.role)
           )
             throw new TRPCError({ code: "FORBIDDEN" });
-          const requester = await tx.user.findUnique({
-            where: { id: proposal.requesterId },
-            select: { tutorId: true },
-          });
-          chairTutorId = requester?.tutorId ?? null;
           chairUserId = proposal.requesterId;
+        }
+        // Canonical order: username-namespace -> account-profile:* (only on accept, matching
+        // approval.ts replay) -> sorted User locks -> application-review.
+        const prelockedProfileIds = input.accept
+          ? await resolvePromotionProfileLockIds(tx, input.applicationId)
+          : [];
+        await lockAccountProfilesWithActors(
+          tx,
+          prelockedProfileIds,
+          reviewId
+            ? [ctx.session.user.id, chairUserId]
+            : [ctx.session.user.id],
+        );
+        await lockApplicationReview(tx, input.applicationId);
+        await assertFeatureEnabled(tx, "INTERVIEWS");
+        if (reviewId) {
+          const currentReviewer = await tx.user.findUnique({
+            where: { id: ctx.session.user.id },
+            select: {
+              role: true,
+              suspendedAt: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+            },
+          });
+          if (
+            !currentReviewer ||
+            !["ADMIN", "HEAD"].includes(currentReviewer.role) ||
+            currentReviewer.suspendedAt ||
+            currentReviewer.mergedIntoId ||
+            currentReviewer.recoveryVoidedAt
+          )
+            throw new TRPCError({ code: "FORBIDDEN" });
         }
         const currentChair = await tx.user.findUnique({
           where: { id: chairUserId },
@@ -2222,16 +2318,27 @@ export const tutorRouter = createTRPCRouter({
             tutorId: true,
             suspendedAt: true,
             mergedIntoId: true,
+            recoveryVoidedAt: true,
             tutorAccessRevoked: true,
+            schoolDeparture: { select: { reason: true } },
           },
         });
+        const chairTutorId = reviewId
+          ? (currentChair?.tutorId ?? null)
+          : ctx.session.tutorId;
+        const queuedRejectionProposal = Boolean(reviewId && !input.accept);
+        const chairRoleEligible = queuedRejectionProposal
+          ? isInterviewRejectionProposalChairRole(currentChair?.role)
+          : isInterviewChairRole(currentChair?.role);
         if (
           !chairTutorId ||
           currentChair?.tutorId !== chairTutorId ||
-          !isInterviewChairRole(currentChair?.role) ||
+          !chairRoleEligible ||
           currentChair.suspendedAt ||
           currentChair.mergedIntoId ||
+          currentChair.recoveryVoidedAt ||
           currentChair.tutorAccessRevoked ||
+          currentChair.schoolDeparture?.reason ||
           !(await tx.tutor.count({
             where: { id: chairTutorId, status: "ACTIVE" },
           }))
@@ -2245,6 +2352,7 @@ export const tutorRouter = createTRPCRouter({
           input.applicationId,
           input.accept,
           chairTutorId,
+          queuedRejectionProposal ? { chairEligibility: "recorded" } : undefined,
         );
         const assignment = await tx.interviewAssignment.findUnique({
           where: {
@@ -2338,10 +2446,15 @@ export const tutorRouter = createTRPCRouter({
 
         // On the transition to ACCEPTED, issue a registration code so the applicant can
         // self-register a verified account (see promoteApplicantToTutor).
-        await reconcileApplication(tx, input.applicationId, {
-          id: chairUserId,
-          name: currentChair.name ?? currentChair.username ?? null,
-        });
+        await reconcileApplicationPrelocked(
+          tx,
+          input.applicationId,
+          prelockedProfileIds,
+          {
+            id: chairUserId,
+            name: currentChair.name ?? currentChair.username ?? null,
+          },
+        );
         await finishAdmissionRecoveryCapture(tx, recoveryActionId);
         if (input.accept && input.completion) {
           // Reconciliation owns provisioning. Verify its exact outcome rather than
@@ -2362,6 +2475,7 @@ export const tutorRouter = createTRPCRouter({
                 tutorAccessRevoked: false,
                 suspendedAt: null,
                 mergedIntoId: null,
+                recoveryVoidedAt: null,
               },
             }));
           const codes = tutorId
@@ -2554,6 +2668,7 @@ export const tutorRouter = createTRPCRouter({
             message: "That tutee isn't on one of your pairings.",
           });
         }
+        await assertOperationalPairing(tx, input.pairingId);
         if (
           await tx.studentSurvey.findUnique({
             where: { tuteeId: input.tuteeId },
@@ -2718,15 +2833,17 @@ export const tutorRouter = createTRPCRouter({
   // --------------------------------------------------------------------------
   // Tutor meetings — self-excuse an upcoming absence (up to 45 min before the meeting).
   // --------------------------------------------------------------------------
-  meetingPeriods: tutorProcedure.query(({ ctx }) =>
-    meetingPeriods(ctx.db, ctx.session.tutorId),
-  ),
+  meetingPeriods: tutorProcedure.query(async ({ ctx }) => {
+    await assertFeatureEnabled(ctx.db, "MEETINGS");
+    return meetingPeriods(ctx.db, ctx.session.tutorId);
+  }),
 
   /** The current linked tutor's evidence only. Retained historical identities keep
    * their existing owned personal-history route; this read accepts no tutor ID. */
   meetingRecords: tutorProcedure
     .input(meetingPeriodInput)
     .query(async ({ ctx, input }) => {
+      await assertFeatureEnabled(ctx.db, "MEETINGS");
       const now = new Date();
       const { current } = await meetingPeriodContext(ctx.db);
       const historical =
@@ -2784,6 +2901,7 @@ export const tutorRouter = createTRPCRouter({
 
   /** Upcoming task count deliberately stays independent of period/history browsing. */
   myMeetings: tutorProcedure.query(async ({ ctx }) => {
+    await assertFeatureEnabled(ctx.db, "MEETINGS");
     const now = new Date();
     const meetings = await ctx.db.tutorMeeting.findMany({
       where: { date: { gte: now } },

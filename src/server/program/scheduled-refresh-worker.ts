@@ -13,14 +13,56 @@ const state = globalThis as typeof globalThis & {
   scheduledRefreshWorker?: ReturnType<typeof setInterval>;
   scheduledRefreshShutdown?: boolean;
   scheduledRefreshActiveTick?: Promise<void>;
+  scheduledRefreshRunning?: boolean;
   scheduledRefreshNextAllowedAt?: number;
+  scheduledRefreshWakeGeneration?: number;
+  scheduledRefreshWakePending?: boolean;
+  scheduledRefreshFollowUpTimer?: ReturnType<typeof setTimeout>;
   scheduledRefreshRunNow?: () => void;
 };
 
 const NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 
+export type WorkerWakeAfterTickInput = {
+  tickWakeGeneration: number;
+  currentWakeGeneration: number;
+  wakePending: boolean;
+  shutdown: boolean;
+  hasWorker: boolean;
+  tickFailed: boolean;
+  computedNextAllowedAt: number;
+};
+
+export type WorkerWakeAfterTickResolution = {
+  wokeDuringTick: boolean;
+  applyComputedBackoff: boolean;
+  nextAllowedAt: number;
+  scheduleFollowUp: boolean;
+};
+
+/** Pure wake/backoff arbitration so concurrent wakeups cannot be overwritten by stale tick snapshots. */
+export function resolveWorkerWakeAfterTick(
+  input: WorkerWakeAfterTickInput,
+): WorkerWakeAfterTickResolution {
+  const wokeDuringTick =
+    input.currentWakeGeneration !== input.tickWakeGeneration;
+  const applyComputedBackoff = !input.tickFailed && !wokeDuringTick;
+  return {
+    wokeDuringTick,
+    applyComputedBackoff,
+    nextAllowedAt: applyComputedBackoff ? input.computedNextAllowedAt : 0,
+    scheduleFollowUp:
+      !input.tickFailed &&
+      !input.shutdown &&
+      input.hasWorker &&
+      input.wakePending,
+  };
+}
+
 /** Clear adaptive idle backoff on this instance after scheduling a refresh or PG NOTIFY. */
 export function wakeScheduledRefreshWorker(options?: { immediate?: boolean }) {
+  state.scheduledRefreshWakeGeneration =
+    (state.scheduledRefreshWakeGeneration ?? 0) + 1;
   state.scheduledRefreshNextAllowedAt = 0;
   recordWorkerNextWake("scheduled-refresh", Date.now());
   if (
@@ -28,7 +70,11 @@ export function wakeScheduledRefreshWorker(options?: { immediate?: boolean }) {
     state.scheduledRefreshWorker &&
     !state.scheduledRefreshShutdown
   ) {
-    state.scheduledRefreshRunNow?.();
+    if (state.scheduledRefreshRunning) {
+      state.scheduledRefreshWakePending = true;
+    } else {
+      state.scheduledRefreshRunNow?.();
+    }
   }
 }
 
@@ -36,19 +82,40 @@ export function wakeScheduledRefreshWorker(options?: { immediate?: boolean }) {
 export function startScheduledRefreshWorker() {
   if (state.scheduledRefreshWorker) return;
   state.scheduledRefreshShutdown = false;
+  state.scheduledRefreshRunning = false;
   state.scheduledRefreshNextAllowedAt = 0;
+  state.scheduledRefreshWakeGeneration =
+    state.scheduledRefreshWakeGeneration ?? 0;
+  state.scheduledRefreshWakePending = false;
+  if (state.scheduledRefreshFollowUpTimer) {
+    clearTimeout(state.scheduledRefreshFollowUpTimer);
+    state.scheduledRefreshFollowUpTimer = undefined;
+  }
   recordWorkerStart("scheduled-refresh", 30_000);
   let running = false;
+  const isCurrentWorker = () =>
+    state.scheduledRefreshWorker === worker && !state.scheduledRefreshShutdown;
   const run = async () => {
-    if (running || state.scheduledRefreshShutdown) return;
+    if (running || !isCurrentWorker()) return;
     if (Date.now() < (state.scheduledRefreshNextAllowedAt ?? 0)) return;
     running = true;
+    state.scheduledRefreshRunning = true;
+    const tickWakeGeneration = state.scheduledRefreshWakeGeneration ?? 0;
+    state.scheduledRefreshWakePending = false;
+    if (state.scheduledRefreshFollowUpTimer) {
+      clearTimeout(state.scheduledRefreshFollowUpTimer);
+      state.scheduledRefreshFollowUpTimer = undefined;
+    }
+    let tickFailed = false;
+    let tickCompletedCleanly = false;
+    const tickRef: { current?: Promise<void> } = {};
     const tick = (async () => {
       try {
         await recordWorkerTick("scheduled-refresh", async ({ markFailed }) => {
           try {
             const result = await sweepScheduledRefreshes(db);
             const nowMs = Date.now();
+            let computedNextAllowedAt = 0;
             if (
               isPgListenerConnected() &&
               result &&
@@ -62,8 +129,7 @@ export function startScheduledRefreshWorker() {
                     Math.max(30_000, nextWakeAt.getTime() - nowMs),
                   )
                 : NOTIFY_SAFETY_CAP_MS;
-              state.scheduledRefreshNextAllowedAt =
-                sleepMs > 30_000 ? nowMs + sleepMs : 0;
+              computedNextAllowedAt = sleepMs > 30_000 ? nowMs + sleepMs : 0;
             } else {
               const delay =
                 result &&
@@ -73,16 +139,31 @@ export function startScheduledRefreshWorker() {
                 result.nextCheckDelayMs > 30_000
                   ? result.nextCheckDelayMs
                   : 0;
-              state.scheduledRefreshNextAllowedAt =
-                delay > 0 ? nowMs + delay : 0;
+              computedNextAllowedAt = delay > 0 ? nowMs + delay : 0;
             }
-            recordWorkerNextWake(
-              "scheduled-refresh",
-              state.scheduledRefreshNextAllowedAt || null,
-            );
+            const wakeResolution = resolveWorkerWakeAfterTick({
+              tickWakeGeneration,
+              currentWakeGeneration: state.scheduledRefreshWakeGeneration ?? 0,
+              wakePending: Boolean(state.scheduledRefreshWakePending),
+              shutdown: Boolean(state.scheduledRefreshShutdown),
+              hasWorker: state.scheduledRefreshWorker === worker,
+              tickFailed: false,
+              computedNextAllowedAt,
+            });
+            if (wakeResolution.applyComputedBackoff && isCurrentWorker()) {
+              state.scheduledRefreshNextAllowedAt =
+                wakeResolution.nextAllowedAt;
+              recordWorkerNextWake(
+                "scheduled-refresh",
+                state.scheduledRefreshNextAllowedAt || null,
+              );
+            }
           } catch (error) {
-            state.scheduledRefreshNextAllowedAt = 0;
-            recordWorkerNextWake("scheduled-refresh", null);
+            tickFailed = true;
+            if (isCurrentWorker()) {
+              state.scheduledRefreshNextAllowedAt = 0;
+              recordWorkerNextWake("scheduled-refresh", null);
+            }
             markFailed(error);
             console.error(
               "[scheduled-refresh] sweep failed; schedules will retry on the next sweep.",
@@ -90,23 +171,56 @@ export function startScheduledRefreshWorker() {
             );
           }
         });
+        tickCompletedCleanly = !tickFailed;
       } finally {
         running = false;
-        state.scheduledRefreshActiveTick = undefined;
+        if (state.scheduledRefreshActiveTick === tickRef.current) {
+          state.scheduledRefreshRunning = false;
+          state.scheduledRefreshActiveTick = undefined;
+        }
+        if (state.scheduledRefreshWorker === worker) {
+          const wakeResolution = resolveWorkerWakeAfterTick({
+            tickWakeGeneration,
+            currentWakeGeneration: state.scheduledRefreshWakeGeneration ?? 0,
+            wakePending: Boolean(state.scheduledRefreshWakePending),
+            shutdown: Boolean(state.scheduledRefreshShutdown),
+            hasWorker: true,
+            tickFailed: !tickCompletedCleanly,
+            computedNextAllowedAt: 0,
+          });
+          state.scheduledRefreshWakePending = false;
+          if (
+            wakeResolution.scheduleFollowUp &&
+            !state.scheduledRefreshFollowUpTimer
+          ) {
+            state.scheduledRefreshFollowUpTimer = setTimeout(() => {
+              state.scheduledRefreshFollowUpTimer = undefined;
+              void run();
+            }, 0);
+            state.scheduledRefreshFollowUpTimer.unref?.();
+          }
+        }
       }
     })();
+    tickRef.current = tick;
     state.scheduledRefreshActiveTick = tick;
     await tick;
   };
   state.scheduledRefreshRunNow = () => void run();
-  state.scheduledRefreshWorker = setInterval(() => void run(), 30_000);
-  state.scheduledRefreshWorker.unref();
+  const worker = setInterval(() => void run(), 30_000);
+  state.scheduledRefreshWorker = worker;
+  worker.unref();
   void run();
 }
 
 export function stopScheduledRefreshWorker(): Promise<void> {
   state.scheduledRefreshShutdown = true;
+  state.scheduledRefreshWakePending = false;
   state.scheduledRefreshRunNow = undefined;
+  if (state.scheduledRefreshFollowUpTimer) {
+    clearTimeout(state.scheduledRefreshFollowUpTimer);
+    state.scheduledRefreshFollowUpTimer = undefined;
+  }
   recordWorkerStop("scheduled-refresh");
   if (state.scheduledRefreshWorker) {
     clearInterval(state.scheduledRefreshWorker);

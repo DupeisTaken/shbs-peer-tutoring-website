@@ -211,6 +211,7 @@ export async function surveyDeliveryLocale(
       email: true,
       emailLocale: true,
       mergedIntoId: true,
+      recoveryVoidedAt: true,
       emails: {
         where: { email: destination, verifiedAt: { not: null } },
         select: { email: true },
@@ -220,6 +221,7 @@ export async function surveyDeliveryLocale(
   if (
     !account ||
     account.mergedIntoId ||
+    account.recoveryVoidedAt ||
     (account.email.toLowerCase() !== destination && !account.emails.length)
   )
     return fallback;
@@ -334,10 +336,11 @@ export async function submitSurvey(
         emailLocale: true,
         name: true,
         mergedIntoId: true,
+        recoveryVoidedAt: true,
       },
     });
     if (account) await requireSchoolParticipation(tx, account.id);
-    if (account?.mergedIntoId)
+    if (account?.mergedIntoId || account?.recoveryVoidedAt)
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Contact the team about your account.",
@@ -636,7 +639,7 @@ export async function inspectSurvey(db: DomainDb, token: string) {
       ],
     },
   });
-  if (user?.mergedIntoId)
+  if (user?.mergedIntoId || user?.recoveryVoidedAt)
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "Contact the team about your account.",
@@ -772,9 +775,9 @@ export async function confirmSurvey(
       user,
       row.id,
     );
-    // A retired login also has no password. Do not mistake it for an unfinished invitation.
-    // The namespace lock above serializes this decision with account combination.
-    if (user?.mergedIntoId || user?.suspendedAt)
+    // A retired or recovery-voided login also has no password. Do not mistake it for an unfinished invitation.
+    // The namespace lock above serializes this decision with account combination and admission recovery.
+    if (user?.mergedIntoId || user?.suspendedAt || user?.recoveryVoidedAt)
       throw new TRPCError({
         code: "FORBIDDEN",
         message: "Contact the team about your account.",

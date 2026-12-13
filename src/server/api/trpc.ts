@@ -578,6 +578,7 @@ export const protectedProcedure = t.procedure
         "tutor.setAvailability",
         "tutor.setInterviewTime",
         "studentWorkflow.editAvailability",
+        "studentWorkflow.appealOwnedSignup",
         "studentWorkflow.applyAbort",
         "studentWorkflow.applyLegacyWithdrawal",
         "crew.requestOptOut",
@@ -676,10 +677,12 @@ export const protectedProcedure = t.procedure
         !["ADMIN", "HEAD"].includes(account.role)
       ) {
         if (
-          raw &&
-          typeof raw === "object" &&
-          "accept" in raw &&
-          raw.accept === true
+          !(
+            raw &&
+            typeof raw === "object" &&
+            "accept" in raw &&
+            raw.accept === false
+          )
         )
           throw new TRPCError({
             code: "FORBIDDEN",

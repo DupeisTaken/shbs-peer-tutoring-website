@@ -7,7 +7,13 @@ import {
 } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { Button } from "~/app/_components/ui/button";
+import {
+  FieldError,
+  useFormValidation,
+} from "~/app/_components/ui/form-validation";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useFormatter, useTranslations } from "next-intl";
 import {
   useCallback,
@@ -86,6 +92,8 @@ function PolicyVersionEditor({
     body: doc?.body ?? "",
   }));
   const fieldId = useId();
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const admitted = useRef(false);
   const refreshInFlight = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -119,6 +127,7 @@ function PolicyVersionEditor({
       setVersion(saved.version);
       setBody(saved.body);
       setBaseline(saved);
+      resetValidation();
       await refreshSaved();
     },
     onError: () => {
@@ -135,139 +144,164 @@ function PolicyVersionEditor({
     title !== baseline.title ||
     version !== baseline.version ||
     body !== baseline.body;
+  const titleInvalid = attempted && !title.trim();
+  const bodyInvalid = attempted && !body.trim();
+  const titleErrorId = `${fieldId}-title-error`;
+  const bodyErrorId = `${fieldId}-body-error`;
+  const queuedId = queuedApprovalId(upsert.error);
 
   return (
     <div className="space-y-3">
-      <fieldset
-        disabled={readOnly || pending || refreshFailed}
-        aria-busy={pending}
-        className="min-w-0 space-y-3"
+      <form
+        ref={formRef}
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (admitted.current || readOnly || !dirty || pending || refreshFailed)
+            return;
+          if (!title.trim() || !body.trim()) {
+            markAttempted();
+            return;
+          }
+          resetValidation();
+          admitted.current = true;
+          upsert.mutate({
+            slug,
+            locale,
+            title: title.trim(),
+            version: version.trim() || null,
+            body,
+          });
+        }}
       >
-        <div className="flex flex-wrap items-end gap-3">
-          <label
-            className="min-w-0 flex-1 basis-64"
-            htmlFor={`${fieldId}-title`}
-          >
-            <span className="label">
-              {t("admin.policies.editor.titleLabel")}
-            </span>
-            <input
-              id={`${fieldId}-title`}
-              className="input w-full text-lg font-semibold"
-              value={title}
-              readOnly={readOnly}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={t("admin.policies.editor.titlePlaceholder")}
-            />
-          </label>
-          <label className="max-w-full min-w-0" htmlFor={`${fieldId}-version`}>
-            <span className="label">
-              {t("admin.policies.editor.versionLabel")}
-            </span>
-            <input
-              id={`${fieldId}-version`}
-              className="input field-auto-bounded [--field-min-width:10rem]"
-              value={version}
-              readOnly={readOnly}
-              onChange={(e) => setVersion(e.target.value)}
-              placeholder={t("admin.policies.editor.versionPlaceholder")}
-            />
-          </label>
-        </div>
-        <p className="muted text-xs">
-          {t("admin.policies.editor.slugLabel")} <code>{slug}</code> ·{" "}
-          <code>{locale}</code>
-          {doc ? (
-            <>
-              {" "}
-              {t("admin.policies.editor.lastEdited", {
-                date: programFormat.dateTime(new Date(doc.updatedAt), {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                }),
-              })}
-              {doc.updatedBy
-                ? " " +
-                  t("admin.policies.editor.editedBy", {
-                    who: doc.updatedBy.name ?? doc.updatedBy.email,
-                  })
-                : ""}
-            </>
-          ) : (
-            <> · {t("admin.policies.editor.notTranslated")}</>
-          )}
-        </p>
-        <label className="block" htmlFor={`${fieldId}-body`}>
-          <span className="label">{t("admin.policies.editor.bodyLabel")}</span>
-          <textarea
-            id={`${fieldId}-body`}
-            className="textarea w-full font-mono text-xs"
-            rows={18}
-            value={body}
-            readOnly={readOnly}
-            onChange={(e) => setBody(e.target.value)}
-            placeholder={t("admin.policies.editor.bodyPlaceholder")}
-          />
-        </label>
-        {!readOnly && (
-          <FormActions>
-            <button
-              className="btn-primary btn-sm"
-              disabled={
-                !dirty ||
-                !title.trim() ||
-                !body.trim() ||
-                pending ||
-                refreshFailed
-              }
-              onClick={() => {
-                if (
-                  admitted.current ||
-                  readOnly ||
-                  !dirty ||
-                  !title.trim() ||
-                  !body.trim()
-                )
-                  return;
-                admitted.current = true;
-                upsert.mutate({
-                  slug,
-                  locale,
-                  title: title.trim(),
-                  version: version.trim() || null,
-                  body,
-                });
-              }}
+        <fieldset
+          disabled={readOnly || pending || refreshFailed}
+          aria-busy={pending}
+          className="min-w-0 space-y-3"
+        >
+          <div className="flex flex-wrap items-start gap-3">
+            <div className="min-w-0 flex-1 basis-64">
+              <label className="block" htmlFor={`${fieldId}-title`}>
+                <span className="label">
+                  {t("admin.policies.editor.titleLabel")}
+                </span>
+                <input
+                  id={`${fieldId}-title`}
+                  className="input w-full text-lg font-semibold"
+                  aria-invalid={titleInvalid || undefined}
+                  aria-describedby={titleInvalid ? titleErrorId : undefined}
+                  value={title}
+                  readOnly={readOnly}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={t("admin.policies.editor.titlePlaceholder")}
+                />
+              </label>
+              <FieldError id={titleErrorId}>
+                {titleInvalid ? t("formValidation.titleRequired") : null}
+              </FieldError>
+            </div>
+            <label
+              className="max-w-full min-w-0"
+              htmlFor={`${fieldId}-version`}
             >
-              {upsert.isPending
-                ? t("admin.policies.editor.saving")
-                : identity.data?.role === "COORDINATOR"
-                  ? t("approvals.requestAdmin")
-                  : t("admin.policies.editor.save")}
-            </button>
-            {dirty && (
-              <span className="muted text-sm">
-                {t("admin.policies.editor.unsaved")}
+              <span className="label">
+                {t("admin.policies.editor.versionLabel")}
               </span>
+              <input
+                id={`${fieldId}-version`}
+                className="input field-auto-bounded [--field-min-width:10rem]"
+                value={version}
+                readOnly={readOnly}
+                onChange={(e) => setVersion(e.target.value)}
+                placeholder={t("admin.policies.editor.versionPlaceholder")}
+              />
+            </label>
+          </div>
+          <p className="muted text-xs">
+            {t("admin.policies.editor.slugLabel")} <code>{slug}</code> ·{" "}
+            <code>{locale}</code>
+            {doc ? (
+              <>
+                {" "}
+                {t("admin.policies.editor.lastEdited", {
+                  date: programFormat.dateTime(new Date(doc.updatedAt), {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  }),
+                })}
+                {doc.updatedBy
+                  ? " " +
+                    t("admin.policies.editor.editedBy", {
+                      who: doc.updatedBy.name ?? doc.updatedBy.email,
+                    })
+                  : ""}
+              </>
+            ) : (
+              <> · {t("admin.policies.editor.notTranslated")}</>
             )}
-            {upsert.isSuccess && !dirty && (
-              <span role="status" className="text-sm text-green-700">
-                {t("admin.policies.editor.saved")}
+          </p>
+          <div>
+            <label className="block" htmlFor={`${fieldId}-body`}>
+              <span className="label">
+                {t("admin.policies.editor.bodyLabel")}
               </span>
-            )}
-            {upsert.error?.data?.approvalId && (
-              <InlineNotice tone="warning" announcement="status">
-                {t("approvals.queuedBody")}
-              </InlineNotice>
-            )}
-            {upsert.error && !upsert.error.data?.approvalId && (
-              <span role="alert" className="text-sm text-red-600">
-                {upsert.error.message}
-              </span>
-            )}
-          </FormActions>
-        )}
-      </fieldset>
+              <textarea
+                id={`${fieldId}-body`}
+                className="textarea w-full font-mono text-xs"
+                rows={18}
+                aria-invalid={bodyInvalid || undefined}
+                aria-describedby={bodyInvalid ? bodyErrorId : undefined}
+                value={body}
+                readOnly={readOnly}
+                onChange={(e) => setBody(e.target.value)}
+                placeholder={t("admin.policies.editor.bodyPlaceholder")}
+              />
+            </label>
+            <FieldError id={bodyErrorId}>
+              {bodyInvalid ? t("formValidation.requiredField") : null}
+            </FieldError>
+          </div>
+          {!readOnly && (
+            <FormActions>
+              <button
+                type="submit"
+                className="btn-primary btn-sm"
+                disabled={!dirty || pending || refreshFailed}
+              >
+                {upsert.isPending
+                  ? t("admin.policies.editor.saving")
+                  : identity.data?.role === "COORDINATOR"
+                    ? t("approvals.requestAdmin")
+                    : t("admin.policies.editor.save")}
+              </button>
+              {dirty && (
+                <span className="muted text-sm">
+                  {t("admin.policies.editor.unsaved")}
+                </span>
+              )}
+              {upsert.isSuccess && !dirty && !refreshing && !refreshFailed && (
+                <StatusToast
+                  tone="success"
+                  announcement="status"
+                  onDismiss={() => upsert.reset?.()}
+                >
+                  {t("admin.policies.editor.saved")}
+                </StatusToast>
+              )}
+              {upsert.error && !queuedId && (
+                <StatusToast
+                  tone="error"
+                  announcement="alert"
+                  onDismiss={() => upsert.reset?.()}
+                >
+                  {upsert.error.message}
+                </StatusToast>
+              )}
+            </FormActions>
+          )}
+        </fieldset>
+      </form>
+      {queuedId && <QueuedApprovalNotice approvalId={queuedId} />}
       {refreshFailed && (
         <InlineNotice
           tone="warning"
@@ -641,10 +675,8 @@ function PolicyCard({
           {t("managementRecovery.refreshFailed", { section: heading })}
         </InlineNotice>
       )}
-      {del.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
-          {t("approvals.queuedBody")}
-        </InlineNotice>
+      {queuedApprovalId(del.error) && (
+        <QueuedApprovalNotice approvalId={queuedApprovalId(del.error)} />
       )}
       {review.dialog}
     </section>

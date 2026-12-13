@@ -516,6 +516,12 @@ export default function ReportsPage() {
                 label={t("admin.reports.stat.statusRequests")}
                 value={String(r.summary.counts.statusRequests)}
               />
+              {features?.CREW === false && (
+                <Stat
+                  label={t("admin.reports.stat.flags")}
+                  value={String(r.summary.counts.flags)}
+                />
+              )}
             </StatGroup>
 
             {features?.CREW !== false && (
@@ -889,100 +895,103 @@ export default function ReportsPage() {
               )}
 
               {features?.CREW !== false && (
-                <>
-                  {/* Crew patrols — service hours earned walking rooms (kept separate from tutoring). */}
-                  <ReportTable
-                    title={t("admin.reports.sections.crewStats")}
-                    onCsv={() =>
-                      downloadCsv(`report_${slug}_crew.csv`, [
-                        ["Member", "Patrols", "Hours"],
-                        ...r.crewStats.map((x) => [
-                          x.member,
-                          x.patrols,
-                          Number(x.hours.toFixed(2)),
-                        ]),
-                      ])
-                    }
-                    csvLabel={t("admin.reports.csv")}
-                    empty={
-                      r.crewStats.length === 0
-                        ? t("admin.reports.noData")
-                        : null
-                    }
-                    head={[
-                      t("admin.reports.col.member"),
-                      t("admin.reports.col.patrols"),
-                      t("admin.reports.col.hours"),
-                    ]}
-                    numericFrom={1}
-                  >
-                    {r.crewStats.map((x) => (
-                      <tr key={x.userId}>
-                        <td className="whitespace-nowrap">{x.member}</td>
-                        <td className="text-right">{x.patrols}</td>
-                        <td className="text-right font-semibold">
-                          {x.hours.toFixed(1)}
-                        </td>
-                      </tr>
-                    ))}
-                  </ReportTable>
-
-                  {/* Attendance discrepancy flags — crew counted fewer students than the tutor reported. */}
-                  <ReportTable
-                    title={t("admin.reports.sections.flags")}
-                    onCsv={() =>
-                      downloadCsv(`report_${slug}_flags.csv`, [
-                        [
-                          "Date",
-                          "Tutor",
-                          "Subject",
-                          "Expected",
-                          "Observed",
-                          "State",
-                        ],
-                        ...r.flags.map((x) => [
-                          calendarDate(x.date),
-                          x.tutor,
-                          x.subject,
-                          x.expected,
-                          x.observed,
-                          flagStateLabel(x.state),
-                        ]),
-                      ])
-                    }
-                    csvLabel={t("admin.reports.csv")}
-                    empty={
-                      r.flags.length === 0 ? t("admin.reports.noData") : null
-                    }
-                    head={[
-                      t("admin.reports.col.date"),
-                      t("admin.reports.col.tutor"),
-                      t("admin.reports.col.subject"),
-                      t("admin.reports.col.expected"),
-                      t("admin.reports.col.observed"),
-                      t("admin.reports.col.flagState"),
-                    ]}
-                    numericFrom={3}
-                  >
-                    {r.flags.map((x) => (
-                      <tr key={x.id}>
-                        <td className="whitespace-nowrap text-slate-500">
-                          {calendarDate(x.date)}
-                        </td>
-                        <td>{x.tutor}</td>
-                        <td>{x.subject}</td>
-                        <td className="text-right">{x.expected}</td>
-                        <td className="text-right font-semibold text-red-600">
-                          {x.observed}
-                        </td>
-                        <td className="text-slate-500">
-                          {t(`admin.sessionFlags.state.${x.state}`)}
-                        </td>
-                      </tr>
-                    ))}
-                  </ReportTable>
-                </>
+                /* Crew patrols — service hours earned walking rooms (kept separate from tutoring). */
+                <ReportTable
+                  title={t("admin.reports.sections.crewStats")}
+                  onCsv={() =>
+                    downloadCsv(`report_${slug}_crew.csv`, [
+                      ["Member", "Patrols", "Hours"],
+                      ...r.crewStats.map((x) => [
+                        x.member,
+                        x.patrols,
+                        Number(x.hours.toFixed(2)),
+                      ]),
+                    ])
+                  }
+                  csvLabel={t("admin.reports.csv")}
+                  empty={
+                    r.crewStats.length === 0 ? t("admin.reports.noData") : null
+                  }
+                  head={[
+                    t("admin.reports.col.member"),
+                    t("admin.reports.col.patrols"),
+                    t("admin.reports.col.hours"),
+                  ]}
+                  numericFrom={1}
+                >
+                  {r.crewStats.map((x) => (
+                    <tr key={x.userId}>
+                      <td className="whitespace-nowrap">{x.member}</td>
+                      <td className="text-right">{x.patrols}</td>
+                      <td className="text-right font-semibold">
+                        {formatSchoolHours(x.hours)}
+                      </td>
+                    </tr>
+                  ))}
+                </ReportTable>
               )}
+
+              {/* Attendance review flags (submission warnings and crew patrol discrepancies). */}
+              <ReportTable
+                title={t("admin.reports.sections.flags")}
+                onCsv={() =>
+                  downloadCsv(`report_${slug}_flags.csv`, [
+                    [
+                      "Date",
+                      "Tutor",
+                      "Subject",
+                      "Expected",
+                      "Observed",
+                      "State",
+                    ],
+                    ...r.flags.map((x) => {
+                      const isSubmissionWarning =
+                        x.expected < 0 || x.observed < 0;
+                      return [
+                        calendarDate(x.date),
+                        x.tutor,
+                        x.subject,
+                        isSubmissionWarning ? "—" : x.expected,
+                        isSubmissionWarning ? "—" : x.observed,
+                        flagStateLabel(x.state),
+                      ];
+                    }),
+                  ])
+                }
+                csvLabel={t("admin.reports.csv")}
+                empty={r.flags.length === 0 ? t("admin.reports.noData") : null}
+                head={[
+                  t("admin.reports.col.date"),
+                  t("admin.reports.col.tutor"),
+                  t("admin.reports.col.subject"),
+                  t("admin.reports.col.expected"),
+                  t("admin.reports.col.observed"),
+                  t("admin.reports.col.flagState"),
+                ]}
+                numericFrom={3}
+              >
+                {r.flags.map((x) => {
+                  const isSubmissionWarning = x.expected < 0 || x.observed < 0;
+                  return (
+                    <tr key={x.id}>
+                      <td className="whitespace-nowrap text-slate-500">
+                        {calendarDate(x.date)}
+                      </td>
+                      <td>{x.tutor}</td>
+                      <td>{x.subject}</td>
+                      <td className="text-right">
+                        {isSubmissionWarning ? "—" : x.expected}
+                      </td>
+                      <td className="text-right font-semibold text-red-600">
+                        {isSubmissionWarning ? "—" : x.observed}
+                      </td>
+                      <td className="text-slate-500">
+                        {flagStateLabel(x.state)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </ReportTable>
             </>
           )}
 

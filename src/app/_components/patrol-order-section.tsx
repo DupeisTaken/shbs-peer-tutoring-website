@@ -13,6 +13,7 @@ import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 
 /**
@@ -112,9 +113,13 @@ export function PatrolOrderSection() {
         <QueuedApprovalNotice approvalId={setOrderApprovalId} />
       ) : (
         setOrder.error && (
-          <p role="alert" className="text-sm text-red-600">
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => setOrder.reset?.()}
+          >
             <AcademicError message={setOrder.error.message} />
-          </p>
+          </StatusToast>
         )
       )}
 
@@ -213,9 +218,13 @@ export function PatrolOrderSection() {
                   : t("admin.crew.saveOrder")}
               </button>
               {setOrder.isSuccess && (
-                <span role="status" className="text-sm text-green-700">
+                <StatusToast
+                  tone="success"
+                  announcement="status"
+                  onDismiss={() => setOrder.reset?.()}
+                >
                   {t("admin.crew.saved")}
-                </span>
+                </StatusToast>
               )}
             </div>
           )}

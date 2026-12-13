@@ -5,10 +5,13 @@ import { useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { groupAssignmentTutors } from "~/lib/assignment-qualification";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { isInterviewChairRole } from "~/lib/interview-chair";
 import { localizedStaleRecordError } from "~/lib/stale-record-error";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 
 export type PanelTutor = {
   id: string;
@@ -120,6 +123,7 @@ function PanelEditorDraft({
       setRefreshing(false);
     }
   };
+  const [dismissedError, setDismissedError] = useState<unknown>(null);
   const grants = api.admin.subjectEligibility.useQuery();
   const assign = api.admin.assignInterviewers.useMutation({
     onSuccess: async () => {
@@ -130,11 +134,13 @@ function PanelEditorDraft({
     onError: () => {
       submitted.current = false;
       setWritePending(false);
+      setDismissedError(null);
       void Promise.resolve()
         .then(onChanged)
         .catch(() => undefined);
     },
   });
+  const assignApprovalId = queuedApprovalId(assign.error);
   const [focus, setFocus] = useState("");
   const locked =
     assign.isPending || writePending || accepted || refreshing || reloading;
@@ -143,6 +149,7 @@ function PanelEditorDraft({
     reading.current = true;
     setReloading(true);
     setRecoveryError(null);
+    setDismissedError(null);
     try {
       adoptSnapshot(await onReload());
       assign.reset();
@@ -390,7 +397,7 @@ function PanelEditorDraft({
       )}
       {!accepted &&
         onReload &&
-        (!!assign.error ||
+        ((!!assign.error && !assignApprovalId) ||
           draft.expectedUpdatedAt.getTime() !== updatedAt.getTime()) && (
           <InlineNotice
             tone="warning"
@@ -429,6 +436,9 @@ function PanelEditorDraft({
           )}
         </InlineNotice>
       )}
+      {assignApprovalId && (
+        <QueuedApprovalNotice approvalId={assignApprovalId} />
+      )}
       <FormActions>
         <Button
           variant="primary"
@@ -437,6 +447,7 @@ function PanelEditorDraft({
             if (!canAssign || submitted.current || reading.current) return;
             submitted.current = true;
             setWritePending(true);
+            setDismissedError(null);
             assign.mutate({
               applicationId,
               tutorIds: chosen,
@@ -455,18 +466,28 @@ function PanelEditorDraft({
             {t("pickRangeHint", { min: 3, max: 8 })}
           </span>
         )}
-        {assign.isSuccess && !accepted && !recoveryError && (
-          <span role="status" className="text-sm text-green-700">
-            {t("saved")}
-          </span>
-        )}
-        {assign.error && (
-          <span role="alert" className="text-sm text-red-600">
+      </FormActions>
+      {assign.isSuccess && !accepted && !recoveryError && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => assign.reset?.()}
+        >
+          {t("saved")}
+        </StatusToast>
+      )}
+      {assign.error &&
+        !assignApprovalId &&
+        dismissedError !== assign.error && (
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => setDismissedError(assign.error)}
+          >
             {localizedStaleRecordError(assign.error.message, saveErrors) ??
               assign.error.message}
-          </span>
+          </StatusToast>
         )}
-      </FormActions>
     </div>
   );
 }

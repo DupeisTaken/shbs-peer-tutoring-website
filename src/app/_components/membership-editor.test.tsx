@@ -84,3 +84,15 @@ it("allows Coordinator participant proposals while disabling management rank sel
   expect(mocks.save).toHaveBeenCalledWith({ userId: "account", membership: { ...base, crew: true } });
   expect(mocks.transfer).not.toHaveBeenCalled();
 });
+
+it("attaches optional anchor id and scroll-mt-24 when rendered self-service (#1086)", () => {
+  const selfView = show({ selfService: true, id: "account-roles" });
+  const anchor = document.getElementById("account-roles");
+  expect(anchor).not.toBeNull();
+  expect(anchor?.tagName).toBe("SECTION");
+  expect(anchor?.className).toContain("scroll-mt-24");
+  selfView.unmount();
+
+  show();
+  expect(document.getElementById("account-roles")).toBeNull();
+});

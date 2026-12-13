@@ -5,13 +5,13 @@ import { useTranslations } from "next-intl";
 
 const tones = {
   warning: "bg-yellow-100 text-yellow-900",
-  success: "bg-emerald-100 text-emerald-800",
+  success: "bg-green-100 text-green-800",
   neutral: "bg-slate-100 text-slate-700",
 } as const;
 
 const statusRails = {
   warning: "border-l-yellow-400",
-  success: "border-l-emerald-400",
+  success: "border-l-green-400",
   neutral: "border-l-slate-300",
 } as const;
 

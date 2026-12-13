@@ -17,6 +17,7 @@ import {
   isValidIntlLocale,
   LOCALE_LABELS,
 } from "~/i18n/config";
+import { deferUntilCommit } from "~/server/db-scope";
 import {
   invalidateLanguagesCache,
   listLanguages,
@@ -27,6 +28,16 @@ import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides
 import { translationAccess } from "~/lib/translation-access";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { inTransaction, lockEntity } from "~/server/transactions";
+
+function schedulePostCommit(effect: () => void): void {
+  if (
+    !deferUntilCommit(async () => {
+      effect();
+    })
+  ) {
+    effect();
+  }
+}
 
 /** Catalog reads serve both translators and administrators; text editing stays separately gated. */
 const languageCatalogProcedure = protectedProcedure.use(
@@ -110,7 +121,7 @@ export const i18nRouter = createTRPCRouter({
           enabled: false,
         },
       });
-      invalidateLanguagesCache();
+      schedulePostCommit(invalidateLanguagesCache);
       return { ok: true };
     }),
 
@@ -176,15 +187,15 @@ export const i18nRouter = createTRPCRouter({
           },
         });
       });
-      invalidateLanguagesCache();
+      schedulePostCommit(invalidateLanguagesCache);
       return { ok: true };
     }),
 
   reorderLanguages: adminProcedure
     .input(
       z.object({
-        codes: z.array(z.string()).min(1),
-        expectedCodes: z.array(z.string()).optional(),
+        codes: z.array(z.string()).min(1).max(50),
+        expectedCodes: z.array(z.string()).max(50).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -263,7 +274,7 @@ export const i18nRouter = createTRPCRouter({
           }
         }
       });
-      invalidateLanguagesCache();
+      schedulePostCommit(invalidateLanguagesCache);
       return { ok: true };
     }),
 
@@ -285,8 +296,10 @@ export const i18nRouter = createTRPCRouter({
         });
         return { ok: true };
       });
-      invalidateLanguagesCache();
-      invalidateMessageOverridesCache(input.code);
+      schedulePostCommit(() => {
+        invalidateLanguagesCache();
+        invalidateMessageOverridesCache(input.code);
+      });
       return result;
     }),
 });

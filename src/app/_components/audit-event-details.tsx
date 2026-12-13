@@ -69,7 +69,7 @@ function EvidenceValue({
       ? "changed"
       : undefined);
   const colors = {
-    added: "border-emerald-300 bg-emerald-50",
+    added: "border-green-300 bg-green-50",
     removed: "border-red-300 bg-red-50",
     changed: "border-amber-300 bg-amber-50",
   };

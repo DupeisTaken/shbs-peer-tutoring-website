@@ -557,8 +557,8 @@ export const homeRouter = createTRPCRouter({
   reorderSections: adminProcedure
     .input(
       z.object({
-        ids: z.array(z.string()).min(1),
-        expectedIds: z.array(z.string()).optional(),
+        ids: z.array(z.string()).min(1).max(200),
+        expectedIds: z.array(z.string()).max(200).optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -861,8 +861,8 @@ export const homeRouter = createTRPCRouter({
   reorderPages: adminProcedure
     .input(
       z.object({
-        ids: z.array(z.string()).min(1),
-        expectedIds: z.array(z.string()).optional(),
+        ids: z.array(z.string()).min(1).max(200),
+        expectedIds: z.array(z.string()).max(200).optional(),
       }),
     )
     .mutation(({ ctx, input }) =>

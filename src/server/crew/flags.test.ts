@@ -6,7 +6,12 @@ import { importedRecordKey } from "~/server/imported-records";
 type Origin = { entity: string; recordId: string };
 function fixture(
   origins: Origin[] = [],
-  existing: { id: string; state: string; expected?: number } | null = null,
+  existing: {
+    id: string;
+    state: string;
+    expected?: number;
+    observed?: number;
+  } | null = null,
   merged = false,
   tutorStatus: "PRESENT" | "RESCHEDULED" | "EXTRA" | "TUTOR_ABSENT" = "PRESENT",
 ) {
@@ -178,6 +183,32 @@ it("preserves submission-warning flags during crew sync and clears them when an 
   await reconsiderSessionFlag(f.db, "primary");
   expect(f.tx.sessionFlag.delete).toHaveBeenCalledWith({
     where: { id: "warn-flag" },
+  });
+
+  // Also treat negative observed sentinel as a submission-warning flag consistently.
+  const observedSentinel = fixture([], {
+    id: "warn-observed",
+    state: "PENDING",
+    expected: 0,
+    observed: -1,
+  });
+  expect(await syncSessionFlag(observedSentinel.db, "primary")).toEqual({
+    flagged: true,
+  });
+  expect(observedSentinel.tx.sessionFlag.delete).not.toHaveBeenCalled();
+  expect(observedSentinel.tx.sessionFlag.update).not.toHaveBeenCalled();
+
+  observedSentinel.tx.sessionFlag.findUnique
+    .mockResolvedValueOnce({
+      id: "warn-observed",
+      state: "PENDING",
+      expected: 0,
+      observed: -1,
+    })
+    .mockResolvedValueOnce(null);
+  await reconsiderSessionFlag(observedSentinel.db, "primary");
+  expect(observedSentinel.tx.sessionFlag.delete).toHaveBeenCalledWith({
+    where: { id: "warn-observed" },
   });
 });
 

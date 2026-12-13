@@ -81,7 +81,7 @@ export function InvitationSignupReview({
   return (
     <section
       aria-label={t("replacementReview")}
-      className="space-y-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-4"
+      className="border-accent-200 bg-accent-50/40 space-y-4 rounded-lg border p-4"
     >
       <div>
         <h2 className="font-semibold">{t("replacementReview")}</h2>
@@ -125,7 +125,7 @@ export function InvitationSignupReview({
           <p className="text-sm">{t("notProvided")}</p>
         )}
       </div>
-      <div className="border-t border-indigo-200 pt-3">
+      <div className="border-accent-200 border-t pt-3">
         <h3 className="text-sm font-medium">{t("submittedConsent")}</h3>
         <p className="mt-1 text-sm break-words">
           {answers.signatureName ? answers.signatureName : t("notProvided")}

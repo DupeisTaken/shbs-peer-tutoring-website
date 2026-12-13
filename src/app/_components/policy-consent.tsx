@@ -263,14 +263,14 @@ export function PolicyConsent({
         {!readUnavailable &&
           query.data?.accepted &&
           (children ?? (
-            <p className="text-emerald-700">
+            <p className="text-green-800">
               {/* A new rich-text key avoids legacy plain-text translation overrides. */}
               {t.rich("acceptedWithPolicy", {
                 policy: (chunks) => (
                   <button
                     type="button"
                     aria-haspopup="dialog"
-                    className="inline-flex min-h-11 items-center rounded-sm font-medium underline decoration-emerald-700/50 underline-offset-4 hover:decoration-emerald-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-700 lg:min-h-0"
+                    className="inline-flex min-h-11 items-center rounded-sm font-medium underline decoration-green-800/50 underline-offset-4 hover:decoration-green-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800 lg:min-h-0"
                     onClick={() => {
                       setViewing(true);
                       void retryRead();

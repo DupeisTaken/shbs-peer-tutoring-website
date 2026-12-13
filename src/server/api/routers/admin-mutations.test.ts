@@ -92,39 +92,53 @@ afterAll(async () => {
 
 describe("admin mutations", () => {
   it("requeueTutorTutees detaches active-term tutees, sets ACTIVE tutees to PENDING, and preserves inactive-term pairings", async () => {
-    const [activeTerm, pastTerm, tutor, activeTutee, inactiveTutee, pastTutee] =
-      await Promise.all([
-        db.term.create({
-          data: {
-            schoolYear: "25-26",
-            quarter: "Q3",
-            name: "25-26 Q3",
-            active: true,
-          },
-        }),
-        db.term.create({
-          data: {
-            schoolYear: "25-26",
-            quarter: "Q2",
-            name: "25-26 Q2",
-            active: false,
-          },
-        }),
-        db.tutor.create({
-          data: { englishName: "Opted Out Tutor", status: "OPTED_OUT" },
-        }),
-        db.tutee.create({
-          data: { englishName: "Active Learner", status: "ACTIVE" },
-        }),
-        db.tutee.create({
-          data: { englishName: "Already Inactive Learner", status: "INACTIVE" },
-        }),
-        db.tutee.create({
-          data: { englishName: "Past Term Learner", status: "ACTIVE" },
-        }),
-      ]);
+    const [
+      activeTerm,
+      pastTerm,
+      tutor,
+      otherTutor,
+      activeTutee,
+      multiTutorTutee,
+      inactiveTutee,
+      pastTutee,
+    ] = await Promise.all([
+      db.term.create({
+        data: {
+          schoolYear: "25-26",
+          quarter: "Q3",
+          name: "25-26 Q3",
+          active: true,
+        },
+      }),
+      db.term.create({
+        data: {
+          schoolYear: "25-26",
+          quarter: "Q2",
+          name: "25-26 Q2",
+          active: false,
+        },
+      }),
+      db.tutor.create({
+        data: { englishName: "Opted Out Tutor", status: "OPTED_OUT" },
+      }),
+      db.tutor.create({
+        data: { englishName: "Surviving Active Tutor", status: "ACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Active Learner", status: "ACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Multi-Tutor Active Learner", status: "ACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Already Inactive Learner", status: "INACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Past Term Learner", status: "ACTIVE" },
+      }),
+    ]);
 
-    const [activePairing, pastPairing] = await Promise.all([
+    const [activePairing, survivingPairing, pastPairing] = await Promise.all([
       db.pairing.create({
         data: {
           tutorId: tutor.id,
@@ -137,8 +151,23 @@ describe("admin mutations", () => {
           tutees: {
             create: [
               { tuteeId: activeTutee.id },
+              { tuteeId: multiTutorTutee.id },
               { tuteeId: inactiveTutee.id },
             ],
+          },
+        },
+      }),
+      db.pairing.create({
+        data: {
+          tutorId: otherTutor.id,
+          termId: activeTerm.id,
+          subject: "Physics",
+          dayOfWeek: 3,
+          startMin: 900,
+          endMin: 960,
+          scheduleConfirmed: true,
+          tutees: {
+            create: [{ tuteeId: multiTutorTutee.id }],
           },
         },
       }),
@@ -168,24 +197,33 @@ describe("admin mutations", () => {
       }),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 
+    // Only the stranded ACTIVE learner transitions ACTIVE -> PENDING (#1036);
+    // the INACTIVE learner and the multi-tutor learner with a surviving eligible
+    // tutor stay untouched and are not counted in `requeued`.
     const result = await callerFor(adminSession).admin.requeueTutorTutees({
       tutorId: tutor.id,
     });
-    expect(result).toEqual({ ok: true, requeued: 2 });
+    expect(result).toEqual({ ok: true, requeued: 1 });
 
     expect(
       await db.pairingTutee.count({ where: { pairingId: activePairing.id } }),
     ).toBe(0);
     expect(
+      await db.pairingTutee.count({ where: { pairingId: survivingPairing.id } }),
+    ).toBe(1);
+    expect(
       await db.pairingTutee.count({ where: { pairingId: pastPairing.id } }),
     ).toBe(1);
 
-    const [reloadedActive, reloadedInactive, reloadedPast] = await Promise.all([
-      db.tutee.findUniqueOrThrow({ where: { id: activeTutee.id } }),
-      db.tutee.findUniqueOrThrow({ where: { id: inactiveTutee.id } }),
-      db.tutee.findUniqueOrThrow({ where: { id: pastTutee.id } }),
-    ]);
+    const [reloadedActive, reloadedMulti, reloadedInactive, reloadedPast] =
+      await Promise.all([
+        db.tutee.findUniqueOrThrow({ where: { id: activeTutee.id } }),
+        db.tutee.findUniqueOrThrow({ where: { id: multiTutorTutee.id } }),
+        db.tutee.findUniqueOrThrow({ where: { id: inactiveTutee.id } }),
+        db.tutee.findUniqueOrThrow({ where: { id: pastTutee.id } }),
+      ]);
     expect(reloadedActive.status).toBe("PENDING");
+    expect(reloadedMulti.status).toBe("ACTIVE");
     expect(reloadedInactive.status).toBe("INACTIVE");
     expect(reloadedPast.status).toBe("ACTIVE");
 
