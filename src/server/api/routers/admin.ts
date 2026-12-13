@@ -17,8 +17,12 @@ import {
   executionParticipantId,
   executionParticipantIdsBatch,
   releaseDisbandedPairingReservations,
+  requeueStrandedActiveTermTutees,
   supersededPairingIds,
 } from "~/server/participant-execution";
+import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
+import { checkTutorEmailClaim } from "~/server/auth/tutor-link";
+import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import {
   applyProgramRefresh,
@@ -230,7 +234,7 @@ import {
   correctApplicationIdentity,
 } from "~/server/tutors/application-identity";
 import { decideCrewApplication } from "~/server/crew/signup";
-import { reconcileApplication } from "~/server/tutors/application-status";
+import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
 import {
   beginAdmissionRecoveryCapture,
@@ -318,14 +322,16 @@ async function lockManagementAccounts(
 }
 
 /** Role writers acquire the namespace/leadership barriers first. Freeze the actor
- * afterwards so suspension, retirement or demotion cannot pass a waiting write. */
+ * afterwards so suspension, retirement or demotion cannot pass a waiting write.
+ * Pass `{ prelocked: true }` when the caller already locked `User(userId)` via
+ * `lockAccountProfilesWithActors` or `lockAccountAppealDecisionReview`. */
 async function activeManagementActor(
   tx: TransactionDb,
   userId: string,
   headOnly = false,
-  skipLock = false,
+  options?: { prelocked?: boolean },
 ) {
-  if (!skipLock) {
+  if (!options?.prelocked) {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
   }
   const actor = await tx.user.findUnique({ where: { id: userId } });
@@ -401,11 +407,9 @@ async function requeueTutorActiveTermTutees(
       },
     });
     await releaseDisbandedPairingReservations(tx, pairingIds);
-    await tx.tutee.updateMany({
-      where: { id: { in: tuteeIds }, status: "ACTIVE" },
-      data: { status: "PENDING" },
-    });
-    return tuteeIds.length;
+    // Only demote ACTIVE tutees with no remaining non-superseded active-term pairing
+    // served by an eligible active tutor, and return the exact demoted count.
+    return requeueStrandedActiveTermTutees(tx, tuteeIds);
   });
 }
 
@@ -2591,12 +2595,14 @@ export const adminRouter = createTRPCRouter({
             });
             if ((account?.id ?? null) !== (preAccount?.id ?? null))
               staleConflict();
-            await lockManagementAccounts(
+            await lockAccountProfilesWithActors(
               tx,
-              ctx.session.user.id,
               account ? [account.id] : [],
+              [ctx.session.user.id],
             );
-            await activeManagementActor(tx, ctx.session.user.id, false, true);
+            await activeManagementActor(tx, ctx.session.user.id, false, {
+              prelocked: true,
+            });
             await lockEntity(tx, `tutor:${input.id}`);
             const before = await tx.tutor.findUniqueOrThrow({
               where: { id: input.id },
@@ -3090,7 +3096,9 @@ export const adminRouter = createTRPCRouter({
               ctx.session.user.id,
               linkedStudent ? [linkedStudent.id] : [],
             );
-            await activeManagementActor(tx, ctx.session.user.id, false, true);
+            await activeManagementActor(tx, ctx.session.user.id, false, {
+              prelocked: true,
+            });
             await assertHeadDiscretionarySignupChange(
               tx,
               ctx.session.user.id,
@@ -4843,8 +4851,21 @@ export const adminRouter = createTRPCRouter({
         });
       }
 
-      await ctx.db.$transaction(async (tx) => {
+      await inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        const prelockedProfileIds = await resolvePromotionProfileLockIds(
+          tx,
+          input.applicationId,
+        );
+        await lockAccountProfilesWithActors(tx, prelockedProfileIds, [
+          ctx.session.user.id,
+        ]);
+        const actor = await activeManagementActor(
+          tx,
+          ctx.session.user.id,
+          false,
+          { prelocked: true },
+        );
         await lockApplicationReview(tx, input.applicationId);
         const lockedApplication = await tx.tutorApplication.findUniqueOrThrow({
           where: { id: input.applicationId },
@@ -4855,7 +4876,6 @@ export const adminRouter = createTRPCRouter({
         const repairingPanel =
           qualificationPanel && lockedApplication.status === "INTERVIEW";
         if (qualificationPanel) {
-          const actor = await activeManagementActor(tx, ctx.session.user.id);
           if (
             ctx.session.tutorId === lockedApplication.requestedTutorId ||
             actor.tutorId === lockedApplication.requestedTutorId
@@ -4864,8 +4884,6 @@ export const adminRouter = createTRPCRouter({
               code: "FORBIDDEN",
               message: "Another Admin or Head must choose your review panel.",
             });
-          if (!["ADMIN", "HEAD"].includes(ctx.session.role))
-            throw new TRPCError({ code: "FORBIDDEN" });
           if (
             !["PENDING", "INTERVIEW"].includes(lockedApplication.status) ||
             lockedApplication.decidedAt ||
@@ -4920,7 +4938,7 @@ export const adminRouter = createTRPCRouter({
         }
         if (
           lockedApplication.status === "ACCEPTED" &&
-          !["HEAD", "ADMIN"].includes(ctx.session.role)
+          !["HEAD", "ADMIN"].includes(actor.role)
         )
           throw new TRPCError({
             code: "CONFLICT",
@@ -4984,7 +5002,11 @@ export const adminRouter = createTRPCRouter({
           },
         });
         if (upd.count === 0) staleConflict();
-        await reconcileApplication(tx, input.applicationId);
+        await reconcileApplicationPrelocked(
+          tx,
+          input.applicationId,
+          prelockedProfileIds,
+        );
         if (!repairingPanel)
           await clearInterviewHours(
             tx,
@@ -5093,7 +5115,16 @@ export const adminRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
+        const prelockedProfileIds =
+          input.status === "ACCEPTED"
+            ? await resolvePromotionProfileLockIds(tx, input.id)
+            : [];
+        await lockAccountProfilesWithActors(tx, prelockedProfileIds, [
+          ctx.session.user.id,
+        ]);
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: true,
+        });
         await lockApplicationReview(tx, input.id);
         const prev = await tx.tutorApplication.findUnique({
           where: { id: input.id },
@@ -5150,7 +5181,7 @@ export const adminRouter = createTRPCRouter({
         });
         if (updated.count === 0) staleConflict();
         // On the transition to ACCEPTED, add the applicant to the tutors list.
-        await reconcileApplication(tx, input.id, {
+        await reconcileApplicationPrelocked(tx, input.id, prelockedProfileIds, {
           id: ctx.session.user.id,
           name: ctx.session.user.name ?? null,
         });
@@ -5353,6 +5384,10 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ tutorId: cuid, reason: optionalReason }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
+        await lockEntity(tx, `tutor:${input.tutorId}`);
         const tutor = await tx.tutor.findUnique({
           where: { id: input.tutorId },
           select: { id: true, status: true, englishName: true },
@@ -5655,13 +5690,16 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
         const actor = await activeManagementActor(
           tx,
           ctx.session.user.id,
           false,
-          true,
+          { prelocked: true },
         );
         const target = await tx.user.findUnique({
           where: { id: input.userId },
@@ -6731,9 +6769,14 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
-        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
-        await activeManagementActor(tx, ctx.session.user.id, false, true);
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: true,
+        });
         return confirmCurrentAccountAcademics(tx, input.userId, input, {
           actorId: ctx.session.user.id,
           source: "STAFF",
@@ -6769,13 +6812,16 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
         const actor = await activeManagementActor(
           tx,
           ctx.session.user.id,
           false,
-          true,
+          { prelocked: true },
         );
         const { reason, ...profileInput } = input;
         const updated = await updateAccountProfile(
@@ -7198,21 +7244,16 @@ export const adminRouter = createTRPCRouter({
         // account-profile:* -> sorted User row locks (FOR UPDATE target, FOR SHARE distinct actor).
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        await lockEntity(tx, `account-profile:${input.userId}`);
-        for (const id of [
-          ...new Set([ctx.session.user.id, input.userId]),
-        ].sort()) {
-          if (id === input.userId) {
-            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
-          } else {
-            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
-          }
-        }
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
         const actor = await activeManagementActor(
           tx,
           ctx.session.user.id,
           false,
-          true,
+          { prelocked: true },
         );
         await requireManagementPassword(actor, input.confirmPassword);
         const target = await tx.user.findUniqueOrThrow({
@@ -7291,15 +7332,21 @@ export const adminRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, (tx) =>
         databaseScope.run(databaseScope.getStore() ?? tx, async () => {
-          // This wrapper can delegate tutor creation; take the namespace before account locks.
+          // Canonical order: program:period (disabling tutoring requeues active-term tutees)
+          // -> username-namespace -> program:leadership -> account-profile:* -> sorted User rows.
+          await lockEntity(tx, "program:period");
           await lockUsernameNamespace(tx);
           await lockEntity(tx, "program:leadership");
-          await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+          await lockAccountProfilesWithActors(
+            tx,
+            [input.userId],
+            [ctx.session.user.id],
+          );
           const actor = await activeManagementActor(
             tx,
             ctx.session.user.id,
             false,
-            true,
+            { prelocked: true },
           );
           if (!approvalScope.getStore())
             await requireManagementPassword(actor, input.confirmPassword ?? "");
@@ -7431,7 +7478,7 @@ export const adminRouter = createTRPCRouter({
       await inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        await lockManagementAccounts(tx, ctx.session.user.id, [
+        await lockAccountProfilesWithActors(tx, [
           ctx.session.user.id,
           target.id,
         ]);
@@ -7439,7 +7486,7 @@ export const adminRouter = createTRPCRouter({
           tx,
           ctx.session.user.id,
           true,
-          true,
+          { prelocked: true },
         );
         await requireManagementPassword(actor, input.confirmPassword);
         const liveTarget = await tx.user.findUniqueOrThrow({
@@ -7505,18 +7552,22 @@ export const adminRouter = createTRPCRouter({
   /** Assign (or unassign) a user as a translator — grants access to the /localization editor. */
   setUserCanTranslate: adminOnlyProcedure
     .input(z.object({ userId: cuid, canTranslate: z.boolean() }))
-    .mutation(async ({ ctx, input }) => {
-      return inTransaction(ctx.db, async (tx) => {
+    .mutation(async ({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
         // Canonical two-phase lock order matching setUserRole/approval.decide so neither
         // leadership transfers nor self-modification can race or deadlock on User rows.
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
         const actor = await activeManagementActor(
           tx,
           ctx.session.user.id,
           false,
-          true,
+          { prelocked: true },
         );
         const target = await tx.user.findUniqueOrThrow({
           where: { id: input.userId },
@@ -7561,8 +7612,8 @@ export const adminRouter = createTRPCRouter({
           data: { canTranslate: input.canTranslate },
           select: { id: true, canTranslate: true },
         });
-      });
-    }),
+      }),
+    ),
 
   /** Suspend a suspicious viewer (VIEWER) account: blocks access until reinstated; the user is
    *  notified and can appeal. Scoped to viewer accounts so it can't lock out staff. */
@@ -7577,12 +7628,16 @@ export const adminRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
         const actor = await activeManagementActor(
           tx,
           ctx.session.user.id,
           false,
-          true,
+          { prelocked: true },
         );
         const target = await tx.user.findUniqueOrThrow({
           where: { id: input.userId },
@@ -7652,12 +7707,16 @@ export const adminRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
         await lockEntity(tx, "program:leadership");
-        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
         const actor = await activeManagementActor(
           tx,
           ctx.session.user.id,
           false,
-          true,
+          { prelocked: true },
         );
         const target = await tx.user.findUniqueOrThrow({
           where: { id: input.userId },
@@ -7759,121 +7818,116 @@ export const adminRouter = createTRPCRouter({
     .input(accountAppealDecisionInput)
     .mutation(async ({ ctx, input }) => {
       const review = parseAccountAppealDecisionReview(input);
-      // Match identity/role writers before taking the account and appeal rows.
-      // Re-read terminal state only after the account fence shared with submit.
-      await lockUsernameNamespace(ctx.db);
-      await lockEntity(ctx.db, "program:leadership");
-      const appealTarget = await ctx.db.accountAppeal.findUnique({
-        where: { id: review.appealId },
-        select: { userId: true },
-      });
-      await lockManagementAccounts(
-        ctx.db,
-        ctx.session.user.id,
-        appealTarget ? [appealTarget.userId] : [],
-      );
-      await activeManagementActor(ctx.db, ctx.session.user.id, false, true);
-      const { appeal, account } = await lockAccountAppealDecisionReview(
-        ctx.db,
-        review,
-        ctx.session.user.id,
-        { prelockedProfiles: Boolean(appealTarget) },
-      );
-      // Approval reconciles legacy duplicate requests at the account boundary,
-      // preserving each original and every already-terminal historical decision.
-      const coResolvedAppealIds =
-        input.action === "APPROVE"
-          ? (
-              await ctx.db.accountAppeal.findMany({
-                where: { userId: appeal.userId, state: "PENDING" },
-                orderBy: { id: "asc" },
-                select: { id: true },
-              })
-            ).map((row) => row.id)
-          : [appeal.id];
-      if (!coResolvedAppealIds.includes(appeal.id))
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "This appeal is already decided.",
+      return inTransaction(ctx.db, async (tx) => {
+        // Canonical lock sequence inside lockAccountAppealDecisionReview:
+        // username-namespace -> program:leadership -> account-profile:${target.userId}
+        // -> sorted [target.userId, actorId] User locks -> AccountAppeal FOR UPDATE.
+        const { appeal, account } = await lockAccountAppealDecisionReview(
+          tx,
+          review,
+          ctx.session.user.id,
+        );
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: true,
         });
-      const accessRestored =
-        input.action === "APPROVE" && !!account.suspendedAt;
-      const decided = await ctx.db.accountAppeal.updateMany({
-        where: {
-          id: { in: coResolvedAppealIds },
-          userId: appeal.userId,
-          state: "PENDING",
-        },
-        data: {
-          state: input.action === "APPROVE" ? "APPROVED" : "DENIED",
-          decidedByName: ctx.session.user.name,
-          decidedAt: new Date(),
-        },
-      });
-      if (decided.count !== coResolvedAppealIds.length)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "This appeal is already decided.",
+        // Approval reconciles legacy duplicate requests at the account boundary,
+        // preserving each original and every already-terminal historical decision.
+        const coResolvedAppealIds =
+          input.action === "APPROVE"
+            ? (
+                await tx.accountAppeal.findMany({
+                  where: { userId: appeal.userId, state: "PENDING" },
+                  orderBy: { id: "asc" },
+                  select: { id: true },
+                })
+              ).map((row) => row.id)
+            : [appeal.id];
+        if (!coResolvedAppealIds.includes(appeal.id))
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This appeal is already decided.",
+          });
+        const accessRestored =
+          input.action === "APPROVE" && !!account.suspendedAt;
+        const decided = await tx.accountAppeal.updateMany({
+          where: {
+            id: { in: coResolvedAppealIds },
+            userId: appeal.userId,
+            state: "PENDING",
+          },
+          data: {
+            state: input.action === "APPROVE" ? "APPROVED" : "DENIED",
+            decidedByName: ctx.session.user.name,
+            decidedAt: new Date(),
+          },
         });
-      if (accessRestored) {
-        await ctx.db.user.update({
-          where: { id: appeal.userId },
-          data: { suspendedAt: null, suspendedReason: null },
-        });
-      }
-      const submittedOn = programDateKey(
-        appeal.createdAt,
-        await getProgramTimeZone(ctx.db),
-      );
-      const detail =
-        input.action === "DENY"
-          ? {
-              en: `Your appeal from ${submittedOn} was declined. Your account stays suspended.`,
-              zh: `你 ${submittedOn} 提交的申诉未通过，账号仍处于暂停状态。`,
-            }
-          : accessRestored
+        if (decided.count !== coResolvedAppealIds.length)
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "This appeal is already decided.",
+          });
+        if (accessRestored) {
+          await tx.user.update({
+            where: { id: appeal.userId },
+            data: { suspendedAt: null, suspendedReason: null },
+          });
+        }
+        const submittedOn = programDateKey(
+          appeal.createdAt,
+          await getProgramTimeZone(tx),
+        );
+        const detail =
+          input.action === "DENY"
             ? {
-                en: `Your appeal from ${submittedOn} was approved with all pending account appeals. Your account is active again.`,
-                zh: `你 ${submittedOn} 提交的申诉及其他待处理账号申诉均已通过，账号已恢复使用。`,
+                en: `Your appeal from ${submittedOn} was declined. Your account stays suspended.`,
+                zh: `你 ${submittedOn} 提交的申诉未通过，账号仍处于暂停状态。`,
               }
-            : {
-                en: `Your appeal from ${submittedOn} was approved with all pending account appeals. Your account was already active and access did not change.`,
-                zh: `你 ${submittedOn} 提交的申诉及其他待处理账号申诉均已通过；你的账号原本已正常，权限未更改。`,
-              };
-      await notifyUsers(
-        [appeal.userId],
-        {
-          title:
-            input.action === "APPROVE" ? "Appeal approved" : "Appeal declined",
-          ...notificationInAppEvent(
-            input.action === "APPROVE"
-              ? "account_appeal_approved"
-              : "account_appeal_declined",
-            undefined,
-            detail,
-          ),
-          body:
-            input.action === "APPROVE"
-              ? accessRestored
-                ? "All pending account appeals were approved and account access was restored."
-                : "All pending account appeals were approved. Your account was already active; access was unchanged."
-              : "Your appeal was declined; your account stays suspended.",
-          link: input.action === "APPROVE" ? "/" : "/suspended",
-        },
-        ctx.db,
-      );
-      await recordAudit(
-        {
-          userId: ctx.session.user.id,
-          userName: ctx.session.user.name,
-          action: `${input.action === "APPROVE" ? "Approved" : "Denied"} an account appeal`,
-          entity: "AccountAppeal",
-          entityId: appeal.id,
-          effects: { coResolvedAppealIds, accessRestored },
-        },
-        ctx.db,
-      );
-      return { ok: true, coResolvedAppealIds, accessRestored };
+            : accessRestored
+              ? {
+                  en: `Your appeal from ${submittedOn} was approved with all pending account appeals. Your account is active again.`,
+                  zh: `你 ${submittedOn} 提交的申诉及其他待处理账号申诉均已通过，账号已恢复使用。`,
+                }
+              : {
+                  en: `Your appeal from ${submittedOn} was approved with all pending account appeals. Your account was already active and access did not change.`,
+                  zh: `你 ${submittedOn} 提交的申诉及其他待处理账号申诉均已通过；你的账号原本已正常，权限未更改。`,
+                };
+        await notifyUsers(
+          [appeal.userId],
+          {
+            title:
+              input.action === "APPROVE"
+                ? "Appeal approved"
+                : "Appeal declined",
+            ...notificationInAppEvent(
+              input.action === "APPROVE"
+                ? "account_appeal_approved"
+                : "account_appeal_declined",
+              undefined,
+              detail,
+            ),
+            body:
+              input.action === "APPROVE"
+                ? accessRestored
+                  ? "All pending account appeals were approved and account access was restored."
+                  : "All pending account appeals were approved. Your account was already active; access was unchanged."
+                : "Your appeal was declined; your account stays suspended.",
+            link: input.action === "APPROVE" ? "/" : "/suspended",
+          },
+          tx,
+        );
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            action: `${input.action === "APPROVE" ? "Approved" : "Denied"} an account appeal`,
+            entity: "AccountAppeal",
+            entityId: appeal.id,
+            effects: { coResolvedAppealIds, accessRestored },
+          },
+          tx,
+        );
+        return { ok: true, coResolvedAppealIds, accessRestored };
+      });
     }),
 
   /**
@@ -7886,9 +7940,17 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ userId: cuid, canTutor: z.boolean() }))
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockManagementAccounts(tx, ctx.session.user.id, [input.userId]);
-        await activeManagementActor(tx, ctx.session.user.id, false, true);
+        // Canonical order: program:period (disabling tutoring requeues active-term tutees)
+        // -> username-namespace -> account-profile:${targetId} -> sorted User rows.
+        await lockEntity(tx, "program:period");
+        await lockAccountProfilesWithActors(
+          tx,
+          [input.userId],
+          [ctx.session.user.id],
+        );
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: true,
+        });
         const user = await tx.user.findUniqueOrThrow({
           where: { id: input.userId },
           select: {
@@ -7946,19 +8008,54 @@ export const adminRouter = createTRPCRouter({
           return { ok: true, linked: false };
         }
 
-        // Enabling: reuse the already-linked tutor, else an existing tutor with the same email,
+        // Enabling: reuse the already-linked tutor, else an unowned/same-owner email-matched
+        // tutor (enforcing the same ownership & consolidation boundaries as resolveTutorLink),
         // else create a fresh one from the user's display name.
-        const existing =
-          (user.tutorId
-            ? await tx.tutor.findUnique({
-                where: { id: user.tutorId },
-                select: { id: true },
-              })
-            : null) ??
-          (await tx.tutor.findUnique({
-            where: { email: user.email },
-            select: { id: true },
-          }));
+        const normalizedEmail =
+          typeof user.email === "string" && user.email.trim().length > 0
+            ? user.email.trim().toLowerCase()
+            : null;
+        let existing: { id: string } | null = user.tutorId
+          ? await tx.tutor.findUnique({
+              where: { id: user.tutorId },
+              select: { id: true },
+            })
+          : null;
+        if (!existing && normalizedEmail) {
+          const emailMatches = await tx.tutor.findMany({
+            where: {
+              email: { equals: normalizedEmail, mode: "insensitive" },
+            },
+            select: {
+              id: true,
+              user: { select: { id: true } },
+              retainedOwner: { select: { userId: true } },
+            },
+          });
+          if (emailMatches.length > 1) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "Multiple tutor records match this email. Review or combine records before enabling tutoring.",
+            });
+          }
+          const emailMatched = emailMatches[0];
+          if (emailMatched) {
+            const blocker = await checkTutorEmailClaim(
+              tx,
+              user.id,
+              emailMatched,
+            );
+            if (blocker) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "An existing tutor record with this email belongs to another owner or an active consolidation. Review or combine records before enabling tutoring.",
+              });
+            }
+            existing = { id: emailMatched.id };
+          }
+        }
 
         let tutorId: string;
         if (existing) {
@@ -7989,7 +8086,7 @@ export const adminRouter = createTRPCRouter({
               lastName: user.lastName,
               englishName,
               username,
-              email: user.email,
+              email: normalizedEmail,
               status: "ACTIVE",
             },
             select: { id: true },
@@ -8000,10 +8097,10 @@ export const adminRouter = createTRPCRouter({
           where: { id: user.id },
           data: { tutorId, tutorAccessRevoked: false },
         });
-        await initializeAccountAcademics(tx, user.id);
-        await updateAccountProfile(tx, user.id);
+        await initializeAccountAcademics(tx, user.id, { skipLock: true });
+        await updateAccountProfile(tx, user.id, {}, { skipLock: true });
         // Guarantee the account carries a username (mirrors the linked tutor if it had none).
-        await ensureUserUsername(user.id, tx);
+        await ensureUserUsername(user.id, tx, { skipLock: true });
         return { ok: true, linked: true };
       });
     }),
