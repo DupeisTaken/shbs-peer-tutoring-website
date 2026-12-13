@@ -54,7 +54,7 @@ export default async function TuteeLayout({
   const access = portalAccess(me);
   const needsPolicyCheck =
     !access.departed && me.tuteeMember && Boolean(me.tutor);
-  const [policy, anyAcceptance] = await Promise.all([
+  const [policy, pastAcceptance] = await Promise.all([
     currentPolicy(db, "tutee-policy").catch((error: unknown) => {
       if (error instanceof TRPCError && error.code === "PRECONDITION_FAILED")
         return null;
@@ -64,16 +64,6 @@ export default async function TuteeLayout({
       ? findAccountPolicy(db, session.user.id, "tutee-policy")
       : Promise.resolve(null),
   ]);
-  const acceptance =
-    needsPolicyCheck && !anyAcceptance && policy
-      ? await findAccountPolicy(
-          db,
-          session.user.id,
-          "tutee-policy",
-          policy.revision,
-        )
-      : null;
-  const pastAcceptance = acceptance ?? anyAcceptance;
   const hasAccess =
     access.departed || (me.tuteeMember && (!me.tutor || !!pastAcceptance));
   const nav = resolveWorkspaceNavigation({

@@ -27,6 +27,7 @@ export function WorkspaceHeader({
   switcherItems = [],
   switcherLabels,
   identity,
+  sessionIdentity,
   account,
   navigation,
   skipLabel,
@@ -47,6 +48,8 @@ export function WorkspaceHeader({
   };
   /** Optional extra desktop-only identity node beside `account` (standard workspaces render text inside `UserAvatar`). */
   identity?: ReactNode;
+  /** Optional server-computed `sessionIdentity(session)` for standalone renders outside an enclosing `TRPCReactProvider`. */
+  sessionIdentity?: string;
   account: ReactNode;
   navigation?: ReactNode;
   skipLabel?: string;
@@ -125,7 +128,7 @@ export function WorkspaceHeader({
           </div>
 
           <div className="shrink-0 lg:ml-2">
-            <LazyNotificationBell />
+            <LazyNotificationBell identity={sessionIdentity} />
           </div>
 
           <span

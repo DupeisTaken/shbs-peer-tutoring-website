@@ -2,11 +2,14 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   IN_FLIGHT_DELIVERY_BACKOFF_STEPS_MS,
+  MAX_SCHEDULED_WAKEUP_DELAY_MS,
   SCHEDULED_REFRESH_POLL_WINDOW_MS,
   computeIdlePollInterval,
   computeInFlightDeliveryBackoffMs,
+  computeScheduledRefreshBoundaryDelayMs,
   computeScheduledRefreshPollInterval,
   hasActiveEmailDeliveryWork,
+  stepInFlightDeliveryBackoff,
 } from "./idle-poll";
 
 describe("idle-poll scheduling invariants", () => {
@@ -114,5 +117,73 @@ describe("idle-poll scheduling invariants", () => {
     expect(hasActiveEmailDeliveryWork(undefined)).toBe(false);
     expect(hasActiveEmailDeliveryWork({ retrying: 0 })).toBe(false);
     expect(hasActiveEmailDeliveryWork({ retrying: 3 })).toBe(true);
+  });
+
+  it("computes bounded scheduled-refresh boundary wakeups at executeAt - 5 min and executeAt (#1215)", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("SCHEDULED", "COMPLETED", "CANCELLED", null, undefined),
+        fc.integer({ min: -600_000, max: 10 * 24 * 60 * 60 * 1000 }),
+        fc.boolean(),
+        fc.boolean(),
+        (state, offsetMs, hidden, idle) => {
+          const nowMs = Date.UTC(2026, 10, 15, 12, 0, 0);
+          const delay = computeScheduledRefreshBoundaryDelayMs({
+            state,
+            executeAt: new Date(nowMs + offsetMs),
+            nowMs,
+            hidden,
+            idle,
+          });
+          if (state !== "SCHEDULED" || hidden || idle || offsetMs <= 0) {
+            expect(delay).toBeNull();
+          } else if (offsetMs > SCHEDULED_REFRESH_POLL_WINDOW_MS) {
+            expect(delay).toBe(
+              Math.min(
+                offsetMs - SCHEDULED_REFRESH_POLL_WINDOW_MS,
+                MAX_SCHEDULED_WAKEUP_DELAY_MS,
+              ),
+            );
+          } else {
+            expect(delay).toBe(offsetMs);
+          }
+        },
+      ),
+    );
+  });
+
+  it("never advances in-flight delivery backoff on repeated evaluations with the same updatedAt (#1215)", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("PENDING", "SENDING"),
+        fc.integer({ min: 1, max: 50 }),
+        fc.integer({ min: 1, max: 1_000_000 }),
+        (status, rerenders, updatedAt) => {
+          let state = { attempt: 0, lastUpdatedAt: 0 };
+          for (let i = 0; i < rerenders; i++) {
+            const step = stepInFlightDeliveryBackoff({
+              previous: state,
+              status,
+              updatedAt,
+              hidden: false,
+              idle: false,
+            });
+            state = step.next;
+            expect(step.delay).toBe(IN_FLIGHT_DELIVERY_BACKOFF_STEPS_MS[0]);
+            expect(state.attempt).toBe(0);
+          }
+          // Only a genuinely new completed fetch timestamp advances the backoff tier.
+          const nextStep = stepInFlightDeliveryBackoff({
+            previous: state,
+            status,
+            updatedAt: updatedAt + 15_000,
+            hidden: false,
+            idle: false,
+          });
+          expect(nextStep.next.attempt).toBe(1);
+          expect(nextStep.delay).toBe(IN_FLIGHT_DELIVERY_BACKOFF_STEPS_MS[1]);
+        },
+      ),
+    );
   });
 });

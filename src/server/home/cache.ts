@@ -57,12 +57,24 @@ export function setHomeCacheEnabledForTest(enabled: boolean): void {
   invalidateHomeCache();
 }
 
+export type ReadCachedHomeOptions<T = unknown> = {
+  ttlMs?: number;
+  /** Optional predicate to skip caching transient or unauthenticated miss results (e.g. 404 slugs). */
+  shouldCache?: (value: T) => boolean;
+};
+
 export async function readCachedHomeData<T>(
   db: object,
   key: string,
   loader: () => Promise<T>,
-  ttlMs = DEFAULT_HOME_CACHE_TTL_MS,
+  ttlOrOptions: number | ReadCachedHomeOptions<T> = DEFAULT_HOME_CACHE_TTL_MS,
 ): Promise<T> {
+  const ttlMs =
+    typeof ttlOrOptions === "number"
+      ? ttlOrOptions
+      : (ttlOrOptions.ttlMs ?? DEFAULT_HOME_CACHE_TTL_MS);
+  const shouldCache =
+    typeof ttlOrOptions === "number" ? undefined : ttlOrOptions.shouldCache;
   const state = getHomeCacheState();
   const cacheable =
     state.enabled && "$connect" in db && !databaseScope.getStore();
@@ -75,6 +87,9 @@ export async function readCachedHomeData<T>(
     const existing = existingStore.get(key);
     if (existing) {
       if (existing.expiresAt > startedAt) {
+        // Refresh insertion order on hit so hot entries stay protected under LRU eviction.
+        existingStore.delete(key);
+        existingStore.set(key, existing);
         return existing.value as T;
       }
       existingStore.delete(key);
@@ -88,7 +103,8 @@ export async function readCachedHomeData<T>(
     state.enabled &&
     state.generation === generation &&
     !databaseScope.getStore() &&
-    expiresAt > writeNow
+    expiresAt > writeNow &&
+    (!shouldCache || shouldCache(value))
   ) {
     let store = state.cacheByDb.get(db);
     if (!store) {
@@ -96,7 +112,7 @@ export async function readCachedHomeData<T>(
       state.cacheByDb.set(db, store);
     }
     if (!store.has(key) && store.size >= MAX_CACHE_ENTRIES) {
-      // Evict expired entries first, then oldest insertion to stay bounded.
+      // Evict expired entries first, then least-recently-used entry to stay bounded.
       for (const [k, entry] of store) {
         if (entry.expiresAt <= writeNow) store.delete(k);
       }
@@ -105,6 +121,7 @@ export async function readCachedHomeData<T>(
         if (oldest !== undefined) store.delete(oldest);
       }
     }
+    store.delete(key);
     store.set(key, { value, expiresAt });
   }
   return value;
