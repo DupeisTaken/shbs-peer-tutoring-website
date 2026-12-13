@@ -25,20 +25,26 @@ export async function getCustomPageBySlug(
   titleLocale: string | undefined;
   published: boolean;
 } | null> {
-  return readCachedHomeData(db, `customPage:${slug}:${locale}`, async () => {
-    const page = await db.customPage.findUnique({
-      where: { slug },
-      select: { id: true, title: true, published: true },
-    });
-    if (!page) return null;
-    const title = resolveLocalized(page.title as Record<string, string>, locale);
-    return {
-      id: page.id,
-      title: title.value,
-      titleLocale: title.locale,
-      published: page.published,
-    };
-  });
+  return readCachedHomeData(
+    db,
+    `customPage:${slug}:${locale}`,
+    async () => {
+      const page = await db.customPage.findUnique({
+        where: { slug },
+        select: { id: true, title: true, published: true },
+      });
+      if (!page) return null;
+      const title = resolveLocalized(page.title as Record<string, string>, locale);
+      return {
+        id: page.id,
+        title: title.value,
+        titleLocale: title.locale,
+        published: page.published,
+      };
+    },
+    // Never cache arbitrary 404 slugs so unauthenticated traffic cannot evict hot CMS entries.
+    { shouldCache: (value) => value !== null },
+  );
 }
 
 /** Published pages flagged for the top nav, in order, with their localized label. */

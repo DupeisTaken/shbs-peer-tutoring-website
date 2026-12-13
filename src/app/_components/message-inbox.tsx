@@ -139,7 +139,6 @@ export function MessageInbox({
   const inboxPollInterval = useIdlePollInterval({
     enabled: !accessLost,
     activeIntervalMs: 60_000,
-    channelKey: "messaging-inbox",
     onResume: () => {
       void inboxRefetchRef.current?.();
     },

@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { OptionalChunkBoundary } from "./optional-chunk-boundary";
 
 const DynamicSignedInGates = dynamic(
   () => import("./signed-in-gates-inner").then((m) => m.SignedInGatesInner),
@@ -12,5 +13,9 @@ const DynamicSignedInGates = dynamic(
  * Dynamically code-split so anonymous/initial routes never download `zod`,
  * `react-markdown`, `AcademicPanel`, or gate dialogs. */
 export function SignedInGates({ identity }: { identity?: string }) {
-  return <DynamicSignedInGates identity={identity} />;
+  return (
+    <OptionalChunkBoundary>
+      <DynamicSignedInGates identity={identity} />
+    </OptionalChunkBoundary>
+  );
 }

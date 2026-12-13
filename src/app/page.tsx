@@ -6,6 +6,7 @@ import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
 import { APP_TITLE } from "~/lib/branding";
+import { sessionIdentity } from "~/lib/session-identity";
 import {
   resolveSignedInLandingLinks,
   signedInLandingLinkLabels,
@@ -48,6 +49,7 @@ export default async function Home() {
             href: "/",
             title: APP_TITLE,
             currentArea: "home",
+            sessionIdentity: sessionIdentity(session),
           })}
           signedInLinks={signedInLinks}
         />
